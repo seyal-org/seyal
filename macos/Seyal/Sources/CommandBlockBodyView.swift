@@ -2,69 +2,208 @@ import AppKit
 
 @MainActor
 final class CommandBlockBodyView: NSView {
-    private let outputView = NSTextView(frame: .zero)
-    private weak var surface: InteractiveMetalSurfaceView?
+  private weak var surface: InteractiveMetalSurfaceView?
+  private(set) var historyRange: NativeHistoryRange?
+  var onContentSizeChanged: (() -> Void)?
+  private(set) var blockID: UInt64 = 0
+  /// The renderer's canonical row projection is line-oriented. Keeping the
+  /// row height here gives Auto Layout a real document extent immediately,
+  /// then expands it when the bounded range arrives asynchronously.
+  let rowHeight: CGFloat = 18
+  private var projectedRowCount = 1
 
-    init(surface: InteractiveMetalSurfaceView? = nil, output: String = "") {
-        self.surface = surface
-        super.init(frame: .zero)
-        translatesAutoresizingMaskIntoConstraints = false
-        outputView.translatesAutoresizingMaskIntoConstraints = false
-        outputView.isEditable = false
-        outputView.isSelectable = true
-        outputView.isRichText = false
-        outputView.drawsBackground = false
-        outputView.font = SeyalDesignTokens.Typography.command
-        outputView.textColor = SeyalDesignTokens.Palette.textSecondary
-        outputView.string = output
-        outputView.textContainerInset = NSSize(width: 0, height: 2)
-        outputView.textContainer?.lineFragmentPadding = 0
-        outputView.setAccessibilityLabel("Command output")
-        addSubview(outputView)
-        NSLayoutConstraint.activate([
-            outputView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            outputView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            outputView.topAnchor.constraint(equalTo: topAnchor),
-            outputView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: 28),
-        ])
-        if let surface {
-            surface.isHidden = true
-            addSubview(surface)
-            NSLayoutConstraint.activate([
-                surface.leadingAnchor.constraint(equalTo: leadingAnchor),
-                surface.trailingAnchor.constraint(equalTo: trailingAnchor),
-                surface.topAnchor.constraint(equalTo: topAnchor),
-                surface.bottomAnchor.constraint(equalTo: bottomAnchor),
-            ])
-        }
+  init(surface: InteractiveMetalSurfaceView? = nil, installSurface: Bool = true) {
+    self.surface = surface
+    super.init(frame: .zero)
+    translatesAutoresizingMaskIntoConstraints = false
+    setContentHuggingPriority(.defaultLow, for: .vertical)
+    setContentCompressionResistancePriority(.required, for: .vertical)
+    if let surface {
+      surface.isHidden = false
+      addSubview(surface)
+      NSLayoutConstraint.activate([
+        surface.leadingAnchor.constraint(equalTo: leadingAnchor),
+        surface.trailingAnchor.constraint(equalTo: trailingAnchor),
+        surface.topAnchor.constraint(equalTo: topAnchor),
+        surface.bottomAnchor.constraint(equalTo: bottomAnchor),
+      ])
+    } else {
+      // Historical output is rendered by the single Pane-owned Metal
+      // surface installed by the transcript. This body deliberately has
+      // no AppKit text fallback: copying terminal cells into a text view
+      // would create a second, stale terminal authority. It still has a
+      // non-zero intrinsic extent so a Block remains a visible document
+      // region while its canonical rows are being requested.
     }
+  }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("CommandBlockBodyView is programmatic") }
+  override var intrinsicContentSize: NSSize {
+    NSSize(width: NSView.noIntrinsicMetric, height: CGFloat(projectedRowCount) * rowHeight)
+  }
 
-    func setOutput(_ output: String) {
-        guard outputView.string != output else { return }
-        outputView.string = output
-        outputView.scrollToEndOfDocument(nil)
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError("CommandBlockBodyView is programmatic") }
+
+  func setTUI(_ active: Bool) {
+    // A TUI changes chrome/layout around the same canonical Metal surface;
+    // it never swaps in an AppKit text transcript.
+    surface?.isHidden = false
+  }
+
+  func attach(to blockID: UInt64) {
+    guard blockID != 0 else { return }
+    self.blockID = blockID
+  }
+
+  /// Retains the bounded Runtime projection for the owning Block. The
+  /// projection remains structured cells (including style) and is consumed
+  /// by the Pane surface; no AppKit text copy is created here.
+  func setHistoryRange(_ range: NativeHistoryRange) {
+    guard range.blockID != 0, range.requestID != 0,
+      blockID == 0 || blockID == range.blockID,
+      historyRange.map({ range.revision >= $0.revision }) ?? true
+    else { return }
+    historyRange = range
+    projectedRowCount = max(1, range.rows.count)
+    invalidateIntrinsicContentSize()
+    needsLayout = true
+    onContentSizeChanged?()
+    setAccessibilityValue("history-lines:\(range.rows.count)")
+  }
+}
+
+/// The one scroll/document owner for a Pane's Flow transcript. The document
+/// contains the another product-style Block cards while the one bridge-backed Metal
+/// surface remains a sibling underneath them, preserving one PTY/VT authority
+/// and one input surface across timeline updates.
+@MainActor
+final class PaneTranscriptView: NSScrollView {
+  private let paneID: String
+  let transcriptDocument = NSView(frame: .zero)
+  let terminalSurface: InteractiveMetalSurfaceView
+  private var blockBodies: [PaneBlockKey: NSView] = [:]
+  private var blockOrder: [PaneBlockKey] = []
+  private var frameRevision: UInt64 = 0
+  var onBlockBodySizeChanged: (() -> Void)?
+
+  init(
+    paneID: String = "unbound",
+    surface: InteractiveMetalSurfaceView? = nil,
+    installSurface: Bool = true,
+    executionIdentity: String? = nil,
+    allowsImplicitExecutionBootstrap: Bool = true
+  ) {
+    self.paneID = paneID
+    terminalSurface = surface ?? InteractiveMetalSurfaceView(
+      frame: .zero,
+      paneID: paneID,
+      executionIdentity: executionIdentity,
+      allowsImplicitExecutionBootstrap: allowsImplicitExecutionBootstrap
+    )
+    super.init(frame: .zero)
+    translatesAutoresizingMaskIntoConstraints = false
+    drawsBackground = false
+    hasVerticalScroller = true
+    hasHorizontalScroller = false
+    autohidesScrollers = true
+    borderType = .noBorder
+    transcriptDocument.translatesAutoresizingMaskIntoConstraints = false
+    transcriptDocument.wantsLayer = true
+    transcriptDocument.layer?.backgroundColor = SeyalDesignTokens.Palette.paneBackground.cgColor
+    documentView = transcriptDocument
+
+    if installSurface {
+      terminalSurface.translatesAutoresizingMaskIntoConstraints = false
+      transcriptDocument.addSubview(terminalSurface)
+      NSLayoutConstraint.activate([
+        terminalSurface.leadingAnchor.constraint(equalTo: transcriptDocument.leadingAnchor),
+        terminalSurface.trailingAnchor.constraint(equalTo: transcriptDocument.trailingAnchor),
+        terminalSurface.topAnchor.constraint(equalTo: transcriptDocument.topAnchor),
+        terminalSurface.bottomAnchor.constraint(equalTo: transcriptDocument.bottomAnchor),
+        terminalSurface.heightAnchor.constraint(greaterThanOrEqualToConstant: 180),
+      ])
     }
+  }
 
-    func setTUI(_ active: Bool) {
-        outputView.isHidden = active
-        surface?.isHidden = !active
-    }
+  @available(*, unavailable)
+  required init?(coder: NSCoder) { fatalError("PaneTranscriptView is programmatic") }
 
-    static func text(from frame: NativePreparedFrame) -> String {
-        var rows: [String] = []
-        for row in 0..<frame.rows {
-            var line = ""
-            for column in 0..<frame.columns {
-                let scalar = frame.cells[row * frame.columns + column].scalar
-                line.append(UnicodeScalar(scalar).map(Character.init) ?? " ")
-            }
-            rows.append(line.trimmingCharacters(in: .whitespaces))
-        }
-        while rows.last?.isEmpty == true { rows.removeLast() }
-        return rows.joined(separator: "\n")
+  func installBlockStack(_ stack: NSStackView) {
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    transcriptDocument.addSubview(stack)
+    NSLayoutConstraint.activate([
+      stack.leadingAnchor.constraint(equalTo: transcriptDocument.leadingAnchor, constant: 8),
+      stack.trailingAnchor.constraint(equalTo: transcriptDocument.trailingAnchor, constant: -8),
+      stack.topAnchor.constraint(equalTo: transcriptDocument.topAnchor, constant: 8),
+      stack.bottomAnchor.constraint(equalTo: transcriptDocument.bottomAnchor, constant: -8),
+    ])
+  }
+
+  /// Registers every Block body against this Pane's one persistent surface.
+  /// Registration order is the authoritative timeline order; geometry is
+  /// sampled only when a complete transcript frame is requested.
+  func registerBlockBody(_ body: NSView, blockID: UInt64) {
+    guard blockID != 0 else { return }
+    let key = PaneBlockKey(paneID: paneID, blockID: blockID)
+    if let body = body as? CommandBlockBodyView {
+      body.attach(to: blockID)
+      body.onContentSizeChanged = { [weak self] in
+        self?.refreshTranscriptFrame()
+        self?.onBlockBodySizeChanged?()
+      }
     }
+    if blockBodies[key] == nil { blockOrder.append(key) }
+    blockBodies[key] = body
+    frameRevision &+= 1
+  }
+
+  func unregisterMissingBlockBodies(_ ids: Set<UInt64>) {
+    blockOrder.removeAll { key in
+      guard ids.contains(key.blockID) else {
+        blockBodies.removeValue(forKey: key)
+        return true
+      }
+      return false
+    }
+    frameRevision &+= 1
+  }
+
+  /// Replaces the authoritative timeline order without replacing any body.
+  /// Reordering is a layout operation; identity and canonical pixels stay
+  /// attached to their existing Block views.
+  func replaceBlockOrder(_ ids: [UInt64]) {
+    guard Set(ids).count == ids.count, ids.allSatisfy({ $0 != 0 }) else { return }
+    blockOrder = ids.map { PaneBlockKey(paneID: paneID, blockID: $0) }
+      .filter { blockBodies[$0] != nil }
+    frameRevision &+= 1
+  }
+
+  func region(for blockID: UInt64) -> NativeTranscriptRegion? {
+    let key = PaneBlockKey(paneID: paneID, blockID: blockID)
+    guard let body = blockBodies[key] else { return nil }
+    let clip = body.convert(body.bounds, to: terminalSurface)
+    return NativeTranscriptRegion(id: blockID, origin: clip.origin, clip: clip)
+  }
+
+  /// Returns an atomic geometry snapshot for all currently registered Block
+  /// bodies. No caller may submit a subset of these regions.
+  func transcriptFrame() -> NativeTranscriptFrame {
+    layoutSubtreeIfNeeded()
+    let regions = blockOrder.compactMap { region(for: $0.blockID) }
+    return NativeTranscriptFrame(
+      revision: frameRevision,
+      regions: regions,
+      surfaceIdentity: ObjectIdentifier(terminalSurface)
+    )
+  }
+
+  /// Re-layouts the whole ordered Block document after one history response
+  /// changes intrinsic height. Every region is recomputed in one snapshot so
+  /// Metal never receives a partially updated order or stale clip.
+  func refreshTranscriptFrame() {
+    needsLayout = true
+    layoutSubtreeIfNeeded()
+    let frame = transcriptFrame()
+    terminalSurface.setTranscriptFrame(frame)
+  }
 }
