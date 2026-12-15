@@ -339,6 +339,11 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 self.sync();
             }
+            UserEvent::FocusReady(tab, pane, result, layout) => {
+                let keep = self.apply_focus(tab, pane, result, layout);
+                self.complete_input_transition(keep);
+                self.sync();
+            }
             UserEvent::TabReady(serial, result, layout) => {
                 self.finish_tab(serial, result, layout);
                 self.sync();

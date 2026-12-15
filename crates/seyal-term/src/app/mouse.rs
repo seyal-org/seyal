@@ -444,8 +444,11 @@ impl App {
             .pane_at(point)
             .map(|(view, pane, point)| (view.clone(), pane, point))
         {
+            if self.input_transition.pending {
+                self.focus_tab(self.tab.clone(), Some(v.pane));
+                return;
+            }
             self.terminal_input("pane.focus", json!({"pane":v.pane}));
-            self.input_transition.supersede();
             self.layout_serial = self.layout_serial.wrapping_add(1);
             self.focused = v.pane.clone();
             self.force_dirty = true;
@@ -526,8 +529,10 @@ impl App {
             && view.pane != self.focused
         {
             let pane = view.pane.clone();
+            if self.input_transition.pending {
+                return;
+            }
             self.terminal_input("pane.focus", json!({"pane":pane}));
-            self.input_transition.supersede();
             self.layout_serial = self.layout_serial.wrapping_add(1);
             self.focused = pane;
             self.force_dirty = true;

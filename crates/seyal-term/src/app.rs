@@ -204,6 +204,7 @@ enum UserEvent {
     ActionComplete(String, Value),
     LayoutReady(u64, Option<Value>),
     TabReady(u64, backend::CallResult, Option<Value>),
+    FocusReady(String, Option<String>, backend::CallResult, Option<Value>),
     PasteReady(String, Option<String>, backend::CallResult),
     InputError(u64, String),
     ResizeReady(String, String, (u16, u16), (u32, u32), bool),
@@ -1032,7 +1033,7 @@ impl App {
     }
 
     fn activate_tab(&mut self, id: &str) {
-        self.action("tab.activate", json!({"tab":id}));
+        self.focus_tab(id.to_owned(), None);
         self.set_overlay(Overlay::None);
     }
 

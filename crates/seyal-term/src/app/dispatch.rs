@@ -61,6 +61,7 @@ pub(super) enum DeferredInput {
     Key(winit::event::KeyEvent, ModifiersState),
     Text(String),
     Tab(Value),
+    Focus(String, Option<String>),
 }
 
 #[derive(Default)]
@@ -80,7 +81,7 @@ impl InputTransition {
         if self.pending {
             self.superseded = true;
             self.events
-                .retain(|event| matches!(event, DeferredInput::Tab(_)));
+                .retain(|event| matches!(event, DeferredInput::Tab(_) | DeferredInput::Focus(..)));
         }
     }
 
@@ -159,6 +160,68 @@ impl App {
         }
     }
 
+    pub(super) fn focus_tab(&mut self, tab: String, pane: Option<String>) {
+        if self.input_transition.pending {
+            self.input_transition.push(DeferredInput::Focus(tab, pane));
+            return;
+        }
+        if self.tab_dispatch.is_none() && self.proxy.is_some() {
+            self.tab_dispatch = Dispatch::start(self.rt.clone(), "terminal-tabs");
+        }
+        if let (Some(worker), Some(proxy)) = (&self.tab_dispatch, self.proxy.clone()) {
+            if worker.submit(move |worker| {
+                let result = focus(
+                    |method, params| worker.call(method, params),
+                    &tab,
+                    pane.as_deref(),
+                );
+                let layout = worker.call("layout.get", json!({})).ok();
+                let _ = proxy.send_event(UserEvent::FocusReady(tab, pane, result, layout));
+            }) {
+                self.input_transition.pending = true;
+            } else {
+                self.toast("Terminal command queue is full");
+            }
+        } else if self.proxy.is_none() {
+            let result = focus(
+                |method, params| self.rt.call(method, params),
+                &tab,
+                pane.as_deref(),
+            );
+            let layout = self.rt.call("layout.get", json!({})).ok();
+            self.apply_focus(tab, pane, result, layout);
+        } else {
+            self.toast("Terminal focus worker is unavailable");
+        }
+    }
+
+    pub(super) fn apply_focus(
+        &mut self,
+        tab: String,
+        pane: Option<String>,
+        result: backend::CallResult,
+        layout: Option<Value>,
+    ) -> bool {
+        if let Some(layout) = layout {
+            self.apply_layout(layout);
+        } else {
+            self.layout_dirty = true;
+            return false;
+        }
+        if let Err(error) = result {
+            self.toast(format!(
+                "Could not change terminal focus: {}",
+                error.message
+            ));
+            return false;
+        }
+        let ready = self.tab == tab && pane.is_none_or(|pane| self.focused == pane);
+        if !ready {
+            self.toast("Terminal focus changed before it could be confirmed");
+        }
+        ready
+    }
+
     pub(super) fn finish_tab(
         &mut self,
         serial: u64,
@@ -201,7 +264,7 @@ impl App {
         if !keep_input {
             self.input_transition
                 .events
-                .retain(|input| matches!(input, DeferredInput::Tab(_)));
+                .retain(|input| matches!(input, DeferredInput::Tab(_) | DeferredInput::Focus(..)));
         }
         if self.layout_dirty {
             self.request_layout();
@@ -215,11 +278,24 @@ impl App {
                 }
                 Some(DeferredInput::Text(text)) => self.ime_commit(text),
                 Some(DeferredInput::Tab(params)) => self.create_tab(params),
+                Some(DeferredInput::Focus(tab, pane)) => self.focus_tab(tab, pane),
                 None => break,
             }
         }
         self.modifiers = modifiers;
     }
+}
+
+fn focus(
+    mut call: impl FnMut(&str, Value) -> backend::CallResult,
+    tab: &str,
+    pane: Option<&str>,
+) -> backend::CallResult {
+    let activated = call("tab.activate", json!({"tab":tab}))?;
+    if let Some(pane) = pane {
+        return call("pane.focus", json!({"pane":pane}));
+    }
+    Ok(activated)
 }
 
 #[cfg(all(test, feature = "embedded"))]
@@ -257,6 +333,36 @@ mod tests {
             .call("session.read", json!({"session":old["session"]}))
             .unwrap();
         assert!(!old_screen["text"].as_str().unwrap().contains("first"));
+    }
+
+    #[test]
+    fn a_pane_click_during_creation_switches_back_to_its_tab_before_typing() {
+        let rt = Runtime::new();
+        let workspace = rt.call("workspace.create", json!({"name":"Test"})).unwrap();
+        let params = json!({"workspace":workspace["workspace"],"argv":["/bin/cat"]});
+        let old = rt.call("tab.create", params.clone()).unwrap();
+        let mut app = App::with_runtime(None, rt.clone());
+        app.refresh_layout();
+        app.input_transition.pending = true;
+        app.focus_tab(
+            old["tab"].as_str().unwrap().into(),
+            old["pane"].as_str().map(str::to_owned),
+        );
+        app.input_transition
+            .push(DeferredInput::Text("after click\n".into()));
+        let new = rt.call("tab.create", params).unwrap();
+        let layout = rt.call("layout.get", json!({})).unwrap();
+        app.finish_tab(app.layout_serial, Ok(new), Some(layout));
+        assert_eq!(app.tab, old["tab"].as_str().unwrap());
+        let arrived = rt
+            .call(
+                "session.wait",
+                json!({
+                    "session":old["session"],"contains":"after click","timeout_ms":20000
+                }),
+            )
+            .unwrap();
+        assert_eq!(arrived["matched"], true);
     }
 
     #[test]

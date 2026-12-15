@@ -379,6 +379,10 @@ impl App {
         let Some(PaneRow { pane, tab, .. }) = self.panels.rows.get(index).cloned() else {
             return;
         };
+        if self.input_transition.pending && !tab.is_empty() {
+            self.focus_tab(tab, Some(pane));
+            return;
+        }
         if tab != self.tab && !tab.is_empty() {
             self.action("tab.activate", json!({"tab":tab}));
         }
