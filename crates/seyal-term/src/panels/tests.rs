@@ -182,19 +182,14 @@ fn sidebar_rows_fit_and_hit_test() {
     for (r, _) in &layout.rows {
         assert!(r[0] >= rect[0] && r[0] + r[2] <= rect[0] + rect[2]);
         assert!(
-            r[1] + r[3] <= layout.actions[0].0[1],
-            "rows end above the actions"
+            r[1] + r[3] <= rect[1] + rect[3],
+            "rows end inside the sidebar"
         );
     }
     let (second, _) = layout.rows[1];
     assert_eq!(
         sidebar_hit(&layout, [second[0] + 4.0, second[1] + 4.0]),
         Some(SidebarHit::Row(1))
-    );
-    let (button, action) = layout.actions[2];
-    assert_eq!(
-        sidebar_hit(&layout, [button[0] + 2.0, button[1] + 2.0]),
-        Some(SidebarHit::Action(action))
     );
     assert_eq!(sidebar_hit(&layout, [0.0, 0.0]), None);
     let scrolled = sidebar_layout(rect, 30, 10);
@@ -380,17 +375,16 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
 }
 
 #[test]
-fn a_block_without_height_has_no_hit_lines_so_quick_actions_stay_clickable() {
+fn a_block_without_height_has_no_hit_lines() {
     // So short that the activity block gets no room at all.
-    let rect = [0.0, 0.0, 240.0, 195.0];
+    let rect = [0.0, 0.0, 240.0, 115.0];
     let state = busy(3, 3);
     let (layout, lines) = state.activity_view(rect);
     assert_eq!(layout.activity[3], 0.0);
     assert!(lines.is_empty());
-    let (button, action) = layout.actions[0];
-    let at = [button[0] + 2.0, button[1] + 2.0];
+    let at = [layout.add[0] + 2.0, layout.add[1] + 2.0];
     assert_eq!(activity_hit(&layout, &lines, at), None);
-    assert_eq!(sidebar_hit(&layout, at), Some(SidebarHit::Action(action)));
+    assert_eq!(sidebar_hit(&layout, at), Some(SidebarHit::NewWorkspace));
     // Whatever lines are passed, none can be hit outside the block.
     let many = activity_window(&state.activity, true, true, 50, [0, 0]).0;
     assert_eq!(activity_hit(&layout, &many, at), None);

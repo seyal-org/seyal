@@ -671,27 +671,6 @@ pub(super) fn keep_visible(first: usize, selected: usize, visible: usize, len: u
 
 // ----------------------------------------------------------------- layout
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum QuickAction {
-    NewTab,
-    SplitRight,
-    Changes,
-    Files,
-}
-
-impl QuickAction {
-    pub(crate) const ALL: [Self; 4] = [Self::NewTab, Self::SplitRight, Self::Changes, Self::Files];
-
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::NewTab => "New tab",
-            Self::SplitRight => "Split right",
-            Self::Changes => "Changes",
-            Self::Files => "Files",
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct SidebarLayout {
     pub header: Rect,
@@ -700,8 +679,7 @@ pub(super) struct SidebarLayout {
     /// (rect, index into the rows) of the rows that are visible.
     pub rows: Vec<(Rect, usize)>,
     pub visible: usize,
-    pub actions: Vec<(Rect, QuickAction)>,
-    /// Where the activity lines go (above the quick actions); `lines` of them fit.
+    /// Where the activity lines go; `lines` of them fit.
     pub activity: Rect,
 }
 
@@ -727,14 +705,24 @@ pub(super) fn sidebar_layout_with(
     let header = [x + pad, y + 6.0, (inner - 30.0).max(0.0), 32.0];
     let add = [x + w - pad - 28.0, y + 6.0, 28.0, 32.0];
     let label = [x + pad, y + 43.0, inner, 13.0];
-    let button_h = 24.0;
-    let actions_h = 2.0 * button_h + 4.0 + 2.0 * 6.0;
-    let actions_top = y + h - actions_h;
-    let rows_top = y + 57.0;
-    let room = (actions_top - rows_top - 2.0 * SIDEBAR_PITCH).max(0.0);
-    let act_h = (activity_lines as f32 * ACT_LINE).min((room / ACT_LINE).floor() * ACT_LINE);
-    let act_top = actions_top - act_h;
-    let visible = (((act_top - rows_top) / SIDEBAR_PITCH).floor().max(0.0)) as usize;
+    let bottom = y + h - 8.0;
+    let capacity = |top: f32| {
+        let room = (bottom - top - 2.0 * SIDEBAR_PITCH - 8.0).max(0.0);
+        let activity = activity_lines.min((room / ACT_LINE).floor() as usize);
+        let visible = ((bottom - top - 8.0 - activity as f32 * ACT_LINE) / SIDEBAR_PITCH)
+            .floor()
+            .max(0.0) as usize;
+        (visible, activity)
+    };
+    let compact_top = y + 40.0;
+    let rows_top = if row_count > capacity(compact_top).0 || row_count == 0 {
+        y + 57.0
+    } else {
+        compact_top
+    };
+    let (visible, activity) = capacity(rows_top);
+    let act_top = rows_top + row_count.min(visible) as f32 * SIDEBAR_PITCH + 8.0;
+    let act_h = activity as f32 * ACT_LINE;
     let first = first.min(row_count.saturating_sub(visible));
     let rows = (first..row_count)
         .take(visible)
@@ -751,31 +739,12 @@ pub(super) fn sidebar_layout_with(
             )
         })
         .collect();
-    let half = ((inner - 4.0) * 0.5).max(0.0);
-    let actions = QuickAction::ALL
-        .into_iter()
-        .enumerate()
-        .map(|(i, action)| {
-            let col = (i % 2) as f32;
-            let row = (i / 2) as f32;
-            (
-                [
-                    x + pad + col * (half + 4.0),
-                    actions_top + 6.0 + row * (button_h + 4.0),
-                    half,
-                    button_h,
-                ],
-                action,
-            )
-        })
-        .collect();
     SidebarLayout {
         header,
         add,
         label,
         rows,
         visible,
-        actions,
         activity: [x + pad, act_top, inner, act_h],
     }
 }
@@ -784,7 +753,6 @@ pub(super) fn sidebar_layout_with(
 pub(super) enum SidebarHit {
     Row(usize),
     NewWorkspace,
-    Action(QuickAction),
     Header,
 }
 
@@ -794,13 +762,6 @@ pub(super) fn sidebar_hit(layout: &SidebarLayout, point: Point) -> Option<Sideba
         .iter()
         .find(|(r, _)| contains(*r, point))
         .map(|(_, i)| SidebarHit::Row(*i))
-        .or_else(|| {
-            layout
-                .actions
-                .iter()
-                .find(|(r, _)| contains(*r, point))
-                .map(|(_, a)| SidebarHit::Action(*a))
-        })
         .or_else(|| contains(layout.add, point).then_some(SidebarHit::NewWorkspace))
         .or_else(|| contains(layout.header, point).then_some(SidebarHit::Header))
 }
@@ -1060,9 +1021,24 @@ impl PanelsState {
         let want = activity_window(&self.activity, agents, bg, usize::MAX, [0, 0])
             .0
             .len();
-        let layout = sidebar_layout_with(rect, self.navigator_len(), self.sidebar_first, want);
+        let hide_background = self.activity.background.is_empty();
+        let layout = sidebar_layout_with(
+            rect,
+            self.navigator_len(),
+            self.sidebar_first,
+            want - usize::from(hide_background),
+        );
         let fit = (layout.activity[3] / ACT_LINE).floor() as usize;
-        let (mut lines, max) = activity_window(&self.activity, agents, bg, fit, self.act_first);
+        let (mut lines, max) = activity_window(
+            &self.activity,
+            agents,
+            bg,
+            fit + usize::from(hide_background),
+            self.act_first,
+        );
+        if hide_background {
+            lines.retain(|line| !matches!(line, ActLine::Header { agents: false, .. }));
+        }
         for line in &mut lines {
             if let ActLine::Agent {
                 dot,

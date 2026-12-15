@@ -6,10 +6,10 @@ use super::{
     App, Overlay, UserEvent,
     accessibility::NavigationTarget,
     panels::{
-        ACT_LINE, ActClick, NavigatorRow, PanelFocus, PanelPlan, Place, QuickAction, RightHit,
-        RightMode, RightPref, SidebarHit, accessible_activity, activity_hit, goto_actions,
-        join_path, keep_visible, navigator_rows, pane_rows, parent_of, parse_activity,
-        parse_changes, parse_entries, plan, right_hit, right_layout, section_of, sidebar_hit,
+        ACT_LINE, ActClick, NavigatorRow, PanelFocus, PanelPlan, Place, RightHit, RightMode,
+        RightPref, SidebarHit, accessible_activity, activity_hit, goto_actions, join_path,
+        keep_visible, navigator_rows, pane_rows, parent_of, parse_activity, parse_changes,
+        parse_entries, plan, right_hit, right_layout, section_of, sidebar_hit,
     },
     scene::contains,
 };
@@ -425,20 +425,6 @@ impl App {
         }
     }
 
-    fn run_quick(&mut self, action: QuickAction) {
-        match action {
-            QuickAction::NewTab => self.new_tab(),
-            QuickAction::SplitRight => {
-                let pane = self.focused.clone();
-                self.action("pane.split", json!({"pane":pane,"dir":"right"}));
-            }
-            QuickAction::Changes => self.toggle_panel("changes"),
-            QuickAction::Files => self.toggle_panel("files"),
-        }
-        self.refresh_panels();
-        self.sync();
-    }
-
     /// Opens the selected changed file's diff in a new pane that pages it.
     fn open_selected_diff(&mut self) {
         let Some(file) = self.panels.selected_file().map(|f| f.path.clone()) else {
@@ -538,7 +524,6 @@ impl App {
             match sidebar_hit(&layout, point) {
                 Some(SidebarHit::Row(i)) => self.activate_sidebar_row(i),
                 Some(SidebarHit::NewWorkspace) => self.new_workspace_prompt(),
-                Some(SidebarHit::Action(action)) => self.run_quick(action),
                 Some(SidebarHit::Header) => self.open_workspace_menu(),
                 _ => self.panels.focus = Some(PanelFocus::Sidebar),
             }

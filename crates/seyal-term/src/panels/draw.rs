@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::chrome::{Icon, icon};
 
 pub(super) fn is_light(colors: ChromeColors) -> bool {
     colors.canvas[0] > 128
@@ -63,9 +64,10 @@ fn draw_workspace(
         colors.muted,
         false,
     );
+    icon(scene, [x + 28.0, y + h * 0.5], Icon::Folder, colors.text);
     label(
         scene,
-        [x + 27.0, y, w - 49.0, h],
+        [x + 41.0, y, w - 62.0, h],
         &workspace.name,
         13.0,
         colors.text,
@@ -99,8 +101,8 @@ pub(in crate::app) fn draw_sidebar(
     label(
         scene,
         [hx + 6.0, hy, hw - 28.0, hh],
-        "Workspaces",
-        13.0,
+        "WORKSPACES",
+        11.0,
         colors.text,
         true,
     );
@@ -168,28 +170,29 @@ pub(in crate::app) fn draw_sidebar(
             );
         }
         let [x, y, w, h] = r;
+        icon(scene, [x + 36.0, y + h * 0.5], Icon::Terminal, colors.muted);
         label(
             scene,
-            [x + 26.0, y, 15.0, h],
-            "›_",
-            10.5,
-            colors.muted,
-            false,
-        );
-        label(
-            scene,
-            [x + 45.0, y, w - 64.0, h],
+            [x + 49.0, y, w - 69.0, h],
             &row.title,
             12.0,
             colors.text,
             row.focused,
         );
+        let status = [x + w - 14.0, y + (h - 7.0) * 0.5, 7.0, 7.0];
         if let Some(dot) = state.dot_for(&row.id) {
-            draw_dot(
+            draw_dot(scene, status, dot, colors);
+        } else {
+            shape(
                 scene,
-                [x + w - 16.0, y + (h - 8.0) * 0.5, 8.0, 8.0],
-                dot,
-                colors,
+                status,
+                3.5,
+                if row.focused {
+                    colors.accent
+                } else {
+                    colors.border
+                },
+                NONE,
             );
         }
     }
@@ -356,24 +359,6 @@ pub(in crate::app) fn draw_sidebar(
                 false,
             ),
         }
-    }
-    for &(r, action) in &layout.actions {
-        let hot = contains(r, pointer);
-        shape(
-            scene,
-            r,
-            8.0,
-            if hot { colors.surface } else { colors.canvas },
-            colors.border,
-        );
-        label(
-            scene,
-            [r[0] + 8.0, r[1], r[2] - 12.0, r[3]],
-            action.label(),
-            11.5,
-            if hot { colors.text } else { colors.muted },
-            false,
-        );
     }
 }
 
