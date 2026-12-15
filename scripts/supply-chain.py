@@ -428,9 +428,9 @@ def self_test():
         expect("unsafe impl rejected", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}), "unsafe impl", results)
         src.write_text("fn f() {}\n")
         for crate in ("seyal-client", "seyal-protocol"):
-            (t / crate / "src/x.rs").write_text("fn f() {\n // SAFETY: none.\n unsafe { libc::getuid() };\n}\n")
-            expect(f"unsafe in an unlisted {crate} file rejected", check_unsafe(t, set()), f"{crate}/src/x.rs", results)
-            (t / crate / "src/x.rs").unlink()
+            (t / "crates" / crate / "src/x.rs").write_text("fn f() {\n // SAFETY: none.\n unsafe { libc::getuid() };\n}\n")
+            expect(f"unsafe in an unlisted {crate} file rejected", check_unsafe(t, set()), f"crates/{crate}/src/x.rs", results)
+            (t / "crates" / crate / "src/x.rs").unlink()
     # exception ledger
     exp = lambda d: datetime.date.today() + datetime.timedelta(days=d)
     ok = {"kind": "advisory", "id": "RUSTSEC-2000-0001", "rationale": "r", "owner": "o", "expires": exp(30)}

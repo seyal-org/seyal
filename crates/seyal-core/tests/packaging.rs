@@ -147,7 +147,7 @@ fn install_and_uninstall_are_offline_verified_reversible_and_touch_nothing_else(
         assert!(
             std::fs::read_link(&link)
                 .unwrap()
-                .starts_with(prefix.join("lib/crates/seyal-core/9.1.0"))
+                .starts_with(prefix.join("lib/seyal-core/9.1.0"))
         );
         assert_ne!(
             std::fs::metadata(&link).unwrap().permissions().mode() & 0o111,
@@ -184,13 +184,9 @@ fn install_and_uninstall_are_offline_verified_reversible_and_touch_nothing_else(
     assert!(
         std::fs::read_link(prefix.join("bin/seyald"))
             .unwrap()
-            .starts_with(prefix.join("lib/crates/seyal-core/9.2.0"))
+            .starts_with(prefix.join("lib/seyal-core/9.2.0"))
     );
-    assert!(
-        prefix
-            .join("lib/crates/seyal-core/9.1.0/bin/seyald")
-            .exists()
-    );
+    assert!(prefix.join("lib/seyal-core/9.1.0/bin/seyald").exists());
     // Shell profiles, and the user's data, are exactly as they were.
     for (p, b) in profiles.iter().zip(&before) {
         assert_eq!(&digest(p), b, "{} changed", p.display());
@@ -214,7 +210,7 @@ fn install_and_uninstall_are_offline_verified_reversible_and_touch_nothing_else(
     );
     assert_eq!(c, 0, "{o}");
     assert!(
-        prefix.join("lib/crates/seyal-core/9.1.0").exists(),
+        prefix.join("lib/seyal-core/9.1.0").exists(),
         "dry run removes nothing"
     );
     assert_eq!(
@@ -227,8 +223,8 @@ fn install_and_uninstall_are_offline_verified_reversible_and_touch_nothing_else(
         0
     );
     assert!(
-        !prefix.join("lib/crates/seyal-core/9.1.0").exists()
-            && prefix.join("lib/crates/seyal-core/9.2.0").exists()
+        !prefix.join("lib/seyal-core/9.1.0").exists()
+            && prefix.join("lib/seyal-core/9.2.0").exists()
     );
     assert!(
         prefix.join("bin/seyald").exists(),
@@ -325,11 +321,7 @@ fn a_tampered_archive_is_refused_and_a_foreign_command_is_never_replaced() {
         std::fs::read_to_string(prefix.join("bin/seyalctl")).unwrap(),
         "#!/bin/sh\necho mine\n"
     );
-    assert!(
-        prefix
-            .join("lib/crates/seyal-core/9.4.0/bin/seyalctl")
-            .exists()
-    );
+    assert!(prefix.join("lib/seyal-core/9.4.0/bin/seyalctl").exists());
     // Uninstall leaves the foreign file alone.
     assert_eq!(
         sh(
@@ -760,12 +752,12 @@ fn native_packages_carry_the_same_versioned_files_and_links() {
     )
     .to_string();
     assert!(
-        data.contains("usr/lib/crates/seyal-core/9.6.0/bin/seyald")
-            && data.contains("usr/lib/crates/seyal-core/9.6.0/SBOM.cdx.json"),
+        data.contains("usr/lib/seyal-core/9.6.0/bin/seyald")
+            && data.contains("usr/lib/seyal-core/9.6.0/SBOM.cdx.json"),
         "{data}"
     );
     assert!(
-        data.contains("usr/bin/seyalctl -> /usr/lib/crates/seyal-core/9.6.0/bin/seyalctl"),
+        data.contains("usr/bin/seyalctl -> /usr/lib/seyal-core/9.6.0/bin/seyalctl"),
         "{data}"
     );
     assert!(data.contains("uninstall.sh"), "{data}");
@@ -780,7 +772,7 @@ fn native_packages_carry_the_same_versioned_files_and_links() {
             .unwrap();
         let l = String::from_utf8_lossy(&l.stdout).to_string();
         assert!(
-            l.contains("lib/crates/seyal-core/9.6.0/bin/seyald") && l.contains("bin/seyal-mcp"),
+            l.contains("lib/seyal-core/9.6.0/bin/seyald") && l.contains("bin/seyal-mcp"),
             "{l}"
         );
     }
@@ -815,7 +807,7 @@ fn the_deb_installs_and_removes_with_the_real_package_manager() {
     );
     assert_eq!(c, 0, "{o}");
     let script = "set -e; dpkg -i /pkgs/*.deb >/dev/null; dpkg -s seyal-core | grep -q '^Version: 9.7.0'; \
-                  test -L /usr/bin/seyalctl; test -f /usr/lib/crates/seyal-core/9.7.0/SBOM.cdx.json; \
+                  test -L /usr/bin/seyalctl; test -f /usr/lib/seyal-core/9.7.0/SBOM.cdx.json; \
                   dpkg -L seyal-core | grep -q uninstall.sh; dpkg -r seyal-core >/dev/null; \
                   test ! -e /usr/lib/seyal-core; test ! -e /usr/bin/seyalctl; echo DEB-OK";
     let r = Command::new("docker")

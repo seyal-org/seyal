@@ -53,11 +53,16 @@ copied=none
 
 # Build (locked) the products and, if the revision lacks it, the PTY example from this repo.
 if [ "$build" = 1 ]; then
-    if [ ! -f "$tree/crates/seyal-core/examples/pty_flood.rs" ]; then
-        mkdir -p "$tree/crates/seyal-core/examples"
-        cp "$here/crates/seyal-core/examples/pty_flood.rs" "$tree/crates/seyal-core/examples/" || die "cannot copy the PTY example"
-        copied="crates/seyal-core/examples/pty_flood.rs copied untracked from $(git -C "$here" rev-parse --short=12 HEAD)"
-        echo "perf-baseline: copied crates/seyal-core/examples/pty_flood.rs into $tree (untracked; the revision is unchanged)"
+    if [ -d "$tree/crates/seyal-core" ]; then
+        core_dir=crates/seyal-core
+    else
+        core_dir=seyal-core
+    fi
+    if [ ! -f "$tree/$core_dir/examples/pty_flood.rs" ]; then
+        mkdir -p "$tree/$core_dir/examples"
+        cp "$here/crates/seyal-core/examples/pty_flood.rs" "$tree/$core_dir/examples/" || die "cannot copy the PTY example"
+        copied="$core_dir/examples/pty_flood.rs copied untracked from $(git -C "$here" rev-parse --short=12 HEAD)"
+        echo "perf-baseline: copied $core_dir/examples/pty_flood.rs into $tree (untracked; the revision is unchanged)"
     fi
     echo "perf-baseline: building $sha with rustc $chan (log: $out/build.log)"
     # with-zig.sh re-enters its own directory, so pass the tree explicitly.

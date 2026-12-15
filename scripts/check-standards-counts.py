@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The debt counts in docs/rust-standards.md are measured, never stale (ARCH-F19-13).
 
-Measured on shipped code only: `seyal-*/src` without test-only files (`tests.rs`, `*_tests.rs`),
+Measured on shipped code only: `crates/seyal-*/src` without test-only files (`tests.rs`, `*_tests.rs`),
 comments and string literals blanked, and each `#[cfg(test)]` ITEM removed (not the rest of the
 file). Definitions (the same words are in docs/rust-standards.md):
   result-string    named `fn`s (also trait methods) whose return type is `Result<_, String>` or
@@ -9,7 +9,7 @@ file). Definitions (the same words are in docs/rust-standards.md):
                    `type R<T> = Result<T, String>` (the alias file and the files of its module
                    directory). Closures and `dyn Fn` types are not counted.
   unsafe-blocks    `unsafe { .. }` blocks in the same code (clippy requires SAFETY comments)
-  unsafe-in-tests  `unsafe { .. }` blocks in `seyal-*/tests` (whole files)
+  unsafe-in-tests  `unsafe { .. }` blocks in `crates/seyal-*/tests` (whole files)
 The doc carries `<!-- count:NAME=N -->` markers. The check fails when a marker differs from the
 measurement: growth is a rule violation, a drop means the doc must be updated to the new number.
 The same numbers live in `scripts/standards-baseline.txt` (`NAME=N` lines). The measurement must equal
@@ -203,7 +203,7 @@ def string_result_fns(code, aliases):
 
 
 def shipped_files(root):
-    for p in sorted(Path(root).glob("seyal-*/src/**/*.rs")):
+    for p in sorted(Path(root).glob("crates/seyal-*/src/**/*.rs")):
         if p.name == "tests.rs" or p.name.endswith("_tests.rs") or "target" in p.parts:
             continue
         yield p
@@ -225,7 +225,7 @@ def measure(root):
         totals["result-string"] += string_result_fns(text, aliases)
         totals["unsafe-blocks"] += len(UNSAFE.findall(text))
     totals["unsafe-in-tests"] = sum(
-        len(UNSAFE.findall(blank(p.read_text()))) for p in root.glob("seyal-*/tests/**/*.rs")
+        len(UNSAFE.findall(blank(p.read_text()))) for p in root.glob("crates/seyal-*/tests/**/*.rs")
     )
     return totals
 
@@ -239,7 +239,7 @@ def text_problems(root):
         for n, line in enumerate(p.read_text().splitlines(), 1):
             if re.search(r"/Users/(?!Shared/)[A-Za-z0-9._-]+/|/home/[a-z][A-Za-z0-9._-]*/", line):
                 errs.append(f"{p.relative_to(root)}:{n}: a home-directory path; use a placeholder such as <repository>")
-    for p in sorted(Path(root).glob("seyal-*/**/*.rs")):
+    for p in sorted(Path(root).glob("crates/seyal-*/**/*.rs")):
         if "target" in p.parts:
             continue
         for n, line in enumerate(p.read_text().splitlines(), 1):

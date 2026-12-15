@@ -14,10 +14,10 @@ if grep -nE 'seyal-(core|term|client|protocol)|path *=' "$root/crates/seyal-brow
 [ -n "${RUSTUP_TOOLCHAIN:-}" ] || RUSTUP_TOOLCHAIN=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$root/rust-toolchain.toml"); export RUSTUP_TOOLCHAIN
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/seyal-core" "$tmp/seyal-protocol" "$tmp/seyal-client" "$tmp/seyal-browser"
-(cd "$root/seyal-core" && tar --exclude target -cf - .) | (cd "$tmp/seyal-core" && tar xf -)
-(cd "$root/seyal-protocol" && tar --exclude target -cf - .) | (cd "$tmp/seyal-protocol" && tar xf -)
-(cd "$root/seyal-client" && tar --exclude target -cf - .) | (cd "$tmp/seyal-client" && tar xf -)
-(cd "$root/seyal-browser" && tar --exclude target -cf - .) | (cd "$tmp/seyal-browser" && tar xf -)
+(cd "$root/crates/seyal-core" && tar --exclude target -cf - .) | (cd "$tmp/seyal-core" && tar xf -)
+(cd "$root/crates/seyal-protocol" && tar --exclude target -cf - .) | (cd "$tmp/seyal-protocol" && tar xf -)
+(cd "$root/crates/seyal-client" && tar --exclude target -cf - .) | (cd "$tmp/seyal-client" && tar xf -)
+(cd "$root/crates/seyal-browser" && tar --exclude target -cf - .) | (cd "$tmp/seyal-browser" && tar xf -)
 # Crates adopt the root [workspace.lints]; a copy has no workspace, so inline the table.
 for crate in seyal-protocol seyal-client seyal-browser seyal-core; do
 python3 -I - "$root/Cargo.toml" "$tmp/$crate/Cargo.toml" <<'PY'

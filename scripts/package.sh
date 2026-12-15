@@ -6,7 +6,7 @@ root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 os=$(uname -s | tr A-Z a-z); arch=$(uname -m); mkdir -p dist
 build() { # <package> <bins...>
   pkg=$1; shift
-  ver=$(sed -n 's/^version = "\(.*\)"/\1/p' "$pkg/Cargo.toml" | head -1)
+  ver=$(sed -n 's/^version = "\(.*\)"/\1/p' "crates/$pkg/Cargo.toml" | head -1)
   sh crates/seyal-core/scripts/with-zig.sh cargo build --release --locked -p "$pkg"
   name="$pkg-$ver-$os-$arch"; stage=$(mktemp -d)/$name; mkdir -p "$stage"
   for b in "$@"; do cp "target/release/$b" "$stage/"; done

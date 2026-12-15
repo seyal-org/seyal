@@ -110,7 +110,7 @@ def check(root):
             text = re.sub(rf'{shared}\s*=\s*\{{\s*path\s*=\s*"\.\./{shared}"\s*(,\s*optional\s*=\s*true\s*)?\}}', "", text)
         if re.search(r"seyal-term|\.\./", text):
             errors.append(f"{rel(m)}: core manifest names seyal-term or a sibling path other than seyal-protocol, seyal-client and seyal-browser")
-    cl = root / "seyal-client"
+    cl = root / "crates/seyal-client"
     if (cl / "Cargo.toml").exists():
         deps = re.sub(r"seyal-protocol\s*=\s*\{\s*path\s*=\s*[\"']\.\./seyal-protocol[\"']\s*\}", "", (cl / "Cargo.toml").read_text())
         if re.search(r"seyal-(core|term)|path\s*=", deps):
@@ -119,13 +119,13 @@ def check(root):
         if re.search(r"\bseyal_(core|term)\b", re.sub(r"//[^\n]*", "", p.read_text())):
             errors.append(f"{rel(p)}: seyal-client names seyal-core or seyal-term")
     # The browser engine depends on no Seyal crate: the runtime embeds it, never the reverse.
-    br = root / "seyal-browser"
+    br = root / "crates/seyal-browser"
     if (br / "Cargo.toml").exists() and re.search(r"seyal-(core|term|client|protocol)|path\s*=", (br / "Cargo.toml").read_text()):
         errors.append("crates/seyal-browser/Cargo.toml: the browser engine depends on a Seyal crate or a path")
     for p in sorted((br / "src").rglob("*.rs")) if br.exists() else []:
         if re.search(r"\bseyal_(core|term|client|protocol)\b", re.sub(r"//[^\n]*", "", p.read_text())):
             errors.append(f"{rel(p)}: seyal-browser names another Seyal crate")
-    proto = root / "seyal-protocol"
+    proto = root / "crates/seyal-protocol"
     if (proto / "Cargo.toml").exists() and re.search(r"seyal-(core|term|client)|path\s*=", (proto / "Cargo.toml").read_text()):
         errors.append("crates/seyal-protocol/Cargo.toml: the contract crate depends on a Seyal crate or a path")
     for p in sorted([*(proto / "src").rglob("*.rs"), *proto.glob("build.rs")]):
@@ -135,7 +135,7 @@ def check(root):
         for pattern, why in PROTOCOL_FORBIDDEN:
             if re.search(pattern, code):
                 errors.append(f"{rel(p)}: seyal-protocol {why}")
-    for p in sorted((root / "seyal-core").rglob("*.rs")):
+    for p in sorted((root / "crates/seyal-core").rglob("*.rs")):
         if "target" in p.parts:
             continue
         if re.search(r"\bseyal_term\b", p.read_text()):
@@ -145,7 +145,7 @@ def check(root):
         if "::" not in path:
             errors.append(f"scripts/check-boundaries.py: EMBEDDED entry {path!r} names a whole module; list exact items")
     if True:
-        for p in sorted(q for q in (root / "seyal-term").rglob("*.rs") if "target" not in q.parts):
+        for p in sorted(q for q in (root / "crates/seyal-term").rglob("*.rs") if "target" not in q.parts):
             text = p.read_text()
             if HEAD.search(text):
                 errors.append(f"{rel(p)}: bare `seyal_core` use; name the module path")
@@ -172,7 +172,7 @@ def check(root):
                 errors.append(f"docs/architecture.md: {sym} not found in {m.group(1)}")
     errors += runtime_note_errors(root)
     for token, prefixes in CONFINED.items():
-        for p in sorted((root / "seyal-core").rglob("*.rs")):
+        for p in sorted((root / "crates/seyal-core").rglob("*.rs")):
             if "target" in p.parts or rel(p).startswith(prefixes):
                 continue
             if re.search(rf"\b{token}\b", p.read_text()):

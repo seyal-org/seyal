@@ -4,7 +4,7 @@
 A previous sweep that matched names by pid in the shared temporary directory deleted unrelated
 user files. Rules (run by `make check`; `selftest` proves each rule can fail):
 
-1. Test code is `seyal-*/tests/**/*.rs` and, in `seyal-*/src`, every `#[cfg(test)]`/`#[test]`
+1. Test code is `crates/seyal-*/tests/**/*.rs` and, in `crates/seyal-*/src`, every `#[cfg(test)]`/`#[test]`
    region (from the first such line to the end of the file) and every `tests.rs`/`*_tests.rs`
    file. In it, deletion is banned: `remove_dir_all`, `remove_dir_recursive`, `fs_extra`,
    `Command::new("rm"|"/bin/rm"|"find"|...)`, a `-delete` argument, a shell string with `rm -r...`
@@ -176,10 +176,10 @@ def stray_files(root):
 
 def check_tree(root):
     errs = stray_files(root)
-    commons = set(root.glob("seyal-*/tests/common/mod.rs"))
+    commons = set(root.glob("crates/seyal-*/tests/common/mod.rs"))
     for common in sorted(commons):
         errs += check_common(common, common.read_text())
-    files = sorted(set(root.glob("seyal-*/tests/**/*.rs")) | set(root.glob("seyal-*/src/**/*.rs")))
+    files = sorted(set(root.glob("crates/seyal-*/tests/**/*.rs")) | set(root.glob("crates/seyal-*/src/**/*.rs")))
     for f in files:
         if f in commons:  # exactly the files check_common examined; any other common/mod.rs is scanned
             continue

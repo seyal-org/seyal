@@ -234,7 +234,7 @@ fn an_existing_zig_that_is_not_the_pinned_one_is_replaced_not_trusted() {
     // A copy of the script in a private tree, a fake `zig` that is the wrong version, and a
     // `curl` that fails: the script must say it reinstalls, never run the fake.
     let base = common::unique_dir("zig");
-    let scripts = base.join("crates/seyal-core/scripts");
+    let scripts = base.join("seyal-core/scripts");
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::write(
         scripts.join("with-zig.sh"),
@@ -253,7 +253,7 @@ fn an_existing_zig_that_is_not_the_pinned_one_is_replaced_not_trusted() {
             "x86_64"
         },
     );
-    let dir = base.join(format!("crates/seyal-core/.tools/zig-{arch}-{os}-0.15.2"));
+    let dir = base.join(format!("seyal-core/.tools/zig-{arch}-{os}-0.15.2"));
     std::fs::create_dir_all(&dir).unwrap();
     let put = |p: &std::path::Path, body: &str| {
         std::fs::write(p, body).unwrap();
@@ -283,7 +283,7 @@ fn an_existing_zig_that_is_not_the_pinned_one_is_replaced_not_trusted() {
         !out.status.success(),
         "the failed download must stop the script"
     );
-    // The fake writes `../FAKE-RAN` from `crates/seyal-core/`: that is `<base>/FAKE-RAN`.
+    // The fake writes `../FAKE-RAN` from `seyal-core/`: that is `<base>/FAKE-RAN`.
     assert!(
         !base.join("FAKE-RAN").exists(),
         "the untrusted binary was executed"

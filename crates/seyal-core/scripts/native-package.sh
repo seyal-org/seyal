@@ -2,8 +2,8 @@
 # Native packages from an unpacked seyal-core archive (see package.sh): a macOS .pkg (pkgbuild) and
 # a Debian .deb (built here with ar and tar, no dpkg needed). Both are unsigned: signing and
 # notarization are a release step. Files go under /usr/local (pkg) or /usr (deb); the command links
-# in bin/ point into lib/crates/seyal-core/<version>/. Removal: `dpkg -r seyal-core`, or for the .pkg run
-# the installed lib/crates/seyal-core/<version>/uninstall.sh.
+# in bin/ point into lib/seyal-core/<version>/. Removal: `dpkg -r seyal-core`, or for the .pkg run
+# the installed lib/seyal-core/<version>/uninstall.sh.
 #   native-package.sh --archive-dir DIR --out DIR [--kind pkg|deb|all]
 set -eu
 dir=""; out=""; kind=all
@@ -18,13 +18,13 @@ done
 [ -f "$dir/VERSION" ] && [ -n "$out" ] || { echo "usage: native-package.sh --archive-dir DIR --out DIR [--kind pkg|deb|all]" >&2; exit 2; }
 ver=$(cat "$dir/VERSION"); mkdir -p "$out"
 layout() { # <root> <prefix inside root>
-  r=$1; p=$2; d="$r$p/lib/crates/seyal-core/$ver"
+  r=$1; p=$2; d="$r$p/lib/seyal-core/$ver"
   mkdir -p "$d/bin" "$r$p/bin"
   cp "$dir"/bin/* "$d/bin/"
   cp "$dir/VERSION" "$dir/uninstall.sh" "$d/"
   for f in SBOM.cdx.json THIRD_PARTY_NOTICES.txt PROVENANCE.json LICENSE; do [ -f "$dir/$f" ] && cp "$dir/$f" "$d/" || true; done
-  { for c in seyald seyalctl seyal-mcp; do echo "$p/lib/crates/seyal-core/$ver/bin/$c"; done; } > "$d/INSTALLED"
-  for c in seyald seyalctl seyal-mcp; do ln -sfn "$p/lib/crates/seyal-core/$ver/bin/$c" "$r$p/bin/$c"; done
+  { for c in seyald seyalctl seyal-mcp; do echo "$p/lib/seyal-core/$ver/bin/$c"; done; } > "$d/INSTALLED"
+  for c in seyald seyalctl seyal-mcp; do ln -sfn "$p/lib/seyal-core/$ver/bin/$c" "$r$p/bin/$c"; done
 }
 made=""
 if [ "$kind" = pkg ] || [ "$kind" = all ]; then
