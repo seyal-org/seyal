@@ -142,6 +142,31 @@ pub(super) struct PaneRow {
     pub status_source: Option<String>,
 }
 
+impl PaneRow {
+    pub(super) fn process_description(
+        &self,
+        show_process: bool,
+        show_status: bool,
+    ) -> Option<String> {
+        let process = self.process.as_deref().filter(|_| show_process);
+        let status = self.status.filter(|_| show_status).map(|status| {
+            let source = match self.status_source.as_deref() {
+                Some("shell_integration") => "shell report",
+                Some("agent_report") => "agent report",
+                Some("runtime_approval") => "runtime approval request",
+                Some("session_exit") => "session exit",
+                _ => return status.label().to_owned(),
+            };
+            format!("{} ({source})", status.label())
+        });
+        match (process, status) {
+            (Some(process), Some(status)) => Some(format!("Process {process} · {status}")),
+            (Some(process), None) => Some(format!("Process {process}")),
+            (None, status) => status,
+        }
+    }
+}
+
 /// Keeps printable text only: what a terminal wrote may not carry controls into a label.
 pub(super) fn plain(text: &str, max: usize) -> String {
     text.chars()
@@ -1145,21 +1170,6 @@ impl PanelsState {
                 shorten_path(path, 36)
             }
         })
-    }
-
-    pub(super) fn workspace_attention(&self, workspace: &str) -> Option<Dot> {
-        let mut attention = None;
-        for agent in &self.activity.agents {
-            let Some(place) = agent.place.as_ref().filter(|p| p.workspace == workspace) else {
-                continue;
-            };
-            match self.dot_for(&place.pane) {
-                Some(Dot::Blocked) => return Some(Dot::Blocked),
-                Some(Dot::Unseen) => attention = Some(Dot::Unseen),
-                _ => {}
-            }
-        }
-        attention
     }
 
     /// The sidebar layout and the activity lines that fit in it.

@@ -9,8 +9,7 @@ pub(super) struct AccessiblePane {
     pub(super) title: String,
     /// The title of the tab holding the pane.
     pub(super) tab: String,
-    /// The agent in the pane: its name and state words, if one runs there.
-    pub(super) agent: Option<String>,
+    pub(super) process_description: Option<String>,
 }
 /// The side panels and the tab strip, as a screen reader sees them.
 #[derive(Clone, Copy)]
@@ -130,7 +129,7 @@ pub(super) fn accessibility_tree(
         zoomed,
         title,
         tab,
-        agent,
+        process_description,
     } in panes
     {
         let base = ids.pane_base(name);
@@ -152,8 +151,8 @@ pub(super) fn accessibility_tree(
         if *zoomed {
             state.push("Zoomed".to_owned());
         }
-        if let Some(agent) = agent {
-            state.push(format!("Agent {}", safe_text(agent, 120)));
+        if let Some(process) = process_description {
+            state.push(safe_text(process, 160));
         }
         pane.set_description(state.join(". "));
         let row_ids: Vec<_> = (0..screen.rows.len())
@@ -480,9 +479,6 @@ impl AccessibilityIds {
                     if let Some(detail) = state.workspace_detail(w) {
                         name.push_str(&format!(", {detail}"));
                     }
-                    if let Some(dot) = state.workspace_attention(&w.id) {
-                        name.push_str(&format!(", agent {}", dot.word()));
-                    }
                     (NavigationTarget::Workspace(w.id.clone()), name, w.active)
                 }
                 panels::NavigatorRow::Tab(tab) => {
@@ -499,22 +495,9 @@ impl AccessibilityIds {
                 }
                 panels::NavigatorRow::Pane(pane) => {
                     let mut name = format!("{}, workspace {}", pane.title, pane.workspace);
-                    if let Some(process) = &pane.process {
-                        name.push_str(&format!(", {process}"));
-                    }
-                    if let Some(status) = pane.status {
-                        name.push_str(&format!(", {}", status.label()));
-                    }
                     if let Some(row) = state.rows.iter().find(|row| row.pane == pane.id) {
-                        if let Some(source) = &row.status_source {
-                            let evidence = match source.as_str() {
-                                "shell_integration" => "shell report",
-                                "agent_report" => "agent report",
-                                "runtime_approval" => "runtime approval request",
-                                "session_exit" => "session exit",
-                                _ => "status source unspecified",
-                            };
-                            name.push_str(&format!(", {evidence}"));
+                        if let Some(process) = row.process_description(true, true) {
+                            name.push_str(&format!(", {process}"));
                         }
                         if row.folder != pane.title {
                             name.push_str(&format!(", {}", row.folder));
@@ -522,16 +505,6 @@ impl AccessibilityIds {
                         if let Some(branch) = &row.branch {
                             name.push_str(&format!(", branch {branch}"));
                         }
-                        if let Some(agent) = &row.agent {
-                            name.push_str(&format!(
-                                ", agent {} {}, {}",
-                                agent.name,
-                                panels::state_text(&agent.state).to_lowercase(),
-                                panels::evidence_text(&agent.source).to_lowercase()
-                            ));
-                        }
-                    } else if let Some(dot) = state.dot_for(&pane.id) {
-                        name.push_str(&format!(", agent {}", dot.word()));
                     }
                     (NavigationTarget::Pane(pane.id.clone()), name, pane.focused)
                 }

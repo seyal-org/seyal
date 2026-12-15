@@ -106,11 +106,6 @@ impl Dot {
         }
     }
 
-    /// The more urgent of two (for a tab holding several agents).
-    pub(crate) fn max(self, other: Dot) -> Dot {
-        if other > self { other } else { self }
-    }
-
     pub(crate) fn word(self) -> &'static str {
         match self {
             Dot::Blocked => "needs you",

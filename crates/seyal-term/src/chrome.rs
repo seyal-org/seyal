@@ -71,7 +71,6 @@ pub(super) const LOCAL_HOST: &str = if cfg!(target_os = "macos") {
 pub(super) enum Icon {
     Sidebar,
     Terminal,
-    Folder,
     TabLayout,
     ChevronRight,
     ChevronDown,
@@ -129,10 +128,6 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
         Icon::ChevronDown => {
             diagonal(scene, -4.0, -2.0, 0.0, 2.0);
             diagonal(scene, 0.0, 2.0, 4.0, -2.0);
-        }
-        Icon::Folder => {
-            shape(scene, [x - 7.0, y - 5.5, 7.0, 5.0], 1.5, NONE, color);
-            shape(scene, [x - 7.0, y - 3.5, 14.0, 9.0], 2.0, NONE, color);
         }
         Icon::TabLayout => {
             bar(scene, [-6.0, -5.0, 12.0, 3.2]);

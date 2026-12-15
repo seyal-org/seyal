@@ -190,12 +190,6 @@ impl App {
                 })
                 .or(process)
                 .unwrap_or("Shell");
-            let agent = self.panels.dot_for(&view.pane).map(|dot| {
-                let name = metadata
-                    .and_then(|row| row.agent.as_ref())
-                    .map_or("agent", |agent| agent.name.as_str());
-                format!("{name} {}", dot.word())
-            });
             accessible_panes.push(AccessiblePane {
                 id: view.pane.clone(),
                 screen: Arc::clone(&snap.screen),
@@ -203,7 +197,12 @@ impl App {
                 zoomed: self.zoomed(&view.pane),
                 title: title.to_owned(),
                 tab: active_tab_title.clone(),
-                agent,
+                process_description: metadata.and_then(|row| {
+                    row.process_description(
+                        self.appearance.show_process,
+                        self.appearance.show_status,
+                    )
+                }),
             });
             let cwd = snap
                 .screen

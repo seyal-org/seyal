@@ -8,7 +8,7 @@ fn accessible_test_pane(screen: Screen) -> AccessiblePane {
         zoomed: false,
         title: "Shell".into(),
         tab: "Terminal".into(),
-        agent: None,
+        process_description: None,
     }
 }
 
@@ -155,7 +155,7 @@ fn tabs_are_a_tab_list_with_selection_and_the_pane_states_its_place_focus_zoom_a
     pane.zoomed = true;
     pane.title = "build".into();
     pane.tab = "work".into();
-    pane.agent = Some("claude needs you".into());
+    pane.process_description = Some("Process claude · Awaiting input (agent report)".into());
     let tabs = [
         AccessibleTab {
             key: "t1".into(),
@@ -220,7 +220,9 @@ fn tabs_are_a_tab_list_with_selection_and_the_pane_states_its_place_focus_zoom_a
     assert_eq!(pane.role(), Role::Pane);
     assert_eq!(
         pane.description(),
-        Some("Title build. In tab work. Focused. Zoomed. Agent claude needs you")
+        Some(
+            "Title build. In tab work. Focused. Zoomed. Process claude · Awaiting input (agent report)"
+        )
     );
     assert_eq!(update.focus, update.nodes[1].0);
 }
@@ -231,7 +233,7 @@ fn text_from_programs_reaches_the_reader_with_no_raw_bidi_zero_width_or_control_
     let mut pane = accessible_test_pane(screen_with(hostile));
     pane.title = hostile.into();
     pane.tab = hostile.into();
-    pane.agent = Some(hostile.into());
+    pane.process_description = Some(hostile.into());
     let tab = AccessibleTab {
         key: "t1".into(),
         label: hostile.into(),
