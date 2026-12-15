@@ -696,6 +696,7 @@ fn run(
     let mut carried = false;
     let mut pending: Option<Msg> = None;
     let mut last_publish = std::time::Instant::now();
+    let mut awaiting_input_echo = false;
     // Since when the program has been mid synchronized update.
     let mut repaint_since: Option<std::time::Instant> = None;
     while !done {
@@ -718,6 +719,7 @@ fn run(
             },
         };
         let mut dirty = false;
+        let mut input_echo = false;
         let mut eof = false;
         let mut msg = Some(first);
         let mut batch = 0;
@@ -726,6 +728,7 @@ fn run(
             batch += 1;
             match m {
                 Msg::Output(bytes) => {
+                    input_echo |= std::mem::take(&mut awaiting_input_echo);
                     engine.feed(&bytes);
                     let reply = engine.take_replies();
                     if !reply.is_empty() {
@@ -745,14 +748,14 @@ fn run(
                 }
                 Msg::Key(k) => {
                     if let Ok(b) = engine.encode_key(&k) {
-                        let _ = writer.write_all(&b);
+                        awaiting_input_echo |= !b.is_empty() && writer.write_all(&b).is_ok();
                     }
                     // Typing returns the view to the live screen.
                     engine.scroll(Scroll::Bottom);
                     dirty = true;
                 }
                 Msg::Raw(b) => {
-                    let _ = writer.write_all(&b);
+                    awaiting_input_echo |= !b.is_empty() && writer.write_all(&b).is_ok();
                 }
                 Msg::Paste(t) => {
                     if let Ok(b) = engine.encode_paste(&t) {
@@ -880,10 +883,12 @@ fn run(
         }
         // A short gap between read chunks is common even under a flood. Wait on
         // the channel until the next frame deadline instead of rebuilding the
-        // screen for each gap. Incoming input wakes the engine immediately.
+        // screen for each gap. Publish the first output after input immediately
+        // so interactive echo does not depend on the host's timer granularity.
         carried |= dirty;
         let until_publish = PUBLISH_GAP.saturating_sub(last_publish.elapsed());
         if carried
+            && !input_echo
             && !eof
             && !done
             && !until_publish.is_zero()

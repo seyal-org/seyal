@@ -135,16 +135,12 @@ fn a_submodule_git_dir_that_names_another_common_dir_is_scanned_there() {
     std::fs::write(g.join("config"), "[core]\n\trepositoryformatversion = 0\n").unwrap();
     std::fs::write(g.join("commondir"), format!("{}\n", evilc.display())).unwrap();
     std::fs::write(sup.join("s/a.txt"), "dirty\n").unwrap();
-    // Control: plain git in the submodule reads the other common dir's config and runs it.
-    let _ = Command::new("git")
-        .current_dir(sup.join("s"))
-        .args(["status", "--porcelain"])
-        .output();
-    assert!(
-        !marks(&m).is_empty(),
-        "control: git did not use the other common dir"
+    // Verify the config source directly. Whether git status invokes a clean
+    // filter also depends on its worktree and index refresh decisions.
+    assert_eq!(
+        git(&sup.join("s"), &["config", "--get", "filter.x.clean"]),
+        s.to_str().unwrap()
     );
-    clear(&m);
     let f = gitsafe::inspect(&sup);
     assert!(f.config.iter().any(|k| k == "filter.x.clean"), "{f:?}");
     let _ = gitsafe::git(sup.to_str().unwrap(), &["status", "--porcelain"]);
