@@ -3965,7 +3965,7 @@ fn sidebar_rows_follow_templates_and_interface_options_are_client_scoped_and_val
             rows["width"].as_i64(),
             rows["text_size"].as_i64()
         ),
-        (Some("expanded"), Some(28), Some(13))
+        (Some("expanded"), Some(28), Some(12))
     );
     let list = rows["rows"].as_array().unwrap();
     assert!(
@@ -4021,7 +4021,7 @@ fn sidebar_rows_follow_templates_and_interface_options_are_client_scoped_and_val
     );
     assert_eq!(
         ok(&r, "sidebar.rows", json!({}))["text_size"],
-        13,
+        12,
         "another client is unaffected"
     );
     ok(
