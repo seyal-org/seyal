@@ -1019,7 +1019,12 @@ fn workspace_context_menu_includes_id_and_only_a_configured_directory() {
     ));
     assert_eq!(
         app.panels.workspace_menu.as_ref().unwrap().actions,
-        [RenameWorkspace, CloseWorkspace, CopyWorkspaceId]
+        [
+            RenameWorkspace,
+            ChangeWorkspaceColor,
+            CloseWorkspace,
+            CopyWorkspaceId
+        ]
     );
     app.finish_workspace_menu(None);
 
@@ -1036,6 +1041,7 @@ fn workspace_context_menu_includes_id_and_only_a_configured_directory() {
         app.panels.workspace_menu.as_ref().unwrap().actions,
         [
             RenameWorkspace,
+            ChangeWorkspaceColor,
             CloseWorkspace,
             CopyWorkspaceId,
             RevealDirectory

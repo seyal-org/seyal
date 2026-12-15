@@ -52,12 +52,12 @@ impl App {
                 .as_f64()
                 .map_or(default, |n| n as f32)
         };
-        let cells = number(self, "ui.sidebar_width", 28.0);
+        let cells = number(self, "ui.sidebar_width", 32.0);
         self.panels.sidebar_width = cells * (174.0 / 28.0);
         self.panels.sidebar_metrics = super::panels::SidebarMetrics {
             padding: number(self, "ui.sidebar_padding", 7.0),
             spacing: number(self, "ui.sidebar_spacing", 4.0),
-            text: self.appearance.metrics.text_size,
+            text: self.appearance.metrics.sidebar_title_size(),
         };
         self.panels.pref = RightPref::parse(&setting(self, "ui.right_panel"));
         self.panels.mode = if self.panels.pref == RightPref::Files {
@@ -691,7 +691,12 @@ impl App {
         use super::panels::{SidebarMenu, SidebarMenuAction::*};
         let actions = match &target {
             NavigationTarget::Workspace(id) => {
-                let mut actions = vec![RenameWorkspace, CloseWorkspace, CopyWorkspaceId];
+                let mut actions = vec![
+                    RenameWorkspace,
+                    ChangeWorkspaceColor,
+                    CloseWorkspace,
+                    CopyWorkspaceId,
+                ];
                 if cfg!(unix) && self.workspace_directory(id).is_some() {
                     actions.push(RevealDirectory);
                 }
@@ -782,6 +787,9 @@ impl App {
         {
             match (action, menu.target) {
                 (RenameWorkspace, NavigationTarget::Workspace(id)) => self.rename_workspace_at(&id),
+                (ChangeWorkspaceColor, NavigationTarget::Workspace(id)) => {
+                    self.change_workspace_color(&id)
+                }
                 (CloseWorkspace, NavigationTarget::Workspace(id)) => {
                     self.confirm_action("workspace.close", "workspace", &id)
                 }

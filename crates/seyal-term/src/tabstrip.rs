@@ -1,15 +1,17 @@
-//! Tab strip helpers: the single-line title a tab shows and the strip's fixed dimensions.
+//! Tab strip helpers: tab labels, shared directories and fixed strip dimensions.
 
 use serde_json::Value;
 
 pub(crate) const TAB_GAP: f32 = 2.0;
 pub(crate) const TAB_MIN_WIDTH: f32 = 92.0;
-pub(crate) const TAB_MAX_WIDTH: f32 = 168.0;
+pub(crate) const TAB_MAX_WIDTH: f32 = 144.0;
 pub(crate) const CLOSE_SIZE: f32 = 18.0;
 
 pub(super) fn is_generic(name: &str) -> bool {
     let name = name.trim();
-    name.is_empty() || name.eq_ignore_ascii_case("terminal") || name.eq_ignore_ascii_case("shell")
+    matches!(name, "" | "~")
+        || name.eq_ignore_ascii_case("terminal")
+        || name.eq_ignore_ascii_case("shell")
 }
 
 pub(super) fn home_relative_path(path: &str) -> Option<&std::path::Path> {
@@ -59,34 +61,28 @@ pub(super) fn collect(node: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// A tab's title: the name the user gave it, else what its focused pane is running, else the
-/// pane's working directory. Never a generic placeholder when something better is known.
-pub(crate) fn tab_title(tab: &Value, panes: &[Value], focused: Option<&str>) -> String {
-    if let Some(name) = tab["name"]
+/// Automatic names follow workspace order. Explicit names stay with the tab when it moves.
+pub(crate) fn tab_title(tab: &Value, index: usize) -> String {
+    tab["name"]
         .as_str()
-        .filter(|n| tab["name_is_custom"] == true || !is_generic(n))
-    {
-        return name.to_owned();
+        .filter(|name| tab["name_is_custom"] == true || !is_generic(name))
+        .map_or_else(|| format!("Terminal {}", index + 1), str::to_owned)
+}
+
+/// A tab directory is useful only when every pane is known to share it.
+pub(super) fn shared_directory<'a>(
+    node: &Value,
+    cwd: &impl Fn(&str) -> Option<&'a str>,
+) -> Option<&'a str> {
+    if let Some(pane) = node["pane"].as_str() {
+        return cwd(pane).filter(|path| !path.is_empty());
     }
-    let mut ids = Vec::new();
-    collect(&tab["root"], &mut ids);
-    let id = focused
-        .filter(|f| ids.iter().any(|i| i == f))
-        .or_else(|| ids.first().map(String::as_str));
-    let pane = id.and_then(|id| panes.iter().find(|p| p["id"] == id));
-    if let Some(pane) = pane {
-        if let Some(title) = pane["title_override"]
-            .as_str()
-            .filter(|t| !is_generic(t))
-            .or_else(|| pane["title"].as_str().filter(|t| !is_generic(t)))
-        {
-            return title.to_owned();
-        }
-        if let Some(cwd) = pane["cwd"].as_str().filter(|c| !c.is_empty()) {
-            return cwd_name(cwd);
-        }
+    if node["type"] != "split" {
+        return None;
     }
-    "Terminal".into()
+    let left = shared_directory(&node["a"], cwd)?;
+    let right = shared_directory(&node["b"], cwd)?;
+    (left == right).then_some(left)
 }
 
 #[cfg(test)]
@@ -94,42 +90,32 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn tab(name: &str) -> Value {
-        json!({"id":"t1","name":name,"root":{"pane":"p1"}})
+    #[test]
+    fn numbered_tabs_keep_explicit_names_even_when_they_look_generic() {
+        assert_eq!(tab_title(&json!({"name":"~"}), 0), "Terminal 1");
+        assert_eq!(tab_title(&json!({"name":"Terminal"}), 2), "Terminal 3");
+        assert_eq!(tab_title(&json!({"name":"Build"}), 3), "Build");
+        assert_eq!(
+            tab_title(&json!({"name":"Shell","name_is_custom":true}), 1),
+            "Shell"
+        );
     }
 
     #[test]
-    fn a_renamed_tab_keeps_its_name() {
-        assert_eq!(tab_title(&tab("build"), &[], None), "build");
-        let mut renamed = tab("Shell");
-        renamed["name_is_custom"] = json!(true);
-        let pane = json!({"id":"p1","title":"vim","cwd":"/dev"});
-        assert_eq!(tab_title(&renamed, &[pane], None), "Shell");
-    }
-
-    #[test]
-    fn a_generic_tab_shows_the_running_process_then_the_cwd() {
-        let process = [json!({"id":"p1","title":"vim","cwd":"/a/b"})];
-        assert_eq!(tab_title(&tab("Terminal"), &process, None), "vim");
-        let idle = [json!({"id":"p1","title":"terminal","cwd":"/Users/x/proj/"})];
-        assert_eq!(tab_title(&tab("Terminal"), &idle, None), "proj");
-        let root = [json!({"id":"p1","title":"","cwd":"/"})];
-        assert_eq!(tab_title(&tab("Terminal"), &root, None), "/");
-    }
-
-    #[test]
-    fn the_title_never_names_the_host() {
-        assert!(!tab_title(&tab("Terminal"), &[], None).contains("This Mac"));
-    }
-
-    #[test]
-    fn the_focused_pane_wins_in_a_split_tab() {
-        let split = json!({"id":"t1","name":"Terminal","root":{"type":"split","a":{"pane":"p1"},"b":{"pane":"p2"}}});
-        let panes = [
-            json!({"id":"p1","title":"one"}),
-            json!({"id":"p2","title":"two"}),
-        ];
-        assert_eq!(tab_title(&split, &panes, Some("p2")), "two");
-        assert_eq!(tab_title(&split, &panes, Some("elsewhere")), "one");
+    fn a_tab_only_shows_a_directory_shared_by_all_panes() {
+        let split = json!({"type":"split","a":{"pane":"p1"},"b":{"pane":"p2"}});
+        assert_eq!(shared_directory(&split, &|_| Some("/work")), Some("/work"));
+        assert_eq!(
+            shared_directory(&split, &|id| Some(if id == "p1" {
+                "/work"
+            } else {
+                "/src"
+            })),
+            None
+        );
+        assert_eq!(
+            shared_directory(&split, &|id| (id == "p1").then_some("/work")),
+            None
+        );
     }
 }

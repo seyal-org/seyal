@@ -36,7 +36,7 @@ pub(super) const SIDEBAR_MIN_WINDOW: f32 = 700.0;
 pub(super) const RIGHT_MIN_WINDOW: f32 = 980.0;
 const NONE: UiColor = [0; 4];
 
-const SIDEBAR_DEPTH_INSET: f32 = 12.0;
+const SIDEBAR_DEPTH_INSET: f32 = 8.0;
 const SIDEBAR_CHEVRON: f32 = 10.0;
 const SIDEBAR_FOOTER: f32 = 21.0;
 pub(super) const TAB_DISCLOSURE_END: f32 = 21.0 + SIDEBAR_DEPTH_INSET;
@@ -131,15 +131,22 @@ pub(super) struct PaneRow {
 }
 
 impl PaneRow {
+    pub(super) fn agent_status(&self) -> Option<Status> {
+        match self.status_source.as_deref() {
+            Some("agent_report" | "runtime_approval") => self.status,
+            Some("session_exit") if self.agent.is_some() => self.status,
+            _ => None,
+        }
+    }
+
     pub(super) fn process_description(
         &self,
         show_process: bool,
         show_status: bool,
     ) -> Option<String> {
         let process = self.process.as_deref().filter(|_| show_process);
-        let status = self.status.filter(|_| show_status).map(|status| {
+        let status = self.agent_status().filter(|_| show_status).map(|status| {
             let source = match self.status_source.as_deref() {
-                Some("shell_integration") => "shell report",
                 Some("agent_report") => "agent report",
                 Some("runtime_approval") => "runtime approval request",
                 Some("session_exit") => "session exit",
@@ -718,6 +725,7 @@ pub(super) fn keep_visible(first: usize, selected: usize, visible: usize, len: u
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SidebarMenuAction {
     RenameWorkspace,
+    ChangeWorkspaceColor,
     CloseWorkspace,
     CopyWorkspaceId,
     RevealDirectory,
@@ -729,6 +737,7 @@ impl SidebarMenuAction {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::RenameWorkspace => "Rename Workspace…",
+            Self::ChangeWorkspaceColor => "Change Color…",
             Self::CloseWorkspace => "Close Workspace…",
             Self::CopyWorkspaceId => "Copy Workspace ID",
             Self::RevealDirectory if cfg!(target_os = "macos") => "Show in Finder",
@@ -969,7 +978,7 @@ impl PanelsState {
         Self {
             sidebar_on: true,
             tree_depth: TreeDepth::Panes,
-            sidebar_width: 174.0,
+            sidebar_width: 199.0,
             sidebar_metrics: SidebarMetrics::default(),
             tab_disclosure: Default::default(),
             workspace_menu: None,
@@ -1022,7 +1031,7 @@ impl PanelsState {
         self.tab_statuses.clear();
         for (index, row) in rows.iter().enumerate() {
             self.pane_indices.insert(row.pane.clone(), index);
-            if let Some(status) = row.status {
+            if let Some(status) = row.agent_status() {
                 let current = self.tab_statuses.entry(row.tab.clone()).or_insert(status);
                 if current.priority() <= status.priority() {
                     *current = status;

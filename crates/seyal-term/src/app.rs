@@ -1090,6 +1090,20 @@ fn should_notify_agent_transition(previous: Option<&str>, next: &str, focused: b
     !focused && previous != Some(next) && matches!(next, "blocked" | "done")
 }
 
+impl App {
+    fn active_workspace_color(&self, colors: chrome::ChromeColors) -> gpu::UiColor {
+        active_workspace(&self.last_layout)
+            .and_then(|workspace| workspace["color"].as_str())
+            .and_then(appearance::hex_color)
+            .or_else(|| {
+                self.last_layout["model"]["active_workspace"]
+                    .as_u64()
+                    .map(|index| colors.workspace_color(index as usize))
+            })
+            .unwrap_or(colors.focus)
+    }
+}
+
 fn display_cwd(path: &str) -> String {
     if let Some(relative) = tabstrip::home_relative_path(path) {
         return if relative.as_os_str().is_empty() {

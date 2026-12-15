@@ -227,7 +227,7 @@ const NEW_TAB_WIDTH: f32 = 26.0;
 
 pub(super) struct Toolbar {
     controls: Vec<(Rect, Tool)>,
-    tabs: Vec<(Rect, Value)>,
+    tabs: Vec<(Rect, usize, Value)>,
 }
 
 impl Toolbar {
@@ -299,7 +299,7 @@ impl Toolbar {
             let active_width = equal.max(128.0).min(usable - TAB_MIN_WIDTH * extra_tabs);
             let inactive_width = ((usable - active_width) / extra_tabs.max(1.0)).min(TAB_MAX_WIDTH);
             let first = active.saturating_add(1).saturating_sub(count);
-            for tab in tabs.iter().skip(first).take(count) {
+            for (index, tab) in tabs.iter().enumerate().skip(first).take(count) {
                 let each = if tab["id"] == app.tab {
                     active_width
                 } else {
@@ -319,7 +319,7 @@ impl Toolbar {
                     }
                     controls.push((bounds, Tool::Tab(id.to_owned())));
                 }
-                slots.push((bounds, tab.clone()));
+                slots.push((bounds, index, tab.clone()));
                 x += each + TAB_GAP;
             }
         }
@@ -346,7 +346,7 @@ impl Toolbar {
     pub(crate) fn tab_slots(&self) -> Vec<(Rect, String)> {
         self.tabs
             .iter()
-            .filter_map(|(rect, tab)| Some((*rect, tab["id"].as_str()?.to_owned())))
+            .filter_map(|(rect, _, tab)| Some((*rect, tab["id"].as_str()?.to_owned())))
             .collect()
     }
 
@@ -487,7 +487,8 @@ impl Toolbar {
         let panes = app.last_layout["model"]["panes"]
             .as_array()
             .map_or(&[][..], Vec::as_slice);
-        for (rect, tab) in &self.tabs {
+        let workspace_color = app.active_workspace_color(colors);
+        for (rect, index, tab) in &self.tabs {
             let [x, y, w, h] = *rect;
             let active = tab["id"] == app.tab;
             let hot = contains(*rect, pointer);
@@ -495,7 +496,20 @@ impl Toolbar {
                 .as_str()
                 .and_then(|id| app.panels.tab_status(id))
                 .filter(|_| app.appearance.show_status);
-            let title = tab_title(tab, panes, active.then_some(app.focused.as_str()));
+            let title = tab_title(tab, *index);
+            let directory = app
+                .appearance
+                .show_cwd
+                .then(|| {
+                    super::tabstrip::shared_directory(&tab["root"], &|id| {
+                        app.panels
+                            .pane_metadata(id)
+                            .and_then(|row| row.cwd.as_deref())
+                            .or_else(|| panes.iter().find(|pane| pane["id"] == id)?["cwd"].as_str())
+                    })
+                })
+                .flatten()
+                .map(super::display_cwd);
             let drop = app
                 .drop_preview
                 .as_ref()
@@ -510,7 +524,7 @@ impl Toolbar {
                 );
             }
             if active {
-                shape(scene, [x, y, w, 2.0], 1.0, colors.accent, NONE);
+                shape(scene, [x, y, w, 2.0], 1.0, workspace_color, NONE);
             }
             if let Some(status) = status {
                 shape(
@@ -525,7 +539,11 @@ impl Toolbar {
                     scene,
                     [x + 15.0, y + h * 0.5],
                     Icon::Terminal,
-                    if active { colors.accent } else { colors.muted },
+                    if active {
+                        workspace_color
+                    } else {
+                        colors.muted
+                    },
                 );
             }
             let reserve = if active || hot {
@@ -533,14 +551,31 @@ impl Toolbar {
             } else {
                 8.0
             };
+            let text_width = (w - 26.0 - reserve).max(0.0);
+            let title_height = if directory.is_some() { h * 0.55 } else { h };
             label(
                 scene,
-                [x + 24.0, y, (w - 24.0 - reserve).max(0.0), h],
+                [x + 26.0, y, text_width, title_height],
                 &title,
                 colors.metrics.text_size,
                 if active { colors.text } else { colors.muted },
                 active,
             );
+            if let Some(directory) = directory {
+                label(
+                    scene,
+                    [
+                        x + 26.0,
+                        y + title_height - 1.0,
+                        text_width,
+                        h - title_height,
+                    ],
+                    &directory,
+                    (colors.metrics.text_size - 2.0).max(8.0),
+                    colors.muted,
+                    false,
+                );
+            }
         }
         for &(rect, ref tool) in &self.controls {
             if matches!(tool, Tool::TabClose(_)) {
@@ -756,7 +791,11 @@ pub(super) fn header(
     let pointer = app.pane_pointer(view, &pane, app.logical_pointer());
     let zoomed = app.zoomed(&view.pane);
     let mut right = x + w - 8.0;
-    let color = if focused { colors.accent } else { colors.muted };
+    let color = if focused {
+        app.active_workspace_color(colors)
+    } else {
+        colors.muted
+    };
     for (rect, control) in header_buttons(bounds) {
         right = right.min(rect[0] - 4.0);
         if matches!(app.overlay, Overlay::None | Overlay::Work) && contains(rect, pointer) {

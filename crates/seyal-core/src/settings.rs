@@ -77,7 +77,7 @@ pub const DEFS: &[Def] = &[
     Def {
         key: "ui.sidebar_width",
         kind: Kind::Int(12, 80),
-        default: || json!(28),
+        default: || json!(32),
         description: "Sidebar width in cells when expanded",
     },
     Def {

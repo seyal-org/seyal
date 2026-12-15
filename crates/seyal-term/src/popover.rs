@@ -428,11 +428,16 @@ fn draw_workspace_rename(app: &App, scene: &mut UiScene, width: f32, height: f32
             ..Default::default()
         },
     );
-    let enabled = !app.query.trim().is_empty();
+    let enabled = app.sidebar_edit_can_apply();
+    let action = if app.editing_workspace_color() {
+        "Apply"
+    } else {
+        "Rename"
+    };
     for (index, (rect, title)) in layout
         .buttons
         .into_iter()
-        .zip(["Cancel", "Rename"])
+        .zip(["Cancel", action])
         .enumerate()
     {
         let primary = index == 1 && enabled;

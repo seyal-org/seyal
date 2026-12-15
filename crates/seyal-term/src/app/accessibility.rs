@@ -103,6 +103,8 @@ pub(super) enum AccessibleOverlay<'a> {
         labels: (&'a str, &'a str),
         name: &'a str,
         selected: usize,
+        action: &'static str,
+        enabled: bool,
     },
 }
 pub(super) fn accessibility_tree(
@@ -276,6 +278,8 @@ pub(super) fn accessibility_tree(
             labels,
             name,
             selected,
+            action,
+            enabled,
         } => {
             let dialog_id = NodeId(11);
             let input_id = NodeId(12);
@@ -290,8 +294,8 @@ pub(super) fn accessibility_tree(
             cancel.set_label("Cancel");
             cancel.add_action(Action::Click);
             let mut rename = Node::new(Role::Button);
-            rename.set_label("Rename");
-            if name.trim().is_empty() {
+            rename.set_label(action);
+            if !enabled {
                 rename.set_disabled();
             } else {
                 rename.add_action(Action::Click);
@@ -488,15 +492,16 @@ impl AccessibilityIds {
                     } else {
                         "collapsed"
                     };
-                    (
-                        row.target(),
-                        format!("Tab {}, {state}, {} panes", tab.title, tab.pane_count),
-                        tab.active,
-                    )
+                    let mut name = format!("Tab {}, {state}, {} panes", tab.title, tab.pane_count);
+                    if let Some(directory) = tab.directory.as_ref().filter(|_| appearance.show_cwd)
+                    {
+                        name.push_str(&format!(", {directory}"));
+                    }
+                    (row.target(), name, tab.active)
                 }
                 panels::NavigatorRow::Pane(pane) => {
                     let mut name = format!("{}, workspace {}", pane.title, pane.workspace);
-                    if let Some(row) = state.rows.iter().find(|row| row.pane == pane.id) {
+                    if let Some(row) = state.pane_metadata(&pane.id) {
                         if let Some(process) =
                             row.process_description(appearance.show_process, appearance.show_status)
                         {

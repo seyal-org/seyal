@@ -97,9 +97,7 @@ impl App {
         let geometry = self.geometry();
         let [_, _, logical_width, logical_height] = geometry.viewport;
         let colors = self.chrome_colors();
-        let pane_focus_color = self.last_layout["model"]["active_workspace"]
-            .as_u64()
-            .map_or(colors.focus, |index| colors.workspace_color(index as usize));
+        let pane_focus_color = self.active_workspace_color(colors);
         let mut underlay = UiScene::default();
         let mut chrome = UiScene::default();
         chrome::shape(&mut underlay, geometry.viewport, 0.0, colors.canvas, [0; 4]);
@@ -127,17 +125,11 @@ impl App {
         let mut cell_transforms = vec![identity; cols * rows];
         let mut cell_offsets = vec![None; cols * rows];
         // Only the title of the tab holding the panes; the tab list is built when a reader asks.
-        let active_tab_title = {
-            let layout_panes = self.last_layout["model"]["panes"]
-                .as_array()
-                .map_or(&[][..], Vec::as_slice);
-            active_workspace_tabs(&self.last_layout)
-                .iter()
-                .find(|tab| tab["id"] == self.tab.as_str())
-                .map_or_else(String::new, |tab| {
-                    tabstrip::tab_title(tab, layout_panes, Some(self.focused.as_str()))
-                })
-        };
+        let active_tab_title = active_workspace_tabs(&self.last_layout)
+            .iter()
+            .enumerate()
+            .find(|(_, tab)| tab["id"] == self.tab.as_str())
+            .map_or_else(String::new, |(index, tab)| tabstrip::tab_title(tab, index));
         for view in &self.views {
             let Some((screen, generation)) = self.rt.screen(&view.session) else {
                 continue;
@@ -179,20 +171,16 @@ impl App {
                 .and_then(|panes| panes.iter().find(|pane| pane["id"] == view.pane));
             let metadata = self.panels.pane_metadata(&view.pane);
             let process = metadata.and_then(|row| row.process.as_deref());
-            let status = metadata.and_then(|row| row.status);
+            let status = metadata.and_then(panels::PaneRow::agent_status);
+            let cwd = metadata
+                .and_then(|row| row.cwd.as_deref())
+                .or(snap.screen.cwd.as_deref())
+                .or_else(|| model_pane.and_then(|pane| pane["cwd"].as_str()));
+            let directory_name = cwd.map(tabstrip::cwd_name);
             let title = model_pane
                 .and_then(|pane| pane["title_override"].as_str())
-                .or_else(|| {
-                    (!snap.screen.title.is_empty() && !self.snapshot_mode)
-                        .then_some(snap.screen.title.as_str())
-                })
-                .or_else(|| {
-                    model_pane
-                        .and_then(|pane| pane["title"].as_str())
-                        .filter(|title| !tabstrip::is_generic(title) && *title != view.pane)
-                })
-                .or(process)
-                .unwrap_or("Shell");
+                .or(directory_name.as_deref())
+                .unwrap_or("Terminal");
             accessible_panes.push(AccessiblePane {
                 id: view.pane.clone(),
                 screen: Arc::clone(&snap.screen),
@@ -207,13 +195,7 @@ impl App {
                     )
                 }),
             });
-            let cwd = snap
-                .screen
-                .cwd
-                .as_deref()
-                .or_else(|| metadata.and_then(|row| row.cwd.as_deref()))
-                .or_else(|| model_pane.and_then(|pane| pane["cwd"].as_str()));
-            let cwd = cwd.map(display_cwd);
+            let cwd = cwd.map(display_cwd).filter(|path| path != title);
             chrome::header(
                 &mut underlay,
                 self,
@@ -636,20 +618,14 @@ impl App {
         } else {
             ids.clear_navigation();
         }
-        let layout_panes = self.last_layout["model"]["panes"]
-            .as_array()
-            .map_or(&[][..], Vec::as_slice);
         let accessible_tabs: Vec<AccessibleTab> = active_workspace_tabs(&self.last_layout)
             .iter()
-            .filter_map(|tab| {
+            .enumerate()
+            .filter_map(|(index, tab)| {
                 let selected = tab["id"] == self.tab.as_str();
                 Some(AccessibleTab {
                     key: tab["id"].as_str()?.to_owned(),
-                    label: tabstrip::tab_title(
-                        tab,
-                        layout_panes,
-                        selected.then_some(self.focused.as_str()),
-                    ),
+                    label: tabstrip::tab_title(tab, index),
                     selected,
                     status: self
                         .panels
@@ -668,6 +644,12 @@ impl App {
                 Overlay::Palette if self.renaming_sidebar_item() => {
                     AccessibleOverlay::WorkspaceRename {
                         labels: self.sidebar_rename_labels(),
+                        action: if self.editing_workspace_color() {
+                            "Apply"
+                        } else {
+                            "Rename"
+                        },
+                        enabled: self.sidebar_edit_can_apply(),
                         name: &self.query,
                         selected: self.selected,
                     }

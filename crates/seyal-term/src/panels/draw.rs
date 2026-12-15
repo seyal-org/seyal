@@ -66,6 +66,9 @@ fn draw_workspace(
     colors: ChromeColors,
 ) {
     let [x, y, _, h] = rect;
+    let swatch = workspace
+        .color
+        .unwrap_or_else(|| colors.workspace_color(workspace.index));
     highlight(
         scene,
         rect,
@@ -76,15 +79,8 @@ fn draw_workspace(
         colors.workspace_selection,
     );
     if workspace.active {
-        shape(
-            scene,
-            [x + 1.0, y + 5.0, 2.5, h - 10.0],
-            1.25,
-            colors.accent,
-            NONE,
-        );
+        shape(scene, [x + 1.0, y + 5.0, 2.5, h - 10.0], 1.25, swatch, NONE);
     }
-    let swatch = colors.workspace_color(workspace.index);
     shape(
         scene,
         [x + 10.0, y + (h - 11.0) * 0.5, 13.0, 11.0],
@@ -95,7 +91,7 @@ fn draw_workspace(
     let layout = workspace_row_layout(
         rect,
         workspace.tab_count,
-        colors.metrics.text_size,
+        colors.metrics.sidebar_title_size(),
         depth != TreeDepth::Workspaces,
     );
     if layout.disclosure[2] >= 10.0 {
@@ -111,7 +107,7 @@ fn draw_workspace(
         scene,
         layout.title,
         &workspace.name,
-        colors.metrics.text_size,
+        colors.metrics.sidebar_title_size(),
         colors.sidebar_text,
         true,
     );
@@ -119,7 +115,7 @@ fn draw_workspace(
         scene,
         layout.count,
         &workspace.tab_count.to_string(),
-        colors.metrics.text_size - 2.0,
+        colors.metrics.text_size - 1.0,
         colors.sidebar_muted,
         false,
     );
@@ -197,7 +193,7 @@ pub(in crate::app) fn draw_sidebar(
         scene,
         [hx + 5.0, hy, hw - 5.0, hh],
         "Workspaces",
-        text_size + 1.0,
+        colors.metrics.sidebar_title_size() + 1.0,
         colors.sidebar_text,
         true,
     );
@@ -274,14 +270,32 @@ pub(in crate::app) fn draw_sidebar(
                 let status = tab.status.filter(|_| appearance.show_status);
                 let inset = if status.is_some() { 17.0 } else { 7.0 };
                 let count = tab.pane_count.to_string();
+                let directory = tab.directory.as_deref().filter(|_| appearance.show_cwd);
+                let title_height = if directory.is_some() { h * 0.55 } else { h };
+                let text_width = w - 49.0 - inset;
                 label(
                     scene,
-                    [x + 39.0, y, w - 52.0 - inset, h],
+                    [x + 36.0, y, text_width, title_height],
                     &tab.title,
-                    text_size,
+                    text_size + 1.0,
                     colors.sidebar_text,
                     tab.active,
                 );
+                if let Some(directory) = directory {
+                    label(
+                        scene,
+                        [
+                            x + 36.0,
+                            y + title_height - 1.0,
+                            text_width,
+                            h - title_height,
+                        ],
+                        directory,
+                        text_size - 1.0,
+                        colors.sidebar_muted,
+                        false,
+                    );
+                }
                 trailing_count(scene, r, &count, colors, inset);
                 if let Some(status) = status {
                     status_dot(scene, x + w - 7.0, mid, status, colors);
@@ -294,13 +308,16 @@ pub(in crate::app) fn draw_sidebar(
                         scene,
                         [x + 1.0, y + 6.0, 2.0, h - 12.0],
                         1.0,
-                        colors.accent,
+                        pane.workspace_color
+                            .unwrap_or_else(|| colors.workspace_color(pane.workspace_index)),
                         NONE,
                     );
                 }
                 icon(scene, [x + 12.0, mid], Icon::Terminal, colors.sidebar_muted);
                 let status = pane.status.filter(|_| appearance.show_status);
-                let process = pane.process.as_deref().filter(|_| appearance.show_process);
+                let process = pane.process.as_deref().filter(|process| {
+                    appearance.show_process && !pane.title.eq_ignore_ascii_case(process)
+                });
                 let info = match (process, status) {
                     (Some(process), Some(status)) => {
                         Some(format!("{process} · {}", status.label()))
@@ -329,7 +346,7 @@ pub(in crate::app) fn draw_sidebar(
                         scene,
                         [x + inset, mid, text_width, h * 0.5 - 1.0],
                         &info,
-                        text_size - 2.0,
+                        text_size - 1.0,
                         colors.sidebar_muted,
                         false,
                     );

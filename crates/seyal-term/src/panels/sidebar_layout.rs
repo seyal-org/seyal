@@ -17,7 +17,7 @@ impl Default for SidebarMetrics {
         Self {
             padding: 7.0,
             spacing: 4.0,
-            text: 12.0,
+            text: 14.0,
         }
     }
 }

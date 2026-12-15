@@ -1,6 +1,6 @@
 //! Workspace navigation is a projection of Core's layout and pane metadata.
 
-use super::{PaneRow, Status, folder_name, opt, plain};
+use super::{PaneRow, Status, opt, plain};
 use crate::app::tabstrip;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -13,6 +13,7 @@ pub(in crate::app) struct WorkspaceRow {
     pub active: bool,
     pub expanded: bool,
     pub index: usize,
+    pub color: Option<super::UiColor>,
     pub tab_count: usize,
     pub active_tab: Option<String>,
 }
@@ -22,6 +23,7 @@ pub(in crate::app) struct TabRow {
     pub id: String,
     pub workspace: String,
     pub title: String,
+    pub directory: Option<String>,
     pub active: bool,
     pub expanded: bool,
     pub pane_count: usize,
@@ -52,6 +54,8 @@ pub(in crate::app) struct TerminalRow {
     pub id: String,
     pub title: String,
     pub workspace: String,
+    pub workspace_index: usize,
+    pub workspace_color: Option<super::UiColor>,
     pub focused: bool,
     pub cwd: Option<String>,
     pub process: Option<String>,
@@ -105,7 +109,7 @@ pub(in crate::app) fn navigator_rows(
     let active_workspace = model["active_workspace"].as_u64().unwrap_or(0);
     let mut out = Vec::new();
     let mut kept = HashMap::new();
-    for (index, workspace) in model["workspaces"]
+    for (workspace_index, workspace) in model["workspaces"]
         .as_array()
         .into_iter()
         .flatten()
@@ -115,7 +119,10 @@ pub(in crate::app) fn navigator_rows(
             continue;
         };
         let name = opt(&workspace["name"], 120).unwrap_or_else(|| "Workspace".into());
-        let active = index as u64 == active_workspace;
+        let active = workspace_index as u64 == active_workspace;
+        let workspace_color = workspace["color"]
+            .as_str()
+            .and_then(crate::app::appearance::hex_color);
         let active_tab = workspace["active_tab"].as_u64().unwrap_or(0) as usize;
         let tabs = workspace["tabs"].as_array().map_or(&[][..], Vec::as_slice);
         let expanded = depth != TreeDepth::Workspaces
@@ -127,7 +134,8 @@ pub(in crate::app) fn navigator_rows(
             directory: opt(&workspace["cwd"], 256),
             active,
             expanded,
-            index,
+            index: workspace_index,
+            color: workspace_color,
             tab_count: tabs.len(),
             active_tab: tabs
                 .get(active_tab)
@@ -155,15 +163,21 @@ pub(in crate::app) fn navigator_rows(
             let tab_expanded = depth == TreeDepth::Panes && disclosed.unwrap_or(selected);
             let mut ids = Vec::new();
             tabstrip::collect(&tab["root"], &mut ids);
+            let directory = |id: &str| {
+                live.get(id)
+                    .and_then(|row| row.cwd.as_deref())
+                    .or_else(|| layout_panes.get(id)?.get("cwd")?.as_str())
+            };
             let status = ids
                 .iter()
-                .filter_map(|id| live.get(id.as_str())?.status)
-                .filter(|status| status.priority() > 0)
+                .filter_map(|id| live.get(id.as_str())?.agent_status())
                 .max_by_key(|status| status.priority());
             out.push(NavigatorRow::Tab(TabRow {
                 id: tab_id.to_owned(),
                 workspace: id.to_owned(),
-                title: tabstrip::tab_title(tab, pane_values, tab["focus"].as_str()),
+                title: tabstrip::tab_title(tab, index),
+                directory: tabstrip::shared_directory(&tab["root"], &directory)
+                    .map(crate::app::display_cwd),
                 active: selected,
                 expanded: tab_expanded,
                 pane_count: ids.len(),
@@ -178,35 +192,29 @@ pub(in crate::app) fn navigator_rows(
                     continue;
                 };
                 let live = live.get(id.as_str());
-                let cwd = live
-                    .and_then(|row| row.cwd.as_deref())
-                    .or_else(|| pane["cwd"].as_str());
-                let home = cwd.is_some_and(tabstrip::is_home_path);
-                let home_folder = cwd.filter(|_| home).map(folder_name);
-                let specific = |s: &str| {
-                    !(tabstrip::is_generic(s)
-                        || home && (s == "~" || home_folder.as_deref() == Some(s)))
-                };
+                let cwd = directory(&id);
                 let title = opt(&pane["title_override"], 120)
-                    .or_else(|| live.map(|row| &row.title).filter(|s| specific(s)).cloned())
-                    .or_else(|| opt(&pane["title"], 120).filter(|s| *s != id && specific(s)))
-                    .or_else(|| live.and_then(|row| row.process.clone()))
                     .or_else(|| {
-                        cwd.filter(|_| !home)
-                            .map(tabstrip::cwd_name)
-                            .map(|s| plain(&s, 120))
+                        cwd.map(|path| {
+                            if tabstrip::is_home_path(path) {
+                                "Home".to_owned()
+                            } else {
+                                plain(&crate::app::display_cwd(path), 256)
+                            }
+                        })
                     })
-                    .or_else(|| opt(&tab["name"], 120).filter(|s| !tabstrip::is_generic(s)))
-                    .unwrap_or_else(|| if home { "Home" } else { "Terminal" }.into());
+                    .unwrap_or_else(|| "Terminal".into());
                 let focused = selected && tab["focus"] == id;
                 out.push(NavigatorRow::Pane(TerminalRow {
                     id,
                     title,
                     workspace: name.clone(),
+                    workspace_index,
+                    workspace_color,
                     focused,
                     cwd: cwd.map(str::to_owned),
                     process: live.and_then(|row| row.process.clone()),
-                    status: live.and_then(|row| row.status),
+                    status: live.and_then(PaneRow::agent_status),
                 }));
             }
         }

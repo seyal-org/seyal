@@ -155,7 +155,7 @@ fn home_rows_use_a_readable_label_and_keep_custom_pane_names() {
     assert!(
         matches!(&rows[0], NavigatorRow::Workspace(w) if state.workspace_detail(w).as_deref() == Some("/tmp/~"))
     );
-    assert!(matches!(&rows[2], NavigatorRow::Pane(p) if p.title == "~"));
+    assert!(matches!(&rows[2], NavigatorRow::Pane(p) if p.title == "/tmp/~"));
 }
 
 #[test]

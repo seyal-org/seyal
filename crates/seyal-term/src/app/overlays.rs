@@ -67,6 +67,25 @@ impl App {
         self.ask_sidebar_name("workspace.rename", "name", json!({"workspace":id}), name);
     }
 
+    pub(super) fn change_workspace_color(&mut self, id: &str) {
+        let Some(workspace) = self.last_layout["model"]["workspaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|workspace| workspace["id"] == id)
+        else {
+            return;
+        };
+        let initial = workspace["color"].as_str().unwrap_or_default().to_owned();
+        self.ask_sidebar_name(
+            "workspace.defaults",
+            "color",
+            json!({"workspace":id,"color":""}),
+            initial,
+        );
+        self.param_fields[0].optional = true;
+    }
+
     pub(super) fn rename_pane_at(&mut self, id: &str) {
         let Some(pane) = self.last_layout["model"]["panes"]
             .as_array()
@@ -96,18 +115,22 @@ impl App {
     }
 
     pub(super) fn rename_tab_at(&mut self, id: &str) {
-        let model = &self.last_layout["model"];
-        let Some(tab) = model["workspaces"]
+        let Some((index, tab)) = self.last_layout["model"]["workspaces"]
             .as_array()
             .into_iter()
             .flatten()
-            .flat_map(|workspace| workspace["tabs"].as_array().into_iter().flatten())
-            .find(|tab| tab["id"] == id)
+            .flat_map(|workspace| {
+                workspace["tabs"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+            })
+            .find(|(_, tab)| tab["id"] == id)
         else {
             return;
         };
-        let panes = model["panes"].as_array().map_or(&[][..], Vec::as_slice);
-        let title = tabstrip::tab_title(tab, panes, tab["focus"].as_str());
+        let title = tabstrip::tab_title(tab, index);
         self.ask_sidebar_name("tab.rename", "name", json!({"tab":id}), title);
     }
 
@@ -151,14 +174,37 @@ impl App {
             && self.param_fields.len() == 1
             && match self.pending_action.as_deref() {
                 Some("workspace.rename") => self.param_values.contains_key("workspace"),
+                Some("workspace.defaults") => self.editing_workspace_color(),
                 Some("tab.rename") => self.param_values.contains_key("tab"),
                 Some("pane.title") => self.param_values.contains_key("pane"),
                 _ => false,
             }
     }
 
+    pub(super) fn editing_workspace_color(&self) -> bool {
+        self.pending_action.as_deref() == Some("workspace.defaults")
+            && self
+                .param_fields
+                .first()
+                .is_some_and(|field| field.name == "color")
+            && self.param_values.contains_key("workspace")
+    }
+
+    pub(super) fn sidebar_edit_can_apply(&self) -> bool {
+        let value = self.query.trim();
+        if self.editing_workspace_color() {
+            value.is_empty() || appearance::hex_color(value).is_some()
+        } else {
+            !value.is_empty()
+        }
+    }
+
     pub(super) fn sidebar_rename_labels(&self) -> (&'static str, &'static str) {
         match self.pending_action.as_deref() {
+            Some("workspace.defaults") => (
+                "Change Workspace Color",
+                "Hex color (#RRGGBB). Leave blank to reset.",
+            ),
             Some("pane.title") => ("Rename Pane", "Pane name"),
             Some("tab.rename") => ("Rename Tab", "Tab name"),
             _ => ("Rename Workspace", "Workspace name"),
@@ -182,7 +228,7 @@ impl App {
 
     pub(super) fn finish_workspace_rename(&mut self, accept: bool) {
         if accept {
-            if self.query.trim().is_empty() {
+            if !self.sidebar_edit_can_apply() {
                 self.selected = 0;
                 self.force_dirty = true;
                 self.sync();

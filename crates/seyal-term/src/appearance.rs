@@ -71,6 +71,12 @@ pub(super) struct Metrics {
     pub pane_radius: f32,
 }
 
+impl Metrics {
+    pub(super) fn sidebar_title_size(self) -> f32 {
+        self.text_size + 2.0
+    }
+}
+
 impl Default for Metrics {
     fn default() -> Self {
         Self {
@@ -392,7 +398,7 @@ const fn color(hex: u32) -> UiColor {
     [(hex >> 16) as u8, (hex >> 8) as u8, hex as u8, 255]
 }
 
-fn hex_color(value: &str) -> Option<UiColor> {
+pub(super) fn hex_color(value: &str) -> Option<UiColor> {
     let hex = value.trim().strip_prefix('#')?;
     (hex.len() == 6).then_some(())?;
     u32::from_str_radix(hex, 16).ok().map(color)
