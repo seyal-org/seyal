@@ -389,6 +389,10 @@ fn section_window(
     if budget == 0 {
         return (vec![], 0);
     }
+    if budget == 1 {
+        let max = items.len() - 1;
+        return (vec![items.swap_remove(first.min(max))], max);
+    }
     let page = budget - 1;
     let max = items.len() - page;
     let start = first.min(max);
@@ -688,16 +692,16 @@ pub(super) const ACT_LINE: f32 = 32.0;
 
 #[cfg(test)]
 pub(super) fn sidebar_layout(rect: Rect, row_count: usize, first: usize) -> SidebarLayout {
-    sidebar_layout_with(rect, row_count, first, 0)
+    sidebar_layout_with(rect, row_count, first, false)
 }
 
-/// `activity_lines` is how many lines of activity the caller wants room for; the pane list shrinks
-/// to make it, but keeps at least two rows.
+/// Reserve the activity viewport based on window height so the divider stays in place as
+/// workspaces and agents are added, removed, or collapsed.
 pub(super) fn sidebar_layout_with(
     rect: Rect,
     row_count: usize,
     first: usize,
-    activity_lines: usize,
+    show_activity: bool,
 ) -> SidebarLayout {
     let [x, y, w, h] = rect;
     let pad = 11.0;
@@ -706,23 +710,26 @@ pub(super) fn sidebar_layout_with(
     let add = [x + w - pad - 30.0, y + 8.0, 30.0, 32.0];
     let label = [x + pad, y + 43.0, inner, 13.0];
     let bottom = y + h - 8.0;
-    let capacity = |top: f32| {
-        let room = (bottom - top - 2.0 * SIDEBAR_PITCH - 14.0).max(0.0);
-        let activity = activity_lines.min((room / ACT_LINE).floor() as usize);
-        let visible = ((bottom - top - 14.0 - activity as f32 * ACT_LINE) / SIDEBAR_PITCH)
-            .floor()
-            .max(0.0) as usize;
-        (visible, activity)
-    };
     let compact_top = y + 46.0;
-    let rows_top = if row_count > capacity(compact_top).0 || row_count == 0 {
-        y + 57.0
+    let range_top = y + 57.0;
+    let gap = 14.0;
+    let room = (bottom - range_top - gap).max(0.0);
+    let activity_lines = if show_activity {
+        let preferred = ((room * 0.4) / ACT_LINE).floor().max(3.0);
+        let available = ((room - SIDEBAR_PITCH) / ACT_LINE).floor().max(0.0);
+        preferred.min(available)
+    } else {
+        0.0
+    };
+    let act_h = activity_lines * ACT_LINE;
+    let act_top = bottom - act_h;
+    let capacity = |top: f32| ((act_top - gap - top) / SIDEBAR_PITCH).floor().max(0.0) as usize;
+    let rows_top = if row_count > capacity(compact_top) || row_count == 0 {
+        range_top
     } else {
         compact_top
     };
-    let (visible, activity) = capacity(rows_top);
-    let act_top = rows_top + row_count.min(visible) as f32 * SIDEBAR_PITCH + 14.0;
-    let act_h = activity as f32 * ACT_LINE;
+    let visible = capacity(rows_top);
     let first = first.min(row_count.saturating_sub(visible));
     let rows = (first..row_count)
         .take(visible)
@@ -1097,16 +1104,8 @@ impl PanelsState {
         rect: Rect,
     ) -> (SidebarLayout, Vec<ActLine>, [usize; 2]) {
         let (agents, bg) = (self.agents_open, self.bg_open);
-        let want = activity_window(&self.activity, agents, bg, usize::MAX, [0, 0])
-            .0
-            .len();
         let hide_background = self.activity.background.is_empty();
-        let layout = sidebar_layout_with(
-            rect,
-            self.navigator_len(),
-            self.sidebar_first,
-            want - usize::from(hide_background),
-        );
+        let layout = sidebar_layout_with(rect, self.navigator_len(), self.sidebar_first, true);
         let fit = (layout.activity[3] / ACT_LINE).floor() as usize;
         if fit == 0 {
             return (layout, Vec::new(), [0, 0]);

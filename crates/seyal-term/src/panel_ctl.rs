@@ -6,10 +6,10 @@ use super::{
     App, Overlay, UserEvent,
     accessibility::NavigationTarget,
     panels::{
-        ACT_LINE, ActClick, NavigatorRow, PanelFocus, PanelPlan, Place, RightHit, RightMode,
-        RightPref, SidebarHit, accessible_activity, activity_hit, goto_actions, join_path,
-        keep_visible, navigator_rows, pane_rows, parent_of, parse_activity, parse_changes,
-        parse_entries, plan, right_hit, right_layout, section_of, sidebar_hit,
+        ACT_LINE, ActClick, ActLine, NavigatorRow, PanelFocus, PanelPlan, Place, RightHit,
+        RightMode, RightPref, SidebarHit, accessible_activity, activity_hit, goto_actions,
+        join_path, keep_visible, navigator_rows, pane_rows, parent_of, parse_activity,
+        parse_changes, parse_entries, plan, right_hit, right_layout, section_of, sidebar_hit,
     },
     scene::contains,
 };
@@ -748,7 +748,11 @@ impl App {
             && contains(rect, point)
         {
             let (layout, shown, max) = self.panels.activity_view_full(rect);
-            if contains(layout.activity, point) && !shown.is_empty() {
+            if contains(
+                [rect[0], layout.activity[1], rect[2], layout.activity[3]],
+                point,
+            ) && !shown.is_empty()
+            {
                 let at = (((point[1] - layout.activity[1]) / ACT_LINE).max(0.0) as usize)
                     .min(shown.len() - 1);
                 let section = section_of(&shown, at);
@@ -850,6 +854,31 @@ impl App {
                     }
                     _ => None,
                 };
+            }
+            NamedKey::PageDown | NamedKey::PageUp if focus == PanelFocus::Sidebar => {
+                let sign = if *named == NamedKey::PageDown { 1 } else { -1 };
+                let nav_len = self.panels.navigator_len();
+                if let Some(rect) = geometry.left_panel {
+                    let (layout, shown, max) = self.panels.activity_view_full(rect);
+                    if self.panels.sidebar_sel < nav_len {
+                        delta = sign * layout.visible.max(1) as i64;
+                    } else if !shown.is_empty() {
+                        let index = (self.panels.sidebar_sel - nav_len).min(shown.len() - 1);
+                        let section = section_of(&shown, index);
+                        let page = shown
+                            .iter()
+                            .enumerate()
+                            .filter(|(index, line)| {
+                                !matches!(line, ActLine::Header { .. } | ActLine::More { .. })
+                                    && section_of(&shown, *index) == section
+                            })
+                            .count()
+                            .max(1) as i64;
+                        let first = &mut self.panels.act_first[section];
+                        *first =
+                            (*first as i64 + sign * page).clamp(0, max[section] as i64) as usize;
+                    }
+                }
             }
             NamedKey::PageDown | NamedKey::PageUp if focus == PanelFocus::Right => {
                 if self.panels.mode == RightMode::Changes {

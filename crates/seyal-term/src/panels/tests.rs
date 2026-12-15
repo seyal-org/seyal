@@ -291,8 +291,13 @@ fn activity_nests_children_and_subagents_and_cuts_with_a_tail() {
         matches!(lines[0], ActLine::Header { alert: 1, .. }),
         "the header counts who needs you"
     );
-    let cut = activity_window(&act, true, true, 4, [0, 0]).0;
-    assert_eq!(cut.len(), 4);
+    let (compact, max) = activity_window(&act, true, true, 4, [0, 0]);
+    assert_eq!(compact.len(), 4);
+    assert!(matches!(&compact[1], ActLine::Agent { name, .. } if name == "lead"));
+    let scrolled = activity_window(&act, true, true, 4, [max[0], 0]).0;
+    assert!(matches!(&scrolled[1], ActLine::Agent { name, .. } if name == "solo"));
+    let cut = activity_window(&act, true, true, 5, [0, 0]).0;
+    assert_eq!(cut.len(), 5);
     assert!(
         cut.iter()
             .filter(|l| matches!(l, ActLine::Header { .. }))
@@ -357,12 +362,38 @@ fn dots_say_what_state_means() {
 }
 
 #[test]
-fn activity_room_shrinks_the_pane_list_but_keeps_two_rows() {
-    let plain = sidebar_layout([0.0, 0.0, 240.0, 600.0], 20, 0);
-    let with = sidebar_layout_with([0.0, 0.0, 240.0, 600.0], 20, 0, 8);
-    assert!(with.visible < plain.visible && with.visible >= 2);
-    let huge = sidebar_layout_with([0.0, 0.0, 240.0, 600.0], 20, 0, 500);
-    assert!(huge.visible >= 2);
+fn workspace_and_activity_viewports_share_height_independently_of_content() {
+    let rect = [0.0, 0.0, 240.0, 600.0];
+    let sparse = sidebar_layout_with(rect, 1, 0, true);
+    let crowded = sidebar_layout_with(rect, 500, 499, true);
+    assert_eq!(sparse.activity, crowded.activity);
+    assert!(crowded.visible >= 2);
+    assert_eq!(crowded.rows.last().unwrap().1, 499);
+    assert!(
+        crowded
+            .rows
+            .iter()
+            .all(|(row, _)| row[1] + row[3] < crowded.activity[1])
+    );
+
+    let mut state = busy(30, 0);
+    let (_, start, max) = state.activity_view_full(rect);
+    assert!(max[0] > 0);
+    state.act_first[0] = max[0];
+    let (layout, end, _) = state.activity_view_full(rect);
+    assert_eq!(layout.activity, sparse.activity);
+    assert!(matches!(
+        start.first(),
+        Some(ActLine::Header { agents: true, .. })
+    ));
+    assert!(matches!(
+        end.first(),
+        Some(ActLine::Header { agents: true, .. })
+    ));
+    assert!(
+        end.iter()
+            .any(|line| matches!(line, ActLine::Agent { name, .. } if name == "a29"))
+    );
 }
 
 fn busy(agents: usize, bg: usize) -> PanelsState {
