@@ -431,7 +431,7 @@ fn a_real_pty_runs_a_login_shell_with_job_control_resize_signals_and_terminal_mo
     send(
         &r,
         &sid,
-        "printf 'ARG0=%s PROFILE=%s TTY=%s\\n' \"$0\" \"$SEYAL_LOGIN_PROFILE\" \"$(tty)\"\n",
+        "printf '%s=%s PROFILE=%s TTY=%s\\n' ARG0 \"$0\" \"$SEYAL_LOGIN_PROFILE\" \"$(tty)\"\n",
     );
     wait_text(&r, &sid, "TTY=/dev/");
     let text = ok(&r, "session.read", json!({"session": sid}))["text"]
