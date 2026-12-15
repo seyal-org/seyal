@@ -1,0 +1,60 @@
+# Approved workspace UI
+
+## Reference and scale
+
+Use the five approved attachments together. Image 3 defines the native window proportions. Images 1 and 5 define the expanded tree, with Image 5 supplying the process subtitle. Image 2 supplies the four appearance palettes. Image 4 supplies the exact pane-header controls. The mockup surrounds, captions, arrow below the composition, and example session content belong to the reference presentation.
+
+Measurements below are from the attachment pixels. Convert the window composition to logical points at the assumed 2× reference scale, and compare at the same content size and device scale. The sidebar close-ups are enlarged relative to the window composition. Use their proportions within the window sidebar width. Confirm font identity and optical sizing against live captures.
+
+| Component | Reference measurement | Logical target |
+| --- | --- | --- |
+| Window content | Image 3, x 70–1536, y 39–938 | 733 × 450 pt at 2× |
+| Left sidebar | Image 3, x 70–418 | 174 pt wide |
+| Title and tab areas | Image 3, y 39–107, 107–169, 169–232 | 34, 31, 31.5 pt. Existing tab control placement takes precedence. |
+| Sidebar selection | Image 3, x 84–404, y 173–230 | 7 pt inset, 29 pt high, ~5 pt radius |
+| Workspace label / tab label / pane label | Images 1, 3, 5 | System sans, approximately 12 pt semibold / 11 pt medium / 11 pt medium |
+| Tree depth and secondary type | Images 1 and 5 | Indent each depth by 12 pt. Use approximately 10 pt regular type for counts and process subtitles. |
+| Pane tree row | Image 5, selection y 267–376, successive centres ~125 px apart | Two aligned text lines, ~35 pt selection, ~5 pt vertical spacing, ~5 pt radius |
+| Pane control cluster | Image 4, four centres about 48 px apart | 24 pt control targets. Reuse the four existing glyphs and visual placement. |
+| Pane border | Image 3, y 231–233 and x 417–420 | 1 pt. Accent border for focused pane. |
+| Split divider | Image 3, x 975–979 and y 567–572 | ~2 pt visual divider. Preserve the existing resize hit area. |
+
+## Colour and component rules
+
+| Role | Light | Graphite | Sand | Aurora |
+| --- | --- | --- | --- | --- |
+| Chrome and sidebar | `#eff2f7` | `#242a33` | `#efeae1` | `#1e2b3a` |
+| Pane background | `#ffffff` | `#191c22` | `#fffcf6` | `#131c27` |
+| Primary text | `#364153` | `#dee4ee` | `#4f463c` | `#d9e4ee` |
+| Border and split | `#e1e2e5` | `#373a41` | `#e5e1da` | `#313a45` |
+| Selection | `#dee7f8` | `#38455d` | `#e7dac5` | `#2c474c` |
+| Accent | `#3662e3` | `#8aa9f9` | `#a85923` | `#68d1bf` |
+
+Image 3 also samples a light window bar of `#eaedf2`, workspace heading surface of `#f8fafc`, sidebar of `#f2f4f8`, focused pane header of `#e9f0fe`, unfocused pane header of `#f5f7fa`, and secondary text of `#677389`. Image 5 uses `#f2f4f8` for the tree, `#dee7f8` for the selected pane, `#0d0d0d` for tree labels and `#5d5d5d` for secondary lines. Image 1 uses separate workspace and pane selection fills, `#e2e9f6` and `#d8e3fa`.
+
+- Default workspace swatches in reference order are blue `#3662e3`, teal `#439288`, red `#ca3a31`, purple `#883ae1`. Use folder outlines in the expanded tree and the compact swatch in workspaces-only navigation.
+- Verified status defaults are working blue `#3662e3`, awaiting input or approval amber `#cc7c2e`, running or successful green `#4ca154`, failure red `#ca3a31`, idle grey `#97a2b6`. Unknown has no activity dot. Keep the status column right-aligned and use the existing terminal and workspace glyph vocabulary.
+- Expose System, Light and Dark appearance, palette selection, accent, workspace and status colours, UI and terminal font sizes, sidebar width, padding, spacing, border width and radii. Terminal palette selection remains independent of chrome appearance and updates live. Match compatible terminal theme files against the pinned terminal library and verify indexed and default colours end to end.
+- Use one compact left navigator. Workspaces-only shows workspace rows, tabs mode adds tab rows, and panes mode adds pane rows nested under their tab. Default to panes mode with the active workspace and active tab expanded. Disclosures operate independently of selection. Keep counts at the trailing edge and preserve scroll access to every visible row.
+- Keep the existing tab strip controls and shortcuts. Keep the terminal icon and pane name before the existing split right, split below, maximize/restore and close cluster. Terminal bounds, independent scrollback and resize hit targets remain owned by the existing split layout.
+
+## Names, process information and density
+
+Workspace, tab and pane context menus and configurable keyboard shortcuts open the existing rename interaction for the respective resource. Persist custom names through the existing layout state and give them precedence over terminal titles, observed process names and generated defaults.
+
+| Header density | First line | Second line | Third line |
+| --- | --- | --- | --- |
+| Minimal | Terminal icon, pane name, active process, existing controls | | |
+| Compact (default) | Terminal icon, pane name, existing controls | Working directory and active process | |
+| Detailed | Terminal icon, pane name, existing controls | Working directory | Active process and verified status |
+
+Expose working directory, process label, process icon and status visibility. In the tree use pane name on the first line and process and verified status on the second. Keep the directory available through the detailed presentation or a tooltip. Elide long metadata before it reaches controls. Retain complete labels in accessibility text and rename fields.
+
+Use the runtime's existing shell integration, OSC and agent signals where available. Add generic foreground process inspection only for information those signals cannot provide. A process name identifies an executable. Running commands, completion, failure, agent working, waiting for input and approval require their respective evidence. Remote information is available only through the remote runtime or its shell integration. A local SSH process alone identifies the local transport. Scope monitoring to changes and bounded background sampling, independent of PTY output and the frame loop.
+
+## Acceptance evidence
+
+- Capture the running native app in isolated state. Compare the matching content crop with the reference side by side. Check surface colours, label sizes and weights, row heights and insets, indentation, icon and status positions, selection, pane outlines and control bounds. Capture again after corrections.
+- Capture Light and Graphite, a single pane and a multi-split layout, all three tree modes, and all three header densities. Exercise collapsed and expanded branches and a 10-tab, 40-pane workload with reachable navigation and controls.
+- Exercise simultaneous real agent, Node, Python, file-watcher, build, SSH and ordinary shell sessions. Verify process transitions, independent rename and restart persistence, live theme switches, and unchanged split, zoom, close, keyboard and scrolling behavior.
+- Run the regression and hardware rendering measurements with the exact tested revision. Report skips, missing evidence and material visual differences for maintainer approval.
