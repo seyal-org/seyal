@@ -139,8 +139,8 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
         .filter_map(|row| {
             let pane = opt(&row["pane"], 64)?;
             let title = opt(&row["title"], 120)
-                .filter(|title| title != &pane && !title.eq_ignore_ascii_case("terminal"))
-                .unwrap_or_else(|| "Shell".into());
+                .filter(|title| title != &pane)
+                .unwrap_or_else(|| "Terminal".into());
             let folder = opt(&row["folder"], 120).unwrap_or_else(|| title.clone());
             let agent = row["agent"].is_object().then(|| AgentChip {
                 name: opt(&row["agent"]["agent"], 48).unwrap_or_else(|| "agent".into()),

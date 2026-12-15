@@ -58,7 +58,7 @@ fn draw_workspace(
     let count_width = if workspace.tabs > 1 { 46.0 } else { 0.0 };
     label(
         scene,
-        [x + 9.0, y, w - count_width - 28.0, h],
+        [x + 9.0, y, w - count_width - 38.0, h],
         &workspace.name,
         13.0,
         colors.text,
