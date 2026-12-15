@@ -1,6 +1,27 @@
 use super::*;
 use crate::clipboard::Clipboard;
 
+/// What a key press carries that the key policy reads (see [`App::handle_key`]).
+#[derive(Clone, Debug)]
+pub(super) struct KeyInput {
+    pub(super) logical: WinitKey,
+    /// The key as if no modifier were held (`KeyEvent::key_without_modifiers`).
+    pub(super) bare: WinitKey,
+    pub(super) text: Option<String>,
+    pub(super) repeat: bool,
+}
+
+impl From<&winit::event::KeyEvent> for KeyInput {
+    fn from(event: &winit::event::KeyEvent) -> Self {
+        Self {
+            logical: event.logical_key.clone(),
+            bare: event.key_without_modifiers(),
+            text: event.text.as_ref().map(ToString::to_string),
+            repeat: event.repeat,
+        }
+    }
+}
+
 impl App {
     pub(super) fn switch_relative(&mut self, workspace_delta: i32, tab_delta: i32) {
         let Some(workspaces) = self.last_layout["model"]["workspaces"].as_array() else {
@@ -303,7 +324,13 @@ pub(super) fn shortcut_action(key: &str) -> Option<(&'static str, &'static str)>
 
 impl App {
     pub(super) fn key_pressed(&mut self, event: winit::event::KeyEvent) {
-        let key = event.logical_key.clone();
+        self.handle_key(&KeyInput::from(&event));
+    }
+
+    /// The whole key policy, on the four facts of a press it uses. Tests call this directly because
+    /// a `winit::event::KeyEvent` has a platform-private field and cannot be built outside winit.
+    pub(super) fn handle_key(&mut self, input: &KeyInput) {
+        let key = input.logical.clone();
         if self.popover_transition.is_some_and(|(started, opening)| {
             !opening && started.elapsed() < Duration::from_millis(150)
         }) {
@@ -311,8 +338,7 @@ impl App {
             self.popover_transition = None;
             self.force_dirty = true;
         }
-        let base =
-            commands::base_key(&event.key_without_modifiers()).or_else(|| commands::base_key(&key));
+        let base = commands::base_key(&input.bare).or_else(|| commands::base_key(&key));
         if self.overlay == Overlay::Confirm {
             self.confirm_key(&key);
             return;
@@ -429,7 +455,7 @@ impl App {
             self.sync();
             return;
         }
-        if self.overlay == Overlay::None && !event.repeat {
+        if self.overlay == Overlay::None && !input.repeat {
             if key == WinitKey::Named(NamedKey::Escape)
                 && self.pending_key_sequence.take().is_some()
             {
@@ -726,7 +752,7 @@ impl App {
                         let reviewable = super::popover::approval_review(&request, w, h).reviewable
                             && self.drawn_long_enough(&id, Instant::now());
                         if let WinitKey::Character(ref c) = key
-                            && !event.repeat
+                            && !input.repeat
                             && let Some(approve) = approval_answer(
                                 c,
                                 reviewable,
@@ -754,7 +780,7 @@ impl App {
                         }
                         WinitKey::Named(NamedKey::Enter) => {
                             if answer_enabled(
-                                event.repeat,
+                                input.repeat,
                                 self.attention_focused,
                                 self.attention_shown_at,
                                 Instant::now(),
@@ -774,7 +800,7 @@ impl App {
                     "prompt" => match key {
                         WinitKey::Named(NamedKey::Enter) => {
                             if answer_enabled(
-                                event.repeat,
+                                input.repeat,
                                 self.attention_focused,
                                 self.attention_shown_at,
                                 Instant::now(),
@@ -1106,12 +1132,8 @@ impl App {
         {
             return;
         }
-        let key = input::pressed_key(&key, &event.key_without_modifiers(), self.modifiers);
-        if let Some(p) = key_press(
-            &key,
-            self.modifiers,
-            event.text.as_ref().map(ToString::to_string),
-        ) {
+        let key = input::pressed_key(&key, &input.bare, self.modifiers);
+        if let Some(p) = key_press(&key, self.modifiers, input.text.clone()) {
             self.send(&p);
         }
     }

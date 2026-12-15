@@ -43,6 +43,9 @@ mod gpu;
 mod health_banner;
 #[path = "input.rs"]
 mod input;
+#[cfg(test)]
+#[path = "app/key_tests.rs"]
+mod key_tests;
 #[path = "app/keyboard.rs"]
 mod keyboard;
 #[path = "keys.rs"]
