@@ -337,10 +337,9 @@ fn colour_queries_are_answered_from_the_theme_and_junk_is_ignored() {
     e.set_theme(Some(&Theme::seyal_light())).unwrap();
     e.feed(b"\x1b]10;?\x07\x1b]11;?\x1b\\\x1b]12;?\x07\x1b]4;1;?\x07");
     let r = String::from_utf8(e.take_replies()).unwrap();
-    // 0x16,0x1a,0x2b foreground; white background (ST-terminated as asked); accent cursor; red.
     assert_eq!(
         r,
-        "\x1b]10;rgb:1616/1a1a/2b2b\x07\x1b]11;rgb:ffff/ffff/ffff\x1b\\\x1b]12;rgb:4a4a/3d3d/f0f0\x07\x1b]4;1;rgb:b4b4/2323/3c3c\x07"
+        "\x1b]10;rgb:3636/4141/5353\x07\x1b]11;rgb:ffff/ffff/ffff\x1b\\\x1b]12;rgb:4a4a/3d3d/f0f0\x07\x1b]4;1;rgb:b4b4/2323/3c3c\x07"
     );
     // Truncated, out-of-range and oversized queries get no answer and break nothing.
     let junk = "x".repeat(5000);
@@ -349,6 +348,29 @@ fn colour_queries_are_answered_from_the_theme_and_junk_is_ignored() {
     );
     assert!(e.take_replies().is_empty());
     assert_eq!(e.screen().unwrap().rows[0][0].text, "o");
+}
+
+#[test]
+fn configured_palette_generation_preserves_explicit_slots_and_cursor() {
+    let config = "foreground = #121212\nbackground = #eeeeee\ncursor-color = red\n\
+                  palette = 0xff=#123456\npalette-generate = true\npalette-harmonious = true";
+    let (mut theme, _, _, _) = crate::themes::import(config, None).unwrap();
+    let mut engine = VtEngine::new(10, 2).unwrap();
+    engine.set_theme(Some(&theme)).unwrap();
+    engine.feed(b"\x1b[38;5;232mA\x1b[38;5;255mB\x1b[0m");
+    let Screen { rows, .. } = engine.screen().unwrap();
+    let harmonious = rows[0][0].fg;
+    assert_eq!(rows[0][1].fg, Rgb(0x12, 0x34, 0x56));
+    engine.feed(b"\x1b]4;255;?\x07\x1b]12;?\x07");
+    assert_eq!(
+        engine.take_replies(),
+        b"\x1b]4;255;rgb:1212/3434/5656\x07\x1b]12;rgb:ffff/0000/0000\x07"
+    );
+    theme.palette.harmonious = false;
+    engine.set_theme(Some(&theme)).unwrap();
+    let Screen { rows, .. } = engine.screen().unwrap();
+    assert_ne!(rows[0][0].fg, harmonious);
+    assert_eq!(rows[0][1].fg, Rgb(0x12, 0x34, 0x56));
 }
 
 /// A prompt, a command, its output and its end, as a shell would write them.

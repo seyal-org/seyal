@@ -101,7 +101,7 @@ version = 1
 # line_height = 100
 # Terminal theme: auto follows your terminal config's theme, else the system light or dark appearance; dark and light are built in; shell applies no palette of ours (one of auto, dark, light, shell)
 # theme = "auto"
-# Path to a JSON terminal theme (text)
+# Path to a terminal colour theme in any format accepted by theme.import (text)
 # theme_file = ""
 # fixed uses term.theme; auto follows the appearance a client reports (one of fixed, auto)
 # theme_mode = "fixed"

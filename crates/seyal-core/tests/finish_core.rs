@@ -1672,7 +1672,7 @@ fn themes_save_preview_revert_apply_and_follow_the_appearance() {
     let _ = common::remove_own(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let r = Runtime::with_state(Some(dir.join("layout.json")));
-    let text = fixtures().remove(0).1;
+    let text = fixtures().remove(1).1 + "palette = 0xff=#123456\n";
     let saved = ok(
         &r,
         "theme.import",
@@ -1700,10 +1700,7 @@ fn themes_save_preview_revert_apply_and_follow_the_appearance() {
     let before = ok(&r, "theme.resolve", json!({}))["theme"].clone();
     ok(&r, "theme.preview", json!({"name": "ocean"}));
     assert!(events(&r, "theme.preview").len() == 1);
-    assert_eq!(
-        ok(&r, "theme.resolve", json!({}))["theme"]["background"],
-        json!([0x11, 0x22, 0x33])
-    );
+    assert_eq!(ok(&r, "theme.resolve", json!({}))["theme"], saved["theme"]);
     assert_eq!(
         ok(&r, "settings.get", json!({"key": "term.theme"}))["value"],
         "auto",

@@ -295,6 +295,52 @@ fn colours_and_attributes_resolve_for_16_256_and_truecolor_and_follow_theme_chan
     });
 }
 
+#[test]
+fn imported_extended_colours_apply_to_a_live_pty_without_losing_cells() {
+    let r = rt();
+    let sid = draw(
+        &r,
+        40,
+        4,
+        r"\033[38;5;196mA\033[48;5;255mB\033[0mC\033[38;2;5;10;15mD",
+    );
+    let config = "foreground = navy\nbackground = #e8e8e8\ncursor-color = #abcdef\n\
+                  palette = 196=#123456\npalette = 0xff=rgb:ab/cd/ef\npalette = 256=#ffffff";
+    let imported = ok(&r, "theme.import", json!({"text": config}));
+    let theme = &imported["theme"];
+    assert_eq!(theme["palette"]["indexed"]["196"], json!([18, 52, 86]));
+    assert_eq!(theme["palette"]["indexed"]["255"], json!([171, 205, 239]));
+    assert!(imported["warnings"].to_string().contains("0 to 255"));
+
+    let file = std::env::temp_dir().join("indexed-theme");
+    std::fs::write(&file, config).unwrap();
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "term.theme_file", "value": file}),
+    );
+    let resolved = ok(&r, "theme.resolve", json!({}));
+    assert_eq!(resolved["theme"], *theme);
+    ok(&r, "session.theme", json!({"session": sid, "theme": theme}));
+    until("extended palette applied", || {
+        rgb(&cell(&r, &sid, 0, 0)).0 == 18
+    });
+    assert_eq!(rows_text(&r, &sid)[0], "ABCD");
+    let (red, green, blue, ..) = rgb(&cell(&r, &sid, 0, 0));
+    assert_eq!((red, green, blue), (18, 52, 86));
+    let (_, _, _, red, green, blue) = rgb(&cell(&r, &sid, 0, 1));
+    assert_eq!((red, green, blue), (171, 205, 239));
+    assert_eq!(rgb(&cell(&r, &sid, 0, 2)), (0, 0, 128, 232, 232, 232));
+    let (red, green, blue, ..) = rgb(&cell(&r, &sid, 0, 3));
+    assert_eq!((red, green, blue), (5, 10, 15));
+
+    ok(&r, "session.theme", json!({"session": sid, "theme": null}));
+    until("extended palette removed", || {
+        rgb(&cell(&r, &sid, 0, 0)).0 == 255
+    });
+    assert_eq!(rows_text(&r, &sid)[0], "ABCD");
+}
+
 // ---- CORE-006: Unicode -----------------------------------------------------------------------
 
 #[test]

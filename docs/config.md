@@ -15,8 +15,13 @@ Limit: Term's fixed leader shortcuts (docs/term-keys.md) are not in the registry
 
 **Theme**: `term.theme = "auto"` (default) follows Ghostty's config (`theme = light:X,dark:Y`, theme files, colour lines),
 else the system appearance (macOS `defaults`, GNOME `gsettings`); Term reports its window appearance and reacts to changes.
-`dark`/`light` are built in; `shell` applies no palette of ours. `term.theme_file` overrides. Default ANSI palettes are
-tested for 4.5:1 contrast on the default background.
+`dark` and `light` are built in. `shell` uses the terminal engine's defaults. Set `term.theme_file` to a theme file
+in any format accepted by `theme.import`. Default ANSI palettes are tested for 4.5:1 contrast on the default background.
+
+Ghostty-format colour files support RGB foreground, background and cursor, named colours, all 256 palette indices,
+and `palette-generate` / `palette-harmonious` through the pinned libghostty-vt 0.2.2 API. Explicit palette entries
+take precedence over generated ones. Cursor colours that depend on the cell and other UI-specific options are
+outside the terminal colour import. [Ghostty colour option reference](https://ghostty.org/docs/config/reference#palette)
 
 **Colour queries**: OSC 10/11/12/4 are answered by the VT engine from the active theme (bounded, junk ignored). New
 sessions get the theme before the program's first byte, plus `COLORFGBG` (vim reads it; vim does not query this terminal).

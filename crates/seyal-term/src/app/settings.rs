@@ -92,13 +92,13 @@ impl App {
         let theme = serde_json::from_value::<Theme>(resolved["theme"].clone())
             .unwrap_or_else(|_| Theme::seyal_dark());
         if self.current_theme != theme || self.shell_palette != shell_palette {
-            let sessions_theme = (!shell_palette).then_some(theme);
             self.current_theme = theme;
             self.shell_palette = shell_palette;
             self.themed_sessions.clear();
             let sessions: HashSet<_> = self.views.iter().map(|view| view.session.clone()).collect();
             for id in sessions {
-                if self.set_session_theme(&id, sessions_theme) {
+                if self.set_session_theme(&id, (!shell_palette).then(|| self.current_theme.clone()))
+                {
                     self.themed_sessions.insert(id);
                 }
             }

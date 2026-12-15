@@ -390,7 +390,7 @@ pub const DEFS: &[Def] = &[
         key: "term.theme_file",
         kind: Kind::Text,
         default: || json!(""),
-        description: "Path to a JSON terminal theme",
+        description: "Path to a terminal colour theme in any format accepted by theme.import",
     },
     Def {
         key: "term.theme_mode",

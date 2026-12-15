@@ -21,7 +21,7 @@ use libghostty_vt::{
     render::{CellIterator, CursorVisualStyle, RowIterator},
     screen::{CellWide, GridRef, Screen as ActiveScreen, TrackedGridRef},
     selection::{FormatOptions, SelectLineOptions, SelectWordOptions, Selection},
-    style::{Palette, RgbColor, Underline},
+    style::{Palette, PaletteIndex, PaletteMask, RgbColor, Underline},
     terminal::{
         ConformanceLevel, CursorStyle, DeviceAttributeFeature, DeviceAttributes, DeviceType, Mode,
         Point, PointCoordinate, PointSpace, PrimaryDeviceAttributes, ScrollViewport,
@@ -32,6 +32,16 @@ use libghostty_vt::{
 use super::marks;
 
 use marks::{Event, Scanner, ShellPhase};
+
+pub(crate) fn parse_color(value: &str) -> Option<Rgb> {
+    let rgb = RgbColor::parse(value).ok()?;
+    Some(Rgb(rgb.r, rgb.g, rgb.b))
+}
+
+pub(crate) fn parse_palette_entry(value: &str) -> Option<(u8, Rgb)> {
+    let (index, rgb) = Palette::parse_palette_entry(value).ok()?;
+    Some((index.0, Rgb(rgb.r, rgb.g, rgb.b)))
+}
 
 /// Prompts remembered per pane; older ones stop being jump targets.
 const MAX_PROMPTS: usize = 1000;

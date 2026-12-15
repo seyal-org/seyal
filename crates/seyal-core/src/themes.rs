@@ -3,13 +3,16 @@
 //! client reports. A client draws; core decides what the colours are and checks them.
 
 use crate::sync::LockExt;
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, io::Read, path::PathBuf, sync::Arc};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    engine::api::{Rgb, Theme},
+    engine::{
+        api::{Rgb, Theme},
+        vt,
+    },
     runtime::{CallResult, Runtime, err, params},
 };
 
@@ -47,7 +50,41 @@ struct Raw {
     bg: Option<Rgb>,
     cursor: Option<Rgb>,
     ansi: [Option<Rgb>; 16],
+    indexed: BTreeMap<u8, Rgb>,
+    generate: Option<bool>,
+    harmonious: Option<bool>,
     unreadable: Vec<String>,
+}
+
+impl Raw {
+    fn has_colours(&self) -> bool {
+        self.fg.is_some()
+            || self.bg.is_some()
+            || self.cursor.is_some()
+            || self.ansi.iter().any(Option::is_some)
+            || !self.indexed.is_empty()
+            || self.generate == Some(true)
+    }
+
+    fn overlay(self, mut theme: Theme) -> Theme {
+        theme.foreground = self.fg.unwrap_or(theme.foreground);
+        theme.background = self.bg.unwrap_or(theme.background);
+        theme.cursor = self.cursor.unwrap_or(theme.foreground);
+        for (value, slot) in self.ansi.into_iter().zip(&mut theme.ansi) {
+            if let Some(value) = value {
+                *slot = value;
+            }
+        }
+        theme.accent = theme.ansi[4];
+        theme.palette.indexed.extend(self.indexed);
+        if let Some(value) = self.generate {
+            theme.palette.generate = value;
+        }
+        if let Some(value) = self.harmonious {
+            theme.palette.harmonious = value;
+        }
+        theme
+    }
 }
 
 fn color(raw: &mut Raw, what: &str, v: &str) -> Option<Rgb> {
@@ -89,9 +126,8 @@ fn space_conf(t: &str) -> Raw {
     r
 }
 
-/// `name = value` per line, with `palette = N=#hex`.
-fn equals_conf(t: &str) -> Raw {
-    let mut r = Raw::default();
+/// Apply a layer of `name = value` colour configuration.
+fn equals_conf(t: &str, r: &mut Raw) {
     for line in t
         .lines()
         .map(str::trim)
@@ -100,23 +136,71 @@ fn equals_conf(t: &str) -> Raw {
         let Some((k, v)) = line.split_once('=') else {
             continue;
         };
-        let (k, v) = (k.trim(), v.trim());
+        let (k, v) = (k.trim(), v.trim().trim_matches('"'));
         match k {
-            "foreground" => r.fg = color(&mut r, k, v),
-            "background" => r.bg = color(&mut r, k, v),
-            "cursor-color" => r.cursor = color(&mut r, k, v),
+            "foreground" | "background" | "cursor-color" => {
+                let value = if v.is_empty() {
+                    None
+                } else if let Some(value) = vt::parse_color(v).or_else(|| hex(v)) {
+                    Some(value)
+                } else {
+                    r.unreadable
+                        .push(format!("{k}: {v:?} is not an RGB colour"));
+                    continue;
+                };
+                match k {
+                    "foreground" => r.fg = value,
+                    "background" => r.bg = value,
+                    _ => r.cursor = value,
+                }
+            }
+            "palette" if v.is_empty() => {
+                r.ansi.fill(None);
+                r.indexed.clear();
+            }
             "palette" => {
-                if let Some((n, c)) = v.split_once('=')
-                    && let Ok(i) = n.trim().parse::<usize>()
-                    && i < 16
-                {
-                    r.ansi[i] = color(&mut r, k, c);
+                let entry = vt::parse_palette_entry(v).or_else(|| {
+                    let (index, rgb) = v.split_once('=')?;
+                    Some((index.trim().parse().ok()?, hex(rgb)?))
+                });
+                match entry {
+                    Some((i @ 0..=15, rgb)) => r.ansi[usize::from(i)] = Some(rgb),
+                    Some((i, rgb)) => {
+                        r.indexed.insert(i, rgb);
+                    }
+                    None => r.unreadable.push(format!(
+                        "palette: {v:?} must be an index from 0 to 255 and an RGB colour"
+                    )),
+                }
+            }
+            "palette-generate" | "palette-harmonious" => {
+                let value = match v {
+                    "true" => true,
+                    "false" | "" => false,
+                    _ => {
+                        r.unreadable.push(format!("{k}: expected true or false"));
+                        continue;
+                    }
+                };
+                if k == "palette-generate" {
+                    r.generate = Some(value);
+                } else {
+                    r.harmonious = Some(value);
                 }
             }
             _ => {}
         }
     }
-    r
+}
+
+/// Terminal-config colour layers from lowest to highest priority.
+pub(crate) fn follow_config(base: Theme, config: &str, named: Option<&str>) -> Option<Theme> {
+    let mut raw = Raw::default();
+    if let Some(named) = named {
+        equals_conf(named, &mut raw);
+    }
+    equals_conf(config, &mut raw);
+    raw.has_colours().then(|| raw.overlay(base))
 }
 
 /// Sections such as `[colors.normal]` with one named colour per line.
@@ -316,27 +400,31 @@ pub fn import(text: &str, format: Option<&str>) -> Result<Imported, String> {
         "plist" => plist(text),
         "toml-sections" => toml_sections(text),
         "toml-lists" => toml_lists(text),
-        "equals-conf" => equals_conf(text),
+        "equals-conf" => {
+            let mut raw = Raw::default();
+            equals_conf(text, &mut raw);
+            raw
+        }
         _ => space_conf(text),
     };
-    let base = Theme::seyal_dark();
+    if !raw.has_colours() {
+        return Err("no colours were found in this file".into());
+    }
     let mut warnings = raw.unreadable.clone();
     let mut fill = Vec::new();
-    let mut pick = |name: &str, v: Option<Rgb>, d: Rgb| {
-        v.unwrap_or_else(|| {
-            fill.push(name.to_string());
-            d
-        })
-    };
-    let fg = pick("foreground", raw.fg, base.foreground);
-    let bg = pick("background", raw.bg, base.background);
-    let cursor = raw.cursor.unwrap_or(fg);
+    if raw.fg.is_none() {
+        fill.push("foreground".into());
+    }
+    if raw.bg.is_none() {
+        fill.push("background".into());
+    }
     if raw.cursor.is_none() {
         warnings.push("cursor: not set, uses the foreground".into());
     }
-    let mut ansi = base.ansi;
-    for (i, slot) in ansi.iter_mut().enumerate() {
-        *slot = pick(&format!("ansi {i}"), raw.ansi[i], base.ansi[i]);
+    for (i, colour) in raw.ansi.iter().enumerate() {
+        if colour.is_none() {
+            fill.push(format!("ansi {i}"));
+        }
     }
     if !fill.is_empty() {
         warnings.push(format!(
@@ -344,21 +432,14 @@ pub fn import(text: &str, format: Option<&str>) -> Result<Imported, String> {
             fill.join(", ")
         ));
     }
-    if raw.fg.is_none() && raw.bg.is_none() && raw.ansi.iter().all(Option::is_none) {
-        return Err("no colours were found in this file".into());
-    }
-    // The accent is Seyal's own highlight; files do not define one, so blue stands in.
-    let theme = Theme {
-        foreground: fg,
-        background: bg,
-        cursor,
-        accent: ansi[4],
-        ansi,
-    };
-    let mapping = vec![
-        json!({"slot": "foreground", "rgb": [fg.0, fg.1, fg.2]}),
-        json!({"slot": "background", "rgb": [bg.0, bg.1, bg.2]}),
+    let theme = raw.overlay(Theme::seyal_dark());
+    let mut mapping = vec![
+        json!({"slot": "foreground", "rgb": theme.foreground}),
+        json!({"slot": "background", "rgb": theme.background}),
     ];
+    mapping.extend(theme.palette.indexed.iter().map(|(index, rgb)| {
+        json!({"slot": format!("palette {index}"), "rgb": rgb})
+    }));
     Ok((theme, fmt, warnings, mapping))
 }
 
@@ -569,13 +650,14 @@ impl Runtime {
         }
         let file = self.setting_str("term.theme_file");
         if !file.is_empty() {
-            let b =
-                std::fs::read(&file).map_err(|e| err("not_found", format!("theme file: {e}")))?;
-            if b.len() > MAX_INPUT {
-                return Err(err("invalid_state", "theme file exceeds 64 KiB"));
-            }
-            let t = serde_json::from_slice(&b)
+            let file = std::fs::File::open(&file)
+                .map_err(|e| err("not_found", format!("theme file: {e}")))?;
+            let mut text = String::new();
+            file.take(MAX_INPUT as u64 + 1)
+                .read_to_string(&mut text)
                 .map_err(|e| err("invalid_state", format!("theme file: {e}")))?;
+            let (t, _, _, _) =
+                import(&text, None).map_err(|e| err("invalid_state", format!("theme file: {e}")))?;
             return Ok((Some(t), "file"));
         }
         match self.setting_str("term.theme").as_str() {

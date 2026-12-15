@@ -142,7 +142,7 @@ impl App {
             if !self.themed_sessions.contains(&view.session)
                 && self.set_session_theme(
                     &view.session,
-                    (!self.shell_palette).then_some(self.current_theme),
+                    (!self.shell_palette).then(|| self.current_theme.clone()),
                 )
             {
                 self.themed_sessions.insert(view.session.clone());
