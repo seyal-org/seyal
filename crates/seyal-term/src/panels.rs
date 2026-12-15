@@ -17,7 +17,15 @@ use serde_json::{Value, json};
 mod draw;
 #[path = "panels/navigator.rs"]
 mod navigator;
+#[path = "panels/sidebar_layout.rs"]
+mod sidebar_layout;
 pub(super) use navigator::{NavigatorRow, TreeDepth, WorkspaceRow, navigator_rows};
+#[cfg(test)]
+use sidebar_layout::sidebar_layout;
+pub(super) use sidebar_layout::{
+    ACT_LINE, SidebarHit, SidebarMetrics, sidebar_hit, workspace_row_layout,
+};
+use sidebar_layout::{SidebarLayout, sidebar_layout_with};
 #[cfg(test)]
 #[path = "panels/tests.rs"]
 mod tests;
@@ -28,8 +36,6 @@ pub(super) const SIDEBAR_MIN_WINDOW: f32 = 700.0;
 pub(super) const RIGHT_MIN_WINDOW: f32 = 980.0;
 const NONE: UiColor = [0; 4];
 
-const SIDEBAR_HEADING_HEIGHT: f32 = 28.0;
-const SIDEBAR_TOP_PAD: f32 = 3.0;
 const SIDEBAR_DEPTH_INSET: f32 = 12.0;
 const SIDEBAR_CHEVRON: f32 = 10.0;
 pub(super) const TAB_DISCLOSURE_END: f32 = 21.0 + SIDEBAR_DEPTH_INSET;
@@ -39,23 +45,6 @@ const MAX_DIFF_LINES: usize = 4000;
 const MAX_LINE_CHARS: usize = 400;
 const MAX_ENTRIES: usize = 500;
 const MAX_FILES: usize = 500;
-
-#[derive(Clone, Copy)]
-pub(super) struct SidebarMetrics {
-    pub padding: f32,
-    pub spacing: f32,
-    pub text: f32,
-}
-
-impl Default for SidebarMetrics {
-    fn default() -> Self {
-        Self {
-            padding: 7.0,
-            spacing: 4.0,
-            text: 12.0,
-        }
-    }
-}
 
 /// Whether the right panel is shown, from `ui.right_panel`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -723,137 +712,6 @@ pub(super) fn keep_visible(first: usize, selected: usize, visible: usize, len: u
         first = selected + 1 - visible;
     }
     first.min(len.saturating_sub(visible))
-}
-
-// ----------------------------------------------------------------- layout
-
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct SidebarLayout {
-    pub header: Rect,
-    pub add: Rect,
-    pub label: Rect,
-    /// (rect, index into the rows) of the rows that are visible.
-    pub rows: Vec<(Rect, usize)>,
-    pub visible: usize,
-    /// Where the activity lines go; `lines` of them fit.
-    pub activity: Rect,
-}
-
-/// Height of one activity line.
-pub(super) const ACT_LINE: f32 = 32.0;
-
-#[cfg(test)]
-pub(super) fn sidebar_layout(rect: Rect, row_count: usize, first: usize) -> SidebarLayout {
-    sidebar_layout_with(rect, row_count, first, false, SidebarMetrics::default())
-}
-
-/// Reserve the activity viewport based on window height so the divider stays in place as
-/// workspaces and agents are added, removed, or collapsed.
-pub(super) fn sidebar_layout_with(
-    rect: Rect,
-    row_count: usize,
-    first: usize,
-    show_activity: bool,
-    metrics: SidebarMetrics,
-) -> SidebarLayout {
-    let [x, y, w, h] = rect;
-    let pad = metrics.padding;
-    let row_height = metrics.text * 2.0 + 4.0;
-    let pitch = row_height + metrics.spacing;
-    let heading_height = SIDEBAR_HEADING_HEIGHT.max(metrics.text + 8.0);
-    let rows_top = y + heading_height + 5.0;
-    let inner = (w - 2.0 * pad).max(0.0);
-    let header = [
-        x + pad,
-        y + SIDEBAR_TOP_PAD,
-        (inner - 28.0).max(0.0),
-        heading_height,
-    ];
-    let add = [
-        x + w - pad - 25.0,
-        y + SIDEBAR_TOP_PAD,
-        25.0,
-        heading_height,
-    ];
-    let label = [x + pad, rows_top, inner, 12.0];
-    let bottom = y + h - 8.0;
-    let gap = 14.0;
-    let room = (bottom - rows_top - gap).max(0.0);
-    let activity_lines = if show_activity {
-        let preferred = ((room * 0.4) / ACT_LINE).floor().max(3.0);
-        let available = ((room - pitch) / ACT_LINE).floor().max(0.0);
-        preferred.min(available)
-    } else {
-        0.0
-    };
-    let act_h = activity_lines * ACT_LINE;
-    let act_top = bottom - act_h;
-    let visible = ((act_top - gap - rows_top) / pitch).floor().max(0.0) as usize;
-    let first = first.min(row_count.saturating_sub(visible));
-    let rows = (first..row_count)
-        .take(visible)
-        .enumerate()
-        .map(|(i, index)| {
-            (
-                [x + pad, rows_top + i as f32 * pitch, inner, row_height],
-                index,
-            )
-        })
-        .collect();
-    SidebarLayout {
-        header,
-        add,
-        label,
-        rows,
-        visible,
-        activity: [x + pad, act_top, inner, act_h],
-    }
-}
-
-pub(super) struct WorkspaceRowLayout {
-    pub(super) title: Rect,
-    pub(super) count: Rect,
-    pub(super) disclosure: Rect,
-}
-
-pub(super) fn workspace_row_layout(
-    [x, y, width, height]: Rect,
-    tabs: usize,
-    text_size: f32,
-    expandable: bool,
-) -> WorkspaceRowLayout {
-    let title_x = x + 32.0;
-    let right = (x + width - 7.0).max(title_x);
-    let disclosure_width = if expandable { 20.0 } else { 0.0 };
-    let digits = tabs.checked_ilog10().unwrap_or(0) + 1;
-    let count_width = digits as f32 * (text_size - 2.0) * 0.66;
-    let count_width = if right - title_x >= count_width + disclosure_width + 12.0 {
-        count_width
-    } else {
-        0.0
-    };
-    let count_x = right - count_width;
-    let disclosure_x = (count_x - disclosure_width).max(title_x);
-    WorkspaceRowLayout {
-        title: [title_x, y, (disclosure_x - title_x - 3.0).max(0.0), height],
-        count: [count_x, y, count_width, height],
-        disclosure: [disclosure_x, y, count_x - disclosure_x, height],
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SidebarHit {
-    Row(usize),
-    NewWorkspace,
-}
-
-pub(super) fn sidebar_hit(layout: &SidebarLayout, point: Point) -> Option<SidebarHit> {
-    layout
-        .rows
-        .iter()
-        .find(|(r, _)| contains(*r, point))
-        .map(|(_, i)| SidebarHit::Row(*i))
-        .or_else(|| contains(layout.add, point).then_some(SidebarHit::NewWorkspace))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

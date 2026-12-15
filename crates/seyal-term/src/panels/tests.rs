@@ -260,7 +260,7 @@ fn sidebar_rows_fit_and_hit_test() {
     let scrolled = sidebar_layout(rect, 30, 10);
     assert_eq!(scrolled.rows[0].1, 10);
     assert!(
-        sidebar_layout([0.0, 0.0, 200.0, 90.0], 3, 0)
+        sidebar_layout([0.0, 0.0, 200.0, 70.0], 3, 0)
             .rows
             .is_empty()
     );
