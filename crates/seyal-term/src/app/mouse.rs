@@ -444,11 +444,9 @@ impl App {
             .pane_at(point)
             .map(|(view, pane, point)| (view.clone(), pane, point))
         {
-            let _ = self.rt.call("pane.focus", json!({"pane":v.pane}));
-            if self.input_transition.pending {
-                self.input_transition.supersede();
-                self.layout_serial = self.layout_serial.wrapping_add(1);
-            }
+            self.terminal_input("pane.focus", json!({"pane":v.pane}));
+            self.input_transition.supersede();
+            self.layout_serial = self.layout_serial.wrapping_add(1);
             self.focused = v.pane.clone();
             self.force_dirty = true;
             if !contains(pane.content, point) {
@@ -528,7 +526,9 @@ impl App {
             && view.pane != self.focused
         {
             let pane = view.pane.clone();
-            let _ = self.rt.call("pane.focus", json!({"pane":pane}));
+            self.terminal_input("pane.focus", json!({"pane":pane}));
+            self.input_transition.supersede();
+            self.layout_serial = self.layout_serial.wrapping_add(1);
             self.focused = pane;
             self.force_dirty = true;
         }

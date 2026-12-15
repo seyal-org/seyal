@@ -75,7 +75,7 @@ impl App {
             self.themed_sessions.clear();
             self.pane_sizes.clear();
             self.generation.clear();
-            self.refresh_layout();
+            self.request_layout();
         }
         let current_generations: Vec<_> = self
             .views

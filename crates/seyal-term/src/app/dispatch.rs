@@ -2,7 +2,10 @@
 
 use super::*;
 use seyal_client::Client;
-use std::{collections::VecDeque, sync::mpsc};
+use std::{
+    collections::VecDeque,
+    sync::{atomic::AtomicBool, mpsc},
+};
 
 const QUEUE_CAPACITY: usize = 128;
 type Job = Box<dyn FnOnce(&mut ServiceWorker) + Send>;
@@ -18,25 +21,39 @@ impl ServiceWorker {
     }
 }
 
-pub(super) struct Dispatch(mpsc::SyncSender<Job>);
+pub(super) struct Dispatch {
+    queue: mpsc::SyncSender<Job>,
+    stopped: Arc<AtomicBool>,
+}
 
 impl Dispatch {
     pub(super) fn start(rt: Backend, name: &str) -> Option<Self> {
-        let (tx, rx) = mpsc::sync_channel::<Job>(QUEUE_CAPACITY);
+        let (queue, rx) = mpsc::sync_channel::<Job>(QUEUE_CAPACITY);
+        let stopped = Arc::new(AtomicBool::new(false));
+        let stop = stopped.clone();
         std::thread::Builder::new()
             .name(name.into())
             .spawn(move || {
                 let mut worker = ServiceWorker { rt, conn: None };
                 for job in rx {
+                    if stop.load(Ordering::Acquire) {
+                        break;
+                    }
                     job(&mut worker);
                 }
             })
             .ok()?;
-        Some(Self(tx))
+        Some(Self { queue, stopped })
     }
 
     pub(super) fn submit(&self, job: impl FnOnce(&mut ServiceWorker) + Send + 'static) -> bool {
-        self.0.try_send(Box::new(job)).is_ok()
+        self.queue.try_send(Box::new(job)).is_ok()
+    }
+}
+
+impl Drop for Dispatch {
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::Release);
     }
 }
 
@@ -56,7 +73,7 @@ pub(super) struct InputTransition {
 
 impl InputTransition {
     pub(super) fn holds_input(&self) -> bool {
-        self.pending && !self.superseded
+        self.pending
     }
 
     pub(super) fn supersede(&mut self) {
@@ -176,7 +193,8 @@ impl App {
 
     pub(super) fn complete_input_transition(&mut self, keep_input: bool) {
         self.input_transition.pending = false;
-        let keep_input = keep_input && !std::mem::take(&mut self.input_transition.superseded);
+        let superseded = std::mem::take(&mut self.input_transition.superseded);
+        let keep_input = keep_input && !superseded;
         if std::mem::take(&mut self.input_transition.overflow) {
             self.toast("Terminal input discarded because the queue filled");
         }
@@ -272,6 +290,9 @@ mod tests {
         let layout = rt.call("layout.get", json!({})).unwrap();
         app.finish_tab(serial, Ok(tab), Some(layout));
         app.ime_commit("sentinel\n".into());
+        app.input_transition.pending = true;
+        assert!(app.input_transition.holds_input());
+        assert!(!app.input_transition.superseded);
 
         let reached = rt
             .call(
