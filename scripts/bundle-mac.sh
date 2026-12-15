@@ -1,12 +1,12 @@
 #!/bin/sh
 # Builds target/Seyal.app (ad-hoc signed, unnotarized) from a release build of seyal-term.
 # seyal-term is the whole product: the window, the runtime, the CLI (--ctl) and MCP (--mcp).
-# Run through seyal-core/scripts/with-zig.sh (the Makefile does).
+# Run through crates/seyal-core/scripts/with-zig.sh (the Makefile does).
 set -eu
 cd "$(dirname "$0")/.."
 [ "$(uname -s)" = Darwin ] || { echo "bundle is macOS only" >&2; exit 1; }
 app=${1:-target/Seyal.app}
-ver=${SEYAL_BUNDLE_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' seyal-term/Cargo.toml | head -1)}
+ver=${SEYAL_BUNDLE_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' crates/seyal-term/Cargo.toml | head -1)}
 cargo build --release --locked -p seyal-term
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"

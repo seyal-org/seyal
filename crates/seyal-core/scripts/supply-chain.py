@@ -140,7 +140,7 @@ def main():
     sbom = {"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
             "metadata": {"component": {"type": "application", "name": rootp["name"], "version": rootp["version"],
                                        "licenses": [{"expression": rootp.get("license") or "NOASSERTION"}]},
-                         "tools": [{"name": "seyal-core/scripts/supply-chain.py"}],
+                         "tools": [{"name": "crates/seyal-core/scripts/supply-chain.py"}],
                          "properties": [{"name": "cargo-lock-sha256", "value": lock_hash}]},
             "components": comps}
     (out / "SBOM.cdx.json").write_text(json.dumps(sbom, indent=1, sort_keys=True) + "\n")

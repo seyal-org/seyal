@@ -335,8 +335,8 @@ def self_test():
     def counts(src, extra=None):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
-            (root / "seyal-core/src").mkdir(parents=True)
-            (root / "seyal-core/src/a.rs").write_text(src)
+            (root / "crates/seyal-core/src").mkdir(parents=True)
+            (root / "crates/seyal-core/src/a.rs").write_text(src)
             for name, text in (extra or {}).items():
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(text)
@@ -383,14 +383,14 @@ def self_test():
         "type R<T> = Result<T, String>;\nfn a() -> R<u8> { Ok(1) }\nfn b() -> Result<u8, std::string::String> { Ok(1) }\n"
         "fn c<T>(x: T) -> Result<Vec<u8>, String>\nwhere T: Copy { Ok(vec![]) }\nfn d() -> Result<u8, Box<str>> { Ok(1) }\n"
         "fn e() -> Result<std::collections::HashMap<String, String>, std::io::Error> { todo!() }\n",
-        {"seyal-core/src/a/sub.rs": "fn s() -> R<u8> { Ok(1) }\n", "seyal-core/src/other.rs": "fn o() -> R<u8> { Ok(1) }\n",
-         "seyal-core/src/a/tests.rs": "fn t() -> Result<u8, String> { Ok(1) }\n"},
+        {"crates/seyal-core/src/a/sub.rs": "fn s() -> R<u8> { Ok(1) }\n", "crates/seyal-core/src/other.rs": "fn o() -> R<u8> { Ok(1) }\n",
+         "crates/seyal-core/src/a/tests.rs": "fn t() -> Result<u8, String> { Ok(1) }\n"},
     )
     assert c["result-string"] == 4, c  # a, b, c and sub.rs; not d, e, other.rs (a different R) or tests.rs
     with tempfile.TemporaryDirectory() as d:
         root = Path(d)
-        (root / "seyal-core/src").mkdir(parents=True)
-        (root / "seyal-core/src/a.rs").write_text(base)
+        (root / "crates/seyal-core/src").mkdir(parents=True)
+        (root / "crates/seyal-core/src/a.rs").write_text(base)
         (root / "docs").mkdir()
         doc = "<!-- count:result-string=1 --> <!-- count:unsafe-blocks=1 --> <!-- count:unsafe-in-tests=0 -->"
         (root / "docs/rust-standards.md").write_text(doc)
@@ -409,19 +409,19 @@ def self_test():
         (root / BASELINE).write_text("result-string=1\nunsafe-blocks=3\nunsafe-in-tests=0\n")
         assert any("must equal the source" in e for e in baseline_problems(root, measure(root), None))
         (root / BASELINE).write_text("result-string=1\nunsafe-blocks=1\nunsafe-in-tests=0\n")
-        (root / "seyal-core/src/b.rs").write_text("fn g() -> Result<(), String> { Ok(()) }\n")
+        (root / "crates/seyal-core/src/b.rs").write_text("fn g() -> Result<(), String> { Ok(()) }\n")
         assert any("result-string grew" in e for e in problems(root))
-        (root / "seyal-core/src/b.rs").write_text("fn g() { unsafe { h() } }\n")
+        (root / "crates/seyal-core/src/b.rs").write_text("fn g() { unsafe { h() } }\n")
         assert any("unsafe-blocks grew" in e for e in problems(root))
-        (root / "seyal-core/src/b.rs").unlink()
+        (root / "crates/seyal-core/src/b.rs").unlink()
         (root / "docs/rust-standards.md").write_text("<!-- count:result-string=2 --> <!-- count:unsafe-blocks=1 --> <!-- count:unsafe-in-tests=0 -->")
         assert any("result-string shrank" in e for e in problems(root))
         (root / "docs/x.md").write_text("cd /Users/someone/proj\n")
         (root / "docs/y.md").write_text("see /Users/Shared/x\n")
-        (root / "seyal-core/src/c.rs").write_text("// like Herdr\n")
+        (root / "crates/seyal-core/src/c.rs").write_text("// like Herdr\n")
         assert len(text_problems(root)) == 2, text_problems(root)
         (root / "docs/x.md").write_text("cd <repository>/proj\n")
-        (root / "seyal-core/src/c.rs").write_text("// like others\n")
+        (root / "crates/seyal-core/src/c.rs").write_text("// like others\n")
         assert text_problems(root) == []
         (root / "docs/rust-standards.md").write_text("no markers")
         assert len(problems(root)) == 3

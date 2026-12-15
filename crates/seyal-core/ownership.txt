@@ -1,4 +1,4 @@
-# Who owns what in seyal-core/src (F07). One line per path prefix: `<path> <domain>`.
+# Who owns what in crates/seyal-core/src (F07). One line per path prefix: `<path> <domain>`.
 # The longest matching prefix wins. tests/architecture.rs fails for a source file with no owner,
 # for an owner that is not a domain below, and for an import that docs/runtime.md does not allow.
 # Domains: platform execution terminal workspace agents work security persistence plugins events

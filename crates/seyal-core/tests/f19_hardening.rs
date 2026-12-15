@@ -203,7 +203,7 @@ fn repo_file(rel: &str) -> String {
 
 #[test]
 fn the_download_fallback_uses_a_private_directory_not_a_predictable_path() {
-    let script = repo_file("seyal-core/scripts/build.sh");
+    let script = repo_file("crates/seyal-core/scripts/build.sh");
     assert!(
         script.contains("mktemp -d"),
         "build.sh must make a private directory"
@@ -221,7 +221,7 @@ fn ci_pins_cargo_audit_and_the_linux_fd_receive_closes_on_exec_atomically() {
         ci.contains("tool: \"cargo-audit@"),
         "the advisories job installs an unpinned cargo-audit"
     );
-    let live = repo_file("seyal-core/src/persistence/live.rs");
+    let live = repo_file("crates/seyal-core/src/persistence/live.rs");
     assert!(
         live.contains("MSG_CMSG_CLOEXEC"),
         "recvmsg must ask for close-on-exec with the receive (Linux), not only afterwards"
@@ -234,11 +234,11 @@ fn an_existing_zig_that_is_not_the_pinned_one_is_replaced_not_trusted() {
     // A copy of the script in a private tree, a fake `zig` that is the wrong version, and a
     // `curl` that fails: the script must say it reinstalls, never run the fake.
     let base = common::unique_dir("zig");
-    let scripts = base.join("seyal-core/scripts");
+    let scripts = base.join("crates/seyal-core/scripts");
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::write(
         scripts.join("with-zig.sh"),
-        repo_file("seyal-core/scripts/with-zig.sh"),
+        repo_file("crates/seyal-core/scripts/with-zig.sh"),
     )
     .unwrap();
     let (os, arch) = (
@@ -253,7 +253,7 @@ fn an_existing_zig_that_is_not_the_pinned_one_is_replaced_not_trusted() {
             "x86_64"
         },
     );
-    let dir = base.join(format!("seyal-core/.tools/zig-{arch}-{os}-0.15.2"));
+    let dir = base.join(format!("crates/seyal-core/.tools/zig-{arch}-{os}-0.15.2"));
     std::fs::create_dir_all(&dir).unwrap();
     let put = |p: &std::path::Path, body: &str| {
         std::fs::write(p, body).unwrap();
@@ -283,7 +283,7 @@ fn an_existing_zig_that_is_not_the_pinned_one_is_replaced_not_trusted() {
         !out.status.success(),
         "the failed download must stop the script"
     );
-    // The fake writes `../FAKE-RAN` from `seyal-core/`: that is `<base>/FAKE-RAN`.
+    // The fake writes `../FAKE-RAN` from `crates/seyal-core/`: that is `<base>/FAKE-RAN`.
     assert!(
         !base.join("FAKE-RAN").exists(),
         "the untrusted binary was executed"

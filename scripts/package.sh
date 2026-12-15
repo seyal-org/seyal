@@ -7,7 +7,7 @@ os=$(uname -s | tr A-Z a-z); arch=$(uname -m); mkdir -p dist
 build() { # <package> <bins...>
   pkg=$1; shift
   ver=$(sed -n 's/^version = "\(.*\)"/\1/p' "$pkg/Cargo.toml" | head -1)
-  sh seyal-core/scripts/with-zig.sh cargo build --release --locked -p "$pkg"
+  sh crates/seyal-core/scripts/with-zig.sh cargo build --release --locked -p "$pkg"
   name="$pkg-$ver-$os-$arch"; stage=$(mktemp -d)/$name; mkdir -p "$stage"
   for b in "$@"; do cp "target/release/$b" "$stage/"; done
   if [ "$pkg" = seyal-term ]; then
@@ -25,8 +25,8 @@ build seyal-term seyal-term
 
 # macOS: Seyal.app.zip (ad-hoc signed bundle) with its sha256.
 if [ "$os" = darwin ]; then
-  ver=$(sed -n 's/^version = "\(.*\)"/\1/p' seyal-term/Cargo.toml | head -1)
-  sh seyal-core/scripts/with-zig.sh sh -c 'cd "$0" && exec sh scripts/bundle-mac.sh target/Seyal.app' "$root"
+  ver=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/seyal-term/Cargo.toml | head -1)
+  sh crates/seyal-core/scripts/with-zig.sh sh -c 'cd "$0" && exec sh scripts/bundle-mac.sh target/Seyal.app' "$root"
   zip_name="Seyal-$ver-$os-$arch.app.zip"
   rm -f "dist/$zip_name"
   ditto -c -k --keepParent target/Seyal.app "dist/$zip_name"

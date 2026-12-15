@@ -41,7 +41,7 @@ has_phase() { case ",$phases," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
 # Always run the build: a no-op when current, and the only way a stale binary is never measured.
 target=${CARGO_TARGET_DIR:-$PWD/target}; case $target in /*) ;; *) target=$PWD/$target ;; esac
 export CARGO_TARGET_DIR=$target
-sh seyal-core/scripts/with-zig.sh sh -c 'cd "$0" && cargo build --release --locked -p seyal-core --bins --example soak_load' "$PWD"
+sh crates/seyal-core/scripts/with-zig.sh sh -c 'cd "$0" && cargo build --release --locked -p seyal-core --bins --example soak_load' "$PWD"
 bin=$target/release
 root=$(mktemp -d "${TMPDIR:-/tmp}/soak.XXXXXX")
 out=${SOAK_OUT:-$root/samples.csv}

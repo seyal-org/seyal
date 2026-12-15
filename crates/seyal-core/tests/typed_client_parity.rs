@@ -12,7 +12,7 @@ use seyal_protocol::{Cursor, ErrorCode, Hello};
 
 fn fixture(name: &str) -> Vec<Value> {
     let path = format!(
-        "{}/../seyal-protocol/tests/fixtures/{name}",
+        "{}/../crates/seyal-protocol/tests/fixtures/{name}",
         env!("CARGO_MANIFEST_DIR")
     );
     let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();

@@ -43,14 +43,14 @@ On BSD (the only "Other" target that builds), `remote.open_url` and `remote.fetc
 ### Probes and UI defaults (not actions; behaviour per platform)
 | Site | macOS | Linux | Other |
 |---|---|---|---|
-| Terminal UI link opening (`seyal-term/src/app/overlays.rs` `open_link`: http(s) and file URLs the user clicked) | `open` | `xdg-open` | `xdg-open` on any Unix, `rundll32` on Windows; spawned and not waited on, best effort. Differs on purpose from the core opener, which is an action with a typed `unsupported` result |
-| Desktop notifications (`seyal-term/src/notify.rs`) | `notify_rust`, `osascript` fallback | `notify_rust` | `notify_rust` only |
-| Reduce-motion / increase-contrast (`seyal-term/src/app/settings.rs`) | `defaults read` | `gsettings` | `false` |
+| Terminal UI link opening (`crates/seyal-term/src/app/overlays.rs` `open_link`: http(s) and file URLs the user clicked) | `open` | `xdg-open` | `xdg-open` on any Unix, `rundll32` on Windows; spawned and not waited on, best effort. Differs on purpose from the core opener, which is an action with a typed `unsupported` result |
+| Desktop notifications (`crates/seyal-term/src/notify.rs`) | `notify_rust`, `osascript` fallback | `notify_rust` | `notify_rust` only |
+| Reduce-motion / increase-contrast (`crates/seyal-term/src/app/settings.rs`) | `defaults read` | `gsettings` | `false` |
 | Default `LANG` for a PTY with none set (`pty.rs`) | `en_US.UTF-8` | `C.UTF-8` | `C.UTF-8` |
 | Agent working directory (`agents/attrib.rs`) | `lsof` | `lsof` | `lsof`; none when it is missing |
-| Window drag position (`seyal-term/src/dragpos.rs`) | native | none | none |
-| Default socket path (`seyal-client/src/socket.rs`) | per-user macOS directory | `/run/user/<uid>` | same candidates as Linux |
+| Window drag position (`crates/seyal-term/src/dragpos.rs`) | native | none | none |
+| Default socket path (`crates/seyal-client/src/socket.rs`) | per-user macOS directory | `/run/user/<uid>` | same candidates as Linux |
 | `seyald --print-unit systemd\|launchd` | the caller chooses the unit kind explicitly; it prints a unit and installs nothing (not OS-gated) | | |
 
 ## Not covered
-Live ssh beyond a loopback sshd (`seyal-core/tests/live_ssh.rs` runs a real one in docker; remote hosts and any network transport are not run), authenticated agent CLIs, x86_64, Windows, native Linux hardware, GPU other than Apple Metal, screen-reader runs. Terminal programs: [compat](compat.md).
+Live ssh beyond a loopback sshd (`crates/seyal-core/tests/live_ssh.rs` runs a real one in docker; remote hosts and any network transport are not run), authenticated agent CLIs, x86_64, Windows, native Linux hardware, GPU other than Apple Metal, screen-reader runs. Terminal programs: [compat](compat.md).

@@ -25,7 +25,7 @@ Rust conventions (lints, unsafe, panics, visibility, secrets, queues, file size)
 
 ## Reproducible checks (macOS and Linux)
 
-Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), Python 3.11 or later, git; Zig 0.15.2 is installed into `.tools/` on demand (`make setup`). macOS needs Command Line Tools SDK 26.3 or older for Zig (see `seyal-core/scripts/with-zig.sh`). Linux building `seyal-term` also needs `build-essential pkg-config fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1` (same as CI). Every build and test command uses `--locked`.
+Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), Python 3.11 or later, git; Zig 0.15.2 is installed into `.tools/` on demand (`make setup`). macOS needs Command Line Tools SDK 26.3 or older for Zig (see `crates/seyal-core/scripts/with-zig.sh`). Linux building `seyal-term` also needs `build-essential pkg-config fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1` (same as CI). Every build and test command uses `--locked`.
 
 | CI step | Local command |
 | --- | --- |
@@ -43,9 +43,9 @@ mkdir /s && cd /w && tar --exclude=./target --exclude=./worktrees --exclude=./.t
 cd /s && export CARGO_TARGET_DIR=/tmp/t
 cargo fmt --check -p seyal-core
 sh scripts/check-file-size.sh
-python3 -I scripts/licenses.py seyal-protocol seyal-client seyal-browser seyal-core seyal-term
-sh seyal-core/scripts/with-zig.sh sh -c "cd /s && cargo clippy --release --locked -p seyal-core --all-targets -- -D warnings"
-sh seyal-core/scripts/with-zig.sh sh -c "cd /s && scripts/test.sh --release --locked -p seyal-core --test agents_ext --test agents_ext_ship"
+python3 -I scripts/licenses.py crates/seyal-protocol seyal-client seyal-browser seyal-core seyal-term
+sh crates/seyal-core/scripts/with-zig.sh sh -c "cd /s && cargo clippy --release --locked -p seyal-core --all-targets -- -D warnings"
+sh crates/seyal-core/scripts/with-zig.sh sh -c "cd /s && scripts/test.sh --release --locked -p seyal-core --test agents_ext --test agents_ext_ship"
 '
 ```
 
@@ -63,7 +63,7 @@ sh seyal-core/scripts/with-zig.sh sh -c "cd /s && scripts/test.sh --release --lo
 
 ## Supply chain
 
-The build also fetches Ghostty's source at the commit `libghostty-vt-sys` pins (`GHOSTTY_SOURCE_DIR` replaces the clone) and Zig's hash-pinned packages; neither is covered by `cargo deny` sources or `supply-chain.py` (see [security](security.md), SEC-F19-06). The CI advisories job pins `cargo-audit` (0.23.0) and `seyal-core/scripts/with-zig.sh` uses an existing `.tools/zig` only if it recorded the pinned archive checksum when it installed it (the binary is never run to find out); this catches drift, not tampering: a forged sidecar with the pinned sum is trusted; otherwise it reinstalls. `make audit` runs `scripts/supply-chain.py all`; `make check` runs its offline `static` part. Needs `cargo-deny`, `cargo-audit`, `gitleaks`, `actionlint`; a missing tool fails with its install command (never skipped).
+The build also fetches Ghostty's source at the commit `libghostty-vt-sys` pins (`GHOSTTY_SOURCE_DIR` replaces the clone) and Zig's hash-pinned packages; neither is covered by `cargo deny` sources or `supply-chain.py` (see [security](security.md), SEC-F19-06). The CI advisories job pins `cargo-audit` (0.23.0) and `crates/seyal-core/scripts/with-zig.sh` uses an existing `.tools/zig` only if it recorded the pinned archive checksum when it installed it (the binary is never run to find out); this catches drift, not tampering: a forged sidecar with the pinned sum is trusted; otherwise it reinstalls. `make audit` runs `scripts/supply-chain.py all`; `make check` runs its offline `static` part. Needs `cargo-deny`, `cargo-audit`, `gitleaks`, `actionlint`; a missing tool fails with its install command (never skipped).
 
 | Gate | Policy | Fixture that must fail |
 | --- | --- | --- |

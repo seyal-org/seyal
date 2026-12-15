@@ -1,5 +1,5 @@
 # Task: seyal-core remote, scripting, capture (M08/M09, core side) — owner: claude, worktree worktrees/core-remote, branch core-remote
-Read AGENTS.md, ADR-0002, docs/security.md, seyal-core/src/{remote,runtime,plugins,jobs,session,settings,server,client,proto}.rs and agents_ext/.
+Read AGENTS.md, ADR-0002, docs/security.md, crates/seyal-core/src/{remote,runtime,plugins,jobs,session,settings,server,client,proto}.rs and agents_ext/.
 New files + minimal registration in runtime.rs. Satisfy acceptance columns of these backlog ids (mark "Partial: ..." only for what you test; some need
 a live ssh server — if `ssh localhost` is unavailable, test argv/state logic and say so, never claim live verification):
 REMOTE-001/002/005/006/022 saved host profiles (validated, persisted), independent connections, ssh ControlMaster reuse + keepalive, auth-failure

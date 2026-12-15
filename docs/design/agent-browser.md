@@ -39,11 +39,11 @@ WebDriver BiDi (Firefox) is the future second backend; it fits behind the same a
 
 The engine is its own crate, `seyal-browser` (depends only on `libc` and `serde_json`, no other
 Seyal crate, builds and tests alone; checked by `scripts/check-independence.sh` and
-`scripts/check-boundaries.py`). Core adds only what is Core's in `seyal-core/src/browser.rs`. A
+`scripts/check-boundaries.py`). Core adds only what is Core's in `crates/seyal-core/src/browser.rs`. A
 separate crate keeps the browser movable and testable apart from the runtime, and makes the line
 explicit: the engine decides nothing about callers, scopes or settings.
 
-`seyal-browser/src/`:
+`crates/seyal-browser/src/`:
 
 - `discover.rs` — which executable: setting `browser.executable`, env `SEYAL_BROWSER`, then a
   documented default candidate list (data, not code paths) searched on PATH and standard install
@@ -61,7 +61,7 @@ explicit: the engine decides nothing about callers, scopes or settings.
 - `util.rs` — poison-tolerant locks, base64, owner-only files (kept local so the crate needs no
   Seyal dependency).
 
-`seyal-core/src/browser.rs` — action specs, dispatch, settings, instance cap, pane ownership gate,
+`crates/seyal-core/src/browser.rs` — action specs, dispatch, settings, instance cap, pane ownership gate,
 and Core events.
 
 ### Agent → browser (typed actions; CLI and MCP derive from them)
