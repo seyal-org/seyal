@@ -34,7 +34,7 @@ fn send(rt: &std::sync::Arc<Runtime>, text: &str) {
         .unwrap();
 }
 
-fn wait_alt_screen(rt: &Runtime, expected: bool) {
+fn wait_alt_screen(rt: &std::sync::Arc<Runtime>, expected: bool) {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         let screen = rt.call("session.screen", json!({"session":"s1"})).unwrap();
