@@ -930,6 +930,8 @@ pub(super) struct PanelsState {
     pub pref: RightPref,
     pub mode: RightMode,
     pub rows: Vec<PaneRow>,
+    pane_indices: std::collections::HashMap<String, usize>,
+    tab_statuses: std::collections::HashMap<String, Status>,
     pub navigator: Vec<NavigatorRow>,
     pub activity: Activity,
     pub agents_open: bool,
@@ -974,6 +976,8 @@ impl PanelsState {
             pref: RightPref::Auto,
             mode: RightMode::Changes,
             rows: Vec::new(),
+            pane_indices: Default::default(),
+            tab_statuses: Default::default(),
             navigator: Vec::new(),
             activity: Activity::default(),
             agents_open: true,
@@ -1013,12 +1017,29 @@ impl PanelsState {
         self.navigator.len()
     }
 
+    pub(super) fn replace_pane_rows(&mut self, rows: Vec<PaneRow>) {
+        self.pane_indices.clear();
+        self.tab_statuses.clear();
+        for (index, row) in rows.iter().enumerate() {
+            self.pane_indices.insert(row.pane.clone(), index);
+            if let Some(status) = row.status {
+                let current = self.tab_statuses.entry(row.tab.clone()).or_insert(status);
+                if current.priority() <= status.priority() {
+                    *current = status;
+                }
+            }
+        }
+        self.rows = rows;
+    }
+
+    pub(super) fn pane_metadata(&self, pane: &str) -> Option<&PaneRow> {
+        self.pane_indices
+            .get(pane)
+            .and_then(|&index| self.rows.get(index))
+    }
+
     pub(super) fn tab_status(&self, tab: &str) -> Option<Status> {
-        self.rows
-            .iter()
-            .filter(|row| row.tab == tab)
-            .filter_map(|row| row.status)
-            .max_by_key(|status| status.priority())
+        self.tab_statuses.get(tab).copied()
     }
 
     pub(super) fn navigator_focus(&self) -> usize {

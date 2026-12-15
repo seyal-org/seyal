@@ -2,32 +2,32 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::{activity, engine::ShellPhase};
+use crate::engine::ShellPhase;
 
 /// The first surviving member of each group is a fallback when a pipeline's leader has exited.
-pub(super) fn foreground_members(table: &[activity::Row]) -> HashMap<i32, i32> {
+pub(super) fn foreground_members(table: impl Iterator<Item = (i32, i32)>) -> HashMap<i32, i32> {
     let mut members = HashMap::new();
-    for row in table
-        .iter()
-        .filter(|r| r.pgid > 0 && !r.stat.starts_with('Z'))
-    {
+    for (group, member) in table {
         members
-            .entry(row.pgid)
+            .entry(group)
             .and_modify(|pid: &mut i32| {
-                if *pid != row.pgid {
-                    *pid = if row.pid == row.pgid {
-                        row.pid
+                if *pid != group {
+                    *pid = if member == group {
+                        member
                     } else {
-                        (*pid).min(row.pid)
+                        (*pid).min(member)
                     };
                 }
             })
-            .or_insert(row.pid);
+            .or_insert(member);
     }
     members
 }
 
-pub(super) fn foreground_name(group: i32, members: &HashMap<i32, i32>) -> Option<String> {
+pub(super) fn foreground_name(
+    group: i32,
+    fallback: impl FnOnce() -> Option<i32>,
+) -> Option<String> {
     let name = |pid| {
         // SAFETY: getpgid accepts any positive PID, and a process that has gone away returns -1.
         let current_group = unsafe { libc::getpgid(pid) };
@@ -36,10 +36,7 @@ pub(super) fn foreground_name(group: i32, members: &HashMap<i32, i32>) -> Option
             .then(|| executable_name(pid))
             .flatten()
     };
-    name(group)
-        .or_else(|| name(*members.get(&group)?))
-        .map(|s| activity::plain(&s, 120))
-        .filter(|s| !s.trim().is_empty())
+    name(group).or_else(|| name(fallback()?))
 }
 
 #[cfg(target_os = "linux")]

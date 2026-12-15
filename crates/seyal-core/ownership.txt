@@ -38,6 +38,7 @@ session.rs terminal
 shell_integ.rs terminal
 termnav.rs terminal
 system_theme.rs terminal
+system_theme terminal
 screen_sync.rs terminal
 # workspace: layout, panes, sessions table, settings, themes, keys
 workspace workspace
@@ -47,6 +48,7 @@ pane_env.rs workspace
 pane_new.rs workspace
 pane_spawn.rs workspace
 panel_api.rs workspace
+panel_api workspace
 keyactions.rs workspace
 settings.rs workspace
 themes.rs workspace

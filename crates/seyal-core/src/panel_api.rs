@@ -247,7 +247,7 @@ impl Runtime {
             .then(process_snapshot)
             .flatten();
         let table = snapshot.as_ref().map(|rows| rows.as_slice());
-        let members = table.map(process::foreground_members).unwrap_or_default();
+        let members = std::cell::OnceCell::new();
         let mut repositories = HashMap::new();
         let mut rows = Vec::with_capacity(pane_ids.len());
         for (pane, tab_id, tab_name, workspace) in pane_ids {
@@ -295,8 +295,27 @@ impl Runtime {
             if let Some(session) = session {
                 let (child, foreground) = if remote { (None, None) } else { session.pids() };
                 if inspect
-                    && let Some(name) =
-                        foreground.and_then(|group| process::foreground_name(group, &members))
+                    && let Some(name) = foreground
+                        .and_then(|group| {
+                            process::foreground_name(group, || {
+                                members
+                                    .get_or_init(|| {
+                                        process::foreground_members(
+                                            table
+                                                .into_iter()
+                                                .flatten()
+                                                .filter(|row| {
+                                                    row.pgid > 0 && !row.stat.starts_with('Z')
+                                                })
+                                                .map(|row| (row.pgid, row.pid)),
+                                        )
+                                    })
+                                    .get(&group)
+                                    .copied()
+                            })
+                        })
+                        .map(|name| crate::activity::plain(&name, 120))
+                        .filter(|name| !name.trim().is_empty())
                 {
                     row["process"] = json!(name);
                 }

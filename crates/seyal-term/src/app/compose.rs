@@ -177,7 +177,7 @@ impl App {
             let model_pane = self.last_layout["model"]["panes"]
                 .as_array()
                 .and_then(|panes| panes.iter().find(|pane| pane["id"] == view.pane));
-            let metadata = self.panels.rows.iter().find(|row| row.pane == view.pane);
+            let metadata = self.panels.pane_metadata(&view.pane);
             let process = metadata.and_then(|row| row.process.as_deref());
             let status = metadata.and_then(|row| row.status);
             let title = model_pane

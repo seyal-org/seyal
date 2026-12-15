@@ -354,7 +354,7 @@ fn colour_queries_are_answered_from_the_theme_and_junk_is_ignored() {
 fn configured_palette_generation_preserves_explicit_slots_and_cursor() {
     let config = "foreground = #121212\nbackground = #eeeeee\ncursor-color = red\n\
                   palette = 0xff=#123456\npalette-generate = true\npalette-harmonious = true";
-    let (mut theme, _, _, _) = crate::themes::import(config, None).unwrap();
+    let mut theme = crate::system_theme::follow_config(Theme::seyal_dark(), config, None).unwrap();
     let mut engine = VtEngine::new(10, 2).unwrap();
     engine.set_theme(Some(&theme)).unwrap();
     engine.feed(b"\x1b[38;5;232mA\x1b[38;5;255mB\x1b[0m");

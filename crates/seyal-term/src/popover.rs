@@ -588,8 +588,9 @@ impl SessionLayout {
 pub(super) fn filtered_session_tabs(app: &App) -> Vec<Value> {
     let query = app.query.to_lowercase();
     active_workspace_tabs(&app.last_layout)
-        .into_iter()
+        .iter()
         .filter(|tab| query.is_empty() || field(tab, "name", "").to_lowercase().contains(&query))
+        .cloned()
         .collect()
 }
 

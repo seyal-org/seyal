@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 
 use crate::engine::api::Theme;
 
+pub(crate) mod colors;
+pub(crate) use colors::follow_config;
+
 const MAX_FILE: u64 = 256 * 1024;
 
 /// Where the colours came from.
@@ -208,7 +211,7 @@ pub fn resolve(
                 })
         })
         .and_then(theme_file);
-    crate::themes::follow_config(base, config, named.as_deref())
+    follow_config(base, config, named.as_deref())
 }
 
 /// The theme to follow now. `dark` is the appearance a client reports; without one the system

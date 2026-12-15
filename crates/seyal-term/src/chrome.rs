@@ -299,7 +299,7 @@ impl Toolbar {
             let active_width = equal.max(128.0).min(usable - TAB_MIN_WIDTH * extra_tabs);
             let inactive_width = ((usable - active_width) / extra_tabs.max(1.0)).min(TAB_MAX_WIDTH);
             let first = active.saturating_add(1).saturating_sub(count);
-            for tab in tabs.into_iter().skip(first).take(count) {
+            for tab in tabs.iter().skip(first).take(count) {
                 let each = if tab["id"] == app.tab {
                     active_width
                 } else {
@@ -319,7 +319,7 @@ impl Toolbar {
                     }
                     controls.push((bounds, Tool::Tab(id.to_owned())));
                 }
-                slots.push((bounds, tab));
+                slots.push((bounds, tab.clone()));
                 x += each + TAB_GAP;
             }
         }

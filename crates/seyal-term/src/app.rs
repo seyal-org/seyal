@@ -1129,9 +1129,8 @@ fn active_workspace(layout: &Value) -> Option<&Value> {
     model["workspaces"].as_array()?.get(active)
 }
 
-fn active_workspace_tabs(layout: &Value) -> Vec<Value> {
+fn active_workspace_tabs(layout: &Value) -> &[Value] {
     active_workspace(layout)
         .and_then(|workspace| workspace["tabs"].as_array())
-        .cloned()
-        .unwrap_or_default()
+        .map_or(&[], Vec::as_slice)
 }

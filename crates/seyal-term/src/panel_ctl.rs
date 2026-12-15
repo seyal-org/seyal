@@ -132,7 +132,7 @@ impl App {
                 self.force_dirty = true;
             }
             if rows != self.panels.rows {
-                self.panels.rows = rows;
+                self.panels.replace_pane_rows(rows);
                 self.force_dirty = true;
             }
         }
