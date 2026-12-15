@@ -1,5 +1,5 @@
 # Task: seyal-core remote, scripting, capture (M08/M09, core side) — owner: claude, worktree worktrees/core-remote, branch core-remote
-Read AGENTS.md, ADR-0002, docs/security.md, seyal-core/src/{remote,runtime,plugins,jobs,session,settings,server,client,proto}.rs and agents_ext/.
+Read AGENTS.md, ADR-0002, docs/security.md, crates/seyal-core/src/{remote,runtime,plugins,jobs,session,settings,server,client,proto}.rs and agents_ext/.
 New files + minimal registration in runtime.rs. Satisfy acceptance columns of these backlog ids (mark "Partial: ..." only for what you test; some need
 a live ssh server — if `ssh localhost` is unavailable, test argv/state logic and say so, never claim live verification):
 REMOTE-001/002/005/006/022 saved host profiles (validated, persisted), independent connections, ssh ControlMaster reuse + keepalive, auth-failure
@@ -17,4 +17,4 @@ run through actions + recording from the event log; SCRIPT-024/025 capture: pane
 CORE-029 capture formats, CORE-021 bell events (`session.bell` event, rate-limited), CORE-011 paste warning policy for multiline/control chars (`session.paste` returns
 `needs_confirm` when unsafe), CORE-036 shared paste buffers (named, bounded), CORE-024 clear vs reset actions, CORE-027/028 copy-mode as actions
 (cursor move/select/yank over the screen model).
-Run cd seyal-core && sh scripts/with-zig.sh cargo test --release, clippy -D warnings, fmt. Commit small. Final note <= 12 lines.
+Run cd crates/seyal-core && sh scripts/with-zig.sh cargo test --release, clippy -D warnings, fmt. Commit small. Final note <= 12 lines.

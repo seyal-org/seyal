@@ -125,7 +125,7 @@ real tool and its `--help`; nothing is guessed.
 - Made-up kind `zeta` in a temp config dir: detected from a stand-in process, launched with a
   preset, hooks installed into a temp settings file (idempotent, uninstall clean), a recorded
   payload on stdin becomes the expected report, resume argv built, MCP register dry run.
-- Recorded fixtures per built-in kind under `seyal-core/tests/fixtures/agents/<kind>/` (screens,
+- Recorded fixtures per built-in kind under `crates/seyal-core/tests/fixtures/agents/<kind>/` (screens,
   hook payloads, `--help`); qualification report lists exactly the passing capabilities.
 - A grep test: no kind-name string literal in Core's agent modules (`agent.rs`, `agents/`,
   `hooks.rs`, `integrations.rs`) outside tests.

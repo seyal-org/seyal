@@ -15,7 +15,7 @@ One place for what is shipped, what is verified and what is open. Detail lives i
 | Claim | Evidence |
 |---|---|
 | Builds and passes the local checks on macOS arm64 | `make check`, `make test`, `make test-full` ([engineering](engineering.md)) |
-| Live ssh against a real loopback sshd (needs docker) | `seyal-core/tests/live_ssh.rs`; host-key and uncertain-outcome cases in `tests/remote_ext.rs` (fake ssh) |
+| Live ssh against a real loopback sshd (needs docker) | `crates/seyal-core/tests/live_ssh.rs`; host-key and uncertain-outcome cases in `tests/remote_ext.rs` (fake ssh) |
 | Terminal compatibility: byte-exact PTY input/replies, 12 hostile streams, real programs | [compat](compat.md), [macOS](compat-results-macos.md) and [Linux](compat-results-linux.md) results |
 | GPU renderer on hardware | Apple M5 Pro, Metal, `seyal-term --bench` ([baseline-perf](baseline-perf.md)); no other adapter |
 | Supply chain: advisories, licences, sources, secrets, workflows, unsafe | `make audit` ([engineering](engineering.md)) |

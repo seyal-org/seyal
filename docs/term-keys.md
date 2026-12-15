@@ -1,6 +1,6 @@
 # Terminal keyboard bindings
 
-Defaults live in `seyal-term/src/keys.rs` (one table per platform, tested). A binding a person adds
+Defaults live in `crates/seyal-term/src/keys.rs` (one table per platform, tested). A binding a person adds
 (`keys.bind`, the `[keys]` config) wins over a default. Every command is a Core action, so a script
 can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find`, `session.prompt_jump`,
 `attention.jump`, `pane.reopen`, `pane.cycle`, `pane.break_out`, `session.link_at`.

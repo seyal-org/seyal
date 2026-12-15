@@ -13,4 +13,4 @@ SCRIPT-026/027/028/029 version-matched agent skill file install action, compatib
 action bridge for external UIs; SEC-007/008/010/013/015/017 credential brokerage (scoped env injection from a protected store, never logged), execution isolation (macOS sandbox-exec profile / Linux unshare option, documented limits, disabled
 when unsupported — never simulated), resource measurement (per-session CPU/RSS via ps), power efficiency notes/measurements, diagnostics bundle action (redacted), update channels (version check design only; no network by default);
 REMOTE-010/015/017/021/024 where feasible without a network transport (SSH service mode, open remote file locally, clipboard via ssh, cross-host composition metadata); others "Deferred" with reason.
-No names of other products in code/comments. Tests in seyal-core/tests/more.rs etc. cargo test --release, clippy -D warnings, fmt. Commit small. Final note <= 14 lines.
+No names of other products in code/comments. Tests in crates/seyal-core/tests/more.rs etc. cargo test --release, clippy -D warnings, fmt. Commit small. Final note <= 14 lines.

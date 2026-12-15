@@ -9,10 +9,10 @@ docker run --rm -v "$PWD":/w:ro -e COMPAT_COMMIT="$(git rev-parse HEAD)" rust:la
 apt-get update -qq >/dev/null && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq vim neovim less zsh tmux htop fish procps git pkg-config fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev libx11-dev libxcb1-dev libasound2-dev libdbus-1-dev >/dev/null 2>&1
 mkdir /s && cd /w && tar --exclude=./target --exclude=./worktrees --exclude=./.tools --exclude=./.git -cf - . | tar -xf - -C /s
 cd /s && export CARGO_TARGET_DIR=/tmp/t
-sh seyal-core/scripts/with-zig.sh sh -c "cd /s && scripts/compat-matrix.sh"' > docs/compat-results-linux.md
+sh crates/seyal-core/scripts/with-zig.sh sh -c "cd /s && scripts/compat-matrix.sh"' > docs/compat-results-linux.md
 ```
 
-Tests: `seyal-core/tests/compat.rs`, `compat_pty.rs` (byte-exact input and replies), `compat_screen.rs` (cells, malformed input, OSC policy), `compat_apps.rs` (real programs; a missing program is recorded as `not-available`, never a pass), `seyal-term/src/app/compat_tests.rs` (IME commit, accessibility tree). Older fixtures: `terminal_fixtures.rs`, `finish_core.rs`, `shell_integration.rs`, `osc_query.rs`, engine tests in `engine/vt/tests.rs`.
+Tests: `crates/seyal-core/tests/compat.rs`, `compat_pty.rs` (byte-exact input and replies), `compat_screen.rs` (cells, malformed input, OSC policy), `compat_apps.rs` (real programs; a missing program is recorded as `not-available`, never a pass), `crates/seyal-term/src/app/compat_tests.rs` (IME commit, accessibility tree). Older fixtures: `terminal_fixtures.rs`, `finish_core.rs`, `shell_integration.rs`, `osc_query.rs`, engine tests in `engine/vt/tests.rs`.
 
 Results: [macOS arm64](compat-results-macos.md) (7 programs pass, 3 not-available: htop, tmux, fish); [Linux aarch64, Debian container on the same Mac](compat-results-linux.md) (all 10 pass). Engine: libghostty-vt 0.2.2. Input is scripted (actions and winit-level commits); no OS input method, dead-key or layout was exercised.
 

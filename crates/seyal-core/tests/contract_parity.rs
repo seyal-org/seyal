@@ -1,6 +1,6 @@
 //! The wire contract held at both boundaries of the service: the embedded adapter
 //! (`Runtime::call`, in process) and the daemon (frames over the Unix socket). The checked-in
-//! fixture corpus (`seyal-protocol/tests/fixtures`) runs against both and must give the same typed
+//! fixture corpus (`crates/seyal-protocol/tests/fixtures`) runs against both and must give the same typed
 //! outcome; frame-level rejection, version negotiation failure and event resume are proven on the
 //! daemon and on a client that reads from a hostile or restarted peer.
 mod common;

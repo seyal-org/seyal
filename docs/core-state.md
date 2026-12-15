@@ -1,6 +1,6 @@
 # Core state, lifecycle and headless defaults
 
-Evidence: `seyal-core/tests/state.rs`. Code: `seyal-core/src/runtime/state.rs`, `persistence/`, `jobs.rs`, `server.rs`.
+Evidence: `crates/seyal-core/tests/state.rs`. Code: `crates/seyal-core/src/runtime/state.rs`, `persistence/`, `jobs.rs`, `server.rs`.
 
 - **Cold restart (STATE-004/008):** `seyald` calls `cold_restore()` at start (unless `core.restore` is `off`). Each saved pane gets a NEW login shell under its old session id; its pane note reads "restored; original process ended". Old processes, PIDs and commands are never resumed or replayed. `session.resume {session, argv}` is the only way to run something there, with argv supplied by the caller; terminal output is never parsed into commands. `session.list` shows `origin`: created, restored, resumed.
 - **Stop/restart (STATE-010):** `core.stop {if_idle, restart, restore:false, discard+confirm:"discard"}`; `seyald --stop [--if-idle] [--restart] [--no-restore] [--discard --yes]`, `--status`. Exit 3 not running, 4 refused.

@@ -1,8 +1,8 @@
 # Task: seyal-term multi-pane UI, actions palette, animations (M03/M04 client side) — owner: codex, worktree worktrees/term-ui, branch term-ui
-You own seyal-term/ only. Read AGENTS.md, docs/adr/0001-renderer.md, docs/adr/0002-agent-native-api.md.
+You own crates/seyal-term/ only. Read AGENTS.md, docs/adr/0001-renderer.md, docs/adr/0002-agent-native-api.md.
 Current: seyal-term renders ONE Session in-process (seyal_core::session). Change it to be a client of the action
 registry: hold `Arc<seyal_core::runtime::Runtime>` (in-process for now) and do everything via `rt.call("<action>", json)`
-(see `seyal-core/src/runtime.rs` ACTIONS; `seyalctl skill` prints the list); render sessions via `rt.session(id)`.
+(see `crates/seyal-core/src/runtime.rs` ACTIONS; `seyalctl skill` prints the list); render sessions via `rt.session(id)`.
 Never reach into Core internals; no UI-only behavior — every UI command must be a registry action call.
 1. Startup: create workspace+tab (tab.create) or restore from `layout.get` (structure only; start fresh shells for
    restored panes via the actions). Render ALL panes of the active tab from `layout.get` rects (tiled), floating panes

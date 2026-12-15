@@ -1,6 +1,6 @@
 # Resource limits (F10)
 
-Every serialized boundary has a named byte budget in [`seyal-protocol/src/limits.rs`](../seyal-protocol/src/limits.rs). Sender and receiver use the same constants; the service budgets (`seyal-core/src/limits.rs`) and the client apply them symmetrically. Measured with `cargo test --release -p seyal-core --test payload_census -- --nocapture` (macOS arm64, release).
+Every serialized boundary has a named byte budget in [`crates/seyal-protocol/src/limits.rs`](../crates/seyal-protocol/src/limits.rs). Sender and receiver use the same constants; the service budgets (`crates/seyal-core/src/limits.rs`) and the client apply them symmetrically. Measured with `cargo test --release -p seyal-core --test payload_census -- --nocapture` (macOS arm64, release).
 
 ## Budgets
 
@@ -12,7 +12,7 @@ Every serialized boundary has a named byte budget in [`seyal-protocol/src/limits
 | `INPUT_MESSAGE_BYTES` | 16 KiB | `text` of `session.send_text`, `session.type_text`, `session.paste` | client before sending; `Runtime::call` after authorization (socket and embedded alike) |
 | `EVENT_BATCH_BYTES`, `MAX_EVENTS_PER_POLL`, `EVENT_DATA_BYTES` | 256 KiB, 128, 64 KiB | one `events.poll` batch; one event's `data` (a bigger one is stored as `{truncated, bytes}`) | `bound_batch`, `Runtime::emit` |
 | `MAX_JSON_DEPTH` | 64 | every frame, checked on bytes before parsing | frame reader |
-| `BULK_CHUNK_BYTES`, paste total | 32 KiB, 1 MiB | `bulk.transfer` chunk (base64 in a control frame); a paste transfer | `seyal-core/src/bulk.rs` |
+| `BULK_CHUNK_BYTES`, paste total | 32 KiB, 1 MiB | `bulk.transfer` chunk (base64 in a control frame); a paste transfer | `crates/seyal-core/src/bulk.rs` |
 | `IMAGE_CHUNK_BYTES`, `MAX_IMAGE_BYTES` | 1 MiB of pixels, 32 MiB | `screen.image` chunk; one whole image | service, `fetch_image` |
 | MCP stdio | 128 KiB request line, 16 MiB reply line | `mcp::read_line_bounded`, `serve_lines` | the adapter |
 
@@ -56,7 +56,7 @@ Test process peak RSS for the whole census: 67 MiB. Screens beyond about 150k ce
 
 ## Classification is enforced
 
-`seyal-core/tests/payload_census.rs` fails until every registry action is decided: every action whose params look like content has a reviewed bound (`CONTENT_ACTIONS`); every `scope: read` action is content, a listing/metadata/screen-class reply, or in `FITS_CONTROL` (a small answer of fixed shape); an action whose description says it returns a diff, log, file or output cannot sit in the control class unreviewed (a made-up `{path}` action is the test's mutation); every action that mentions `timeout_ms`, `wait_ms` or `wait` is in `WAITING_METHODS` or a reviewed exclusion. `history.get` and `attachment.get` are paged (`offset`, `limit`/`length`, `total`, `more`); `job.output` and `job.match` report the tail they used (`tail_bytes`, `truncated`). Plugin and extension actions registered at run time are not in the registry: they are control class, take a control slot, and their reply deadline is the 120 s base plus any explicit `timeout_ms`/`wait_ms`. `agent.prompt` text is at most 32 KiB (it is stated in the MCP tool description); longer prompts are refused before anything is sent.
+`crates/seyal-core/tests/payload_census.rs` fails until every registry action is decided: every action whose params look like content has a reviewed bound (`CONTENT_ACTIONS`); every `scope: read` action is content, a listing/metadata/screen-class reply, or in `FITS_CONTROL` (a small answer of fixed shape); an action whose description says it returns a diff, log, file or output cannot sit in the control class unreviewed (a made-up `{path}` action is the test's mutation); every action that mentions `timeout_ms`, `wait_ms` or `wait` is in `WAITING_METHODS` or a reviewed exclusion. `history.get` and `attachment.get` are paged (`offset`, `limit`/`length`, `total`, `more`); `job.output` and `job.match` report the tail they used (`tail_bytes`, `truncated`). Plugin and extension actions registered at run time are not in the registry: they are control class, take a control slot, and their reply deadline is the 120 s base plus any explicit `timeout_ms`/`wait_ms`. `agent.prompt` text is at most 32 KiB (it is stated in the MCP tool description); longer prompts are refused before anything is sent.
 
 The guard is a measurement: `every_fits_control_action_stays_under_the_control_limit_on_a_large_state` builds a large state (200 tabs, 55 agents with threads, queues and mail, 300 tasks, drafts and works, 200 jobs, 300 requests of 200 options, a full-block 400x120 screen with scrollback, a repository with 400 staged and 400 untracked files), calls every `FITS_CONTROL` action over the socket and fails if one is `too_large` (the largest is `activity.state` at about 16 KiB). Putting `session.wait` back into `FITS_CONTROL` makes it fail at 73 KiB (checked by hand). `FITS_CONTROL` actions the test cannot call (a host, a provider, a record it does not create) are in a reviewed `UNMEASURED` list. A second test lists every source file that blocks on a wait (`pool::wait`, `recv_timeout`, `wait_timeout`) with the actions it holds a caller in; a new file fails until reviewed, and each listed action must be in `WAITING_METHODS` (this is how `schedule.tick` and `tool.call` were found). `agent.wait_regex` has a handler but no registry entry (an embedded caller only); its wait is capped at `MAX_WAIT_MS`.
 
@@ -91,7 +91,7 @@ A cursor ahead of the service (`events.poll {after > last_seq}`) over the socket
 
 Linux aarch64 evidence from [#185's native soak](fuzzing.md): 40 abandoned long polls, unread replies and half frames each left the service in under 0.1 s. Abandoned non-waiting calls such as `actions.list` still run to completion and occupy an in-flight slot; the soak driver now holds new abandoned requests back when the service reports 16 or more in flight.
 
-Tests: `seyal-core/tests/waits_cancel.rs`.
+Tests: `crates/seyal-core/tests/waits_cancel.rs`.
 
 ## Stress: 128 slow clients
 
