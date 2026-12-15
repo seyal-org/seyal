@@ -10,7 +10,7 @@ Measurements below are from the attachment pixels. Convert the window compositio
 | --- | --- | --- |
 | Window content | Image 3, x 70–1536, y 39–938 | 733 × 450 pt at 2× |
 | Left sidebar | Image 3, x 70–418 | 174 pt wide |
-| Title and tab areas | Image 3, y 39–107, 107–169, 169–232 | 34, 31, 31.5 pt. Existing tab control placement takes precedence. |
+| Title and tab areas | Image 3, y 39–107, 107–169, 169–232 | 34, 31, 31.5 pt. Reuse the existing tab controls within the horizontal tab row. |
 | Sidebar selection | Image 3, x 84–404, y 173–230 | 7 pt inset, 29 pt high, ~5 pt radius |
 | Workspace label / tab label / pane label | Images 1, 3, 5 | System sans, approximately 12 pt semibold / 11 pt medium / 11 pt medium |
 | Tree depth and secondary type | Images 1 and 5 | Indent each depth by 12 pt. Use approximately 10 pt regular type for counts and process subtitles. |

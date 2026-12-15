@@ -47,10 +47,18 @@ impl App {
         self.panels.sidebar_on = setting(self, "ui.sidebar") != "hidden";
         let old_depth = self.panels.tree_depth;
         self.panels.tree_depth = TreeDepth::parse(&setting(self, "ui.sidebar_mode"));
-        let cells = self.call("settings.get", json!({"key":"ui.sidebar_width"}))["value"]
-            .as_u64()
-            .unwrap_or(28);
-        self.panels.sidebar_width = cells as f32 * (174.0 / 28.0);
+        let number = |app: &Self, key: &str, default: f32| {
+            app.call("settings.get", json!({"key":key}))["value"]
+                .as_f64()
+                .map_or(default, |n| n as f32)
+        };
+        let cells = number(self, "ui.sidebar_width", 28.0);
+        self.panels.sidebar_width = cells * (174.0 / 28.0);
+        self.panels.sidebar_metrics = super::panels::SidebarMetrics {
+            padding: number(self, "ui.sidebar_padding", 7.0),
+            spacing: number(self, "ui.sidebar_spacing", 3.0),
+            text: self.appearance.metrics.text_size,
+        };
         self.panels.pref = RightPref::parse(&setting(self, "ui.right_panel"));
         self.panels.mode = if self.panels.pref == RightPref::Files {
             RightMode::Files

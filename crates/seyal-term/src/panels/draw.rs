@@ -2,7 +2,7 @@ use super::*;
 use crate::app::chrome::{Icon, icon};
 
 pub(super) fn is_light(colors: ChromeColors) -> bool {
-    colors.canvas[0] > 128
+    !colors.dark
 }
 
 pub(super) fn state_color(state: &str, colors: ChromeColors) -> UiColor {

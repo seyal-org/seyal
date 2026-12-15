@@ -390,8 +390,8 @@ fn dots_say_what_state_means() {
 #[test]
 fn workspace_and_activity_viewports_share_height_independently_of_content() {
     let rect = [0.0, 0.0, 240.0, 600.0];
-    let sparse = sidebar_layout_with(rect, 1, 0, true);
-    let crowded = sidebar_layout_with(rect, 500, 499, true);
+    let sparse = sidebar_layout_with(rect, 1, 0, true, SidebarMetrics::default());
+    let crowded = sidebar_layout_with(rect, 500, 499, true, SidebarMetrics::default());
     assert_eq!(sparse.activity, crowded.activity);
     assert!(crowded.visible >= 2);
     assert_eq!(crowded.rows.last().unwrap().1, 499);

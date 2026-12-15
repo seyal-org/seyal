@@ -100,6 +100,10 @@ mod tests {
     #[test]
     fn a_renamed_tab_keeps_its_name() {
         assert_eq!(tab_title(&tab("build"), &[], None), "build");
+        let mut renamed = tab("Shell");
+        renamed["name_is_custom"] = json!(true);
+        let pane = json!({"id":"p1","title":"vim","cwd":"/dev"});
+        assert_eq!(tab_title(&renamed, &[pane], None), "Shell");
     }
 
     #[test]

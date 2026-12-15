@@ -11,10 +11,11 @@ impl ApplicationHandler<UserEvent> for App {
             return;
         };
         self.refresh_agent_status();
+        let (width, height) = self.initial_window_size;
         let attributes = Window::default_attributes()
             .with_title("Seyal Terminal")
             .with_visible(false)
-            .with_inner_size(winit::dpi::LogicalSize::new(900., 600.));
+            .with_inner_size(winit::dpi::LogicalSize::new(width, height));
         #[cfg(target_os = "macos")]
         let attributes = {
             use winit::platform::macos::WindowAttributesExtMacOS;

@@ -87,6 +87,18 @@ pub const DEFS: &[Def] = &[
         description: "Workspace navigator depth: workspaces only, workspaces and tabs, or workspaces, tabs and panes",
     },
     Def {
+        key: "ui.sidebar_padding",
+        kind: Kind::Int(0, 24),
+        default: || json!(7),
+        description: "Horizontal workspace navigator padding in logical points",
+    },
+    Def {
+        key: "ui.sidebar_spacing",
+        kind: Kind::Int(0, 20),
+        default: || json!(3),
+        description: "Space between workspace navigator rows in logical points",
+    },
+    Def {
         key: "ui.text_size",
         kind: Kind::Int(8, 32),
         default: || json!(12),

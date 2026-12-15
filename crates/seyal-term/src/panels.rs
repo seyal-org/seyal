@@ -28,9 +28,6 @@ pub(super) const SIDEBAR_MIN_WINDOW: f32 = 700.0;
 pub(super) const RIGHT_MIN_WINDOW: f32 = 980.0;
 const NONE: UiColor = [0; 4];
 
-const SIDEBAR_ROW: f32 = 32.0;
-const SIDEBAR_PITCH: f32 = 35.0;
-const SIDEBAR_PAD: f32 = 7.0;
 const SIDEBAR_HEADING_HEIGHT: f32 = 30.0;
 const SIDEBAR_TOP_PAD: f32 = 3.0;
 const SIDEBAR_DEPTH_INSET: f32 = 12.0;
@@ -43,6 +40,23 @@ const MAX_DIFF_LINES: usize = 4000;
 const MAX_LINE_CHARS: usize = 400;
 const MAX_ENTRIES: usize = 500;
 const MAX_FILES: usize = 500;
+
+#[derive(Clone, Copy)]
+pub(super) struct SidebarMetrics {
+    pub padding: f32,
+    pub spacing: f32,
+    pub text: f32,
+}
+
+impl Default for SidebarMetrics {
+    fn default() -> Self {
+        Self {
+            padding: 7.0,
+            spacing: 3.0,
+            text: 12.0,
+        }
+    }
+}
 
 /// Whether the right panel is shown, from `ui.right_panel`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -706,7 +720,7 @@ pub(super) const ACT_LINE: f32 = 32.0;
 
 #[cfg(test)]
 pub(super) fn sidebar_layout(rect: Rect, row_count: usize, first: usize) -> SidebarLayout {
-    sidebar_layout_with(rect, row_count, first, false)
+    sidebar_layout_with(rect, row_count, first, false, SidebarMetrics::default())
 }
 
 /// Reserve the activity viewport based on window height so the divider stays in place as
@@ -716,9 +730,12 @@ pub(super) fn sidebar_layout_with(
     row_count: usize,
     first: usize,
     show_activity: bool,
+    metrics: SidebarMetrics,
 ) -> SidebarLayout {
     let [x, y, w, h] = rect;
-    let pad = SIDEBAR_PAD;
+    let pad = metrics.padding;
+    let row_height = metrics.text * 2.0 + 8.0;
+    let pitch = row_height + metrics.spacing;
     let inner = (w - 2.0 * pad).max(0.0);
     let header = [
         x + pad,
@@ -739,7 +756,7 @@ pub(super) fn sidebar_layout_with(
     let room = (bottom - compact_top - gap).max(0.0);
     let activity_lines = if show_activity {
         let preferred = ((room * 0.4) / ACT_LINE).floor().max(3.0);
-        let available = ((room - SIDEBAR_PITCH) / ACT_LINE).floor().max(0.0);
+        let available = ((room - pitch) / ACT_LINE).floor().max(0.0);
         preferred.min(available)
     } else {
         0.0
@@ -747,21 +764,14 @@ pub(super) fn sidebar_layout_with(
     let act_h = activity_lines * ACT_LINE;
     let act_top = bottom - act_h;
     let rows_top = compact_top;
-    let visible = ((act_top - gap - rows_top) / SIDEBAR_PITCH)
-        .floor()
-        .max(0.0) as usize;
+    let visible = ((act_top - gap - rows_top) / pitch).floor().max(0.0) as usize;
     let first = first.min(row_count.saturating_sub(visible));
     let rows = (first..row_count)
         .take(visible)
         .enumerate()
         .map(|(i, index)| {
             (
-                [
-                    x + pad,
-                    rows_top + i as f32 * SIDEBAR_PITCH,
-                    inner,
-                    SIDEBAR_ROW,
-                ],
+                [x + pad, rows_top + i as f32 * pitch, inner, row_height],
                 index,
             )
         })
@@ -1000,6 +1010,7 @@ pub(super) struct PanelsState {
     pub sidebar_on: bool,
     pub tree_depth: TreeDepth,
     pub sidebar_width: f32,
+    pub sidebar_metrics: SidebarMetrics,
     pub tab_disclosure: std::collections::HashMap<String, bool>,
     pub workspace_menu: Option<SidebarMenu>,
     pub pref: RightPref,
@@ -1043,6 +1054,7 @@ impl PanelsState {
             sidebar_on: true,
             tree_depth: TreeDepth::Panes,
             sidebar_width: 174.0,
+            sidebar_metrics: SidebarMetrics::default(),
             tab_disclosure: Default::default(),
             workspace_menu: None,
             pref: RightPref::Auto,
@@ -1160,6 +1172,7 @@ impl PanelsState {
             self.navigator_len(),
             self.sidebar_first,
             show_activity,
+            self.sidebar_metrics,
         );
         let fit = (layout.activity[3] / ACT_LINE).floor() as usize;
         if fit == 0 {
