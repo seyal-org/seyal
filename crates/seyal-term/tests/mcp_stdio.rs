@@ -18,6 +18,7 @@ fn bundled_clients_access_panes_and_capture_the_last_offscreen_frame() {
     let socket = root.join("runtime.sock");
     let script = root.join("hold-app.json");
     let snapshot = root.join("app.png");
+    let mixed = root.join("dark-chrome-light-terminal.png");
     let capture = root.join("capture.png");
     let cli_capture = root.join("cli-capture.png");
     std::fs::write(
@@ -25,6 +26,10 @@ fn bundled_clients_access_panes_and_capture_the_last_offscreen_frame() {
         json!([
             {"action":"settings.set","params":{"key":"ui.sidebar","value":"hidden"}},
             {"action":"settings.set","params":{"key":"term.theme","value":"light"}},
+            {"type":"text","session":"focused","text":"printf '%s%s\\n' 'palette-' 'ready'\n"},
+            {"assert_pane_text":{"pane":0,"contains":"palette-ready"}},
+            {"snapshot":mixed},
+            {"action":"settings.set","params":{"key":"ui.appearance","value":"light"}},
             {"action":"settings.set","params":{"key":"mcp.grant","value":true}},
             {"snapshot":snapshot},
             {"wait_ms":20000}
@@ -165,6 +170,13 @@ fn bundled_clients_access_panes_and_capture_the_last_offscreen_frame() {
     let (size, pixels) = read_png(&snapshot);
     assert_eq!(size, (960, 600));
     assert_light_pixels(size, &pixels, 1.0);
+    let (mixed_size, mixed_pixels) = read_png(&mixed);
+    assert_eq!(mixed_size, size);
+    let pixel = |pixels: &[u8], x, y| pixels.as_chunks::<3>().0[(x + y * size.0) as usize];
+    assert_eq!(pixel(&mixed_pixels, 60, 28), [36, 42, 51]);
+    assert_eq!(pixel(&pixels, 60, 28), [234, 237, 242]);
+    assert_eq!(pixel(&mixed_pixels, 180, 200), [255, 255, 255]);
+    assert_eq!(pixel(&pixels, 180, 200), [255, 255, 255]);
     assert_eq!(read_png(&capture), (size, pixels.clone()));
     assert_eq!(read_png(&cli_capture), (size, pixels));
     let collision = cli(&cli_capture);
@@ -236,7 +248,7 @@ fn live_window_presents_saved_light_theme_on_primary_display() {
     std::fs::write(root.join("settings.json"), json!({
         "store_schema":1,
         "saved_by":"terminal integration test",
-        "data":{"term.theme":"light","ui.sidebar":"hidden","term.cursor_blink":false,"integrations.auto_register":false}
+        "data":{"term.theme":"light","ui.appearance":"light","ui.sidebar":"hidden","term.cursor_blink":false,"integrations.auto_register":false}
     }).to_string()).unwrap();
     let socket = root.join("runtime.sock");
     let mut app = Command::new(env!("CARGO_BIN_EXE_seyal-term"))
