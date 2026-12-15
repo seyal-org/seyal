@@ -220,7 +220,18 @@ impl Model {
         name: &str,
         session: &str,
     ) -> R<(String, String)> {
-        check_name(name)?;
+        self.create_tab_with_default(workspace, Some(name), "tab", session)
+    }
+
+    pub(crate) fn create_tab_with_default(
+        &mut self,
+        workspace: &str,
+        name: Option<&str>,
+        default_name: &str,
+        session: &str,
+    ) -> R<(String, String)> {
+        let label = name.unwrap_or(default_name);
+        check_name(label)?;
         let tab_id = self.id("t");
         let pane_id = self.pane_id_for(session);
         self.panes.push(Pane {
@@ -234,7 +245,8 @@ impl Model {
             selected: false,
         });
         let ws = self.ws_mut(workspace)?;
-        let mut tab = Tab::blank(tab_id.clone(), name);
+        let mut tab = Tab::blank(tab_id.clone(), label);
+        tab.name_is_custom = name.is_some();
         tab.root = Some(Node::Pane {
             pane: pane_id.clone(),
         });

@@ -96,7 +96,11 @@ impl Runtime {
                     let mut shell = Value::Null;
                     if empty {
                         let sid = self.new_session_for(&[], None, None, None, &[], PaneRef::New)?;
-                        match self.model.locked().create_tab(&id, "shell", &sid) {
+                        match self
+                            .model
+                            .locked()
+                            .create_tab_with_default(&id, None, "shell", &sid)
+                        {
                             Ok((t, p)) => shell = json!({"tab": t, "pane": p, "session": sid}),
                             Err(e) => {
                                 self.end_session(&sid);
@@ -246,7 +250,12 @@ impl Runtime {
                     crate::pane_spawn::origin()
                         .map_or(Ok(()), |o| o.check_workspace(&model, &a.workspace))
                         .and_then(|()| {
-                            model.create_tab(&a.workspace, a.name.as_deref().unwrap_or("tab"), &sid)
+                            model.create_tab_with_default(
+                                &a.workspace,
+                                a.name.as_deref(),
+                                "tab",
+                                &sid,
+                            )
                         })
                 };
                 match r {
