@@ -807,6 +807,25 @@ impl App {
                     };
                 }
             }
+            NamedKey::ArrowLeft | NamedKey::ArrowRight if focus == PanelFocus::Sidebar => {
+                let index = self.panels.sidebar_sel;
+                let expand = *named == NamedKey::ArrowRight;
+                match self.panels.navigator.get(index) {
+                    Some(NavigatorRow::Workspace(w)) if w.expanded != expand => {
+                        self.activate_sidebar_row(index);
+                    }
+                    Some(NavigatorRow::Pane(_)) if !expand => {
+                        if let Some(parent) = self.panels.navigator[..index]
+                            .iter()
+                            .rposition(|row| matches!(row, NavigatorRow::Workspace(_)))
+                        {
+                            self.panels.sidebar_sel = parent;
+                        }
+                    }
+                    Some(_) => {}
+                    None => return false,
+                }
+            }
             NamedKey::Enter => match focus {
                 PanelFocus::Sidebar => {
                     let at = self.panels.sidebar_sel;

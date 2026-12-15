@@ -120,6 +120,23 @@ fn bell_rows_sit_inside_the_dropdown() {
 }
 
 #[test]
+fn home_rows_use_a_readable_label_and_keep_custom_pane_names() {
+    let mut layout = json!({"model":{"panes":[{"id":"p1","title":"~","cwd":"~"}],
+        "workspaces":[{"id":"w1","name":"Personal","cwd":"~","tabs":[{"root":{"pane":"p1"}}]}]
+    }});
+    let state = PanelsState::new();
+    let rows = navigator_rows(&layout, &[]);
+    assert!(
+        matches!(&rows[0], NavigatorRow::Workspace(w) if state.workspace_detail(w).as_deref() == Some("Home"))
+    );
+    assert!(matches!(&rows[1], NavigatorRow::Pane(p) if p.title == "Home"));
+    layout["model"]["panes"][0]["title_override"] = json!("Notes");
+    assert!(
+        matches!(&navigator_rows(&layout, &[])[1], NavigatorRow::Pane(p) if p.title == "Notes")
+    );
+}
+
+#[test]
 fn workspace_navigator_nests_panes_and_shows_a_scroll_range() {
     let colors = ChromeColors::new(seyal_protocol::screen::Rgb(10, 10, 12), false);
     let mut state = PanelsState::new();

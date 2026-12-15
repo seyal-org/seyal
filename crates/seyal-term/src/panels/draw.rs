@@ -56,20 +56,30 @@ fn draw_workspace(
             NONE,
         );
     }
-    label(
+    let disclosure = [x + 5.0, y + 4.0, 25.0, h - 8.0];
+    if contains(rect, pointer) || keyed {
+        shape(scene, disclosure, 5.0, colors.canvas, NONE);
+    }
+    icon(
         scene,
-        [x + 8.0, y, 14.0, h],
-        if workspace.expanded { "▾" } else { "▸" },
-        12.0,
-        colors.muted,
-        false,
+        [x + 17.5, y + h * 0.5],
+        if workspace.expanded {
+            Icon::ChevronDown
+        } else {
+            Icon::ChevronRight
+        },
+        colors.text,
     );
-    icon(scene, [x + 28.0, y + h * 0.5], Icon::Folder, colors.text);
+    icon(scene, [x + 41.0, y + h * 0.5], Icon::Folder, colors.text);
     let detail = state.workspace_detail(workspace);
-    let (title_y, title_h) = if detail.is_some() { (y, 14.0) } else { (y, h) };
+    let (title_y, title_h) = if detail.is_some() {
+        (y + 1.0, 17.0)
+    } else {
+        (y, h)
+    };
     label(
         scene,
-        [x + 41.0, title_y, w - 62.0, title_h],
+        [x + 55.0, title_y, w - 77.0, title_h],
         &workspace.name,
         13.0,
         colors.text,
@@ -78,9 +88,9 @@ fn draw_workspace(
     if let Some(detail) = detail {
         label(
             scene,
-            [x + 41.0, y + 14.0, w - 62.0, h - 14.0],
+            [x + 55.0, y + 17.0, w - 77.0, h - 18.0],
             &detail,
-            10.0,
+            11.0,
             colors.muted,
             false,
         );
@@ -182,10 +192,10 @@ pub(in crate::app) fn draw_sidebar(
             );
         }
         let [x, y, w, h] = r;
-        icon(scene, [x + 36.0, y + h * 0.5], Icon::Terminal, colors.muted);
+        icon(scene, [x + 46.0, y + h * 0.5], Icon::Terminal, colors.muted);
         label(
             scene,
-            [x + 49.0, y, w - 69.0, h],
+            [x + 60.0, y, w - 80.0, h],
             &row.title,
             12.0,
             colors.text,
@@ -314,13 +324,13 @@ pub(in crate::app) fn draw_sidebar(
                     || dot.word().to_owned(),
                     |name| format!("{} · {name}", dot.word()),
                 );
-                let text = [x + ind + 16.0, y, w - ind - 22.0, 13.0];
+                let text = [x + ind + 16.0, y + 2.0, w - ind - 22.0, 16.0];
                 label(scene, text, name, 12.0, colors.text, *dot == Dot::Blocked);
                 label(
                     scene,
-                    [text[0], y + 13.0, text[2], h - 13.0],
+                    [text[0], y + 17.0, text[2], h - 18.0],
                     &detail,
-                    10.0,
+                    11.0,
                     if *dot == Dot::Blocked {
                         colors.danger
                     } else {

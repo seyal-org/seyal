@@ -16,7 +16,9 @@ window side; both have tests).
 
 - **Workspace tree.** Each expanded workspace shows its panes directly, including panes in other
   tabs. Click a workspace heading to expand or collapse it. Click a pane to open its workspace and
-  tab and focus the pane. Right-click a workspace heading to rename or delete that workspace.
+  tab and focus the pane. The entire workspace heading toggles its branch. With sidebar focus,
+  use Left and Right to fold and unfold a workspace, and Left on a pane to select its heading.
+  Right-click a workspace heading to rename or delete that workspace.
   Delete opens the existing confirmation with the affected workspace and shell count.
 - **Sidebar details.** A workspace shows its configured directory when available. The active
   workspace shows the focused pane's folder and Git branch when known. Agent rows show their state

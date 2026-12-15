@@ -855,7 +855,7 @@ fn sidebar_expands_independent_workspaces_and_reveals_a_pane_directly() {
 
     app.panels.focus = Some(panels::PanelFocus::Sidebar);
     assert!(app.panel_key(&WinitKey::Named(NamedKey::Home)));
-    assert!(app.panel_key(&WinitKey::Named(NamedKey::Enter)));
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowLeft)));
     assert_eq!(app.workspace, second);
     assert_eq!(app.focused, other_pane);
     assert_eq!(
@@ -864,7 +864,7 @@ fn sidebar_expands_independent_workspaces_and_reveals_a_pane_directly() {
         "only the first workspace collapsed"
     );
     assert_eq!(app.panels.sidebar_sel, 0);
-    assert!(app.panel_key(&WinitKey::Named(NamedKey::Enter)));
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowRight)));
     assert_eq!(
         app.panels.navigator_len(),
         5,

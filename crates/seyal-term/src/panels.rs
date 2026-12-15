@@ -27,8 +27,8 @@ pub(super) const SIDEBAR_MIN_WINDOW: f32 = 700.0;
 pub(super) const RIGHT_MIN_WINDOW: f32 = 980.0;
 const NONE: UiColor = [0; 4];
 
-const SIDEBAR_ROW: f32 = 26.0;
-const SIDEBAR_PITCH: f32 = 27.0;
+const SIDEBAR_ROW: f32 = 32.0;
+const SIDEBAR_PITCH: f32 = 35.0;
 const LIST_ROW: f32 = 22.0;
 const DIFF_LINE: f32 = 15.0;
 const MAX_DIFF_LINES: usize = 4000;
@@ -684,7 +684,7 @@ pub(super) struct SidebarLayout {
 }
 
 /// Height of one activity line.
-pub(super) const ACT_LINE: f32 = 26.0;
+pub(super) const ACT_LINE: f32 = 32.0;
 
 #[cfg(test)]
 pub(super) fn sidebar_layout(rect: Rect, row_count: usize, first: usize) -> SidebarLayout {
@@ -1014,10 +1014,13 @@ impl PanelsState {
         {
             return Some(format!("{} · {branch}", row.folder));
         }
-        workspace
-            .directory
-            .as_ref()
-            .map(|path| shorten_path(path, 36))
+        workspace.directory.as_ref().map(|path| {
+            if super::tabstrip::cwd_name(path) == "~" {
+                "Home".into()
+            } else {
+                shorten_path(path, 36)
+            }
+        })
     }
 
     pub(super) fn workspace_attention(&self, workspace: &str) -> Option<Dot> {

@@ -129,6 +129,8 @@ pub(super) enum Icon {
     Sidebar,
     Terminal,
     Folder,
+    ChevronRight,
+    ChevronDown,
     Attention,
     Palette,
     PanelRight,
@@ -174,6 +176,14 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
                 Icon::SplitRight => bar(scene, [-0.6, -5.0, 1.25, 10.0]),
                 _ => bar(scene, [-6.0, -0.6, 12.0, 1.25]),
             }
+        }
+        Icon::ChevronRight => {
+            diagonal(scene, -2.0, -4.0, 2.0, 0.0);
+            diagonal(scene, 2.0, 0.0, -2.0, 4.0);
+        }
+        Icon::ChevronDown => {
+            diagonal(scene, -4.0, -2.0, 0.0, 2.0);
+            diagonal(scene, 0.0, 2.0, 4.0, -2.0);
         }
         Icon::Folder => {
             shape(scene, [x - 7.0, y - 5.5, 7.0, 5.0], 1.5, NONE, color);

@@ -111,6 +111,11 @@ pub(in crate::app) fn navigator_rows(layout: &Value, panes: &[PaneRow]) -> Vec<N
                     .or_else(|| opt(&tab["name"], 120).filter(|s| !tabstrip::is_generic(s)))
                     .or_else(|| cwd.map(|s| plain(&s, 120)))
                     .unwrap_or_else(|| "Terminal".into());
+                let title = if title == "~" && pane["title_override"].as_str().is_none() {
+                    "Home".into()
+                } else {
+                    title
+                };
                 let focused = selected && tab["focus"] == id;
                 out.push(NavigatorRow::Pane(TerminalRow {
                     id,
