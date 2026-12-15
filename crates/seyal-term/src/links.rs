@@ -247,6 +247,22 @@ pub(super) fn open_web(url: &str) -> Result<(), String> {
     run_limited(program, &args)
 }
 
+/// Reveals an existing configured local workspace directory.
+pub(super) fn reveal_directory(path: &Path) -> String {
+    if !path.is_absolute() || !path.is_dir() {
+        return "Workspace directory is unavailable".into();
+    }
+    if let Some(reason) = refuse_reveal(path) {
+        return reason.into();
+    }
+    match reveal_plan(path, cfg!(target_os = "macos")).map(|(tool, args)| run_limited(tool, &args))
+    {
+        Some(Ok(())) => "Revealed workspace directory".into(),
+        Some(Err(error)) => format!("Could not reveal workspace directory: {error}"),
+        None => "No file manager on this platform".into(),
+    }
+}
+
 /// What a click on a link does, as text for the person: web links open, file links are revealed
 /// when safe, everything else is refused.
 pub(super) fn activate(url: &str) -> String {

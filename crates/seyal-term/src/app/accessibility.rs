@@ -30,6 +30,20 @@ pub(super) struct AccessibleTab {
 const A11Y_TABS: u64 = 0x7000_C000;
 const MAX_TABS: usize = 0x3fff;
 
+// The navigation list has its own range below the pane IDs (which start at 1 << 32).
+const A11Y_NAVIGATION: u64 = 0x7100_0000;
+pub(super) const A11Y_SIDEBAR_MENU_FIRST: u64 = 0x7001_0001;
+pub(super) const A11Y_RENAME_CANCEL: NodeId = NodeId(13);
+pub(super) const A11Y_RENAME_ACCEPT: NodeId = NodeId(14);
+pub(super) const A11Y_NEW_WORKSPACE: NodeId = NodeId(A11Y_NAVIGATION + 1);
+const A11Y_NAVIGATION_LIMIT: u64 = 1 << 32;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum NavigationTarget {
+    Workspace(String),
+    Pane(String),
+}
+
 /// Text from a terminal, a program or a remote host, made safe for a screen reader: control,
 /// bidirectional, zero-width and other format characters become their code point `<U+XXXX>` (the
 /// convention of the approval popover), and the length is bounded.
@@ -66,6 +80,8 @@ pub(super) struct AccessibilityIds {
     /// Tab id to its slot in the tab id range (the next free one in turn: ids of live tabs never move).
     pub(super) tabs: HashMap<String, u64>,
     next_tab: u64,
+    navigation: HashMap<NavigationTarget, u64>,
+    next_navigation: u64,
     pub(super) next: u64,
 }
 pub(super) enum AccessibleOverlay<'a> {
@@ -82,6 +98,12 @@ pub(super) enum AccessibleOverlay<'a> {
         focused: bool,
     },
     Confirm(&'a confirm::Confirm),
+    SidebarMenu(&'a panels::SidebarMenu, usize),
+    WorkspaceRename {
+        labels: (&'a str, &'a str),
+        name: &'a str,
+        selected: usize,
+    },
 }
 pub(super) fn accessibility_tree(
     ids: &mut AccessibilityIds,
@@ -250,6 +272,64 @@ pub(super) fn accessibility_tree(
                 focus = label_id;
             }
         }
+        AccessibleOverlay::WorkspaceRename {
+            labels,
+            name,
+            selected,
+        } => {
+            let dialog_id = NodeId(11);
+            let input_id = NodeId(12);
+            let fields = [input_id, A11Y_RENAME_CANCEL, A11Y_RENAME_ACCEPT];
+            let mut dialog = Node::new(Role::Dialog);
+            dialog.set_label(labels.0);
+            dialog.set_children(fields);
+            let mut input = Node::new(Role::TextInput);
+            input.set_label(labels.1);
+            input.set_value(safe_text(name, 200));
+            let mut cancel = Node::new(Role::Button);
+            cancel.set_label("Cancel");
+            cancel.add_action(Action::Click);
+            let mut rename = Node::new(Role::Button);
+            rename.set_label("Rename");
+            if name.trim().is_empty() {
+                rename.set_disabled();
+            } else {
+                rename.add_action(Action::Click);
+            }
+            nodes.extend([
+                (dialog_id, dialog),
+                (input_id, input),
+                (A11Y_RENAME_CANCEL, cancel),
+                (A11Y_RENAME_ACCEPT, rename),
+            ]);
+            children.push(dialog_id);
+            focus = fields[selected.min(2)];
+        }
+        AccessibleOverlay::SidebarMenu(context, selected) => {
+            let menu_id = NodeId(8);
+            let mut menu = Node::new(Role::Menu);
+            menu.set_label(match context.target {
+                NavigationTarget::Workspace(_) => "Workspace actions",
+                NavigationTarget::Pane(_) => "Pane actions",
+            });
+            let options: Vec<_> = context
+                .actions
+                .iter()
+                .enumerate()
+                .map(|(index, action)| {
+                    let id = NodeId(A11Y_SIDEBAR_MENU_FIRST + index as u64);
+                    let mut item = Node::new(Role::MenuItem);
+                    item.set_label(action.label());
+                    item.add_action(Action::Click);
+                    nodes.push((id, item));
+                    id
+                })
+                .collect();
+            focus = options.get(selected).copied().unwrap_or(menu_id);
+            menu.set_children(options);
+            nodes.push((menu_id, menu));
+            children.push(menu_id);
+        }
         AccessibleOverlay::Confirm(card) => {
             let dialog_id = NodeId::from(7u64);
             let cancel_id = NodeId::from(8u64);
@@ -286,6 +366,7 @@ pub(super) fn accessibility_tree(
     status.set_value(safe_text(announcement, 400));
     nodes.push((status_id, status));
     children.push(status_id);
+    let navigation_nodes: HashSet<_> = ids.navigation.values().copied().collect();
     for panel in panels {
         let id = NodeId::from(panel.id);
         let mut group = Node::new(Role::List);
@@ -297,6 +378,9 @@ pub(super) fn accessibility_tree(
             node.set_label(safe_text(text, 600));
             node.set_selected(*selected);
             node.add_action(Action::Click);
+            if navigation_nodes.contains(row_id) {
+                node.add_action(Action::ShowContextMenu);
+            }
             nodes.push((row, node));
             rows.push(row);
         }
@@ -380,6 +464,76 @@ pub(super) fn text_index_at_cell(row: &[Cell], cell_index: usize) -> usize {
 pub(super) const PANE_CONTROL_ID_OFFSET: u64 = 1 << 31;
 
 impl AccessibilityIds {
+    pub(super) fn navigation_panel(
+        &mut self,
+        state: &panels::PanelsState,
+    ) -> panels::AccessiblePanel {
+        let mut previous = std::mem::take(&mut self.navigation);
+        let mut rows = vec![(A11Y_NEW_WORKSPACE.0, "New workspace".into(), false)];
+        for row in &state.navigator {
+            let (target, text, active) = match row {
+                panels::NavigatorRow::Workspace(w) => {
+                    let expansion = if w.expanded { "expanded" } else { "collapsed" };
+                    let mut name = format!("Workspace {}, {expansion}", w.name);
+                    if let Some(detail) = state.workspace_detail(w) {
+                        name.push_str(&format!(", {detail}"));
+                    }
+                    if let Some(dot) = state.workspace_attention(&w.id) {
+                        name.push_str(&format!(", agent {}", dot.word()));
+                    }
+                    (NavigationTarget::Workspace(w.id.clone()), name, w.active)
+                }
+                panels::NavigatorRow::Pane(pane) => {
+                    let mut name = format!("{}, workspace {}", pane.title, pane.workspace);
+                    if let Some(row) = state.rows.iter().find(|row| row.pane == pane.id) {
+                        if row.folder != pane.title {
+                            name.push_str(&format!(", {}", row.folder));
+                        }
+                        if let Some(branch) = &row.branch {
+                            name.push_str(&format!(", branch {branch}"));
+                        }
+                        if let Some(agent) = &row.agent {
+                            name.push_str(&format!(
+                                ", agent {} {}, {}",
+                                agent.name,
+                                panels::state_text(&agent.state).to_lowercase(),
+                                panels::evidence_text(&agent.source).to_lowercase()
+                            ));
+                        }
+                    } else if let Some(dot) = state.dot_for(&pane.id) {
+                        name.push_str(&format!(", agent {}", dot.word()));
+                    }
+                    (NavigationTarget::Pane(pane.id.clone()), name, pane.focused)
+                }
+            };
+            let id = previous.remove(&target).unwrap_or_else(|| {
+                let id = A11Y_NAVIGATION + 2 + self.next_navigation;
+                self.next_navigation += 1;
+                id
+            });
+            if id >= A11Y_NAVIGATION_LIMIT {
+                continue;
+            }
+            rows.push((id, text, active));
+            self.navigation.insert(target, id);
+        }
+        panels::AccessiblePanel {
+            id: A11Y_NAVIGATION,
+            label: "Workspaces".into(),
+            rows,
+        }
+    }
+
+    pub(super) fn navigation_target(&self, node: NodeId) -> Option<NavigationTarget> {
+        self.navigation
+            .iter()
+            .find_map(|(target, &id)| (id == node.0).then(|| target.clone()))
+    }
+
+    pub(super) fn clear_navigation(&mut self) {
+        self.navigation.clear();
+    }
+
     /// The node slot of a tab: stable while the tab lives, the next free one when it appears.
     fn tab_slot(&mut self, tab: &str) -> u64 {
         if let Some(slot) = self.tabs.get(tab) {

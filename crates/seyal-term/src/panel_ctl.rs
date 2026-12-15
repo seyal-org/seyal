@@ -4,11 +4,12 @@
 
 use super::{
     App, Overlay, UserEvent,
+    accessibility::NavigationTarget,
     panels::{
-        ACT_LINE, ActClick, PaneRow, PanelFocus, PanelPlan, Place, QuickAction, RightHit,
+        ACT_LINE, ActClick, ActLine, NavigatorRow, PanelFocus, PanelPlan, Place, RightHit,
         RightMode, RightPref, SidebarHit, accessible_activity, activity_hit, goto_actions,
-        join_path, keep_visible, pane_rows, parent_of, parse_activity, parse_changes,
-        parse_entries, plan, right_hit, right_layout, section_of, sidebar_hit,
+        join_path, keep_visible, navigator_rows, pane_rows, parent_of, parse_activity,
+        parse_changes, parse_entries, plan, right_hit, right_layout, section_of, sidebar_hit,
     },
     scene::contains,
 };
@@ -115,16 +116,8 @@ impl App {
                 self.panels.rows = rows;
                 self.force_dirty = true;
             }
-            let count = self.panels.rows.len();
-            if self.panels.focus != Some(PanelFocus::Sidebar) {
-                self.panels.sidebar_sel = self.panels.sidebar_sel.min(count.saturating_sub(1));
-            }
-            if let Some(i) = self.panels.rows.iter().position(|r| r.focused)
-                && self.panels.focus != Some(PanelFocus::Sidebar)
-            {
-                self.panels.sidebar_sel = i;
-            }
         }
+        self.refresh_navigator();
         self.panels.refreshed = Some(Instant::now());
         self.mark_focused_seen();
         let focus = self.panels.focused_row().cloned();
@@ -169,6 +162,41 @@ impl App {
         }
         self.panels_resized(before);
         self.clamp_panel_scroll();
+    }
+
+    /// Projects the current layout using the pane metadata already available to the window.
+    pub(super) fn refresh_navigator(&mut self) {
+        let navigator = navigator_rows(&self.last_layout, &self.panels.rows);
+        let changed = navigator != self.panels.navigator;
+        if changed {
+            let selection = if self.panels.focus == Some(PanelFocus::Sidebar) {
+                let index = self.panels.sidebar_sel;
+                if let Some(row) = self.panels.navigator.get(index) {
+                    navigator.iter().position(|next| next.same_target(row))
+                } else {
+                    Some(navigator.len() + index - self.panels.navigator.len())
+                }
+            } else {
+                None
+            };
+            self.panels.navigator = navigator;
+            self.panels.sidebar_sel = selection.unwrap_or_else(|| self.panels.navigator_focus());
+            self.force_dirty = true;
+        } else if self.panels.focus != Some(PanelFocus::Sidebar) {
+            self.panels.sidebar_sel = self.panels.navigator_focus();
+        }
+        if changed
+            && self.panels.sidebar_sel < self.panels.navigator_len()
+            && let Some(rect) = self.geometry().left_panel
+        {
+            let visible = self.panels.activity_view(rect).0.visible;
+            self.panels.sidebar_first = keep_visible(
+                self.panels.sidebar_first,
+                self.panels.sidebar_sel,
+                visible,
+                self.panels.navigator_len(),
+            );
+        }
     }
 
     fn request_changes(&mut self, repo: String) {
@@ -375,20 +403,53 @@ impl App {
         self.sync();
     }
 
-    pub(super) fn focus_row(&mut self, index: usize) {
-        let Some(PaneRow { pane, tab, .. }) = self.panels.rows.get(index).cloned() else {
-            return;
-        };
-        if self.input_transition.pending && !tab.is_empty() {
-            self.focus_tab(tab, Some(pane));
-            return;
+    pub(super) fn activate_accessible_navigation(&mut self, target: NavigationTarget) {
+        let index = self
+            .panels
+            .navigator
+            .iter()
+            .position(|row| match (row, &target) {
+                (NavigatorRow::Workspace(row), NavigationTarget::Workspace(id)) => &row.id == id,
+                (NavigatorRow::Pane(row), NavigationTarget::Pane(id)) => &row.id == id,
+                _ => false,
+            });
+        if let Some(index) = index {
+            self.activate_sidebar_row(index);
         }
-        if tab != self.tab && !tab.is_empty() {
-            self.action("tab.activate", json!({"tab":tab}));
+    }
+
+    pub(super) fn activate_sidebar_row(&mut self, index: usize) {
+        match self.panels.navigator.get(index) {
+            Some(NavigatorRow::Workspace(w)) => {
+                let id = w.id.clone();
+                let collapsed = w.expanded;
+                self.action(
+                    "workspace.collapse",
+                    json!({"workspace":id,"collapsed":collapsed}),
+                );
+                if let Some(index) = self
+                    .panels
+                    .navigator
+                    .iter()
+                    .position(|row| matches!(row, NavigatorRow::Workspace(w) if w.id == id))
+                    && let Some(rect) = self.geometry().left_panel
+                {
+                    self.panels.sidebar_sel = index;
+                    self.panels.sidebar_first = keep_visible(
+                        self.panels.sidebar_first,
+                        index,
+                        self.panels.activity_view(rect).0.visible,
+                        self.panels.navigator_len(),
+                    );
+                }
+            }
+            Some(NavigatorRow::Pane(pane)) => {
+                let id = pane.id.clone();
+                self.panels.focus = None;
+                self.reveal_pane(id);
+            }
+            None => return,
         }
-        self.action("pane.focus", json!({"pane":pane}));
-        self.panels.focus = None;
-        self.refresh_panels();
         self.sync();
     }
 
@@ -397,7 +458,7 @@ impl App {
     pub(super) fn goto_place(&mut self, place: &Place) {
         if self.input_transition.pending && !place.tab.is_empty() {
             self.panels.focus = None;
-            self.focus_or_reveal(place.tab.clone(), Some(place.pane.clone()), true);
+            self.reveal_pane(place.pane.clone());
             return;
         }
         let steps = goto_actions(place, &self.panels.activity.active_workspace, &self.tab);
@@ -455,20 +516,6 @@ impl App {
             let _ = self.rt.call("activity.seen", json!({"pane": pane}));
             self.panels.seen_pane = Some(pane);
         }
-    }
-
-    fn run_quick(&mut self, action: QuickAction) {
-        match action {
-            QuickAction::NewTab => self.new_tab(),
-            QuickAction::SplitRight => {
-                let pane = self.focused.clone();
-                self.action("pane.split", json!({"pane":pane,"dir":"right"}));
-            }
-            QuickAction::Changes => self.toggle_panel("changes"),
-            QuickAction::Files => self.toggle_panel("files"),
-        }
-        self.refresh_panels();
-        self.sync();
     }
 
     /// Opens the selected changed file's diff in a new pane that pages it.
@@ -535,6 +582,160 @@ impl App {
             .any(|r| contains(r, point))
     }
 
+    pub(super) fn open_workspace_row_menu(&mut self) {
+        if !matches!(self.overlay, Overlay::None | Overlay::WorkspaceMenu) {
+            return;
+        }
+        let anchor = self.logical_pointer();
+        let target = self.geometry().left_panel.and_then(|rect| {
+            let layout = self.panels.activity_view(rect).0;
+            let SidebarHit::Row(index) = sidebar_hit(&layout, anchor)? else {
+                return None;
+            };
+            self.panels.navigator.get(index).map(NavigatorRow::target)
+        });
+        if let Some(target) = target {
+            self.show_sidebar_menu(target, anchor);
+        } else if self.overlay == Overlay::WorkspaceMenu {
+            self.panels.workspace_menu = None;
+            self.set_overlay(Overlay::None);
+        }
+        self.sync();
+    }
+
+    fn workspace_directory(&self, id: &str) -> Option<&std::path::Path> {
+        self.last_layout["model"]["workspaces"]
+            .as_array()?
+            .iter()
+            .find(|workspace| workspace["id"] == id)?
+            .get("cwd")?
+            .as_str()
+            .map(std::path::Path::new)
+            .filter(|path| path.is_absolute())
+    }
+
+    fn show_sidebar_menu(&mut self, target: NavigationTarget, anchor: super::Point) {
+        use super::panels::{SidebarMenu, SidebarMenuAction::*};
+        let actions = match &target {
+            NavigationTarget::Workspace(id) => {
+                let mut actions = vec![RenameWorkspace, CloseWorkspace, CopyWorkspaceId];
+                if cfg!(unix) && self.workspace_directory(id).is_some() {
+                    actions.push(RevealDirectory);
+                }
+                actions
+            }
+            NavigationTarget::Pane(_) => vec![RenamePane],
+        };
+        self.panels.workspace_menu = Some(SidebarMenu {
+            target,
+            anchor,
+            actions,
+        });
+        self.selected = 0;
+        self.set_overlay(Overlay::WorkspaceMenu);
+    }
+
+    pub(super) fn sidebar_menu_for_target(&mut self, target: NavigationTarget) {
+        if self.overlay != Overlay::None {
+            return;
+        }
+        let Some(index) = self
+            .panels
+            .navigator
+            .iter()
+            .position(|row| row.target() == target)
+        else {
+            return;
+        };
+        let Some(rect) = self.geometry().left_panel else {
+            return;
+        };
+        let layout = self.panels.activity_view(rect).0;
+        let row = layout
+            .rows
+            .iter()
+            .find(|(_, i)| *i == index)
+            .map_or(layout.header, |(row, _)| *row);
+        self.show_sidebar_menu(target, [row[0] + 15.0, row[1] + row[3]]);
+        self.sync();
+    }
+
+    fn workspace_menu_item_at_pointer(&self) -> Option<usize> {
+        let menu = self.panels.workspace_menu.as_ref()?;
+        let [_, _, w, h] = self.geometry().viewport;
+        super::panels::workspace_menu_layout(menu.anchor, w, h, &menu.actions)
+            .1
+            .iter()
+            .position(|rect| contains(*rect, self.logical_pointer()))
+    }
+
+    pub(super) fn workspace_menu_hover(&mut self) {
+        if let Some(choice) = self.workspace_menu_item_at_pointer() {
+            self.selected = choice;
+        }
+    }
+
+    pub(super) fn workspace_menu_click(&mut self) {
+        self.finish_workspace_menu(self.workspace_menu_item_at_pointer());
+    }
+
+    pub(super) fn workspace_menu_key(&mut self, key: &WinitKey) {
+        let count = self
+            .panels
+            .workspace_menu
+            .as_ref()
+            .map_or(1, |menu| menu.actions.len());
+        match key {
+            WinitKey::Named(NamedKey::Escape) => self.finish_workspace_menu(None),
+            WinitKey::Named(NamedKey::Enter) => self.finish_workspace_menu(Some(self.selected)),
+            WinitKey::Named(NamedKey::ArrowDown | NamedKey::ArrowUp | NamedKey::Tab) => {
+                let previous = *key == WinitKey::Named(NamedKey::ArrowUp)
+                    || (*key == WinitKey::Named(NamedKey::Tab) && self.modifiers.shift_key());
+                self.selected = (self.selected + if previous { count - 1 } else { 1 }) % count;
+                self.force_dirty = true;
+                self.sync();
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn finish_workspace_menu(&mut self, choice: Option<usize>) {
+        use super::panels::SidebarMenuAction::*;
+        let menu = self.panels.workspace_menu.take();
+        self.set_overlay(Overlay::None);
+        if let Some(menu) = menu
+            && let Some(action) = choice.and_then(|i| menu.actions.get(i))
+        {
+            match (action, menu.target) {
+                (RenameWorkspace, NavigationTarget::Workspace(id)) => self.rename_workspace_at(&id),
+                (CloseWorkspace, NavigationTarget::Workspace(id)) => {
+                    self.confirm_action("workspace.close", "workspace", &id)
+                }
+                (CopyWorkspaceId, NavigationTarget::Workspace(id)) => {
+                    let result = (|| {
+                        let clipboard = match &mut self.clipboard_owner {
+                            Some(clipboard) => clipboard,
+                            None => self.clipboard_owner.insert(arboard::Clipboard::new()?),
+                        };
+                        clipboard.set_text(id)
+                    })();
+                    match result {
+                        Ok(()) => self.toast("Workspace ID copied"),
+                        Err(error) => self.toast(format!("Could not copy workspace ID: {error}")),
+                    }
+                }
+                (RevealDirectory, NavigationTarget::Workspace(id)) => {
+                    if let Some(path) = self.workspace_directory(&id) {
+                        self.toast(super::links::reveal_directory(path));
+                    }
+                }
+                (RenamePane, NavigationTarget::Pane(id)) => self.rename_pane_at(&id),
+                _ => {}
+            }
+        }
+        self.sync();
+    }
+
     /// A press inside a panel. True when the panel took it.
     pub(super) fn panel_click_at_pointer(&mut self) -> bool {
         if !matches!(self.overlay, Overlay::None | Overlay::Work) {
@@ -551,9 +752,8 @@ impl App {
                 return true;
             }
             match sidebar_hit(&layout, point) {
-                Some(SidebarHit::Pane(i)) => self.focus_row(i),
-                Some(SidebarHit::Action(action)) => self.run_quick(action),
-                Some(SidebarHit::Header) => self.open_workspace_menu(),
+                Some(SidebarHit::Row(i)) => self.activate_sidebar_row(i),
+                Some(SidebarHit::NewWorkspace) => self.new_workspace(),
                 _ => self.panels.focus = Some(PanelFocus::Sidebar),
             }
             self.force_dirty = true;
@@ -624,7 +824,11 @@ impl App {
             && contains(rect, point)
         {
             let (layout, shown, max) = self.panels.activity_view_full(rect);
-            if contains(layout.activity, point) && !shown.is_empty() {
+            if contains(
+                [rect[0], layout.activity[1], rect[2], layout.activity[3]],
+                point,
+            ) && !shown.is_empty()
+            {
                 let at = (((point[1] - layout.activity[1]) / ACT_LINE).max(0.0) as usize)
                     .min(shown.len() - 1);
                 let section = section_of(&shown, at);
@@ -633,7 +837,7 @@ impl App {
             } else {
                 self.panels.sidebar_first = step(
                     self.panels.sidebar_first,
-                    self.panels.rows.len(),
+                    self.panels.navigator_len(),
                     layout.visible,
                 );
             }
@@ -693,7 +897,7 @@ impl App {
                 let shown = geometry
                     .left_panel
                     .map_or(0, |rect| self.panels.activity_view(rect).1.len());
-                (self.panels.rows.len() + shown, 4)
+                (self.panels.navigator_len() + shown, 4)
             }
             PanelFocus::Right => match self.panels.mode {
                 RightMode::Changes => (self.panels.changes.files.len(), 4),
@@ -703,6 +907,16 @@ impl App {
         let mut used = true;
         let mut delta = 0i64;
         match named {
+            NamedKey::ContextMenu | NamedKey::F10
+                if focus == PanelFocus::Sidebar
+                    && (*named == NamedKey::ContextMenu || self.modifiers.shift_key()) =>
+            {
+                let Some(row) = self.panels.navigator.get(self.panels.sidebar_sel) else {
+                    return false;
+                };
+                self.sidebar_menu_for_target(row.target());
+                return true;
+            }
             NamedKey::Escape => self.panels.focus = None,
             NamedKey::ArrowDown => delta = 1,
             NamedKey::ArrowUp => delta = -1,
@@ -717,6 +931,31 @@ impl App {
                     _ => None,
                 };
             }
+            NamedKey::PageDown | NamedKey::PageUp if focus == PanelFocus::Sidebar => {
+                let sign = if *named == NamedKey::PageDown { 1 } else { -1 };
+                let nav_len = self.panels.navigator_len();
+                if let Some(rect) = geometry.left_panel {
+                    let (layout, shown, max) = self.panels.activity_view_full(rect);
+                    if self.panels.sidebar_sel < nav_len {
+                        delta = sign * layout.visible.max(1) as i64;
+                    } else if !shown.is_empty() {
+                        let index = (self.panels.sidebar_sel - nav_len).min(shown.len() - 1);
+                        let section = section_of(&shown, index);
+                        let page = shown
+                            .iter()
+                            .enumerate()
+                            .filter(|(index, line)| {
+                                !matches!(line, ActLine::Header { .. } | ActLine::More { .. })
+                                    && section_of(&shown, *index) == section
+                            })
+                            .count()
+                            .max(1) as i64;
+                        let first = &mut self.panels.act_first[section];
+                        *first =
+                            (*first as i64 + sign * page).clamp(0, max[section] as i64) as usize;
+                    }
+                }
+            }
             NamedKey::PageDown | NamedKey::PageUp if focus == PanelFocus::Right => {
                 if self.panels.mode == RightMode::Changes {
                     let sign = if *named == NamedKey::PageDown { 1 } else { -1 };
@@ -730,17 +969,34 @@ impl App {
                     };
                 }
             }
+            NamedKey::ArrowLeft | NamedKey::ArrowRight if focus == PanelFocus::Sidebar => {
+                let index = self.panels.sidebar_sel;
+                let expand = *named == NamedKey::ArrowRight;
+                match self.panels.navigator.get(index) {
+                    Some(NavigatorRow::Workspace(w)) if w.expanded != expand => {
+                        self.activate_sidebar_row(index);
+                    }
+                    Some(NavigatorRow::Pane(_)) if !expand => {
+                        if let Some(parent) = self.panels.navigator[..index]
+                            .iter()
+                            .rposition(|row| matches!(row, NavigatorRow::Workspace(_)))
+                        {
+                            self.panels.sidebar_sel = parent;
+                        }
+                    }
+                    Some(_) => {}
+                    None => return false,
+                }
+            }
             NamedKey::Enter => match focus {
                 PanelFocus::Sidebar => {
                     let at = self.panels.sidebar_sel;
-                    if at < self.panels.rows.len() {
-                        self.focus_row(at);
+                    let nav_len = self.panels.navigator_len();
+                    if at < nav_len {
+                        self.activate_sidebar_row(at);
                     } else if let Some(rect) = geometry.left_panel {
                         let lines = self.panels.activity_view(rect).1;
-                        if let Some(click) = lines
-                            .get(at - self.panels.rows.len())
-                            .and_then(|l| l.click())
-                        {
+                        if let Some(click) = lines.get(at - nav_len).and_then(|l| l.click()) {
                             self.act_click(click);
                         }
                     }
@@ -796,13 +1052,13 @@ impl App {
             && let Some(rect) = self.geometry().left_panel
         {
             let visible = self.panels.activity_view(rect).0.visible;
-            let panes = self.panels.rows.len();
-            if self.panels.sidebar_sel < panes {
+            let nav_len = self.panels.navigator_len();
+            if self.panels.sidebar_sel < nav_len {
                 self.panels.sidebar_first = keep_visible(
                     self.panels.sidebar_first,
                     self.panels.sidebar_sel,
                     visible,
-                    panes,
+                    nav_len,
                 );
             }
         }

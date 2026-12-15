@@ -313,6 +313,10 @@ impl App {
         }
         let base =
             commands::base_key(&event.key_without_modifiers()).or_else(|| commands::base_key(&key));
+        if self.renaming_sidebar_item() {
+            self.workspace_rename_key(&key);
+            return;
+        }
         if self.overlay == Overlay::Confirm {
             self.confirm_key(&key);
             return;
@@ -645,6 +649,10 @@ impl App {
             self.sync();
             return;
         }
+        if self.overlay == Overlay::WorkspaceMenu {
+            self.workspace_menu_key(&key);
+            return;
+        }
         if self.overlay == Overlay::Bell {
             self.bell_key(&key);
             return;
@@ -942,14 +950,7 @@ impl App {
                     "." => {
                         self.switch_relative(1, 0);
                     }
-                    "n" => {
-                        let params = json!({"name":"Workspace","focus":true});
-                        if self.proxy.is_some() {
-                            self.launch_action("workspace.create".into(), params);
-                        } else {
-                            self.action("workspace.create", params);
-                        }
-                    }
+                    "n" => self.new_workspace(),
                     "b" => self.action("pane.balance", json!({"tab":self.tab})),
                     "r" => self.action("pane.rotate_split", json!({"pane":self.focused})),
                     "p" => self.action("pane.reopen", json!({})),
@@ -1149,6 +1150,10 @@ impl App {
                 .is_some_and(|r| r["kind"] == "prompt")
         {
             self.attention_query.push_str(&t);
+            self.force_dirty = true;
+            self.sync();
+        } else if self.renaming_sidebar_item() {
+            self.workspace_rename_text(&t);
             self.force_dirty = true;
             self.sync();
         } else if self.overlay == Overlay::Palette {

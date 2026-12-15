@@ -9,26 +9,47 @@ pub(crate) const TAB_MIN_WIDTH: f32 = 96.0;
 pub(crate) const TAB_MAX_WIDTH: f32 = 168.0;
 pub(crate) const CLOSE_SIZE: f32 = 18.0;
 
-fn is_generic(name: &str) -> bool {
+pub(super) fn is_generic(name: &str) -> bool {
     let name = name.trim();
     name.is_empty() || name.eq_ignore_ascii_case("terminal") || name.eq_ignore_ascii_case("shell")
 }
 
+pub(super) fn is_home_path(path: &str) -> bool {
+    use std::{
+        path::{Path, PathBuf},
+        sync::OnceLock,
+    };
+    static HOME_PATHS: OnceLock<Option<(PathBuf, Option<PathBuf>)>> = OnceLock::new();
+    if path.trim_end_matches('/') == "~" {
+        return true;
+    }
+    let home = HOME_PATHS.get_or_init(|| {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        if home.as_os_str().is_empty() {
+            return None;
+        }
+        let resolved = home.canonicalize().ok();
+        Some((home, resolved))
+    });
+    home.as_ref().is_some_and(|(configured, resolved)| {
+        let path = Path::new(path);
+        path == configured || resolved.as_deref() == Some(path)
+    })
+}
+
 /// The last path component, or `~` / `/` for a home or root directory.
-fn cwd_name(cwd: &str) -> String {
+pub(super) fn cwd_name(cwd: &str) -> String {
     let trimmed = cwd.trim_end_matches('/');
     if trimmed.is_empty() {
         return "/".into();
     }
-    if let Ok(home) = std::env::var("HOME")
-        && trimmed == home.trim_end_matches('/')
-    {
+    if is_home_path(cwd) {
         return "~".into();
     }
     trimmed.rsplit('/').next().unwrap_or(trimmed).to_owned()
 }
 
-fn collect(node: &Value, out: &mut Vec<String>) {
+pub(super) fn collect(node: &Value, out: &mut Vec<String>) {
     if let Some(pane) = node["pane"].as_str() {
         out.push(pane.to_owned());
     } else if node["type"] == "split" {

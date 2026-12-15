@@ -28,7 +28,9 @@ pub(crate) struct UiText {
     pub size: f32,
     pub weight: bool,
     pub align_right: bool,
+    pub align_center: bool,
     pub caret: bool,
+    pub caret_index: Option<usize>,
     /// Approval text: the renderer must not cut it. When the face is wider than the layout
     /// assumed, the frame is reported (`UiRenderer::approval_clipped`) and the request is not
     /// answerable from it.
@@ -368,8 +370,12 @@ impl Raster<'_> {
             });
         let mut buffer = Buffer::new(self.fonts, Metrics::new(size, size * 1.2));
         buffer.set_wrap(Wrap::None);
-        buffer.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)));
-        buffer.set_size(Some(width), None);
+        if text.caret_index.is_some() {
+            buffer.set_size(None, None);
+        } else {
+            buffer.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)));
+            buffer.set_size(Some(width), None);
+        }
         // Explicit left alignment gives every run the same physical origin,
         // including right-to-left text. Right alignment uses measured width.
         buffer.set_text(
@@ -402,9 +408,19 @@ impl Raster<'_> {
         }
         let mut caret_x = clip[0];
         if let Some(run) = buffer.layout_runs().next() {
+            let caret = run
+                .cursor_position(&Cursor::new(
+                    run.line_i,
+                    text.caret_index.unwrap_or(line.len()).min(line.len()),
+                ))
+                .unwrap_or(run.line_w);
             let origin_x = clip[0]
-                + if text.align_right {
+                + if text.caret_index.is_some() {
+                    -(caret - width * 0.8).clamp(0.0, (run.line_w - width).max(0.0))
+                } else if text.align_right {
                     (width - run.line_w).max(0.0)
+                } else if text.align_center {
+                    ((width - run.line_w) * 0.5).max(0.0)
                 } else {
                     0.0
                 };
@@ -443,10 +459,7 @@ impl Raster<'_> {
                     out.push(instance);
                 }
             }
-            let end = run
-                .cursor_position(&Cursor::new(run.line_i, line.len()))
-                .unwrap_or(run.line_w);
-            caret_x = origin_x + end;
+            caret_x = origin_x + caret;
         }
         if text.caret {
             let height = size.min(clip[3]);

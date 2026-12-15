@@ -597,11 +597,16 @@ impl App {
                     .as_ref()
                     .is_some_and(|(d, _)| d == request["id"].as_str().unwrap_or(""))
         });
-        let panel_nodes = panels::accessible_panels(
+        let mut panel_nodes = panels::accessible_panels(
             &self.panels,
             geometry.left_panel.is_some(),
             geometry.right_panel.is_some(),
         );
+        if geometry.left_panel.is_some() {
+            panel_nodes.insert(0, ids.navigation_panel(&self.panels));
+        } else {
+            ids.clear_navigation();
+        }
         let layout_panes = self.last_layout["model"]["panes"]
             .as_array()
             .map_or(&[][..], Vec::as_slice);
@@ -627,6 +632,13 @@ impl App {
             &self.focused,
             self.scale,
             match self.overlay {
+                Overlay::Palette if self.renaming_sidebar_item() => {
+                    AccessibleOverlay::WorkspaceRename {
+                        labels: self.sidebar_rename_labels(),
+                        name: &self.query,
+                        selected: self.selected,
+                    }
+                }
                 Overlay::Palette => AccessibleOverlay::Palette {
                     query: &self.query,
                     actions: &self.filtered,
@@ -637,6 +649,13 @@ impl App {
                     approvable,
                     focused: self.attention_focused,
                 },
+                Overlay::WorkspaceMenu => self
+                    .panels
+                    .workspace_menu
+                    .as_ref()
+                    .map_or(AccessibleOverlay::None, |menu| {
+                        AccessibleOverlay::SidebarMenu(menu, self.selected)
+                    }),
                 Overlay::Confirm => self
                     .confirm
                     .as_ref()

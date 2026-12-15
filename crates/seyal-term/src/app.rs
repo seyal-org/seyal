@@ -95,7 +95,7 @@ use self::backend::Backend;
 use self::bench::{run_bench, screen_contains};
 use self::chrome::{ChromeColors, PaneControl, Tool, Toolbar};
 use self::commands::{FindState, HoverLink, TabDrag};
-use self::dispatch::{DeferredInput, Dispatch, InputTransition};
+use self::dispatch::{DeferredInput, Dispatch, FocusTarget, InputTransition};
 use self::keyboard::*;
 pub(crate) use self::launch::run;
 use self::mouse::*;
@@ -199,12 +199,15 @@ enum Overlay {
     Confirm,
     /// The bell's list: agents that need a person or finished.
     Bell,
+    WorkspaceMenu,
 }
+const DEFAULT_WORKSPACE_NAME: &str = "Workspace";
+
 enum UserEvent {
     ActionComplete(String, Value),
     LayoutReady(u64, Option<Value>),
     TabReady(u64, backend::CallResult, Option<Value>),
-    FocusReady(String, Option<String>, backend::CallResult, Option<Value>),
+    FocusReady(FocusTarget, backend::CallResult, Option<Value>),
     PasteReady(String, Option<String>, backend::CallResult),
     InputError(u64, String),
     ResizeReady(String, String, (u16, u16), (u32, u32), bool),
@@ -350,6 +353,9 @@ struct App {
     query: String,
     preedit: String,
     pending_action: Option<String>,
+    workspace_name_selected: bool,
+    clipboard_owner: Option<arboard::Clipboard>,
+    workspace_name_caret: usize,
     actions: Vec<Value>,
     /// The registry's actions alone; `actions` adds the tabs and agents of the moment.
     base_actions: Vec<Value>,
@@ -511,6 +517,9 @@ impl App {
             query: String::new(),
             preedit: String::new(),
             pending_action: None,
+            workspace_name_selected: false,
+            clipboard_owner: None,
+            workspace_name_caret: 0,
             base_actions: actions.clone(),
             panels: panels::PanelsState::new(),
             actions,
@@ -607,11 +616,11 @@ impl App {
             .as_array()
             .is_none_or(|a| a.is_empty())
         {
-            self.workspace =
-                self.call("workspace.create", json!({"name":"Workspace"}))["workspace"]
-                    .as_str()
-                    .unwrap_or("")
-                    .into();
+            self.workspace = self.call("workspace.create", json!({"name":DEFAULT_WORKSPACE_NAME}))
+                ["workspace"]
+                .as_str()
+                .unwrap_or("")
+                .into();
             let _ = self.call(
                 "tab.create",
                 json!({"workspace":self.workspace,"name":"Terminal"}),
@@ -644,8 +653,15 @@ impl App {
         self.views.clear();
         self.focused.clear();
         self.tab.clear();
-        self.workspace.clear();
+        self.workspace = layout["model"]["active_workspace"]
+            .as_u64()
+            .and_then(|i| layout["model"]["workspaces"].get(i as usize))
+            .and_then(|workspace| workspace["id"].as_str())
+            .unwrap_or_default()
+            .to_owned();
         self.last_layout = layout;
+        self.refresh_navigator();
+        self.refresh_panels();
         self.transition = None;
         self.pane_sizes.clear();
         self.generation.clear();
@@ -697,7 +713,6 @@ impl App {
             return;
         };
         if tabs.is_empty() {
-            self.workspace = w["id"].as_str().unwrap_or("").to_owned();
             self.clear_layout(l);
             return;
         }
@@ -730,6 +745,7 @@ impl App {
         }
         self.views = vs;
         self.last_layout = l;
+        self.refresh_navigator();
         self.force_dirty = true;
         self.refresh_panels();
         // An entering tile has no previous bounds. Show the settled layout immediately
@@ -1043,33 +1059,6 @@ impl App {
             params["argv"] = json!(["/bin/sh", "-i"]);
         }
         self.create_tab(params);
-    }
-
-    fn create_tab(&mut self, params: Value) {
-        if self.input_transition.pending {
-            self.input_transition.push(DeferredInput::Tab(params));
-            return;
-        }
-        if self.tab_dispatch.is_none() && self.proxy.is_some() {
-            self.tab_dispatch = Dispatch::start(self.rt.clone(), "terminal-tabs");
-        }
-        if let (Some(worker), Some(proxy)) = (&self.tab_dispatch, self.proxy.clone()) {
-            let serial = self.layout_serial;
-            if worker.submit(move |worker| {
-                let result = worker.call("tab.create", params);
-                let layout = worker.call("layout.get", json!({})).ok();
-                let _ = proxy.send_event(UserEvent::TabReady(serial, result, layout));
-            }) {
-                self.input_transition.pending = true;
-            } else {
-                self.toast("Terminal command queue is full");
-            }
-        } else if self.proxy.is_none() {
-            self.action("tab.create", params);
-        } else {
-            self.toast("Terminal input worker is unavailable");
-        }
-        self.set_overlay(Overlay::None);
     }
 
     fn zoomed(&self, pane: &str) -> bool {
