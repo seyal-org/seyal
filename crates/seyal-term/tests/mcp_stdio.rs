@@ -223,11 +223,11 @@ pub fn assert_light_pixels((width, height): (u32, u32), pixels: &[u8], scale: f6
         "chrome has no dark text"
     );
     assert!(
-        region(13, 145, 400, 65).filter(dark_ink).count() > 10,
+        region(8, 95, 400, 80).filter(dark_ink).count() > 10,
         "terminal has no dark text"
     );
     assert!(
-        region(13, 145, 400, 65)
+        region(8, 95, 400, 80)
             .any(|pixel| pixel[2] > pixel[0].saturating_add(22) && pixel[0] > 105),
         "light cursor or selection is missing"
     );
