@@ -678,6 +678,12 @@ pub fn scope_of(key: &str) -> &'static str {
 /// Most clients and settings per client that keep their own values.
 const MAX_CLIENTS: usize = 32;
 
+pub(crate) fn is_rgb_hex(value: &str) -> bool {
+    value
+        .strip_prefix('#')
+        .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
 pub(crate) fn validate(d: &Def, v: &Value) -> Result<(), String> {
     if d.key == "keys.prefix"
         && let Some(text) = v.as_str()
@@ -687,17 +693,14 @@ pub(crate) fn validate(d: &Def, v: &Value) -> Result<(), String> {
             return Err(format!("keys.prefix: {}", bad.join("; ")));
         }
     }
-    let color = |value: &str| {
-        value
-            .strip_prefix('#')
-            .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
-    };
     match d.kind {
-        Kind::Color if v.as_str().is_some_and(|s| s.is_empty() || color(s)) => Ok(()),
+        Kind::Color if v.as_str().is_some_and(|s| s.is_empty() || is_rgb_hex(s)) => Ok(()),
         Kind::Color => Err(format!("{} must be #RRGGBB or empty", d.key)),
         Kind::ColorPalette
             if v.as_str().is_some_and(|s| {
-                s.len() <= 64 && s.split(',').count() == 4 && s.split(',').all(|c| color(c.trim()))
+                s.len() <= 64
+                    && s.split(',').count() == 4
+                    && s.split(',').all(|c| is_rgb_hex(c.trim()))
             }) =>
         {
             Ok(())

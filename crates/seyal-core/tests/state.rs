@@ -77,6 +77,8 @@ fn one_tab(rt: &Arc<Runtime>, argv: &[&str]) -> (String, String, String) {
 
 #[path = "state/tab_disclosure.rs"]
 mod tab_disclosure;
+#[path = "state/workspace_color.rs"]
+mod workspace_color;
 
 #[test]
 fn restore_can_be_turned_off() {

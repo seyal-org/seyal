@@ -302,7 +302,7 @@ impl Model {
             .enumerate()
             .map(|(i, w)| {
                 serde_json::json!({"workspace": w.id, "name": w.name, "active": i == self.active_workspace,
-                    "collapsed": w.collapsed, "slot": w.quick_slot, "tabs": w.tabs.len(),
+                    "collapsed": w.collapsed, "slot": w.quick_slot, "tabs": w.tabs.len(), "color": w.color,
                     "active_tab": w.tabs.get(w.active_tab).map(|t| t.id.clone()),
                     "cwd": w.cwd, "env_keys": w.env.keys().collect::<Vec<_>>()})
             })

@@ -136,6 +136,9 @@ pub struct Tab {
 pub struct Workspace {
     pub id: String,
     pub name: String,
+    /// An explicit #RRGGBB swatch. Unset follows the client palette.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     pub tabs: Vec<Tab>,
     pub active_tab: usize,
     #[serde(default)]

@@ -45,6 +45,7 @@ impl Model {
         self.workspaces.push(Workspace {
             id: id.clone(),
             name: name.into(),
+            color: None,
             tabs: vec![],
             active_tab: 0,
             collapsed: false,

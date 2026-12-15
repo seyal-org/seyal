@@ -19,7 +19,7 @@ const MAX_ENV: usize = 32;
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "workspace.list",
-        description: "Workspaces with name, tab count, active tab, collapsed state, quick slot and start directory",
+        description: "Workspaces with name, colour, tab count, active tab, collapsed state, quick slot and start directory",
         scope: "read",
         params: "{}",
     },
@@ -121,9 +121,9 @@ pub(crate) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "workspace.defaults",
-        description: "Set the directory and environment new shells in a workspace start with",
+        description: "Set the workspace swatch (#RRGGBB or empty to reset) and the start directory or environment of new shells",
         scope: "control",
-        params: "{workspace, cwd?, env?:object}",
+        params: "{workspace, cwd?, env?:object, color?}",
     },
 ];
 
@@ -177,6 +177,7 @@ struct A {
     tab: Option<String>,
     pane: Option<String>,
     name: Option<String>,
+    color: Option<String>,
     direction: Option<String>,
     dir: Option<String>,
     icon: Option<String>,
@@ -346,7 +347,7 @@ impl Runtime {
                     let name = w["name"].as_str().unwrap_or("");
                     let tabs = w["tabs"].as_u64().unwrap_or(0) as usize;
                     rows.push(json!({"kind": "workspace", "id": w["workspace"], "text": fill(name, "", tabs, "workspace", "local"),
-                        "active": w["active"], "collapsed": w["collapsed"], "slot": w["slot"]}));
+                        "active": w["active"], "collapsed": w["collapsed"], "slot": w["slot"], "color": w["color"]}));
                 }
                 let agents: Vec<(String, String, String)> = self
                     .agents
@@ -444,6 +445,12 @@ impl Runtime {
             }
             "workspace.defaults" => {
                 let id = need(a.workspace, "workspace")?;
+                if let Some(color) = &a.color
+                    && !color.is_empty()
+                    && !crate::settings::is_rgb_hex(color)
+                {
+                    return Err(err("invalid_params", "color must be #RRGGBB or empty"));
+                }
                 if let Some(c) = &a.cwd
                     && !(std::path::Path::new(c).is_absolute() && std::path::Path::new(c).is_dir())
                 {
@@ -478,6 +485,9 @@ impl Runtime {
                 }
                 if let Some(env) = a.env {
                     w.env = env;
+                }
+                if let Some(color) = a.color {
+                    w.color = (!color.is_empty()).then_some(color);
                 }
                 drop(model);
                 changed(Value::Null)
