@@ -423,7 +423,7 @@ pub(super) fn drop_edge(x: f32, y: f32) -> &'static str {
 
 impl App {
     pub(super) fn left_press(&mut self) {
-        if self.renaming_workspace() {
+        if self.renaming_sidebar_item() {
             self.workspace_rename_click();
             return;
         }

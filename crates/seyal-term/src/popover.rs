@@ -371,16 +371,17 @@ impl WorkspaceRenameLayout {
 fn draw_workspace_rename(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
     let layout = WorkspaceRenameLayout::new(width, height);
     layout.panel.draw(scene, colors);
+    let (title, field) = app.sidebar_rename_labels();
     heading(
         scene,
         layout.panel.band(0.0, 25.0 * layout.scale),
-        "Rename Workspace",
+        title,
         colors,
     );
     text(
         scene,
         layout.panel.band(32.0 * layout.scale, 20.0 * layout.scale),
-        "Workspace name",
+        field,
         colors.muted,
         12.0,
         true,
@@ -1125,11 +1126,11 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
         return;
     }
     if app.overlay == Overlay::WorkspaceMenu {
-        if let Some((_, anchor)) = &app.panels.workspace_menu {
+        if let Some(menu) = &app.panels.workspace_menu {
             scene.start_overlay();
             scene.start_popover();
             let colors = ChromeColors::new(app.current_theme.background, app.os_high_contrast);
-            super::panels::draw_workspace_menu(scene, *anchor, width, height, app.selected, colors);
+            super::panels::draw_workspace_menu(scene, menu, width, height, app.selected, colors);
         }
         return;
     }
@@ -1159,7 +1160,7 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
     );
     scene.start_popover();
     match app.overlay {
-        Overlay::Palette if app.renaming_workspace() => {
+        Overlay::Palette if app.renaming_sidebar_item() => {
             draw_workspace_rename(app, scene, width, height, &colors)
         }
         Overlay::Palette if app.pending_action.is_some() => {

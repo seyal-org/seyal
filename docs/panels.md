@@ -19,7 +19,7 @@ window side; both have tests).
   tab and focus the pane. The entire workspace heading toggles its branch. With sidebar focus,
   use Left and Right to fold and unfold a workspace, and Left on a pane to select its heading.
   A fresh session starts in **Workspace**. New workspaces use the first available default name,
-  such as **Workspace 2**. Right-click a heading to rename or close that workspace. Closing uses
+  such as **Workspace 2**. Right-click a heading to rename or close the workspace, copy its ID, or reveal its configured local folder. Right-click a pane to rename it. Closing uses
   the existing confirmation with the affected workspace and shell count.
 - **Sidebar details.** A workspace shows its configured directory when available. The active
   workspace shows the focused pane's folder and Git branch when known. Agent rows show their state

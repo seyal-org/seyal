@@ -32,6 +32,7 @@ const MAX_TABS: usize = 0x3fff;
 
 // The navigation list has its own range below the pane IDs (which start at 1 << 32).
 const A11Y_NAVIGATION: u64 = 0x7100_0000;
+pub(super) const A11Y_SIDEBAR_MENU_FIRST: u64 = 0x7001_0001;
 pub(super) const A11Y_RENAME_CANCEL: NodeId = NodeId(13);
 pub(super) const A11Y_RENAME_ACCEPT: NodeId = NodeId(14);
 pub(super) const A11Y_NEW_WORKSPACE: NodeId = NodeId(A11Y_NAVIGATION + 1);
@@ -97,8 +98,9 @@ pub(super) enum AccessibleOverlay<'a> {
         focused: bool,
     },
     Confirm(&'a confirm::Confirm),
-    WorkspaceMenu(usize),
+    SidebarMenu(&'a panels::SidebarMenu, usize),
     WorkspaceRename {
+        labels: (&'a str, &'a str),
         name: &'a str,
         selected: usize,
     },
@@ -270,15 +272,19 @@ pub(super) fn accessibility_tree(
                 focus = label_id;
             }
         }
-        AccessibleOverlay::WorkspaceRename { name, selected } => {
+        AccessibleOverlay::WorkspaceRename {
+            labels,
+            name,
+            selected,
+        } => {
             let dialog_id = NodeId(11);
             let input_id = NodeId(12);
             let fields = [input_id, A11Y_RENAME_CANCEL, A11Y_RENAME_ACCEPT];
             let mut dialog = Node::new(Role::Dialog);
-            dialog.set_label("Rename Workspace");
+            dialog.set_label(labels.0);
             dialog.set_children(fields);
             let mut input = Node::new(Role::TextInput);
-            input.set_label("Workspace name");
+            input.set_label(labels.1);
             input.set_value(safe_text(name, 200));
             let mut cancel = Node::new(Role::Button);
             cancel.set_label("Cancel");
@@ -299,24 +305,30 @@ pub(super) fn accessibility_tree(
             children.push(dialog_id);
             focus = fields[selected.min(2)];
         }
-        AccessibleOverlay::WorkspaceMenu(selected) => {
+        AccessibleOverlay::SidebarMenu(context, selected) => {
             let menu_id = NodeId(8);
             let mut menu = Node::new(Role::Menu);
-            menu.set_label("Workspace actions");
-            let options = [NodeId(9), NodeId(10)];
+            menu.set_label(match context.target {
+                NavigationTarget::Workspace(_) => "Workspace actions",
+                NavigationTarget::Pane(_) => "Pane actions",
+            });
+            let options: Vec<_> = context
+                .actions
+                .iter()
+                .enumerate()
+                .map(|(index, action)| {
+                    let id = NodeId(A11Y_SIDEBAR_MENU_FIRST + index as u64);
+                    let mut item = Node::new(Role::MenuItem);
+                    item.set_label(action.label());
+                    item.add_action(Action::Click);
+                    nodes.push((id, item));
+                    id
+                })
+                .collect();
+            focus = options.get(selected).copied().unwrap_or(menu_id);
             menu.set_children(options);
-            for (id, title) in options
-                .into_iter()
-                .zip(["Rename Workspace", "Close Workspace"])
-            {
-                let mut item = Node::new(Role::MenuItem);
-                item.set_label(title);
-                item.add_action(Action::Click);
-                nodes.push((id, item));
-            }
             nodes.push((menu_id, menu));
             children.push(menu_id);
-            focus = options[selected.min(1)];
         }
         AccessibleOverlay::Confirm(card) => {
             let dialog_id = NodeId::from(7u64);
@@ -354,11 +366,7 @@ pub(super) fn accessibility_tree(
     status.set_value(safe_text(announcement, 400));
     nodes.push((status_id, status));
     children.push(status_id);
-    let workspace_nodes: HashSet<_> = ids
-        .navigation
-        .iter()
-        .filter_map(|(target, &id)| matches!(target, NavigationTarget::Workspace(_)).then_some(id))
-        .collect();
+    let navigation_nodes: HashSet<_> = ids.navigation.values().copied().collect();
     for panel in panels {
         let id = NodeId::from(panel.id);
         let mut group = Node::new(Role::List);
@@ -370,7 +378,7 @@ pub(super) fn accessibility_tree(
             node.set_label(safe_text(text, 600));
             node.set_selected(*selected);
             node.add_action(Action::Click);
-            if workspace_nodes.contains(row_id) {
+            if navigation_nodes.contains(row_id) {
                 node.add_action(Action::ShowContextMenu);
             }
             nodes.push((row, node));

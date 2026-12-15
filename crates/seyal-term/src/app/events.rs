@@ -197,7 +197,7 @@ impl ApplicationHandler<UserEvent> for App {
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
-                        && self.renaming_workspace()
+                        && self.renaming_sidebar_item()
                         && matches!(
                             request.target_node,
                             A11Y_RENAME_CANCEL | A11Y_RENAME_ACCEPT
@@ -208,19 +208,25 @@ impl ApplicationHandler<UserEvent> for App {
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::ShowContextMenu
-                        && let Some(accessibility::NavigationTarget::Workspace(id)) = self
+                        && let Some(target) = self
                             .accessibility_ids
                             .navigation_target(request.target_node) =>
                 {
-                    self.workspace_menu_for_id(id);
+                    self.sidebar_menu_for_target(target);
                 }
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
                         && self.overlay == Overlay::WorkspaceMenu
-                        && matches!(request.target_node.0, 9 | 10) =>
+                        && let Some(index) =
+                            request.target_node.0.checked_sub(A11Y_SIDEBAR_MENU_FIRST)
+                        && self
+                            .panels
+                            .workspace_menu
+                            .as_ref()
+                            .is_some_and(|menu| index < menu.actions.len() as u64) =>
                 {
-                    self.finish_workspace_menu(Some((request.target_node.0 - 9) as usize));
+                    self.finish_workspace_menu(Some(index as usize));
                 }
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT

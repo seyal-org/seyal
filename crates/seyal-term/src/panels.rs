@@ -764,17 +764,66 @@ pub(super) fn sidebar_hit(layout: &SidebarLayout, point: Point) -> Option<Sideba
         .or_else(|| contains(layout.add, point).then_some(SidebarHit::NewWorkspace))
 }
 
-pub(super) fn workspace_menu_layout(anchor: Point, width: f32, height: f32) -> (Rect, [Rect; 2]) {
-    let w = 200.0_f32.min(width);
-    let h = 78.0;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SidebarMenuAction {
+    RenameWorkspace,
+    CloseWorkspace,
+    CopyWorkspaceId,
+    RevealDirectory,
+    RenamePane,
+}
+
+impl SidebarMenuAction {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::RenameWorkspace => "Rename Workspace…",
+            Self::CloseWorkspace => "Close Workspace…",
+            Self::CopyWorkspaceId => "Copy Workspace ID",
+            Self::RevealDirectory if cfg!(target_os = "macos") => "Show in Finder",
+            Self::RevealDirectory => "Show in File Manager",
+            Self::RenamePane => "Rename Pane…",
+        }
+    }
+}
+
+pub(super) struct SidebarMenu {
+    pub target: super::accessibility::NavigationTarget,
+    pub anchor: Point,
+    pub actions: Vec<SidebarMenuAction>,
+}
+
+pub(super) fn workspace_menu_layout(
+    anchor: Point,
+    width: f32,
+    height: f32,
+    actions: &[SidebarMenuAction],
+) -> (Rect, Vec<Rect>) {
+    let w = 210.0_f32.min(width);
+    let mut top = 5.0_f32;
+    let offsets: Vec<_> = actions
+        .iter()
+        .map(|action| {
+            if matches!(
+                action,
+                SidebarMenuAction::CloseWorkspace | SidebarMenuAction::CopyWorkspaceId
+            ) {
+                top += 8.0;
+            }
+            let y = top;
+            top += 30.0;
+            y
+        })
+        .collect();
+    let h = (top + 5.0).min(height);
+    let scale = h / (top + 5.0);
     let x = anchor[0].clamp(0.0, (width - w).max(0.0));
     let y = anchor[1].clamp(0.0, (height - h).max(0.0));
     (
         [x, y, w, h],
-        [
-            [x + 5.0, y + 5.0, w - 10.0, 30.0],
-            [x + 5.0, y + 43.0, w - 10.0, 30.0],
-        ],
+        offsets
+            .into_iter()
+            .map(|offset| [x + 5.0, y + offset * scale, w - 10.0, 30.0 * scale])
+            .collect(),
     )
 }
 
@@ -920,7 +969,7 @@ impl FilesView {
 
 pub(super) struct PanelsState {
     pub sidebar_on: bool,
-    pub workspace_menu: Option<(String, Point)>,
+    pub workspace_menu: Option<SidebarMenu>,
     pub pref: RightPref,
     pub mode: RightMode,
     pub rows: Vec<PaneRow>,

@@ -383,26 +383,27 @@ pub(in crate::app) fn draw_sidebar(
 
 pub(in crate::app) fn draw_workspace_menu(
     scene: &mut UiScene,
-    anchor: Point,
+    menu: &SidebarMenu,
     width: f32,
     height: f32,
     selected: usize,
     colors: ChromeColors,
 ) {
-    let (frame, rows) = workspace_menu_layout(anchor, width, height);
+    let (frame, rows) = workspace_menu_layout(menu.anchor, width, height, &menu.actions);
     shape(scene, frame, 8.0, colors.bar, colors.border);
-    shape(
-        scene,
-        [frame[0] + 10.0, frame[1] + 39.0, frame[2] - 20.0, 1.0],
-        0.0,
-        colors.border,
-        NONE,
-    );
-    for (index, (rect, title)) in rows
-        .into_iter()
-        .zip(["Rename Workspace…", "Close Workspace…"])
-        .enumerate()
-    {
+    for (index, (rect, action)) in rows.into_iter().zip(&menu.actions).enumerate() {
+        if matches!(
+            action,
+            SidebarMenuAction::CloseWorkspace | SidebarMenuAction::CopyWorkspaceId
+        ) {
+            shape(
+                scene,
+                [rect[0] + 5.0, rect[1] - 4.0, rect[2] - 10.0, 1.0],
+                0.0,
+                colors.border,
+                NONE,
+            );
+        }
         if selected == index {
             shape(scene, rect, 5.0, colors.surface, NONE);
         }
@@ -410,9 +411,9 @@ pub(in crate::app) fn draw_workspace_menu(
         label(
             scene,
             [x + 8.0, y, w - 16.0, h],
-            title,
+            action.label(),
             12.0,
-            if index == 1 {
+            if *action == SidebarMenuAction::CloseWorkspace {
                 colors.danger
             } else {
                 colors.text

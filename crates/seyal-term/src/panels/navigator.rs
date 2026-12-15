@@ -30,6 +30,14 @@ pub(in crate::app) enum NavigatorRow {
 }
 
 impl NavigatorRow {
+    pub(in crate::app) fn target(&self) -> crate::app::accessibility::NavigationTarget {
+        use crate::app::accessibility::NavigationTarget;
+        match self {
+            Self::Workspace(row) => NavigationTarget::Workspace(row.id.clone()),
+            Self::Pane(row) => NavigationTarget::Pane(row.id.clone()),
+        }
+    }
+
     pub(in crate::app) fn same_target(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Workspace(a), Self::Workspace(b)) => a.id == b.id,

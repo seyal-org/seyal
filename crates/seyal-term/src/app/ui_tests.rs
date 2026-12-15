@@ -933,9 +933,9 @@ fn workspace_context_menu_targets_an_inactive_workspace_with_the_same_name() {
     );
     app.close_confirm(false);
     open(&mut app);
-    let (_, anchor) = app.panels.workspace_menu.as_ref().unwrap();
+    let menu = app.panels.workspace_menu.as_ref().unwrap();
     let [_, _, w, h] = app.geometry().viewport;
-    let delete = panels::workspace_menu_layout(*anchor, w, h).1[1];
+    let delete = panels::workspace_menu_layout(menu.anchor, w, h, &menu.actions).1[1];
     app.pointer = (f64::from(delete[0] + 2.0), f64::from(delete[1] + 2.0));
     app.left_press();
     assert!(app.overlay == Overlay::Confirm);
@@ -948,6 +948,70 @@ fn workspace_context_menu_targets_an_inactive_workspace_with_the_same_name() {
             .unwrap()
             .len(),
         1
+    );
+}
+
+#[test]
+fn pane_context_menu_renames_the_clicked_pane_without_switching_workspaces() {
+    let (mut app, tabs) = app_with_real_tabs(2);
+    app.viewport_size = (1200, 720);
+    app.action("tab.activate", json!({"tab":tabs[0]}));
+    let focused = app.focused.clone();
+    let target = pane_of_tab(&app, &tabs[1]).unwrap();
+    let geometry = app.geometry().left_panel.unwrap();
+    let layout = app.panels.activity_view(geometry).0;
+    let (rect, _) = layout.rows.iter().find(|(_, index)| {
+        matches!(&app.panels.navigator[*index], panels::NavigatorRow::Pane(p) if p.id == target)
+    }).unwrap();
+    app.pointer = (f64::from(rect[0] + 4.0), f64::from(rect[1] + 4.0));
+    app.open_workspace_row_menu();
+    assert!(app.overlay == Overlay::WorkspaceMenu);
+    assert_eq!(
+        app.panels.workspace_menu.as_ref().unwrap().actions,
+        [panels::SidebarMenuAction::RenamePane]
+    );
+    app.workspace_menu_key(&WinitKey::Named(NamedKey::Enter));
+    assert_eq!(app.sidebar_rename_labels(), ("Rename Pane", "Pane name"));
+    app.workspace_rename_text("Build logs");
+    app.workspace_rename_key(&WinitKey::Named(NamedKey::Enter));
+    app.refresh_layout();
+    assert!(app.panels.navigator.iter().any(|row|
+        matches!(row, panels::NavigatorRow::Pane(p) if p.id == target && p.title == "Build logs")));
+    assert_eq!(app.focused, focused);
+    assert_eq!(app.tab, tabs[0]);
+}
+
+#[test]
+fn workspace_context_menu_includes_id_and_only_a_configured_directory() {
+    use panels::SidebarMenuAction::*;
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (1200, 720);
+    app.sidebar_menu_for_target(accessibility::NavigationTarget::Workspace(
+        app.workspace.clone(),
+    ));
+    assert_eq!(
+        app.panels.workspace_menu.as_ref().unwrap().actions,
+        [RenameWorkspace, CloseWorkspace, CopyWorkspaceId]
+    );
+    app.finish_workspace_menu(None);
+
+    let directory = std::fs::canonicalize(crate::test_support::root()).unwrap();
+    let created = app.call(
+        "workspace.create",
+        json!({"name":"Configured","cwd":directory}),
+    );
+    app.refresh_layout();
+    app.sidebar_menu_for_target(accessibility::NavigationTarget::Workspace(
+        created["workspace"].as_str().unwrap().into(),
+    ));
+    assert_eq!(
+        app.panels.workspace_menu.as_ref().unwrap().actions,
+        [
+            RenameWorkspace,
+            CloseWorkspace,
+            CopyWorkspaceId,
+            RevealDirectory
+        ]
     );
 }
 
@@ -976,7 +1040,7 @@ fn rename_dialog_buttons_cancel_or_commit_the_current_name() {
         app.left_press();
     };
     app.rename_workspace_prompt();
-    assert!(app.renaming_workspace());
+    assert!(app.renaming_sidebar_item());
     assert_eq!(app.query, "W");
     app.workspace_rename_text("Draft");
     assert_eq!(app.query, "Draft", "typing replaces the selected name");
@@ -999,11 +1063,14 @@ fn rename_dialog_buttons_cancel_or_commit_the_current_name() {
     app.rename_workspace_prompt();
     app.workspace_rename_key(&WinitKey::Named(NamedKey::Backspace));
     click(&mut app, layout.buttons[1]);
-    assert!(app.renaming_workspace(), "blank names cannot be submitted");
+    assert!(
+        app.renaming_sidebar_item(),
+        "blank names cannot be submitted"
+    );
     app.workspace_rename_text("Renamed");
     click(&mut app, layout.buttons[1]);
     app.refresh_layout();
-    assert!(!app.renaming_workspace());
+    assert!(!app.renaming_sidebar_item());
     assert_eq!(app.active_workspace_name(), "Renamed");
 }
 

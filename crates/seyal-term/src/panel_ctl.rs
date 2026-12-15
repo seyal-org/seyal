@@ -507,58 +507,90 @@ impl App {
     }
 
     pub(super) fn open_workspace_row_menu(&mut self) {
-        if !matches!(self.overlay, Overlay::None | Overlay::WorkspaceMenu) {
+        if !matches!(
+            self.overlay,
+            Overlay::None | Overlay::Work | Overlay::WorkspaceMenu
+        ) {
             return;
         }
         let anchor = self.logical_pointer();
         let target = self.geometry().left_panel.and_then(|rect| {
             let layout = self.panels.activity_view(rect).0;
-            if let Some(SidebarHit::Row(index)) = sidebar_hit(&layout, anchor)
-                && let Some(NavigatorRow::Workspace(workspace)) = self.panels.navigator.get(index)
-            {
-                return Some(workspace.id.clone());
-            }
-            None
+            let SidebarHit::Row(index) = sidebar_hit(&layout, anchor)? else {
+                return None;
+            };
+            self.panels.navigator.get(index).map(NavigatorRow::target)
         });
         if let Some(target) = target {
-            self.show_workspace_menu(target, anchor);
+            self.show_sidebar_menu(target, anchor);
         } else if self.overlay == Overlay::WorkspaceMenu {
+            self.panels.workspace_menu = None;
             self.set_overlay(Overlay::None);
         }
         self.sync();
     }
 
-    fn show_workspace_menu(&mut self, id: String, anchor: super::Point) {
-        self.panels.workspace_menu = Some((id, anchor));
+    fn workspace_directory(&self, id: &str) -> Option<&std::path::Path> {
+        self.last_layout["model"]["workspaces"]
+            .as_array()?
+            .iter()
+            .find(|workspace| workspace["id"] == id)?
+            .get("cwd")?
+            .as_str()
+            .map(std::path::Path::new)
+            .filter(|path| path.is_absolute())
+    }
+
+    fn show_sidebar_menu(&mut self, target: NavigationTarget, anchor: super::Point) {
+        use super::panels::{SidebarMenu, SidebarMenuAction::*};
+        let actions = match &target {
+            NavigationTarget::Workspace(id) => {
+                let mut actions = vec![RenameWorkspace, CloseWorkspace, CopyWorkspaceId];
+                if cfg!(unix) && self.workspace_directory(id).is_some() {
+                    actions.push(RevealDirectory);
+                }
+                actions
+            }
+            NavigationTarget::Pane(_) => vec![RenamePane],
+        };
+        self.panels.workspace_menu = Some(SidebarMenu {
+            target,
+            anchor,
+            actions,
+        });
         self.selected = 0;
         self.set_overlay(Overlay::WorkspaceMenu);
     }
 
-    pub(super) fn workspace_menu_for_id(&mut self, id: String) {
-        if self.overlay != Overlay::None
-            || !self
-                .panels
-                .navigator
-                .iter()
-                .any(|row| matches!(row, NavigatorRow::Workspace(w) if w.id == id))
-        {
+    pub(super) fn sidebar_menu_for_target(&mut self, target: NavigationTarget) {
+        if !matches!(self.overlay, Overlay::None | Overlay::Work) {
             return;
         }
+        let Some(index) = self
+            .panels
+            .navigator
+            .iter()
+            .position(|row| row.target() == target)
+        else {
+            return;
+        };
         let Some(rect) = self.geometry().left_panel else {
             return;
         };
         let layout = self.panels.activity_view(rect).0;
-        let row = layout.rows.iter().find(|(_, index)| {
-            matches!(&self.panels.navigator[*index], NavigatorRow::Workspace(w) if w.id == id)
-        }).map_or(layout.header, |(row, _)| *row);
-        self.show_workspace_menu(id, [row[0] + 15.0, row[1] + row[3]]);
+        let row = layout
+            .rows
+            .iter()
+            .find(|(_, i)| *i == index)
+            .map_or(layout.header, |(row, _)| *row);
+        self.show_sidebar_menu(target, [row[0] + 15.0, row[1] + row[3]]);
         self.sync();
     }
 
     fn workspace_menu_item_at_pointer(&self) -> Option<usize> {
-        let (_, anchor) = self.panels.workspace_menu.as_ref()?;
+        let menu = self.panels.workspace_menu.as_ref()?;
         let [_, _, w, h] = self.geometry().viewport;
-        super::panels::workspace_menu_layout(*anchor, w, h)
+        super::panels::workspace_menu_layout(menu.anchor, w, h, &menu.actions)
             .1
             .iter()
             .position(|rect| contains(*rect, self.logical_pointer()))
@@ -575,11 +607,18 @@ impl App {
     }
 
     pub(super) fn workspace_menu_key(&mut self, key: &WinitKey) {
+        let count = self
+            .panels
+            .workspace_menu
+            .as_ref()
+            .map_or(1, |menu| menu.actions.len());
         match key {
             WinitKey::Named(NamedKey::Escape) => self.finish_workspace_menu(None),
             WinitKey::Named(NamedKey::Enter) => self.finish_workspace_menu(Some(self.selected)),
             WinitKey::Named(NamedKey::ArrowDown | NamedKey::ArrowUp | NamedKey::Tab) => {
-                self.selected = 1 - self.selected.min(1);
+                let previous = *key == WinitKey::Named(NamedKey::ArrowUp)
+                    || (*key == WinitKey::Named(NamedKey::Tab) && self.modifiers.shift_key());
+                self.selected = (self.selected + if previous { count - 1 } else { 1 }) % count;
                 self.force_dirty = true;
                 self.sync();
             }
@@ -588,12 +627,30 @@ impl App {
     }
 
     pub(super) fn finish_workspace_menu(&mut self, choice: Option<usize>) {
-        let target = self.panels.workspace_menu.take().map(|(id, _)| id);
+        use super::panels::SidebarMenuAction::*;
+        let menu = self.panels.workspace_menu.take();
         self.set_overlay(Overlay::None);
-        if let Some(id) = target {
-            match choice {
-                Some(0) => self.rename_workspace_at(&id),
-                Some(1) => self.confirm_action("workspace.close", "workspace", &id),
+        if let Some(menu) = menu
+            && let Some(action) = choice.and_then(|i| menu.actions.get(i))
+        {
+            match (action, menu.target) {
+                (RenameWorkspace, NavigationTarget::Workspace(id)) => self.rename_workspace_at(&id),
+                (CloseWorkspace, NavigationTarget::Workspace(id)) => {
+                    self.confirm_action("workspace.close", "workspace", &id)
+                }
+                (CopyWorkspaceId, NavigationTarget::Workspace(id)) => {
+                    match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(id))
+                    {
+                        Ok(()) => self.toast("Workspace ID copied"),
+                        Err(error) => self.toast(format!("Could not copy workspace ID: {error}")),
+                    }
+                }
+                (RevealDirectory, NavigationTarget::Workspace(id)) => {
+                    if let Some(path) = self.workspace_directory(&id) {
+                        self.toast(super::links::reveal_directory(path));
+                    }
+                }
+                (RenamePane, NavigationTarget::Pane(id)) => self.rename_pane_at(&id),
                 _ => {}
             }
         }
@@ -771,12 +828,10 @@ impl App {
                 if focus == PanelFocus::Sidebar
                     && (*named == NamedKey::ContextMenu || self.modifiers.shift_key()) =>
             {
-                let Some(NavigatorRow::Workspace(workspace)) =
-                    self.panels.navigator.get(self.panels.sidebar_sel)
-                else {
+                let Some(row) = self.panels.navigator.get(self.panels.sidebar_sel) else {
                     return false;
                 };
-                self.workspace_menu_for_id(workspace.id.clone());
+                self.sidebar_menu_for_target(row.target());
                 return true;
             }
             NamedKey::Escape => self.panels.focus = None,

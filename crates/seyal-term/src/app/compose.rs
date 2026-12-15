@@ -664,8 +664,9 @@ impl App {
             &self.focused,
             self.scale,
             match self.overlay {
-                Overlay::Palette if self.renaming_workspace() => {
+                Overlay::Palette if self.renaming_sidebar_item() => {
                     AccessibleOverlay::WorkspaceRename {
+                        labels: self.sidebar_rename_labels(),
                         name: &self.query,
                         selected: self.selected,
                     }
@@ -680,7 +681,13 @@ impl App {
                     approvable,
                     focused: self.attention_focused,
                 },
-                Overlay::WorkspaceMenu => AccessibleOverlay::WorkspaceMenu(self.selected),
+                Overlay::WorkspaceMenu => self
+                    .panels
+                    .workspace_menu
+                    .as_ref()
+                    .map_or(AccessibleOverlay::None, |menu| {
+                        AccessibleOverlay::SidebarMenu(menu, self.selected)
+                    }),
                 Overlay::Confirm => self
                     .confirm
                     .as_ref()

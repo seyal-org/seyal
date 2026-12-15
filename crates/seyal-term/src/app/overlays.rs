@@ -62,12 +62,19 @@ impl App {
         else {
             return;
         };
-        self.ask_workspace_name("workspace.rename", json!({"workspace":id}), name);
-        self.workspace_name_selected = true;
-        self.workspace_name_caret = self.query.len();
-        // This small dialog has immediate pointer targets.
-        self.popover_transition = None;
+        self.ask_sidebar_name("workspace.rename", "name", json!({"workspace":id}), name);
     }
+
+    pub(super) fn rename_pane_at(&mut self, id: &str) {
+        let Some(title) = self.panels.navigator.iter().find_map(|row| match row {
+            panels::NavigatorRow::Pane(pane) if pane.id == id => Some(pane.title.clone()),
+            _ => None,
+        }) else {
+            return;
+        };
+        self.ask_sidebar_name("pane.title", "title", json!({"pane":id}), title);
+    }
+
     #[cfg(test)]
     pub(super) fn active_workspace_name(&self) -> String {
         self.last_layout["model"]["workspaces"]
@@ -77,19 +84,33 @@ impl App {
             .unwrap_or("")
             .to_owned()
     }
-    fn ask_workspace_name(&mut self, action: &str, preset: Value, initial: String) {
+    fn ask_sidebar_name(&mut self, action: &str, field: &str, preset: Value, initial: String) {
         self.set_overlay(Overlay::Palette);
-        self.param_fields = parse_param_fields("{name:string}");
+        self.param_fields = parse_param_fields(&format!("{{{field}:string}}"));
         self.param_index = 0;
         self.param_values = preset.as_object().cloned().unwrap_or_default();
         self.pending_action = Some(action.to_owned());
         self.query = initial;
         self.selected = 0;
+        self.workspace_name_selected = true;
+        self.workspace_name_caret = self.query.len();
+        self.popover_transition = None;
         self.force_dirty = true;
     }
-    pub(super) fn renaming_workspace(&self) -> bool {
+    pub(super) fn renaming_sidebar_item(&self) -> bool {
         self.overlay == Overlay::Palette
-            && self.pending_action.as_deref() == Some("workspace.rename")
+            && (self.pending_action.as_deref() == Some("workspace.rename")
+                || self.pending_action.as_deref() == Some("pane.title")
+                    && self.param_values.contains_key("pane")
+                    && self.param_fields.len() == 1)
+    }
+
+    pub(super) fn sidebar_rename_labels(&self) -> (&'static str, &'static str) {
+        if self.pending_action.as_deref() == Some("pane.title") {
+            ("Rename Pane", "Pane name")
+        } else {
+            ("Rename Workspace", "Workspace name")
+        }
     }
 
     pub(super) fn workspace_rename_click(&mut self) {

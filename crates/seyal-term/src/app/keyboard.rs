@@ -284,7 +284,7 @@ impl App {
         }
         let base =
             commands::base_key(&event.key_without_modifiers()).or_else(|| commands::base_key(&key));
-        if self.renaming_workspace() {
+        if self.renaming_sidebar_item() {
             self.workspace_rename_key(&key);
             return;
         }
@@ -1134,7 +1134,7 @@ impl App {
             self.attention_query.push_str(&t);
             self.force_dirty = true;
             self.sync();
-        } else if self.renaming_workspace() {
+        } else if self.renaming_sidebar_item() {
             self.workspace_rename_text(&t);
             self.force_dirty = true;
             self.sync();
