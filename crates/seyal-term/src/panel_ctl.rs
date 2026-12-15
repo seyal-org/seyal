@@ -65,8 +65,45 @@ impl App {
 
     /// Looks at the panes, the focused pane's repository and folder again.
     pub(super) fn refresh_panels(&mut self) {
+        let Some(proxy) = self.proxy.clone() else {
+            let state = self.call("panel.state", json!({}));
+            self.apply_panel_state(state);
+            return;
+        };
+        if self.panels.refreshing {
+            self.panels.refresh_again = true;
+            return;
+        }
+        self.panels.refreshing = true;
+        let rt = self.rt.clone();
+        std::thread::spawn(move || {
+            let state = rt
+                .call_background("panel.state", json!({}))
+                .unwrap_or_default();
+            let _ = proxy.send_event(UserEvent::PanelState(state));
+        });
+    }
+
+    pub(super) fn panel_state_finished(&mut self, state: Value) {
+        self.panels.refreshing = false;
+        if std::mem::take(&mut self.panels.refresh_again) {
+            self.refresh_panels();
+            return;
+        }
+        // The service can switch tabs or panes before its corresponding layout event gets here.
+        // Wait for that refresh before using these rows for focus or file operations.
+        self.panels.refreshed = Some(Instant::now());
+        let focused = state["focused"]["pane"].as_str();
+        if state["tab"].as_str().unwrap_or("") == self.tab
+            && focused.is_none_or(|pane| pane == self.focused)
+            && state["rows"].is_array()
+        {
+            self.apply_panel_state(state);
+        }
+    }
+
+    fn apply_panel_state(&mut self, state: Value) {
         let before = self.panel_plan();
-        let state = self.call("panel.state", json!({}));
         if state["rows"].is_array() {
             let rows = pane_rows(&state);
             let activity = parse_activity(&state);
@@ -141,7 +178,7 @@ impl App {
             let rt = self.rt.clone();
             std::thread::spawn(move || {
                 let value = rt
-                    .call("changes.get", params)
+                    .call_background("changes.get", params)
                     .unwrap_or_else(|e| json!({"error":{"message":e.message}}));
                 let _ = proxy.send_event(UserEvent::PanelChanges(repo, value));
             });
@@ -242,7 +279,11 @@ impl App {
     /// When the panels should look again, if they should.
     pub(super) fn panel_refresh_due(&self) -> Option<Instant> {
         let showing = self.panel_plan() != PanelPlan::default();
-        if self.window.is_none() || !self.window_focused || self.window_occluded {
+        if self.panels.refreshing
+            || self.window.is_none()
+            || !self.window_focused
+            || self.window_occluded
+        {
             return None;
         }
         let every = if showing || self.panels.right_shown() {
@@ -358,6 +399,9 @@ impl App {
         let Some(pane) = self.panels.focused_row().map(|r| r.pane.clone()) else {
             return;
         };
+        if pane != self.focused {
+            return;
+        }
         let changed = self.panels.seen_pane.as_deref() != Some(pane.as_str());
         if changed || self.panels.activity.unseen_pane(&pane) {
             let _ = self.rt.call("activity.seen", json!({"pane": pane}));

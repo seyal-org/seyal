@@ -337,6 +337,57 @@ fn alternate_screen_1049_restores_the_primary_screen_and_cursor() {
 }
 
 #[test]
+fn resize_reports_cell_pixels_through_the_real_pty() {
+    let rt = Runtime::new();
+    let sid = sh(&rt, "exec cat", 80, 24);
+    let session = rt.session(&sid).unwrap();
+    let (fd, _, _, _) = session.handoff_parts().unwrap();
+    let size = || {
+        let mut ws = libc::winsize {
+            ws_row: 0,
+            ws_col: 0,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        // SAFETY: the live session retains the descriptor and ws is writable for the ioctl.
+        let result = unsafe { libc::ioctl(fd, libc::TIOCGWINSZ as _, &mut ws) };
+        assert_eq!(result, 0);
+        (ws.ws_col, ws.ws_row, ws.ws_xpixel, ws.ws_ypixel)
+    };
+    assert_eq!(size(), (80, 24, 0, 0));
+    ok(
+        &rt,
+        "session.resize",
+        json!({"session":sid,"cols":80,"rows":24,"cell_w":9,"cell_h":18}),
+    );
+    assert_eq!(size(), (80, 24, 720, 432));
+    ok(
+        &rt,
+        "session.resize",
+        json!({"session":sid,"cols":100,"rows":40}),
+    );
+    assert_eq!(size(), (100, 40, 900, 720));
+    ok(
+        &rt,
+        "session.resize",
+        json!({"session":sid,"cols":100,"rows":40,"cell_w":11,"cell_h":22}),
+    );
+    assert_eq!(size(), (100, 40, 1100, 880));
+    ok(
+        &rt,
+        "session.resize",
+        json!({"session":sid,"cols":100,"rows":40,"cell_w":1024,"cell_h":22}),
+    );
+    assert_eq!(size(), (100, 40, u16::MAX, 880));
+    ok(
+        &rt,
+        "session.resize",
+        json!({"session":sid,"cols":20,"rows":10}),
+    );
+    assert_eq!(size(), (20, 10, 20480, 220));
+}
+
+#[test]
 fn resize_reaches_the_program_with_sigwinch_and_exact_dimensions_and_zero_sizes_are_survived() {
     let rt = Runtime::new();
     let file = tmp("winch");

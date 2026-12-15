@@ -4,7 +4,10 @@
 
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -38,6 +41,7 @@ pub(crate) struct Remote {
     /// Named in `session.resize` so one window at a time sizes a terminal.
     pub client: String,
     conn: Mutex<Option<Client>>,
+    narrowed: AtomicBool,
     follower: ScreenFollower,
 }
 
@@ -61,6 +65,7 @@ impl Remote {
         Remote {
             client: format!("{WINDOW_CLIENT_PREFIX}{}", std::process::id()),
             conn: Mutex::new(Client::connect(&socket).ok()),
+            narrowed: AtomicBool::new(false),
             follower: ScreenFollower::start(
                 move || {
                     Client::connect(&path).or_else(|_| {
@@ -82,22 +87,29 @@ impl Remote {
     }
 
     fn call(&self, method: &str, params: Value) -> CallResult {
-        let mut guard = self.conn.locked();
+        if matches!(method, "core.auth" | "core.restrict") {
+            // A separate connection would not inherit the foreground connection's restrictions.
+            self.narrowed.store(true, Ordering::Release);
+        }
+        self.call_on(&mut self.conn.locked(), method, params)
+    }
+
+    fn call_on(&self, conn: &mut Option<Client>, method: &str, params: Value) -> CallResult {
         // One retry on a fresh connection: the service may have restarted since the last call.
         for attempt in 0..2 {
-            if guard.is_none() {
+            if conn.is_none() {
                 match Client::connect(&self.socket) {
-                    Ok(c) => *guard = Some(c),
+                    Ok(c) => *conn = Some(c),
                     Err(e) => return Err(unavailable(e)),
                 }
             }
-            let Some(client) = guard.as_mut() else {
+            let Some(client) = conn.as_mut() else {
                 return Err(unavailable("no connection"));
             };
             match client.call_checked(method, params.clone()) {
                 Ok(answer) => return answer,
                 Err(e) => {
-                    *guard = None;
+                    *conn = None;
                     // Only a definite link failure (the request was never fully sent) is retried.
                     // After a lost reply, or a reply that broke the protocol, the request may
                     // have run: sending it again could repeat a non-idempotent action (pane.new,
@@ -125,6 +137,18 @@ impl Backend {
             #[cfg(feature = "embedded")]
             Backend::Local(rt) => rt.call_within_class(method, params),
             Backend::Remote(r) => r.call(method, params),
+        }
+    }
+
+    /// A worker has its own connection so slow actions don't hold the window's connection lock.
+    pub(crate) fn call_background(&self, method: &str, params: Value) -> CallResult {
+        match self {
+            #[cfg(feature = "embedded")]
+            Backend::Local(rt) => rt.call_within_class(method, params),
+            Backend::Remote(remote) if !remote.narrowed.load(Ordering::Acquire) => {
+                remote.call_on(&mut None, method, params)
+            }
+            Backend::Remote(remote) => remote.call(method, params),
         }
     }
 
@@ -501,6 +525,69 @@ mod lost_reply_tests {
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
         n
+    }
+
+    #[test]
+    fn typing_can_complete_while_a_background_reply_is_held() {
+        use std::{os::unix::net::UnixListener, sync::mpsc, thread};
+
+        let path = crate::test_support::root().join("background.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let backend = Backend::Remote(Arc::new(Remote::connect(path, || {}, || {})));
+        let (mut input, _) = listener.accept().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let (started, pending) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let (done, typed) = mpsc::channel();
+        let deadline = Duration::from_secs(10);
+
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                let until = std::time::Instant::now() + deadline;
+                let mut panels = loop {
+                    match listener.accept() {
+                        Ok((panels, _)) => break panels,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(
+                                std::time::Instant::now() < until,
+                                "no background connection"
+                            );
+                            thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(e) => panic!("background connection: {e}"),
+                    }
+                };
+                panels.set_read_timeout(Some(deadline)).unwrap();
+                let Some(Frame::Request(request)) = read_frame(&mut panels).unwrap() else {
+                    panic!("expected a panel request");
+                };
+                assert_eq!(request.method, "panel.state");
+                started.send(()).unwrap();
+                released.recv_timeout(deadline).unwrap();
+                write_frame(&mut panels, &Response::success(request.id, Value::Null)).unwrap();
+            });
+            scope.spawn(move || {
+                input.set_read_timeout(Some(deadline)).unwrap();
+                let Some(Frame::Request(request)) = read_frame(&mut input).unwrap() else {
+                    panic!("expected an input request");
+                };
+                assert_eq!(request.method, "session.type_text");
+                assert_eq!(request.params["text"], "hello");
+                write_frame(&mut input, &Response::success(request.id, Value::Null)).unwrap();
+            });
+            let background = backend.clone();
+            let panel = scope.spawn(move || background.call_background("panel.state", json!({})));
+            pending.recv_timeout(deadline).unwrap();
+            scope.spawn(move || {
+                let result =
+                    backend.call("session.type_text", json!({"session":"s1","text":"hello"}));
+                done.send(result).unwrap();
+            });
+            let result = typed.recv_timeout(deadline);
+            release.send(()).unwrap();
+            assert_eq!(result.unwrap().unwrap(), Value::Null);
+            assert_eq!(panel.join().unwrap().unwrap(), Value::Null);
+        });
     }
 
     #[test]

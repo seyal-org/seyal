@@ -202,6 +202,7 @@ enum UserEvent {
     ActionComplete(String, Value),
     /// The changes of a repository, read off the UI thread.
     PanelChanges(String, Value),
+    PanelState(Value),
     /// The service was stopped on purpose; there is nothing left to show.
     ServiceStopped,
     RuntimeEvents(Value),
@@ -653,6 +654,7 @@ impl App {
         let Some(items) = events.as_array() else {
             return;
         };
+        let mut layout_changed = false;
         for e in items {
             self.event_seq = self.event_seq.max(e["seq"].as_u64().unwrap_or(0));
             if e["kind"] == backend::GAP_KIND {
@@ -664,7 +666,7 @@ impl App {
                     .cloned()
                     .unwrap_or_default();
                 self.refresh_agent_status();
-                self.refresh_layout();
+                layout_changed = true;
             }
             if e["kind"] == "settings.changed" {
                 self.settings();
@@ -722,8 +724,11 @@ impl App {
                     || k.starts_with("tab.")
                     || k.starts_with("workspace.")
             }) {
-                self.refresh_layout();
+                layout_changed = true;
             }
+        }
+        if layout_changed {
+            self.refresh_layout();
         }
     }
     fn active_session(&self) -> Option<&str> {
@@ -897,6 +902,7 @@ impl App {
         if self.snapshot_mode {
             params["argv"] = json!(["/bin/sh", "-i"]);
         }
+        // Finish switching focus before sending the next event to a terminal.
         self.action("tab.create", params);
         self.set_overlay(Overlay::None);
     }

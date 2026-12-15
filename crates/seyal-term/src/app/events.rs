@@ -276,6 +276,10 @@ impl ApplicationHandler<UserEvent> for App {
                 self.apply_changes(repo, value);
                 self.sync();
             }
+            UserEvent::PanelState(state) => {
+                self.panel_state_finished(state);
+                self.sync();
+            }
             UserEvent::ActionComplete(name, value) => {
                 if name == "app.quit_all" && value.get("error").is_none() {
                     el.exit();
@@ -516,8 +520,7 @@ impl ApplicationHandler<UserEvent> for App {
             let next = match self.panel_refresh_due() {
                 Some(due) if due <= now => {
                     self.refresh_panels();
-                    self.sync();
-                    next.min(now + Duration::from_secs(3))
+                    next
                 }
                 Some(due) => next.min(due),
                 None => next,
