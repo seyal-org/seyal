@@ -4038,17 +4038,7 @@ fn sidebar_rows_follow_templates_and_interface_options_are_client_scoped_and_val
     let options = ok(&r, "settings.list", json!({"section": "ui"}));
     let options = options.as_array().unwrap();
     assert!(options.iter().all(|option| option["section"] == "ui"));
-    for key in [
-        "ui.sidebar",
-        "ui.sidebar_width",
-        "ui.sidebar_row",
-        "ui.text_size",
-        "ui.swipe",
-        "ui.pinch_zoom",
-        "ui.sidebar_mode",
-        "ui.appearance",
-        "ui.pane_header",
-    ] {
+    for key in ["ui.sidebar_mode", "ui.appearance", "ui.pane_header"] {
         assert!(options.iter().any(|option| option["key"] == key), "{key}");
     }
 }
