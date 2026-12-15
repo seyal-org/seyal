@@ -695,12 +695,11 @@ impl Model {
 
     /// Moves a pane out of its tab into a new tab of the same workspace, keeping its session
     /// running. A pane that is alone in its tab has nowhere to be moved out of.
-    pub fn break_out_pane<'a>(
-        &mut self,
-        pane: &str,
-        name: impl Into<Option<&'a str>>,
-    ) -> R<String> {
-        let name = name.into();
+    pub fn break_out_pane(&mut self, pane: &str, name: &str) -> R<String> {
+        self.break_out_pane_with_name(pane, Some(name))
+    }
+
+    pub(crate) fn break_out_pane_with_name(&mut self, pane: &str, name: Option<&str>) -> R<String> {
         let title = name.unwrap_or("Terminal");
         check_name(title)?;
         let wi = self

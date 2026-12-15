@@ -268,7 +268,7 @@ impl Runtime {
                 let tab = self
                     .model
                     .locked()
-                    .break_out_pane(&need(a.pane, "pane")?, a.name.as_deref())
+                    .break_out_pane_with_name(&need(a.pane, "pane")?, a.name.as_deref())
                     .map_err(le)?;
                 changed(json!({"tab": tab}))
             }
