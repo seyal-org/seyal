@@ -61,7 +61,7 @@ pub(super) enum DeferredInput {
     Key(winit::event::KeyEvent, ModifiersState),
     Text(String),
     Tab(Value),
-    Focus(String, Option<String>),
+    Focus(String, Option<String>, bool),
 }
 
 #[derive(Default)]
@@ -152,8 +152,13 @@ impl App {
     }
 
     pub(super) fn focus_tab(&mut self, tab: String, pane: Option<String>) {
+        self.focus_or_reveal(tab, pane, false);
+    }
+
+    pub(super) fn focus_or_reveal(&mut self, tab: String, pane: Option<String>, reveal: bool) {
         if self.input_transition.pending {
-            self.input_transition.push(DeferredInput::Focus(tab, pane));
+            self.input_transition
+                .push(DeferredInput::Focus(tab, pane, reveal));
             return;
         }
         if self.tab_dispatch.is_none() && self.proxy.is_some() {
@@ -165,6 +170,7 @@ impl App {
                     |method, params| worker.call(method, params),
                     &tab,
                     pane.as_deref(),
+                    reveal,
                 );
                 let layout = worker.call("layout.get", json!({})).ok();
                 let _ = proxy.send_event(UserEvent::FocusReady(tab, pane, result, layout));
@@ -178,6 +184,7 @@ impl App {
                 |method, params| self.rt.call(method, params),
                 &tab,
                 pane.as_deref(),
+                reveal,
             );
             let layout = self.rt.call("layout.get", json!({})).ok();
             self.apply_focus(tab, pane, result, layout);
@@ -267,7 +274,9 @@ impl App {
                 }
                 Some(DeferredInput::Text(text)) => self.ime_commit(text),
                 Some(DeferredInput::Tab(params)) => self.create_tab(params),
-                Some(DeferredInput::Focus(tab, pane)) => self.focus_tab(tab, pane),
+                Some(DeferredInput::Focus(tab, pane, reveal)) => {
+                    self.focus_or_reveal(tab, pane, reveal)
+                }
                 None => break,
             }
         }
@@ -279,10 +288,12 @@ fn focus(
     mut call: impl FnMut(&str, Value) -> backend::CallResult,
     tab: &str,
     pane: Option<&str>,
+    reveal: bool,
 ) -> backend::CallResult {
     let activated = call("tab.activate", json!({"tab":tab}))?;
     if let Some(pane) = pane {
-        return call("pane.focus", json!({"pane":pane}));
+        let action = if reveal { "pane.reveal" } else { "pane.focus" };
+        return call(action, json!({"pane":pane}));
     }
     Ok(activated)
 }

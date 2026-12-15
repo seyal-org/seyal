@@ -396,7 +396,8 @@ impl App {
     /// even when another pane is zoomed over it.
     pub(super) fn goto_place(&mut self, place: &Place) {
         if self.input_transition.pending && !place.tab.is_empty() {
-            self.focus_tab(place.tab.clone(), Some(place.pane.clone()));
+            self.panels.focus = None;
+            self.focus_or_reveal(place.tab.clone(), Some(place.pane.clone()), true);
             return;
         }
         let steps = goto_actions(place, &self.panels.activity.active_workspace, &self.tab);
