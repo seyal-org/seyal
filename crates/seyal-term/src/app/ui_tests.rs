@@ -814,7 +814,7 @@ fn app_with_real_tabs(count: usize) -> (App, Vec<String>) {
 
 fn pane_of_tab(app: &App, tab: &str) -> Option<String> {
     active_workspace_tabs(&app.last_layout)
-        .into_iter()
+        .iter()
         .find(|t| t["id"] == tab)
         .and_then(|t| t["root"]["pane"].as_str().map(str::to_owned))
 }
