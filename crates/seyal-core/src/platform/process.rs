@@ -56,10 +56,35 @@ pub(crate) fn foreground_executable(pid: u32, group: u32) -> Option<String> {
     }
     let start = offset_of!(libc::proc_bsdinfo, pbi_name);
     let end = offset_of!(libc::proc_bsdinfo, pbi_nfiles);
-    name(&info[start..end]).or_else(|| {
+    let short = &info[start..end];
+    if short.iter().take_while(|&&byte| byte != 0).count() >= short.len() - 1
+        && let Some(executable) = full_executable_name(pid)
+    {
+        return Some(executable);
+    }
+    name(short).or_else(|| {
         let start = offset_of!(libc::proc_bsdinfo, pbi_comm);
         name(&info[start..offset_of!(libc::proc_bsdinfo, pbi_name)])
     })
+}
+
+#[cfg(target_os = "macos")]
+fn full_executable_name(pid: u32) -> Option<String> {
+    let pid = libc::c_int::try_from(pid).ok()?;
+    let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: path is writable for the advertised length and lives through the call.
+    let written = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+    if written <= 0 {
+        return None;
+    }
+    let path = std::ffi::CStr::from_bytes_until_nul(&path)
+        .ok()?
+        .to_str()
+        .ok()?;
+    std::path::Path::new(path)
+        .file_name()?
+        .to_str()
+        .map(str::to_owned)
 }
 
 #[cfg(target_os = "linux")]
