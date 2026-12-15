@@ -241,7 +241,10 @@ impl App {
                     if !self.resizes_pending.contains(&view.session) {
                         let (pane, session) = (view.pane.clone(), view.session.clone());
                         if worker.submit(move |worker| {
-                            let applied = size_applied(worker.call("session.resize", params));
+                            let applied = resize_terminal(
+                                |method, params| worker.call(method, params),
+                                params,
+                            );
                             let _ = proxy.send_event(UserEvent::ResizeReady(
                                 pane,
                                 session,
@@ -254,7 +257,7 @@ impl App {
                         }
                     }
                 } else if self.proxy.is_none()
-                    && size_applied(self.rt.call("session.resize", params))
+                    && resize_terminal(|method, params| self.rt.call(method, params), params)
                 {
                     self.pane_sizes.insert(view.pane.clone(), target_size);
                 }
@@ -780,6 +783,24 @@ pub(super) fn rect_transform(
     ]
 }
 
-fn size_applied(reply: backend::CallResult) -> bool {
-    reply.is_ok() || reply.is_err_and(|e| e.code == "resize_denied")
+fn resize_terminal(
+    mut call: impl FnMut(&str, Value) -> backend::CallResult,
+    params: Value,
+) -> bool {
+    let mut reply = call("session.resize", params.clone());
+    if reply.as_ref().is_err_and(|error| error.code == "resize_denied")
+        && let Some(client) = params["client"].as_str()
+        && let Ok(sessions) = call("session.list", json!({}))
+        && let Some(owner) = sessions.as_array().into_iter().flatten()
+            .find(|session| session["session"] == params["session"])
+            .and_then(|session| session["resize_owner"].as_str())
+        && !owner.starts_with(backend::WINDOW_CLIENT_PREFIX)
+        && call("session.resize_owner", json!({
+            "session": params["session"], "client": client, "takeover": true, "expected_owner": owner,
+        })).is_ok()
+    {
+        reply = call("session.resize", params);
+    }
+    // A different window owns the terminal. Only window focus can explicitly take it over.
+    reply.is_ok() || reply.is_err_and(|error| error.code == "resize_denied")
 }

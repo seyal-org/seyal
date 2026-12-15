@@ -79,6 +79,7 @@ impl Runtime {
                     client: Option<String>,
                     #[serde(default)]
                     takeover: bool,
+                    expected_owner: Option<String>,
                 }
                 let mut a: A = params(p)?;
                 self.get(&a.session)?;
@@ -89,6 +90,12 @@ impl Runtime {
                 let mut meta = self.st.meta.locked();
                 let md = meta.entry(a.session.clone()).or_default();
                 let previous = md.resize_owner.clone();
+                if a.expected_owner
+                    .as_ref()
+                    .is_some_and(|owner| previous.as_ref() != Some(owner))
+                {
+                    return Err(err("resize_denied", "the resize owner changed"));
+                }
                 if let Some(c) = &a.client {
                     if c.is_empty() || c.len() > 64 {
                         return Err(err("invalid_params", "client must be 1..64 characters"));

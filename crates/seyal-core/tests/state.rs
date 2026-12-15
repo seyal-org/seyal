@@ -1525,10 +1525,15 @@ fn one_client_owns_resizing_until_another_takes_over() {
         .code,
         "resize_denied"
     );
+    let stale = rt.call(
+        "session.resize_owner",
+        json!({"session":s,"client":"phone-b","takeover":true,"expected_owner":"previous-owner"}),
+    ).unwrap_err();
+    assert_eq!(stale.code, "resize_denied");
     let r = rt
         .call(
             "session.resize_owner",
-            json!({"session": s, "client": "phone-b", "takeover": true}),
+            json!({"session": s, "client": "phone-b", "takeover": true, "expected_owner":"term-a"}),
         )
         .unwrap();
     assert_eq!(

@@ -571,7 +571,7 @@ impl App {
                 let reply = if let Some(change) = change {
                     change.call(&name, params)
                 } else if primary {
-                    rt.call(&name, params)
+                    rt.call_on_window_connection(&name, params)
                 } else {
                     worker.call(&name, params)
                 };

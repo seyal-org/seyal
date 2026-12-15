@@ -102,15 +102,18 @@ impl Remote {
                 ));
             }
         };
+        self.call_available(&mut conn, method, params)
+    }
+
+    fn call_available(&self, conn: &mut Option<Client>, method: &str, params: Value) -> CallResult {
         if self.changing_authority.load(Ordering::Acquire) {
             return Err(authority_pending());
         }
-        self.call_on(
-            &mut conn,
-            method,
-            params,
-            !self.narrowed.load(Ordering::Acquire),
-        )
+        self.call_on(conn, method, params, !self.narrowed.load(Ordering::Acquire))
+    }
+
+    fn call_in_worker(&self, method: &str, params: Value) -> CallResult {
+        self.call_available(&mut self.conn.locked(), method, params)
     }
 
     fn call_on(
@@ -202,6 +205,14 @@ impl Backend {
         }
     }
 
+    pub(crate) fn call_on_window_connection(&self, method: &str, params: Value) -> CallResult {
+        match self {
+            #[cfg(feature = "embedded")]
+            Backend::Local(rt) => rt.call_within_class(method, params),
+            Backend::Remote(remote) => remote.call_in_worker(method, params),
+        }
+    }
+
     pub(crate) fn begin_connection_change(
         &self,
         method: &str,
@@ -254,7 +265,7 @@ impl Backend {
             }
             Backend::Remote(remote) => {
                 *conn = None;
-                remote.call(method, params)
+                remote.call_in_worker(method, params)
             }
         }
     }
