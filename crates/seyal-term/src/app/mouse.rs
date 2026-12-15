@@ -189,10 +189,22 @@ impl App {
                 }
                 self.force_dirty = true;
             }
-            Tool::Palette => {
-                self.query.clear();
+            Tool::Palette | Tool::Connections | Tool::Settings => {
+                let prefix = match tool {
+                    Tool::Connections => "host.",
+                    Tool::Settings => "settings.",
+                    _ => "",
+                };
+                self.query = prefix.to_owned();
                 self.pending_action = None;
                 self.reset_palette_items();
+                if !prefix.is_empty() {
+                    self.filtered.retain(|action| {
+                        action["name"]
+                            .as_str()
+                            .is_some_and(|name| name.starts_with(prefix))
+                    });
+                }
                 self.selected = 0;
                 self.set_overlay(Overlay::Palette);
                 self.force_dirty = true;

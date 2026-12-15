@@ -77,6 +77,7 @@ pub(super) enum Icon {
     Attention,
     Palette,
     Search,
+    Settings,
     PanelRight,
     Add,
     Overflow,
@@ -144,6 +145,13 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
             shape(scene, [x - 7.5, y - 5.0, 15.0, 10.0], 5.0, NONE, color);
             dot(scene, 0.0, 0.0, 2.0);
         }
+        Icon::Settings => {
+            shape(scene, [x - 4.5, y - 4.5, 9.0, 9.0], 4.5, NONE, color);
+            for [dx, dy] in [[-5.5, 0.0], [5.5, 0.0], [0.0, -5.5], [0.0, 5.5]] {
+                dot(scene, dx, dy, 1.1);
+            }
+            dot(scene, 0.0, 0.0, 1.1);
+        }
         Icon::Palette => label(
             scene,
             [x - 7.0, y - 10.0, 16.0, 20.0],
@@ -205,6 +213,8 @@ pub(super) enum Tool {
     Sidebar,
     Attention,
     Palette,
+    Connections,
+    Settings,
     Panel,
     NewTab,
     Tab(String),
@@ -228,12 +238,20 @@ impl Toolbar {
         let mut controls = Vec::new();
         let mut slots = Vec::new();
         let mut tools_left = right;
-        for tool in [Tool::Panel, Tool::Sidebar, Tool::Attention] {
+        for tool in [Tool::Panel, Tool::Sidebar, Tool::Settings, Tool::Attention] {
             if tools_left - 28.0 >= title_x + 48.0 {
                 tools_left -= 28.0;
                 controls.push(([tools_left, CONTROL_Y, 28.0, CONTROL_HEIGHT], tool));
                 tools_left -= 2.0;
             }
+        }
+        if tools_left - 82.0 >= width * 0.5 + PALETTE_MIN_TEXT_WIDTH * 0.5 + 8.0 {
+            tools_left -= 82.0;
+            controls.push((
+                [tools_left, CONTROL_Y, 82.0, CONTROL_HEIGHT],
+                Tool::Connections,
+            ));
+            tools_left -= 2.0;
         }
         let jump_width = PALETTE_WIDTH
             .min((tools_left - width * 0.5 - 6.0) * 2.0)
@@ -378,6 +396,21 @@ impl Toolbar {
             let kind = match tool {
                 Tool::Sidebar => Icon::Sidebar,
                 Tool::Sessions => Icon::Overflow,
+                Tool::Settings => Icon::Settings,
+                Tool::Connections => {
+                    if hot {
+                        shape(scene, rect, colors.metrics.radius, colors.surface, NONE);
+                    }
+                    label(
+                        scene,
+                        [rect[0] + 7.0, rect[1], rect[2] - 13.0, rect[3]],
+                        "Connections",
+                        colors.metrics.text_size - 1.0,
+                        colors.text,
+                        false,
+                    );
+                    continue;
+                }
                 Tool::Attention => {
                     let count = app.attention_count();
                     let on = hot || app.overlay == Overlay::Bell;

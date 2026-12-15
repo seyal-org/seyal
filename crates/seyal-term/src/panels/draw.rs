@@ -173,6 +173,24 @@ pub(in crate::app) fn draw_sidebar(
         colors.border,
         NONE,
     );
+    if state.tree_depth == TreeDepth::Workspaces && h > SIDEBAR_FOOTER * 2.0 {
+        let top = y + h - SIDEBAR_FOOTER;
+        shape(
+            scene,
+            [x + 12.0, top + SIDEBAR_FOOTER * 0.5 - 3.5, 7.0, 7.0],
+            3.5,
+            NONE,
+            colors.sidebar_muted,
+        );
+        label(
+            scene,
+            [x + 24.0, top, w - 31.0, SIDEBAR_FOOTER],
+            "Local machine",
+            text_size - 2.0,
+            colors.sidebar_muted,
+            false,
+        );
+    }
     let (layout, lines) = state.activity_view(rect);
     let [hx, hy, hw, hh] = layout.header;
     label(

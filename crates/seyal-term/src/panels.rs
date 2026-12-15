@@ -38,6 +38,7 @@ const NONE: UiColor = [0; 4];
 
 const SIDEBAR_DEPTH_INSET: f32 = 12.0;
 const SIDEBAR_CHEVRON: f32 = 10.0;
+const SIDEBAR_FOOTER: f32 = 21.0;
 pub(super) const TAB_DISCLOSURE_END: f32 = 21.0 + SIDEBAR_DEPTH_INSET;
 const LIST_ROW: f32 = 22.0;
 const DIFF_LINE: f32 = 15.0;
@@ -1070,11 +1071,17 @@ impl PanelsState {
         &self,
         rect: Rect,
     ) -> (SidebarLayout, Vec<ActLine>, [usize; 2]) {
+        let [x, y, width, height] = rect;
+        let height = if self.tree_depth == TreeDepth::Workspaces {
+            (height - SIDEBAR_FOOTER).max(0.0)
+        } else {
+            height
+        };
         let (agents, bg) = (self.agents_open, self.bg_open);
         let hide_background = self.activity.background.is_empty();
         let show_activity = !self.activity.agents.is_empty() || !hide_background;
         let layout = sidebar_layout_with(
-            rect,
+            [x, y, width, height],
             self.navigator_len(),
             self.sidebar_first,
             show_activity,
