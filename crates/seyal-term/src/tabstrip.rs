@@ -15,10 +15,26 @@ pub(super) fn is_generic(name: &str) -> bool {
 }
 
 pub(super) fn is_home_path(path: &str) -> bool {
-    let path = path.trim_end_matches('/');
-    path == "~"
-        || std::env::var("HOME")
-            .is_ok_and(|home| !home.is_empty() && path == home.trim_end_matches('/'))
+    use std::{
+        path::{Path, PathBuf},
+        sync::OnceLock,
+    };
+    static HOME_PATHS: OnceLock<Option<(PathBuf, Option<PathBuf>)>> = OnceLock::new();
+    if path == "~" {
+        return true;
+    }
+    let home = HOME_PATHS.get_or_init(|| {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        if home.as_os_str().is_empty() {
+            return None;
+        }
+        let resolved = home.canonicalize().ok();
+        Some((home, resolved))
+    });
+    home.as_ref().is_some_and(|(configured, resolved)| {
+        let path = Path::new(path);
+        path == configured || resolved.as_deref() == Some(path)
+    })
 }
 
 /// The last path component, or `~` / `/` for a home or root directory.

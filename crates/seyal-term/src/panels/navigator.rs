@@ -1,6 +1,6 @@
 //! Workspace navigation is a projection of Core's layout and pane metadata.
 
-use super::{PaneRow, opt, plain};
+use super::{PaneRow, folder_name, opt, plain};
 use crate::app::tabstrip;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -94,7 +94,11 @@ pub(in crate::app) fn navigator_rows(layout: &Value, panes: &[PaneRow]) -> Vec<N
                     .and_then(|row| row.cwd.as_deref())
                     .or_else(|| pane["cwd"].as_str());
                 let home = cwd.is_some_and(tabstrip::is_home_path);
-                let specific = |s: &str| !(tabstrip::is_generic(s) || home && s == "~");
+                let home_folder = cwd.filter(|_| home).map(folder_name);
+                let specific = |s: &str| {
+                    !(tabstrip::is_generic(s)
+                        || home && (s == "~" || home_folder.as_deref() == Some(s)))
+                };
                 let title = opt(&pane["title_override"], 120)
                     .or_else(|| live.map(|row| &row.title).filter(|s| specific(s)).cloned())
                     .or_else(|| opt(&pane["title"], 120).filter(|s| *s != id && specific(s)))
