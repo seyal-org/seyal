@@ -1,0 +1,41 @@
+---
+title: Worktrees, diffs, and checkpoints
+description: Isolate a task in its own Git checkout and review or checkpoint changes from Seyal.
+---
+
+Use a linked Git worktree when two tasks need different versions of the same files. Each task gets its own checkout, and you can keep both terminals open in Seyal.
+
+## Open a checkout for a task
+
+From a shell with access to the running desktop service, replace `/absolute/path/to/project` with the repository path. Use `layout.get` to find the ID of the workspace where you want the tab. Replace `WORKSPACE_ID` with that ID.
+
+```sh
+seyal --ctl layout.get
+seyal --ctl worktree.list '{"repo":"/absolute/path/to/project"}'
+seyal --ctl worktree.create '{"repo":"/absolute/path/to/project","name":"review-tests","workspace":"WORKSPACE_ID","open":true,"focus":true}'
+```
+
+By default Seyal creates `worktrees/review-tests` inside the repository and uses the branch `seyal/review-tests`. To use a specific base or an existing branch, check `seyal --ctl help worktree.create`. You can also pass a worktree name to [agent.start](/agents/automation/#start-a-tracked-agent) to create its checkout when you launch the agent.
+
+## Review changes beside the terminal
+
+Press **Cmd+Shift+G** to open Changes for the focused pane’s checkout. Select a file to inspect its diff. Press **Enter** to open the selected diff in a pager pane, then **q** to close the pager. Use **Cmd+Shift+O** to browse files and insert a quoted path into a terminal. Press **Enter** at the shell prompt when you’re ready to run the command.
+
+If someone already had local edits when the task started, call `changes.begin` before the work and pass the returned baseline to `changes.get` as `begin`. This records the starting working tree so you can see changes made during the task.
+
+## Checkpoint work in progress
+
+Replace `/absolute/path/to/checkout` with the checkout you want to snapshot.
+
+```sh
+seyal --ctl checkpoint.create '{"path":"/absolute/path/to/checkout","label":"before-refactor"}'
+seyal --ctl checkpoint.list '{"path":"/absolute/path/to/checkout"}'
+```
+
+A checkpoint includes tracked and untracked work that Git does not ignore. It leaves the index and current branch in place. Use `checkpoint.diff` to compare the saved state with the current checkout, and `checkpoint.restore` with `preview:true` to see what a restore would change. Seyal creates a safety snapshot before applying a restore.
+
+## Finish the task
+
+Use your usual Git workflow or call `ship.preview` to review the branch, commit, remote, and pending changes before any shipping action. Seyal’s commit, push, and pull-request actions require explicit confirmation of the previewed changes or commit. See `seyal --ctl help ship.preview` and the [CLI reference](/reference/cli/).
+
+When the work is retained and you no longer need the checkout, `worktree.remove` removes the checkout and preserves its branch. It refuses uncommitted or unmerged work by default.

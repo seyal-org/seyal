@@ -7,13 +7,9 @@ Seyal Core runs terminal sessions, jobs, and other workspace actions without a w
 
 ## Start Core
 
-If you received a Core archive, extract the three binaries together and run them by path or put their directory on `PATH`. From a source checkout with the build prerequisites installed, run the build command from the repository root.
+If you received a Core archive, extract the three binaries together and run them by path or put their directory on `PATH`. For a source checkout, follow the [Core build instructions](https://github.com/seyal-org/seyal#build-test-check) for that checkout.
 
-```sh
-sh seyal-core/scripts/with-zig.sh cargo build --release --locked -p seyal-core
-```
-
-The binaries are in `target/release/` by default. Launch `seyald` from one shell. Run the checks in another shell with the same socket settings.
+Launch `seyald` from one shell. Run these checks in another shell using the same socket settings:
 
 ```sh
 seyald --status

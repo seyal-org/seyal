@@ -13,6 +13,8 @@ Run your coding agent in a Seyal pane to keep its conversation beside your edito
 
 For agents you launch regularly, search the command palette for agent actions. The installed agent's own sign-in and permissions still apply.
 
+When one agent is ready for a second opinion, [hand off a review](/agents/coordination/) with the relevant notes and track its reply. For changes in parallel, put each writer in its own [Git worktree](/terminal/git-review/).
+
 ## Supported agents
 
 | How you use Seyal | Agents |

@@ -5,6 +5,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'Seyal Docs',
+      favicon: '/favicon.png',
       customCss: ['./src/styles/docs.css'],
       description: 'Install, use, and automate the Seyal terminal and execution workspace.',
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/seyal-org/seyal' }],
@@ -19,6 +20,8 @@ export default defineConfig({
           items: [
             'terminal/workflows',
             'terminal/layout',
+            'terminal/git-review',
+            'terminal/tasks',
             'terminal/notifications',
             'terminal/session-state',
             'terminal/connecting-machines',
@@ -27,7 +30,7 @@ export default defineConfig({
         },
         {
           label: 'Agents',
-          items: ['agents', 'agents/automation', 'agents/integrations', 'agents/agent-guide'],
+          items: ['agents', 'agents/coordination', 'agents/automation', 'agents/integrations', 'agents/agent-guide'],
         },
         {
           label: 'Configure',
@@ -35,7 +38,7 @@ export default defineConfig({
         },
         {
           label: 'Reference',
-          items: ['reference/cli', 'reference/socket-api', 'reference/mcp', 'reference/headless'],
+          items: ['reference/cli', 'reference/socket-api', 'reference/mcp', 'reference/headless', 'reference/jobs'],
         },
         { label: 'Build for Seyal', items: ['build/agent-reporting'] },
         {

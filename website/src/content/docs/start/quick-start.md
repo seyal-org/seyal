@@ -18,8 +18,12 @@ description: "Create a split, run a command, and return to a live shell."
 **Cmd+W** asks to close the pane and can end its shell. Use the window close button when you want to leave the shell running.
 
 
+## See what needs you
+
+In your project pane, start an installed [coding agent](/agents/) the way you normally would. Keep your other pane for tests or logs. When Seyal sees the agent waiting for input, open the bell or press **Cmd+J** to jump to the relevant pane. Use **Cmd+Shift+G** in a Git checkout to see the changed files beside the terminal.
+
 ## Open your project
 
 Change to your project directory, then press **Cmd+T** for a new tab or **Cmd+Shift+D** to split down. Use separate panes for your shell, test output, and an [installed coding agent](/agents/). Try **Cmd+Shift+P** to find actions by name.
 
-Next, learn [the workspace model](/start/concepts/) and [keyboard shortcuts](/start/keyboard/).
+Next, [give a task its own Git checkout](/terminal/git-review/), [coordinate a second agent](/agents/coordination/), or learn [the workspace model](/start/concepts/).

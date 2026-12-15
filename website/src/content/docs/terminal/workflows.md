@@ -9,14 +9,16 @@ Put your main shell or coding agent in one pane. Split right for tests or logs, 
 
 ## Isolate a Git task
 
-Use a separate Git worktree when two tasks need independent checkouts of the same repository. Check existing worktrees with `worktree.list`, create one with `worktree.create`, and use its path as the working directory for your shell or agent. Review pending changes before using `worktree.remove`.
+Use a separate Git worktree when two tasks need independent checkouts of the same repository. Check existing worktrees with `worktree.list`, create one with `worktree.create`, and use its path as the working directory for your shell or agent. Review pending changes before using `worktree.remove`. [Open a worktree and checkpoint changes](/terminal/git-review/).
 
 ## Check jobs and requests
 
-- **Jobs** run commands in the runtime. Inspect jobs with `job.list`, read output with `job.output`, and use `job.wait` when your next step depends on completion.
+- **Jobs** run commands in the runtime. Inspect jobs with `job.list`, read output with `job.output`, and use `job.wait` when your next step depends on completion. [Run a background job](/reference/jobs/).
 - **Requests** are questions and decisions that need an answer. Use `request.list` to see them and read the specific question before answering it.
 - **Approvals** authorize an action. Open pending approvals with **Cmd+Shift+A**. Review the requested action and target, then press **Y** to approve or **N** to reject. A question from an agent and an authorization to act are separate.
 
+
+Use [tasks and review records](/terminal/tasks/) when you need to keep the goal, test evidence, and review decision together.
 
 ## Pick up work later
 
