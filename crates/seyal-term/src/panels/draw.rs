@@ -40,7 +40,7 @@ fn highlight(
         shape(
             scene,
             rect,
-            5.0,
+            colors.metrics.radius,
             if selected { selection } else { colors.surface },
             if keyed { colors.accent } else { NONE },
         );
@@ -117,32 +117,33 @@ fn draw_workspace(
         scene,
         [title_x, y, x + w - title_x - 42.0, h],
         &workspace.name,
-        12.0,
+        colors.metrics.text_size,
         colors.sidebar_text,
         true,
     );
-    trailing_count(scene, rect, &count, colors.sidebar_muted, 7.0);
+    trailing_count(scene, rect, &count, colors, 7.0);
 }
 
-fn trailing_count(scene: &mut UiScene, [x, y, w, h]: Rect, text: &str, color: UiColor, inset: f32) {
-    let width = text.chars().count() as f32 * 6.0;
+fn trailing_count(
+    scene: &mut UiScene,
+    [x, y, w, h]: Rect,
+    text: &str,
+    colors: ChromeColors,
+    inset: f32,
+) {
+    let size = colors.metrics.text_size - 2.0;
+    let width = text.chars().count() as f32 * size * 0.6;
     label(
         scene,
         [x + w - inset - width, y, width, h],
         text,
-        10.0,
-        color,
+        size,
+        colors.sidebar_muted,
         false,
     );
 }
 
-fn status_dot(
-    scene: &mut UiScene,
-    x: f32,
-    y: f32,
-    status: super::super::appearance::Status,
-    colors: ChromeColors,
-) {
+fn status_dot(scene: &mut UiScene, x: f32, y: f32, status: Status, colors: ChromeColors) {
     shape(
         scene,
         [x - 3.5, y - 3.5, 7.0, 7.0],
@@ -160,22 +161,35 @@ pub(in crate::app) fn draw_sidebar(
     colors: ChromeColors,
     appearance: &super::super::appearance::Appearance,
 ) {
-    use super::super::appearance::Status;
     let [x, y, w, h] = rect;
+    let text_size = colors.metrics.text_size;
     shape(scene, rect, 0.0, colors.sidebar, NONE);
-    shape(scene, [x + w - 1.0, y, 1.0, h], 0.0, colors.border, NONE);
+    let border = colors.metrics.border;
+    shape(
+        scene,
+        [x + w - border, y, border, h],
+        0.0,
+        colors.border,
+        NONE,
+    );
     let (layout, lines) = state.activity_view(rect);
     let [hx, hy, hw, hh] = layout.header;
     label(
         scene,
         [hx + 5.0, hy, hw - 5.0, hh],
         "Workspaces",
-        14.0,
+        text_size + 2.0,
         colors.sidebar_text,
         true,
     );
     if contains(layout.add, pointer) {
-        shape(scene, layout.add, 5.0, colors.selection, NONE);
+        shape(
+            scene,
+            layout.add,
+            colors.metrics.radius,
+            colors.selection,
+            NONE,
+        );
     }
     let [ax, ay, aw, ah] = layout.add;
     icon(
@@ -190,7 +204,7 @@ pub(in crate::app) fn draw_sidebar(
             scene,
             layout.label,
             "No workspaces yet",
-            11.0,
+            text_size - 1.0,
             colors.sidebar_muted,
             false,
         );
@@ -246,22 +260,18 @@ pub(in crate::app) fn draw_sidebar(
                     Icon::TabLayout,
                     colors.sidebar_muted,
                 );
-                let status = tab
-                    .status
-                    .as_deref()
-                    .and_then(Status::parse)
-                    .filter(|_| appearance.show_status);
+                let status = tab.status.filter(|_| appearance.show_status);
                 let inset = if status.is_some() { 17.0 } else { 7.0 };
                 let count = tab.pane_count.to_string();
                 label(
                     scene,
                     [x + 39.0, y, w - 52.0 - inset, h],
                     &tab.title,
-                    11.0,
+                    text_size - 1.0,
                     colors.sidebar_text,
                     tab.active,
                 );
-                trailing_count(scene, r, &count, colors.sidebar_muted, inset);
+                trailing_count(scene, r, &count, colors, inset);
                 if let Some(status) = status {
                     status_dot(scene, x + w - 7.0, mid, status, colors);
                 }
@@ -276,14 +286,8 @@ pub(in crate::app) fn draw_sidebar(
                     colors,
                     colors.selection,
                 );
-                if appearance.show_process_icon {
-                    icon(scene, [x + 12.0, mid], Icon::Terminal, colors.sidebar_muted);
-                }
-                let status = pane
-                    .status
-                    .as_deref()
-                    .and_then(Status::parse)
-                    .filter(|_| appearance.show_status);
+                icon(scene, [x + 12.0, mid], Icon::Terminal, colors.sidebar_muted);
+                let status = pane.status.filter(|_| appearance.show_status);
                 let process = pane.process.as_deref().filter(|_| appearance.show_process);
                 let info = match (process, status) {
                     (Some(process), Some(status)) => {
@@ -293,11 +297,7 @@ pub(in crate::app) fn draw_sidebar(
                     (None, Some(status)) => Some(status.label().to_owned()),
                     (None, None) => None,
                 };
-                let inset = if appearance.show_process_icon {
-                    25.0
-                } else {
-                    9.0
-                };
+                let inset = 25.0;
                 let text_width = w - inset - 16.0;
                 let title_rect = if info.is_some() {
                     [x + inset, y + 2.0, text_width, h * 0.5]
@@ -308,7 +308,7 @@ pub(in crate::app) fn draw_sidebar(
                     scene,
                     title_rect,
                     &pane.title,
-                    11.0,
+                    text_size - 1.0,
                     colors.sidebar_text,
                     pane.focused,
                 );
@@ -317,7 +317,7 @@ pub(in crate::app) fn draw_sidebar(
                         scene,
                         [x + inset, mid + 1.0, text_width, h * 0.5 - 2.0],
                         &info,
-                        10.0,
+                        text_size - 2.0,
                         colors.sidebar_muted,
                         false,
                     );

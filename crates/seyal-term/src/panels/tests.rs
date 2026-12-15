@@ -453,6 +453,7 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
             agent: None,
             process: None,
             status: None,
+            status_source: None,
         })
         .collect();
     state

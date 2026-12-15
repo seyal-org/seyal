@@ -174,6 +174,9 @@ impl App {
             let model_pane = self.last_layout["model"]["panes"]
                 .as_array()
                 .and_then(|panes| panes.iter().find(|pane| pane["id"] == view.pane));
+            let metadata = self.panels.rows.iter().find(|row| row.pane == view.pane);
+            let process = metadata.and_then(|row| row.process.as_deref());
+            let status = metadata.and_then(|row| row.status);
             let title = model_pane
                 .and_then(|pane| pane["title_override"].as_str())
                 .or_else(|| {
@@ -183,15 +186,12 @@ impl App {
                 .or_else(|| {
                     model_pane
                         .and_then(|pane| pane["title"].as_str())
-                        .filter(|title| !title.is_empty() && *title != "terminal")
+                        .filter(|title| !tabstrip::is_generic(title) && *title != view.pane)
                 })
+                .or(process)
                 .unwrap_or("Shell");
             let agent = self.panels.dot_for(&view.pane).map(|dot| {
-                let name = self
-                    .panels
-                    .rows
-                    .iter()
-                    .find(|row| row.pane == view.pane)
+                let name = metadata
                     .and_then(|row| row.agent.as_ref())
                     .map_or("agent", |agent| agent.name.as_str());
                 format!("{name} {}", dot.word())
@@ -205,14 +205,12 @@ impl App {
                 tab: active_tab_title.clone(),
                 agent,
             });
-            let cwd = if self.snapshot_mode {
-                Some("~")
-            } else {
-                snap.screen
-                    .cwd
-                    .as_deref()
-                    .or_else(|| model_pane.and_then(|pane| pane["cwd"].as_str()))
-            };
+            let cwd = snap
+                .screen
+                .cwd
+                .as_deref()
+                .or_else(|| metadata.and_then(|row| row.cwd.as_deref()))
+                .or_else(|| model_pane.and_then(|pane| pane["cwd"].as_str()));
             let cwd = cwd.map(display_cwd);
             chrome::header(
                 &mut underlay,
@@ -222,12 +220,8 @@ impl App {
                 chrome::HeaderText {
                     title,
                     cwd: cwd.as_deref(),
-                    status: self
-                        .agent_status
-                        .get(&view.pane)
-                        .filter(|(_, _, source)| source == "claimed")
-                        .and_then(|(_, state, _)| super::appearance::Status::parse(state)),
-                    ..Default::default()
+                    process,
+                    status,
                 },
                 colors,
             );

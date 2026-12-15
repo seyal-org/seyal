@@ -502,10 +502,20 @@ impl AccessibilityIds {
                     if let Some(process) = &pane.process {
                         name.push_str(&format!(", {process}"));
                     }
-                    if let Some(status) = &pane.status {
-                        name.push_str(&format!(", {}", status.replace('_', " ")));
+                    if let Some(status) = pane.status {
+                        name.push_str(&format!(", {}", status.label()));
                     }
                     if let Some(row) = state.rows.iter().find(|row| row.pane == pane.id) {
+                        if let Some(source) = &row.status_source {
+                            let evidence = match source.as_str() {
+                                "shell_integration" => "shell report",
+                                "agent_report" => "agent report",
+                                "runtime_approval" => "runtime approval request",
+                                "session_exit" => "session exit",
+                                _ => "status source unspecified",
+                            };
+                            name.push_str(&format!(", {evidence}"));
+                        }
                         if row.folder != pane.title {
                             name.push_str(&format!(", {}", row.folder));
                         }

@@ -1,6 +1,6 @@
 //! Workspace navigation is a projection of Core's layout and pane metadata.
 
-use super::{PaneRow, folder_name, opt, plain};
+use super::{PaneRow, Status, folder_name, opt, plain};
 use crate::app::tabstrip;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -24,7 +24,7 @@ pub(in crate::app) struct TabRow {
     pub active: bool,
     pub expanded: bool,
     pub pane_count: usize,
-    pub status: Option<String>,
+    pub status: Option<Status>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -53,7 +53,7 @@ pub(in crate::app) struct TerminalRow {
     pub focused: bool,
     pub cwd: Option<String>,
     pub process: Option<String>,
-    pub status: Option<String>,
+    pub status: Option<Status>,
 }
 
 /// One order for drawing, clicking and keyboard navigation.
@@ -149,19 +149,19 @@ pub(in crate::app) fn navigator_rows(
             tabstrip::collect(&tab["root"], &mut ids);
             let status = ids
                 .iter()
-                .filter_map(|id| live.get(id.as_str())?.status.as_deref())
+                .filter_map(|id| live.get(id.as_str())?.status)
                 .filter_map(|status| {
                     let severity = match status {
-                        "failed" => 4,
-                        "approval" | "awaiting_input" => 3,
-                        "working" => 2,
-                        "running" | "succeeded" => 1,
+                        Status::Failed => 4,
+                        Status::Approval | Status::AwaitingInput => 3,
+                        Status::Working => 2,
+                        Status::Running | Status::Succeeded => 1,
                         _ => return None,
                     };
                     Some((severity, status))
                 })
                 .max_by_key(|&(severity, _)| severity)
-                .map(|(_, status)| status.to_owned());
+                .map(|(_, status)| status);
             out.push(NavigatorRow::Tab(TabRow {
                 id: tab_id.to_owned(),
                 title: tabstrip::tab_title(tab, pane_values, tab["focus"].as_str()),
@@ -206,7 +206,7 @@ pub(in crate::app) fn navigator_rows(
                     focused,
                     cwd: cwd.map(str::to_owned),
                     process: live.and_then(|row| row.process.clone()),
-                    status: live.and_then(|row| row.status.clone()),
+                    status: live.and_then(|row| row.status),
                 }));
             }
         }

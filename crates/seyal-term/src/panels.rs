@@ -4,6 +4,7 @@
 //! `panel_ctl.rs`.
 
 use super::agent_ui::Dot;
+use super::appearance::Status;
 use super::{
     chrome::{ChromeColors, label, shape},
     gpu::{UiColor, UiScene},
@@ -122,7 +123,8 @@ pub(super) struct PaneRow {
     pub focused: bool,
     pub agent: Option<AgentChip>,
     pub process: Option<String>,
-    pub status: Option<String>,
+    pub status: Option<Status>,
+    pub status_source: Option<String>,
 }
 
 /// Keeps printable text only: what a terminal wrote may not carry controls into a label.
@@ -168,7 +170,8 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 folder,
                 agent,
                 process: opt(&row["process"], 128),
-                status: opt(&row["process_status"], 32),
+                status: row["process_status"].as_str().and_then(Status::parse),
+                status_source: opt(&row["process_status_source"], 32),
             })
         })
         .collect()

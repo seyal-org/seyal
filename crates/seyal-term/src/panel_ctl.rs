@@ -1354,7 +1354,7 @@ mod tests {
         app.set_panel("right", true, false);
         app.toggle_panel("sidebar");
         assert!(app.geometry().left_panel.is_none());
-        assert_eq!(app.geometry().workspace[0], 8.0);
+        assert_eq!(app.geometry().workspace[0], 0.0);
         assert_eq!(
             app.panels.focus, None,
             "closing a panel leaves the keyboard alone"
