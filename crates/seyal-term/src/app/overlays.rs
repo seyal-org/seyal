@@ -72,6 +72,13 @@ impl App {
         }) else {
             return;
         };
+        let title = self.last_layout["model"]["panes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|pane| pane["id"] == id)
+            .and_then(|pane| pane["title_override"].as_str())
+            .map_or(title, str::to_owned);
         self.ask_sidebar_name("pane.title", "title", json!({"pane":id}), title);
     }
 
@@ -240,8 +247,13 @@ impl App {
             self.query.clear();
             self.workspace_name_caret = 0;
         }
-        // Core accepts up to 128 UTF-8 bytes in a workspace name.
-        let mut remaining = 128usize.saturating_sub(self.query.len());
+        // These byte bounds mirror Core's workspace name and pane title limits.
+        let limit: usize = if self.pending_action.as_deref() == Some("pane.title") {
+            256
+        } else {
+            128
+        };
+        let mut remaining = limit.saturating_sub(self.query.len());
         let insertion: String = text
             .chars()
             .filter(|c| !c.is_control())

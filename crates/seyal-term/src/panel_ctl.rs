@@ -563,7 +563,7 @@ impl App {
     }
 
     pub(super) fn sidebar_menu_for_target(&mut self, target: NavigationTarget) {
-        if !matches!(self.overlay, Overlay::None | Overlay::Work) {
+        if self.overlay != Overlay::None {
             return;
         }
         let Some(index) = self
@@ -639,8 +639,14 @@ impl App {
                     self.confirm_action("workspace.close", "workspace", &id)
                 }
                 (CopyWorkspaceId, NavigationTarget::Workspace(id)) => {
-                    match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(id))
-                    {
+                    let result = (|| {
+                        let clipboard = match &mut self.clipboard_owner {
+                            Some(clipboard) => clipboard,
+                            None => self.clipboard_owner.insert(arboard::Clipboard::new()?),
+                        };
+                        clipboard.set_text(id)
+                    })();
+                    match result {
                         Ok(()) => self.toast("Workspace ID copied"),
                         Err(error) => self.toast(format!("Could not copy workspace ID: {error}")),
                     }

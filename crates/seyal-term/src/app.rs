@@ -325,6 +325,7 @@ struct App {
     preedit: String,
     pending_action: Option<String>,
     workspace_name_selected: bool,
+    clipboard_owner: Option<arboard::Clipboard>,
     workspace_name_caret: usize,
     actions: Vec<Value>,
     /// The registry's actions alone; `actions` adds the tabs and agents of the moment.
@@ -467,6 +468,7 @@ impl App {
             preedit: String::new(),
             pending_action: None,
             workspace_name_selected: false,
+            clipboard_owner: None,
             workspace_name_caret: 0,
             base_actions: actions.clone(),
             panels: panels::PanelsState::new(),

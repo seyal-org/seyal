@@ -979,6 +979,22 @@ fn pane_context_menu_renames_the_clicked_pane_without_switching_workspaces() {
         matches!(row, panels::NavigatorRow::Pane(p) if p.id == target && p.title == "Build logs")));
     assert_eq!(app.focused, focused);
     assert_eq!(app.tab, tabs[0]);
+
+    let long_title = "x".repeat(180);
+    app.action("pane.title", json!({"pane":target,"title":long_title}));
+    app.rename_pane_at(&target);
+    assert_eq!(app.query, long_title);
+    app.workspace_rename_key(&WinitKey::Named(NamedKey::End));
+    app.workspace_rename_text("!");
+    app.finish_workspace_rename(true);
+    app.refresh_layout();
+    assert!(
+        app.last_layout["model"]["panes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|pane| pane["id"] == target && pane["title_override"] == format!("{long_title}!"))
+    );
 }
 
 #[test]
