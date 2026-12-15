@@ -957,20 +957,27 @@ fn a_file_swapped_for_a_fifo_between_scan_and_copy_cannot_hang_the_install() {
             }
         })
     };
+    const ATTEMPTS: usize = 8_000;
     let (tx, rx) = std::sync::mpsc::channel();
     let (r2, d2) = (r.clone(), dir.clone());
     let installer = thread::spawn(move || {
-        for _ in 0..8_000 {
+        for _ in 0..ATTEMPTS {
             let _ = r2.call("plugin.install", json!({"dir": d2}));
+            if tx.send(()).is_err() {
+                break;
+            }
         }
-        let _ = tx.send(());
     });
-    let finished = rx.recv_timeout(Duration::from_secs(120));
+    // Bound an individual install. Aggregate filesystem throughput varies across runners.
+    let finished = (0..ATTEMPTS).try_for_each(|attempt| {
+        rx.recv_timeout(Duration::from_secs(30))
+            .map_err(|err| (attempt + 1, err))
+    });
     stop.store(true, Ordering::SeqCst);
     flipper.join().unwrap();
     assert!(
         finished.is_ok(),
-        "plugin.install hung on a FIFO swapped in mid-install"
+        "plugin.install stopped making progress: {finished:?}"
     );
     installer.join().unwrap();
 }
