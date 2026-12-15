@@ -4,3 +4,5 @@ target/
 dist/
 /release-stats/
 __pycache__/
+/website/.astro/
+/website/node_modules/
