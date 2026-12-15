@@ -3,7 +3,7 @@
 
   python3 -I scripts/perf-harness.py run [--tree DIR] [--out FILE] [--samples N] [--warmup N]
                                          [--pty-bytes N | --full-fixture] [--panes 1,4,16,50]
-                                         [--only a,b] [--inject-slowdown PCT]
+                                         [--only a,b] [--startup-detail] [--inject-slowdown PCT]
   python3 -I scripts/perf-harness.py compare BASE.json CAND.json [--threshold 10] [--fail-on-regression]
   python3 -I scripts/perf-harness.py report RESULT.json
   python3 -I scripts/perf-harness.py selftest          (deterministic, no build, part of `make check`)
@@ -144,18 +144,64 @@ def pty_flood(ctx):
             "pty_throughput": make_row("m", "mib_s", o, tput, note=note)}
 
 
-def start_service(ctx):
+STARTUP_DETAIL = {
+    "service_spawn": ("ms", "harness (daemon Popen duration)"),
+    "service_socket_last_absent": ("ms", "daemon (launch to lower bound on socket publication)"),
+    "service_socket_first_present": ("ms", "daemon (launch to upper bound on socket publication)"),
+    "service_status_total": ("ms", "harness + daemon (all status processes, including successful one)"),
+    "service_status_success": ("ms", "harness + daemon (successful status process, including spawn and IPC)"),
+    "service_poll_wait": ("ms", "harness (actual time in retry sleeps)"),
+    "service_status_attempts": ("count", "harness (status processes launched)"),
+}
+
+
+def start_service(ctx, detail=None):
     sock = ctx["env"]["SEYAL_SOCKET"]
     if os.path.exists(sock):
         os.unlink(sock)
     t = time.perf_counter()
     proc = subprocess.Popen([os.path.join(ctx["bin"], "seyald"), sock], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=ctx["env"])
-    while subprocess.run([os.path.join(ctx["bin"], "seyald"), "--status", sock], capture_output=True, env=ctx["env"]).returncode != 0:
-        if proc.poll() is not None or time.perf_counter() - t > 30:
-            stop_service(proc)
-            raise RuntimeError("seyald did not become ready")
-        time.sleep(0.01)
-    return proc, (time.perf_counter() - t) * 1000
+    try:
+        if detail is not None:
+            spawn_ms = (time.perf_counter() - t) * 1000
+            last_absent, first_present = t, None
+            status_ms, wait_ms, attempts = 0.0, 0.0, 0
+        while True:
+            if detail is not None:
+                if first_present is None:
+                    before_check = time.perf_counter()
+                    if os.path.exists(sock):
+                        first_present = time.perf_counter()
+                    else:
+                        last_absent = before_check
+                probe_start = time.perf_counter()
+            status = subprocess.run([os.path.join(ctx["bin"], "seyald"), "--status", sock], capture_output=True, env=ctx["env"])
+            if detail is not None:
+                probe_end = time.perf_counter()
+                probe_ms = (probe_end - probe_start) * 1000
+                status_ms += probe_ms
+                attempts += 1
+            if status.returncode == 0:
+                break
+            if proc.poll() is not None or time.perf_counter() - t > 30:
+                raise RuntimeError("seyald did not become ready")
+            if detail is not None:
+                sleep_start = time.perf_counter()
+            time.sleep(0.01)
+            if detail is not None:
+                wait_ms += (time.perf_counter() - sleep_start) * 1000
+        end = time.perf_counter() if detail is None else probe_end
+        if detail is not None:
+            # A successful probe is itself an upper bound if the socket appeared during that probe.
+            detail.update(service_spawn=spawn_ms,
+                          service_socket_last_absent=(last_absent - t) * 1000,
+                          service_socket_first_present=((end if first_present is None else first_present) - t) * 1000,
+                          service_status_total=status_ms, service_status_success=probe_ms,
+                          service_poll_wait=wait_ms, service_status_attempts=attempts)
+        return proc, (end - t) * 1000
+    except BaseException:
+        stop_service(proc)
+        raise
 
 
 def stop_service(proc):
@@ -174,19 +220,25 @@ def stop_service(proc):
 
 
 def service_startup(ctx):
+    detailed = ctx["startup_detail"]
     cold, warm = [], []
     try:
         for i in range(ctx["warmup"] + ctx["samples"]):
-            proc, ms = start_service(ctx)
+            detail = {} if detailed else None
+            proc, ms = start_service(ctx, detail)
             stop_service(proc)
-            (cold if i == 0 else warm).append(ms)
-    except RuntimeError as e:
+            (cold if i == 0 else warm).append({"service_startup": ms, **(detail or {})})
+    except (OSError, RuntimeError) as e:
         return {"service_startup": failed("seyald", str(e))}
     # The first start is the cold start and is kept separately; later ones are the warm samples.
     if not warm:
         warm, cold = cold, []
-    row = make_row("m", "ms", "seyald (spawn to answering --status; includes the 10 ms poll)", warm, warm=cold, note="warmup field = cold first start (empty with --warmup 0)")
-    return {"service_startup": row}
+    metrics = {"service_startup": ("ms", "seyald (spawn to answering --status; includes the 10 ms poll)")}
+    if detailed:
+        metrics.update(STARTUP_DETAIL)
+    return {key: make_row(key, unit, owner, [s[key] for s in warm], warm=[s[key] for s in cold],
+                          note="warmup field = first start when multiple starts are sampled")
+            for key, (unit, owner) in metrics.items()}
 
 
 def ps_kib(pid):
@@ -286,7 +338,8 @@ def cmd_run(a):
     env = clean_env(priv)
     os.makedirs(env["HOME"]); os.makedirs(env["SEYAL_STATE_DIR"])
     ctx = {"bin": os.path.join(tree, "target", "release"), "env": env, "samples": a.samples, "warmup": a.warmup, "pty_bytes": bytes_,
-           "panes": [int(x) for x in a.panes.split(",")], "slowdown": a.inject_slowdown, "gpu": None}
+           "panes": [int(x) for x in a.panes.split(",")], "slowdown": a.inject_slowdown, "gpu": None,
+           "startup_detail": a.startup_detail}
     fixture = f"pty_bytes={bytes_};panes={a.panes};samples={a.samples}"
     results = {}
     try:
@@ -395,6 +448,35 @@ def selftest():
     warm, out = measure(lambda: None, 3, 1, clock=lambda: next(seq))
     check(len(warm) == 1 and len(out) == 3 and abs(warm[0] - 500) < 1e-9, "warm-up kept apart from samples")
 
+    from unittest.mock import Mock, patch
+    proc = Mock()
+    proc.poll.return_value = None
+    probes = [Mock(returncode=3), Mock(returncode=0)]
+    ticks_ms = [0, 1, 2, 3, 7, 8, 9, 19, 20, 21, 22, 25]
+    detail = {}
+    ctx = {"bin": "/bin", "env": {"SEYAL_SOCKET": "/socket"}}
+    with (patch.object(subprocess, "Popen", return_value=proc),
+          patch.object(subprocess, "run", side_effect=probes),
+          patch.object(os.path, "exists", side_effect=[False, False, True]),
+          patch.object(time, "perf_counter", side_effect=[t / 1000 for t in ticks_ms]),
+          patch.object(time, "sleep") as sleep):
+        _, total = start_service(ctx, detail)
+    check(total == 25 and {k: round(v) for k, v in detail.items()} == dict(zip(STARTUP_DETAIL, [1, 2, 21, 7, 3, 10, 2])),
+          "startup details account for spawn, socket bounds, probes and retry sleep")
+    check(sleep.call_args_list == [((0.01,), {})], "startup detail retains the historical retry interval")
+    probe_error = OSError("could not launch the status probe")
+    with (patch.object(subprocess, "Popen", return_value=proc),
+          patch.object(subprocess, "run", side_effect=probe_error),
+          patch.object(os.path, "exists", return_value=False),
+          patch(f"{__name__}.stop_service") as stop):
+        try:
+            start_service(ctx)
+        except OSError as e:
+            check(e is probe_error, "startup propagates the original probe error")
+        else:
+            check(False, "startup reports probe failure")
+        check(stop.call_args_list == [((proc,), {})], "startup stops the daemon after an exceptional probe")
+
     def doc(samples, owner="p", unit="ms", meta_over=None):
         meta = {k: "x" for k in MATCH_KEYS}
         meta.update(meta_over or {})
@@ -456,6 +538,7 @@ def main():
     r.add_argument("--out"); r.add_argument("--samples", type=int, default=5); r.add_argument("--warmup", type=int, default=1)
     r.add_argument("--pty-bytes", type=int, default=QUICK_BYTES); r.add_argument("--full-fixture", action="store_true", help="exactly 200,000,000 bytes (milestone close)")
     r.add_argument("--panes", default=",".join(map(str, PANE_SCALE))); r.add_argument("--only", help="comma list of: " + ",".join(WORKLOADS))
+    r.add_argument("--startup-detail", action="store_true", help="record socket publication bounds and status probe costs for startup")
     r.add_argument("--inject-slowdown", type=float, default=0.0, help="percent extra work in the synthetic workload (harness validation)")
     c = sub.add_parser("compare"); c.add_argument("base"); c.add_argument("cand"); c.add_argument("--threshold", type=float, default=10.0)
     c.add_argument("--fail-on-regression", action="store_true", help="exit 1 on 'investigate' (off by default: report only)")
