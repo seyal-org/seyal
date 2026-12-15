@@ -12,7 +12,7 @@ from zipfile import BadZipFile, ZipFile
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", type=Path, help="final signed and stapled app zip")
+    parser.add_argument("archive", type=Path, help="final macOS app zip")
     args = parser.parse_args()
     archive = args.archive
     match = re.fullmatch(r"Seyal-([0-9]{4}\.[0-9]{2}\.[0-9]{2})-darwin-arm64\.app\.zip", archive.name)
