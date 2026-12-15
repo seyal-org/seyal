@@ -77,9 +77,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "session.resize_owner",
-        "Who may resize a session, and takeover: {session, client, takeover?}",
+        "Who may resize a session. When expected_owner is supplied, transfer only from that owner",
         "control",
-        "{session, client?, takeover?}",
+        "{session, client?, takeover?, expected_owner?}",
     ),
     spec(
         "keys.list",
