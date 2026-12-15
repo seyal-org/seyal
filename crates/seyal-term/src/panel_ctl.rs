@@ -305,16 +305,6 @@ impl App {
         self.sync();
     }
 
-    pub(super) fn focus_row(&mut self, index: usize) {
-        if let Some(row) = self.panels.rows.get(index) {
-            self.goto_place(&Place {
-                workspace: self.workspace.clone(),
-                tab: row.tab.clone(),
-                pane: row.pane.clone(),
-            });
-        }
-    }
-
     pub(super) fn activate_accessible_navigation(&mut self, target: NavigationTarget) {
         let index = self
             .panels
@@ -322,7 +312,7 @@ impl App {
             .iter()
             .position(|row| match (row, &target) {
                 (NavigatorRow::Workspace(row), NavigationTarget::Workspace(id)) => &row.id == id,
-                (NavigatorRow::Tab(row), NavigationTarget::Tab(id)) => &row.id == id,
+                (NavigatorRow::Pane(row), NavigationTarget::Pane(id)) => &row.id == id,
                 _ => false,
             });
         if let Some(index) = index {
@@ -331,22 +321,37 @@ impl App {
     }
 
     pub(super) fn activate_sidebar_row(&mut self, index: usize) {
-        let (action, params) = match self.panels.navigator.get(index) {
-            Some(NavigatorRow::Workspace(w)) if !w.active => {
-                ("workspace.activate", json!({"workspace":w.id}))
+        match self.panels.navigator.get(index) {
+            Some(NavigatorRow::Workspace(w)) => {
+                let id = w.id.clone();
+                let collapsed = w.expanded;
+                self.action(
+                    "workspace.collapse",
+                    json!({"workspace":id,"collapsed":collapsed}),
+                );
+                if let Some(index) = self
+                    .panels
+                    .navigator
+                    .iter()
+                    .position(|row| matches!(row, NavigatorRow::Workspace(w) if w.id == id))
+                    && let Some(rect) = self.geometry().left_panel
+                {
+                    self.panels.sidebar_sel = index;
+                    self.panels.sidebar_first = keep_visible(
+                        self.panels.sidebar_first,
+                        index,
+                        self.panels.activity_view(rect).0.visible,
+                        self.panels.navigator_len(),
+                    );
+                }
             }
-            Some(NavigatorRow::Tab(t)) if !t.active => ("tab.activate", json!({"tab":t.id})),
-            Some(NavigatorRow::Pane(index)) => return self.focus_row(*index),
-            Some(_) => {
+            Some(NavigatorRow::Pane(pane)) => {
+                let id = pane.id.clone();
                 self.panels.focus = None;
-                self.force_dirty = true;
-                self.sync();
-                return;
+                self.action("pane.reveal", json!({"pane":id}));
             }
             None => return,
-        };
-        self.panels.focus = None;
-        self.action(action, params);
+        }
         self.sync();
     }
 

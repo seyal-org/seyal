@@ -396,8 +396,8 @@ fn safe_text_returns_plain_text_unchanged_and_bounds_the_work_for_huge_input() {
 #[test]
 fn workspace_navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
     let mut state = panels::PanelsState::new();
-    let mut layout = json!({"model":{"active_workspace":0,"workspaces":[
-        {"id":"w1","name":"Build","tabs":[{"id":"t1","name":"Build jobs"}]},
+    let mut layout = json!({"model":{"active_workspace":0,"panes":[{"id":"p1"}],"workspaces":[
+        {"id":"w1","name":"Build","tabs":[{"id":"t1","name":"Build jobs","root":{"pane":"p1"}}]},
         {"id":"w2","name":"Deploy","tabs":[{"id":"t2","name":"Deployment"}]}
     ]}});
     state.navigator = panels::navigator_rows(&layout, &[]);
@@ -406,14 +406,14 @@ fn workspace_navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
     let workspace_node = NodeId(
         nav.rows
             .iter()
-            .find(|(_, text, _)| text == "Workspace Deploy")
+            .find(|(_, text, _)| text == "Workspace Deploy, expanded")
             .unwrap()
             .0,
     );
-    let nav_tab_node = NodeId(
+    let nav_pane_node = NodeId(
         nav.rows
             .iter()
-            .find(|(_, text, _)| text == "Tab Build jobs")
+            .find(|(_, text, _)| text == "Build jobs, workspace Build")
             .unwrap()
             .0,
     );
@@ -446,23 +446,24 @@ fn workspace_navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
     assert_eq!(ids.tab_of_node(strip_tab), Some("t1"));
     assert_eq!(ids.navigation_target(strip_tab), None);
     assert_eq!(
-        ids.navigation_target(nav_tab_node),
-        Some(NavigationTarget::Tab("t1".into()))
+        ids.navigation_target(nav_pane_node),
+        Some(NavigationTarget::Pane("p1".into()))
     );
 
     layout["model"]["active_workspace"] = json!(1);
+    layout["model"]["workspaces"][0]["collapsed"] = json!(true);
     state.navigator = panels::navigator_rows(&layout, &[]);
     let nav = ids.navigation_panel(&state);
     assert!(
         nav.rows
             .iter()
             .any(|(id, text, selected)| *id == workspace_node.0
-                && text == "Workspace Deploy"
+                && text == "Workspace Deploy, expanded"
                 && *selected)
     );
     assert_eq!(
         ids.navigation_target(workspace_node),
         Some(NavigationTarget::Workspace("w2".into()))
     );
-    assert_eq!(ids.navigation_target(nav_tab_node), None);
+    assert_eq!(ids.navigation_target(nav_pane_node), None);
 }

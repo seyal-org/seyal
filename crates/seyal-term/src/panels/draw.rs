@@ -55,25 +55,22 @@ fn draw_workspace(
             NONE,
         );
     }
-    let count_width = if workspace.tabs > 1 { 46.0 } else { 0.0 };
     label(
         scene,
-        [x + 9.0, y, w - count_width - 38.0, h],
+        [x + 8.0, y, 14.0, h],
+        if workspace.expanded { "▾" } else { "▸" },
+        12.0,
+        colors.muted,
+        false,
+    );
+    label(
+        scene,
+        [x + 27.0, y, w - 49.0, h],
         &workspace.name,
         13.0,
         colors.text,
-        workspace.active,
+        true,
     );
-    if workspace.tabs > 1 {
-        label(
-            scene,
-            [x + w - 68.0, y, 48.0, h],
-            &format!("{} tabs", workspace.tabs),
-            10.5,
-            colors.muted,
-            false,
-        );
-    }
     if let Some(dot) = state.workspace_attention(&workspace.id) {
         draw_dot(
             scene,
@@ -143,7 +140,7 @@ pub(in crate::app) fn draw_sidebar(
         let range = format!("{}–{} of {count}", first + 1, last + 1);
         label(scene, layout.label, &range, 10.5, colors.muted, false);
     }
-    for &(mut r, index) in &layout.rows {
+    for &(r, index) in &layout.rows {
         let Some(entry) = state.navigator.get(index) else {
             continue;
         };
@@ -152,43 +149,10 @@ pub(in crate::app) fn draw_sidebar(
                 draw_workspace(scene, r, workspace, state, pointer, colors, index);
                 continue;
             }
-            NavigatorRow::Tab(tab) => {
-                let row = [r[0] + 12.0, r[1], r[2] - 12.0, r[3]];
-                let keyed = state.focus == Some(PanelFocus::Sidebar) && state.sidebar_sel == index;
-                if keyed || contains(row, pointer) {
-                    shape(
-                        scene,
-                        row,
-                        7.0,
-                        colors.surface,
-                        if keyed { colors.accent } else { NONE },
-                    );
-                }
-                label(
-                    scene,
-                    [row[0] + 8.0, row[1], 14.0, row[3]],
-                    if tab.active { "▾" } else { "▸" },
-                    12.0,
-                    colors.muted,
-                    false,
-                );
-                label(
-                    scene,
-                    [row[0] + 24.0, row[1], row[2] - 32.0, row[3]],
-                    &tab.name,
-                    12.0,
-                    colors.text,
-                    tab.active,
-                );
-                continue;
-            }
-            NavigatorRow::Pane(i) => &state.rows[*i],
+            NavigatorRow::Pane(row) => row,
         };
-        r[0] += 24.0;
-        r[2] -= 24.0;
-        let hot = contains(r, pointer);
         let keyed = state.focus == Some(PanelFocus::Sidebar) && state.sidebar_sel == index;
-        if row.focused || hot || keyed {
+        if row.focused || keyed || contains(r, pointer) {
             shape(
                 scene,
                 r,
@@ -203,78 +167,30 @@ pub(in crate::app) fn draw_sidebar(
                 if keyed { colors.accent } else { NONE },
             );
         }
-        let [x, y, w, _] = r;
-        match &row.agent {
-            Some(a) => {
-                let dot = state
-                    .dot_for(&row.pane)
-                    .unwrap_or_else(|| Dot::of(&a.state, false));
-                draw_dot(scene, [x + 8.0, y + 8.0, 8.0, 8.0], dot, colors);
-            }
-            None => shape(
-                scene,
-                [x + 8.0, y + 8.0, 8.0, 8.0],
-                4.0,
-                colors.border,
-                NONE,
-            ),
-        }
+        let [x, y, w, h] = r;
         label(
             scene,
-            [x + 21.0, y + 2.0, w - 28.0, 17.0],
+            [x + 26.0, y, 15.0, h],
+            "›_",
+            10.5,
+            colors.muted,
+            false,
+        );
+        label(
+            scene,
+            [x + 45.0, y, w - 64.0, h],
             &row.title,
-            12.5,
+            12.0,
             colors.text,
             row.focused,
         );
-        match &row.agent {
-            Some(agent) => {
-                let chip_w = 62.0;
-                label(
-                    scene,
-                    [x + 21.0, y + 17.0, w - 28.0 - chip_w, 15.0],
-                    &format!("{} · {}", agent.name, state_text(&agent.state)),
-                    11.0,
-                    state_color(&agent.state, colors),
-                    false,
-                );
-                let observed = agent.source == "observed";
-                let chip = [x + w - chip_w - 6.0, y + 18.0, chip_w, 14.0];
-                shape(
-                    scene,
-                    chip,
-                    7.5,
-                    if observed { colors.canvas } else { NONE },
-                    if observed {
-                        colors.accent
-                    } else {
-                        colors.border
-                    },
-                );
-                label(
-                    scene,
-                    [chip[0] + 6.0, chip[1], chip_w - 8.0, chip[3]],
-                    evidence_text(&agent.source),
-                    9.0,
-                    if observed {
-                        colors.accent
-                    } else {
-                        colors.muted
-                    },
-                    observed,
-                );
-            }
-            None => label(
+        if let Some(dot) = state.dot_for(&row.id) {
+            draw_dot(
                 scene,
-                [x + 21.0, y + 17.0, w - 28.0, 15.0],
-                &row.branch.as_ref().map_or_else(
-                    || row.folder.clone(),
-                    |branch| format!("{} · {branch}", row.folder),
-                ),
-                11.0,
-                colors.muted,
-                false,
-            ),
+                [x + w - 16.0, y + (h - 8.0) * 0.5, 8.0, 8.0],
+                dot,
+                colors,
+            );
         }
     }
     let [ax, ay, aw, ah] = layout.activity;

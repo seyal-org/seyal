@@ -38,7 +38,7 @@ const A11Y_NAVIGATION_LIMIT: u64 = 1 << 32;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum NavigationTarget {
     Workspace(String),
-    Tab(String),
+    Pane(String),
 }
 
 /// Text from a terminal, a program or a remote host, made safe for a screen reader: control,
@@ -402,18 +402,35 @@ impl AccessibilityIds {
         for row in &state.navigator {
             let (target, text, active) = match row {
                 panels::NavigatorRow::Workspace(w) => {
-                    let mut name = format!("Workspace {}", w.name);
+                    let expansion = if w.expanded { "expanded" } else { "collapsed" };
+                    let mut name = format!("Workspace {}, {expansion}", w.name);
                     if let Some(dot) = state.workspace_attention(&w.id) {
                         name.push_str(&format!(", agent {}", dot.word()));
                     }
                     (NavigationTarget::Workspace(w.id.clone()), name, w.active)
                 }
-                panels::NavigatorRow::Tab(t) => (
-                    NavigationTarget::Tab(t.id.clone()),
-                    format!("Tab {}", t.name),
-                    t.active,
-                ),
-                panels::NavigatorRow::Pane(_) => continue,
+                panels::NavigatorRow::Pane(pane) => {
+                    let mut name = format!("{}, workspace {}", pane.title, pane.workspace);
+                    if let Some(row) = state.rows.iter().find(|row| row.pane == pane.id) {
+                        if row.folder != pane.title {
+                            name.push_str(&format!(", {}", row.folder));
+                        }
+                        if let Some(branch) = &row.branch {
+                            name.push_str(&format!(", branch {branch}"));
+                        }
+                        if let Some(agent) = &row.agent {
+                            name.push_str(&format!(
+                                ", agent {} {}, {}",
+                                agent.name,
+                                panels::state_text(&agent.state).to_lowercase(),
+                                panels::evidence_text(&agent.source).to_lowercase()
+                            ));
+                        }
+                    } else if let Some(dot) = state.dot_for(&pane.id) {
+                        name.push_str(&format!(", agent {}", dot.word()));
+                    }
+                    (NavigationTarget::Pane(pane.id.clone()), name, pane.focused)
+                }
             };
             let id = previous.remove(&target).unwrap_or_else(|| {
                 let id = A11Y_NAVIGATION + 2 + self.next_navigation;

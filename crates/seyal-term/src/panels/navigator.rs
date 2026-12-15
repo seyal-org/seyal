@@ -1,35 +1,45 @@
 //! Workspace navigation is a projection of Core's layout and pane metadata.
 
 use super::{PaneRow, opt, plain};
-use crate::app::tabstrip::tab_title;
+use crate::app::tabstrip;
 use serde_json::Value;
+use std::collections::HashMap;
 
 #[derive(Debug, PartialEq)]
 pub(in crate::app) struct WorkspaceRow {
     pub id: String,
     pub name: String,
-    pub tabs: usize,
     pub active: bool,
+    pub expanded: bool,
 }
 
 #[derive(Debug, PartialEq)]
-pub(in crate::app) struct TabRow {
+pub(in crate::app) struct TerminalRow {
     pub id: String,
-    pub name: String,
-    pub active: bool,
+    pub title: String,
+    pub workspace: String,
+    pub focused: bool,
 }
 
 /// One order for drawing, clicking and keyboard navigation.
 #[derive(Debug, PartialEq)]
 pub(in crate::app) enum NavigatorRow {
     Workspace(WorkspaceRow),
-    Tab(TabRow),
-    Pane(usize),
+    Pane(TerminalRow),
 }
 
 pub(in crate::app) fn navigator_rows(layout: &Value, panes: &[PaneRow]) -> Vec<NavigatorRow> {
     let model = &layout["model"];
-    let layout_panes = model["panes"].as_array().map_or(&[][..], Vec::as_slice);
+    let layout_panes: HashMap<_, _> = model["panes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|pane| Some((pane["id"].as_str()?, pane)))
+        .collect();
+    let live: HashMap<_, _> = panes
+        .iter()
+        .map(|pane| (pane.pane.as_str(), pane))
+        .collect();
     let active_workspace = model["active_workspace"].as_u64().unwrap_or(0);
     let mut out = Vec::new();
     for (index, workspace) in model["workspaces"]
@@ -41,37 +51,56 @@ pub(in crate::app) fn navigator_rows(layout: &Value, panes: &[PaneRow]) -> Vec<N
         let Some(id) = workspace["id"].as_str() else {
             continue;
         };
-        let tabs = workspace["tabs"].as_array();
+        let name = opt(&workspace["name"], 120).unwrap_or_else(|| "Workspace".into());
         let active = index as u64 == active_workspace;
+        let expanded = workspace["collapsed"] != true;
         out.push(NavigatorRow::Workspace(WorkspaceRow {
             id: id.to_owned(),
-            name: opt(&workspace["name"], 120).unwrap_or_else(|| "Workspace".into()),
-            tabs: tabs.map_or(0, Vec::len),
+            name: name.clone(),
             active,
+            expanded,
         }));
-        if !active {
+        if !expanded {
             continue;
         }
         let active_tab = workspace["active_tab"].as_u64().unwrap_or(0);
-        for (index, tab) in tabs.into_iter().flatten().enumerate() {
-            let Some(id) = tab["id"].as_str() else {
-                continue;
-            };
-            let active = index as u64 == active_tab;
-            let focused = if active { tab["focus"].as_str() } else { None };
-            out.push(NavigatorRow::Tab(TabRow {
-                id: id.to_owned(),
-                name: plain(&tab_title(tab, layout_panes, focused), 120),
-                active,
-            }));
-            if active {
-                out.extend(
-                    panes
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, pane)| pane.tab == id)
-                        .map(|(index, _)| NavigatorRow::Pane(index)),
-                );
+        for (index, tab) in workspace["tabs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let selected = active && index as u64 == active_tab;
+            let mut ids = Vec::new();
+            tabstrip::collect(&tab["root"], &mut ids);
+            for id in ids {
+                let Some(pane) = layout_panes.get(id.as_str()) else {
+                    continue;
+                };
+                let title = opt(&pane["title_override"], 120)
+                    .or_else(|| {
+                        live.get(id.as_str())
+                            .map(|row| row.title.clone())
+                            .filter(|s| !tabstrip::is_generic(s))
+                    })
+                    .or_else(|| {
+                        opt(&pane["title"], 120).filter(|s| *s != id && !tabstrip::is_generic(s))
+                    })
+                    .or_else(|| opt(&tab["name"], 120).filter(|s| !tabstrip::is_generic(s)))
+                    .or_else(|| {
+                        pane["cwd"]
+                            .as_str()
+                            .map(tabstrip::cwd_name)
+                            .map(|s| plain(&s, 120))
+                    })
+                    .unwrap_or_else(|| "Terminal".into());
+                let focused = selected && tab["focus"] == id;
+                out.push(NavigatorRow::Pane(TerminalRow {
+                    id,
+                    title,
+                    workspace: name.clone(),
+                    focused,
+                }));
             }
         }
     }

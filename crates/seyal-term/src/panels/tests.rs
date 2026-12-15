@@ -123,27 +123,29 @@ fn bell_rows_sit_inside_the_dropdown() {
 fn workspace_navigator_nests_panes_and_shows_a_scroll_range() {
     let colors = ChromeColors::new(seyal_protocol::screen::Rgb(10, 10, 12), false);
     let mut state = PanelsState::new();
-    let layout_model = json!({"model": {"active_workspace": 1, "workspaces": [
-        {"id": "w1", "name": "Production"},
-        {"id": "w2", "name": "Development", "tabs": [{"id":"t1"}, {"id":"t2"}]},
+    let mut root = json!({"type":"pane", "pane":"p0"});
+    for i in 1..40 {
+        root = json!({"type":"split", "a":root, "b":{"type":"pane", "pane":format!("p{i}")}});
+    }
+    let model_panes: Vec<_> = (0..41).map(|i| json!({"id":format!("p{i}")})).collect();
+    let layout_model = json!({"model": {"active_workspace": 1, "panes":model_panes,"workspaces": [
+        {"id": "w1", "name": "Production", "tabs":[{"id":"t0","root":{"pane":"p40"}}]},
+        {"id": "w2", "name": "Development", "tabs": [{"id":"t1","root":root,"focus":"p0","zoomed":"p0"}]},
     ]}});
-    state.rows = pane_rows(&json!({"rows": (0..40)
-        .map(|i| json!({"pane": format!("p{i}"), "tab": "t1", "folder": "seyal", "focused": i == 0}))
-        .collect::<Vec<_>>()}));
-    state.navigator = navigator_rows(&layout_model, &state.rows);
+    state.navigator = navigator_rows(&layout_model, &[]);
     assert!(matches!(&state.navigator[0], NavigatorRow::Workspace(w) if w.id == "w1"));
-    assert!(matches!(&state.navigator[1], NavigatorRow::Workspace(w) if w.active));
-    assert!(matches!(&state.navigator[2], NavigatorRow::Tab(t) if t.id == "t1" && t.active));
-    assert!(matches!(state.navigator[3], NavigatorRow::Pane(0)));
-    assert!(matches!(&state.navigator[43], NavigatorRow::Tab(t) if t.id == "t2" && !t.active));
+    assert!(matches!(&state.navigator[1], NavigatorRow::Pane(p) if p.id == "p40" && !p.focused));
+    assert!(matches!(&state.navigator[2], NavigatorRow::Workspace(w) if w.active));
+    assert!(matches!(&state.navigator[3], NavigatorRow::Pane(p) if p.id == "p0" && p.focused));
+    assert!(matches!(&state.navigator[42], NavigatorRow::Pane(p) if p.id == "p39"));
     assert_eq!(state.navigator_focus(), 3);
     state.sidebar_first = usize::MAX;
     let rect = [8.0, 52.0, 220.0, 400.0];
     let layout = state.activity_view(rect).0;
-    assert_eq!(layout.rows.last().unwrap().1, 43);
+    assert_eq!(layout.rows.last().unwrap().1, 42);
     let mut scene = UiScene::default();
     draw_sidebar(&mut scene, rect, &state, [0.0, 0.0], colors);
-    assert!(scene.texts().iter().any(|t| t.text.ends_with("44 of 44")));
+    assert!(scene.texts().iter().any(|t| t.text.ends_with("43 of 43")));
     assert_eq!(
         sidebar_hit(&layout, [layout.add[0] + 2.0, layout.add[1] + 2.0]),
         Some(SidebarHit::NewWorkspace),
@@ -151,24 +153,14 @@ fn workspace_navigator_nests_panes_and_shows_a_scroll_range() {
 }
 
 #[test]
-fn screen_readers_get_named_rows_with_evidence() {
+fn screen_readers_get_changed_file_names() {
     let mut state = PanelsState::new();
-    state.rows = pane_rows(
-        &json!({"rows":[{"pane":"p1","title":"Integration shell","folder":"seyal","branch":"main","focused":true,
-        "agent":{"agent":"claude","state":"blocked","source":"claimed"}}]}),
-    );
     state.changes.files = vec![ChangedFile {
         path: "a.rs".into(),
         status: 'M',
     }];
     let panels = accessible_panels(&state, true, true);
-    assert_eq!(panels[0].label, "Panes");
-    assert_eq!(
-        panels[0].rows[0].1,
-        "Integration shell, seyal, branch main, agent claude needs input, claimed, focused"
-    );
-    assert_eq!(sidebar_row_of(panels[0].rows[0].0), Some(0));
-    assert_eq!(panels[1].rows[0].1, "Modified a.rs");
+    assert_eq!(panels[0].rows[0].1, "Modified a.rs");
     assert!(accessible_panels(&state, false, false).is_empty());
 }
 
@@ -390,7 +382,7 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
 #[test]
 fn a_block_without_height_has_no_hit_lines_so_quick_actions_stay_clickable() {
     // So short that the activity block gets no room at all.
-    let rect = [0.0, 0.0, 240.0, 210.0];
+    let rect = [0.0, 0.0, 240.0, 195.0];
     let state = busy(3, 3);
     let (layout, lines) = state.activity_view(rect);
     assert_eq!(layout.activity[3], 0.0);
@@ -509,7 +501,6 @@ fn activity_rows_have_spoken_names() {
     assert_eq!(spoken_duration(120), "2 minutes");
     assert_eq!(spoken_duration(60), "1 minute");
     let panels = accessible_panels(&state, true, false);
-    assert_eq!(panels[1].label, "Activity");
-    assert_eq!(activity_row_of(panels[1].rows[1].0), Some(1));
-    assert_eq!(sidebar_row_of(panels[1].rows[0].0), None);
+    assert_eq!(panels[0].label, "Activity");
+    assert_eq!(activity_row_of(panels[0].rows[1].0), Some(1));
 }

@@ -838,49 +838,54 @@ fn a_new_workspace_asks_for_a_name_then_activates_with_a_terminal() {
 }
 
 #[test]
-fn sidebar_switches_duplicate_workspace_names_by_id_and_opens_creation() {
+fn sidebar_expands_independent_workspaces_and_reveals_a_pane_directly() {
     let (mut app, tabs) = app_with_real_tabs(2);
     app.viewport_size = (1200, 720);
     let first = app.workspace.clone();
-    app.action("tab.activate", json!({"tab":tabs[0]}));
-    let pane = app.focused.clone();
     let second = app.call("workspace.create", json!({"name":"W"}))["workspace"]
         .as_str()
         .unwrap()
         .to_owned();
-    app.refresh_layout();
-
-    let rect = app.geometry().left_panel.unwrap();
-    let (layout, _) = app.panels.activity_view(rect);
-    let target = layout.rows.iter().find(|(_, index)| *index == 4).unwrap().0;
-    app.pointer = (f64::from(target[0] + 4.0), f64::from(target[1] + 4.0));
-    assert!(app.panel_click_at_pointer());
-    assert_eq!(app.workspace, second);
-    assert!(
-        app.panels.rows.is_empty(),
-        "empty workspace has no stale panes"
+    app.call(
+        "tab.create",
+        json!({"workspace":second, "argv":["/bin/sh","-i"]}),
     );
+    app.action("workspace.activate", json!({"workspace":second}));
+    let other_pane = app.focused.clone();
 
     app.panels.focus = Some(panels::PanelFocus::Sidebar);
     assert!(app.panel_key(&WinitKey::Named(NamedKey::Home)));
     assert!(app.panel_key(&WinitKey::Named(NamedKey::Enter)));
-    assert_eq!(app.workspace, first);
-    assert_eq!(app.tab, tabs[0]);
-    assert_eq!(app.focused, pane);
-
-    // The next tab is selectable while only the active tab's panes are expanded.
-    app.panels.focus = Some(panels::PanelFocus::Sidebar);
-    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
-    assert!(app.panel_key(&WinitKey::Named(NamedKey::Enter)));
-    assert_eq!(app.tab, tabs[1]);
+    assert_eq!(app.workspace, second);
+    assert_eq!(app.focused, other_pane);
     assert_eq!(
-        app.panels
-            .navigator
-            .iter()
-            .filter(|row| matches!(row, panels::NavigatorRow::Pane(_)))
-            .count(),
-        1
+        app.panels.navigator_len(),
+        3,
+        "only the first workspace collapsed"
     );
+    assert_eq!(app.panels.sidebar_sel, 0);
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::Enter)));
+    assert_eq!(
+        app.panels.navigator_len(),
+        5,
+        "both workspaces can be expanded"
+    );
+
+    let rect = app.geometry().left_panel.unwrap();
+    let target = app
+        .panels
+        .activity_view(rect)
+        .0
+        .rows
+        .iter()
+        .find(|(_, i)| *i == 2)
+        .unwrap()
+        .0;
+    app.pointer = (f64::from(target[0] + 4.0), f64::from(target[1] + 4.0));
+    assert!(app.panel_click_at_pointer());
+    assert_eq!(app.workspace, first);
+    assert_eq!(app.tab, tabs[1]);
+    assert_eq!(Some(app.focused.clone()), pane_of_tab(&app, &tabs[1]));
 
     let add = app.panels.activity_view(rect).0.add;
     app.pointer = (f64::from(add[0] + 4.0), f64::from(add[1] + 4.0));

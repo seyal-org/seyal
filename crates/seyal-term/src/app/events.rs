@@ -199,9 +199,7 @@ impl ApplicationHandler<UserEvent> for App {
                         && request.action == Action::Click
                         && matches!(self.overlay, Overlay::None | Overlay::Work) =>
                 {
-                    if let Some(index) = panels::sidebar_row_of(request.target_node.0) {
-                        self.focus_row(index);
-                    } else if request.target_node == accessibility::A11Y_NEW_WORKSPACE
+                    if request.target_node == accessibility::A11Y_NEW_WORKSPACE
                         && self.geometry().left_panel.is_some()
                     {
                         self.new_workspace_prompt();

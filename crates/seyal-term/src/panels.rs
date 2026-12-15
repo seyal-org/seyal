@@ -27,8 +27,8 @@ pub(super) const SIDEBAR_MIN_WINDOW: f32 = 700.0;
 pub(super) const RIGHT_MIN_WINDOW: f32 = 980.0;
 const NONE: UiColor = [0; 4];
 
-const SIDEBAR_ROW: f32 = 33.0;
-const SIDEBAR_PITCH: f32 = 34.0;
+const SIDEBAR_ROW: f32 = 26.0;
+const SIDEBAR_PITCH: f32 = 27.0;
 const LIST_ROW: f32 = 22.0;
 const DIFF_LINE: f32 = 15.0;
 const MAX_DIFF_LINES: usize = 4000;
@@ -1025,8 +1025,7 @@ impl PanelsState {
             .iter()
             .rposition(|row| match row {
                 NavigatorRow::Workspace(workspace) => workspace.active,
-                NavigatorRow::Tab(tab) => tab.active,
-                NavigatorRow::Pane(i) => self.rows[*i].focused,
+                NavigatorRow::Pane(pane) => pane.focused,
             })
             .unwrap_or(0)
     }
@@ -1224,7 +1223,6 @@ fn age_text(secs: u64) -> String {
 
 // ------------------------------------------------------------ accessibility
 
-const A11Y_SIDEBAR: u64 = 0x7000_0000;
 const A11Y_ACTIVITY: u64 = 0x7000_4000;
 const A11Y_RIGHT: u64 = 0x7000_8000;
 
@@ -1233,13 +1231,6 @@ pub(super) struct AccessiblePanel {
     pub id: u64,
     pub label: String,
     pub rows: Vec<(u64, String, bool)>,
-}
-
-/// The sidebar row a node id names, if it is one.
-pub(super) fn sidebar_row_of(id: u64) -> Option<usize> {
-    id.checked_sub(A11Y_SIDEBAR + 1)
-        .filter(|n| *n < 0x3fff)
-        .map(|n| n as usize)
 }
 
 fn status_word(status: char) -> &'static str {
@@ -1326,37 +1317,6 @@ pub(super) fn accessible_panels(
 ) -> Vec<AccessiblePanel> {
     let mut out = Vec::new();
     if left {
-        let rows = state
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(i, r)| {
-                let mut text = r.title.clone();
-                if r.title != r.folder {
-                    text.push_str(&format!(", {}", r.folder));
-                }
-                if let Some(branch) = &r.branch {
-                    text.push_str(&format!(", branch {branch}"));
-                }
-                if let Some(agent) = &r.agent {
-                    text.push_str(&format!(
-                        ", agent {} {}, {}",
-                        agent.name,
-                        state_text(&agent.state).to_lowercase(),
-                        evidence_text(&agent.source).to_lowercase()
-                    ));
-                }
-                if r.focused {
-                    text.push_str(", focused");
-                }
-                (A11Y_SIDEBAR + 1 + i as u64, text, r.focused)
-            })
-            .collect();
-        out.push(AccessiblePanel {
-            id: A11Y_SIDEBAR,
-            label: "Panes".into(),
-            rows,
-        });
         let activity: Vec<_> = accessible_activity(&state.activity)
             .into_iter()
             .enumerate()

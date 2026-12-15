@@ -9,13 +9,13 @@ pub(crate) const TAB_MIN_WIDTH: f32 = 96.0;
 pub(crate) const TAB_MAX_WIDTH: f32 = 168.0;
 pub(crate) const CLOSE_SIZE: f32 = 18.0;
 
-fn is_generic(name: &str) -> bool {
+pub(super) fn is_generic(name: &str) -> bool {
     let name = name.trim();
     name.is_empty() || name.eq_ignore_ascii_case("terminal") || name.eq_ignore_ascii_case("shell")
 }
 
 /// The last path component, or `~` / `/` for a home or root directory.
-fn cwd_name(cwd: &str) -> String {
+pub(super) fn cwd_name(cwd: &str) -> String {
     let trimmed = cwd.trim_end_matches('/');
     if trimmed.is_empty() {
         return "/".into();
@@ -28,7 +28,7 @@ fn cwd_name(cwd: &str) -> String {
     trimmed.rsplit('/').next().unwrap_or(trimmed).to_owned()
 }
 
-fn collect(node: &Value, out: &mut Vec<String>) {
+pub(super) fn collect(node: &Value, out: &mut Vec<String>) {
     if let Some(pane) = node["pane"].as_str() {
         out.push(pane.to_owned());
     } else if node["type"] == "split" {
