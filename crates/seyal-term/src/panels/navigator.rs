@@ -9,6 +9,7 @@ use std::collections::HashMap;
 pub(in crate::app) struct WorkspaceRow {
     pub id: String,
     pub name: String,
+    pub directory: Option<String>,
     pub active: bool,
     pub expanded: bool,
 }
@@ -67,6 +68,7 @@ pub(in crate::app) fn navigator_rows(layout: &Value, panes: &[PaneRow]) -> Vec<N
         out.push(NavigatorRow::Workspace(WorkspaceRow {
             id: id.to_owned(),
             name: name.clone(),
+            directory: opt(&workspace["cwd"], 256),
             active,
             expanded,
         }));

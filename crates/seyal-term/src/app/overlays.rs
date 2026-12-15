@@ -10,7 +10,9 @@ impl App {
             self.attention_focused = false;
             self.attention_query.clear();
             self.attention_shown_at = None;
-            if self.motion_allowed() && self.overlay != Overlay::None {
+            if self.motion_allowed()
+                && !matches!(self.overlay, Overlay::None | Overlay::WorkspaceMenu)
+            {
                 self.popover_transition = Some((Instant::now(), false));
             } else {
                 self.overlay = Overlay::None;
@@ -21,7 +23,8 @@ impl App {
             if next == Overlay::Attention {
                 self.attention_shown_at = Some(Instant::now());
             }
-            self.popover_transition = self.motion_allowed().then_some((Instant::now(), true));
+            self.popover_transition = (self.motion_allowed() && next != Overlay::WorkspaceMenu)
+                .then_some((Instant::now(), true));
         }
         self.force_dirty = true;
     }
@@ -37,13 +40,23 @@ impl App {
     }
     /// Asks for the active workspace's new name, starting from the current one.
     pub(super) fn rename_workspace_prompt(&mut self) {
-        let current = self.active_workspace_name();
-        self.ask_workspace_name(
-            "workspace.rename",
-            json!({"workspace":self.workspace}),
-            current,
-        );
+        self.rename_workspace_at(&self.workspace.clone());
     }
+
+    pub(super) fn rename_workspace_at(&mut self, id: &str) {
+        let Some(name) = self.last_layout["model"]["workspaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|workspace| workspace["id"] == id)
+            .and_then(|workspace| workspace["name"].as_str())
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        self.ask_workspace_name("workspace.rename", json!({"workspace":id}), name);
+    }
+    #[cfg(test)]
     pub(super) fn active_workspace_name(&self) -> String {
         self.last_layout["model"]["workspaces"]
             .as_array()
@@ -54,7 +67,7 @@ impl App {
     }
     fn ask_workspace_name(&mut self, action: &str, preset: Value, initial: String) {
         self.set_overlay(Overlay::Palette);
-        self.param_fields = parse_param_fields("{name}");
+        self.param_fields = parse_param_fields("{name:string}");
         self.param_index = 0;
         self.param_values = preset.as_object().cloned().unwrap_or_default();
         self.pending_action = Some(action.to_owned());
@@ -68,6 +81,8 @@ impl App {
         self.param_fields.clear();
         self.reset_palette_items();
         self.query = "workspace".into();
+        self.filtered
+            .retain(|action| action_matches(action, &self.query));
         self.selected = 0;
         self.set_overlay(Overlay::Palette);
         self.force_dirty = true;
@@ -76,6 +91,13 @@ impl App {
         match name.as_str() {
             "workspace.create" => return self.new_workspace_prompt(),
             "workspace.rename" => return self.rename_workspace_prompt(),
+            "workspace.close" => {
+                return self.confirm_action(
+                    "workspace.close",
+                    "workspace",
+                    &self.workspace.clone(),
+                );
+            }
             _ => {}
         }
         // A tab or agent entry runs its own action at once.
@@ -486,6 +508,9 @@ pub(super) fn parse_param_value(input: &str, hint: Option<&str>) -> Value {
     let text = input.trim();
     if let Some(hint) = hint {
         let hint = hint.trim();
+        if hint == "string" {
+            return json!(text);
+        }
         if hint == "bool" {
             return Value::Bool(matches!(
                 text.to_ascii_lowercase().as_str(),

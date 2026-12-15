@@ -997,6 +997,23 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
     {
         return;
     }
+    if app.overlay == Overlay::WorkspaceMenu {
+        if let Some((_, anchor)) = &app.panels.workspace_menu {
+            scene.start_overlay();
+            scene.start_popover();
+            let colors = ChromeColors::new(app.current_theme.background, app.os_high_contrast);
+            super::panels::draw_workspace_menu(
+                scene,
+                *anchor,
+                width,
+                height,
+                app.logical_pointer(),
+                app.selected,
+                colors,
+            );
+        }
+        return;
+    }
     if app.overlay == Overlay::Bell {
         scene.start_overlay();
         scene.start_popover();

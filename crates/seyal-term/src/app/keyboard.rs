@@ -621,6 +621,10 @@ impl App {
             self.sync();
             return;
         }
+        if self.overlay == Overlay::WorkspaceMenu {
+            self.workspace_menu_key(&key);
+            return;
+        }
         if self.overlay == Overlay::Bell {
             self.bell_key(&key);
             return;

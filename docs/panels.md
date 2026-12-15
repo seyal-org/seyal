@@ -16,8 +16,11 @@ window side; both have tests).
 
 - **Workspace tree.** Each expanded workspace shows its panes directly, including panes in other
   tabs. Click a workspace heading to expand or collapse it. Click a pane to open its workspace and
-  tab and focus the pane. The workspace row marks agents that need input or have unseen completions.
-  Agents and Background remain global.
+  tab and focus the pane. Right-click a workspace heading to rename or delete that workspace.
+  Delete opens the existing confirmation with the affected workspace and shell count.
+- **Sidebar details.** A workspace shows its configured directory when available. The active
+  workspace shows the focused pane's folder and Git branch when known. Agent rows show their state
+  and workspace beneath the agent name. Agents and Background remain global.
 - **Auto-show.** `ui.right_panel = auto` (default) shows the right panel while the focused pane has an
   agent or its repository has changes. `hidden` / `changes` / `files` pin it.
 - **Narrow windows** have no sidebar (under 700 px) and no right panel (under 980 px).

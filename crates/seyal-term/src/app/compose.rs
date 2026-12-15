@@ -674,6 +674,7 @@ impl App {
                     approvable,
                     focused: self.attention_focused,
                 },
+                Overlay::WorkspaceMenu => AccessibleOverlay::WorkspaceMenu(self.selected),
                 Overlay::Confirm => self
                     .confirm
                     .as_ref()

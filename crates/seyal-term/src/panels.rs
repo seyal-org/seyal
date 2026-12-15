@@ -16,12 +16,12 @@ use serde_json::{Value, json};
 mod draw;
 #[path = "panels/navigator.rs"]
 mod navigator;
-pub(super) use navigator::{NavigatorRow, navigator_rows};
+pub(super) use navigator::{NavigatorRow, WorkspaceRow, navigator_rows};
 #[cfg(test)]
 #[path = "panels/tests.rs"]
 mod tests;
 use self::draw::*;
-pub(super) use self::draw::{draw_right, draw_sidebar};
+pub(super) use self::draw::{draw_right, draw_sidebar, draw_workspace_menu};
 use super::agent_ui::draw_dot;
 pub(super) const SIDEBAR_MIN_WINDOW: f32 = 700.0;
 pub(super) const RIGHT_MIN_WINDOW: f32 = 980.0;
@@ -766,6 +766,20 @@ pub(super) fn sidebar_hit(layout: &SidebarLayout, point: Point) -> Option<Sideba
         .or_else(|| contains(layout.header, point).then_some(SidebarHit::Header))
 }
 
+pub(super) fn workspace_menu_layout(anchor: Point, width: f32, height: f32) -> (Rect, [Rect; 2]) {
+    let w = 184.0_f32.min(width);
+    let h = 62.0;
+    let x = anchor[0].clamp(0.0, (width - w).max(0.0));
+    let y = anchor[1].clamp(0.0, (height - h).max(0.0));
+    (
+        [x, y, w, h],
+        [
+            [x + 4.0, y + 4.0, w - 8.0, 26.0],
+            [x + 4.0, y + 31.0, w - 8.0, 26.0],
+        ],
+    )
+}
+
 /// Rectangle of line `i` of the activity block.
 pub(super) fn act_line_rect(layout: &SidebarLayout, i: usize) -> Rect {
     let [x, y, w, _] = layout.activity;
@@ -908,6 +922,7 @@ impl FilesView {
 
 pub(super) struct PanelsState {
     pub sidebar_on: bool,
+    pub workspace_menu: Option<(String, Point)>,
     pub pref: RightPref,
     pub mode: RightMode,
     pub rows: Vec<PaneRow>,
@@ -943,6 +958,7 @@ impl PanelsState {
     pub(crate) fn new() -> Self {
         Self {
             sidebar_on: true,
+            workspace_menu: None,
             pref: RightPref::Auto,
             mode: RightMode::Changes,
             rows: Vec::new(),
@@ -989,6 +1005,19 @@ impl PanelsState {
                 NavigatorRow::Pane(pane) => pane.focused,
             })
             .unwrap_or(0)
+    }
+
+    pub(super) fn workspace_detail(&self, workspace: &WorkspaceRow) -> Option<String> {
+        if workspace.active
+            && let Some(row) = self.focused_row()
+            && let Some(branch) = &row.branch
+        {
+            return Some(format!("{} · {branch}", row.folder));
+        }
+        workspace
+            .directory
+            .as_ref()
+            .map(|path| shorten_path(path, 36))
     }
 
     pub(super) fn workspace_attention(&self, workspace: &str) -> Option<Dot> {

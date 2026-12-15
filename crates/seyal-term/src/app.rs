@@ -197,6 +197,7 @@ enum Overlay {
     Confirm,
     /// The bell's list: agents that need a person or finished.
     Bell,
+    WorkspaceMenu,
 }
 enum UserEvent {
     ActionComplete(String, Value),

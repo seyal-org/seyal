@@ -65,14 +65,26 @@ fn draw_workspace(
         false,
     );
     icon(scene, [x + 28.0, y + h * 0.5], Icon::Folder, colors.text);
+    let detail = state.workspace_detail(workspace);
+    let (title_y, title_h) = if detail.is_some() { (y, 14.0) } else { (y, h) };
     label(
         scene,
-        [x + 41.0, y, w - 62.0, h],
+        [x + 41.0, title_y, w - 62.0, title_h],
         &workspace.name,
         13.0,
         colors.text,
         true,
     );
+    if let Some(detail) = detail {
+        label(
+            scene,
+            [x + 41.0, y + 14.0, w - 62.0, h - 14.0],
+            &detail,
+            10.0,
+            colors.muted,
+            false,
+        );
+    }
     if let Some(dot) = state.workspace_attention(&workspace.id) {
         draw_dot(
             scene,
@@ -283,31 +295,38 @@ pub(in crate::app) fn draw_sidebar(
                 }
             }
             ActLine::Agent {
-                name, dot, depth, ..
+                name,
+                dot,
+                depth,
+                place,
             } => {
                 let ind = 10.0 + f32::from(*depth) * 12.0;
                 draw_dot(scene, [x + ind, y + h * 0.5 - 4.0, 8.0, 8.0], *dot, colors);
-                let word = dot.word();
-                let word_w = 62.0;
-                label(
-                    scene,
-                    [x + ind + 16.0, y, w - ind - 16.0 - word_w - 6.0, h],
-                    name,
-                    12.0,
-                    colors.text,
-                    *dot == Dot::Blocked,
+                let workspace = place.as_ref().and_then(|place| {
+                    state.navigator.iter().find_map(|row| match row {
+                        NavigatorRow::Workspace(w) if w.id == place.workspace => {
+                            Some(w.name.as_str())
+                        }
+                        _ => None,
+                    })
+                });
+                let detail = workspace.map_or_else(
+                    || dot.word().to_owned(),
+                    |name| format!("{} · {name}", dot.word()),
                 );
+                let text = [x + ind + 16.0, y, w - ind - 22.0, 13.0];
+                label(scene, text, name, 12.0, colors.text, *dot == Dot::Blocked);
                 label(
                     scene,
-                    [x + w - word_w - 6.0, y, word_w, h],
-                    word,
-                    10.5,
+                    [text[0], y + 13.0, text[2], h - 13.0],
+                    &detail,
+                    10.0,
                     if *dot == Dot::Blocked {
                         colors.danger
                     } else {
                         colors.muted
                     },
-                    *dot == Dot::Blocked,
+                    false,
                 );
             }
             ActLine::Sub { kind, .. } => label(
@@ -359,6 +378,41 @@ pub(in crate::app) fn draw_sidebar(
                 false,
             ),
         }
+    }
+}
+
+pub(in crate::app) fn draw_workspace_menu(
+    scene: &mut UiScene,
+    anchor: Point,
+    width: f32,
+    height: f32,
+    pointer: Point,
+    selected: usize,
+    colors: ChromeColors,
+) {
+    let (frame, rows) = workspace_menu_layout(anchor, width, height);
+    shape(scene, frame, 8.0, colors.bar, colors.border);
+    for (index, (rect, title)) in rows
+        .into_iter()
+        .zip(["Rename workspace…", "Delete workspace…"])
+        .enumerate()
+    {
+        if contains(rect, pointer) || selected == index {
+            shape(scene, rect, 5.0, colors.surface, NONE);
+        }
+        let [x, y, w, h] = rect;
+        label(
+            scene,
+            [x + 8.0, y, w - 16.0, h],
+            title,
+            12.0,
+            if index == 1 {
+                colors.danger
+            } else {
+                colors.text
+            },
+            false,
+        );
     }
 }
 

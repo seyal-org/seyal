@@ -197,6 +197,14 @@ impl ApplicationHandler<UserEvent> for App {
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
+                        && self.overlay == Overlay::WorkspaceMenu
+                        && matches!(request.target_node.0, 9 | 10) =>
+                {
+                    self.finish_workspace_menu(Some((request.target_node.0 - 9) as usize));
+                }
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
                         && matches!(self.overlay, Overlay::None | Overlay::Work) =>
                 {
                     if request.target_node == accessibility::A11Y_NEW_WORKSPACE
@@ -353,6 +361,11 @@ impl ApplicationHandler<UserEvent> for App {
             } => {
                 self.left_press();
             }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } => self.open_workspace_row_menu(),
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Middle,

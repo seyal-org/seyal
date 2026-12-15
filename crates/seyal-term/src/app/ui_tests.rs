@@ -903,6 +903,66 @@ fn sidebar_expands_independent_workspaces_and_reveals_a_pane_directly() {
 }
 
 #[test]
+fn workspace_context_menu_targets_an_inactive_workspace_with_the_same_name() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.animations = false;
+    app.viewport_size = (1200, 720);
+    let active = app.workspace.clone();
+    let inactive = app.call("workspace.create", json!({"name":"W"}))["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.refresh_layout();
+
+    let open = |app: &mut App| {
+        let rect = app.geometry().left_panel.unwrap();
+        let (layout, _) = app.panels.activity_view(rect);
+        let (row, _) = layout.rows.iter().find(|(_, index)| {
+            matches!(&app.panels.navigator[*index], panels::NavigatorRow::Workspace(w) if w.id == inactive)
+        }).unwrap();
+        app.pointer = (f64::from(row[0] + 2.0), f64::from(row[1] + 2.0));
+        app.open_workspace_row_menu();
+        assert!(app.overlay == Overlay::WorkspaceMenu);
+    };
+
+    open(&mut app);
+    app.workspace_menu_key(&WinitKey::Named(NamedKey::Enter));
+    assert_eq!(app.param_values["workspace"], inactive);
+    app.query = "2026".into();
+    app.accept_param_field();
+    app.refresh_layout();
+    assert_eq!(app.active_workspace_name(), "W");
+
+    open(&mut app);
+    app.workspace_menu_key(&WinitKey::Named(NamedKey::ArrowDown));
+    app.workspace_menu_key(&WinitKey::Named(NamedKey::Enter));
+    let card = app.confirm.as_ref().unwrap();
+    assert_eq!(card.subject, "2026");
+    assert_eq!(
+        card.accepted_params(),
+        json!({"workspace":inactive,"confirm":true})
+    );
+    app.close_confirm(false);
+    open(&mut app);
+    let (_, anchor) = app.panels.workspace_menu.as_ref().unwrap();
+    let [_, _, w, h] = app.geometry().viewport;
+    let delete = panels::workspace_menu_layout(*anchor, w, h).1[1];
+    app.pointer = (f64::from(delete[0] + 2.0), f64::from(delete[1] + 2.0));
+    app.left_press();
+    assert!(app.overlay == Overlay::Confirm);
+    app.close_confirm(true);
+    app.refresh_layout();
+    assert_eq!(app.workspace, active);
+    assert_eq!(
+        app.last_layout["model"]["workspaces"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
 fn rename_starts_from_the_current_name() {
     let (mut app, _) = app_with_real_tabs(1);
     app.rename_workspace_prompt();

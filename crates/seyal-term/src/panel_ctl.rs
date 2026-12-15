@@ -506,6 +506,67 @@ impl App {
             .any(|r| contains(r, point))
     }
 
+    pub(super) fn open_workspace_row_menu(&mut self) {
+        if !matches!(self.overlay, Overlay::None | Overlay::WorkspaceMenu) {
+            return;
+        }
+        let anchor = self.logical_pointer();
+        let target = self.geometry().left_panel.and_then(|rect| {
+            let layout = self.panels.activity_view(rect).0;
+            if let Some(SidebarHit::Row(index)) = sidebar_hit(&layout, anchor)
+                && let Some(NavigatorRow::Workspace(workspace)) = self.panels.navigator.get(index)
+            {
+                return Some(workspace.id.clone());
+            }
+            None
+        });
+        if let Some(target) = target {
+            self.panels.workspace_menu = Some((target, anchor));
+            self.selected = 0;
+            self.set_overlay(Overlay::WorkspaceMenu);
+        } else if self.overlay == Overlay::WorkspaceMenu {
+            self.set_overlay(Overlay::None);
+        }
+        self.sync();
+    }
+
+    pub(super) fn workspace_menu_click(&mut self) {
+        let choice = self.panels.workspace_menu.as_ref().and_then(|(_, anchor)| {
+            let [_, _, w, h] = self.geometry().viewport;
+            super::panels::workspace_menu_layout(*anchor, w, h)
+                .1
+                .iter()
+                .position(|rect| contains(*rect, self.logical_pointer()))
+        });
+        self.finish_workspace_menu(choice);
+    }
+
+    pub(super) fn workspace_menu_key(&mut self, key: &WinitKey) {
+        match key {
+            WinitKey::Named(NamedKey::Escape) => self.finish_workspace_menu(None),
+            WinitKey::Named(NamedKey::Enter) => self.finish_workspace_menu(Some(self.selected)),
+            WinitKey::Named(NamedKey::ArrowDown | NamedKey::ArrowUp | NamedKey::Tab) => {
+                self.selected = 1 - self.selected.min(1);
+                self.force_dirty = true;
+                self.sync();
+            }
+            _ => {}
+        }
+    }
+
+    pub(super) fn finish_workspace_menu(&mut self, choice: Option<usize>) {
+        let target = self.panels.workspace_menu.take().map(|(id, _)| id);
+        self.set_overlay(Overlay::None);
+        if let Some(id) = target {
+            match choice {
+                Some(0) => self.rename_workspace_at(&id),
+                Some(1) => self.confirm_action("workspace.close", "workspace", &id),
+                _ => {}
+            }
+        }
+        self.sync();
+    }
+
     /// A press inside a panel. True when the panel took it.
     pub(super) fn panel_click_at_pointer(&mut self) -> bool {
         if !matches!(self.overlay, Overlay::None | Overlay::Work) {

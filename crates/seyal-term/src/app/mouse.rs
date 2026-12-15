@@ -61,7 +61,8 @@ impl App {
         self.force_dirty |= toolbar_changed
             || self.header_control_at(old) != self.header_control_at(new)
             || self.panel_contains(old)
-            || self.panel_contains(new);
+            || self.panel_contains(new)
+            || self.overlay == Overlay::WorkspaceMenu;
     }
     pub(super) fn divider_at_pointer(&self) -> Option<DividerHit> {
         if !matches!(self.overlay, Overlay::None | Overlay::Work) {
@@ -419,6 +420,10 @@ pub(super) fn drop_edge(x: f32, y: f32) -> &'static str {
 
 impl App {
     pub(super) fn left_press(&mut self) {
+        if self.overlay == Overlay::WorkspaceMenu {
+            self.workspace_menu_click();
+            return;
+        }
         if self.overlay == Overlay::Confirm {
             self.confirm_click();
             return;

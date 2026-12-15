@@ -95,6 +95,7 @@ pub(super) enum AccessibleOverlay<'a> {
         focused: bool,
     },
     Confirm(&'a confirm::Confirm),
+    WorkspaceMenu(usize),
 }
 pub(super) fn accessibility_tree(
     ids: &mut AccessibilityIds,
@@ -263,6 +264,25 @@ pub(super) fn accessibility_tree(
                 focus = label_id;
             }
         }
+        AccessibleOverlay::WorkspaceMenu(selected) => {
+            let menu_id = NodeId(8);
+            let mut menu = Node::new(Role::Menu);
+            menu.set_label("Workspace actions");
+            let options = [NodeId(9), NodeId(10)];
+            menu.set_children(options);
+            for (id, title) in options
+                .into_iter()
+                .zip(["Rename workspace", "Delete workspace"])
+            {
+                let mut item = Node::new(Role::MenuItem);
+                item.set_label(title);
+                item.add_action(Action::Click);
+                nodes.push((id, item));
+            }
+            nodes.push((menu_id, menu));
+            children.push(menu_id);
+            focus = options[selected.min(1)];
+        }
         AccessibleOverlay::Confirm(card) => {
             let dialog_id = NodeId::from(7u64);
             let cancel_id = NodeId::from(8u64);
@@ -404,6 +424,9 @@ impl AccessibilityIds {
                 panels::NavigatorRow::Workspace(w) => {
                     let expansion = if w.expanded { "expanded" } else { "collapsed" };
                     let mut name = format!("Workspace {}, {expansion}", w.name);
+                    if let Some(detail) = state.workspace_detail(w) {
+                        name.push_str(&format!(", {detail}"));
+                    }
                     if let Some(dot) = state.workspace_attention(&w.id) {
                         name.push_str(&format!(", agent {}", dot.word()));
                     }
