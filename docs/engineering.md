@@ -36,7 +36,7 @@ Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), 
 
 Pull requests and pushes to `main` run hygiene, the supply-chain gate, advisory reporting, and
 the fast hermetic suite on Linux x86-64. The full workflow runs nightly at 03:23 UTC on the
-default branch and on manual dispatch. It runs the full hermetic suite on Linux and macOS
+default branch, on manual dispatch, and on PRs labeled `full-ci`. It runs the full hermetic suite on Linux and macOS
 (x86-64 and Arm64), the protocol crate tests on Windows (x86-64 and Arm64), and the Linux
 soak smoke test (`make soak-smoke`). If the blocking checks pass, the full workflow builds,
 checksums, and uploads packages for all four Linux and macOS targets.

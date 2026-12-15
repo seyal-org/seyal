@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   schedule:
     - cron: '23 3 * * *'
   workflow_dispatch:
@@ -43,7 +44,7 @@ jobs:
       fail-fast: false
       matrix:
         # macos-15 is arm64; macos-15-intel is x64. Both use macOS 15 for Zig 0.15.2.
-        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-24.04","ubuntu-24.04-arm","macos-15","macos-15-intel"]' || '["ubuntu-24.04"]') }}
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && '["ubuntu-24.04","ubuntu-24.04-arm","macos-15","macos-15-intel"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     permissions:
@@ -74,7 +75,7 @@ jobs:
           printf 'SEYAL_BROWSER=%s\n' "$browser" >> "$GITHUB_ENV"
       - name: Hermetic tests
         env:
-          TEST_TIER: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'full' || 'fast' }}
+          TEST_TIER: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')) && 'full' || 'fast' }}
         run: scripts/test.sh "$TEST_TIER"
 
   independence:
@@ -92,7 +93,7 @@ jobs:
 
   # The wire protocol is portable. The runtime and client require Unix sockets and PTYs.
   windows-protocol:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     strategy:
       fail-fast: false
       matrix:
@@ -108,7 +109,7 @@ jobs:
       - run: cargo test --release --locked -p seyal-protocol
 
   package:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     needs: [hygiene, test, independence, windows-protocol, supply-chain, soak-smoke]
     strategy:
       fail-fast: false
@@ -144,7 +145,7 @@ jobs:
 
   # Leaks: a 60 s run of the sustained-load scenarios (docs/fuzzing.md); fails on growth past budget.
   soak-smoke:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
