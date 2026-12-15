@@ -375,7 +375,7 @@ mod tests {
         let p = parse(&starter_text());
         assert!(p.problems.is_empty(), "{:?}", p.problems);
         assert!(p.values.is_empty() && p.keys.is_empty());
-        let doc = include_str!("../../docs/config.example.toml");
+        let doc = include_str!("../../../docs/config.example.toml");
         assert_eq!(doc, starter_text(), "regenerate docs/config.example.toml");
         let every: String = starter_text()
             .lines()
