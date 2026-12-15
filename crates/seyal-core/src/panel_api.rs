@@ -295,15 +295,21 @@ impl Runtime {
             if let Some(session) = session {
                 let (child, foreground) = if remote { (None, None) } else { session.pids() };
                 if inspect
-                    && let Some(name) = foreground.and_then(|group| process::foreground_name(group, &members))
+                    && let Some(name) =
+                        foreground.and_then(|group| process::foreground_name(group, &members))
                 {
                     row["process"] = json!(name);
                 }
                 let (shell, exit) = session.process_evidence();
-                let foreground_job = foreground.is_some_and(|group| u32::try_from(group).ok() != child);
+                let foreground_job =
+                    foreground.is_some_and(|group| u32::try_from(group).ok() != child);
                 let approval = !approvals.is_empty() && approvals.contains(&(pane, sid.to_owned()));
                 if let Some((status, source)) = process::status(
-                    shell, exit.filter(|_| !remote), foreground_job, pane_agent, approval
+                    shell,
+                    exit.filter(|_| !remote),
+                    foreground_job,
+                    pane_agent,
+                    approval,
                 ) {
                     row["process_status"] = json!(status);
                     row["process_status_source"] = json!(source);

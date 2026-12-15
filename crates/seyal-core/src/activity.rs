@@ -531,7 +531,10 @@ impl Runtime {
     /// changes agent state.
     pub(crate) fn activity_view(self: &Arc<Self>, agents: &[Value], processes: bool) -> Value {
         let snapshot = processes.then(process_snapshot);
-        self.activity_view_with_table(agents, snapshot.as_ref().map(|s| s.as_deref().map(Vec::as_slice)))
+        self.activity_view_with_table(
+            agents,
+            snapshot.as_ref().map(|s| s.as_deref().map(Vec::as_slice)),
+        )
     }
 
     /// The existing activity view may share one table with foreground pane inspection.

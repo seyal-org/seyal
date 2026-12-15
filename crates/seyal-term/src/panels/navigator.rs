@@ -20,11 +20,13 @@ pub(in crate::app) struct WorkspaceRow {
 #[derive(Debug, PartialEq)]
 pub(in crate::app) struct TabRow {
     pub id: String,
+    pub workspace: String,
     pub title: String,
     pub active: bool,
     pub expanded: bool,
     pub pane_count: usize,
     pub status: Option<Status>,
+    pub persistent_disclosure: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -136,10 +138,16 @@ pub(in crate::app) fn navigator_rows(
             let Some(tab_id) = tab["id"].as_str() else {
                 continue;
             };
-            let disclosed = tab_disclosure.get(tab_id).copied();
-            if let Some(disclosed) = disclosed {
-                kept.insert(tab_id.to_owned(), disclosed);
-            }
+            let persistent_disclosure = tab.get("collapsed").is_some();
+            let disclosed = if persistent_disclosure {
+                tab["collapsed"].as_bool().map(|collapsed| !collapsed)
+            } else {
+                let disclosed = tab_disclosure.get(tab_id).copied();
+                if let Some(disclosed) = disclosed {
+                    kept.insert(tab_id.to_owned(), disclosed);
+                }
+                disclosed
+            };
             if !expanded {
                 continue;
             }
@@ -154,11 +162,13 @@ pub(in crate::app) fn navigator_rows(
                 .max_by_key(|status| status.priority());
             out.push(NavigatorRow::Tab(TabRow {
                 id: tab_id.to_owned(),
+                workspace: id.to_owned(),
                 title: tabstrip::tab_title(tab, pane_values, tab["focus"].as_str()),
                 active: selected,
                 expanded: tab_expanded,
                 pane_count: ids.len(),
                 status,
+                persistent_disclosure,
             }));
             if !tab_expanded {
                 continue;

@@ -1091,9 +1091,7 @@ fn should_notify_agent_transition(previous: Option<&str>, next: &str, focused: b
 }
 
 fn display_cwd(path: &str) -> String {
-    if let Ok(home) = std::env::var("HOME")
-        && let Ok(relative) = std::path::Path::new(path).strip_prefix(&home)
-    {
+    if let Some(relative) = tabstrip::home_relative_path(path) {
         return if relative.as_os_str().is_empty() {
             "~".into()
         } else {

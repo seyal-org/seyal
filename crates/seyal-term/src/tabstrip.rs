@@ -12,15 +12,12 @@ pub(super) fn is_generic(name: &str) -> bool {
     name.is_empty() || name.eq_ignore_ascii_case("terminal") || name.eq_ignore_ascii_case("shell")
 }
 
-pub(super) fn is_home_path(path: &str) -> bool {
+pub(super) fn home_relative_path(path: &str) -> Option<&std::path::Path> {
     use std::{
         path::{Path, PathBuf},
         sync::OnceLock,
     };
     static HOME_PATHS: OnceLock<Option<(PathBuf, Option<PathBuf>)>> = OnceLock::new();
-    if path.trim_end_matches('/') == "~" {
-        return true;
-    }
     let home = HOME_PATHS.get_or_init(|| {
         let home = PathBuf::from(std::env::var_os("HOME")?);
         if home.as_os_str().is_empty() {
@@ -29,10 +26,16 @@ pub(super) fn is_home_path(path: &str) -> bool {
         let resolved = home.canonicalize().ok();
         Some((home, resolved))
     });
-    home.as_ref().is_some_and(|(configured, resolved)| {
-        let path = Path::new(path);
-        path == configured || resolved.as_deref() == Some(path)
-    })
+    let path = Path::new(path);
+    let (configured, resolved) = home.as_ref()?;
+    path.strip_prefix(configured)
+        .ok()
+        .or_else(|| path.strip_prefix(resolved.as_deref()?).ok())
+}
+
+pub(super) fn is_home_path(path: &str) -> bool {
+    path.trim_end_matches('/') == "~"
+        || home_relative_path(path).is_some_and(|relative| relative.as_os_str().is_empty())
 }
 
 /// The last path component, or `~` / `/` for a home or root directory.

@@ -200,10 +200,12 @@ pub fn resolve(
         .filter(|(key, _)| *key == "theme")
         .last()
         .and_then(|(_, value)| {
-            value.split(',').find_map(|part| match part.split_once(':') {
-                Some((mode, name)) => (mode.trim() == wanted).then_some(name.trim()),
-                None => Some(part.trim()),
-            })
+            value
+                .split(',')
+                .find_map(|part| match part.split_once(':') {
+                    Some((mode, name)) => (mode.trim() == wanted).then_some(name.trim()),
+                    None => Some(part.trim()),
+                })
         })
         .and_then(theme_file);
     crate::themes::follow_config(base, config, named.as_deref())

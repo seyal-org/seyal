@@ -437,9 +437,13 @@ pub fn import(text: &str, format: Option<&str>) -> Result<Imported, String> {
         json!({"slot": "foreground", "rgb": theme.foreground}),
         json!({"slot": "background", "rgb": theme.background}),
     ];
-    mapping.extend(theme.palette.indexed.iter().map(|(index, rgb)| {
-        json!({"slot": format!("palette {index}"), "rgb": rgb})
-    }));
+    mapping.extend(
+        theme
+            .palette
+            .indexed
+            .iter()
+            .map(|(index, rgb)| json!({"slot": format!("palette {index}"), "rgb": rgb})),
+    );
     Ok((theme, fmt, warnings, mapping))
 }
 
@@ -656,8 +660,8 @@ impl Runtime {
             file.take(MAX_INPUT as u64 + 1)
                 .read_to_string(&mut text)
                 .map_err(|e| err("invalid_state", format!("theme file: {e}")))?;
-            let (t, _, _, _) =
-                import(&text, None).map_err(|e| err("invalid_state", format!("theme file: {e}")))?;
+            let (t, _, _, _) = import(&text, None)
+                .map_err(|e| err("invalid_state", format!("theme file: {e}")))?;
             return Ok((Some(t), "file"));
         }
         match self.setting_str("term.theme").as_str() {

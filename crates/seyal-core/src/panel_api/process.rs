@@ -7,12 +7,19 @@ use crate::{activity, engine::ShellPhase};
 /// The first surviving member of each group is a fallback when a pipeline's leader has exited.
 pub(super) fn foreground_members(table: &[activity::Row]) -> HashMap<i32, i32> {
     let mut members = HashMap::new();
-    for row in table.iter().filter(|r| r.pgid > 0 && !r.stat.starts_with('Z')) {
+    for row in table
+        .iter()
+        .filter(|r| r.pgid > 0 && !r.stat.starts_with('Z'))
+    {
         members
             .entry(row.pgid)
             .and_modify(|pid: &mut i32| {
                 if *pid != row.pgid {
-                    *pid = if row.pid == row.pgid { row.pid } else { (*pid).min(row.pid) };
+                    *pid = if row.pid == row.pgid {
+                        row.pid
+                    } else {
+                        (*pid).min(row.pid)
+                    };
                 }
             })
             .or_insert(row.pid);
@@ -25,9 +32,12 @@ pub(super) fn foreground_name(group: i32, members: &HashMap<i32, i32>) -> Option
         // SAFETY: getpgid accepts any positive PID, and a process that has gone away returns -1.
         let current_group = unsafe { libc::getpgid(pid) };
         // A cached process-table PID might have been recycled since the capture.
-        (current_group == group).then(|| executable_name(pid)).flatten()
+        (current_group == group)
+            .then(|| executable_name(pid))
+            .flatten()
     };
-    name(group).or_else(|| name(*members.get(&group)?))
+    name(group)
+        .or_else(|| name(*members.get(&group)?))
         .map(|s| activity::plain(&s, 120))
         .filter(|s| !s.trim().is_empty())
 }
@@ -47,8 +57,13 @@ fn executable_name(pid: i32) -> Option<String> {
     if size <= 0 {
         return None;
     }
-    let path = std::ffi::CStr::from_bytes_until_nul(&path).ok()?.to_string_lossy();
-    std::path::Path::new(path.as_ref()).file_name()?.to_str().map(str::to_owned)
+    let path = std::ffi::CStr::from_bytes_until_nul(&path)
+        .ok()?
+        .to_string_lossy();
+    std::path::Path::new(path.as_ref())
+        .file_name()?
+        .to_str()
+        .map(str::to_owned)
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -65,7 +80,10 @@ pub(super) fn status(
     approval: bool,
 ) -> Option<(&'static str, &'static str)> {
     if let Some(code) = exit {
-        return Some((if code == 0 { "succeeded" } else { "failed" }, "session_exit"));
+        return Some((
+            if code == 0 { "succeeded" } else { "failed" },
+            "session_exit",
+        ));
     }
     if approval {
         return Some(("approval", "runtime_approval"));

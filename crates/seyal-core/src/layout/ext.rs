@@ -67,7 +67,9 @@ impl Model {
             .tabs
             .iter_mut()
             .find(|t| t.id == tab)
-            .ok_or_else(|| LayoutError::NotFound(format!("no tab {tab} in workspace {workspace}")))?;
+            .ok_or_else(|| {
+                LayoutError::NotFound(format!("no tab {tab} in workspace {workspace}"))
+            })?;
         t.collapsed = Some(collapsed);
         Ok(())
     }

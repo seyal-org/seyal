@@ -688,17 +688,24 @@ pub(crate) fn validate(d: &Def, v: &Value) -> Result<(), String> {
         }
     }
     let color = |value: &str| {
-        value.strip_prefix('#').is_some_and(|hex| {
-            hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
-        })
+        value
+            .strip_prefix('#')
+            .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
     };
     match d.kind {
         Kind::Color if v.as_str().is_some_and(|s| s.is_empty() || color(s)) => Ok(()),
         Kind::Color => Err(format!("{} must be #RRGGBB or empty", d.key)),
-        Kind::ColorPalette if v.as_str().is_some_and(|s| {
-            s.len() <= 64 && s.split(',').count() == 4 && s.split(',').all(|c| color(c.trim()))
-        }) => Ok(()),
-        Kind::ColorPalette => Err(format!("{} must be four comma-separated #RRGGBB colours", d.key)),
+        Kind::ColorPalette
+            if v.as_str().is_some_and(|s| {
+                s.len() <= 64 && s.split(',').count() == 4 && s.split(',').all(|c| color(c.trim()))
+            }) =>
+        {
+            Ok(())
+        }
+        Kind::ColorPalette => Err(format!(
+            "{} must be four comma-separated #RRGGBB colours",
+            d.key
+        )),
         Kind::Bool if v.is_boolean() => Ok(()),
         Kind::Int(lo, hi) => match v.as_i64() {
             Some(n) if (lo..=hi).contains(&n) => Ok(()),

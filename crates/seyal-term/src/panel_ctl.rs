@@ -192,7 +192,13 @@ impl App {
             &mut self.panels.tab_disclosure,
         );
         let changed = navigator != self.panels.navigator;
+        let mut following_focus = false;
         if changed {
+            let old_focus = self
+                .panels
+                .navigator
+                .get(self.panels.navigator_focus())
+                .map(NavigatorRow::target);
             let selection = if self.panels.focus == Some(PanelFocus::Sidebar) {
                 let index = self.panels.sidebar_sel;
                 if let Some(row) = self.panels.navigator.get(index) {
@@ -205,11 +211,17 @@ impl App {
             };
             self.panels.navigator = navigator;
             self.panels.sidebar_sel = selection.unwrap_or_else(|| self.panels.navigator_focus());
+            following_focus = old_focus
+                != self
+                    .panels
+                    .navigator
+                    .get(self.panels.sidebar_sel)
+                    .map(NavigatorRow::target);
             self.force_dirty = true;
         } else if self.panels.focus != Some(PanelFocus::Sidebar) {
             self.panels.sidebar_sel = self.panels.navigator_focus();
         }
-        if changed
+        if (following_focus || changed && self.panels.focus == Some(PanelFocus::Sidebar))
             && self.panels.sidebar_sel < self.panels.navigator_len()
             && let Some(rect) = self.geometry().left_panel
         {
@@ -220,6 +232,16 @@ impl App {
                 visible,
                 self.panels.navigator_len(),
             );
+            if following_focus && self.panels.focus != Some(PanelFocus::Sidebar) {
+                let selected = self.panels.sidebar_sel;
+                if let Some(workspace) = self.panels.navigator[..=selected]
+                    .iter()
+                    .rposition(|row| matches!(row, NavigatorRow::Workspace(_)))
+                    && selected - workspace < visible
+                {
+                    self.panels.sidebar_first = self.panels.sidebar_first.min(workspace);
+                }
+            }
         }
     }
 
@@ -476,10 +498,17 @@ impl App {
         if let Some(NavigatorRow::Tab(tab)) = self.panels.navigator.get(index) {
             self.panels.sidebar_sel = index;
             self.panels.focus = Some(PanelFocus::Sidebar);
-            self.panels
-                .tab_disclosure
-                .insert(tab.id.clone(), !tab.expanded);
-            self.refresh_navigator();
+            if tab.persistent_disclosure {
+                let params =
+                    json!({"workspace":tab.workspace, "tab":tab.id, "collapsed":tab.expanded});
+                self.action("workspace.collapse", params);
+            } else {
+                // An older daemon would ignore the tab argument and fold the whole workspace.
+                self.panels
+                    .tab_disclosure
+                    .insert(tab.id.clone(), !tab.expanded);
+                self.refresh_navigator();
+            }
         }
     }
 

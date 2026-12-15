@@ -959,8 +959,10 @@ fn pane_context_menu_renames_the_clicked_pane_without_switching_workspaces() {
     let (mut app, tabs) = app_with_real_tabs(2);
     app.viewport_size = (1200, 720);
     app.action("tab.activate", json!({"tab":tabs[0]}));
-    app.panels.tab_disclosure.insert(tabs[1].clone(), true);
-    app.refresh_navigator();
+    app.action(
+        "workspace.collapse",
+        json!({"workspace":app.workspace, "tab":tabs[1], "collapsed":false}),
+    );
     let focused = app.focused.clone();
     let target = pane_of_tab(&app, &tabs[1]).unwrap();
     let geometry = app.geometry().left_panel.unwrap();
