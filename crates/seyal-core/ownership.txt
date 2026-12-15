@@ -11,6 +11,7 @@ paging.rs platform
 statelock.rs platform
 lockrank.rs platform
 platform.rs platform
+platform platform
 sync.rs platform
 limits.rs platform
 bulk.rs platform

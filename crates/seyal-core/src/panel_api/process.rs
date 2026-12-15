@@ -28,44 +28,12 @@ pub(super) fn foreground_name(
     group: i32,
     fallback: impl FnOnce() -> Option<i32>,
 ) -> Option<String> {
+    let checked_group = u32::try_from(group).ok()?;
     let name = |pid| {
-        // SAFETY: getpgid accepts any positive PID, and a process that has gone away returns -1.
-        let current_group = unsafe { libc::getpgid(pid) };
-        // A cached process-table PID might have been recycled since the capture.
-        (current_group == group)
-            .then(|| executable_name(pid))
-            .flatten()
+        let pid = u32::try_from(pid).ok()?;
+        crate::platform::process::foreground_executable(pid, checked_group)
     };
     name(group).or_else(|| name(fallback()?))
-}
-
-#[cfg(target_os = "linux")]
-fn executable_name(pid: i32) -> Option<String> {
-    let path = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
-    let name = path.file_name()?.to_string_lossy();
-    Some(name.strip_suffix(" (deleted)").unwrap_or(&name).to_owned())
-}
-
-#[cfg(target_os = "macos")]
-fn executable_name(pid: i32) -> Option<String> {
-    let mut path = [0u8; 4096];
-    // SAFETY: path is writable for its advertised length and lives for the duration of the call.
-    let size = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
-    if size <= 0 {
-        return None;
-    }
-    let path = std::ffi::CStr::from_bytes_until_nul(&path)
-        .ok()?
-        .to_string_lossy();
-    std::path::Path::new(path.as_ref())
-        .file_name()?
-        .to_str()
-        .map(str::to_owned)
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn executable_name(_pid: i32) -> Option<String> {
-    None
 }
 
 /// A foreground label identifies an executable. Status needs separate lifecycle evidence.

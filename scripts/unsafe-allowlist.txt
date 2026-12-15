@@ -8,7 +8,7 @@ crates/seyal-core/src/persistence/live.rs
 crates/seyal-core/src/security/secure.rs
 crates/seyal-core/src/childenv.rs
 crates/seyal-core/src/panel_api.rs
-crates/seyal-core/src/panel_api/process.rs
+crates/seyal-core/src/platform/process.rs
 crates/seyal-core/src/private.rs
 crates/seyal-core/src/pty.rs
 crates/seyal-core/src/remote/hosts.rs
