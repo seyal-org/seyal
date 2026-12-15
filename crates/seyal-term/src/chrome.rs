@@ -1,5 +1,5 @@
 use super::{
-    App, Overlay, PaneView, Value, active_workspace_tabs,
+    App, Overlay, PaneView, Value, active_workspace, active_workspace_tabs,
     agent_ui::Dot,
     appearance::{HeaderDensity, Status},
     gpu::{UiColor, UiScene, UiShape, UiText},
@@ -7,7 +7,7 @@ use super::{
         HEADER_HEIGHT, PANE_CONTROL_COUNT, PANE_CONTROL_SIZE, Point, Rect, TITLE_HEIGHT, contains,
         pane_control_columns,
     },
-    tabstrip::{CLOSE_SIZE, TAB_GAP, TAB_HEIGHT, TAB_MAX_WIDTH, TAB_MIN_WIDTH, TAB_Y, tab_title},
+    tabstrip::{CLOSE_SIZE, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_WIDTH, tab_title},
 };
 use seyal_protocol::screen::Rgb;
 
@@ -60,7 +60,8 @@ pub(super) fn label(
 }
 
 const NONE: UiColor = [0; 4];
-const PALETTE_HINT_WIDTH: f32 = 58.0;
+const PALETTE_WIDTH: f32 = 184.0;
+const PALETTE_MIN_TEXT_WIDTH: f32 = 150.0;
 pub(super) const LOCAL_HOST: &str = if cfg!(target_os = "macos") {
     "This Mac"
 } else {
@@ -99,6 +100,7 @@ pub(super) enum Icon {
     ChevronDown,
     Attention,
     Palette,
+    Search,
     PanelRight,
     Add,
     Overflow,
@@ -178,6 +180,10 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
             color,
             false,
         ),
+        Icon::Search => {
+            shape(scene, [x - 5.0, y - 5.0, 8.5, 8.5], 4.25, NONE, color);
+            diagonal(scene, 2.0, 2.0, 5.0, 5.0);
+        }
         Icon::Add => {
             bar(scene, [-5.0, -0.75, 10.0, 1.5]);
             bar(scene, [-0.75, -5.0, 1.5, 10.0]);
@@ -240,41 +246,44 @@ const NEW_TAB_WIDTH: f32 = 26.0;
 pub(super) struct Toolbar {
     controls: Vec<(Rect, Tool)>,
     tabs: Vec<(Rect, Value)>,
+    tab_count: usize,
 }
 
 impl Toolbar {
     pub(crate) fn new(app: &App, width: f32) -> Self {
-        let left = if cfg!(target_os = "macos") || app.snapshot_mode {
-            76.0
-        } else {
-            8.0
-        };
+        let title_x = title_start(app);
         let right = width - 8.0;
         let pointer = app.logical_pointer();
         let mut controls = Vec::new();
         let mut slots = Vec::new();
-        let mut tab_start = left;
-        if right - left >= 64.0 {
-            controls.push(([left, CONTROL_Y, 28.0, CONTROL_HEIGHT], Tool::Sidebar));
-            tab_start = left + 32.0;
-        }
         let mut tools_left = right;
-        if right - left >= 100.0 {
-            for tool in [Tool::Panel, Tool::Attention, Tool::Palette] {
-                // The palette shows the key that opens it when there is room.
-                let w = if tool == Tool::Palette && width >= 900.0 {
-                    PALETTE_HINT_WIDTH
-                } else {
-                    28.0
-                };
-                tools_left -= w;
-                controls.push(([tools_left, CONTROL_Y, w, CONTROL_HEIGHT], tool));
+        for tool in [Tool::Panel, Tool::Sidebar, Tool::Attention] {
+            if tools_left - 28.0 >= title_x + 48.0 {
+                tools_left -= 28.0;
+                controls.push(([tools_left, CONTROL_Y, 28.0, CONTROL_HEIGHT], tool));
                 tools_left -= 2.0;
             }
         }
-        let tab_end = tools_left - 6.0;
+        let jump_width = PALETTE_WIDTH
+            .min((tools_left - width * 0.5 - 6.0) * 2.0)
+            .min((width * 0.5 - title_x - 58.0) * 2.0);
+        if jump_width >= PALETTE_MIN_TEXT_WIDTH {
+            controls.push((
+                [(width - jump_width) * 0.5, 6.0, jump_width, 22.0],
+                Tool::Palette,
+            ));
+        } else if tools_left - 28.0 >= title_x + 48.0 {
+            controls.push((
+                [tools_left - 28.0, CONTROL_Y, 28.0, CONTROL_HEIGHT],
+                Tool::Palette,
+            ));
+        }
+        let [tab_start, tab_y, tab_width, tab_height] = app.geometry().tab_strip();
+        let tab_end = (tab_start + tab_width).min(width);
+        let tab_control_y = tab_y + (tab_height - CONTROL_HEIGHT).max(0.0) * 0.5;
         let button = NEW_TAB_WIDTH + TAB_GAP;
         let tabs = active_workspace_tabs(&app.last_layout);
+        let tab_count = tabs.len();
         let available = (tab_end - tab_start - button).max(0.0);
         let fit = |span: f32| ((span + TAB_GAP) / (TAB_MIN_WIDTH + TAB_GAP)) as usize;
         let overflow = tabs.len() > fit(available);
@@ -290,7 +299,7 @@ impl Toolbar {
             tabs.len()
         };
         let mut x = tab_start;
-        if count > 0 && span >= TAB_MIN_WIDTH {
+        if count > 0 && span >= TAB_MIN_WIDTH && tab_height >= CONTROL_HEIGHT {
             let active = tabs
                 .iter()
                 .position(|tab| tab["id"] == app.tab)
@@ -299,13 +308,13 @@ impl Toolbar {
                 .min(TAB_MAX_WIDTH);
             let first = active.saturating_add(1).saturating_sub(count);
             for tab in tabs.into_iter().skip(first).take(count) {
-                let bounds = [x, TAB_Y, each, TAB_HEIGHT];
+                let bounds = [x, tab_y, each, tab_height];
                 if let Some(id) = tab["id"].as_str() {
                     // The close button shows on the active tab and the one under the pointer.
                     if tab["id"] == app.tab || contains(bounds, pointer) {
                         let close = [
                             x + each - CLOSE_SIZE - 6.0,
-                            TAB_Y + (TAB_HEIGHT - CLOSE_SIZE) * 0.5,
+                            tab_y + (tab_height - CLOSE_SIZE) * 0.5,
                             CLOSE_SIZE,
                             CLOSE_SIZE,
                         ];
@@ -317,19 +326,23 @@ impl Toolbar {
                 x += each + TAB_GAP;
             }
         }
-        if overflow {
+        if overflow && x + NEW_TAB_WIDTH <= tab_end && tab_height >= CONTROL_HEIGHT {
             controls.push((
-                [x, CONTROL_Y, NEW_TAB_WIDTH, CONTROL_HEIGHT],
+                [x, tab_control_y, NEW_TAB_WIDTH, CONTROL_HEIGHT],
                 Tool::Sessions,
             ));
             x += button;
         }
-        if x + NEW_TAB_WIDTH <= tab_end + NEW_TAB_WIDTH {
-            controls.push(([x, CONTROL_Y, NEW_TAB_WIDTH, CONTROL_HEIGHT], Tool::NewTab));
+        if x + NEW_TAB_WIDTH <= tab_end && tab_height >= CONTROL_HEIGHT {
+            controls.push((
+                [x, tab_control_y, NEW_TAB_WIDTH, CONTROL_HEIGHT],
+                Tool::NewTab,
+            ));
         }
         Self {
             controls,
             tabs: slots,
+            tab_count,
         }
     }
 
@@ -348,20 +361,51 @@ impl Toolbar {
     }
 
     pub(crate) fn draw(&self, scene: &mut UiScene, app: &App, width: f32, colors: ChromeColors) {
+        let geometry = app.geometry();
         shape(
             scene,
-            [0.0, 0.0, width, TITLE_HEIGHT - 2.0],
+            [0.0, 0.0, width, TITLE_HEIGHT],
             0.0,
             colors.bar,
             NONE,
         );
-        shape(
+        let title_x = title_start(app);
+        label(
             scene,
-            [0.0, TITLE_HEIGHT - 3.0, width, 1.0],
-            0.0,
-            colors.border,
-            NONE,
+            [title_x, 0.0, 52.0, TITLE_HEIGHT],
+            "Seyal",
+            colors.metrics.text_size,
+            colors.text,
+            true,
         );
+        let heading = geometry.workspace_heading();
+        let [hx, hy, hw, hh] = heading;
+        shape(scene, heading, 0.0, colors.workspace_header, NONE);
+        let name = active_workspace(&app.last_layout)
+            .and_then(|workspace| workspace["name"].as_str())
+            .unwrap_or("");
+        let count = self.tab_count;
+        let count_label = format!("/ {count} tab{}", if count == 1 { "" } else { "s" });
+        let name_width = (name.chars().count() as f32 * colors.metrics.text_size * 0.54 + 6.0)
+            .min((hw - 86.0).max(0.0));
+        label(
+            scene,
+            [hx + 12.0, hy, name_width, hh],
+            name,
+            colors.metrics.text_size,
+            colors.text,
+            true,
+        );
+        label(
+            scene,
+            [hx + 12.0 + name_width, hy, hw - name_width - 20.0, hh],
+            &count_label,
+            colors.metrics.text_size - 1.0,
+            colors.muted,
+            false,
+        );
+        shape(scene, geometry.tab_strip(), 0.0, colors.bar, NONE);
+        draw_status_line(scene, app, geometry.status_line(), colors);
         if app.snapshot_mode {
             for (index, fill) in [[255, 95, 87, 255], [254, 188, 46, 255], [40, 200, 64, 255]]
                 .into_iter()
@@ -369,8 +413,8 @@ impl Toolbar {
             {
                 shape(
                     scene,
-                    [14.0 + index as f32 * 20.0, 11.0, 12.0, 12.0],
-                    6.0,
+                    [9.5 + index as f32 * 15.5, 11.5, 10.0, 10.0],
+                    5.0,
                     fill,
                     NONE,
                 );
@@ -405,22 +449,41 @@ impl Toolbar {
                     }
                     continue;
                 }
-                Tool::Palette if rect[2] > 30.0 => {
-                    if hot || app.overlay == Overlay::Palette {
-                        shape(scene, rect, 6.0, colors.surface, NONE);
-                    }
+                Tool::Palette if rect[2] >= PALETTE_MIN_TEXT_WIDTH => {
+                    let [x, y, w, h] = rect;
+                    shape(
+                        scene,
+                        rect,
+                        colors.metrics.radius,
+                        colors.surface,
+                        if hot || app.overlay == Overlay::Palette {
+                            colors.accent
+                        } else {
+                            colors.border
+                        },
+                    );
+                    icon(scene, [x + 14.0, y + h * 0.5], Icon::Search, colors.muted);
                     label(
                         scene,
-                        [rect[0] + 4.0, rect[1], rect[2] - 4.0, rect[3]],
-                        if cfg!(target_os = "macos") {
+                        [x + 23.0, y, w - 73.0, h],
+                        "Jump to anything",
+                        10.0,
+                        colors.muted,
+                        false,
+                    );
+                    scene.text(UiText {
+                        rect: [x + w - 56.0, y, 44.0, h],
+                        text: if cfg!(target_os = "macos") {
                             "⌘⇧P"
                         } else {
                             "Ctrl+⇧P"
-                        },
-                        11.0,
-                        if hot { colors.text } else { colors.muted },
-                        false,
-                    );
+                        }
+                        .into(),
+                        size: 10.0,
+                        color: colors.muted,
+                        align_right: true,
+                        ..Default::default()
+                    });
                     continue;
                 }
                 Tool::Palette => Icon::Palette,
@@ -453,7 +516,7 @@ impl Toolbar {
                 shape(
                     scene,
                     *rect,
-                    7.0,
+                    0.0,
                     colors.surface,
                     if drop { colors.accent } else { NONE },
                 );
@@ -507,6 +570,40 @@ impl Toolbar {
                 );
             }
         }
+    }
+}
+
+fn draw_status_line(scene: &mut UiScene, app: &App, bounds: Rect, colors: ChromeColors) {
+    let [x, y, w, h] = bounds;
+    if w <= 24.0 || h < 14.0 {
+        return;
+    }
+    shape(scene, [x, y, w, h], 0.0, colors.sidebar, NONE);
+    let panes = app.views.len();
+    let label_size = (colors.metrics.text_size - 2.0).max(8.0);
+    label(
+        scene,
+        [x + 10.0, y, w * 0.5 - 10.0, h],
+        &format!("{panes} pane{}", if panes == 1 { "" } else { "s" }),
+        label_size,
+        colors.muted,
+        false,
+    );
+    scene.text(UiText {
+        rect: [x + w * 0.5, y, w * 0.5 - 10.0, h],
+        text: format!("UTF-8 · {} pt", app.font_size),
+        size: label_size,
+        color: colors.muted,
+        align_right: true,
+        ..Default::default()
+    });
+}
+
+fn title_start(app: &App) -> f32 {
+    if cfg!(target_os = "macos") || app.snapshot_mode {
+        70.0
+    } else {
+        12.0
     }
 }
 

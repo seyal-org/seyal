@@ -2,8 +2,6 @@
 
 use serde_json::Value;
 
-pub(crate) const TAB_Y: f32 = 4.0;
-pub(crate) const TAB_HEIGHT: f32 = 28.0;
 pub(crate) const TAB_GAP: f32 = 2.0;
 pub(crate) const TAB_MIN_WIDTH: f32 = 96.0;
 pub(crate) const TAB_MAX_WIDTH: f32 = 168.0;

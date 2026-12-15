@@ -1125,12 +1125,14 @@ struct WindowLink {
     _bridge: SnapshotSocket,
 }
 
+fn active_workspace(layout: &Value) -> Option<&Value> {
+    let model = &layout["model"];
+    let active = model["active_workspace"].as_u64().unwrap_or(0) as usize;
+    model["workspaces"].as_array()?.get(active)
+}
+
 fn active_workspace_tabs(layout: &Value) -> Vec<Value> {
-    layout["model"]["workspaces"]
-        .as_array()
-        .and_then(|workspaces| {
-            workspaces.get(layout["model"]["active_workspace"].as_u64().unwrap_or(0) as usize)
-        })
+    active_workspace(layout)
         .and_then(|workspace| workspace["tabs"].as_array())
         .cloned()
         .unwrap_or_default()

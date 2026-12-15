@@ -342,8 +342,9 @@ fn logical_hit_testing_matches_padded_card_at_two_scales() {
             false,
         );
         let pane = geometry.pane(rect);
-        assert!(contains(pane.card, [541.0, 52.0]));
-        assert!(!contains(pane.card, [540.0, 52.0]));
+        let header_y = scene::GRID_TOP + 16.0;
+        assert!(contains(pane.card, [541.0, header_y]));
+        assert!(!contains(pane.card, [540.0, header_y]));
         assert_eq!(
             geometry.terminal_cell(
                 &pane,
@@ -684,7 +685,7 @@ fn app_with_tabs(count: usize) -> App {
 }
 
 #[test]
-fn the_top_bar_is_slim_and_has_no_workspace_dropdown() {
+fn the_top_bar_is_slim_and_the_tab_strip_sits_above_the_panes() {
     const { assert!(scene::TITLE_HEIGHT <= 36.0) };
     let app = app_with_tabs(2);
     let toolbar = Toolbar::new(&app, 1200.0);
@@ -693,8 +694,15 @@ fn the_top_bar_is_slim_and_has_no_workspace_dropdown() {
         !(0..1200).any(|x| matches!(toolbar.hit([x as f32, 17.0]), Some(Tool::Sessions))),
         "the workspace dropdown is gone"
     );
+    let geometry = app.geometry();
+    let [x, y, w, h] = geometry.tab_strip();
+    assert_eq!(y, scene::TABS_TOP);
+    assert_eq!(y + h, geometry.workspace[1]);
+    assert_eq!(geometry.left_panel.unwrap()[1], scene::TITLE_HEIGHT);
     for (rect, _) in toolbar.tab_slots() {
-        assert!(rect[1] + rect[3] <= scene::TITLE_HEIGHT);
+        assert_eq!(rect[1], y);
+        assert_eq!(rect[3], h);
+        assert!(rect[0] >= x && rect[0] + rect[2] <= x + w);
     }
 }
 
@@ -716,7 +724,7 @@ fn the_active_tab_has_a_close_button_and_inactive_ones_only_on_hover() {
     // The new-tab button follows the last tab.
     let last = slots[2].0;
     assert!(matches!(
-        toolbar.hit([last[0] + last[2] + 16.0, 17.0]),
+        toolbar.hit([last[0] + last[2] + 16.0, last[1] + last[3] / 2.0]),
         Some(Tool::NewTab)
     ));
 }
@@ -730,7 +738,7 @@ fn many_tabs_keep_a_minimum_width_and_overflow_into_a_list() {
     assert!(slots.iter().all(|(r, _)| r[2] >= tabstrip::TAB_MIN_WIDTH));
     let last = slots[slots.len() - 1].0;
     assert!(matches!(
-        toolbar.hit([last[0] + last[2] + 15.0, 17.0]),
+        toolbar.hit([last[0] + last[2] + 15.0, last[1] + last[3] / 2.0]),
         Some(Tool::Sessions)
     ));
 }

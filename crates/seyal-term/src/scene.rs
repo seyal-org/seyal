@@ -3,7 +3,12 @@ use super::{DividerAxis, DividerHit, PaneView, appearance::Appearance, panels::P
 pub(super) type Rect = [f32; 4];
 pub(super) type Point = [f32; 2];
 
-pub(super) const TITLE_HEIGHT: f32 = 36.0;
+pub(super) const TITLE_HEIGHT: f32 = 34.0;
+const WORKSPACE_HEADING_HEIGHT: f32 = 31.0;
+const TAB_STRIP_HEIGHT: f32 = 31.0;
+const STATUS_HEIGHT: f32 = 21.0;
+pub(super) const TABS_TOP: f32 = TITLE_HEIGHT + WORKSPACE_HEADING_HEIGHT;
+pub(super) const GRID_TOP: f32 = TABS_TOP + TAB_STRIP_HEIGHT;
 pub(super) const HEADER_HEIGHT: f32 = 29.0;
 pub(super) const PANE_CONTROL_SIZE: f32 = 24.0;
 pub(super) const PANE_CONTROL_COUNT: usize = 4;
@@ -55,6 +60,8 @@ impl Geometry {
         let height = size.1 as f32 / scale;
         let viewport = [0.0, 0.0, width, height];
         let area_height = (height - TITLE_HEIGHT).max(0.0);
+        let grid_top = GRID_TOP.min(height);
+        let grid_height = (height - STATUS_HEIGHT - grid_top).max(0.0);
         let sidebar = activity.then(|| {
             let w = if width >= 300.0 {
                 (width * 0.30).clamp(150.0, 266.0)
@@ -66,7 +73,7 @@ impl Geometry {
         let workspace_right = sidebar.map_or(width, |r| r[0]);
         Self {
             viewport,
-            workspace: [0.0, TITLE_HEIGHT, workspace_right.max(0.0), area_height],
+            workspace: [0.0, grid_top, workspace_right.max(0.0), grid_height],
             sidebar,
             left_panel: None,
             right_panel: None,
@@ -89,7 +96,8 @@ impl Geometry {
         let mut left = 0.0;
         let mut right = self.sidebar.map_or(width, |r| r[0]);
         if plan.left > 0.0 {
-            self.left_panel = Some([0.0, top, plan.left, height]);
+            let sidebar_top = TITLE_HEIGHT.min(self.viewport[3]);
+            self.left_panel = Some([0.0, sidebar_top, plan.left, self.viewport[3] - sidebar_top]);
             left = plan.left;
         }
         if plan.right > 0.0 && self.sidebar.is_none() {
@@ -98,6 +106,36 @@ impl Geometry {
         }
         self.workspace = [left, top, (right - left).max(0.0), height];
         self
+    }
+
+    pub(super) fn workspace_heading(self) -> Rect {
+        let top = TITLE_HEIGHT.min(self.viewport[3]);
+        [
+            self.workspace[0],
+            top,
+            self.workspace[2],
+            (TABS_TOP.min(self.viewport[3]) - top).max(0.0),
+        ]
+    }
+
+    pub(super) fn tab_strip(self) -> Rect {
+        let top = TABS_TOP.min(self.viewport[3]);
+        [
+            self.workspace[0],
+            top,
+            self.workspace[2],
+            (self.workspace[1] - top).max(0.0),
+        ]
+    }
+
+    pub(super) fn status_line(self) -> Rect {
+        let top = self.workspace[1] + self.workspace[3];
+        [
+            self.workspace[0],
+            top,
+            self.workspace[2],
+            self.viewport[3] - top,
+        ]
     }
 
     pub(crate) fn pane(self, rect: Rect) -> PaneGeometry {

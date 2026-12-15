@@ -55,8 +55,11 @@ impl App {
         if self.overlay == Overlay::WorkspaceMenu {
             self.workspace_menu_hover();
         }
-        let toolbar_changed = if old[1] < TITLE_HEIGHT || new[1] < TITLE_HEIGHT {
-            let toolbar = Toolbar::new(self, self.geometry().viewport[2]);
+        let geometry = self.geometry();
+        let strip = geometry.tab_strip();
+        let over_toolbar = |point: Point| point[1] < TITLE_HEIGHT || contains(strip, point);
+        let toolbar_changed = if over_toolbar(old) || over_toolbar(new) {
+            let toolbar = Toolbar::new(self, geometry.viewport[2]);
             toolbar.hit(old) != toolbar.hit(new)
         } else {
             false
@@ -306,8 +309,9 @@ impl App {
         if !self.pane_drag_moved {
             return;
         }
-        self.drop_preview = if point[1] < TITLE_HEIGHT {
-            match Toolbar::new(self, self.geometry().viewport[2]).hit(point) {
+        let geometry = self.geometry();
+        self.drop_preview = if point[1] < TITLE_HEIGHT || contains(geometry.tab_strip(), point) {
+            match Toolbar::new(self, geometry.viewport[2]).hit(point) {
                 Some(Tool::Tab(tab)) => Some((tab.clone(), "tab".into())),
                 // The empty part of the title bar and the new-tab button.
                 None | Some(Tool::NewTab) => Some((String::new(), "newtab".into())),

@@ -354,7 +354,7 @@ impl App {
             let [r, g, b, _] = colors.accent;
             chrome::shape(
                 &mut chrome,
-                [0.0, 0.0, logical_width, TITLE_HEIGHT - 3.0],
+                geometry.tab_strip(),
                 0.0,
                 [r, g, b, 40],
                 colors.accent,
@@ -381,7 +381,13 @@ impl App {
                 } else {
                     rect[0] - 3.0
                 };
-                chrome::shape(&mut chrome, [x, 8.0, 3.0, 34.0], 1.5, colors.accent, [0; 4]);
+                chrome::shape(
+                    &mut chrome,
+                    [x, rect[1], 3.0, rect[3]],
+                    1.5,
+                    colors.accent,
+                    [0; 4],
+                );
             }
         }
         if let Some(link) = &self.hover_link
