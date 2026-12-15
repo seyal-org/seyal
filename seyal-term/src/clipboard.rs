@@ -1,0 +1,127 @@
+pub(crate) struct ImageData {
+    pub width: usize,
+    pub height: usize,
+    pub bytes: Vec<u8>,
+}
+
+pub(crate) trait Clipboard {
+    fn get_text(&mut self) -> Result<String, String>;
+    fn get_image(&mut self) -> Result<ImageData, String>;
+}
+
+pub(crate) struct RealClipboard;
+
+impl Clipboard for RealClipboard {
+    fn get_text(&mut self) -> Result<String, String> {
+        let mut clipboard =
+            arboard::Clipboard::new().map_err(|e| format!("Failed to access clipboard: {e}"))?;
+        clipboard
+            .get_text()
+            .map_err(|e| format!("Failed to get text from clipboard: {e}"))
+    }
+
+    fn get_image(&mut self) -> Result<ImageData, String> {
+        let mut clipboard =
+            arboard::Clipboard::new().map_err(|e| format!("Failed to access clipboard: {e}"))?;
+        let arboard_image = clipboard
+            .get_image()
+            .map_err(|e| format!("Failed to get image from clipboard: {e}"))?;
+        Ok(ImageData {
+            width: arboard_image.width,
+            height: arboard_image.height,
+            bytes: arboard_image.bytes.to_vec(),
+        })
+    }
+}
+
+pub(crate) fn save_image(image: &ImageData) -> Result<String, String> {
+    let tmpdir = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".to_string());
+    let paste_dir = std::path::Path::new(&tmpdir).join("seyal-paste");
+    std::fs::create_dir_all(&paste_dir)
+        .map_err(|e| format!("Failed to create paste directory: {e}"))?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&paste_dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("Failed to set directory permissions: {e}"))?;
+    }
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| format!("Failed to get time: {e}"))?;
+    let filename = format!("paste_{}.png", now.as_nanos());
+    let filepath = paste_dir.join(&filename);
+
+    let encoder = png::Encoder::new(
+        std::fs::File::create(&filepath).map_err(|e| format!("Failed to create file: {e}"))?,
+        image.width as u32,
+        image.height as u32,
+    );
+    let mut encoder = encoder
+        .write_header()
+        .map_err(|e| format!("Failed to write PNG header: {e}"))?;
+    encoder
+        .write_image_data(&image.bytes)
+        .map_err(|e| format!("Failed to write PNG data: {e}"))?;
+
+    filepath
+        .to_str()
+        .map(str::to_string)
+        .ok_or_else(|| "Invalid file path".to_string())
+}
+
+#[cfg(test)]
+pub struct FakeClipboard {
+    pub text: Option<String>,
+    pub image: Option<ImageData>,
+}
+
+#[cfg(test)]
+impl Clipboard for FakeClipboard {
+    fn get_text(&mut self) -> Result<String, String> {
+        self.text
+            .take()
+            .ok_or_else(|| "No text in clipboard".to_string())
+    }
+
+    fn get_image(&mut self) -> Result<ImageData, String> {
+        self.image
+            .take()
+            .ok_or_else(|| "No image in clipboard".to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_fake_clipboard_text() {
+        let mut clipboard = FakeClipboard {
+            text: Some("hello".to_string()),
+            image: None,
+        };
+        assert_eq!(clipboard.get_text().unwrap(), "hello");
+        assert!(clipboard.get_text().is_err());
+    }
+
+    #[test]
+    fn test_fake_clipboard_image() {
+        let image_data = ImageData {
+            width: 2,
+            height: 2,
+            bytes: vec![
+                255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 128, 128, 128, 255,
+            ],
+        };
+        let mut clipboard = FakeClipboard {
+            text: None,
+            image: Some(image_data),
+        };
+        let retrieved = clipboard.get_image().unwrap();
+        assert_eq!(retrieved.width, 2);
+        assert_eq!(retrieved.height, 2);
+        assert!(clipboard.get_image().is_err());
+    }
+}

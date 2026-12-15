@@ -1,0 +1,533 @@
+use super::*;
+
+impl ApplicationHandler<UserEvent> for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let Some(proxy) = self.proxy.clone() else {
+            eprintln!("seyal-term: the window needs an event proxy to start");
+            el.exit();
+            return;
+        };
+        self.refresh_agent_status();
+        let attributes = Window::default_attributes()
+            .with_title("Seyal Terminal")
+            .with_visible(false)
+            .with_inner_size(winit::dpi::LogicalSize::new(900., 600.));
+        #[cfg(target_os = "macos")]
+        let attributes = {
+            use winit::platform::macos::WindowAttributesExtMacOS;
+            attributes
+                .with_title_hidden(true)
+                .with_titlebar_transparent(true)
+                .with_fullsize_content_view(true)
+        };
+        let w = match el.create_window(attributes) {
+            Ok(window) => Arc::new(window),
+            Err(error) => {
+                eprintln!("seyal-term: cannot create the window: {error}");
+                el.exit();
+                return;
+            }
+        };
+        self.accessibility = Some(accesskit_winit::Adapter::with_event_loop_proxy(
+            el,
+            &w,
+            proxy.clone(),
+        ));
+        // Open centred on the primary display and bring it forward: the system may otherwise put
+        // the window on whichever display the pointer was last on, where the user is not looking.
+        if let Some(m) = el
+            .primary_monitor()
+            .or_else(|| el.available_monitors().next())
+        {
+            let (ms, mp, ws) = (m.size(), m.position(), w.outer_size());
+            w.set_outer_position(winit::dpi::PhysicalPosition::new(
+                mp.x + (ms.width as i32 - ws.width as i32) / 2,
+                mp.y + (ms.height as i32 - ws.height as i32) / 2,
+            ));
+        }
+        w.set_visible(true);
+        w.focus_window();
+        w.set_ime_allowed(true);
+        let g = match pollster::block_on(WindowGpu::new(w.clone())) {
+            Ok(g) => g,
+            Err(e) => {
+                eprintln!("GPU initialization failed: {e}");
+                el.exit();
+                return;
+            }
+        };
+        let i = &g.adapter_info;
+        eprintln!(
+            "GPU adapter: {} | backend={:?} | device_type={:?} | hardware={}",
+            i.name, i.backend, i.device_type, g.hardware_adapter
+        );
+        self.window = Some(w);
+        self.gpu = Some(g);
+        #[cfg(feature = "embedded")]
+        let wake_proxy = proxy.clone();
+        #[cfg(feature = "embedded")]
+        if let Backend::Local(local) = &self.rt {
+            local.set_session_wake(move || {
+                if super::wake::SESSION_OUTPUT.arm() {
+                    let _ = wake_proxy.send_event(UserEvent::SessionOutput);
+                }
+            });
+        }
+        self.setup_layout();
+        self.settings();
+        self.sync();
+        #[cfg(feature = "embedded")]
+        if let Backend::Local(local) = &self.rt {
+            let server_rt = local.clone();
+            let server_proxy = proxy.clone();
+            let socket = seyal_client::socket::default_socket();
+            std::thread::spawn(move || {
+                if let Err(error) = seyal_core::server::serve(server_rt, &socket) {
+                    let message = if error.to_string().contains("already listening") {
+                        "Runtime socket is already owned by another process; this window remains in local mode".to_owned()
+                    } else {
+                        format!(
+                            "Runtime socket unavailable; this window remains in local mode ({error})"
+                        )
+                    };
+                    let _ = server_proxy.send_event(UserEvent::ServerNotice(message));
+                }
+            });
+        }
+        #[cfg(feature = "embedded")]
+        if self
+            .rt
+            .call("settings.get", json!({"key":"integrations.auto_register"}))
+            .ok()
+            .is_some_and(|value| value["value"].as_bool().unwrap_or(true))
+        {
+            let proxy = proxy.clone();
+            match std::env::current_exe() {
+                Ok(executable) => {
+                    let launch = vec![executable.to_string_lossy().into_owned(), "--mcp".into()];
+                    std::thread::spawn(move || {
+                        let outcomes =
+                            seyal_core::integrations::ensure_registered(false, Some(launch));
+                        let newly_registered = outcomes.iter().any(|(_, outcome)| {
+                            *outcome == seyal_core::integrations::Outcome::Registered
+                        });
+                        let failures = outcomes
+                            .iter()
+                            .filter_map(|(agent, outcome)| match outcome {
+                                seyal_core::integrations::Outcome::Failed(error) => {
+                                    eprintln!(
+                                        "Seyal integration registration for {agent} failed: {error}"
+                                    );
+                                    Some(format!("{agent}: {error}"))
+                                }
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>();
+                        let status = if newly_registered {
+                            "Connected Claude and Codex to Seyal".to_owned()
+                        } else if failures.is_empty() {
+                            "Claude and Codex are already connected or not installed".to_owned()
+                        } else {
+                            failures.join("; ").chars().take(1000).collect()
+                        };
+                        let _ = proxy.send_event(UserEvent::IntegrationFinished {
+                            newly_registered,
+                            status,
+                        });
+                    });
+                }
+                Err(error) => {
+                    eprintln!("Seyal integration registration skipped: {error}");
+                    let _ = proxy.send_event(UserEvent::IntegrationFinished {
+                        newly_registered: false,
+                        status: format!("Registration unavailable: {error}"),
+                    });
+                }
+            }
+        }
+        let proxy = proxy.clone();
+        let running = self.event_worker_running.clone();
+        let mut source = self.rt.events();
+        std::thread::spawn(move || {
+            let mut after = 0u64;
+            while running.load(Ordering::Relaxed) {
+                // One batch in the queue at a time: while the window has not taken the last one,
+                // newer events wait in the service's bounded history (an overrun there is an
+                // explicit gap), not in the unbounded event-loop queue.
+                if !super::wake::RUNTIME_EVENTS.wait_clear(Duration::from_millis(250)) {
+                    continue;
+                }
+                let batch = source.poll(&mut after);
+                if let Some(events) = batch.as_array() {
+                    if let Some(last) = events.last().and_then(|event| event["seq"].as_u64()) {
+                        after = after.max(last);
+                    }
+                    if !events.is_empty() {
+                        super::wake::RUNTIME_EVENTS.arm();
+                        if proxy.send_event(UserEvent::RuntimeEvents(batch)).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+    }
+    fn user_event(&mut self, el: &ActiveEventLoop, event: UserEvent) {
+        match event {
+            UserEvent::Screenshot(request) => {
+                let frame = self
+                    .gpu
+                    .as_ref()
+                    .ok_or_else(|| "window GPU is unavailable".to_owned())
+                    .and_then(WindowGpu::readback_last_frame);
+                let metadata = self.window.as_ref().map_or(Value::Null, |window| {
+                    window_metadata(window, self.window_occluded)
+                });
+                request.complete(frame, metadata, "presented");
+            }
+
+            UserEvent::Accessibility(event) => match event.window_event {
+                accesskit_winit::WindowEvent::InitialTreeRequested => {
+                    self.force_dirty = true;
+                    self.sync();
+                }
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
+                        && matches!(self.overlay, Overlay::None | Overlay::Work) =>
+                {
+                    if let Some(index) = panels::sidebar_row_of(request.target_node.0) {
+                        self.focus_row(index);
+                    } else if let Some(index) = panels::activity_row_of(request.target_node.0) {
+                        self.accessible_activity_click(index);
+                    } else if let Some(id) = self
+                        .accessibility_ids
+                        .tab_of_node(request.target_node)
+                        .map(str::to_owned)
+                    {
+                        let _ = self.rt.call("tab.activate", json!({"tab": id}));
+                        self.sync();
+                    } else if let Some((pane, control)) =
+                        self.accessibility_ids.pane_control(request.target_node)
+                    {
+                        let pane = pane.to_owned();
+                        self.activate_pane_control(&pane, control);
+                    }
+                }
+                _ => {}
+            },
+            UserEvent::SessionOutput => {
+                super::wake::SESSION_OUTPUT.clear();
+                self.sync();
+            }
+            #[cfg(feature = "embedded")]
+            UserEvent::ServerNotice(message) => {
+                self.result = Some((message, Instant::now()));
+                self.force_dirty = true;
+                self.sync();
+            }
+            #[cfg(feature = "embedded")]
+            UserEvent::IntegrationFinished {
+                newly_registered,
+                status,
+            } => {
+                let _ = self.rt.call(
+                    "settings.set",
+                    json!({
+                        "key":"integrations.auto_register_status", "value":status
+                    }),
+                );
+                if newly_registered {
+                    self.result =
+                        Some(("Connected Claude and Codex to Seyal".into(), Instant::now()));
+                }
+                self.force_dirty = true;
+                self.sync();
+            }
+            UserEvent::RuntimeEvents(events) => {
+                super::wake::RUNTIME_EVENTS.clear();
+                if let Some(event) = events.as_array().and_then(|events| {
+                    events.iter().rev().find(|event| {
+                        event["kind"]
+                            .as_str()
+                            .is_some_and(|kind| kind.starts_with("agent."))
+                    })
+                }) {
+                    self.last_announcement = format!(
+                        "Agent state: {}",
+                        event["kind"].as_str().unwrap_or("changed")
+                    );
+                    self.pending_announcement = None;
+                    self.last_announcement_at = Instant::now();
+                }
+                self.apply_events(events);
+                self.reload_pending(false);
+                if self.eligible_request().is_some() && self.overlay == Overlay::None {
+                    self.set_overlay(Overlay::Attention);
+                }
+                self.force_dirty = true;
+                self.sync();
+            }
+            UserEvent::ServiceStopped => el.exit(),
+            UserEvent::PanelChanges(repo, value) => {
+                self.apply_changes(repo, value);
+                self.sync();
+            }
+            UserEvent::ActionComplete(name, value) => {
+                if name == "app.quit_all" && value.get("error").is_none() {
+                    el.exit();
+                    return;
+                }
+                self.note_action_result(&name, &value);
+                if name.starts_with("pane.")
+                    || name.starts_with("tab.")
+                    || name.starts_with("workspace.")
+                {
+                    self.refresh_layout();
+                    self.generation.clear();
+                    self.pane_sizes.clear();
+                }
+                self.force_dirty = true;
+            }
+        }
+    }
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.event_worker_running.store(false, Ordering::Relaxed);
+    }
+    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
+        if let (Some(adapter), Some(window)) = (&mut self.accessibility, &self.window) {
+            adapter.process_event(window, &e);
+        }
+        match e {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Resized(z) => self.resize(z, self.scale),
+            WindowEvent::HoveredFile(_) => self.drop_hover(),
+            WindowEvent::HoveredFileCancelled => self.drop_hover_ended(),
+            WindowEvent::DroppedFile(path) => self.dropped_file(&path),
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.scale = scale_factor as f32;
+                if let Some(w) = &self.window {
+                    self.resize(w.inner_size(), self.scale);
+                }
+            }
+            WindowEvent::ModifiersChanged(m) => {
+                self.modifiers = m.state();
+                self.update_hover_link();
+                if self.force_dirty {
+                    self.sync();
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                self.key_pressed(event);
+            }
+            WindowEvent::Ime(Ime::Commit(t)) => {
+                self.ime_commit(t);
+            }
+            WindowEvent::Ime(Ime::Preedit(text, _)) => {
+                self.preedit = text;
+                self.force_dirty = true;
+                self.sync();
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } if state == ElementState::Pressed && self.link_modifier_held() => {
+                self.press_with_modifier();
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.left_press();
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Middle,
+                ..
+            } => {
+                self.middle_press();
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor_moved(position);
+            }
+            WindowEvent::CursorLeft { .. }
+                if self.pane_drag.is_none() && self.resize_drag.is_none() =>
+            {
+                self.move_pointer((-1.0, -1.0));
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                self.wheel(delta);
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.left_release();
+            }
+            WindowEvent::RedrawRequested => self.draw(),
+            WindowEvent::Occluded(occluded) => {
+                self.window_occluded = occluded;
+                if !occluded && let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
+            WindowEvent::ThemeChanged(_) => {
+                self.settings();
+                self.force_dirty = true;
+                self.sync();
+            }
+            WindowEvent::Focused(focused) => {
+                self.window_focused = focused;
+                if focused {
+                    self.panels.seen_pane = None;
+                    self.mark_focused_seen();
+                    self.take_over_sizing();
+                }
+                self.publish_window_state();
+                self.cursor_visible = true;
+                self.last_cursor_blink = Instant::now();
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
+            _ => {}
+        }
+    }
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.close_window {
+            el.exit();
+            return;
+        }
+        if self
+            .pending_key_sequence
+            .as_ref()
+            .is_some_and(|(_, at)| key_sequence_expired(*at, Instant::now()))
+        {
+            self.pending_key_sequence = None;
+            self.result = None;
+            self.force_dirty = true;
+        }
+        if self.health.due(Instant::now()) {
+            let health = self.rt.call("core.health", json!({})).ok();
+            if self.health.update(Instant::now(), health.as_ref()) {
+                self.force_dirty = true;
+            }
+        }
+        if self.last_announcement_at.elapsed() >= Duration::from_millis(500)
+            && let Some(announcement) = self.pending_announcement.take()
+        {
+            self.last_announcement = announcement;
+            self.last_announcement_at = Instant::now();
+            self.force_dirty = true;
+        }
+        let cursor_should_blink = self.cursor_blink_setting
+            && self.motion_allowed()
+            && self.window_focused
+            && !self.window_occluded
+            && self.overlay == Overlay::None
+            && self
+                .screen
+                .as_ref()
+                .is_some_and(|screen| screen.cursor.is_some());
+        if cursor_should_blink && self.last_cursor_blink.elapsed() >= Duration::from_millis(500) {
+            self.cursor_visible = !self.cursor_visible;
+            self.last_cursor_blink = Instant::now();
+            if let Some(w) = &self.window {
+                w.request_redraw();
+            }
+        }
+        if self
+            .result
+            .as_ref()
+            .is_some_and(|(_, started)| started.elapsed() >= Duration::from_secs(2))
+        {
+            self.result = None;
+            self.force_dirty = true;
+        }
+        if self
+            .bell_until
+            .is_some_and(|deadline| Instant::now() >= deadline)
+        {
+            self.bell_until = None;
+            if let (Some(window), Some(screen)) = (&self.window, &self.screen) {
+                window.set_title(&screen.title);
+            }
+        }
+        if self.overlay == Overlay::None && self.eligible_request().is_some() {
+            self.set_overlay(Overlay::Attention);
+        }
+        let active = self.active_transition();
+        if active {
+            self.sync();
+            if let Some(w) = &self.window {
+                w.request_redraw()
+            }
+            el.set_control_flow(ControlFlow::Poll)
+        } else {
+            if self.transition.is_some() || self.popover_transition.is_some() {
+                self.force_dirty = true;
+            }
+            if self
+                .popover_transition
+                .is_some_and(|(started, _)| started.elapsed() >= Duration::from_millis(150))
+            {
+                let closing = self.popover_transition.is_some_and(|(_, opening)| !opening);
+                if closing {
+                    self.overlay = Overlay::None;
+                }
+                self.popover_transition = None;
+                if closing && self.eligible_request().is_some() {
+                    self.set_overlay(Overlay::Attention);
+                }
+            }
+            self.sync();
+            self.transition = None;
+            let now = Instant::now();
+            let result_deadline = self
+                .result
+                .as_ref()
+                .map(|(_, started)| *started + Duration::from_secs(2));
+            let next = result_deadline
+                .filter(|deadline| *deadline > now)
+                .unwrap_or(now + Duration::from_secs(3600));
+            let next = announcement_flush_deadline(
+                self.last_announcement_at,
+                self.pending_announcement.is_some(),
+            )
+            .map_or(next, |deadline| next.min(deadline));
+            let next = if cursor_should_blink {
+                next.min(self.last_cursor_blink + Duration::from_millis(500))
+            } else {
+                next
+            };
+            let next = self.poll_drop_hover().map_or(next, |wake| next.min(wake));
+            let next = self
+                .pending_key_sequence
+                .as_ref()
+                .map(|(_, at)| *at + Duration::from_millis(900))
+                .filter(|deadline| *deadline > now)
+                .map_or(next, |deadline| next.min(deadline));
+            let next = match self.panel_refresh_due() {
+                Some(due) if due <= now => {
+                    self.refresh_panels();
+                    self.sync();
+                    next.min(now + Duration::from_secs(3))
+                }
+                Some(due) => next.min(due),
+                None => next,
+            };
+            // The health poll must wake an idle window too (nothing else would for up to an hour).
+            let next = self
+                .health
+                .next_due()
+                .map_or(next, |due| next.min(due.max(now)));
+            el.set_control_flow(ControlFlow::WaitUntil(next))
+        }
+    }
+}

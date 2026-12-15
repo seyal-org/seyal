@@ -1,0 +1,428 @@
+//! Ownership follows the creating session, independently of agent detection and layout focus.
+
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
+
+use serde_json::Value;
+
+use crate::{
+    access::{Caller, SPAWN_SCOPE},
+    proto::ErrorBody,
+    runtime::{CallResult, Runtime, err},
+    sync::LockExt,
+};
+
+#[derive(Clone)]
+pub(crate) struct Origin {
+    pub pane: String,
+    session: String,
+    reserved: bool,
+}
+
+impl Origin {
+    pub(crate) fn check_pane(
+        &self,
+        model: &crate::layout::Model,
+        target: &str,
+    ) -> Result<(), crate::layout::LayoutError> {
+        if target == self.pane
+            && model
+                .panes
+                .iter()
+                .any(|pane| pane.id == target && pane.session == self.session)
+        {
+            Ok(())
+        } else {
+            Err(crate::layout::LayoutError::NotFound(
+                "the source pane or session changed".into(),
+            ))
+        }
+    }
+
+    pub(crate) fn check_workspace(
+        &self,
+        model: &crate::layout::Model,
+        workspace: &str,
+    ) -> Result<(), crate::layout::LayoutError> {
+        self.check_pane(model, &self.pane)?;
+        if let Some(tab) = model.tab_id_of_pane(&self.pane)
+            && model
+                .workspaces
+                .iter()
+                .any(|w| w.id == workspace && w.tabs.iter().any(|t| t.id == tab))
+        {
+            Ok(())
+        } else {
+            Err(crate::layout::LayoutError::NotFound(
+                "the source workspace changed".into(),
+            ))
+        }
+    }
+}
+
+thread_local! {
+    static ORIGIN: RefCell<Option<Origin>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn origin() -> Option<Origin> {
+    ORIGIN.with(|slot| slot.borrow().clone())
+}
+
+fn with_origin<T>(
+    tree: &crate::lockrank::Ranked<Tree>,
+    origin: Origin,
+    run: impl FnOnce() -> T,
+) -> T {
+    struct Reset<'a> {
+        tree: &'a crate::lockrank::Ranked<Tree>,
+        previous: Option<Origin>,
+    }
+    impl Drop for Reset<'_> {
+        fn drop(&mut self) {
+            let origin = ORIGIN.with(|slot| slot.replace(self.previous.take()));
+            if let Some(origin) = origin.filter(|origin| origin.reserved) {
+                self.tree.locked().release(&origin.session);
+            }
+        }
+    }
+    let previous = ORIGIN.with(|slot| slot.replace(Some(origin)));
+    let _reset = Reset { tree, previous };
+    run()
+}
+
+struct Child {
+    parent: String,
+    pane: Option<String>,
+    depth: usize,
+    closed: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Tree {
+    children: HashMap<String, Child>,
+    pending: HashMap<String, usize>,
+}
+
+impl Tree {
+    fn ancestors<'a>(&'a self, session: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        std::iter::successors(Some(session), |id| {
+            self.children.get(*id).map(|child| child.parent.as_str())
+        })
+    }
+
+    pub(crate) fn owns(&self, owner: &str, session: &str) -> bool {
+        self.children
+            .get(session)
+            .is_some_and(|child| !child.closed)
+            && self.descends_from(owner, session)
+    }
+
+    fn descends_from(&self, owner: &str, session: &str) -> bool {
+        self.ancestors(session).skip(1).any(|id| id == owner)
+    }
+
+    fn owns_pane(&self, owner: &str, pane: &crate::layout::Pane) -> bool {
+        self.owns(owner, &pane.session)
+            && self.children[&pane.session].pane.as_deref() == Some(pane.id.as_str())
+    }
+
+    fn reserve(&mut self, session: &str) {
+        *self.pending.entry(session.into()).or_default() += 1;
+    }
+
+    fn release(&mut self, session: &str) {
+        if let Some(n) = self.pending.get_mut(session) {
+            *n -= 1;
+            if *n == 0 {
+                self.pending.remove(session);
+                self.prune(session);
+            }
+        }
+    }
+
+    pub(crate) fn record(&mut self, session: &str, pane: Option<String>) {
+        let parent = ORIGIN.with(|slot| {
+            slot.borrow_mut().as_mut().and_then(|origin| {
+                std::mem::take(&mut origin.reserved).then(|| origin.session.clone())
+            })
+        });
+        if let Some(parent) = parent {
+            let depth = self.depth(&parent) + 1;
+            self.children.insert(
+                session.into(),
+                Child {
+                    parent: parent.clone(),
+                    pane,
+                    depth,
+                    closed: false,
+                },
+            );
+            self.release(&parent);
+        }
+    }
+
+    pub(crate) fn end(&mut self, session: &str) {
+        if let Some(child) = self.children.get_mut(session) {
+            child.closed = true;
+            self.prune(session);
+        }
+    }
+
+    fn prune(&mut self, session: &str) {
+        // Keep the lineage until all reservations from this session are reconciled.
+        if !self.pending.contains_key(session)
+            && self.children.get(session).is_some_and(|c| c.closed)
+            && let Some(ended) = self.children.remove(session)
+        {
+            for child in self.children.values_mut().filter(|c| c.parent == session) {
+                child.parent.clone_from(&ended.parent);
+            }
+        }
+    }
+
+    fn depth(&self, session: &str) -> usize {
+        self.children.get(session).map_or(0, |child| child.depth)
+    }
+
+    fn limited(&self, session: &str, max_children: usize, max_depth: usize) -> bool {
+        self.depth(session) >= max_depth
+            || self.ancestors(session).any(|ancestor| {
+                let live = self
+                    .children
+                    .keys()
+                    .filter(|child| self.owns(ancestor, child))
+                    .count();
+                let pending: usize = self
+                    .pending
+                    .iter()
+                    .filter(|(source, _)| {
+                        *source == ancestor || self.descends_from(ancestor, source)
+                    })
+                    .map(|(_, n)| n)
+                    .sum();
+                live + pending >= max_children
+            })
+    }
+}
+
+impl Runtime {
+    pub(crate) fn check_spawn_session(&self, session: &str) -> Result<(), ErrorBody> {
+        let caller = crate::access::current();
+        if let Some((_, owner)) = crate::access::spawn_source(&caller)
+            && owner != session
+            && !self.pane_tree.locked().owns(owner, session)
+        {
+            return Err(err(
+                "denied",
+                "the session is outside the pane token's spawn tree",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn check_owned_pane(&self, pane: &crate::layout::Pane) -> Result<(), ErrorBody> {
+        let caller = crate::access::current();
+        if let Some((_, session)) = crate::access::spawn_source(&caller)
+            && !self.pane_tree.locked().owns_pane(session, pane)
+        {
+            return Err(err(
+                "denied",
+                "a pane token may close only panes in its own spawn tree",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn pane_spawn_gate(
+        &self,
+        c: &Caller,
+        method: &str,
+        p: &Value,
+    ) -> Option<Result<(), ErrorBody>> {
+        let (pane, session) = crate::access::spawn_source(c)?;
+        let denied = |reason: &str| Some(Err(err("denied", format!("{method}: {reason}"))));
+        match method {
+            "pane.new" | "session.create" => Some(Ok(())),
+            "pane.split" if !p["env"].is_null() => {
+                denied("a pane token cannot set the split environment")
+            }
+            "pane.split" if p["pane"].as_str() == Some(pane) => Some(Ok(())),
+            "pane.split" => denied("a pane token may split only its own pane"),
+            "tab.create" => {
+                let workspace = self.tab_of_pane_id(pane).map(|t| t.0);
+                if workspace.is_some() && p["workspace"].as_str() == workspace.as_deref() {
+                    Some(Ok(()))
+                } else {
+                    denied("a pane token may open a tab only in its own workspace")
+                }
+            }
+            "session.read" | "session.screen" | "session.wait" | "session.send_text"
+            | "session.send_key" | "session.type_text" | "session.close" => {
+                let scope = match method {
+                    "session.close" => SPAWN_SCOPE,
+                    "session.send_text" | "session.send_key" | "session.type_text" => "input",
+                    _ => "read",
+                };
+                let target = p["session"].as_str()?;
+                if c.has(scope) && self.pane_tree.locked().owns(session, target) {
+                    Some(Ok(()))
+                } else {
+                    None // The ordinary gate still handles the caller's own session.
+                }
+            }
+            "pane.close" => {
+                let target = p["pane"].as_str()?;
+                let model = self.model.locked();
+                let child = model.panes.iter().find(|p| p.id == target)?;
+                let tree = self.pane_tree.locked();
+                if tree.owns_pane(session, child) {
+                    Some(Ok(()))
+                } else {
+                    denied("a pane token may close only panes in its own spawn tree")
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn reserve_pane_spawn(
+        &self,
+        origin: &Origin,
+        workspace: Option<&str>,
+        limits: Option<(usize, usize)>,
+    ) -> Result<bool, ErrorBody> {
+        // Session teardown removes the live entry before updating the tree. Keep that
+        // lock through reservation so an intermediate creator cannot disappear between
+        // validation and recording the pending child.
+        let sessions = self.sessions.locked();
+        if !sessions.contains_key(&origin.session) {
+            return Err(err("denied", "the pane token's source session has ended"));
+        }
+        let model = self.model.locked();
+        let source = match workspace {
+            Some(workspace) => origin.check_workspace(&model, workspace),
+            None => origin.check_pane(&model, &origin.pane).and_then(|()| {
+                model
+                    .tab_id_of_pane(&origin.pane)
+                    .ok_or_else(|| {
+                        crate::layout::LayoutError::NotFound(
+                            "the source pane is no longer attached".into(),
+                        )
+                    })
+                    .map(|_| ())
+            }),
+        };
+        source.map_err(|_| {
+            err(
+                "denied",
+                "the pane token's source pane or workspace changed",
+            )
+        })?;
+        let mut tree = self.pane_tree.locked();
+        if limits.is_some_and(|(children, depth)| tree.limited(&origin.session, children, depth)) {
+            return Ok(false);
+        }
+        tree.reserve(&origin.session);
+        Ok(true)
+    }
+
+    pub(crate) fn invoke_pane_spawn(
+        self: &Arc<Self>,
+        caller: &Caller,
+        method: &str,
+        p: Value,
+        approved: bool,
+    ) -> CallResult {
+        self.gate(caller, method, &p)?;
+        let (pane, session) = crate::access::spawn_source(caller)
+            .ok_or_else(|| err("denied", "pane spawning requires a pane token"))?;
+        // Serialize quota checks with reservations, including across connections in the
+        // same tree. Release before starting the PTY or waiting for agent readiness.
+        let serial = self.pane_spawn_serial.locked();
+        let origin = Origin {
+            pane: pane.into(),
+            session: session.into(),
+            reserved: true,
+        };
+        let workspace = if method == "tab.create" {
+            Some(crate::runtime::need(&p, "workspace")?)
+        } else {
+            None
+        };
+        let max_children = self.setting_u64("agents.spawn_max_children", 4) as usize;
+        let max_depth = self.setting_u64("agents.spawn_max_depth", 2) as usize;
+        let limits = (!approved).then_some((max_children, max_depth));
+        if !self.reserve_pane_spawn(&origin, workspace, limits)? {
+            if let Some(request) = self.pane_spawn_approval(method, &p)? {
+                return Err(err(
+                    "approval_required",
+                    format!(
+                        "{method}: this connection (a pane token) may open up to {max_children} panes within depth {max_depth}; ask the user to approve more (request {request}), then retry the same call"
+                    ),
+                ));
+            }
+            self.reserve_pane_spawn(&origin, workspace, None)?;
+        }
+        drop(serial);
+        with_origin(&self.pane_tree, origin, || self.call(method, p))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_a_creator_preserves_in_flight_descendants_and_their_depth() {
+        let tree = crate::lockrank::Ranked::new(
+            crate::lockrank::rank::PANE_TREE,
+            "pane_tree",
+            Tree::default(),
+        );
+        let spawn = |parent: &str, child: &str| {
+            with_origin(
+                &tree,
+                Origin {
+                    pane: "pane".into(),
+                    session: parent.into(),
+                    reserved: true,
+                },
+                || {
+                    tree.locked().record(child, None);
+                },
+            );
+        };
+        tree.locked().reserve("root");
+        spawn("root", "first");
+        tree.locked().reserve("first");
+        tree.locked().end("first");
+        assert!(tree.locked().limited("root", 1, 2));
+        spawn("first", "second");
+        let tree = tree.locked();
+        assert!(tree.owns("root", "second"));
+        assert!(!tree.owns("first", "second"));
+        assert!(tree.limited("second", 4, 2));
+    }
+
+    #[test]
+    fn a_layout_row_for_an_ended_session_cannot_reserve_a_spawn() {
+        use serde_json::json;
+
+        let rt = Runtime::new();
+        let pane = rt
+            .call("pane.new", json!({"argv":["/bin/sh","-c","exec cat"]}))
+            .unwrap();
+        let origin = Origin {
+            pane: pane["pane"].as_str().unwrap().into(),
+            session: pane["session"].as_str().unwrap().into(),
+            reserved: true,
+        };
+        rt.call("session.close", json!({"session":origin.session}))
+            .unwrap();
+        assert!(rt.model.locked().panes.iter().any(|p| p.id == origin.pane));
+        let error = rt
+            .reserve_pane_spawn(&origin, None, Some((4, 2)))
+            .unwrap_err();
+        assert_eq!(error.code, "denied");
+        assert!(error.message.contains("source session has ended"));
+    }
+}

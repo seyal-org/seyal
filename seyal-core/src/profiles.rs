@@ -1,0 +1,184 @@
+//! Managed-caller permission profiles (F09): what an MCP adapter, an agent hook or a plugin may do
+//! once a person grants it, stated as data so the grant can be reviewed before it is saved.
+//!
+//! A profile is a scope ceiling plus an optional list of the only actions it may call. The actions
+//! it resolves to come from the registry (never a second list): within the profile's scopes,
+//! nothing that changes who may do what (`Authority`), nothing whose result is a credential
+//! (`Secret`), and nothing that names a remote host. A fresh integration holds none of this until
+//! it presents a grant made from a profile; the grant view lists the actions, scopes, targets,
+//! lifetime and isolation status. Same-UID separation is reported as what it is: not isolation.
+
+use serde_json::{Value, json};
+
+use crate::{
+    access::{self, Caller},
+    policy::{Effect, Sensitivity},
+    runtime::{ACTIONS, Runtime},
+};
+
+pub struct Profile {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub scopes: &'static [&'static str],
+    /// When set, the only actions the profile may resolve to.
+    pub only: Option<&'static [&'static str]>,
+    pub max_ttl_secs: u64,
+    pub targets: &'static str,
+    /// Also admits actions registered at run time (extensions, approved plugins), by scope.
+    pub dynamic: bool,
+    /// A grant must name the sessions or panes it may reach: there is no sensible "everything".
+    pub needs_targets: bool,
+}
+
+pub const PROFILES: &[Profile] = &[
+    Profile {
+        name: "mcp",
+        description: "An MCP adapter driving the user's terminals: look at sessions, type, run jobs, manage panes and agents. No remote hosts unless the token names them; settings, config, keys and plugins are observe-only; no tokens, secrets or approvals.",
+        scopes: &["read", "input", "task", "control"],
+        only: None,
+        max_ttl_secs: 7 * 24 * 3600,
+        targets: "local sessions and panes (limit with sessions/panes); never a remote host",
+        dynamic: true,
+        needs_targets: false,
+    },
+    Profile {
+        name: "agent_hook",
+        description: "A hook of an agent CLI reporting its own state (`seyalctl agent report`): observations only, never authority.",
+        scopes: &["input"],
+        only: Some(&["pane.report", "pane.subagent"]),
+        max_ttl_secs: 24 * 3600,
+        targets: "its own pane or session (give panes/sessions); no hosts",
+        dynamic: false,
+        needs_targets: true,
+    },
+    Profile {
+        name: "plugin",
+        description: "A plugin hook or action process calling back: read-only observation of what it is shown.",
+        scopes: &["read"],
+        only: None,
+        max_ttl_secs: 3600,
+        targets: "the sessions named in the grant; no hosts",
+        dynamic: false,
+        needs_targets: true,
+    },
+];
+
+/// Stands in for a token id on a caller that holds the `mcp` profile by the user's opt-in alone:
+/// stored work made under it lives only while `mcp.grant` stays on.
+pub const OPT_IN_TOKEN: &str = "@mcp-opt-in";
+
+pub fn find(name: &str) -> Option<&'static Profile> {
+    PROFILES.iter().find(|p| p.name == name)
+}
+
+fn has_host_target(action: &str) -> bool {
+    access::target_params(action)
+        .iter()
+        .any(|(_, kind)| *kind == "host")
+}
+
+/// Families a granted caller may only observe, never change: its own consent and configuration
+/// (`settings.set` would let an adapter turn on `mcp.grant`), key bindings, plugins, the clipboard
+/// and approvals. Read-only actions of these families (`settings.get`, `plugin.list`, ...) stay.
+const OBSERVE_ONLY: &[&str] = &[
+    "settings.",
+    "config.",
+    "keys.",
+    "plugin.",
+    "clipboard.",
+    "approval.",
+];
+
+/// Never in a profile, even for a grant that names hosts: they add or rewrite the host list, or
+/// run arbitrary bridged calls on a host.
+const NEVER: &[&str] = &["host.add", "host.edit", "host.remove", "host.api"];
+
+impl Profile {
+    fn covers(&self, scope: &str) -> bool {
+        self.scopes.contains(&scope) || (scope == "task" && self.scopes.contains(&"control"))
+    }
+
+    /// The registry actions this profile resolves to, sorted.
+    pub fn actions(&self) -> Vec<String> {
+        self.actions_for(false)
+    }
+
+    /// Like `actions`; with `hosts` (the grant names remote hosts) it also includes the actions
+    /// that target a host, still without the `NEVER` ones.
+    pub fn actions_for(&self, hosts: bool) -> Vec<String> {
+        let mut v: Vec<String> = ACTIONS
+            .iter()
+            .filter(|a| self.covers(a.scope))
+            .filter(|a| self.only.is_none_or(|o| o.contains(&a.name)))
+            .filter(|a| {
+                crate::policy::of(a).is_some_and(|p| {
+                    p.effect != Effect::Authority
+                        && p.sensitivity != Sensitivity::Secret
+                        && (p.effect == Effect::Observe
+                            || !OBSERVE_ONLY.iter().any(|f| a.name.starts_with(f)))
+                })
+            })
+            .filter(|a| !NEVER.contains(&a.name))
+            .filter(|a| hosts || !has_host_target(a.name))
+            .map(|a| a.name.to_string())
+            .collect();
+        if self.dynamic {
+            v.push(access::DYNAMIC.to_string());
+        }
+        v.sort();
+        v
+    }
+
+    /// The reviewable description of a grant made from this profile.
+    pub fn view(&self, with_actions: bool) -> Value {
+        let actions = self.actions();
+        let mut v = json!({
+            "name": self.name, "description": self.description, "scopes": self.scopes,
+            "action_count": actions.len(), "targets": self.targets,
+            "max_ttl_secs": self.max_ttl_secs,
+            "opt_in": "none of this is held until a person issues a grant from the profile (token.issue, confirm:true)",
+            "isolation": access::isolation_status()["managed_callers"],
+            "isolation_note": "same OS user: scopes and actions limit a well-behaved client, not a hostile process of this user",
+        });
+        if with_actions {
+            v["actions"] = json!(actions);
+        }
+        v
+    }
+
+    /// Narrows `caller` to this profile: scopes intersect, the action allowlist intersects. Never
+    /// widens.
+    pub fn narrow(&self, caller: &mut Caller) {
+        // `spawn` is never added here; a token that granted it keeps it.
+        caller
+            .scopes
+            .retain(|s| self.covers(s) || s == access::SPAWN_SCOPE);
+        let named = caller.hosts.as_ref().is_some_and(|h| !h.is_empty());
+        let mine = self.actions_for(named);
+        caller.actions = Some(match caller.actions.take() {
+            Some(prev) => prev.into_iter().filter(|a| mine.contains(a)).collect(),
+            None => mine,
+        });
+    }
+}
+
+impl Runtime {
+    /// Whether an untokened adapter may hold the `mcp` profile: a person turned `mcp.grant` on.
+    pub(crate) fn mcp_grant_enabled(&self) -> bool {
+        self.settings
+            .locked()
+            .get("mcp.grant")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    }
+
+    /// What a connection is, for `core.info`: who it is, what it holds and the profiles on offer.
+    pub(crate) fn caller_view(&self, c: &Caller) -> Value {
+        json!({
+            "trust": c.trust, "scopes": c.scopes, "sessions": c.sessions, "panes": c.panes,
+            "hosts": c.hosts, "actions": c.actions, "token": c.token,
+            "mcp_grant": self.mcp_grant_enabled(),
+            "isolation": access::isolation_status()["managed_callers"],
+        })
+    }
+}

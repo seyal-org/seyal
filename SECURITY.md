@@ -1,11 +1,8 @@
 # Security policy
 
-For security engineering requirements, see [`docs/engineering/SECURITY.md`](docs/engineering/SECURITY.md).
+Report vulnerabilities privately, never in a public issue or PR.
 
-Do **not** report suspected exploitable vulnerabilities, credentials, secrets, customer data, or sensitive terminal contents in a normal GitHub Issue.
-
-Use the repository's private GitHub Security Advisory flow instead:
-
-`Security` → `Advisories` → `New draft security advisory` / private vulnerability reporting when enabled.
-
-Non-sensitive security architecture/R&D work may use the normal Architecture/R&D Issue form.
+- Use [private vulnerability reporting](https://github.com/seyal-org/seyal/security/advisories/new) when the form is available.
+- If the form is unavailable, contact a maintainer privately. You can open a public issue asking for a private reporting channel. Leave vulnerability details and logs out of that request.
+- Response: the maintainers acknowledge within 7 days, triage (severity, affected release, fix owner) within 14 days, and fix or document a mitigation before public disclosure. Triage owner: the `seyal-org` repository owners.
+- Dependency advisories, licence or source violations, and expired exceptions are handled by `make audit` and the exception ledger (`scripts/supply-chain-exceptions.toml`), see `docs/engineering.md`.

@@ -1,0 +1,479 @@
+//! MCP (stdio JSON-RPC) adapter. Tools are generated from the action registry, so every
+//! capability agents can use here is the same one the CLI and terminal use (ADR-0002).
+
+use serde_json::{Value, json};
+
+use crate::schema;
+use crate::{
+    api_schema::{action_name, tool_name},
+    runtime::{ACTIONS, ActionSpec},
+};
+
+const PROTOCOL: &str = "2025-06-18";
+
+/// Longest request line (without its newline) the stdio adapter reads. A tool call becomes one
+/// control request (at most 64 KiB), so a line past twice that cannot succeed; it is skipped
+/// without being buffered.
+pub const MAX_LINE_BYTES: usize = 2 * seyal_protocol::limits::CONTROL_FRAME_BYTES;
+/// Longest reply line the adapter writes: a screen-class result (4 MiB) pretty-printed and
+/// escaped into a text block. A reply past it becomes an error result.
+pub const MAX_REPLY_LINE_BYTES: usize = 4 * seyal_protocol::limits::SCREEN_FRAME_BYTES;
+
+/// One line of input.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Line {
+    /// A complete line (or the last one, unterminated), at most the limit.
+    Text(String),
+    /// A line over the limit; `skipped` bytes were read and discarded up to its newline (or the end of
+    /// input) without being held.
+    TooLong { skipped: usize },
+}
+
+/// Reads the next line holding at most `max` bytes: nothing past `max` is ever buffered, so a
+/// peer that never sends a newline, or sends one endless line, costs no memory. `Ok(None)` is the
+/// end of input. Invalid UTF-8 is replaced, and fails the JSON parse later, instead of ending the
+/// session.
+pub fn read_line_bounded(
+    input: &mut impl std::io::BufRead,
+    max: usize,
+) -> std::io::Result<Option<Line>> {
+    let mut line: Vec<u8> = Vec::new();
+    let (mut skipped, mut over, mut any) = (0usize, false, false);
+    loop {
+        let buf = match input.fill_buf() {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if buf.is_empty() {
+            break;
+        }
+        any = true;
+        let (chunk, found) = match buf.iter().position(|b| *b == b'\n') {
+            Some(i) => (&buf[..i], Some(i + 1)),
+            None => (buf, None),
+        };
+        if over {
+            skipped += chunk.len();
+        } else if line.len() + chunk.len() > max {
+            over = true;
+            skipped = line.len() + chunk.len();
+            line = Vec::new();
+        } else {
+            line.extend_from_slice(chunk);
+        }
+        let used = found.unwrap_or(chunk.len());
+        input.consume(used);
+        if found.is_some() {
+            break;
+        }
+    }
+    if !any {
+        return Ok(None);
+    }
+    if over {
+        return Ok(Some(Line::TooLong { skipped }));
+    }
+    if line.last() == Some(&b'\r') {
+        line.pop();
+    }
+    Ok(Some(Line::Text(
+        String::from_utf8_lossy(&line).into_owned(),
+    )))
+}
+
+/// Serves JSON-RPC lines from `input` to `output` until the input ends. A line over
+/// [`MAX_LINE_BYTES`] gets one error reply (id null) and the next line is read normally.
+pub fn serve_lines(
+    input: &mut impl std::io::BufRead,
+    output: &mut impl std::io::Write,
+    call: &mut dyn FnMut(&str, Value) -> Result<Value, String>,
+) -> std::io::Result<()> {
+    while let Some(line) = read_line_bounded(input, MAX_LINE_BYTES)? {
+        let reply = match line {
+            Line::TooLong { skipped } => Some(json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,
+                "message": format!("request line is {skipped} bytes; the limit is {MAX_LINE_BYTES}")}})),
+            Line::Text(text) => match serde_json::from_str::<Value>(&text) {
+                Ok(msg) => handle(&msg, call).map(|r| {
+                    // A reply over its limit is replaced by an error the agent can act on.
+                    if r.to_string().len() > MAX_REPLY_LINE_BYTES {
+                        json!({"jsonrpc":"2.0","id":msg.get("id").cloned(),"error":{"code":-32603,
+                            "message": format!("the reply is over {MAX_REPLY_LINE_BYTES} bytes; ask for less")}})
+                    } else {
+                        r
+                    }
+                }),
+                Err(_) => None,
+            },
+        };
+        if let Some(reply) = reply {
+            writeln!(output, "{reply}")?;
+            output.flush()?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn input_schema_for_test(action: &'static ActionSpec) -> Value {
+    input_schema(action)
+}
+
+fn input_schema(action: &'static ActionSpec) -> Value {
+    let args = schema::parse(action.params);
+    let mut properties = serde_json::Map::new();
+    let mut required = Vec::new();
+
+    for arg in args {
+        // `any` is not a JSON Schema type: an untyped argument is the empty schema.
+        let mut property = if arg.ty == schema::Ty::Any {
+            json!({})
+        } else {
+            json!({"type": arg.ty.name()})
+        };
+
+        if !arg.choices.is_empty() {
+            property["enum"] = json!(arg.choices);
+        }
+
+        if arg.required {
+            required.push(arg.name.clone());
+        }
+
+        properties.insert(arg.name, property);
+    }
+
+    let mut schema = json!({
+        "type": "object",
+        "properties": properties,
+    });
+
+    if !required.is_empty() {
+        schema["required"] = json!(required);
+    }
+
+    schema
+}
+
+/// Application and plugin actions currently offered by the connected runtime.
+fn live_actions(call: &mut dyn FnMut(&str, Value) -> Result<Value, String>) -> Vec<Value> {
+    let Ok(Value::Array(all)) = call("actions.list", json!({})) else {
+        return vec![];
+    };
+    all.into_iter()
+        .filter(|a| {
+            a["name"]
+                .as_str()
+                .is_some_and(|n| action_name(&tool_name(n)).is_none())
+        })
+        .collect()
+}
+
+struct Profile {
+    full: bool,
+    allow: Vec<String>,
+    deny: Vec<String>,
+}
+
+/// The tool profile: env `SEYAL_MCP_PROFILE` overrides the `mcp.profile` setting (default curated).
+fn profile(call: &mut dyn FnMut(&str, Value) -> Result<Value, String>) -> Profile {
+    let mut get = |key: &str| -> Option<String> {
+        call("settings.get", json!({"key": key})).ok()?["value"]
+            .as_str()
+            .map(str::to_owned)
+    };
+    let list = |v: Option<String>| -> Vec<String> {
+        v.unwrap_or_default()
+            .split(',')
+            .map(|x| x.trim().to_string())
+            .filter(|x| !x.is_empty())
+            .collect()
+    };
+    let chosen = std::env::var("SEYAL_MCP_PROFILE")
+        .ok()
+        .or_else(|| get("mcp.profile"));
+    Profile {
+        full: chosen.as_deref() == Some("full"),
+        allow: list(get("mcp.tools_allow")),
+        deny: list(get("mcp.tools_deny")),
+    }
+}
+
+/// Whether the grant (`core.info.caller`; absent: unknown, so no filtering) lets `action` be called.
+fn action_permitted(grant: &Value, action: &str, scope: &str) -> bool {
+    if !grant.is_object() {
+        return true;
+    }
+    let scopes: Vec<&str> = grant["scopes"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let scope_ok = scopes.contains(&scope) || (scope == "task" && scopes.contains(&"control"));
+    let listed = match grant["actions"].as_array() {
+        Some(l) => l.iter().any(|a| a == action),
+        None => true,
+    };
+    scope_ok && (listed || crate::access::OPEN.contains(&action))
+}
+
+/// Whether the tool named `tool` can be used under `grant`. A tool that is not a registry
+/// action (a plugin or application action) is judged by its listed scope, and stays when unknown.
+fn tool_permitted(grant: &Value, tool: &str) -> bool {
+    let curated = crate::mcp_tools::used_actions(tool);
+    let actions: Vec<&'static str> = if curated.is_empty() {
+        action_name(tool).into_iter().collect()
+    } else {
+        curated
+    };
+    actions.iter().all(|a| {
+        ACTIONS
+            .iter()
+            .find(|s| s.name == *a)
+            .is_none_or(|s| action_permitted(grant, a, s.scope))
+    })
+}
+
+/// Handles one JSON-RPC message; `call` runs an action. Returns None for notifications.
+pub fn handle(
+    msg: &Value,
+    call: &mut dyn FnMut(&str, Value) -> Result<Value, String>,
+) -> Option<Value> {
+    let id = msg.get("id").cloned();
+    let method = msg.get("method")?.as_str()?;
+    let reply = |result: Value| {
+        id.clone()
+            .map(|id| json!({"jsonrpc":"2.0","id":id,"result":result}))
+    };
+    let fail = |code: i64, m: String| {
+        id.clone()
+            .map(|id| json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":m}}))
+    };
+    match method {
+        "initialize" => reply(
+            json!({"protocolVersion": PROTOCOL, "capabilities": {"tools": {}},
+            "instructions": crate::integrations::INSTRUCTIONS, "serverInfo": {"name": "seyal", "version": env!("CARGO_PKG_VERSION")}}),
+        ),
+        "ping" => reply(json!({})),
+        "tools/list" => {
+            let profile = profile(call);
+            let mut tools = crate::mcp_tools::curated_list();
+            if profile.full {
+                // Every other action, under its generated name; curated definitions win.
+                let curated: std::collections::HashSet<String> = tools
+                    .iter()
+                    .filter_map(|t| t["name"].as_str().map(str::to_owned))
+                    .collect();
+                tools.extend(
+                    ACTIONS
+                        .iter()
+                        .filter(|a| !curated.contains(&tool_name(a.name)))
+                        .map(|a| {
+                            json!({
+                                "name": tool_name(a.name),
+                                "description": format!("{}. {}", a.description, a.name),
+                                "inputSchema": input_schema(a),
+                            })
+                        }),
+                );
+                tools.extend(live_actions(call).iter().filter_map(|a| {
+                    let n = a["name"].as_str()?;
+                    let d = a["description"].as_str().unwrap_or_default();
+                    let suffix = if a["plugin"].is_string() {
+                        " (plugin)"
+                    } else {
+                        ""
+                    };
+                    Some(json!({
+                        "name": tool_name(n),
+                        "description": format!("{d}{suffix}"),
+                        "inputSchema": {"type": "object", "additionalProperties": true},
+                    }))
+                }));
+            } else {
+                // Extra single actions the user opted into (settings `mcp.tools_allow`).
+                for a in ACTIONS.iter().filter(|a| {
+                    profile
+                        .allow
+                        .iter()
+                        .any(|n| n == a.name || tool_name(a.name) == *n)
+                }) {
+                    let name = tool_name(a.name);
+                    if !tools.iter().any(|t| t["name"] == name) {
+                        tools.push(json!({"name": name, "description": format!("{}. {}", a.description, a.name), "inputSchema": input_schema(a)}));
+                    }
+                }
+            }
+            tools.retain(|t| !profile.deny.iter().any(|n| t["name"] == *n));
+            // Expose only what this connection's grant can call (F09). The gate still decides
+            // every call; this keeps the list honest.
+            if let Ok(info) = call("core.info", json!({})) {
+                let grant = &info["caller"];
+                tools.retain(|t| tool_permitted(grant, t["name"].as_str().unwrap_or_default()));
+            }
+            reply(json!({"tools": tools}))
+        }
+        "tools/call" => {
+            let p = msg.get("params")?;
+            let tool = p.get("name").and_then(|n| n.as_str())?;
+            let args = p.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let tool_full = format!("seyal_{}", tool.strip_prefix("seyal_").unwrap_or(tool));
+            if let Some(result) = crate::mcp_tools::call_curated(&tool_full, args.clone(), call) {
+                return match result {
+                    Ok(v) => reply(
+                        json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default()}], "isError": false}),
+                    ),
+                    Err(e) => {
+                        reply(json!({"content": [{"type": "text", "text": e}], "isError": true}))
+                    }
+                };
+            }
+            let dynamic;
+            let action = match action_name(tool) {
+                Some(a) => a,
+                None => {
+                    let full = format!("seyal_{}", tool.strip_prefix("seyal_").unwrap_or(tool));
+                    dynamic = live_actions(call)
+                        .into_iter()
+                        .filter_map(|a| a["name"].as_str().map(str::to_owned))
+                        .find(|n| tool_name(n) == full);
+                    match dynamic.as_deref() {
+                        Some(a) => a,
+                        None => return fail(-32602, "unknown tool".into()),
+                    }
+                }
+            };
+            match call(action, args) {
+                Ok(v) => reply(
+                    json!({"content": [{"type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default()}], "isError": false}),
+                ),
+                // Action failures are tool results, not protocol errors, so the agent can react.
+                Err(e) => reply(json!({"content": [{"type": "text", "text": e}], "isError": true})),
+            }
+        }
+        "resources/list" => reply(json!({"resources": []})),
+        "prompts/list" => reply(json!({"prompts": []})),
+        "shutdown" => reply(json!({})),
+        m if m.starts_with("notifications/") => None,
+        other => fail(-32601, format!("method not found: {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_every_action_and_routes_calls() {
+        let mut seen = vec![];
+        let mut call = |a: &str, p: Value| -> Result<Value, String> {
+            if !["actions.list", "settings.get", "core.info"].contains(&a) {
+                seen.push((a.to_string(), p.clone()));
+            }
+            if a == "actions.list" {
+                Ok(json!([]))
+            } else if a == "settings.get" {
+                Ok(json!({"value": "full"}))
+            } else if a == "session.close" {
+                Err("not_found: no session x".into())
+            } else {
+                Ok(json!({"ok": true}))
+            }
+        };
+        let l = handle(
+            &json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+            &mut call,
+        )
+        .unwrap();
+        assert_eq!(
+            l["result"]["tools"].as_array().unwrap().len(),
+            // every action, plus the curated-only tools (`seyal_run_command`, `seyal_call`)
+            ACTIONS.len() + 2
+        );
+        let r = handle(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"agent_list","arguments":{}}}), &mut call).unwrap();
+        assert_eq!(r["result"]["isError"], false);
+        let r = handle(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session_close","arguments":{"session":"x"}}}), &mut call).unwrap();
+        assert_eq!(r["result"]["isError"], true);
+        let r = handle(
+            &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"nope"}}),
+            &mut call,
+        )
+        .unwrap();
+        assert!(r["error"].is_object());
+        assert!(
+            handle(
+                &json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+                &mut call
+            )
+            .is_none()
+        );
+        assert_eq!(seen.len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod plugin_tests {
+    use super::*;
+
+    #[test]
+    fn active_plugin_actions_are_tools_and_route_to_their_qualified_id() {
+        let mut seen: Vec<String> = vec![];
+        let mut call = |a: &str, _p: Value| -> Result<Value, String> {
+            if a == "actions.list" {
+                return Ok(json!([
+                    {"name": "plugin.my-tool.do_it", "description": "does it", "scope": "read", "params": "{...}", "plugin": "my-tool"},
+                    {"name": "session.list", "description": "x", "scope": "read", "params": "{}"},
+                    {"name": "plugin.list", "description": "shadow", "scope": "read", "params": "{}", "plugin": "x"}
+                ]));
+            }
+            if a == "settings.get" {
+                return Ok(json!({"value": "full"}));
+            }
+            if a == "core.info" {
+                return Ok(json!({}));
+            }
+            seen.push(a.to_string());
+            Ok(json!({"ok": true}))
+        };
+        let l = handle(
+            &json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+            &mut call,
+        )
+        .unwrap();
+        let tools = l["result"]["tools"].as_array().unwrap();
+        assert_eq!(
+            tools.len(),
+            ACTIONS.len() + 3,
+            "one plugin tool, no shadowing"
+        );
+        assert!(
+            tools
+                .iter()
+                .any(|t| t["name"] == "seyal_plugin_my-tool_do_it")
+        );
+        let r = handle(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"plugin_my-tool_do_it","arguments":{"a":1}}}), &mut call).unwrap();
+        assert_eq!(r["result"]["isError"], false);
+        let r = handle(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"plugin_gone_x"}}), &mut call).unwrap();
+        assert!(r["error"].is_object());
+        assert_eq!(seen, ["plugin.my-tool.do_it"]);
+    }
+}
+
+#[cfg(test)]
+mod instructions_tests {
+    use super::*;
+
+    #[test]
+    fn initialize_tells_the_agent_to_use_seyal_not_other_multiplexers() {
+        let mut call = |_: &str, _: Value| -> Result<Value, String> { Ok(json!({})) };
+        let r = handle(
+            &json!({"jsonrpc":"2.0","id":1,"method":"initialize"}),
+            &mut call,
+        )
+        .unwrap();
+        let i = r["result"]["instructions"].as_str().unwrap();
+        assert!(
+            i.contains("seyal_pane_new") && i.contains("any other terminal"),
+            "{i}"
+        );
+    }
+}

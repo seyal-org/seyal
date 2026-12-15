@@ -1,0 +1,1170 @@
+use super::*;
+use crate::clipboard::Clipboard;
+
+impl App {
+    pub(super) fn switch_relative(&mut self, workspace_delta: i32, tab_delta: i32) {
+        let Some(workspaces) = self.last_layout["model"]["workspaces"].as_array() else {
+            return;
+        };
+        if workspaces.is_empty() {
+            return;
+        }
+        let wi = workspaces
+            .iter()
+            .position(|w| w["id"] == self.workspace)
+            .unwrap_or(0);
+        if workspace_delta != 0 {
+            let len = workspaces.len() as i32;
+            let target = (wi as i32 + workspace_delta).rem_euclid(len) as usize;
+            let id = workspaces[target]["id"].as_str().unwrap_or("");
+            let _ = self.rt.call("workspace.activate", json!({"workspace":id}));
+        } else {
+            let direction = if tab_delta < 0 { "previous" } else { "next" };
+            let _ = self.rt.call("tab.navigate", json!({"direction":direction}));
+        }
+        self.refresh_layout();
+        self.pane_sizes.clear();
+    }
+    pub(super) fn send(&self, press: &KeyPress) {
+        for session in self.input_sessions() {
+            self.send_to(&session, press);
+        }
+    }
+    pub(super) fn send_to(&self, session: &str, press: &KeyPress) {
+        let key = &press.key;
+        let (name, text) = match key {
+            Key::Char(c) => (
+                c.to_string(),
+                press.text.clone().or_else(|| Some(c.to_string())),
+            ),
+            Key::Enter => ("Enter".into(), None),
+            Key::Tab => ("Tab".into(), None),
+            Key::Backspace => ("Backspace".into(), None),
+            Key::Escape => ("Escape".into(), None),
+            Key::Up => ("Up".into(), None),
+            Key::Down => ("Down".into(), None),
+            Key::Left => ("Left".into(), None),
+            Key::Right => ("Right".into(), None),
+            Key::Home => ("Home".into(), None),
+            Key::End => ("End".into(), None),
+            Key::PageUp => ("PageUp".into(), None),
+            Key::PageDown => ("PageDown".into(), None),
+            Key::Insert => ("Insert".into(), None),
+            Key::Delete => ("Delete".into(), None),
+            Key::Function(n) => (format!("F{n}"), None),
+        };
+        // What a Mac's Option composed is typed as it is (never behind ESC, ASCII or not).
+        if let Some(t) = input::composed_option_text(press, cfg!(target_os = "macos")) {
+            let _ = self
+                .rt
+                .call("session.type_text", json!({"session":session,"text":t}));
+            return;
+        }
+        if let Some(t) = &text
+            && !press.mods.ctrl
+            && !press.mods.alt
+            && !press.mods.logo
+        {
+            let _ = self
+                .rt
+                .call("session.type_text", json!({"session":session,"text":t}));
+            return;
+        }
+        let _ = self.rt.call(
+            "session.send_key",
+            json!({"session":session,"key":name,"ctrl":self.modifiers.control_key(),"alt":self.modifiers.alt_key(),"shift":self.modifiers.shift_key(),"logo":self.modifiers.super_key(),
+            // With Alt the program is told what the keyboard typed (a Mac's Option composes).
+            "text": if self.modifiers.alt_key() { text } else { None }}),
+        );
+    }
+    /// Whether a person's own binding (or the start of one) uses this key; theirs win over defaults.
+    pub(super) fn user_binding_claims(&self, key: &WinitKey) -> bool {
+        if self.pending_key_sequence.is_some() {
+            return true;
+        }
+        key_chord(key, self.modifiers).is_some_and(|chord| {
+            !matches!(
+                key_sequence_step(&self.user_bindings, &chord),
+                KeySequenceStep::None
+            )
+        })
+    }
+    fn handle_paste(&mut self) {
+        let Some(session) = self.active_session() else {
+            return;
+        };
+        let mut clipboard = crate::clipboard::RealClipboard;
+
+        // Try image paste first if setting allows it
+        let image_paste_setting = self.call("settings.get", json!({"key": "terminal.image_paste"}))
+            ["value"]
+            .as_str()
+            .unwrap_or("auto")
+            .to_string();
+
+        if image_paste_setting != "ctrl_v"
+            && let Ok(image) = clipboard.get_image()
+        {
+            // Save to local temp dir
+            if let Ok(local_path) = crate::clipboard::save_image(&image) {
+                let mut paste_params = json!({"session": session, "path": local_path.clone()});
+
+                // Check if this is a remote pane and upload if needed
+                if let Some((remote_host, remote_path)) =
+                    self.upload_image_to_remote(&image, &local_path)
+                {
+                    paste_params["remote_host"] = json!(remote_host);
+                    paste_params["remote_path"] = json!(remote_path);
+                }
+
+                let _ = self.rt.call("session.paste_image", paste_params);
+                self.force_dirty = true;
+                self.sync();
+                return;
+            }
+        }
+
+        // Fall back to text paste
+        if let Ok(text) = clipboard.get_text() {
+            match seyal_client::bulk::paste(
+                &mut |method, params| self.rt.call(method, params),
+                session,
+                &text,
+                false,
+            ) {
+                Ok(v) if v["needs_confirm"] == true => {
+                    self.pending_paste = Some((session.to_owned(), text));
+                    self.result = Some((
+                        "Paste contains control characters or multiple lines. Y to paste, Esc to cancel.".into(),
+                        Instant::now(),
+                    ));
+                }
+                Err(e) => {
+                    self.result = Some((format!("{}: {}", e.code, e.message), Instant::now()))
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn upload_image_to_remote(
+        &self,
+        _image: &crate::clipboard::ImageData,
+        _local_path: &str,
+    ) -> Option<(String, String)> {
+        // For now, return None - remote upload will be implemented based on
+        // how to detect if a session is remote through the layout
+        None
+    }
+}
+
+/// Command+Left / Command+Right on macOS belong to the program (start / end of the line), so
+/// they do not move pane focus; Command+Option+Left / Right do.
+pub(super) fn command_line_edit_arrow(key: &WinitKey, mods: ModifiersState) -> bool {
+    cfg!(target_os = "macos")
+        && mods.super_key()
+        && !mods.alt_key()
+        && matches!(
+            key,
+            WinitKey::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight)
+        )
+}
+pub(super) fn key_sequence_expired(started: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(started) >= Duration::from_millis(900)
+}
+pub(super) enum KeySequenceStep {
+    Exact(Value),
+    Prefix(String),
+    None,
+}
+pub(super) fn key_sequence_step(bindings: &[Value], candidate: &str) -> KeySequenceStep {
+    if let Some(binding) = bindings
+        .iter()
+        .find(|binding| binding["default"] == false && binding["chord"] == candidate)
+    {
+        return KeySequenceStep::Exact(binding.clone());
+    }
+    if bindings.iter().any(|binding| {
+        binding["default"] == false
+            && binding["chord"]
+                .as_str()
+                .is_some_and(|chord| chord.starts_with(&format!("{candidate} ")))
+    }) {
+        return KeySequenceStep::Prefix(candidate.to_owned());
+    }
+    KeySequenceStep::None
+}
+pub(super) fn key_chord(key: &WinitKey, mods: ModifiersState) -> Option<String> {
+    let key = match key {
+        WinitKey::Character(c) => c.chars().next()?.to_lowercase().to_string(),
+        WinitKey::Named(named) => match named {
+            NamedKey::Space => "space".into(),
+            NamedKey::Enter => "enter".into(),
+            NamedKey::Tab => "tab".into(),
+            NamedKey::Escape => "escape".into(),
+            NamedKey::ArrowUp => "up".into(),
+            NamedKey::ArrowDown => "down".into(),
+            NamedKey::ArrowLeft => "left".into(),
+            NamedKey::ArrowRight => "right".into(),
+            NamedKey::Backspace => "backspace".into(),
+            NamedKey::Delete => "delete".into(),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let mut parts: Vec<String> = Vec::new();
+    if mods.control_key() {
+        parts.push("ctrl".into());
+    }
+    if mods.alt_key() {
+        parts.push("alt".into());
+    }
+    if mods.shift_key() {
+        parts.push("shift".into());
+    }
+    if mods.super_key() {
+        parts.push("cmd".into());
+    }
+    parts.push(key);
+    Some(parts.join("+"))
+}
+pub(super) fn window_mode_action(key: &WinitKey) -> Option<&'static str> {
+    match key {
+        WinitKey::Named(NamedKey::Escape | NamedKey::Tab) => Some("exit"),
+        WinitKey::Character(c) => match c.to_lowercase().as_str() {
+            "h" => Some("focus.left"),
+            "j" => Some("focus.down"),
+            "k" => Some("focus.up"),
+            "l" => Some("focus.right"),
+            "d" => Some("split.right"),
+            "s" => Some("split.down"),
+            "z" => Some("zoom"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+#[cfg(test)]
+pub(super) fn shortcut_action(key: &str) -> Option<(&'static str, &'static str)> {
+    match key.to_ascii_lowercase().as_str() {
+        "d" => Some(("pane.split", "right")),
+        "s" => Some(("pane.split", "down")),
+        "w" => Some(("pane.close", "")),
+        "h" => Some(("pane.focus_directional", "left")),
+        "j" => Some(("pane.focus_directional", "down")),
+        "k" => Some(("pane.focus_directional", "up")),
+        "l" => Some(("pane.focus_directional", "right")),
+        "b" => Some(("pane.balance", "")),
+        "r" => Some(("pane.rotate_split", "")),
+        "p" => Some(("pane.reopen", "")),
+        "x" => Some(("pane.swap", "")),
+        "m" => Some(("layout.master_stack", "")),
+        "c" => Some(("layout.columns", "")),
+        "v" => Some(("pane.multifocus", "")),
+        "u" => Some(("pane.close_others", "")),
+        "e" => Some(("pane.terminate", "")),
+        "=" => Some(("pane.resize", "")),
+        "+" => Some(("pane.resize_percent", "")),
+        "q" => Some(("pane.reorder", "")),
+        "i" => Some(("pane.move", "")),
+        "a" => Some(("tab.reorder", "")),
+        _ => None,
+    }
+}
+
+impl App {
+    pub(super) fn key_pressed(&mut self, event: winit::event::KeyEvent) {
+        let key = event.logical_key.clone();
+        if self.popover_transition.is_some_and(|(started, opening)| {
+            !opening && started.elapsed() < Duration::from_millis(150)
+        }) {
+            self.overlay = Overlay::None;
+            self.popover_transition = None;
+            self.force_dirty = true;
+        }
+        let base =
+            commands::base_key(&event.key_without_modifiers()).or_else(|| commands::base_key(&key));
+        if self.overlay == Overlay::Confirm {
+            self.confirm_key(&key);
+            return;
+        }
+        if self.overlay == Overlay::Find {
+            self.find_key(&key, base);
+            return;
+        }
+        if matches!(self.overlay, Overlay::None | Overlay::Work)
+            && !self.copy_mode
+            && !self.window_mode
+            && self.pending_paste.is_none()
+            && let Some(base) = base
+            && let Some(command) = keys::command(
+                cfg!(target_os = "macos"),
+                commands::mods_of(self.modifiers),
+                base,
+            )
+            && !self.user_binding_claims(&key)
+        {
+            self.run_command(command);
+            return;
+        }
+        let leader = if cfg!(target_os = "macos") {
+            self.modifiers.super_key() && !self.modifiers.shift_key()
+        } else {
+            self.modifiers.control_key() && self.modifiers.shift_key()
+        };
+        let palette_leader = if cfg!(target_os = "macos") {
+            self.modifiers.super_key() && self.modifiers.shift_key()
+        } else {
+            leader
+        };
+        if palette_leader && matches!(key,WinitKey::Character(ref c) if c.eq_ignore_ascii_case("p"))
+        {
+            self.set_overlay(Overlay::Palette);
+            self.force_dirty = true;
+            self.query.clear();
+            self.reset_palette_items();
+            self.selected = 0;
+            self.sync();
+            return;
+        }
+        if leader && matches!(key, WinitKey::Character(ref c) if c.eq_ignore_ascii_case("z")) {
+            self.toggle_zoom();
+            return;
+        }
+        if leader && matches!(key, WinitKey::Character(ref c) if c.eq_ignore_ascii_case("r")) {
+            let _ = self
+                .rt
+                .call("pane.rotate_split", json!({"pane":self.focused}));
+            self.refresh_layout();
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        if palette_leader
+            && matches!(key, WinitKey::Character(ref c) if c.eq_ignore_ascii_case("s"))
+        {
+            self.query.clear();
+            self.selected = 0;
+            self.set_overlay(Overlay::Sessions);
+            self.sync();
+            return;
+        }
+        if palette_leader && matches!(key,WinitKey::Character(ref c) if c.eq_ignore_ascii_case("a"))
+        {
+            self.attention_focused = true;
+            self.selected = 0;
+            self.attention_query.clear();
+            self.set_overlay(Overlay::Attention);
+            self.reload_pending(true);
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        if palette_leader && matches!(key,WinitKey::Character(ref c) if c.eq_ignore_ascii_case("h"))
+        {
+            self.refresh_hint_results();
+            self.set_overlay(Overlay::Hints);
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        let shortcut_text = key.to_text().unwrap_or("");
+        let copy_shortcut = (cfg!(target_os = "macos") && self.modifiers.super_key())
+            || (!cfg!(target_os = "macos")
+                && self.modifiers.control_key()
+                && self.modifiers.shift_key());
+        if self.overlay == Overlay::None
+            && copy_shortcut
+            && (shortcut_text.eq_ignore_ascii_case("c") || shortcut_text.eq_ignore_ascii_case("v"))
+        {
+            if shortcut_text.eq_ignore_ascii_case("c") {
+                if let Some(session) = self.active_session() {
+                    let selection = self.call("session.selection", json!({"session":session}));
+                    if let Some(text) = selection["text"].as_str()
+                        && let Ok(mut clipboard) = arboard::Clipboard::new()
+                    {
+                        let _ = clipboard.set_text(text.to_owned());
+                    }
+                }
+            } else {
+                self.handle_paste();
+            }
+            return;
+        }
+        if let Some((session, text)) = self.pending_paste.take() {
+            let accept = matches!(&key,WinitKey::Character(c) if c.eq_ignore_ascii_case("y"));
+            if accept {
+                let _ = seyal_client::bulk::paste(
+                    &mut |method, params| self.rt.call(method, params),
+                    &session,
+                    &text,
+                    true,
+                );
+            }
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        if self.overlay == Overlay::None && !event.repeat {
+            if key == WinitKey::Named(NamedKey::Escape)
+                && self.pending_key_sequence.take().is_some()
+            {
+                self.force_dirty = true;
+                self.sync();
+                return;
+            }
+            if let Some(chord) = key_chord(&key, self.modifiers) {
+                let pending = self
+                    .pending_key_sequence
+                    .take()
+                    .filter(|(_, at)| !key_sequence_expired(*at, Instant::now()))
+                    .map(|(sequence, _)| sequence);
+                let candidate = pending
+                    .as_ref()
+                    .map_or_else(|| chord.clone(), |prefix| format!("{prefix} {chord}"));
+                match key_sequence_step(&self.user_bindings, &candidate) {
+                    KeySequenceStep::Exact(binding) => {
+                        let action = binding["action"].as_str().unwrap_or("").to_owned();
+                        let params = binding["params"].clone();
+                        if params.is_object() {
+                            self.action(&action, params);
+                            self.sync();
+                            return;
+                        }
+                    }
+                    KeySequenceStep::Prefix(prefix) => {
+                        self.pending_key_sequence = Some((prefix, Instant::now()));
+                        self.result = Some((
+                            "Key sequence prefix · wait 0.9s or Esc cancels".into(),
+                            Instant::now(),
+                        ));
+                        self.force_dirty = true;
+                        self.sync();
+                        return;
+                    }
+                    KeySequenceStep::None => {}
+                }
+            }
+        }
+        if self.overlay == Overlay::Work {
+            match key {
+                WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
+                WinitKey::Named(NamedKey::ArrowDown) => {
+                    self.selected = (self.selected + 1).min(self.work_rows.len().saturating_sub(1))
+                }
+                WinitKey::Named(NamedKey::ArrowUp) => {
+                    self.selected = self.selected.saturating_sub(1)
+                }
+                WinitKey::Named(NamedKey::ArrowLeft) => {
+                    self.work_page = (self.work_page + 2) % 3;
+                    self.selected = 0;
+                    self.refresh_work_page();
+                }
+                WinitKey::Named(NamedKey::ArrowRight) => {
+                    self.work_page = (self.work_page + 1) % 3;
+                    self.selected = 0;
+                    self.refresh_work_page();
+                }
+                WinitKey::Named(NamedKey::Enter) if self.work_page == 1 => {
+                    self.work_page = 2;
+                    self.selected = 0;
+                    self.refresh_work_page();
+                }
+                _ => {}
+            }
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        if self.overlay == Overlay::Search {
+            match key {
+                WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
+                WinitKey::Named(NamedKey::ArrowDown) => {
+                    self.selected =
+                        (self.selected + 1).min(self.search_results.len().saturating_sub(1))
+                }
+                WinitKey::Named(NamedKey::ArrowUp) => {
+                    self.selected = self.selected.saturating_sub(1)
+                }
+                WinitKey::Named(NamedKey::Backspace) => {
+                    self.query.pop();
+                    self.selected = 0;
+                    self.refresh_search_results();
+                }
+                WinitKey::Named(NamedKey::Enter) => {
+                    if let Some(result) = self.search_results.get(self.selected).cloned() {
+                        if let Some(workspace) = result["workspace"].as_str() {
+                            let _ = self
+                                .rt
+                                .call("workspace.activate", json!({"workspace":workspace}));
+                        }
+                        if let Some(tab) = result["tab"].as_str() {
+                            let _ = self.rt.call("tab.activate", json!({"tab":tab}));
+                        }
+                        if let Some(pane) = result["pane"].as_str() {
+                            let _ = self.rt.call("pane.focus", json!({"pane":pane}));
+                            self.focused = pane.to_owned();
+                        }
+                        self.refresh_layout();
+                        self.set_overlay(Overlay::None);
+                    }
+                }
+                WinitKey::Character(ref text) if !leader => {
+                    self.query.push_str(text);
+                    self.selected = 0;
+                    self.refresh_search_results();
+                }
+                _ => {}
+            }
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        if self.overlay == Overlay::Hints {
+            let copy_hint = |item: &Value| {
+                item["text"].as_str().is_some_and(|text| {
+                    arboard::Clipboard::new()
+                        .and_then(|mut clipboard| clipboard.set_text(text.to_owned()))
+                        .is_ok()
+                })
+            };
+            match key {
+                WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
+                WinitKey::Named(NamedKey::ArrowDown) => {
+                    self.selected =
+                        (self.selected + 1).min(self.hint_results.len().saturating_sub(1));
+                }
+                WinitKey::Named(NamedKey::ArrowUp) => {
+                    self.selected = self.selected.saturating_sub(1)
+                }
+                WinitKey::Named(NamedKey::Enter) => {
+                    if let Some(item) = self.hint_results.get(self.selected) {
+                        let _ = copy_hint(item);
+                    }
+                }
+                WinitKey::Character(ref c) if c.eq_ignore_ascii_case("o") => {
+                    if let Some(item) = self.hint_results.get(self.selected) {
+                        let url = item["text"].as_str().unwrap_or("");
+                        if hint_can_open(item) {
+                            let _ = super::links::open_web(url);
+                        }
+                    }
+                }
+                WinitKey::Character(ref c)
+                    if c.len() == 1 && c.as_bytes()[0].is_ascii_digit() && c != "0" =>
+                {
+                    let index = c.parse::<usize>().unwrap_or(0).saturating_sub(1);
+                    if let Some(item) = self.hint_results.get(index) {
+                        let _ = copy_hint(item);
+                    }
+                }
+                _ => {}
+            }
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        if self.overlay == Overlay::Sessions {
+            let tabs = filtered_session_tabs(self);
+            match key {
+                WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
+                WinitKey::Named(NamedKey::ArrowDown) => {
+                    self.selected = (self.selected + 1).min(tabs.len().saturating_sub(1));
+                }
+                WinitKey::Named(NamedKey::ArrowUp) => {
+                    self.selected = self.selected.saturating_sub(1)
+                }
+                WinitKey::Named(NamedKey::Enter) => {
+                    if let Some(id) = tabs.get(self.selected).and_then(|tab| tab["id"].as_str()) {
+                        self.activate_tab(id);
+                    }
+                }
+                WinitKey::Named(NamedKey::Backspace) => {
+                    self.query.pop();
+                    self.selected = 0;
+                }
+                WinitKey::Character(ref text) if self.modifiers.super_key() || leader => {
+                    if text.eq_ignore_ascii_case("n") {
+                        self.new_tab();
+                    } else if let Some(index) = text
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|index| (1..=9).contains(index))
+                        && let Some(id) = tabs.get(index - 1).and_then(|tab| tab["id"].as_str())
+                    {
+                        self.activate_tab(id);
+                    }
+                }
+                WinitKey::Character(ref text) if !self.modifiers.control_key() => {
+                    self.query.push_str(text);
+                    self.selected = 0;
+                }
+                _ => {}
+            }
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        if self.overlay == Overlay::Keymap {
+            match key {
+                WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
+                WinitKey::Named(NamedKey::ArrowDown) => {
+                    self.selected =
+                        (self.selected + 1).min(self.key_bindings.len().saturating_sub(1))
+                }
+                WinitKey::Named(NamedKey::ArrowUp) => {
+                    self.selected = self.selected.saturating_sub(1)
+                }
+                _ => {}
+            }
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        if self.overlay == Overlay::Bell {
+            self.bell_key(&key);
+            return;
+        }
+        if self.overlay == Overlay::None
+            && self.panels.focus.is_some()
+            && !self.modifiers.super_key()
+            && !self.modifiers.control_key()
+            && self.panel_key(&key)
+        {
+            return;
+        }
+        if self.overlay == Overlay::Palette {
+            match key {
+                WinitKey::Named(NamedKey::Escape) => {
+                    self.pending_action = None;
+                    self.param_fields.clear();
+                    self.set_overlay(Overlay::None);
+                }
+                WinitKey::Named(NamedKey::Enter) => {
+                    if self.pending_action.is_some() {
+                        self.accept_param_field();
+                    } else if let Some(a) = self.filtered.get(self.selected) {
+                        let name = a["name"].as_str().unwrap_or("").to_owned();
+                        let spec = a["params"].as_str().unwrap_or("{}").to_owned();
+                        self.start_palette_action(name, &spec);
+                    }
+                }
+                WinitKey::Named(NamedKey::ArrowDown) => {
+                    self.selected = (self.selected + 1).min(self.filtered.len().saturating_sub(1))
+                }
+                WinitKey::Named(NamedKey::ArrowUp) => {
+                    self.selected = self.selected.saturating_sub(1)
+                }
+                WinitKey::Named(NamedKey::Backspace) => {
+                    self.query.pop();
+                    self.selected = 0;
+                    if self.pending_action.is_none() {
+                        let q = self.query.to_lowercase();
+                        self.filtered = self
+                            .actions
+                            .iter()
+                            .filter(|a| action_matches(a, &q))
+                            .cloned()
+                            .collect();
+                        rank_actions(&mut self.filtered, &q);
+                    }
+                }
+                WinitKey::Character(ref t) if !leader => {
+                    self.query.push_str(t);
+                    self.selected = 0;
+                    if self.pending_action.is_none() {
+                        let q = self.query.to_lowercase();
+                        self.filtered = self
+                            .actions
+                            .iter()
+                            .filter(|a| action_matches(a, &q))
+                            .cloned()
+                            .collect();
+                        rank_actions(&mut self.filtered, &q);
+                    }
+                }
+                _ => {}
+            }
+            if self.overlay == Overlay::None && self.eligible_request().is_some() {
+                self.set_overlay(Overlay::Attention);
+            }
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        if self.overlay == Overlay::Attention && self.attention_focused {
+            if let Some(request) = self.eligible_request().cloned() {
+                let id = request["id"].as_str().unwrap_or("").to_owned();
+                match request["kind"].as_str().unwrap_or("") {
+                    "approve" => {
+                        let [_, _, w, h] = self.geometry().viewport;
+                        // Fits now, and a frame showed this very request in full.
+                        let reviewable = super::popover::approval_review(&request, w, h).reviewable
+                            && self.drawn_long_enough(&id, Instant::now());
+                        if let WinitKey::Character(ref c) = key
+                            && !event.repeat
+                            && let Some(approve) = approval_answer(
+                                c,
+                                reviewable,
+                                self.attention_focused,
+                                self.attention_shown_at,
+                                Instant::now(),
+                            )
+                        {
+                            let _ = self
+                                .rt
+                                .call("request.answer", json!({"id":id,"approve":approve}));
+                            self.drop_request(&id);
+                        }
+                    }
+                    "pick" => match key {
+                        WinitKey::Named(NamedKey::ArrowDown) => {
+                            self.selected = (self.selected + 1).min(
+                                request["options"]
+                                    .as_array()
+                                    .map_or(0, |a| a.len().saturating_sub(1)),
+                            )
+                        }
+                        WinitKey::Named(NamedKey::ArrowUp) => {
+                            self.selected = self.selected.saturating_sub(1)
+                        }
+                        WinitKey::Named(NamedKey::Enter) => {
+                            if answer_enabled(
+                                event.repeat,
+                                self.attention_focused,
+                                self.attention_shown_at,
+                                Instant::now(),
+                            ) && let Some(value) = request["options"]
+                                .as_array()
+                                .and_then(|a| a.get(self.selected))
+                                .cloned()
+                            {
+                                let _ = self
+                                    .rt
+                                    .call("request.answer", json!({"id":id,"value":value}));
+                                self.drop_request(&id);
+                            }
+                        }
+                        _ => {}
+                    },
+                    "prompt" => match key {
+                        WinitKey::Named(NamedKey::Enter) => {
+                            if answer_enabled(
+                                event.repeat,
+                                self.attention_focused,
+                                self.attention_shown_at,
+                                Instant::now(),
+                            ) {
+                                let value = std::mem::take(&mut self.attention_query);
+                                let _ = self
+                                    .rt
+                                    .call("request.answer", json!({"id":id,"value":value}));
+                                self.drop_request(&id);
+                            }
+                        }
+                        WinitKey::Named(NamedKey::Backspace) => {
+                            self.attention_query.pop();
+                        }
+                        WinitKey::Character(ref text) if !leader => {
+                            self.attention_query.push_str(text)
+                        }
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+            if key == WinitKey::Named(NamedKey::Escape) {
+                if let Some(request) = self.eligible_request()
+                    && request["kind"] == "approve"
+                    && let Some(id) = request["id"].as_str()
+                {
+                    let id = id.to_owned();
+                    self.replace_pending(|app| {
+                        app.dismissed_approvals.insert(id);
+                    });
+                }
+                self.set_overlay(Overlay::None);
+                self.force_dirty = true;
+            }
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        if self.overlay == Overlay::Attention && !self.attention_focused {
+            // A notification must never consume keystrokes intended for the PTY.
+        }
+        if self.window_mode {
+            match window_mode_action(&key) {
+                Some("exit") => self.window_mode = false,
+                Some(action @ ("focus.left" | "focus.down" | "focus.up" | "focus.right")) => {
+                    let direction = action.strip_prefix("focus.").unwrap_or(action);
+                    self.action(
+                        "pane.focus_directional",
+                        json!({"pane":self.focused,"direction":direction}),
+                    );
+                }
+                Some("split.right" | "split.down") => {
+                    let dir = if window_mode_action(&key) == Some("split.right") {
+                        "right"
+                    } else {
+                        "down"
+                    };
+                    self.action("pane.split", json!({"pane":self.focused,"dir":dir}));
+                }
+                Some("zoom") => self.toggle_zoom(),
+                _ => {} // Management mode consumes unbound keys; none leak to a PTY.
+            }
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        if self.copy_mode {
+            let sessions = self.copy_sessions.clone();
+            let motion = match key {
+                WinitKey::Named(NamedKey::ArrowLeft) => Some("left"),
+                WinitKey::Named(NamedKey::ArrowRight) => Some("right"),
+                WinitKey::Named(NamedKey::ArrowUp) => Some("up"),
+                WinitKey::Named(NamedKey::ArrowDown) => Some("down"),
+                WinitKey::Named(NamedKey::Home) => Some("line_start"),
+                WinitKey::Named(NamedKey::End) => Some("line_end"),
+                WinitKey::Named(NamedKey::PageUp) => Some("page_up"),
+                WinitKey::Named(NamedKey::PageDown) => Some("page_down"),
+                WinitKey::Character(ref c) => match c.to_lowercase().as_str() {
+                    "h" => Some("left"),
+                    "j" => Some("down"),
+                    "k" => Some("up"),
+                    "l" => Some("right"),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(motion) = motion {
+                for session in &sessions {
+                    let _ = self
+                        .rt
+                        .call("copymode.move", json!({"session":session,"motion":motion}));
+                }
+            } else if let WinitKey::Character(ref c) = key {
+                match c.to_lowercase().as_str() {
+                    "v" => {
+                        for session in &sessions {
+                            let mode = if self.modifiers.control_key() {
+                                "rect"
+                            } else if self.modifiers.shift_key() {
+                                "line"
+                            } else {
+                                "char"
+                            };
+                            let _ = self
+                                .rt
+                                .call("copymode.select", json!({"session":session,"mode":mode}));
+                        }
+                    }
+                    "y" => {
+                        let mut copied = Vec::new();
+                        for session in &sessions {
+                            if let Ok(value) =
+                                self.rt.call("copymode.yank", json!({"session":session}))
+                                && let Some(text) = value["text"].as_str()
+                                && !text.is_empty()
+                            {
+                                copied.push(text.to_owned());
+                            }
+                            let _ = self.rt.call("copymode.cancel", json!({"session":session}));
+                        }
+                        if let Ok(mut clipboard) = arboard::Clipboard::new() {
+                            let _ = clipboard.set_text(copied.join("\n"));
+                        }
+                        self.copy_mode = false;
+                        self.copy_sessions.clear();
+                    }
+                    _ => {}
+                }
+            } else if key == WinitKey::Named(NamedKey::Escape) {
+                for session in &sessions {
+                    let _ = self.rt.call("copymode.cancel", json!({"session":session}));
+                }
+                self.copy_mode = false;
+                self.copy_sessions.clear();
+            }
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        if leader && key == WinitKey::Named(NamedKey::Tab) {
+            self.window_mode = true;
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        if leader {
+            let mut handled = false;
+            if let WinitKey::Character(ref c) = key {
+                match c.to_lowercase().as_str() {
+                    "d" => self.action("pane.split", json!({"pane":self.focused,"dir":"right"})),
+                    "s" => self.action("pane.split", json!({"pane":self.focused,"dir":"down"})),
+                    "w" => self.confirm_focused_pane_close(),
+                    "z" => self.toggle_zoom(),
+                    "t" => {
+                        let _ = self.call(
+                            "tab.create",
+                            json!({"workspace":self.workspace,"name":"tab"}),
+                        );
+                        self.refresh_layout()
+                    }
+                    "[" | "{" => {
+                        self.switch_relative(0, -1);
+                    }
+                    "]" | "}" => {
+                        self.switch_relative(0, 1);
+                    }
+                    "," => {
+                        self.switch_relative(-1, 0);
+                    }
+                    "." => {
+                        self.switch_relative(1, 0);
+                    }
+                    "n" => {
+                        self.workspace = self.call("workspace.create", json!({"name":"Workspace"}))
+                            ["workspace"]
+                            .as_str()
+                            .unwrap_or("")
+                            .into();
+                        let _ = self.call(
+                            "tab.create",
+                            json!({"workspace":self.workspace,"name":"Terminal"}),
+                        );
+                        self.refresh_layout()
+                    }
+                    "b" => self.action("pane.balance", json!({"tab":self.tab})),
+                    "r" => self.action("pane.rotate_split", json!({"pane":self.focused})),
+                    "p" => self.action("pane.reopen", json!({})),
+                    "0" => {
+                        self.work_page = 0;
+                        self.selected = 0;
+                        self.refresh_work_page();
+                        self.set_overlay(Overlay::Work);
+                    }
+                    "/" => {
+                        self.query.clear();
+                        self.search_results.clear();
+                        self.selected = 0;
+                        self.set_overlay(Overlay::Search);
+                    }
+                    "?" => {
+                        self.key_bindings = self.call("keys.list", json!({}))["bindings"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default();
+                        self.user_bindings = self.key_bindings.clone();
+                        self.key_conflicts = self.call("keys.conflicts", json!({}))["conflicts"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default();
+                        self.selected = 0;
+                        self.set_overlay(Overlay::Keymap);
+                    }
+                    "m" => self.open_palette_for("layout.master_stack"),
+                    "c" => self.open_palette_for("layout.columns"),
+                    "x" => self.open_palette_for("pane.swap"),
+                    "v" => self.open_palette_for("pane.multifocus"),
+                    "=" => self.open_palette_for("pane.resize"),
+                    "+" => self.open_palette_for("pane.resize_percent"),
+                    "q" => self.open_palette_for("pane.reorder"),
+                    "i" => self.open_palette_for("pane.move"),
+                    "a" => self.open_palette_for("tab.reorder"),
+                    "u" => self.confirm_action("pane.close_others", "pane", &self.focused.clone()),
+                    "e" => self.confirm_action("pane.terminate", "pane", &self.focused.clone()),
+                    "h" | "j" | "k" | "l" => {
+                        let direction = match c.to_lowercase().as_str() {
+                            "h" => "left",
+                            "j" => "down",
+                            "k" => "up",
+                            _ => "right",
+                        };
+                        self.action(
+                            "pane.focus_directional",
+                            json!({"pane":self.focused,"direction":direction}),
+                        );
+                    }
+                    "y" => {
+                        self.copy_sessions =
+                            multifocus_copy_sessions(&self.last_layout, &self.views, &self.focused);
+                        for session in &self.copy_sessions {
+                            let _ = self.rt.call("copymode.enter", json!({"session":session}));
+                        }
+                        self.copy_mode = !self.copy_sessions.is_empty();
+                        self.force_dirty = true;
+                    }
+                    slot if slot.len() == 1 && slot.chars().all(|ch| ('1'..='9').contains(&ch)) => {
+                        if let Ok(slot) = c.parse::<u8>() {
+                            self.action("workspace.activate_slot", json!({"slot":slot}));
+                        }
+                    }
+                    _ => {}
+                }
+                handled = matches!(
+                    c.to_lowercase().as_str(),
+                    "d" | "s"
+                        | "w"
+                        | "z"
+                        | "f"
+                        | "t"
+                        | "n"
+                        | "["
+                        | "]"
+                        | "{"
+                        | "}"
+                        | ","
+                        | "."
+                        | "b"
+                        | "r"
+                        | "p"
+                        | "m"
+                        | "c"
+                        | "g"
+                        | "x"
+                        | "v"
+                        | "u"
+                        | "e"
+                        | "y"
+                        | "h"
+                        | "j"
+                        | "k"
+                        | "l"
+                        | "="
+                        | "+"
+                        | "q"
+                        | "i"
+                        | "o"
+                        | "a"
+                );
+                if let WinitKey::Character(ref slot) = key {
+                    handled |= slot.len() == 1 && slot.chars().all(|ch| ('1'..='9').contains(&ch));
+                }
+            } else if let WinitKey::Named(
+                NamedKey::ArrowLeft
+                | NamedKey::ArrowRight
+                | NamedKey::ArrowUp
+                | NamedKey::ArrowDown,
+            ) = key
+                && !command_line_edit_arrow(&key, self.modifiers)
+            {
+                handled = true;
+                let direction = match key {
+                    WinitKey::Named(NamedKey::ArrowLeft) => "left",
+                    WinitKey::Named(NamedKey::ArrowRight) => "right",
+                    WinitKey::Named(NamedKey::ArrowUp) => "up",
+                    _ => "down",
+                };
+                self.action(
+                    "pane.focus_directional",
+                    json!({"pane":self.focused,"direction":direction}),
+                );
+            } else if let WinitKey::Named(
+                NamedKey::PageUp | NamedKey::PageDown | NamedKey::Home | NamedKey::End,
+            ) = key
+            {
+                handled = true;
+                match key {
+                    WinitKey::Named(NamedKey::PageUp) => {
+                        self.action("tab.navigate", json!({"direction":"previous"}));
+                    }
+                    WinitKey::Named(NamedKey::PageDown) => {
+                        self.action("tab.navigate", json!({"direction":"next"}));
+                    }
+                    WinitKey::Named(NamedKey::Home) => self.switch_relative(-1, 0),
+                    _ => self.switch_relative(1, 0),
+                }
+            }
+            if handled {
+                return;
+            }
+        }
+        // Command is the window's key on macOS; only the line-editing keys go on to the
+        // program (Command+Left/Right start/end of line, Command+Backspace kill line).
+        if cfg!(target_os = "macos")
+            && self.modifiers.super_key()
+            && !matches!(
+                key,
+                WinitKey::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::Backspace)
+            )
+        {
+            return;
+        }
+        let key = input::pressed_key(&key, &event.key_without_modifiers(), self.modifiers);
+        if let Some(p) = key_press(
+            &key,
+            self.modifiers,
+            event.text.as_ref().map(ToString::to_string),
+        ) {
+            self.send(&p);
+        }
+    }
+}
+
+impl App {
+    pub(super) fn ime_commit(&mut self, t: String) {
+        self.preedit.clear();
+        if self.popover_transition.is_some_and(|(started, opening)| {
+            !opening && started.elapsed() < Duration::from_millis(150)
+        }) {
+            self.overlay = Overlay::None;
+            self.popover_transition = None;
+            self.force_dirty = true;
+        }
+        if self.overlay == Overlay::Find {
+            if let Some(find) = &mut self.find
+                && find.query.chars().count() < 256
+            {
+                find.query.push_str(&t);
+            }
+            self.find_run(None);
+            self.force_dirty = true;
+            self.sync();
+        } else if self.overlay == Overlay::Search {
+            self.query.push_str(&t);
+            self.selected = 0;
+            self.refresh_search_results();
+            self.force_dirty = true;
+            self.sync();
+        } else if self.overlay == Overlay::Attention
+            && self.attention_focused
+            && self
+                .eligible_request()
+                .is_some_and(|r| r["kind"] == "prompt")
+        {
+            self.attention_query.push_str(&t);
+            self.force_dirty = true;
+            self.sync();
+        } else if self.overlay == Overlay::Palette {
+            self.query.push_str(&t);
+            self.selected = 0;
+            if self.pending_action.is_none() {
+                let q = self.query.to_lowercase();
+                self.filtered = self
+                    .actions
+                    .iter()
+                    .filter(|a| action_matches(a, &q))
+                    .cloned()
+                    .collect();
+                rank_actions(&mut self.filtered, &q);
+            }
+            self.force_dirty = true;
+            self.sync();
+        } else if self.overlay == Overlay::Sessions {
+            self.query.push_str(&t);
+            self.selected = 0;
+            self.force_dirty = true;
+            self.sync();
+        } else if !self.copy_mode
+            && (self.overlay == Overlay::None || self.overlay == Overlay::Attention)
+        {
+            for session in self.input_sessions() {
+                let _ = self
+                    .rt
+                    .call("session.type_text", json!({"session":session,"text":t}));
+            }
+        }
+    }
+}

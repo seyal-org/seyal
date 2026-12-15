@@ -1,0 +1,581 @@
+//! Typed actions for the layout operations in `layout/ext.rs` and workspace and tab lookups.
+//! Each changes or reads the one layout model under its lock; changes are saved and announced
+//! like every other layout action.
+
+use crate::sync::LockExt;
+use std::{path::PathBuf, sync::Arc};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    layout::LayoutError,
+    proto::ErrorBody,
+    runtime::{ActionSpec, CallResult, Runtime, err, params},
+};
+
+const MAX_ENV: usize = 32;
+
+pub(crate) const SPECS: &[ActionSpec] = &[
+    ActionSpec {
+        name: "workspace.list",
+        description: "Workspaces with name, tab count, active tab, collapsed state, quick slot and start directory",
+        scope: "read",
+        params: "{}",
+    },
+    ActionSpec {
+        name: "workspace.get",
+        description: "One workspace and its tabs",
+        scope: "read",
+        params: "{workspace}",
+    },
+    ActionSpec {
+        name: "workspace.rename",
+        description: "Rename a workspace; its id stays",
+        scope: "control",
+        params: "{workspace, name}",
+    },
+    ActionSpec {
+        name: "tab.list",
+        description: "Tabs of a workspace (or all) with their panes, focus and zoom",
+        scope: "read",
+        params: "{workspace?}",
+    },
+    ActionSpec {
+        name: "tab.get",
+        description: "One tab",
+        scope: "read",
+        params: "{tab}",
+    },
+    ActionSpec {
+        name: "tab.autobalance",
+        description: "Override layout.autobalance for one tab (on or off); omit on to follow the setting again",
+        scope: "control",
+        params: "{tab, on?}",
+    },
+    ActionSpec {
+        name: "pane.break_out",
+        description: "Move a pane into a new tab of its workspace and show that tab; the session keeps running",
+        scope: "control",
+        params: "{pane, name?}",
+    },
+    ActionSpec {
+        name: "pane.nudge",
+        description: "Swap a pane with its neighbour in a direction; both keep their processes",
+        scope: "control",
+        params: "{pane, direction:left|right|up|down}",
+    },
+    ActionSpec {
+        name: "pane.split_preview",
+        description: "Where the next split of a pane would put the existing and the new pane, without opening one",
+        scope: "read",
+        params: "{pane, dir?:right|down|left|up, ratio?}",
+    },
+    ActionSpec {
+        name: "pane.neighbors",
+        description: "The panes touching each side of a pane, its rectangle and which tab edges it reaches",
+        scope: "read",
+        params: "{pane}",
+    },
+    ActionSpec {
+        name: "pane.reveal",
+        description: "Show and focus a pane exactly: its workspace and tab and unzoomed if another pane hides it",
+        scope: "control",
+        params: "{pane}",
+    },
+    ActionSpec {
+        name: "pane.icon",
+        description: "Set or clear the short symbol shown in a pane's header",
+        scope: "control",
+        params: "{pane, icon?}",
+    },
+    ActionSpec {
+        name: "pane.titles",
+        description: "The title each pane shows: a manual title, else term.title_template filled in, with where it came from",
+        scope: "read",
+        params: "{tab?}",
+    },
+    ActionSpec {
+        name: "sidebar.rows",
+        description: "The sidebar's rows (workspaces, their tabs and agents) with ui.sidebar_row filled in, plus the sidebar's width, text size and state, so every client draws the same list",
+        scope: "read",
+        params: "{}",
+    },
+    ActionSpec {
+        name: "pane.zoom_toggle",
+        description: "Zoom a pane to the full view, or put it back exactly where it was (the layout tree and ratios are never touched); defaults to the focused pane. Adding, closing or moving a pane ends the zoom",
+        scope: "control",
+        params: "{pane?}",
+    },
+    ActionSpec {
+        name: "pane.resize_edge",
+        description: "Move the shared border on one side of a pane by cells (what dragging a border does); both sides keep the minimum size and the cells actually moved are reported",
+        scope: "control",
+        params: "{pane, edge:left|right|up|down, delta_cells, cols, rows, min_cells?}",
+    },
+    ActionSpec {
+        name: "layout.columns.cycle",
+        description: "Set scrolling-column width to the next preset of mux.column_presets",
+        scope: "control",
+        params: "{tab}",
+    },
+    ActionSpec {
+        name: "workspace.defaults",
+        description: "Set the directory and environment new shells in a workspace start with",
+        scope: "control",
+        params: "{workspace, cwd?, env?:object}",
+    },
+];
+
+pub(crate) fn handles(m: &str) -> bool {
+    SPECS.iter().any(|s| s.name == m)
+}
+
+fn le(e: LayoutError) -> ErrorBody {
+    match e {
+        LayoutError::NotFound(m) => err("not_found", m),
+        LayoutError::Invalid(m) => err("invalid_params", m),
+    }
+}
+
+/// A variable name a workspace may set: not one that changes how programs load or reach core.
+pub(crate) fn env_name_ok(n: &str) -> bool {
+    let first = n
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+    first
+        && n.len() <= 64
+        && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        && !n.starts_with("LD_")
+        && !n.starts_with("DYLD_")
+        && !crate::childenv::is_socket_var(std::ffi::OsStr::new(n))
+        && !matches!(
+            n,
+            "PATH" | "HOME" | "SHELL" | "TERM" | "IFS" | "PS4" | "BASH_ENV" | "ENV"
+        )
+}
+
+/// The directory and variables a new shell in `workspace` starts with.
+pub(crate) fn workspace_start(
+    rt: &Runtime,
+    workspace: &str,
+) -> (Option<PathBuf>, Vec<(String, String)>) {
+    let m = rt.model.locked();
+    match m.workspaces.iter().find(|w| w.id == workspace) {
+        Some(w) => (
+            w.cwd.as_ref().map(PathBuf::from),
+            w.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        ),
+        None => (None, Vec::new()),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct A {
+    workspace: Option<String>,
+    tab: Option<String>,
+    pane: Option<String>,
+    name: Option<String>,
+    direction: Option<String>,
+    dir: Option<String>,
+    icon: Option<String>,
+    cwd: Option<String>,
+    env: Option<std::collections::BTreeMap<String, String>>,
+    ratio: Option<f32>,
+    on: Option<bool>,
+    edge: Option<String>,
+    delta_cells: Option<i32>,
+    cols: Option<u16>,
+    rows: Option<u16>,
+    min_cells: Option<u16>,
+}
+
+fn need<T>(v: Option<T>, what: &str) -> Result<T, ErrorBody> {
+    v.ok_or_else(|| err("invalid_params", format!("missing {what}")))
+}
+
+impl Runtime {
+    pub(crate) fn layout_ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
+        let a: A = params(p)?;
+        let shape_before = self.model.locked().shapes();
+        let changed = |out: Value| -> CallResult {
+            let default = self
+                .settings
+                .locked()
+                .get("layout.autobalance")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true);
+            self.model.locked().settle_topology(&shape_before, default);
+            self.model.locked().remember_active_tab();
+            self.save_layout();
+            let (kind, _) = m.split_once('.').unwrap_or(("layout", ""));
+            self.emit(&format!("{kind}.changed"), json!({"action": m}));
+            Ok(out)
+        };
+        match m {
+            "workspace.list" => Ok(json!(self.model.locked().workspace_summaries())),
+            "workspace.get" => {
+                let id = need(a.workspace, "workspace")?;
+                let model = self.model.locked();
+                let w = model
+                    .workspace_summaries()
+                    .into_iter()
+                    .find(|w| w["workspace"] == id.as_str())
+                    .ok_or_else(|| err("not_found", format!("no workspace {id}")))?;
+                let tabs = model.tab_summaries(Some(&id)).map_err(le)?;
+                Ok(json!({"workspace": w, "tabs": tabs}))
+            }
+            "workspace.rename" => {
+                let (id, name) = (need(a.workspace, "workspace")?, need(a.name, "name")?);
+                self.model
+                    .locked()
+                    .rename_workspace(&id, &name)
+                    .map_err(le)?;
+                changed(json!({"workspace": id, "name": name}))
+            }
+            "tab.list" => Ok(json!(
+                self.model
+                    .locked()
+                    .tab_summaries(a.workspace.as_deref())
+                    .map_err(le)?
+            )),
+            "tab.get" => {
+                let id = need(a.tab, "tab")?;
+                let model = self.model.locked();
+                let t = model
+                    .tab_summaries(None)
+                    .map_err(le)?
+                    .into_iter()
+                    .find(|t| t["tab"] == id.as_str())
+                    .ok_or_else(|| err("not_found", format!("no tab {id}")))?;
+                let tab = model.tab_ref(&id).map_err(le)?;
+                Ok(
+                    json!({"tab": t, "layout_mode": tab.layout_mode, "gap_cells": tab.gap_cells,
+                    "autobalance": tab.autobalance,
+                    "zoomed_by": tab.zoomed_by}),
+                )
+            }
+            "tab.autobalance" => {
+                self.model
+                    .locked()
+                    .set_autobalance(&need(a.tab, "tab")?, a.on)
+                    .map_err(le)?;
+                changed(Value::Null)
+            }
+            "pane.break_out" => {
+                let tab = self
+                    .model
+                    .locked()
+                    .break_out_pane(
+                        &need(a.pane, "pane")?,
+                        a.name.as_deref().unwrap_or("Terminal"),
+                    )
+                    .map_err(le)?;
+                changed(json!({"tab": tab}))
+            }
+            "pane.nudge" => {
+                let swapped = self
+                    .model
+                    .locked()
+                    .nudge(&need(a.pane, "pane")?, &need(a.direction, "direction")?)
+                    .map_err(le)?;
+                changed(json!({"swapped_with": swapped}))
+            }
+            "pane.split_preview" => Ok(self
+                .model
+                .locked()
+                .split_preview(
+                    &need(a.pane, "pane")?,
+                    a.dir.as_deref(),
+                    a.ratio.unwrap_or(0.5),
+                )
+                .map_err(le)?),
+            "pane.neighbors" => Ok(self
+                .model
+                .locked()
+                .neighbors(&need(a.pane, "pane")?)
+                .map_err(le)?),
+            "pane.reveal" => {
+                let out = self
+                    .model
+                    .locked()
+                    .reveal(&need(a.pane, "pane")?)
+                    .map_err(le)?;
+                changed(out)
+            }
+            "pane.icon" => {
+                let pane = need(a.pane, "pane")?;
+                if let Some(i) = &a.icon
+                    && (i.is_empty() || i.chars().count() > 8 || i.chars().any(char::is_control))
+                {
+                    return Err(err(
+                        "invalid_params",
+                        "icon is 1..=8 characters without controls",
+                    ));
+                }
+                let mut model = self.model.locked();
+                let p = model
+                    .panes
+                    .iter_mut()
+                    .find(|x| x.id == pane)
+                    .ok_or_else(|| err("not_found", format!("no pane {pane}")))?;
+                p.icon = a.icon;
+                drop(model);
+                changed(Value::Null)
+            }
+            "pane.titles" => Ok(json!(self.pane_titles(a.tab.as_deref())?)),
+            "sidebar.rows" => {
+                let tpl = self.setting_str("ui.sidebar_row");
+                let fill =
+                    |name: &str, state: &str, tabs: usize, kind: &str, host: &str| -> String {
+                        tpl.replace("{name}", name)
+                            .replace("{state}", state)
+                            .replace("{tabs}", &tabs.to_string())
+                            .replace("{kind}", kind)
+                            .replace("{host}", host)
+                            .chars()
+                            .map(|c| if c.is_control() { ' ' } else { c })
+                            .take(200)
+                            .collect::<String>()
+                            .trim()
+                            .to_string()
+                    };
+                let mut rows = Vec::new();
+                for w in self.model.locked().workspace_summaries() {
+                    let name = w["name"].as_str().unwrap_or("");
+                    let tabs = w["tabs"].as_u64().unwrap_or(0) as usize;
+                    rows.push(json!({"kind": "workspace", "id": w["workspace"], "text": fill(name, "", tabs, "workspace", "local"),
+                        "active": w["active"], "collapsed": w["collapsed"], "slot": w["slot"]}));
+                }
+                let agents: Vec<(String, String, String)> = self
+                    .agents
+                    .locked()
+                    .values()
+                    .map(|a| {
+                        (
+                            a.name.clone(),
+                            a.last_state.to_string_lower().to_string(),
+                            a.kind.clone(),
+                        )
+                    })
+                    .collect();
+                let mut agents = agents;
+                agents.sort();
+                for (name, state, kind) in agents {
+                    rows.push(json!({"kind": "agent", "id": name, "text": fill(&name, &state, 0, &kind, "local"),
+                        "indicator": crate::activity::indicator(self, &state)}));
+                }
+                Ok(
+                    json!({"state": self.setting_str("ui.sidebar"), "width": self.setting_int("ui.sidebar_width"),
+                    "text_size": self.setting_int("ui.text_size"), "swipe": self.setting_str("ui.swipe"), "rows": rows}),
+                )
+            }
+            "pane.zoom_toggle" => {
+                let mut model = self.model.locked();
+                let pane = match a.pane {
+                    Some(p) => p,
+                    None => model
+                        .focused_pane()
+                        .ok_or_else(|| err("invalid_state", "no focused pane to zoom"))?,
+                };
+                let tab = model
+                    .tab_id_of_pane(&pane)
+                    .ok_or_else(|| err("not_found", format!("no pane {pane}")))?;
+                let on = model.tab_ref(&tab).map_err(le)?.zoomed.as_deref() != Some(pane.as_str());
+                let by = crate::runtime::state::current_ctx()
+                    .and_then(|c| c["client"].as_str().map(String::from));
+                model.zoom_by(&pane, on, by).map_err(le)?;
+                if on {
+                    model.focus(&pane).map_err(le)?;
+                }
+                drop(model);
+                changed(json!({"pane": pane, "tab": tab, "zoomed": on}))
+            }
+            "pane.resize_edge" => {
+                let min = a.min_cells.unwrap_or_else(|| {
+                    self.settings
+                        .locked()
+                        .get("mux.minimum_pane_cells")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(8) as u16
+                });
+                let grid = (need(a.cols, "cols")?, need(a.rows, "rows")?);
+                if grid.0 == 0 || grid.1 == 0 {
+                    return Err(err("invalid_params", "cols and rows must be nonzero"));
+                }
+                let out = self
+                    .model
+                    .locked()
+                    .resize_edge(
+                        &need(a.pane, "pane")?,
+                        &need(a.edge, "edge")?,
+                        need(a.delta_cells, "delta_cells")?,
+                        grid,
+                        min,
+                    )
+                    .map_err(le)?;
+                changed(out)
+            }
+            "layout.columns.cycle" => {
+                let presets: Vec<f32> = self
+                    .setting_str("mux.column_presets")
+                    .split(',')
+                    .filter_map(|x| x.trim().parse::<f32>().ok())
+                    .filter(|w| (0.2..=1.0).contains(w))
+                    .collect();
+                if presets.is_empty() {
+                    return Err(err(
+                        "invalid_state",
+                        "mux.column_presets has no valid width",
+                    ));
+                }
+                let tab = need(a.tab, "tab")?;
+                let mut model = self.model.locked();
+                let now = model.tab_ref(&tab).map_err(le)?.column_width;
+                let next = presets
+                    .iter()
+                    .copied()
+                    .find(|w| *w > now + 1e-4)
+                    .unwrap_or(presets[0]);
+                model.set_columns(&tab, next).map_err(le)?;
+                drop(model);
+                changed(json!({"width": next, "presets": presets}))
+            }
+            "workspace.defaults" => {
+                let id = need(a.workspace, "workspace")?;
+                if let Some(c) = &a.cwd
+                    && !(std::path::Path::new(c).is_absolute() && std::path::Path::new(c).is_dir())
+                {
+                    return Err(err(
+                        "invalid_params",
+                        "cwd must be an existing absolute directory",
+                    ));
+                }
+                if let Some(env) = &a.env {
+                    if env.len() > MAX_ENV {
+                        return Err(err(
+                            "invalid_params",
+                            format!("at most {MAX_ENV} variables"),
+                        ));
+                    }
+                    if let Some((k, _)) = env
+                        .iter()
+                        .find(|(k, v)| !env_name_ok(k) || v.len() > 4096 || v.contains('\0'))
+                    {
+                        return Err(err(
+                            "invalid_params",
+                            format!(
+                                "{k}: names are [A-Za-z_][A-Za-z0-9_]* and may not change PATH, HOME, SHELL, TERM, loader or Seyal socket variables; values at most 4096 bytes"
+                            ),
+                        ));
+                    }
+                }
+                let mut model = self.model.locked();
+                let w = model.ws_mut(&id).map_err(le)?;
+                if a.cwd.is_some() {
+                    w.cwd = a.cwd;
+                }
+                if let Some(env) = a.env {
+                    w.env = env;
+                }
+                drop(model);
+                changed(Value::Null)
+            }
+            other => Err(err("unknown_method", format!("no action {other}"))),
+        }
+    }
+
+    /// What each pane's header shows, and why.
+    pub(crate) fn pane_titles(&self, tab: Option<&str>) -> Result<Vec<Value>, ErrorBody> {
+        let template = {
+            let t = self.setting_str("term.title_template");
+            if t.is_empty() {
+                "{title}".to_string()
+            } else {
+                t
+            }
+        };
+        let (panes, names): (Vec<_>, std::collections::HashMap<String, String>) = {
+            let m = self.model.locked();
+            let wanted: Option<Vec<String>> = match tab {
+                Some(t) => {
+                    let tab = m.tab_ref(t).map_err(le)?;
+                    let mut ids = Vec::new();
+                    if let Some(r) = &tab.root {
+                        r.panes(&mut ids);
+                    }
+                    Some(ids)
+                }
+                None => None,
+            };
+            let names = m
+                .workspaces
+                .iter()
+                .flat_map(|w| {
+                    w.tabs
+                        .iter()
+                        .map(move |t| (t.id.clone(), format!("{}\u{1f}{}", w.name, t.name)))
+                })
+                .collect();
+            (
+                m.panes
+                    .iter()
+                    .filter(|p| wanted.as_ref().is_none_or(|w| w.contains(&p.id)))
+                    .map(|p| (p.clone(), m.tab_id_of_pane(&p.id)))
+                    .collect(),
+                names,
+            )
+        };
+        let meta = self.st.meta.locked().clone();
+        let mut out = Vec::new();
+        for (p, tab_id) in panes {
+            let screen = self.session(&p.session).map(|s| s.snapshot().screen);
+            let title = screen.as_ref().map(|s| s.title.clone()).unwrap_or_default();
+            let cwd = screen
+                .as_ref()
+                .and_then(|s| s.cwd.clone())
+                .unwrap_or_default();
+            let cwd_base = cwd.rsplit('/').next().unwrap_or("").to_string();
+            let (ws, tb) = tab_id
+                .as_ref()
+                .and_then(|t| names.get(t))
+                .and_then(|n| n.split_once('\u{1f}'))
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .unwrap_or_default();
+            let host = meta
+                .get(&p.session)
+                .and_then(|m| m.host.clone())
+                .unwrap_or_else(|| "local".into());
+            let (text, source) = match (&p.title_override, template.as_str()) {
+                (Some(t), _) => (t.clone(), "manual"),
+                (None, tpl) => {
+                    let filled = tpl
+                        .replace("{title}", &title)
+                        .replace("{cwd}", &cwd)
+                        .replace("{cwd_base}", &cwd_base)
+                        .replace("{session}", &p.session)
+                        .replace("{workspace}", &ws)
+                        .replace("{tab}", &tb)
+                        .replace("{host}", &host);
+                    let filled: String = filled
+                        .chars()
+                        .map(|c| if c.is_control() { ' ' } else { c })
+                        .take(200)
+                        .collect();
+                    let filled = filled.trim().to_string();
+                    if filled.is_empty() {
+                        (p.id.clone(), "none")
+                    } else {
+                        (filled, "template")
+                    }
+                }
+            };
+            out.push(
+                json!({"pane": p.id, "session": p.session, "title": text, "source": source,
+                "icon": p.icon, "terminal_title": title, "cwd": (!cwd.is_empty()).then_some(cwd)}),
+            );
+        }
+        Ok(out)
+    }
+}

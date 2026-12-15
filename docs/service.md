@@ -1,0 +1,75 @@
+# Service and window (parity items 1 and 6)
+
+`seyal-term` has two roles in one binary.
+
+- **Service** (`--service [--session NAME]`): headless runtime. Owns the shells, serves the
+  per-user socket (the same socket `seyalctl`, `seyal-mcp` and `--ctl` use), restores the saved
+  layout at start (fresh shells, saved working directories), saves it as it changes, raises
+  system notifications for agents that are blocked or done, and keeps running with no window.
+  It detaches from the launching terminal (own session, ignores hangup).
+- **Window** (default): finds the service for its session name, starts it if absent
+  (log: `service[-NAME].log` in the state dir), and attaches as a client. Closing or crashing the
+  window changes nothing in the service. A window that finds its service gone restarts it when it
+  crashed (stale socket) and exits when it was stopped on purpose.
+
+## Lifecycle
+
+| | |
+|---|---|
+| Socket | default session: the per-user socket (`core.sock`); named: `core-NAME.sock`; protocol bump N>1: `core-vN[-NAME].sock`. `SEYAL_SOCKET` moves the directory. |
+| One service per name | exclusive `flock` on `<socket>.lock` before the stale-socket check; a second service exits. The default session also refuses to start beside another live daemon of the same user (old in-window runtime, `seyald`). |
+| Stale socket | a connect that fails means leftover; it is removed on the next start. |
+| Protocol bump | the new window talks to a new socket; the old service keeps its shells until stopped. `seyal-term --stop-all` stops every service. |
+| Quit everything | `app.quit_all {confirm:true}` (palette prompts for the confirmation); the layout is kept. |
+| Named sessions | `--session NAME`, `session start NAME`, `session list` (running and saved), `--ctl --session NAME ...`. |
+| `--local` | old behaviour: the window hosts its own runtime (shells end with it). Used by tests, `--bench`, `--snapshot`. |
+
+## Screen sync (`screen.sync`, version 1)
+
+Pull protocol, so nothing queues per client. The client sends the generation it holds per
+session (and the service `epoch`); the service answers with a full frame or only the rows that
+changed after that generation (each row carries the generation it last changed at), and waits up
+to `wait_ms` when nothing changed. Resize, an unknown generation, or another epoch (service
+restart) give a full frame; a frame whose `base` the client does not hold is rejected and the
+client asks from 0. `max_bytes` bounds one answer; `pending:true` means call again at once.
+Rows are run-length encoded binary (base64 in the JSON frame); cursor, title, scroll and the
+rest of the screen travel as a small `meta` object every frame. Input, resize, mouse and paste
+are the existing `session.*` actions. `core::screen_client::ScreenFollower` is the client side.
+
+### Inline images
+
+Frames carry image *placements* in `meta.images` (at most 64: id, generation, cell, pixel size,
+source crop, z), never pixels. A client fetches pixels once per `(session, image id)` with
+`screen.image {session, image}` (base64 RGBA, refused over 32 MiB; the engine already bounds
+decoded size and total storage) and keeps them in a byte LRU (128 MiB, `core::lru`); a placement
+with a newer generation fetches again. Failures are remembered until the generation changes.
+`session.resize` takes `cell_w`/`cell_h` (pixels) so the engine sizes images in the window's own
+pixels. The window uploads textures lazily (`images_gpu.rs`, 128 MiB LRU, older generations freed
+at once), draws below-text images between cell backgrounds and glyphs and above-text ones after
+the cursor, scissored to the pane's text area; images wait while panes animate. Limits: an image
+larger than the GPU's texture size is not shown; "below background" is drawn with "below text".
+
+One window sizes a terminal at a time (`session.resize` with `client`); a window takes over when
+it gains focus. Measured key-to-echo (cat, 60 samples, M5 Pro): in-process 11.19 ms, via screen
+sync 11.23 ms median.
+
+## Windows and notifications
+
+Windows report `{id, socket, focused, session}` (`window.report`, every 3 s and on change; 10 s
+TTL, so a killed window is forgotten). The service raises a notification for a new blocked/done
+agent state unless a focused window shows that agent's terminal. `ui.screenshot` on the service
+forwards to the focused window, which serves it on a private socket.
+
+## Measured (Apple M5 Pro, release `seyald`/service, 64 MiB of text through one PTY)
+
+Throughput with the service draining the PTY and no window: 87.2 MiB/s (same run on the
+previous commit: 84.1 MiB/s); target >= 70. Key-to-echo: see above. Debug builds are far slower
+and are not a measure.
+
+## Verified live (isolated socket and state dir, real window and GPU)
+
+A window created panes and ran `sleep 300` and 3,000 lines of output. Killing the window left
+both shells running, and reopening it showed the same panes and scrollback. Killing the service
+with the window open restarted it and restored titles, split sizes, and working directories with
+fresh shells. `core.stop` closed the window, and `core.stop {restart:true}` kept it open.
+`ui.screenshot`, `--ctl`, and `window.list` worked against the service.

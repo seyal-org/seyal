@@ -1,0 +1,64 @@
+#!/bin/sh
+# Cargo test runner: runs one test binary inside a private HOME, state directory and socket, so
+# no test (unit or integration) reads or disturbs a running app or the user's real state.
+# Used by scripts/test.sh through CARGO_TARGET_<TRIPLE>_RUNNER; not meant to be run by hand.
+set -eu
+# The tests are written for the common umask 022. Ubuntu's 002 makes every directory a test
+# creates group-writable, and the client refuses a socket in such a directory.
+umask 022
+# One private root per test binary, created here with mktemp and removed here (exactly this path,
+# never a pattern). TMPDIR points into it, so scratch directories of tests that do not declare
+# `mod common;` are removed with it. tests/common adopts the root through SEYAL_TEST_ROOT.
+base=${TMPDIR:-/tmp}
+root=$(mktemp -d "${base%/}/st.XXXXXX")
+trap 'rm -rf "$root"' EXIT INT TERM
+mkdir -p "$root/h" "$root/run" "$root/data" "$root/state" "$root/cfg"
+chmod 700 "$root" "$root/run"
+: > "$root/.seyal-test-root" # the marker tests/common requires before it adopts or deletes inside a root
+# Sessions a test started (shells writing their history on SIGHUP, helpers) can outlive the test
+# binary and still create files in the root while the trap removes it ("Directory not empty"), so
+# stop them first. `lsof +D` matches by inode: a process holding a file hard-linked into the root
+# (a local clone shares objects) would match too. So a pid is signalled only when it is proven
+# ours: its environment carries this root's SEYAL_TEST_ROOT (set below, inherited by what tests
+# spawn; /proc on Linux, `ps eww` where the OS shows it), or, where the OS hides environments
+# (recent macOS), its working directory is inside the root. Anything else is left alone.
+ours() {
+    if [ -r "/proc/$1/environ" ]; then
+        tr '\0' '\n' < "/proc/$1/environ" 2>/dev/null | grep -qxF "SEYAL_TEST_ROOT=$root"
+        return
+    fi
+    ps eww -p "$1" 2>/dev/null | grep -qF "SEYAL_TEST_ROOT=$root" && return 0
+    lsof -a -d cwd -p "$1" -Fn 2>/dev/null | grep -qE "^n$root(/|\$)"
+}
+stop_ours() {
+    if ! command -v lsof >/dev/null 2>&1; then
+        echo "test-runner: lsof not found; leftover sessions are not stopped before $root is removed" >&2
+        return 0
+    fi
+    n=0
+    while held=$(lsof -t +D "$root" 2>/dev/null | grep -vx "$$" || true); [ -n "$held" ] && [ "$n" -lt 50 ]; do
+        sig=TERM; [ "$n" -lt 5 ] || sig=KILL
+        for pid in $held; do
+            ours "$pid" || continue
+            kill -$sig "$pid" 2>/dev/null || true
+        done
+        n=$((n + 1))
+        sleep 0.1
+    done
+}
+trap 'stop_ours; exit 130' INT TERM # the EXIT trap above then removes the root
+rc=0
+HOME="$root/h" TMPDIR="$root" SEYAL_TEST_ROOT="$root" XDG_RUNTIME_DIR="$root/run" XDG_DATA_HOME="$root/data" \
+XDG_STATE_HOME="$root/state" XDG_CONFIG_HOME="$root/cfg" \
+SEYAL_STATE_DIR="$root/state" SEYAL_SOCKET="$root/run/core.sock" \
+    "$@" || rc=$?
+stop_ours
+# Tests that returned early because a tool or service is missing record a line through
+# common::skipped. cargo hides passing output, so say it here and append to $SEYAL_SKIP_LOG
+# (set by scripts/test.sh) for the run-wide count.
+if [ -s "$root/skipped.log" ]; then
+    echo "SEYAL-TEST-SKIPPED-SUMMARY: $(wc -l < "$root/skipped.log" | tr -d ' ') test(s) in this binary did not check their behaviour:" >&2
+    sed 's/^/    /' "$root/skipped.log" >&2
+    if [ -n "${SEYAL_SKIP_LOG:-}" ]; then cat "$root/skipped.log" >> "$SEYAL_SKIP_LOG"; fi
+fi
+exit "$rc"

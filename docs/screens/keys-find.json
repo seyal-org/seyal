@@ -1,0 +1,13 @@
+[
+  {"type":"text","session":"focused","text":"printf 'alpha\\nneedle one\\nbeta\\nNeedle two\\nneedle three\\n'\n"},
+  {"wait_ms":400},
+  {"key":"Cmd+F"},
+  {"type":"text","text":"needle"},
+  {"snapshot":"docs/screens/keys/find-1.png"},
+  {"key":"Enter"},
+  {"snapshot":"docs/screens/keys/find-2.png"},
+  {"key":"Alt+C"},
+  {"snapshot":"docs/screens/keys/find-case.png"},
+  {"key":"Escape"},
+  {"snapshot":"docs/screens/keys/find-closed.png"}
+]

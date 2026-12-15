@@ -1,0 +1,507 @@
+//! Raw keys, blocked-prompt handling, takeover, focus, cancellation and the detection manifest
+//! (AGT-006, AGT-010, AGT-011, AGT-012, AGT-015/016/017, AGT-026).
+
+use crate::sync::LockExt;
+use std::{sync::Arc, time::Duration};
+
+use serde_json::{Value, json};
+
+use super::req_str;
+use crate::{
+    engine::api::{Key, KeyPress, Mods},
+    runtime::{CallResult, Runtime, err},
+};
+
+const MAX_KEYS: usize = 64;
+
+/// "Enter", "a", "ctrl+c", "C-c", "alt+x", "shift+Tab", "F5" ...
+pub(crate) fn parse_chord(s: &str) -> Option<KeyPress> {
+    let mut mods = Mods::default();
+    let parts: Vec<&str> = if s.chars().count() > 1 && s.contains('+') && !s.ends_with('+') {
+        s.split('+').collect()
+    } else if let Some(r) = s.strip_prefix("C-").filter(|r| !r.is_empty()) {
+        mods.ctrl = true;
+        vec![r]
+    } else {
+        vec![s]
+    };
+    let (key_s, mod_s) = parts.split_last()?;
+    for m in mod_s {
+        match m.to_lowercase().as_str() {
+            "ctrl" | "control" => mods.ctrl = true,
+            "alt" | "meta" | "opt" => mods.alt = true,
+            "shift" => mods.shift = true,
+            _ => return None,
+        }
+    }
+    let key = match *key_s {
+        "Enter" | "Return" => Key::Enter,
+        "Tab" => Key::Tab,
+        "Backspace" => Key::Backspace,
+        "Escape" | "Esc" => Key::Escape,
+        "Up" => Key::Up,
+        "Down" => Key::Down,
+        "Left" => Key::Left,
+        "Right" => Key::Right,
+        "Home" => Key::Home,
+        "End" => Key::End,
+        "PageUp" => Key::PageUp,
+        "PageDown" => Key::PageDown,
+        "Insert" => Key::Insert,
+        "Delete" => Key::Delete,
+        "Space" => Key::Char(' '),
+        n if n.len() > 1
+            && n.starts_with('F')
+            && n[1..].parse::<u8>().is_ok_and(|f| (1..=12).contains(&f)) =>
+        {
+            Key::Function(n[1..].parse().ok()?)
+        }
+        n if n.chars().count() == 1 => Key::Char(n.chars().next()?),
+        _ => return None,
+    };
+    // The encoder needs the text a key types; ctrl/alt chords are encoded from the key itself.
+    let text = match key {
+        Key::Char(c) if !mods.ctrl && !mods.alt => Some(if mods.shift {
+            c.to_uppercase().collect()
+        } else {
+            c.to_string()
+        }),
+        Key::Enter => Some("\r".to_string()),
+        Key::Tab if !mods.shift => Some("\t".to_string()),
+        _ => None,
+    };
+    Some(KeyPress { key, mods, text })
+}
+
+impl Runtime {
+    pub(crate) fn ops_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
+        Some(match m {
+            "agent.keys" => self.x_keys(p),
+            "agent.blocked" => self.x_blocked(p),
+            "agent.answer" => self.x_answer(p),
+            "agent.attach" => self.x_attach(p),
+            "agent.release" => self.x_release(p),
+            "agent.focus" => self.x_focus(p),
+            "agent.cancel" => self.x_cancel(p),
+            "agent.explain" => self.x_explain(p),
+            "agent.manifest" => Ok(self.x_inner(|i| i.manifest.active_info())),
+            "agent.manifest_load" => self.x_manifest_load(p),
+            "agent.manifest_rollback" => self
+                .x_inner(|i| i.manifest.rollback())
+                .map(|_| {
+                    self.emit("agent.manifest", json!({"rolled_back": true}));
+                    self.x_inner(|i| i.manifest.active_info())
+                })
+                .map_err(|e| err("conflict", e)),
+            _ => return None,
+        })
+    }
+
+    fn send_chords(&self, sid: &str, chords: &[KeyPress]) -> Result<bool, crate::proto::ErrorBody> {
+        let s = self.get(sid)?;
+        let gen_before = s.generation();
+        for k in chords {
+            match k.key {
+                // Alt+letter is ESC + letter for every program, whatever the client's
+                // option-as-alt preference is.
+                Key::Char(c) if k.mods.alt && !k.mods.ctrl => {
+                    let c = if k.mods.shift {
+                        c.to_ascii_uppercase()
+                    } else {
+                        c
+                    };
+                    let mut b = vec![0x1b];
+                    b.extend_from_slice(c.to_string().as_bytes());
+                    s.write_raw(b);
+                }
+                _ => s.key_automated(k.clone()),
+            }
+        }
+        // Queued is not executed: report whether the program visibly reacted.
+        let after = s.wait_change(gen_before, Duration::from_millis(400));
+        Ok(after > gen_before)
+    }
+
+    fn x_keys(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let holder = p["holder"].as_str();
+        let (_, sid) = self.x_guard(name, holder)?;
+        self.x_human_check(&sid, p["force"].as_bool().unwrap_or(false))?;
+        let keys = p["keys"]
+            .as_array()
+            .ok_or_else(|| err("invalid_params", "keys must be a list"))?;
+        if keys.is_empty() || keys.len() > MAX_KEYS {
+            return Err(err("invalid_params", format!("1..={MAX_KEYS} keys")));
+        }
+        let mut chords = vec![];
+        for k in keys {
+            let s = k
+                .as_str()
+                .ok_or_else(|| err("invalid_params", "keys are strings"))?;
+            chords.push(
+                parse_chord(s).ok_or_else(|| err("invalid_params", format!("unknown key {s}")))?,
+            );
+        }
+        let changed = self.send_chords(&sid, &chords)?;
+        Ok(
+            json!({"agent": name, "queued": chords.len(), "executed": false,
+            "screen_changed": changed, "source": "observed",
+            "note": "keys were queued to the terminal; whether the program acted is only what the screen shows"}),
+        )
+    }
+
+    fn blocked_info(
+        self: &Arc<Self>,
+        name: &str,
+    ) -> Result<(Value, String, super::manifest::Detection), crate::proto::ErrorBody> {
+        let (v, sid) = self.x_state(name)?;
+        let kind = v["kind"].as_str().unwrap_or("").to_string();
+        let text = v["text"].as_str().unwrap_or("").to_string();
+        let det = self.x_inner(|i| i.manifest.active.detect(&kind, &text));
+        Ok((v, sid, det))
+    }
+
+    fn x_blocked(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let (v, sid, det) = self.blocked_info(name)?;
+        let blocked = v["state"] == "blocked";
+        let pane = self.agents.locked().get(name).and_then(|a| a.pane.clone());
+        // Where a person (or a client) can answer natively: the exact pane, never a guess.
+        let native = json!({"session": sid, "pane": pane,
+            "focus": {"action": "agent.focus", "params": {"agent": name}},
+            "takeover": {"action": "agent.attach", "params": {"agent": name, "holder": "<you>"}},
+            "note": "answer the prompt in the agent's own screen when no rule can answer it safely"});
+        let detected = det.state == "blocked";
+        Ok(
+            json!({"agent": name, "blocked": blocked, "prompt_detected": detected,
+            "fingerprint": if detected { json!(det.fingerprint) } else { Value::Null },
+            "rule": det.rule.as_ref().map(|r| json!({"id": r.id, "confidence": r.confidence})),
+            "evidence": det.evidence,
+            "can_approve": det.rule.as_ref().is_some_and(|r| !r.approve_keys.is_empty()),
+            "can_deny": det.rule.as_ref().is_some_and(|r| !r.deny_keys.is_empty()),
+            "source": "observed", "inferred": true, "native_screen": native,
+            "how_to_answer": "agent.answer {agent, fingerprint, choice:approve|deny}; never answered automatically"}),
+        )
+    }
+
+    fn x_answer(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let fp = req_str(p, "fingerprint")?;
+        let choice = req_str(p, "choice")?;
+        if !matches!(choice, "approve" | "deny") {
+            return Err(err("invalid_params", "choice must be approve or deny"));
+        }
+        let (v, sid) = self.x_guard(name, p["holder"].as_str())?;
+        let (_, _, det) = self.blocked_info(name)?;
+        if v["state"] != "blocked" || det.state != "blocked" {
+            return Err(err("not_blocked", "no approval prompt is showing"));
+        }
+        if det.fingerprint != fp {
+            return Err(err(
+                "stale_prompt",
+                "the prompt on screen is not the one you saw; call agent.blocked again",
+            ));
+        }
+        self.x_human_check(&sid, p["force"].as_bool().unwrap_or(false))?;
+        let rule = det.rule.ok_or_else(|| err("no_rule", "no rule matched"))?;
+        let keys = if choice == "approve" {
+            &rule.approve_keys
+        } else {
+            &rule.deny_keys
+        };
+        if keys.is_empty() {
+            return Err(err(
+                "no_keys",
+                "the matching rule has no keys for this choice; answer in the native screen",
+            ));
+        }
+        let chords: Vec<_> = keys.iter().filter_map(|k| parse_chord(k)).collect();
+        let changed = self.send_chords(&sid, &chords)?;
+        let by = p["by"].as_str().unwrap_or("client");
+        self.emit(
+            "agent.answered",
+            json!({"agent": name, "choice": choice, "rule": rule.id, "by": by}),
+        );
+        Ok(
+            json!({"agent": name, "choice": choice, "rule": rule.id, "keys": keys, "by": by,
+            "screen_changed": changed, "source": "observed"}),
+        )
+    }
+
+    fn x_attach(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let holder = req_str(p, "holder")?;
+        if holder.is_empty() || holder.len() > 48 || holder.chars().any(|c| c.is_control()) {
+            return Err(err("invalid_params", "bad holder"));
+        }
+        let sid = self.x_session(name)?;
+        let takeover = p["takeover"].as_bool().unwrap_or(false);
+        let r = self.x_per(name, &sid, |per| match &per.holder {
+            Some(h) if h != holder && !takeover => Err(err(
+                "conflict",
+                format!("{name} is already controlled by {h}; pass takeover to replace it"),
+            )),
+            _ => {
+                let prev = per.holder.replace(holder.to_string());
+                Ok(prev)
+            }
+        })?;
+        self.emit(
+            "agent.attached",
+            json!({"agent": name, "holder": holder, "replaced": r}),
+        );
+        Ok(json!({"agent": name, "holder": holder, "replaced": r,
+            "policy": "automation is refused while a holder is attached unless it passes the same holder"}))
+    }
+
+    fn x_release(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let sid = self.x_session(name)?;
+        let holder = p["holder"].as_str();
+        let freed = self.x_per(name, &sid, |per| match (&per.holder, holder) {
+            (Some(h), Some(x)) if h != x => Err(err("denied", format!("held by {h}"))),
+            _ => Ok(per.holder.take()),
+        })?;
+        self.emit("agent.released", json!({"agent": name, "was": freed}));
+        Ok(json!({"agent": name, "released": freed.is_some(), "was": freed}))
+    }
+
+    /// Focus exact pane; marking seen is tied to the focus actually succeeding, never to settling.
+    fn x_focus(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let (view, sid) = self.x_state(name)?;
+        let Some(pane) = view["pane"].as_str() else {
+            return Ok(
+                json!({"agent": name, "focused": false, "reason": "no_pane", "marked_seen": false}),
+            );
+        };
+        // The agent was named by an authorized agent.focus; focusing its pane is that action.
+        crate::access::as_embedding(|| self.call("pane.focus", json!({"pane": pane})))?;
+        let by = p["client"].as_str().unwrap_or("client").to_string();
+        self.x_per(name, &sid, |per| per.unread = false);
+        self.emit("agent.seen", json!({"agent": name, "by": by}));
+        Ok(
+            json!({"agent": name, "focused": true, "pane": pane, "marked_seen": true, "by": by,
+            "policy": "focus marks the agent seen (clears unread); it never settles it"}),
+        )
+    }
+
+    fn x_cancel(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let (v, sid) = self.x_guard(name, p["holder"].as_str())?;
+        let was_working = v["state"] == "working";
+        // An agent that negotiated `cancel` is asked through its control file and is not sent a
+        // signal; any other agent is interrupted from the terminal.
+        let adapter_cancel = self.more.live.locked().adapters.get(name).is_some_and(|a| {
+            a["agreed"]
+                .as_array()
+                .is_some_and(|l| l.iter().any(|c| c["capability"] == "cancel"))
+        });
+        let control = adapter_cancel
+            .then(|| {
+                self.x_inner(|i| {
+                    let per = i.per.get_mut(name).filter(|per| per.session == sid)?;
+                    per.cancel_acked = false;
+                    per.control_seq += 1;
+                    per.control_path
+                        .clone()
+                        .map(|c| (c, per.control_seq, per.turn.clone()))
+                })
+            })
+            .flatten();
+        let method = if let Some((path, seq, turn)) = control {
+            use std::io::Write;
+            let line = json!({"op": "cancel", "id": seq, "turn": turn}).to_string();
+            std::fs::OpenOptions::new()
+                .append(true)
+                .create(true)
+                .open(&path)
+                .and_then(|mut f| writeln!(f, "{line}"))
+                .map_err(|e| err("io", format!("control channel: {e}")))?;
+            "adapter"
+        } else {
+            self.interrupt_session(&sid, p["hard"] == true)?;
+            "interrupt"
+        };
+        let wait = p["wait_ms"].as_u64().unwrap_or(2000).min(10_000);
+        let end = std::time::Instant::now() + Duration::from_millis(wait);
+        let (mut state, mut source) = (v["state"].clone(), v["source"].clone());
+        while was_working && std::time::Instant::now() < end {
+            self.poll_reports();
+            let (n, _) = self.x_state_in_session(name, Some(&sid))?;
+            state = n["state"].clone();
+            source = n["source"].clone();
+            if state != "working" {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.poll_reports();
+        let acked = self.x_inner(|i| {
+            i.per
+                .get(name)
+                .is_some_and(|per| per.session == sid && per.cancel_acked)
+        });
+        let confirmed = was_working && state != "working";
+        if let Some(t) = p["task"].as_str() {
+            self.x_inner(|i| {
+                if let Some(t) = i.tasks.get_mut(t)
+                    && t.child_session == sid
+                {
+                    t.status = if confirmed {
+                        "cancelled"
+                    } else {
+                        "cancel_requested"
+                    }
+                    .into();
+                }
+            });
+        }
+        Ok(
+            json!({"agent": name, "requested": true, "method": method, "adapter_ack": acked, "confirmed": confirmed, "was_working": was_working,
+            "state": state, "source": source,
+            "note": "confirmed means the screen no longer shows work; a request alone is not a cancellation"}),
+        )
+    }
+
+    fn x_explain(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let (v, sid, det) = self.blocked_info(name)?;
+        let kind = v["kind"].as_str().unwrap_or("");
+        let info = self.x_inner(|i| i.manifest.active_info());
+        let report = self.x_per(name, &sid, |per| per.report_seq);
+        Ok(json!({"agent": name, "kind": kind,
+            "resolved": {"state": v["state"], "source": v["source"]},
+            "detection": {"state": det.state, "inferred": true,
+                "rule": det.rule.as_ref().map(|r| json!({"id": r.id, "state": r.state, "confidence": r.confidence, "scope": det.scope})),
+                "evidence": det.evidence, "fingerprint": det.fingerprint},
+            "manifest": {"source": info["source"], "sha256": info["sha256"], "version": info["version"]},
+            "report_seq": report,
+            "note": "evidence is redacted; detection is a screen heuristic, not the agent's own statement"}))
+    }
+
+    fn x_manifest_load(self: &Arc<Self>, p: &Value) -> CallResult {
+        let (text, source) = match (p["path"].as_str(), p["json"].as_str()) {
+            _ if p["url"].is_string() => {
+                if p["path"].is_string() || p["json"].is_string() {
+                    return Err(err(
+                        "invalid_params",
+                        "give exactly one of path, json or url",
+                    ));
+                }
+                // An update source must be pinned: the digest is the provenance, so a hostile or
+                // compromised server can only make the load fail.
+                // The daemon would make the request itself: a token or grant (no `approve` scope)
+                // cannot aim it at a local service (SEC-F19-03). A person or the app can.
+                if !crate::access::current().has("approve") {
+                    return Err(err(
+                        "denied",
+                        "loading a manifest from a url needs the approve scope; use path or json",
+                    ));
+                }
+                let sha = p["sha256"]
+                    .as_str()
+                    .filter(|s| s.len() == 64)
+                    .ok_or_else(|| {
+                        err(
+                            "invalid_params",
+                            "a url needs sha256 (64 hex digits) to pin the content",
+                        )
+                    })?;
+                let url = p["url"].as_str().unwrap_or("");
+                let text = fetch_manifest(url)?;
+                let got = crate::work::sha256_hex(text.as_bytes());
+                if !sha.eq_ignore_ascii_case(&got) {
+                    return Err(err(
+                        "invalid_manifest",
+                        format!("sha256 mismatch: expected {sha}, got {got}"),
+                    ));
+                }
+                (text, format!("url:{}", super::sanitize(url, 200, false)))
+            }
+            (Some(path), None) => (
+                {
+                    let mut t = String::new();
+                    std::io::Read::read_to_string(&mut self.open_read(path)?, &mut t)
+                        .map_err(|e| err("invalid_params", format!("read {path}: {e}")))?;
+                    t
+                },
+                format!("file:{path}"),
+            ),
+            (None, Some(j)) => (j.to_string(), "inline".to_string()),
+            _ => return Err(err("invalid_params", "give exactly one of path or json")),
+        };
+        let expect = p["sha256"].as_str();
+        // A rejected manifest leaves the active one untouched (fallback).
+        self.x_inner(|i| i.manifest.load(&text, &source, expect))
+            .map_err(|e| err("invalid_manifest", e))?;
+        self.emit("agent.manifest", json!({"loaded": source}));
+        Ok(self.x_inner(|i| i.manifest.active_info()))
+    }
+}
+
+/// Fetches a manifest with `curl` (no shell): https only, or plain http to this machine for
+/// tests and local mirrors. Bounded size and time; redirects are not followed.
+fn fetch_manifest(url: &str) -> Result<String, crate::proto::ErrorBody> {
+    let local_http = ["http://127.0.0.1", "http://localhost", "http://[::1]"]
+        .iter()
+        .any(|p| {
+            url.strip_prefix(p)
+                .is_some_and(|r| r.is_empty() || r.starts_with([':', '/']))
+        });
+    if !(url.starts_with("https://") || local_http)
+        || url.len() > 2048
+        || url
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || c == '@')
+    {
+        return Err(err(
+            "invalid_params",
+            "url must be https (or http to this machine), without credentials",
+        ));
+    }
+    // `-q` first: no `~/.curlrc`; `--globoff`: `[]` and `{}` in the URL are not ranges.
+    let mut curl = crate::childenv::command("curl");
+    curl.args([
+        "-q",
+        "--globoff",
+        "--silent",
+        "--show-error",
+        "--fail",
+        "--max-time",
+        "15",
+        "--max-filesize",
+        "262144",
+        "--proto",
+        "=https,http",
+        "--noproxy",
+        "127.0.0.1,localhost,::1",
+        "--",
+        url,
+    ]);
+    // curl's own `--max-time` is 15 s; this is the backstop if it hangs anyway.
+    let out = crate::childenv::run_output(curl, crate::childenv::LOCAL_TIMEOUT, 1 << 20)
+        .map_err(|e| err("unavailable", format!("curl: {e}")))?;
+    if out.timed_out {
+        return Err(crate::childenv::timeout_error(
+            "curl",
+            crate::childenv::LOCAL_TIMEOUT,
+        ));
+    }
+    if out.success() && !out.complete {
+        return Err(err(
+            "invalid_manifest",
+            "curl output was incomplete; the manifest was not read",
+        ));
+    }
+    if !out.success() {
+        return Err(err(
+            "fetch_failed",
+            super::sanitize(&String::from_utf8_lossy(&out.stderr), 300, false),
+        ));
+    }
+    if out.stdout.len() > 256 * 1024 {
+        return Err(err("invalid_manifest", "manifest too large"));
+    }
+    String::from_utf8(out.stdout).map_err(|_| err("invalid_manifest", "manifest is not UTF-8"))
+}

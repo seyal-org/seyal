@@ -1,0 +1,322 @@
+//! Change attribution and evidence gates (AGT-031/032).
+//!
+//! Attribution is observed, never claimed: a changed path is listed with its modification time
+//! and the agents that *could* have written it (their process sits inside the worktree and
+//! existed at that time). `attributed_to` stays null unless the worktree was leased to one agent
+//! (provenance) and that agent is the only observed process in it. Gates bind check results to the exact
+//! HEAD and diff fingerprint; any later change makes the evidence stale. Finishing an agent
+//! turn never makes a gate pass and no gate grants merge authority.
+
+use crate::sync::LockExt;
+use std::{path::Path, sync::Arc, time::Duration};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::childenv::run_bounded;
+use crate::gitsafe::git;
+use crate::gitsafe::tree_state;
+use crate::platform::clip;
+use crate::runtime::str_arg;
+use crate::runtime::{ActionSpec, CallResult, Runtime, err};
+use crate::work::now_ms;
+
+/// Agent ages are whole seconds, so a start time may read up to a second late.
+const AGE_SLACK_MS: u64 = 1000;
+
+pub const SPECS: &[ActionSpec] = &[
+    ActionSpec {
+        name: "attribution.changes",
+        description: "Changed paths of a worktree with mtime and the agents that could have written them. Never asserts who did; lists the uncertainty",
+        scope: "read",
+        params: "{dir, limit?}",
+    },
+    ActionSpec {
+        name: "attribution.lease",
+        description: "Record that a worktree belongs to exactly one agent (provenance). Only then can attribution.changes name that agent, and only while it is the sole observed process there and no person typed in it. release:true removes the lease",
+        scope: "control",
+        params: "{dir, agent, release?}",
+    },
+    ActionSpec {
+        name: "gate.require",
+        description: "Set the checks a worktree needs before it counts as ready; allow_claimed lets manually recorded results count",
+        scope: "control",
+        params: "{dir, checks:[string], allow_claimed?}",
+    },
+    ActionSpec {
+        name: "gate.run",
+        description: "Run a check command in the worktree as a job and record the observed result against the exact HEAD and diff; evidence is void if the tree changed while it ran",
+        scope: "control",
+        params: "{dir, check, argv:[string], timeout_ms?}",
+    },
+    ActionSpec {
+        name: "gate.record",
+        description: "Record a check result by hand (claimed). Bound to the current HEAD and diff",
+        scope: "task",
+        params: "{dir, check, passed, note?}",
+    },
+    ActionSpec {
+        name: "gate.status",
+        description: "Per required check: satisfied, failed, stale (older revision or diff), or missing. ready is not merge authority",
+        scope: "read",
+        params: "{dir}",
+    },
+];
+
+pub fn handles(m: &str) -> bool {
+    SPECS.iter().any(|s| s.name == m)
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Evidence {
+    pub check: String,
+    pub passed: bool,
+    pub source: String,
+    pub revision: String,
+    pub fingerprint: String,
+    pub at_ms: u64,
+    pub void: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Gate {
+    pub checks: Vec<String>,
+    pub allow_claimed: bool,
+    pub evidence: Vec<Evidence>,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+pub struct Data {
+    pub gates: std::collections::BTreeMap<String, Gate>,
+}
+
+fn canon(dir: &str) -> Result<String, crate::proto::ErrorBody> {
+    std::fs::canonicalize(dir)
+        .ok()
+        .filter(|p| p.is_dir())
+        .map(|p| p.display().to_string())
+        .ok_or_else(|| err("not_found", format!("{dir} is not a directory")))
+}
+
+/// Gate verdict for a directory: None when no gate is set.
+pub fn status(rt: &Arc<Runtime>, dir: &str) -> Result<Option<Value>, crate::proto::ErrorBody> {
+    let dir = canon(dir)?;
+    let Some(g) = rt.more.d.locked().attrib.gates.get(&dir).cloned() else {
+        return Ok(None);
+    };
+    let (rev, fp) = tree_state(&dir)?;
+    let mut rows = vec![];
+    for c in &g.checks {
+        let latest = g
+            .evidence
+            .iter()
+            .rev()
+            .find(|e| &e.check == c && e.void.is_none());
+        let (state, why) = match latest {
+            None => ("missing", "no recorded result".to_string()),
+            Some(e) if e.revision != rev || e.fingerprint != fp => (
+                "stale",
+                "the revision or diff changed after this result".into(),
+            ),
+            Some(e) if !e.passed => ("failed", "the check failed".into()),
+            Some(e) if e.source != "observed" && !g.allow_claimed => (
+                "unverified",
+                "recorded by hand; the gate wants an observed run".into(),
+            ),
+            Some(_) => ("satisfied", "bound to the current revision and diff".into()),
+        };
+        rows.push(json!({"check": c, "state": state, "why": why, "source": latest.map(|e| e.source.clone()), "at_ms": latest.map(|e| e.at_ms)}));
+    }
+    let ready = !rows.is_empty() && rows.iter().all(|r| r["state"] == "satisfied");
+    Ok(Some(
+        json!({"dir": dir, "revision": rev, "fingerprint": clip(&fp, 16), "checks": rows, "ready": ready,
+        "merge_authority": false, "agent_turn_end_grants_merge": false, "note": "ready means the required checks hold for this exact state; merging still needs a person"}),
+    ))
+}
+
+/// Process ids of agents with the directory they run in, when it can be observed.
+pub(crate) fn agent_places(rt: &Arc<Runtime>) -> Vec<(String, Option<String>, u64, bool)> {
+    let list = rt
+        .call("agent.list", json!({}))
+        .ok()
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default();
+    list.iter()
+        .filter_map(|a| {
+            let sid = a["session"].as_str()?;
+            let s = rt.session(sid)?;
+            let pid = s.pids().0?;
+            let cwd = run_bounded(
+                &["lsof", "-a", "-d", "cwd", "-p", &pid.to_string(), "-Fn"],
+                None,
+                Duration::from_secs(3),
+                8192,
+            )
+            .and_then(|r| {
+                r.out
+                    .lines()
+                    .find_map(|l| l.strip_prefix('n').map(String::from))
+            })
+            .and_then(|c| std::fs::canonicalize(c).ok())
+            .map(|p| p.display().to_string());
+            Some((
+                a["agent"].as_str()?.to_string(),
+                cwd,
+                a["age_secs"].as_u64().unwrap_or(0) * 1000,
+                s.human_idle().is_some(),
+            ))
+        })
+        .collect()
+}
+
+pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
+    handles(m).then(|| dispatch(rt, m, p))
+}
+
+fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
+    match m {
+        "attribution.changes" => {
+            let dir = canon(str_arg(&p, "dir")?)?;
+            let raw = git(
+                &dir,
+                &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+            )?;
+            let places = agent_places(rt);
+            let now = now_ms();
+            let leased = rt.more.live.locked().leases.get(&dir).cloned();
+            let human_in_dir = places.iter().any(|(_, c, _, h)| {
+                *h && c.as_deref().is_some_and(|c| Path::new(c).starts_with(&dir))
+            });
+            let mut files = vec![];
+            for ent in raw
+                .split('\0')
+                .filter(|e| e.len() > 3)
+                .take(p["limit"].as_u64().unwrap_or(200).min(1000) as usize)
+            {
+                let path = &ent[3..];
+                let mtime = std::fs::metadata(Path::new(&dir).join(path))
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as u64);
+                let cands: Vec<Value> = places
+                    .iter()
+                    .filter(|(_, cwd, age, _)| cwd.as_deref().is_some_and(|c| Path::new(c).starts_with(&dir)) && mtime.is_none_or(|t| now.saturating_sub(*age).saturating_sub(AGE_SLACK_MS) <= t))
+                    .map(|(a, ..)| json!({"agent": a, "basis": "process directory is inside the worktree and the agent existed at that time"}))
+                    .collect();
+                // Named only with provenance (a lease) and a sole observed candidate; never by guess.
+                let attributed = match (&leased, cands.as_slice()) {
+                    (Some(l), [only])
+                        if only["agent"].as_str() == Some(l.as_str()) && !human_in_dir =>
+                    {
+                        json!({"agent": l, "basis": "provenance: this worktree was made for this agent and it is the only observed process here",
+                            "excludes": "only processes Seyal runs; editors and other tools are not observed"})
+                    }
+                    _ => Value::Null,
+                };
+                files.push(json!({"path": path, "status": clip(&ent[..2], 2), "mtime_ms": mtime, "candidates": cands, "attributed_to": attributed}));
+            }
+            let human = places.iter().any(|(_, c, _, h)| {
+                *h && c.as_deref().is_some_and(|c| Path::new(c).starts_with(&dir))
+            });
+            Ok(
+                json!({"dir": dir, "files": files, "source": "observed", "exclusive_writer_verified": false,
+                "uncertainty": ["editors, scripts and other processes are not observed", "a candidate is not a writer; only provenance recorded by the writer could prove that",
+                    if human { "a person has typed into a session in this worktree" } else { "no typing by a person was seen in agent sessions here" }]}),
+            )
+        }
+        "attribution.lease" => {
+            let dir = canon(str_arg(&p, "dir")?)?;
+            let agent = str_arg(&p, "agent")?.to_string();
+            if p["release"] == true {
+                let had = rt.more.live.locked().leases.remove(&dir).is_some();
+                return Ok(json!({"dir": dir, "released": had}));
+            }
+            rt.call("agent.get", json!({"agent": agent}))?;
+            let mut g = rt.more.live.locked();
+            if let Some(other) = g.leases.get(&dir).filter(|o| **o != agent) {
+                return Err(err("conflict", format!("already leased to {other}")));
+            }
+            if g.leases.len() >= 64 {
+                return Err(err("limit", "too many leases"));
+            }
+            g.leases.insert(dir.clone(), agent.clone());
+            Ok(json!({"dir": dir, "agent": agent}))
+        }
+        "gate.require" => {
+            let dir = canon(str_arg(&p, "dir")?)?;
+            let checks: Vec<String> = serde_json::from_value(p["checks"].clone())
+                .map_err(|_| err("invalid_params", "checks:[string]"))?;
+            if checks.is_empty()
+                || checks.len() > 32
+                || checks.iter().any(|c| c.is_empty() || c.len() > 64)
+            {
+                return Err(err("invalid_params", "1-32 check names of up to 64 bytes"));
+            }
+            let mut g = rt.more.d.locked();
+            let e = g.attrib.gates.entry(dir.clone()).or_default();
+            e.checks = checks;
+            e.allow_claimed = p["allow_claimed"] == true;
+            drop(g);
+            rt.more.save();
+            Ok(status(rt, &dir)?.unwrap_or(Value::Null))
+        }
+        "gate.run" | "gate.record" => {
+            let dir = canon(str_arg(&p, "dir")?)?;
+            let check = str_arg(&p, "check")?.to_string();
+            if !rt.more.d.locked().attrib.gates.contains_key(&dir) {
+                return Err(err(
+                    "not_found",
+                    "no gate is set for this directory (gate.require)",
+                ));
+            }
+            let (rev, fp) = tree_state(&dir)?;
+            let (passed, source, void) = if m == "gate.run" {
+                let id = rt.call("job.start", json!({"argv": p["argv"], "cwd": dir}))?["job"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string();
+                rt.call("job.wait", json!({"job": id, "timeout_ms": p["timeout_ms"].as_u64().unwrap_or(60_000).min(600_000)}))?;
+                let j = rt.call("job.get", json!({"job": id}))?;
+                let (rev2, fp2) = tree_state(&dir)?;
+                let void = (rev2 != rev || fp2 != fp)
+                    .then(|| "the tree changed while the check ran".to_string());
+                (j["state"] == "succeeded", "observed", void)
+            } else {
+                (
+                    p["passed"]
+                        .as_bool()
+                        .ok_or_else(|| err("invalid_params", "passed:bool"))?,
+                    "claimed",
+                    None,
+                )
+            };
+            let ev = Evidence {
+                check: check.clone(),
+                passed,
+                source: source.into(),
+                revision: rev,
+                fingerprint: fp,
+                at_ms: now_ms(),
+                void: void.clone(),
+            };
+            let mut g = rt.more.d.locked();
+            let Some(e) = g.attrib.gates.get_mut(&dir) else {
+                return Err(err("not_found", "no gate for this directory"));
+            };
+            e.evidence.push(ev);
+            if e.evidence.len() > 128 {
+                e.evidence.remove(0);
+            }
+            drop(g);
+            rt.more.save();
+            Ok(
+                json!({"check": check, "passed": passed, "source": source, "void": void, "status": status(rt, &dir)?}),
+            )
+        }
+        "gate.status" => Ok(status(rt, str_arg(&p, "dir")?)?.unwrap_or(
+            json!({"gate": null, "ready": null, "note": "no gate is set for this directory"}),
+        )),
+        other => Err(err("unknown_method", other.to_string())),
+    }
+}

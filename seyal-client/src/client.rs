@@ -1,0 +1,259 @@
+//! The socket client.
+
+use std::{os::unix::net::UnixStream, path::Path};
+
+use serde_json::Value;
+use seyal_protocol::{
+    ErrorBody, Frame, FrameError, Request,
+    limits::{CONTROL_FRAME_BYTES, input_too_large, reply_class},
+    read_frame_max, write_frame_max,
+};
+
+use crate::{Calls, ClientError, socket};
+
+/// How long a reply may take beyond the wait the request itself asks for (`timeout_ms`,
+/// `wait_ms`). A long-poll is never cut short by this: its own wait is added.
+pub const REPLY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The longest a reply to `method` with `params` may take: [`REPLY_DEADLINE`] plus the wait the
+/// request itself asks for (`timeout_ms`, `wait_ms`, clamped to the contract's `MAX_WAIT_MS`), or
+/// for a waiting method with no explicit wait the whole `MAX_WAIT_MS`: a long poll, screen wait
+/// or `agent.prompt {wait}` is never cut short.
+pub fn reply_deadline(method: &str, params: &Value) -> std::time::Duration {
+    REPLY_DEADLINE
+        + std::time::Duration::from_millis(seyal_protocol::limits::wait_budget_ms(method, params))
+}
+
+pub struct Client {
+    conn: UnixStream,
+    next: u64,
+    /// `None`: derive each call's deadline ([`REPLY_DEADLINE`] plus the call's own wait); `Some`:
+    /// the caller's fixed read timeout from [`Client::set_reply_timeout`].
+    fixed_timeout: Option<Option<std::time::Duration>>,
+    /// A reply broke the contract (oversize header): the stream is out of step, so it is not used
+    /// again.
+    broken: bool,
+}
+
+impl Client {
+    pub fn connect(path: &Path) -> Result<Client, ClientError> {
+        Ok(Client {
+            conn: socket::connect_verified(path).map_err(ClientError::Connect)?,
+            next: 0,
+            fixed_timeout: None,
+            broken: false,
+        })
+    }
+
+    /// Connects to this user's daemon, found among the per-user socket candidates (STATE-021).
+    pub fn connect_default() -> Result<Client, ClientError> {
+        let d = socket::discover();
+        if !d.live
+            && let Some(p) = &d.foreign
+        {
+            return Err(ClientError::Connect(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!(
+                    "{} is served by another user; refusing it (set SEYAL_SOCKET to your own)",
+                    p.display()
+                ),
+            )));
+        }
+        if !d.live {
+            return Err(ClientError::Connect(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                format!("no seyald is running (looked for {})", d.socket.display()),
+            )));
+        }
+        Self::connect(&d.socket)
+    }
+
+    /// Bounds how long a reply may take (`None`: wait forever). A timeout surfaces as [`ClientError::OutcomeUnknown`].
+    pub fn set_reply_timeout(&mut self, t: Option<std::time::Duration>) -> Result<(), ClientError> {
+        self.fixed_timeout = Some(t);
+        self.conn
+            .set_read_timeout(t)
+            .map_err(|e| ClientError::Link(e.to_string()))
+    }
+
+    /// [`Calls::call_checked`] without importing the trait (the surface callers have always had).
+    pub fn call_checked(
+        &mut self,
+        method: &str,
+        params: Value,
+    ) -> Result<Result<Value, ErrorBody>, ClientError> {
+        Calls::call_checked(self, method, params)
+    }
+
+    /// [`Calls::call`] without importing the trait.
+    pub fn call(&mut self, method: &str, params: Value) -> Result<Value, ClientError> {
+        Calls::call(self, method, params)
+    }
+
+    /// Events after `after`; continue from the `seq` of the last event returned (a batch holds at most 128 events, so `last_seq` can be ahead of it). Raw form: prefer
+    /// [`Calls::events_poll`] with a `Cursor`.
+    pub fn poll_events(&mut self, after: u64, timeout_ms: u64) -> Result<Value, ClientError> {
+        Calls::call(
+            self,
+            "events.poll",
+            serde_json::json!({"after": after, "timeout_ms": timeout_ms}),
+        )
+    }
+}
+
+impl Client {
+    /// The error the service queued before it closed the connection, if one is waiting. Only an
+    /// unattributed (id 0) error response counts: nothing else is trusted after a failed write.
+    fn pending_refusal(&mut self) -> Option<ErrorBody> {
+        // Non-blocking: what the service queued before it closed is already here, and a socket
+        // that is closed refuses a read timeout on some systems.
+        self.conn.set_nonblocking(true).ok()?;
+        let frame = read_frame_max(&mut self.conn, CONTROL_FRAME_BYTES);
+        let _ = self.conn.set_nonblocking(false);
+        match frame {
+            Ok(Some(Frame::Response(r))) if r.id == 0 && !r.ok => r.error,
+            _ => None,
+        }
+    }
+}
+
+impl Calls for Client {
+    fn call_checked(
+        &mut self,
+        method: &str,
+        params: Value,
+    ) -> Result<Result<Value, ErrorBody>, ClientError> {
+        if self.broken {
+            return Err(ClientError::Link(
+                "connection closed after a frame the contract forbids".into(),
+            ));
+        }
+        // The sender enforces the receiver's limits: nothing over a limit is sent.
+        if let Some(n) = input_too_large(method, &params) {
+            return Ok(Err(ErrorBody::new(
+                "too_large",
+                format!(
+                    "{method} text is {n} bytes; one message is at most {} (send larger input with bulk.transfer)",
+                    seyal_protocol::limits::INPUT_MESSAGE_BYTES
+                ),
+            )));
+        }
+        let deadline = match self.fixed_timeout {
+            Some(t) => t,
+            None => Some(reply_deadline(method, &params)),
+        };
+        // macOS refuses socket options on a connection the service already closed (EINVAL): the
+        // refusal it queued first is still the answer.
+        if let Err(e) = self.conn.set_read_timeout(deadline) {
+            return match self.pending_refusal() {
+                Some(refusal) => Ok(Err(refusal)),
+                None => Err(ClientError::Link(e.to_string())),
+            };
+        }
+        self.next += 1;
+        let id = self.next;
+        let reply_max = reply_class(method).limit();
+        let sent = write_frame_max(
+            &mut self.conn,
+            &Request {
+                id,
+                method: method.into(),
+                params,
+            },
+            CONTROL_FRAME_BYTES,
+        );
+        // A service at its connection cap answers `busy` and closes at once. The reply is
+        // already queued, but writing to the closed peer can fail first (Linux: EPIPE, or
+        // ECONNRESET): read what the service said before reporting a bare link error.
+        if let Err(e) = &sent
+            && matches!(
+                e.kind(),
+                std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+            )
+            && let Some(refusal) = self.pending_refusal()
+        {
+            return Ok(Err(refusal));
+        }
+        sent.map_err(
+            |e| match e.get_ref().and_then(|i| i.downcast_ref::<FrameError>()) {
+                // Keep the real size and limit of a request that was refused before sending.
+                Some(FrameError::TooLarge { len, max }) => {
+                    ClientError::Frame(FrameError::TooLarge {
+                        len: *len,
+                        max: *max,
+                    })
+                }
+                // The frame was not fully sent, and a service never runs an incomplete frame: a
+                // definite failure (a fresh connection may be retried). Only a failure after the
+                // whole request was sent leaves the outcome unknown (below).
+                _ => ClientError::Link(e.to_string()),
+            },
+        )?;
+        loop {
+            match read_frame_max(&mut self.conn, reply_max) {
+                Ok(None) => {
+                    return Err(ClientError::OutcomeUnknown(
+                        "daemon closed the connection before replying".into(),
+                    ));
+                }
+                Ok(Some(Frame::Response(r))) if r.id == id => {
+                    return Ok(r.into_result()?);
+                }
+                Ok(Some(Frame::Response(r))) if r.id == 0 && !r.ok => {
+                    // The service rejected a frame it could not attribute to a request.
+                    return Ok(Err(r.error.unwrap_or_else(|| {
+                        ErrorBody::new("invalid_params", "service rejected a frame")
+                    })));
+                }
+                Ok(Some(_)) => {}
+                // The request was sent: a failed or timed-out read says nothing about its effect.
+                Err(FrameError::Io(e)) => return Err(ClientError::OutcomeUnknown(e.to_string())),
+                Err(FrameError::Truncated) => {
+                    self.broken = true;
+                    return Err(ClientError::OutcomeUnknown(
+                        "the reply ended inside a frame".into(),
+                    ));
+                }
+                Err(e) => {
+                    // Whatever the violation, the rest of the stream cannot be trusted to align.
+                    self.broken = true;
+                    return Err(ClientError::Frame(e));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::time::Duration;
+
+    #[test]
+    fn a_reply_may_take_its_own_wait_plus_the_deadline_never_less() {
+        let long = Duration::from_millis(seyal_protocol::limits::MAX_WAIT_MS);
+        assert_eq!(reply_deadline("core.info", &json!({})), REPLY_DEADLINE);
+        assert_eq!(
+            reply_deadline("session.wait", &json!({"timeout_ms": 5000})),
+            REPLY_DEADLINE + Duration::from_secs(5)
+        );
+        assert_eq!(
+            reply_deadline("screen.sync", &json!({"wait_ms": 30000, "timeout_ms": 10})),
+            REPLY_DEADLINE + Duration::from_secs(30)
+        );
+        // The service honours waits up to its own cap (10 minutes): so does the client.
+        assert_eq!(
+            reply_deadline("job.wait", &json!({"timeout_ms": 600_000})),
+            REPLY_DEADLINE + long
+        );
+        assert_eq!(
+            reply_deadline("job.wait", &json!({"timeout_ms": u64::MAX})),
+            REPLY_DEADLINE + long
+        );
+        // A waiting method with a default wait and no timeout_ms gets the whole allowance.
+        for m in ["agent.prompt", "agent.wait", "request.wait", "job.wait"] {
+            assert_eq!(reply_deadline(m, &json!({})), REPLY_DEADLINE + long, "{m}");
+        }
+    }
+}

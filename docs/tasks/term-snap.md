@@ -1,0 +1,9 @@
+# Task: make the terminal UI inspectable headlessly (screenshot harness) — owner: codex, worktree worktrees/term-snap, branch term-snap
+The owner reports the real window UI "is not working correctly". Nobody (including the reviewers) has ever SEEN it: the screen was locked/unavailable. Build the means to see it.
+1. `seyal-term --snapshot <out.png> [--size 1280x800] [--scale 2] [--script steps.json]`: runs the REAL UI composition path (same code that draws the window: runtime + layout + panes + borders + overlays + palette + attention + cursor) against an offscreen
+   wgpu texture (no window/event loop required — extract the composition and draw into a function both the window and the snapshot call), waits for the shell to print its prompt (or script steps), reads the pixels back and writes a PNG.
+   `steps.json` is a list of steps: {"type":"text","session":"focused","text":"ls\n"}, {"key":"Cmd+Shift+P"}, {"action":"pane.split","params":{...}}, {"wait_ms":300}, {"snapshot":"name.png"} so multi-pane, palette, approval overlay, floating panes, tabs, copy mode can each be captured.
+2. Add PNG encoding (the png crate is already a core dependency) — no new heavy deps. Deterministic: fixed font, fixed time (animations settled).
+3. Run it yourself for these scenes and fix any plainly broken output you can see by reading the PNGs (use the Read tool on the PNG): single shell at startup; `ls -la` + colors; split right + split down; palette open with query; approval overlay; floating pane; two tabs. Save the PNGs under docs/screens/ (small, <200 KB each) and list in docs/screens/README.md what each should show and what you saw.
+4. Be critical: report every visual defect you find (misaligned cells, clipped text, overlapping panes, wrong colors/cursor, unreadable overlays, missing borders/titles, scaling/HiDPI mistakes, blank areas), fix those you can, and list the rest in docs/screens/README.md.
+Commit small. Final note <= 12 lines.

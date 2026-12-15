@@ -1,0 +1,473 @@
+//! The typed authorization registry (F08): what each action *is*, declared once.
+//!
+//! `ActionSpec` names an action and its scope and parameters; this module adds the rest of the
+//! contract the gate and the clients rely on: effect, sensitivity, idempotency, cancellation,
+//! target declaration and whether an approval or a schedule may carry the action. The data lives in
+//! `policy_table.rs`; everything else (the gate, `api.schema`, approvals, schedules, the
+//! compatibility snapshot) reads it through [`Policy`], so there is one place to look.
+//!
+//! Fail closed: an action with no effect row has no policy, and [`Runtime::gate`] denies it (see
+//! `access.rs`). Actions registered at run time (application extensions, plugin actions) get
+//! [`Policy::dynamic`], which is as conservative as their scope allows and is never delegable.
+
+use std::{collections::BTreeMap, collections::HashMap, sync::LazyLock};
+
+use serde::Serialize;
+
+use crate::{access, policy_table, runtime::ActionSpec};
+
+/// Bumped by hand on every security-relevant registry change (an action added, removed or changed
+/// in scope, targets, effect, sensitivity, idempotency, cancellation or delegation). A test compares
+/// the registry with `tests/fixtures/policy-snapshot.json` and fails on a change that did not bump
+/// it, so clients can rely on `api.schema.policy_revision` to detect such changes.
+pub const POLICY_REVISION: u32 = 5;
+
+/// What an action does to the world, coarsest first. A caller's scope bounds the effect it may
+/// request; the effect also says what an approval or schedule would be authorizing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Effect {
+    /// Changes nothing.
+    Observe,
+    /// Changes runtime, workspace or configuration state.
+    Mutate,
+    /// Sends bytes, keys or text to a process on a terminal.
+    Input,
+    /// Starts a process, command, agent, script or remote operation.
+    Execute,
+    /// Closes, terminates, removes or deletes something.
+    Destroy,
+    /// Changes who may do what: tokens, secrets, grants, policies, plugins, hooks, trust.
+    Authority,
+}
+
+impl Effect {
+    pub fn name(self) -> &'static str {
+        match self {
+            Effect::Observe => "observe",
+            Effect::Mutate => "mutate",
+            Effect::Input => "input",
+            Effect::Execute => "execute",
+            Effect::Destroy => "destroy",
+            Effect::Authority => "authority",
+        }
+    }
+}
+
+/// How much a result or argument can leak.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sensitivity {
+    Normal,
+    /// Terminal, job, agent or mail content; may hold anything the user typed or a program printed.
+    Content,
+    /// Credentials, tokens, secrets.
+    Secret,
+}
+
+impl Sensitivity {
+    pub fn name(self) -> &'static str {
+        match self {
+            Sensitivity::Normal => "normal",
+            Sensitivity::Content => "content",
+            Sensitivity::Secret => "secret",
+        }
+    }
+}
+
+/// Whether a retry is safe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Idempotency {
+    /// Changes nothing.
+    Safe,
+    /// Sets a state; repeating it sets the same state.
+    Repeatable,
+    /// Each call may repeat its effect: a client must not retry it blindly after an uncertain outcome.
+    Once,
+}
+
+impl Idempotency {
+    pub fn name(self) -> &'static str {
+        match self {
+            Idempotency::Safe => "safe",
+            Idempotency::Repeatable => "repeatable",
+            Idempotency::Once => "once",
+        }
+    }
+}
+
+/// How an admitted call ends early.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cancellation {
+    /// Runs to completion once admitted.
+    None,
+    /// Bounded by its own `timeout_ms`.
+    Deadline,
+    /// Starts work that a later request, or its owner going away, stops.
+    Cancellable,
+}
+
+impl Cancellation {
+    pub fn name(self) -> &'static str {
+        match self {
+            Cancellation::None => "none",
+            Cancellation::Deadline => "deadline",
+            Cancellation::Cancellable => "cancellable",
+        }
+    }
+}
+
+/// The complete authorization contract of one action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Policy {
+    pub scope: &'static str,
+    pub effect: Effect,
+    pub sensitivity: Sensitivity,
+    pub idempotency: Idempotency,
+    pub cancellation: Cancellation,
+    /// `open`, `targeted` or `untargeted` (see `access::target_class`).
+    pub target_class: &'static str,
+    /// May one person's approval (`approval.run`) carry it.
+    pub approvable: bool,
+    /// May a schedule, subscription or flow run it unattended.
+    pub schedulable: bool,
+    /// Registered at run time: not part of the checked-in registry.
+    pub dynamic: bool,
+}
+
+/// Approval and schedule rules, in one place: admin and approve actions, the approval actions
+/// themselves, and anything that schedules or scripts other actions can never be delegated.
+fn delegation(name: &str, scope: &str, effect: Effect) -> (bool, bool) {
+    // An action that changes who may do what (tokens, grants, plugins, trust) is never carried by
+    // one approval or run unattended, whatever its scope.
+    let privileged = matches!(scope, "admin" | "approve") || effect == Effect::Authority;
+    // Reviewed exception: `secret.job` takes stored secrets by name only (never values) and its
+    // schedule needs its own approval bound to the exact action and params digest.
+    let brokered = name == "secret.job";
+    // `bulk.transfer` belongs to the connection that opened the transfer: a later approval or
+    // schedule has no such connection, so it can carry neither.
+    let owned_by_connection = name == "bulk.transfer";
+    let approvable = !privileged && !name.starts_with("approval.") && !owned_by_connection;
+    let schedulable = (!privileged || brokered)
+        && !name.starts_with("schedule.")
+        && !name.starts_with("script.")
+        && !name.starts_with("flow.")
+        && !owned_by_connection
+        && name != "core.stop";
+    (approvable, schedulable)
+}
+
+impl Policy {
+    /// The policy of an action registered at run time: effect bounded by scope, content-sensitive,
+    /// not retryable, not delegable to an approval. Callers still pass the ordinary scope and
+    /// target gate (an untargeted action is denied to a target-restricted caller).
+    pub fn dynamic(scope: &'static str) -> Policy {
+        // A plugin action runs the plugin's own program and an extension action is application
+        // code: whatever the declared scope, treat it as executing, not retryable, not delegable.
+        Policy {
+            scope,
+            effect: Effect::Execute,
+            sensitivity: Sensitivity::Content,
+            idempotency: Idempotency::Once,
+            cancellation: Cancellation::None,
+            target_class: "untargeted",
+            approvable: false,
+            schedulable: false,
+            dynamic: true,
+        }
+    }
+
+    /// Short stable line per action for the compatibility snapshot.
+    pub fn digest(&self, name: &str) -> String {
+        let targets: Vec<String> = access::target_params(name)
+            .into_iter()
+            .map(|(p, k)| format!("{p}:{k}"))
+            .collect();
+        format!(
+            "scope={} effect={} sens={} idem={} cancel={} class={} targets=[{}] approvable={} schedulable={}",
+            self.scope,
+            self.effect.name(),
+            self.sensitivity.name(),
+            self.idempotency.name(),
+            self.cancellation.name(),
+            self.target_class,
+            targets.join(","),
+            self.approvable,
+            self.schedulable
+        )
+    }
+}
+
+struct Declared {
+    effect: Effect,
+    sensitivity: Sensitivity,
+    idempotency: Idempotency,
+    cancellation: Cancellation,
+}
+
+fn invert<T: Copy>(table: &[(T, &[&'static str])]) -> HashMap<&'static str, T> {
+    let mut m = HashMap::new();
+    for (v, names) in table {
+        for n in *names {
+            m.insert(*n, *v);
+        }
+    }
+    m
+}
+
+static DECLARED: LazyLock<HashMap<&'static str, Declared>> = LazyLock::new(|| {
+    let sens = invert(policy_table::SENSITIVITY);
+    let idem = invert(policy_table::IDEMPOTENCY);
+    let canc = invert(policy_table::CANCELLATION);
+    invert(policy_table::EFFECTS)
+        .into_iter()
+        .map(|(name, effect)| {
+            (
+                name,
+                Declared {
+                    effect,
+                    sensitivity: sens.get(name).copied().unwrap_or(Sensitivity::Normal),
+                    idempotency: idem.get(name).copied().unwrap_or(Idempotency::Once),
+                    cancellation: canc.get(name).copied().unwrap_or(Cancellation::None),
+                },
+            )
+        })
+        .collect()
+});
+
+/// The policy of a built-in action, `None` when it has no effect row (and so is denied).
+pub fn of(spec: &ActionSpec) -> Option<Policy> {
+    let d = DECLARED.get(spec.name)?;
+    let (approvable, schedulable) = delegation(spec.name, spec.scope, d.effect);
+    Some(Policy {
+        scope: spec.scope,
+        effect: d.effect,
+        sensitivity: d.sensitivity,
+        idempotency: d.idempotency,
+        cancellation: d.cancellation,
+        target_class: access::target_class(spec.name),
+        approvable,
+        schedulable,
+        dynamic: false,
+    })
+}
+
+/// Policy of a built-in action by name.
+pub fn of_name(name: &str) -> Option<Policy> {
+    crate::runtime::ACTIONS
+        .iter()
+        .find(|a| a.name == name)
+        .and_then(of)
+}
+
+/// A scope string as the `'static` registry value, `None` when it is not a scope.
+pub fn static_scope(scope: &str) -> Option<&'static str> {
+    access::ALL_SCOPES
+        .iter()
+        .chain([&access::SPAWN_SCOPE])
+        .find(|s| **s == scope)
+        .copied()
+}
+
+/// Parameter names that name a session, pane or host, whatever the action. An action that takes one
+/// must declare it in its target schema, or be untargeted (denied to every target-restricted caller).
+const TARGET_NAMES: &[&str] = &["session", "pane", "host", "host_id"];
+
+/// Parameters that share a target's name but are plain data: `host.edit`'s `host` is the profile's
+/// hostname field (the target is `host_id`). Reviewed exceptions, each with its reason.
+const NOT_TARGETS: &[(&str, &str)] = &[("host.edit", "host")];
+
+/// Everything wrong with the registry; empty when it is consistent. Run by CI (`tests/authz.rs`)
+/// and at the first `Runtime::new`, which refuses to start on a non-empty result.
+pub fn problems(specs: &[ActionSpec]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    for s in specs {
+        *seen.entry(s.name).or_default() += 1;
+    }
+    for (n, c) in &seen {
+        if *c > 1 {
+            out.push(format!("{n}: registered {c} times"));
+        }
+    }
+    for s in specs {
+        let n = s.name;
+        if static_scope(s.scope).is_none() {
+            out.push(format!("{n}: unknown scope {:?}", s.scope));
+        }
+        if s.description.trim().is_empty() {
+            out.push(format!("{n}: no description"));
+        }
+        if s.params.trim().is_empty() {
+            out.push(format!("{n}: no parameter schema"));
+        }
+        let open = access::OPEN.contains(&n);
+        let listed = [
+            open,
+            access::has_target_schema(n),
+            crate::untargeted::UNTARGETED.contains(&n),
+        ];
+        if listed.iter().filter(|b| **b).count() != 1 {
+            out.push(format!(
+                "{n}: must be exactly one of open, targeted, untargeted (is {listed:?})"
+            ));
+        }
+        let Some(p) = of(s) else {
+            out.push(format!("{n}: no effect declared in policy_table.rs"));
+            continue;
+        };
+        match (s.scope, p.effect) {
+            ("read", Effect::Observe) => {}
+            ("read", _) if open => {}
+            ("read", e) => out.push(format!(
+                "{n}: scope read cannot carry the {} effect",
+                e.name()
+            )),
+            (_, Effect::Observe) => {} // reading something only a higher scope may see
+            _ => {}
+        }
+        if p.effect == Effect::Observe && p.idempotency != Idempotency::Safe {
+            out.push(format!("{n}: an observation must be idempotency safe"));
+        }
+        if p.effect != Effect::Observe && p.idempotency == Idempotency::Safe {
+            out.push(format!("{n}: only an observation may be idempotency safe"));
+        }
+        if open && p.effect == Effect::Execute {
+            out.push(format!("{n}: an open action cannot execute"));
+        }
+        let declared: Vec<&str> = access::target_params(n).iter().map(|(p, _)| *p).collect();
+        let args = crate::schema::parse(s.params);
+        if access::has_target_schema(n) {
+            for a in &args {
+                if TARGET_NAMES.contains(&a.name.as_str())
+                    && !declared.contains(&a.name.as_str())
+                    && !NOT_TARGETS.contains(&(n, a.name.as_str()))
+                {
+                    out.push(format!(
+                        "{n}: parameter {} names a target but is not in the declared target schema {declared:?}",
+                        a.name
+                    ));
+                }
+            }
+        }
+        for d in &declared {
+            if !args.iter().any(|a| a.name == *d) {
+                out.push(format!(
+                    "{n}: declared target {d} is not a parameter of the action"
+                ));
+            }
+        }
+    }
+    let known: std::collections::HashSet<&str> = specs.iter().map(|s| s.name).collect();
+    let tables: [(&str, Vec<&str>); 4] = [
+        (
+            "effect",
+            policy_table::EFFECTS
+                .iter()
+                .flat_map(|(_, n)| n.iter().copied())
+                .collect(),
+        ),
+        (
+            "sensitivity",
+            policy_table::SENSITIVITY
+                .iter()
+                .flat_map(|(_, n)| n.iter().copied())
+                .collect(),
+        ),
+        (
+            "idempotency",
+            policy_table::IDEMPOTENCY
+                .iter()
+                .flat_map(|(_, n)| n.iter().copied())
+                .collect(),
+        ),
+        (
+            "cancellation",
+            policy_table::CANCELLATION
+                .iter()
+                .flat_map(|(_, n)| n.iter().copied())
+                .collect(),
+        ),
+    ];
+    for (table, names) in tables {
+        let mut once = std::collections::HashSet::new();
+        for n in names {
+            if !known.contains(n) {
+                out.push(format!(
+                    "{n}: {table} row for an action that is not registered"
+                ));
+            }
+            if !once.insert(n) {
+                out.push(format!("{n}: listed twice in the {table} table"));
+            }
+        }
+    }
+    out
+}
+
+/// The registry problems of the built-in actions, computed once.
+static REGISTRY_PROBLEMS: LazyLock<Vec<String>> =
+    LazyLock::new(|| problems(&crate::runtime::ACTIONS));
+
+/// Panics when the built-in registry is inconsistent: a runtime that cannot say what an action does
+/// must not serve it. Cheap after the first call.
+pub(crate) fn assert_registry_valid() {
+    assert!(
+        REGISTRY_PROBLEMS.is_empty(),
+        "invalid action registry:\n{}",
+        REGISTRY_PROBLEMS.join("\n")
+    );
+}
+
+/// One line per built-in action: the data a client compares across versions.
+pub fn snapshot() -> BTreeMap<String, String> {
+    crate::runtime::ACTIONS
+        .iter()
+        .filter_map(|s| of(s).map(|p| (s.name.to_string(), p.digest(s.name))))
+        .collect()
+}
+
+/// How a registry change affects an existing client.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Compat {
+    /// A new action: existing clients never call it, and the gate treats it like any other.
+    Added,
+    /// An action removed: calls fail `unknown_method`.
+    Removed,
+    /// Scope, targets, effect, sensitivity, idempotency, cancellation or delegation changed.
+    Changed,
+}
+
+/// Differences between two snapshots, by action. Every difference is security-relevant and needs a
+/// `POLICY_REVISION` bump; `Compat` says whether an existing client keeps working (`Added`) or must
+/// re-read the schema (`Removed`, `Changed`).
+pub fn diff(
+    old: &BTreeMap<String, String>,
+    new: &BTreeMap<String, String>,
+) -> Vec<(String, Compat)> {
+    let mut out = Vec::new();
+    for (k, v) in new {
+        match old.get(k) {
+            None => out.push((k.clone(), Compat::Added)),
+            Some(o) if o != v => out.push((k.clone(), Compat::Changed)),
+            _ => {}
+        }
+    }
+    for k in old.keys().filter(|k| !new.contains_key(*k)) {
+        out.push((k.clone(), Compat::Removed));
+    }
+    out
+}
+
+/// The policy of `name` as a JSON object for `api.schema` and `actions.describe`.
+pub fn describe(name: &str, p: &Policy) -> serde_json::Value {
+    serde_json::json!({
+        "effect": p.effect.name(), "sensitivity": p.sensitivity.name(),
+        "idempotency": p.idempotency.name(), "cancellation": p.cancellation.name(),
+        "approvable": p.approvable, "schedulable": p.schedulable, "dynamic": p.dynamic,
+        "targets": access::target_params(name).iter()
+            .map(|(param, kind)| serde_json::json!({"param": param, "kind": kind})).collect::<Vec<_>>(),
+    })
+}

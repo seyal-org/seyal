@@ -1,0 +1,204 @@
+//! `worktree.*`, `changes.*`, `checkpoint.*` actions over `vcs`.
+
+use std::path::PathBuf;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use std::sync::Arc;
+
+use crate::{
+    runtime::{CallResult, Runtime, err, params},
+    vcs,
+};
+
+#[derive(Deserialize)]
+struct Repo {
+    repo: PathBuf,
+    name: Option<String>,
+    base: Option<String>,
+    branch: Option<String>,
+    path: Option<String>,
+    group: Option<String>,
+    by: Option<String>,
+    #[serde(default)]
+    force: bool,
+    #[serde(default)]
+    trust: Vec<PathBuf>,
+    #[serde(default)]
+    open: bool,
+    #[serde(default)]
+    focus: bool,
+    workspace: Option<String>,
+}
+#[derive(Deserialize)]
+struct At {
+    path: PathBuf,
+    baseline: Option<String>,
+    begin: Option<String>,
+    label: Option<String>,
+    id: Option<String>,
+    a: Option<String>,
+    b: Option<String>,
+    agent: Option<String>,
+    #[serde(default)]
+    force: bool,
+    #[serde(default)]
+    preview: bool,
+    #[serde(default)]
+    allow_excluded: Vec<String>,
+    #[serde(default)]
+    allow_active: bool,
+    enabled: Option<bool>,
+}
+
+fn ge(e: String) -> crate::proto::ErrorBody {
+    match e.split_once(": ") {
+        Some(("untrusted_ownership", m)) => err("untrusted_ownership", m),
+        Some(("excluded_overwrite", m)) => err("excluded_overwrite", m),
+        _ => err("git_failed", e),
+    }
+}
+
+fn need<'a>(v: &'a Option<String>, what: &str) -> Result<&'a str, crate::proto::ErrorBody> {
+    v.as_deref()
+        .ok_or_else(|| err("invalid_params", format!("missing {what}")))
+}
+
+/// Agents working in `path` right now (their process sits inside it): writers a restore must not race.
+fn active_writers(rt: &Arc<Runtime>, path: &std::path::Path) -> Vec<String> {
+    let Ok(dir) = std::fs::canonicalize(path) else {
+        return vec![];
+    };
+    crate::agents::attrib::agent_places(rt)
+        .into_iter()
+        .filter(|(_, cwd, _, _)| {
+            cwd.as_deref()
+                .is_some_and(|c| std::path::Path::new(c).starts_with(&dir))
+        })
+        .filter(|(a, ..)| {
+            rt.call("agent.get", json!({"agent": a}))
+                .is_ok_and(|v| v["state"] == "working")
+        })
+        .map(|(a, ..)| a)
+        .collect()
+}
+
+pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
+    match method {
+        "worktree.create" => {
+            let a: Repo = params(p)?;
+            let name = need(&a.name, "name")?;
+            if a.open && a.workspace.is_none() {
+                return Err(err("invalid_params", "open needs a workspace"));
+            }
+            let w = vcs::worktree::create(
+                &a.repo,
+                &vcs::worktree::Create {
+                    name,
+                    base: a.base.as_deref(),
+                    branch: a.branch.as_deref(),
+                    path: a.path.as_deref(),
+                    group: a.group.as_deref(),
+                    by: a.by.as_deref(),
+                },
+            )
+            .map_err(ge)?;
+            let mut out = json!({"name": w.name, "path": w.path, "branch": w.branch, "baseline": w.baseline,
+                "existing_branch": w.existing_branch, "group": a.group, "by": a.by});
+            if a.open {
+                let t = rt.call(
+                    "tab.create",
+                    json!({"workspace": a.workspace, "name": name, "cwd": w.path}),
+                )?;
+                if a.focus {
+                    rt.call("tab.activate", json!({"tab": t["tab"]}))?;
+                    rt.call("pane.focus", json!({"pane": t["pane"]}))?;
+                }
+                out["opened"] = json!({"tab": t["tab"], "pane": t["pane"], "session": t["session"], "focused": a.focus});
+            }
+            Ok(out)
+        }
+        "worktree.list" => {
+            let a: Repo = params(p)?;
+            vcs::worktree::list(&a.repo, &a.trust).map_err(ge)
+        }
+        "worktree.remove" => {
+            let a: Repo = params(p)?;
+            vcs::worktree::remove(&a.repo, need(&a.name, "name")?, a.force).map_err(ge)
+        }
+        "changes.get" => {
+            let a: At = params(p)?;
+            // Observed from the file system and git, never from what an agent claims.
+            vcs::worktree::changes(&a.path, a.baseline.as_deref(), a.begin.as_deref()).map_err(ge)
+        }
+        "changes.begin" => {
+            let a: At = params(p)?;
+            vcs::worktree::begin(&a.path, a.label.as_deref().unwrap_or("review")).map_err(ge)
+        }
+        "checkpoint.create" => {
+            let a: At = params(p)?;
+            let label = need(&a.label, "label")?;
+            // At a turn boundary only: an agent mid-turn is still writing.
+            let mut note = String::new();
+            let mut who = Value::Null;
+            if let Some(agent) = &a.agent {
+                let v = rt.call("agent.get", json!({"agent": agent}))?;
+                if v["state"] == "working" && !a.force {
+                    return Err(err(
+                        "not_at_turn_boundary",
+                        format!("{agent} is working; checkpoint after its turn or pass force"),
+                    ));
+                }
+                who = json!({"agent": agent, "state": v["state"], "source": v["source"], "turn": v["turn"]});
+                note = who.to_string();
+            }
+            let id = vcs::checkpoint_create_noted(&a.path, label, &note).map_err(ge)?;
+            Ok(json!({"id": id, "taken_at": who, "excluded": vcs::worktree::excluded(&a.path)}))
+        }
+        "checkpoint.list" => {
+            let a: At = params(p)?;
+            Ok(json!(vcs::checkpoint_list(&a.path).map_err(ge)?))
+        }
+        "checkpoint.diff" => {
+            let a: At = params(p)?;
+            vcs::worktree::checkpoint_diff(&a.path, need(&a.a, "a")?, a.b.as_deref()).map_err(ge)
+        }
+        "checkpoint.restore" => {
+            let a: At = params(p)?;
+            let id = need(&a.id, "id")?;
+            let writers = active_writers(rt, &a.path);
+            if a.preview {
+                let pv = vcs::worktree::restore_preview(&a.path, id).map_err(ge)?;
+                return Ok(
+                    json!({"preview": true, "would_write": pv.write, "would_remove": pv.remove,
+                    "excluded_conflicts": pv.excluded_conflicts, "active_writers": writers,
+                    "safety_checkpoint": "taken automatically before the restore", "changed_anything": false}),
+                );
+            }
+            if !writers.is_empty() && !a.allow_active {
+                return Err(err(
+                    "active_writer",
+                    format!(
+                        "{writers:?} is working in this directory; wait for it or pass allow_active"
+                    ),
+                ));
+            }
+            let (safety, verified) =
+                vcs::worktree::restore_checked(&a.path, id, &a.allow_excluded).map_err(ge)?;
+            Ok(json!({"safety_checkpoint": safety, "verified": verified,
+                "undo": {"action": "checkpoint.restore", "params": {"path": a.path, "id": safety}},
+                "note": "verified means the working tree now equals the checkpoint; undo restores the state before this call"}))
+        }
+        "checkpoint.auto" => {
+            let a: At = params(p)?;
+            let agent = need(&a.agent, "agent")?;
+            rt.set_auto_checkpoint(agent, a.enabled.unwrap_or(true).then(|| a.path.clone()))?;
+            Ok(
+                json!({"agent": agent, "enabled": a.enabled.unwrap_or(true), "path": a.path,
+                "note": "a checkpoint is taken when the agent is observed to leave working"}),
+            )
+        }
+        other => Err(err("unknown_method", format!("no action {other}"))),
+    }
+}

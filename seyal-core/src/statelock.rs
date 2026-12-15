@@ -1,0 +1,157 @@
+//! One writer per state directory (ARCH-F19-03). The runtime that owns a state directory holds an
+//! exclusive `flock` on `state.lock` inside it for as long as it lives; a second runtime on the
+//! same directory (a `--local` window beside the service, two services) is refused instead of
+//! racing it for the same files. The lock belongs to the open file, so the operating system
+//! releases it when the process ends, however it ends: a stale lock file never blocks anyone.
+
+use std::{fs, io::Write, os::unix::fs::OpenOptionsExt, path::Path};
+
+use crate::proto::ErrorBody;
+
+const NAME: &str = "state.lock";
+/// How long a lock that looks taken is retried before the directory is declared in use.
+const RETRY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The held lock. Dropping it (or the process ending) releases the directory.
+#[derive(Debug)]
+pub struct StateLock {
+    _file: fs::File,
+}
+
+/// What `acquire` came to.
+#[derive(Debug)]
+pub enum Claim {
+    /// The directory is ours.
+    Held(StateLock),
+    /// The lock could not be taken for a reason other than another owner (no file could be
+    /// created, or the filesystem has no locks): the runtime starts as before, unprotected, and
+    /// says so (stderr and `core.health.state_lock`).
+    Unavailable(String),
+}
+
+/// Takes the lock for `dir`; `Err` only when another live process holds it.
+pub fn acquire(dir: &Path) -> Result<Claim, ErrorBody> {
+    // Private like every directory Seyal creates (0700).
+    let _ = crate::private::create_dir(dir);
+    let path = dir.join(NAME);
+    let mut file = match fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&path)
+    {
+        Ok(f) => f,
+        Err(e) => {
+            let why = format!("unavailable: cannot open {NAME} ({:?})", e.kind());
+            eprintln!("seyal: state directory is not protected against a second writer: {why}");
+            return Ok(Claim::Unavailable(why));
+        }
+    };
+    // A child forked by this process a moment ago can still hold a copy of the descriptor until it
+    // execs (the copy shares the lock), so a refusal is confirmed for a second before it stands.
+    let end = std::time::Instant::now() + RETRY;
+    let locked = loop {
+        match file.try_lock() {
+            Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < end => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            other => break other,
+        }
+    };
+    match locked {
+        Ok(()) => {
+            // For the message a later refused process shows; the lock, not this text, is the truth.
+            let _ = file.set_len(0);
+            let _ = write!(file, "{}", std::process::id());
+            Ok(Claim::Held(StateLock { _file: file }))
+        }
+        Err(fs::TryLockError::WouldBlock) => {
+            let owner = fs::read_to_string(&path)
+                .ok()
+                .and_then(|t| t.trim().parse::<u32>().ok());
+            Err(ErrorBody {
+                code: "busy".into(),
+                message: format!(
+                    "the state directory {} is in use by another Seyal process{}; use that one or stop it (how to use a separate directory depends on the program: the caller says)",
+                    dir.display(),
+                    owner.map(|p| format!(" (pid {p})")).unwrap_or_default()
+                ),
+            })
+        }
+        // A filesystem without locks: run as before rather than refuse to start, and say so.
+        Err(fs::TryLockError::Error(e)) => {
+            let why = format!(
+                "unavailable: the filesystem refused the lock ({:?})",
+                e.kind()
+            );
+            eprintln!("seyal: state directory is not protected against a second writer: {why}");
+            Ok(Claim::Unavailable(why))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_holder_is_refused_until_the_first_lets_go() {
+        let d = crate::test_support::unique_dir("f19-statelock");
+        let Claim::Held(first) = acquire(&d).unwrap() else {
+            panic!("lock not taken")
+        };
+        let e = acquire(&d).unwrap_err();
+        assert_eq!(e.code, "busy");
+        assert!(
+            e.message.contains("in use by another Seyal process"),
+            "{e:?}"
+        );
+        assert!(e.message.contains(&std::process::id().to_string()), "{e:?}");
+        drop(first);
+        assert!(
+            matches!(acquire(&d).unwrap(), Claim::Held(_)),
+            "released lock is free"
+        );
+    }
+
+    /// A leftover file from a process that is gone does not block (the lock is on the open file).
+    #[test]
+    fn a_stale_lock_file_does_not_block() {
+        let d = crate::test_support::unique_dir("f19-statelock-stale");
+        std::fs::write(d.join(NAME), "999999").unwrap();
+        assert!(matches!(acquire(&d).unwrap(), Claim::Held(_)));
+    }
+
+    #[test]
+    fn an_unwritable_directory_runs_without_a_lock() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = crate::test_support::unique_dir("f19-statelock-ro");
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let r = acquire(&d);
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(matches!(r.unwrap(), Claim::Unavailable(_)));
+    }
+
+    /// SEC-001: a state directory the lock creates is private.
+    #[test]
+    fn a_directory_created_for_the_lock_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = crate::test_support::unique_dir("f19-statelock-mode").join("fresh");
+        assert!(matches!(acquire(&d).unwrap(), Claim::Held(_)));
+        assert_eq!(
+            std::fs::metadata(&d).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            std::fs::metadata(d.join(NAME))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+    }
+}

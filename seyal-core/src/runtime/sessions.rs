@@ -1,0 +1,285 @@
+//! Session lifecycle: spawn, lookup and end, with the working directory a new pane inherits.
+
+use super::*;
+use crate::sync::LockExt;
+
+impl Runtime {
+    pub(crate) fn new_session(
+        &self,
+        argv: &[String],
+        cols: Option<u16>,
+        rows: Option<u16>,
+    ) -> Result<String, ErrorBody> {
+        self.new_session_in(argv, cols, rows, None)
+    }
+
+    pub(crate) fn new_session_in(
+        &self,
+        argv: &[String],
+        cols: Option<u16>,
+        rows: Option<u16>,
+        cwd: Option<&Path>,
+    ) -> Result<String, ErrorBody> {
+        self.new_session_with(argv, cols, rows, cwd, &[])
+    }
+
+    /// Like `new_session_in`, with extra environment variables for the child.
+    pub(crate) fn new_session_with(
+        &self,
+        argv: &[String],
+        cols: Option<u16>,
+        rows: Option<u16>,
+        cwd: Option<&Path>,
+        extra_env: &[(String, String)],
+    ) -> Result<String, ErrorBody> {
+        self.new_session_for(argv, cols, rows, cwd, extra_env, PaneRef::None)
+    }
+
+    /// Like `new_session_with`, for a session whose pane is created right after (`PaneRef::New`).
+    pub(crate) fn new_session_for(
+        &self,
+        argv: &[String],
+        cols: Option<u16>,
+        rows: Option<u16>,
+        cwd: Option<&Path>,
+        extra_env: &[(String, String)],
+        pane: PaneRef<'_>,
+    ) -> Result<String, ErrorBody> {
+        self.refuse_layout_if_handed_off()?;
+        if self.sessions.locked().len() >= MAX_SESSIONS {
+            return Err(err("busy", "too many sessions"));
+        }
+        self.grant_kind_admit("session")?;
+        if let Some(why) = &self.ids_blocked {
+            return Err(err(
+                "unavailable",
+                format!(
+                    "no session can be created: {why}; repair or remove it in the state directory, then restart"
+                ),
+            ));
+        }
+        let id = {
+            let mut ids = self.next.locked();
+            let used_up = || {
+                err(
+                    "unavailable",
+                    "the session id space is used up; start with a fresh state directory",
+                )
+            };
+            let n = ids.next.checked_add(1).ok_or_else(used_up)?;
+            // Ids are reserved in blocks: the mark is durable before any id under it is used, so
+            // a restart never reissues one. A full disk stops creation only when the reserved
+            // block is used up, and only because the reservation cannot be extended.
+            if n > ids.reserved
+                && let Some(d) = &self.st.dir
+            {
+                // Checked again here, just before the mark is written: a handoff that landed
+                // since the check above must not let this daemon lower the successor's mark.
+                self.refuse_layout_if_handed_off()?;
+                let to = n.checked_add(ids.block.max(1) - 1).ok_or_else(used_up)?;
+                crate::private::write_durable(
+                    &d.join(super::SESSION_HWM),
+                    to.to_string().as_bytes(),
+                )
+                .map_err(|e| {
+                    err(
+                        "unavailable",
+                        format!(
+                            "cannot record the session id: {e} (free disk space if it is full)"
+                        ),
+                    )
+                })?;
+                ids.reserved = to;
+            }
+            ids.next = n;
+            format!("s{n}")
+        };
+        self.spawn_session_for(&id, argv, cols, rows, cwd, extra_env, pane)?;
+        // The grant that asked for it owns the program: revoking the grant closes the session.
+        self.note_owned_quiet("session", &id);
+        self.emit("session.created", json!({"session": id}));
+        Ok(id)
+    }
+
+    /// Starts `argv` as session `id` (replacing a session that already has that id).
+    pub(crate) fn spawn_session(
+        &self,
+        id: &str,
+        argv: &[String],
+        cols: Option<u16>,
+        rows: Option<u16>,
+    ) -> Result<(), ErrorBody> {
+        self.spawn_session_in(id, argv, cols, rows, None)
+    }
+
+    pub(crate) fn spawn_session_in(
+        &self,
+        id: &str,
+        argv: &[String],
+        cols: Option<u16>,
+        rows: Option<u16>,
+        cwd: Option<&Path>,
+    ) -> Result<(), ErrorBody> {
+        self.spawn_session_env(id, argv, cols, rows, cwd, &[])
+    }
+
+    pub(crate) fn spawn_session_env(
+        &self,
+        id: &str,
+        argv: &[String],
+        cols: Option<u16>,
+        rows: Option<u16>,
+        cwd: Option<&Path>,
+        extra_env: &[(String, String)],
+    ) -> Result<(), ErrorBody> {
+        self.spawn_session_for(id, argv, cols, rows, cwd, extra_env, PaneRef::None)
+    }
+
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "one argument per stored field; a parameter struct would only restate them"
+    )]
+    pub(crate) fn spawn_session_for(
+        &self,
+        id: &str,
+        argv: &[String],
+        cols: Option<u16>,
+        rows: Option<u16>,
+        cwd: Option<&Path>,
+        extra_env: &[(String, String)],
+        pane: PaneRef<'_>,
+    ) -> Result<(), ErrorBody> {
+        // Output is coalesced by generation; clients follow it with session.wait.
+        let mut env = crate::agents::spawn_env();
+        // Core decides the colours, so a program that asks for them right away gets the answer
+        // (a client that draws re-applies the same theme).
+        let theme = self.effective_choice(None).ok().and_then(|(t, _)| t);
+        if let Some(t) = &theme {
+            // The convention programs without a colour query read (vim, mutt, ...): foreground;background.
+            let dark =
+                (u32::from(t.background.0) + u32::from(t.background.1) + u32::from(t.background.2))
+                    < 3 * 128;
+            env.push((
+                "COLORFGBG".into(),
+                if dark { "15;0" } else { "0;15" }.into(),
+            ));
+        }
+        env.extend(extra_env.iter().cloned());
+        let argv = self
+            .child_setup(id, argv, &mut env, pane)
+            .inspect_err(|_| {
+                self.drop_session_env(id);
+            })?;
+        let argv = argv.as_slice();
+        let env: Vec<(&str, &std::ffi::OsStr)> = env
+            .iter()
+            .map(|(k, v)| (k.as_str(), std::ffi::OsStr::new(v.as_str())))
+            .collect();
+        let wake = self.session_wake.locked().clone();
+        let bell = Arc::clone(&self.screens.bell);
+        let s = Session::spawn_themed(
+            argv,
+            cols.unwrap_or(80),
+            rows.unwrap_or(24),
+            cwd,
+            &env,
+            theme,
+            move || {
+                // Runs on the session's engine thread: never with a runtime lock held.
+                crate::lockrank::assert_none_held("a session output callback");
+                bell.ring();
+                if let Some(wake) = &wake {
+                    wake();
+                }
+            },
+        )
+        .map_err(|e| {
+            self.drop_session_env(id);
+            err("spawn_failed", e.to_string())
+        })?;
+        // Re-check the cap where we insert, so concurrent creates cannot exceed it.
+        let mut m = self.sessions.locked();
+        if m.len() >= MAX_SESSIONS && !m.contains_key(id) {
+            drop(m);
+            self.drop_session_env(id);
+            return Err(err("busy", "too many sessions"));
+        }
+        m.insert(id.to_string(), Arc::new(s));
+        Ok(())
+    }
+
+    /// The directory a new pane next to `pane` should start in, when `mux.cwd_inherit` is
+    /// `source`: the one its process is in (this machine only, and it must still exist). What the shell reports
+    /// is output a program controls and is not used.
+    pub(crate) fn inherited_cwd(&self, pane: &str) -> Option<PathBuf> {
+        if self.setting_str("mux.cwd_inherit") != "source" {
+            return None;
+        }
+        let session = self
+            .model
+            .locked()
+            .panes
+            .iter()
+            .find(|p| p.id == pane)?
+            .session
+            .clone();
+        if self
+            .st
+            .meta
+            .locked()
+            .get(&session)
+            .is_some_and(|m| m.host.is_some())
+        {
+            return None; // a remote path means nothing here
+        }
+        let cwd = PathBuf::from(crate::runtime::state::verified_cwd(
+            &*self.session(&session)?,
+        )?);
+        (cwd.is_absolute() && cwd.is_dir()).then_some(cwd)
+    }
+
+    pub(crate) fn end_session(&self, id: &str) {
+        let ended = self.sessions.locked().remove(id);
+        self.drop_session_env(id);
+        self.agent_session_ended(id);
+        if ended.is_some() {
+            self.model.locked().session_names.remove(id);
+            self.emit("session.closed", json!({"session": id}));
+        }
+    }
+
+    pub(super) fn expire_closed(&self) {
+        let now = Instant::now();
+        let expired = {
+            let mut queue = self.undo_closed.locked();
+            let mut ids = Vec::new();
+            let mut keep = VecDeque::new();
+            while let Some(closed) = queue.pop_front() {
+                if closed.expires <= now {
+                    ids.push(closed.pane.session);
+                } else {
+                    keep.push_back(closed);
+                }
+            }
+            *queue = keep;
+            ids
+        };
+        for id in expired {
+            self.end_session(&id);
+        }
+    }
+
+    /// The live session behind an id: for in-process clients that render it (the terminal).
+    /// Remote clients use `session.screen` / the protocol instead.
+    pub fn session(&self, id: &str) -> Option<Arc<Session>> {
+        self.sessions.locked().get(id).cloned()
+    }
+
+    pub(crate) fn get(&self, id: &str) -> Result<Arc<Session>, ErrorBody> {
+        self.sessions
+            .locked()
+            .get(id)
+            .cloned()
+            .ok_or_else(|| err("not_found", format!("no session {id}")))
+    }
+}

@@ -1,0 +1,5 @@
+# Shared rules for the owner-feedback fix sessions (round 2)
+The original visual review covered tab typography and controls, glyph alignment, and the
+sidebar’s workspace, running sessions, agents, and background jobs. Keep the chrome compact,
+with a single line of text per tab.
+The owner is manually testing a running app: never kill/stop any seyal process you did not start; run everything you start with a private HOME (keep CARGO_HOME/RUSTUP_HOME pointing at the real ones), private SEYAL_STATE_DIR and sockets. Verify visually: `ioreg -n Root -d1 -a | grep -A1 ScreenIsLocked` — if the display is unlocked use ui.screenshot on YOUR private-state app and Read the PNGs; else offscreen snapshot harness (and say so). Compare against the reference images and iterate until it is clearly closer. Regression tests for every fix. Rules: AGENTS.md; claude-only; seyal-term files stay under the 1,500-line limit (scripts/check-file-size.sh), no unwrap/expect in non-test code; merge full-implementation first and often; fmt/clippy -D warnings; release tests. Commit small; do not push; final note <= 8 lines.

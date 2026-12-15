@@ -1,101 +1,97 @@
 # Seyal
 
-Seyal is an open-source, commercial, enterprise-grade, agent-native terminal workspace for software development and operations.
+Headless-first, agent-native execution workspace with a native GPU terminal. Rust monorepo
+(wgpu, winit, libghostty-vt; no GPUI). Project rules: `AGENTS.md`; decisions: `docs/adr/`; what is
+verified and what is open: [`docs/status.md`](docs/status.md); structure and dependency rules:
+[`docs/architecture.md`](docs/architecture.md). Upgrading: [`docs/upgrade.md`](docs/upgrade.md).
 
-It is being built as a real terminal first: Seyal owns its PTY/VT/state/rendering path, treats Blocks as a native presentation primitive, and keeps agents additive rather than placing AI in the terminal hot path.
+| Package | What | Binaries |
+|---|---|---|
+| `seyal-core` | Headless runtime: sessions, layout, agents, jobs, requests, plugins, worktrees, ssh. No GUI/GPU deps. | `seyald`, `seyalctl`, `seyal-mcp` |
+| `seyal-term` | Native wgpu terminal and agent endpoint; a client of the service | `seyal-term` (`--service`, `--ctl`, `--mcp`) |
+| `seyal-protocol`, `seyal-client` | Wire contract and typed client shared by both | libraries |
+| `seyal-browser` | Agent browser engine (drives a Chromium-family browser over the DevTools pipe); used by `seyal-core` | library |
 
-> **Status:** pre-release and under active development. The M001 foundation milestone is complete; later milestones are still evolving. Expect breaking changes before the first stable release.
->
-> **Current platform focus:** macOS headed application. Linux is used for portable-core CI where applicable; no Linux/Windows headed-UI support claim is made yet. See the [compatibility policy](docs/engineering/COMPATIBILITY.md).
+## Build, test, check
 
-## Why Seyal
+Needs Rust (pinned by `rust-toolchain.toml`), Python 3.11 or later and Zig 0.15.2 for libghostty-vt
+(`make setup` installs it into `.tools/` when the one on PATH is not exact). `make help` lists
+every target.
 
-Seyal is designed around a few durable ideas:
+    make run          # release build, then start seyal-term
+    make check        # fmt, clippy -D warnings, file size, licences, script syntax, boundaries, supply-chain static checks (no tests)
+    make test         # fast tier: unit + light integration tests (hermetic)
+    make test-full    # every test binary (hermetic)
+    make audit        # advisories, licences, sources, secrets, workflows, unsafe (needs cargo-deny, cargo-audit, gitleaks, actionlint)
+    make soak         # sustained-load scenarios + 10-minute leak soak (make soak-smoke: ~60 s)
+    make fuzz         # longer deterministic fuzz campaign (docs/fuzzing.md)
+    make bundle       # macOS: target/Seyal.app, ad-hoc signed, not notarized
+    make package      # dist/: per-product archives and Seyal-<ver>-<os>-<arch>.app.zip, each with .sha256
 
-- **Own the terminal stack** — real PTYs, Seyal-owned VT/state, Unicode/grapheme semantics, scrollback/history and damage tracking.
-- **Native Blocks** — structured command/output presentation without creating another PTY or terminal engine.
-- **Persistent execution** — GUI lifetime is separate from Runtime/PTY lifetime; detach is not terminate.
-- **Agent-native, not agent-dependent** — shells and terminal rendering continue independently of agents, cloud services and semantic processing.
-- **Performance by architecture** — bounded queues, minimal copies/allocations/locks and GPU rendering from the start.
-- **Rust product authority, thin native host** — portable product/UI behavior in Rust; macOS-specific AppKit/Metal integration stays narrow.
+Tests run with a private HOME, state directory and socket, so they never touch a running app or
+`~/.local/state/seyal-next`. Which checks a change needs, and a Linux/Docker recipe:
+[`docs/engineering.md`](docs/engineering.md). Hosted CI jobs do not start (see
+[`docs/status.md`](docs/status.md)); the local commands are the gate. Benchmarks:
+[`docs/performance.md`](docs/performance.md), [`docs/perf-harness.md`](docs/perf-harness.md).
+Platforms actually run: [`docs/platforms.md`](docs/platforms.md).
 
-## Architecture at a glance
+One product alone: `cd seyal-core && sh scripts/with-zig.sh cargo build --release --locked`.
+`LOCKED=1 sh scripts/check-independence.sh` proves core builds without graphics dependencies.
+`sh scripts/check-file-size.sh` fails a Rust file over 1,500 lines unless
+`scripts/file-size-allowlist.txt` caps it higher with a reason.
 
-```mermaid
-flowchart LR
-    A[Shell / TUI / CLI] -->|PTY bytes| B["seyal-exec<br/>PTY + child lifecycle"]
-    B --> C["seyal-terminal<br/>VT + authoritative TerminalState"]
-    C --> D["seyal-runtime<br/>execution + attachment authority"]
-    D --> E[Derived projection]
-    E --> F[seyal-client / seyal-render]
-    F --> G[thin macOS host + Metal]
-    G --> H[Pixels]
-```
+## Use Seyal Terminal
 
-The diagram is an orientation view only. The accepted architecture and ADRs are normative.
+Unpack the `seyal-term` archive (or `Seyal.app`; see [`docs/term-product-README.md`](docs/term-product-README.md))
+and run `./seyal-term`. One binary has two roles: a persistent service (`--service`) that owns the
+shells and the per-user socket, and the window, which finds or starts that service and is only its
+client. Closing or crashing the window leaves every shell running; if the service itself exits,
+the saved layout returns with fresh shells. Named sessions: `--session NAME`, `session start NAME`,
+`session list`; `--stop-all` stops every service. Details: [`docs/service.md`](docs/service.md);
+keys: [`docs/term-keys.md`](docs/term-keys.md); configuration: [`docs/config.md`](docs/config.md).
 
-## Build from source
+`seyal-term --ctl <action> [json]` is the bundled CLI and `seyal-term --mcp` an MCP stdio server;
+`make install-cli` links `seyal` to the bundle's `seyal-term`. By default, MCP lists curated tools
+filtered to the connected grant, plus `seyal_call`; calls through `seyal_call` are still checked
+against policy:
 
-Canonical repository commands:
+    seyal --ctl actions.list                      # all actions, with scope and params
+    seyal --ctl session.create '{"argv":[]}'      # empty argv = your login shell
+    seyal --ctl session.send_text '{"session":"s1","text":"ls\n"}'
+    seyal --ctl session.read '{"session":"s1"}'
+    seyal --ctl settings.list                     # settings in effect; settings.set to change one
+    seyal --ctl ui.screenshot '{"path":"/abs/out.png"}'   # needs a running window
 
-```sh
-make bootstrap
-make build
-make test
-make check
-make bench
-```
+## Use the separate headless product
 
-On macOS, the current headed app requires full Xcode in addition to the repository-pinned Rust toolchain. After `make build`, the development app can be launched with:
+    seyald &                                   # per-user daemon, owner-only socket (seyald --help)
+    seyalctl actions.list                      # every capability, with scope and params
+    seyalctl session.create '{"argv":["/bin/sh"]}'
+    seyalctl session.send_text '{"session":"s1","text":"echo hi\n"}'
+    seyalctl session.wait '{"session":"s1","contains":"hi"}'
 
-```sh
-open target/macos-derived-data/Build/Products/Debug/Seyal.app
-```
+MCP: point an MCP client at `seyal-mcp` (stdio); `seyalctl setup [claude|codex] [--dry-run]`
+registers it with installed clients (`seyal-term` also does at start). Registration grants
+nothing: `seyal-mcp` holds no permissions until you opt in with
+`seyalctl settings.set '{"key":"mcp.grant","value":true}'` or give it a token (`SEYAL_TOKEN`);
+until then each tool call answers "the mcp profile is off". Narrow it further with
+`SEYAL_SCOPES=read,input`. See [`docs/mcp-permissions.md`](docs/mcp-permissions.md).
 
-See [`docs/engineering/DEVELOPMENT.md`](docs/engineering/DEVELOPMENT.md) for prerequisites, clean-checkout workflow and platform-specific details.
+## Data, security, limits
 
-## Start reading
-
-If you are new to the codebase, use this order:
-
-1. [`docs/architecture/c4/README.md`](docs/architecture/c4/README.md) — visual orientation: system context, containers, components and execution flows.
-2. [`docs/architecture/README.md`](docs/architecture/README.md) — normative architecture, rationale and ADR index.
-3. [`docs/specs/README.md`](docs/specs/README.md) — bounded observable/enforceable behavioral contracts.
-4. [`docs/engineering/REPOSITORY-STRUCTURE.md`](docs/engineering/REPOSITORY-STRUCTURE.md) — current crates, native host and dependency direction.
-5. [`docs/engineering/TESTING.md`](docs/engineering/TESTING.md) — TDD, conformance, fuzz, integration and UI testing expectations.
-6. [`CONTRIBUTING.md`](CONTRIBUTING.md) — contribution workflow.
-
-For the current milestone product slice, see [`PRODUCT.md`](PRODUCT.md). For milestone direction, see [`docs/product/ROADMAP.md`](docs/product/ROADMAP.md). The public repository owns the generic terminal foundation; commercial Pro, Teams, Enterprise, hosted-service, billing, identity, and private-deployment capabilities belong in the separate commercial composition repository and must not become dependencies here.
-
-## Documentation authority
-
-```text
-Product & Engineering Constitution
-→ accepted architecture / ADR
-→ specification
-→ milestone
-→ Ready Issue
-→ tests / implementation / evidence
-```
-
-- **ADR:** significant architectural decision, rationale, alternatives and invariants.
-- **Specification:** narrower observable/enforceable behavioral contract derived from one or more accepted architectural decisions.
-- **C4:** orientation only; it never creates architecture by itself.
-
-Keep one canonical document for one purpose. Do not create competing `-v2`, `-final`, `-new`, `-amendment` or duplicate PRD/spec copies when the owning document can be updated.
-
-## Contributing and project policy
-
-Before contributing, read:
-
-- [Contributing](CONTRIBUTING.md)
-- [Governance](GOVERNANCE.md)
-- [Support](SUPPORT.md)
-- [Code of Conduct](CODE_OF_CONDUCT.md)
-- [Security Policy](SECURITY.md)
-- [Compatibility policy](docs/engineering/COMPATIBILITY.md)
-- [Release/versioning policy](docs/engineering/RELEASES.md)
+There is no telemetry or analytics. Explicit actions and configured automation can make outbound
+requests: `agent.manifest_load`, SSH-based host and remote actions, Git push and remote verification,
+`gh pr create`, programs run in terminals, jobs or agents, plugins, hooks and approved actions.
+The agent browser makes network requests when it loads pages and their resources.
+`isolation.run` uses a local Docker image, with networking only when requested. Build tools fetch
+dependencies separately. See [SEC-006](docs/security.md) for the complete runtime list. State is
+stored owner-only under `~/.local/state/seyal-next`; the
+config file is `~/.config/seyal/config.toml`, pasted clipboard images go to `$TMPDIR/seyal-paste/`,
+and registration runs `claude mcp add` / `codex mcp add`, which write those tools' own config.
+Same-user processes are not isolated from each other: [`docs/security.md`](docs/security.md).
+Size and rate limits: [`docs/limits.md`](docs/limits.md). Crash and disk-failure behaviour:
+[`docs/recovery.md`](docs/recovery.md). Report vulnerabilities privately: [`SECURITY.md`](SECURITY.md).
 
 ## License
 
-Seyal OSS is licensed under the [Apache License 2.0](LICENSE).
+Seyal is licensed under the [Apache License, Version 2.0](LICENSE).

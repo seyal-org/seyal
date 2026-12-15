@@ -1,0 +1,13 @@
+# MCP adapter: what is tested
+
+`seyal-mcp` (and `seyal-term --mcp`) speak MCP over stdio. Methods handled (`seyal-core/src/mcp.rs`): `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list` and `prompts/list` (both empty), `shutdown`. Tools are generated from the action registry with JSON schemas; the adapter holds the `mcp` profile only after an opt-in ([permissions](mcp-permissions.md)).
+
+| Area | Test |
+|---|---|
+| Protocol sequence, schemas, error text, a Claude-style client sequence | `seyal-core/tests/mcp_protocol.rs` |
+| Bounded request and reply lines | `seyal-core/tests/mcp_lines.rs` |
+| Registration commands (`claude mcp add --scope user`, `codex mcp add`); settings files untouched | `seyal-core/tests/mcp_registration.rs` |
+| Grants, tool filtering, revocation | `seyal-core/tests/grants.rs` |
+| `seyal-term --mcp` over stdio | `seyal-term/tests/mcp_stdio.rs` (its live-window test is ignored: needs an active macOS desktop) |
+
+Not verified: a live authenticated Claude Code or Codex session using these tools; registration is checked as command construction only. To try by hand in a private state, set `HOME` and `SEYAL_STATE_DIR` to temporary directories, run `seyalctl setup --dry-run` to see the registration commands, and opt in with `seyalctl settings.set '{"key":"mcp.grant","value":true}'`.

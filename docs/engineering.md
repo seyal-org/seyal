@@ -1,0 +1,89 @@
+# Engineering checks for every pull request
+
+Use the PR itself as the record. A reviewer should be able to answer four questions in a few lines.
+
+1. What problem does this solve, and what behavior must stay the same?
+2. Which state, resource, data or permission changes hands? Explain the simplest viable design, any new dependency and the failure or rollback path.
+3. Which tests cover each changed behavior, including failure cases? Give the command, result, tested commit and any missing coverage.
+4. What did the independent reviewer check, and how were findings resolved?
+
+Rust conventions (lints, unsafe, panics, visibility, secrets, queues, file size) are in [Rust standards](rust-standards.md).
+
+## Local verification
+
+- Inspect the whole diff against the intended base, including generated files, configuration and dependencies. Run `git diff --check <base>...HEAD`. Keep unrelated edits out.
+- For code changes run `make check` and `make test`. Add targeted tests through `scripts/test.sh`. Run `make test-full` for shared contracts, runtime lifecycle, authorization, storage, cross-product changes or uncertain impact. Run all relevant platform and package checks locally. For Core boundaries include `LOCKED=1 sh scripts/check-independence.sh`.
+- Map each changed path to an assertion. Exercise success, rejection, limits and cleanup where applicable. A bug fix should reproduce the old failure and pass after the fix. For refactoring preserve test discovery and behavioral assertions. Check per-product line coverage with `make coverage` when useful and inspect changed lines with `cargo llvm-cov --html`. Explain untested branches and residual risk. A percentage alone cannot establish correctness.
+- For scripts and workflows run syntax checks and exercise changed commands, including a failing case. For prose-only edits check links, examples, referenced targets and consistency. Explain why runtime tests do not apply.
+- Use `mod common;` for integration tests, isolated HOME/state/socket, unique IDs and readiness polling with deadlines. Avoid fixed sleeps. Never use personal sessions, credentials or production data.
+- Test scratch space: `scripts/test-runner.sh` and `tests/common` give every test binary its own unique root (HOME, state, sockets, and `TMPDIR`, so `std::env::temp_dir()` is inside it) and remove exactly that path when the binary ends. Never delete by pattern, pid or name in the shared temporary directory; inside a test use `common::remove_own(path)`, which panics instead of deleting outside the root. `scripts/check-test-hygiene.py` (in `make check`, with a self-test of each rule) fails on any other recursive deletion in a test. A run killed with SIGKILL can still leave its one root; remove those by hand, by exact path.
+- Tests that need an installed tool or the network are hermetic stand-ins by default; the real-tool variant is opt-in by environment variable (`SEYAL_TEST_REAL_HARNESSES=1`) and says so when skipped. Timeouts are failure deadlines on observed readiness, never the assertion.
+- A test that returns early because a tool or service is missing (docker, vim, nvim, htop, fish, python3, perl, ssh) calls `common::skipped(reason)` (`crate::test_support::skipped` in unit tests). cargo hides the output of a passing test, so the runner prints `SEYAL-TEST-SKIPPED-SUMMARY` per binary and `scripts/test.sh` ends with `SEYAL-TEST-SKIPPED-TOTAL: N` and the list. A skip is never a pass: read that count. `scripts/check-test-hygiene.py` rejects an `eprintln!` that says "skipped" in test code.
+- Time in tests: never assert that something finished within a short wall-clock budget. Assert the state (for example a run is not yet recorded) or poll for readiness with a generous deadline that only bounds the failure. Lower bounds ("at least waited") are fine.
+- Flake finder: `make load-runs` (`scripts/load-runs.sh [runs] [hogs]`, defaults 5 and 4) runs the whole suite repeatedly under niced CPU hogs and prints the failing tests of each run. Use it before reporting a test as stable.
+- Keep test failures visible. Identify pre-existing failures on the same base and link their fix. A known baseline failure may accompany an unrelated inventory or documentation PR. Fix new regressions before merge. Record unavailable hardware or OS coverage as unverified and continue independent work. Never report skipped checks as passes.
+
+## Reproducible checks (macOS and Linux)
+
+Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), Python 3.11 or later, git; Zig 0.15.2 is installed into `.tools/` on demand (`make setup`). macOS needs Command Line Tools SDK 26.3 or older for Zig (see `seyal-core/scripts/with-zig.sh`). Linux building `seyal-term` also needs `build-essential pkg-config fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1` (same as CI). Every build and test command uses `--locked`.
+
+| CI step | Local command |
+| --- | --- |
+| hygiene: file size, licences, script syntax | `make check` (also runs fmt, clippy and independence below) |
+| fmt (every file), all-target clippy `-D warnings`, `unreachable_pub`, service-only clippy, test hygiene, perf-harness selftest | `make check` (workspace; CI runs the same per package; `scripts/check-ci-parity.py` fails when `make check` runs a script or flag set CI does not) |
+| tests, hermetic | `make test` (fast) or `make test-full` (CI scope); one binary: `scripts/test.sh --release --locked -p seyal-core --test <name>` |
+| Core independence | `make check` (runs `LOCKED=1 sh scripts/check-independence.sh`) |
+
+Not mirrored by `make check`: the `package` and `soak-smoke` (`make soak-smoke`: the sustained-load scenarios, about 60 s; the flood leak soak is part of `make soak` only; see [fuzzing and soak](fuzzing.md)) jobs run on demand; `make fuzz` runs the longer deterministic fuzz campaign; `supply-chain` and `advisories` run on every push and PR in CI (`make audit` is the local equivalent). Linux (Docker, from the repository root; `rust:latest` already has python3, curl, xz and a C toolchain; fmt, file size, licences, clippy and two test binaries of seyal-core):
+
+```sh
+docker run --rm -v "$PWD":/w:ro rust:latest sh -ec '
+rustup component add rustfmt clippy
+mkdir /s && cd /w && tar --exclude=./target --exclude=./worktrees --exclude=./.tools --exclude=./.git -cf - . | tar -xf - -C /s
+cd /s && export CARGO_TARGET_DIR=/tmp/t
+cargo fmt --check -p seyal-core
+sh scripts/check-file-size.sh
+python3 -I scripts/licenses.py seyal-protocol seyal-client seyal-browser seyal-core seyal-term
+sh seyal-core/scripts/with-zig.sh sh -c "cd /s && cargo clippy --release --locked -p seyal-core --all-targets -- -D warnings"
+sh seyal-core/scripts/with-zig.sh sh -c "cd /s && scripts/test.sh --release --locked -p seyal-core --test agents_ext --test agents_ext_ship"
+'
+```
+
+ A native Linux host, real GPU and `seyal-term` snapshot tests on a real GPU are unverified.
+
+### Linux in a Lima VM
+
+`aarch64` Ubuntu 24.04 in a Lima VM has run `make check`, `make test`, `make test-full`, `make audit`, `make fuzz`, `make soak`, `make test-cross-uid` and `scripts/compat-matrix.sh` natively. Not available: x86_64, a display or GPU (the headless GPU tests and `xvfb-run seyal-term` run on Mesa lavapipe, `hardware=false`, which proves no GPU qualification), Docker and sshd (their tests skip and are counted).
+
+1. Copy the exact commit into the VM's own disk (`git archive <sha> | limactl shell <vm> -- tar -x -C ~/seyal`); do not mount host source.
+2. `sudo apt-get install build-essential pkg-config python3 git tmux htop vim neovim zsh fish curl lsof fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1 xvfb`, then rustup (the pinned toolchain installs on first use; `check-independence.sh` exports it for its temporary copies). `make audit` also needs `cargo-deny`, `cargo-audit`, `gitleaks` and `actionlint`, and a git history to scan.
+3. Run the make targets above. Ubuntu's default umask is 0002. `scripts/test-runner.sh` runs every test under umask 022, but the build is yours: build with umask 022, because the daemon refuses a live handoff to a successor binary that others or the group can write (`fr_c` fails with `handoff_failed` on a binary built under 002). Do not start a run under `nohup` unless a test is known to cope with an ignored SIGHUP.
+4. `make test-cross-uid` needs passwordless `sudo` and the `nobody` user (both exist in the VM).
+5. Soak budgets in `scripts/soak.sh` were measured on macOS; see [fuzzing and soak](fuzzing.md) for the Linux figures. Hosted jobs do not start (account and runner configuration); no hosted step has run, local checks are the gate.
+
+## Supply chain
+
+The build also fetches Ghostty's source at the commit `libghostty-vt-sys` pins (`GHOSTTY_SOURCE_DIR` replaces the clone) and Zig's hash-pinned packages; neither is covered by `cargo deny` sources or `supply-chain.py` (see [security](security.md), SEC-F19-06). The CI advisories job pins `cargo-audit` (0.23.0) and `seyal-core/scripts/with-zig.sh` uses an existing `.tools/zig` only if it recorded the pinned archive checksum when it installed it (the binary is never run to find out); this catches drift, not tampering: a forged sidecar with the pinned sum is trusted; otherwise it reinstalls. `make audit` runs `scripts/supply-chain.py all`; `make check` runs its offline `static` part. Needs `cargo-deny`, `cargo-audit`, `gitleaks`, `actionlint`; a missing tool fails with its install command (never skipped).
+
+| Gate | Policy | Fixture that must fail |
+| --- | --- | --- |
+| Workflows (`static`) | Actions pinned to a full SHA with a `# vX.Y.Z` comment; every job declares `permissions` (read only); no `pull_request_target`; no secrets except `GITHUB_TOKEN`; `persist-credentials: false`; cargo needs `--locked`; `actionlint` | tag/branch pin, missing or write permission, custom secret, unlocked cargo |
+| Unsafe (`static`) | Blocks only, in files listed in `scripts/unsafe-allowlist.txt`; no `unsafe fn/impl/trait/extern` in `src`; clippy still requires `// SAFETY:` | unlisted file, `unsafe fn`, stale entry |
+| Advisories | `deny.toml`: vulnerabilities, unsound, yanked and unmaintained all fail (`unmaintained = "all"`); four transitive unmaintained crates (`ttf-parser`, `zbus_names`, `zvariant*`, no upstream fix) are ignored via dated ledger entries; `deny.toml` keys and values are fixed by `check_policy` (no `skip-tree`, `clarify`, `allow-org`, `graph.exclude`, weaker severities); `cargo audit` on both lockfiles | local advisory DB hit on `libc` |
+| Licences, sources, bans | Permissive allowlist only; crates.io only (no git or other registry); wildcard versions denied; `scripts/licenses.py` stays | GPL crate, git dependency |
+| Secrets | `gitleaks git` over full history (the same tool as the commit hook) | generated token in a temp tree |
+| Exceptions | Every relaxation in `deny.toml` needs an entry in `scripts/supply-chain-exceptions.toml` with kind, id, rationale, owner and `expires` (at most 180 days out). Expired, unmatched or wildcard entries fail. None exist today. | expired, ownerless, unmatched, wildcard |
+
+`python3 -I scripts/supply-chain.py self-test` runs all fixtures (51). CI mirrors this: the `supply-chain` job is blocking and includes `cargo deny check advisories` (so a new advisory fails CI by design); only the `advisories` job (`cargo audit`, a second feed reader) is `continue-on-error`. Hosted runs are unverified. Lockfile drift fails because every cargo call is `--locked`; the toolchain is pinned in `rust-toolchain.toml`. Reporting: `SECURITY.md` (private reporting setup is pending).
+
+## Review the boundaries the change touches
+
+| Boundary | Evidence to look for |
+| --- | --- |
+| Terminal and client | One VT authority per session. Display state can be discarded and rebuilt. Client lag cannot stall PTY progress. Test disconnect, resize ownership and resync. |
+| Runtime | One owner for each child, descriptor and task. Bound queues and allocations. Explain lock ordering and cancellation. Test exit before EOF, EOF before exit and cleanup on error. |
+| Security | Treat escapes, remote data and plugins as untrusted. Preserve caller and target checks through nested work. Same-user processes share OS authority. Test denial before effects. Keep secrets out of evidence and report sensitive findings privately. |
+| Rust and storage | Keep APIs narrow, errors explicit and unsafe invariants local. Validate state before recovery. Test interrupted writes and compatibility when formats change. |
+| Hot paths | Inspect blocking, allocation, redraw and queue behavior. Add deterministic regression assertions. Full performance measurement belongs at [milestone close](performance.md). |
+
+Use one consolidated independent review on the proposed commit. Resolve findings, retest affected paths and have changed portions reviewed again. Recheck head and base before merging. Revalidate any changed integration behavior. Keep the review proportional to risk. Hosted checks are supplemental for Foundation. Preserve workflows and protections.

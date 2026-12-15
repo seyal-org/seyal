@@ -1,0 +1,501 @@
+//! Event-hook plugins. A plugin is data: a manifest of `event -> argv` hooks. Staging never
+//! runs anything; activation needs an approved request (a person said yes to this exact
+//! manifest). Hooks run without a shell, with a timeout and a concurrency cap.
+
+pub mod compat;
+pub(crate) mod directory;
+pub mod market;
+
+use crate::sync::LockExt;
+use std::{sync::Arc, time::Duration};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::{
+    proto::Event,
+    requests::Status,
+    runtime::{CallResult, Runtime, err, params},
+};
+
+const HOOK_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Hook {
+    /// Event kind, or a prefix ending in `*` (e.g. `agent.*`).
+    pub event: String,
+    pub argv: Vec<String>,
+}
+
+/// An action a plugin adds to the registry as `plugin.<name>.<action>`. Run as argv, no shell.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PluginAction {
+    pub name: String,
+    pub description: String,
+    pub argv: Vec<String>,
+    /// `read`, `input` or `control` (never `approve`).
+    #[serde(default = "control")]
+    pub scope: String,
+    pub timeout_ms: Option<u64>,
+}
+
+/// A TUI the plugin offers to open in a pane (`plugin.pane`). Run as argv in a real PTY.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PaneEntry {
+    pub name: String,
+    pub description: String,
+    pub argv: Vec<String>,
+}
+
+fn control() -> String {
+    "control".into()
+}
+
+fn one() -> u32 {
+    1
+}
+
+/// A plugin manifest. `events` is accepted for `hooks` and `entrypoints` for `panes`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Manifest {
+    pub name: String,
+    pub version: String,
+    /// Operating systems the plugin supports (`macos`, `linux`, `windows`, `any`); empty = any.
+    #[serde(default)]
+    pub platforms: Vec<String>,
+    /// Oldest core version (`x.y.z`) the plugin works with.
+    #[serde(default)]
+    pub min_core: Option<String>,
+    /// Declared permissions (`read`, `input`, `control`, `events`, `panes`). When present they
+    /// must cover everything the manifest uses; when absent they are derived.
+    #[serde(default)]
+    pub permissions: Vec<String>,
+    #[serde(default, alias = "events")]
+    pub hooks: Vec<Hook>,
+    #[serde(default)]
+    pub actions: Vec<PluginAction>,
+    #[serde(default, alias = "entrypoints")]
+    pub panes: Vec<PaneEntry>,
+    /// Version of the plugin's own state layout; see `migrate`.
+    #[serde(default = "one")]
+    pub state_version: u32,
+    /// Absolute argv run (in the state directory, no shell) when stored state is older than
+    /// `state_version`. It gets `SEYAL_STATE_FROM` and `SEYAL_STATE_TO`.
+    #[serde(default)]
+    pub migrate: Vec<String>,
+}
+
+pub struct Staged {
+    pub manifest: Manifest,
+    pub request: String,
+    pub active: bool,
+}
+
+#[derive(Default)]
+pub struct Plugins {
+    pub items: Vec<Staged>,
+}
+
+fn matches(pattern: &str, kind: &str) -> bool {
+    pattern
+        .strip_suffix('*')
+        .map_or(pattern == kind, |p| kind.starts_with(p))
+}
+
+/// Whether `n` is an acceptable plugin name.
+pub(crate) fn validate_name(n: &str) -> bool {
+    !n.is_empty()
+        && n.len() <= 64
+        && n.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+fn parse_ver(v: &str) -> Option<[u64; 3]> {
+    let mut it = v.split('.');
+    let mut out = [0u64; 3];
+    for o in &mut out {
+        *o = it.next()?.parse().ok()?;
+    }
+    it.next().is_none().then_some(out)
+}
+
+/// Permissions the manifest's contents need.
+pub fn required_permissions(m: &Manifest) -> Vec<String> {
+    let mut v: Vec<String> = m.actions.iter().map(|a| a.scope.clone()).collect();
+    if !m.hooks.is_empty() {
+        v.push("events".into());
+    }
+    if !m.panes.is_empty() {
+        v.push("panes".into());
+    }
+    v.sort();
+    v.dedup();
+    v
+}
+
+/// Compatibility and permission checks; the error code is `incompatible` or `invalid_params`.
+fn check_compat(m: &Manifest) -> Result<(), (&'static str, String)> {
+    let os = std::env::consts::OS;
+    for p in &m.platforms {
+        if !matches!(p.as_str(), "macos" | "linux" | "windows" | "any") {
+            return Err(("invalid_params", format!("unknown platform {p}")));
+        }
+    }
+    if !m.platforms.is_empty() && !m.platforms.iter().any(|p| p == "any" || p == os) {
+        return Err((
+            "incompatible",
+            format!("plugin supports {:?}; this host is {os}", m.platforms),
+        ));
+    }
+    if let Some(min) = &m.min_core {
+        let need =
+            parse_ver(min).ok_or(("invalid_params", "min_core must be x.y.z".to_string()))?;
+        let have = parse_ver(env!("CARGO_PKG_VERSION")).unwrap_or([0; 3]);
+        if need > have {
+            return Err((
+                "incompatible",
+                format!(
+                    "plugin needs core {min}; this is {}",
+                    env!("CARGO_PKG_VERSION")
+                ),
+            ));
+        }
+    }
+    for p in &m.permissions {
+        if !matches!(
+            p.as_str(),
+            "read" | "input" | "control" | "events" | "panes"
+        ) {
+            return Err(("invalid_params", format!("unknown permission {p}")));
+        }
+    }
+    if !m.permissions.is_empty()
+        && let Some(missing) = required_permissions(m)
+            .into_iter()
+            .find(|r| !m.permissions.contains(r))
+    {
+        return Err((
+            "invalid_params",
+            format!("manifest uses {missing} but does not declare that permission"),
+        ));
+    }
+    if m.state_version == 0 || m.state_version > 1_000_000 {
+        return Err(("invalid_params", "state_version must be 1..1000000".into()));
+    }
+    if !m.migrate.is_empty() && !std::path::Path::new(&m.migrate[0]).is_absolute() {
+        return Err(("invalid_params", "migrate argv[0] must be absolute".into()));
+    }
+    Ok(())
+}
+
+fn validate(m: &Manifest) -> Result<(), (&'static str, String)> {
+    check_compat(m)?;
+    validate_shape(m).map_err(|e| ("invalid_params", e))
+}
+
+fn validate_shape(m: &Manifest) -> Result<(), String> {
+    if m.name.is_empty()
+        || m.name.len() > 64
+        || !m
+            .name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err("name must be [A-Za-z0-9_-]{1,64}".into());
+    }
+    if m.hooks.len() > 32
+        || m.actions.len() > 32
+        || m.panes.len() > 32
+        || (m.hooks.is_empty() && m.actions.is_empty() && m.panes.is_empty())
+    {
+        return Err("1..32 hooks, actions and/or panes required".into());
+    }
+    for e in &m.panes {
+        let ok = !e.name.is_empty()
+            && e.name.len() <= 32
+            && e.name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+            && !e.argv.is_empty()
+            && std::path::Path::new(&e.argv[0]).is_absolute();
+        if !ok {
+            return Err("each pane needs a [a-z0-9_] name and an absolute argv[0]".into());
+        }
+    }
+    for a in &m.actions {
+        let ok_name = !a.name.is_empty()
+            && a.name.len() <= 32
+            && a.name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        if !ok_name
+            || a.argv.is_empty()
+            || !std::path::Path::new(&a.argv[0]).is_absolute()
+            || !matches!(a.scope.as_str(), "read" | "input" | "control")
+        {
+            return Err(
+                "each action needs a [a-z0-9_] name, an absolute argv[0] and scope read|input|control".into(),
+            );
+        }
+    }
+    for h in &m.hooks {
+        if h.event.is_empty()
+            || h.argv.is_empty()
+            || !std::path::Path::new(&h.argv[0]).is_absolute()
+        {
+            return Err("each hook needs an event and an absolute argv[0]".into());
+        }
+    }
+    // What an approver reads must be what is there: nothing in the manifest may carry a control
+    // character (a newline or escape could forge a line of the review), and sizes are bounded.
+    let plain = |what: &str, s: &str, max: usize| -> Result<(), String> {
+        if s.chars().count() > max
+            || s.chars()
+                .any(|c| c.is_control() || crate::runtime::scripting::is_invisible(c))
+        {
+            return Err(format!(
+                "{what} must be at most {max} characters, without control, zero-width or bidirectional characters"
+            ));
+        }
+        Ok(())
+    };
+    if m.version.is_empty() {
+        return Err("version is required".into());
+    }
+    plain("version", &m.version, 32)?;
+    for p in &m.platforms {
+        plain("platform", p, 16)?;
+    }
+    if let Some(v) = &m.min_core {
+        plain("min_core", v, 32)?;
+    }
+    let argv_ok = |what: &str, argv: &[String]| -> Result<(), String> {
+        if argv.len() > 64 {
+            return Err(format!("{what}: at most 64 arguments"));
+        }
+        argv.iter().try_for_each(|a| plain(what, a, 1024))
+    };
+    for h in &m.hooks {
+        plain("hook event", &h.event, 128)?;
+        argv_ok("hook argv", &h.argv)?;
+    }
+    for a in &m.actions {
+        plain("action description", &a.description, 200)?;
+        argv_ok("action argv", &a.argv)?;
+    }
+    for e in &m.panes {
+        plain("pane description", &e.description, 200)?;
+        argv_ok("pane argv", &e.argv)?;
+    }
+    argv_ok("migrate argv", &m.migrate)?;
+    Ok(())
+}
+
+/// The text an approver reads before a plugin may run: every hook, action and migration (the things
+/// that execute) first, each argument shown escaped so no value can forge a line, then the panes.
+/// Nothing is cut silently: panes that do not fit are counted and named as unlisted, and a manifest
+/// whose executing entries alone do not fit is refused rather than shown in part.
+pub(crate) fn approval_detail(m: &Manifest) -> Result<String, String> {
+    let cap = crate::requests::MAX_DETAIL;
+    let mut lines = vec![format!(
+        "permissions: {}; platforms: {}",
+        required_permissions(m).join(","),
+        if m.platforms.is_empty() {
+            "any".to_string()
+        } else {
+            m.platforms.join(",")
+        }
+    )];
+    if !m.migrate.is_empty() {
+        lines.push(format!("migrate (runs on activation) -> {:?}", m.migrate));
+    }
+    lines.extend(
+        m.hooks
+            .iter()
+            .map(|h| format!("hook {:?} -> {:?}", h.event, h.argv)),
+    );
+    lines.extend(m.actions.iter().map(|x| {
+        format!(
+            "action plugin.{}.{} [{}] -> {:?}",
+            m.name, x.name, x.scope, x.argv
+        )
+    }));
+    let mut used: usize = lines.iter().map(|l| l.chars().count() + 1).sum();
+    if used > cap.saturating_sub(200) {
+        return Err("the hooks, actions and migration are too large to review in one approval; split the plugin".into());
+    }
+    let mut shown = 0;
+    for p in &m.panes {
+        let l = format!("pane {} -> {:?}", p.name, p.argv);
+        let n = l.chars().count() + 1;
+        if used + n > cap.saturating_sub(200) {
+            break;
+        }
+        used += n;
+        lines.push(l);
+        shown += 1;
+    }
+    if shown < m.panes.len() {
+        lines.push(format!(
+            "... {} more pane entries are NOT listed here; plugin.list shows them",
+            m.panes.len() - shown
+        ));
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Runs matching hooks for `ev` on background threads.
+pub fn dispatch(rt: &Runtime, ev: &Event) {
+    let hooks: Vec<(String, Hook)> = {
+        let p = rt.plugins.locked();
+        p.items
+            .iter()
+            .filter(|s| s.active)
+            .flat_map(|s| {
+                s.manifest
+                    .hooks
+                    .iter()
+                    .map(|h| (s.manifest.name.clone(), h))
+            })
+            .filter(|(_, h)| matches(&h.event, &ev.kind))
+            .map(|(n, h)| (n, h.clone()))
+            .collect()
+    };
+    for (name, h) in hooks {
+        // A plugin never sees events about itself: a hook that calls back into the daemon
+        // (activation, its own actions) would otherwise feed itself.
+        if ev.kind.starts_with("plugin.")
+            && ["plugin", "name"]
+                .iter()
+                .any(|k| ev.data[*k].as_str() == Some(name.as_str()))
+        {
+            continue;
+        }
+        let host = rt.sx.plugins.clone();
+        // Counted in before the gate is charged and before the thread starts, so shutdown cannot
+        // miss a hook and a refused hook costs the plugin nothing; once shutdown has begun no hook
+        // starts.
+        let Ok(admission) = rt.life.admit() else {
+            continue;
+        };
+        if let Err(why) = host.admit_hook(&name, &ev.kind) {
+            // Bounded: excess hooks are dropped, never queued; one log line per window.
+            let _ = why;
+            continue;
+        }
+        let body = serde_json::to_vec(ev).unwrap_or_default();
+        let event = ev.kind.clone();
+        crate::runtime::lifecycle::spawn_tracked_in(&rt.life, move || {
+            let _scope = admission.enter();
+            // A panic or failure here ends only this hook run.
+            let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                host.run_hook(&name, &event, &h.argv, &body, HOOK_TIMEOUT)
+            }))
+            .unwrap_or(false);
+            host.finish_hook(&name, ok);
+        });
+    }
+}
+
+#[derive(Deserialize)]
+struct Stage {
+    manifest: Manifest,
+}
+#[derive(Deserialize)]
+struct Name {
+    name: String,
+}
+
+impl Runtime {
+    pub(crate) fn plugin_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
+        match method {
+            "plugin.stage" => {
+                let a: Stage = params(p)?;
+                validate(&a.manifest).map_err(|(c, e)| err(c, e))?;
+                let detail = approval_detail(&a.manifest).map_err(|e| err("invalid_params", e))?;
+                let req = self.request_call("request.create", json!({"kind":"approve","title":format!("Activate plugin {} {}", a.manifest.name, a.manifest.version),"detail":detail,"timeout_ms":3_600_000}))?;
+                let request = req["id"]
+                    .as_str()
+                    .ok_or_else(|| err("internal", "request.create returned no id"))?
+                    .to_string();
+                let mut pl = self.plugins.locked();
+                // A new revision replaces any earlier staged one and starts inactive.
+                pl.items.retain(|s| s.manifest.name != a.manifest.name);
+                pl.items.push(Staged { manifest: a.manifest.clone(), request: request.clone(), active: false });
+                Ok(json!({"name": a.manifest.name, "request": request, "active": false}))
+            }
+            "plugin.activate" => {
+                let a: Name = params(p)?;
+                let approved_request = |pl: &Plugins| -> Result<(Manifest, String), crate::proto::ErrorBody> {
+                    let s = pl.items.iter().find(|s| s.manifest.name == a.name).ok_or_else(|| err("not_found", format!("no plugin {}", a.name)))?;
+                    let approved = self.requests.locked().items.get(&s.request).is_some_and(|r| r.status == Status::Answered && r.answer == Some(json!(true)));
+                    if !approved {
+                        return Err(err("not_approved", format!("request {} has not been approved", s.request)));
+                    }
+                    Ok((s.manifest.clone(), s.request.clone()))
+                };
+                let (manifest, request) = approved_request(&self.plugins.locked())?;
+                // Bytes first: a plugin whose files changed since review neither migrates nor runs.
+                self.sx.plugins.verify(&a.name).map_err(|(c, m)| err(c, m))?;
+                // Migrating stored state runs plugin code, so it happens only after approval and
+                // outside the plugin lock; a failure leaves the plugin inactive.
+                let migrated = self.sx.plugins.migrate_state(&manifest).map_err(|e| err("migration_failed", e))?;
+                // Re-check under the lock against the same approved request, so a concurrent
+                // re-stage cannot slip unapproved hooks in.
+                let mut pl = self.plugins.locked();
+                let (_, again) = approved_request(&pl)?;
+                if again != request {
+                    return Err(err("conflict", "the plugin was re-staged during activation"));
+                }
+                if let Some(staged) = pl.items.iter_mut().find(|s| s.manifest.name == a.name) {
+                    staged.active = true;
+                }
+                drop(pl);
+                self.sx.plugins.note_activated(&a.name);
+                self.emit("plugin.activated", json!({"name": a.name}));
+                Ok(json!({"name": a.name, "migrated": migrated.map(|(f, t)| json!({"from": f, "to": t}))}))
+            }
+            "plugin.list" => Ok(json!(self.plugins.locked().items.iter().map(|s| json!({"name": s.manifest.name, "version": s.manifest.version, "active": s.active, "request": s.request, "hooks": s.manifest.hooks, "actions": s.manifest.actions, "panes": s.manifest.panes, "platforms": s.manifest.platforms, "permissions": required_permissions(&s.manifest), "state_version": s.manifest.state_version})).collect::<Vec<_>>())),
+            "plugin.remove" => {
+                let a: Name = params(p)?;
+                let mut pl = self.plugins.locked();
+                let n = pl.items.len();
+                pl.items.retain(|s| s.manifest.name != a.name);
+                if pl.items.len() == n {
+                    return Err(err("not_found", format!("no plugin {}", a.name)));
+                }
+                Ok(Value::Null)
+            }
+            other => Err(err("unknown_method", format!("no action {other}"))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patterns_and_validation() {
+        assert!(
+            matches("agent.*", "agent.state")
+                && matches("a.b", "a.b")
+                && !matches("a.b", "a.bc")
+                && !matches("agent.*", "session.x")
+        );
+        let ok: Manifest = serde_json::from_value(
+            json!({"name":"x","version":"1","hooks":[{"event":"a.*","argv":["/bin/true"]}]}),
+        )
+        .unwrap();
+        assert!(validate(&ok).is_ok());
+        let mut rel = ok.clone();
+        rel.hooks[0].argv[0] = "true".into();
+        assert!(
+            validate(&rel).is_err(),
+            "relative program paths are refused"
+        );
+        let mut bad = ok;
+        bad.name = "../x".into();
+        assert!(validate(&bad).is_err());
+    }
+}

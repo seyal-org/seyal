@@ -1,0 +1,75 @@
+# ACP driver (AGT-065, AGT-067, ADR-0008)
+
+**Goal.** Run any ACP-speaking agent headless under Seyal with exact lifecycle, replies, tool calls,
+plans, usage and structured approvals; let a person take it over in its real TUI.
+
+## Verified facts (Dec 2026)
+- ACP schema (`@agentclientprotocol/sdk` 2.15.0, Apache-2.0): stable v1 and v2 plus unstable
+  extensions. v1 stable methods: `initialize`, `authenticate`, `session/new|prompt|cancel|load|
+  resume|close|list|set_mode|set_config_option|set_title`, agent→client `session/request_permission`,
+  `session/update`, optional client `fs/*`, `terminal/*`. v1 stable updates include
+  `agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan_update`,
+  `subagent_update`, `usage_update`, `current_mode_update`, `session_info_update`.
+- IBM Bob 2.1.0 (`bob acp`): session resume/load, inline diffs, plan updates, permission options
+  (allow once / always allow / reject), modes via `_meta["bob/mode"]` on `session/new`, no
+  `session/set_model`, task export/import extension (`_bob/task/*`), tasks shared with the Bob TUI.
+  Workspace trust gate; SSO token reused; one harness (with its MCP servers) per session.
+- Gemini CLI 0.73.0: `--acp`. Claude Code and Codex: published adapters
+  (`@zed-industries/claude-code-acp` 0.16.2, `@zed-industries/codex-acp` 0.16.0), installed by the
+  user and named in the profile; nothing is bundled or installed by Seyal.
+
+## Lifecycle
+```
+spawn(profile.drivers.acp.command, cwd, env + SEYAL_RUN/SEYAL_CLI/pane-less token)
+→ initialize {protocolVersion: highest supported, clientCapabilities: {fs: false, terminal: false},
+              clientInfo: {name: "seyal", version}}
+→ auth_required? → Core request to a person (methods listed; browser opens only by person action)
+→ session/new {cwd, mcpServers: [seyal MCP if the profile opts in], _meta per profile (mode)}
+   or session/resume {sessionId} when resuming a stored run
+→ session/prompt (one turn at a time; queued tasks wait) … updates … response {stopReason}
+→ session/cancel on agent.task_cancel / run cancel
+→ session/close + process end on run close; SIGTERM, then SIGKILL after 5 s
+```
+Turn boundaries are exact: prompt request = `turn_start`, prompt response = `turn_end
+{stop_reason}`. Reply = concatenated `agent_message_chunk` text of that turn (bounded 64 KiB,
+redacted); it is the top-precedence task result source.
+
+## Update → AgentEvent mapping
+| ACP | AgentEvent | Projection |
+|---|---|---|
+| prompt sent / response | `turn_start` / `turn_end{stop_reason, reply}` | state working / idle, turns |
+| `tool_call`, `tool_call_update` | `tool{id, kind, title, status, locations}` | current activity, tool counts, files touched |
+| `plan_update` (`plan`) | `plan{entries}` | plan progress |
+| `usage_update` | `usage{…as reported}` | usage/cost (never estimated) |
+| `subagent_update` | `subagent{id, status}` | subagent rows |
+| `current_mode_update` | `mode{id}` | mode |
+| `session/request_permission` | `permission_request{tool, options}` | blocked + inbox item |
+| `agent_thought_chunk` | not stored by default (`runs.thought_text = none`) | — |
+| unknown update kind | `unknown{kind}` counter | adapter health |
+
+## Permissions
+Each request becomes a Core request (`approve` kind) with the agent's options mapped to
+`allow_once | allow_always | reject_once | reject_always` and the tool title/locations shown as
+untrusted text. Resolution order: matching user policy rule → explicit approve grant held by an
+ancestor run → a person. The response goes back exactly once; expiry or run end answers
+`cancelled`. Every decision is a timeline event with its decider.
+
+## Process and I/O
+Pipes, no PTY. Reader thread per run: newline-delimited JSON, 8 MiB per message, invalid JSON or
+oversize → `adapter_error`, process ended. Writer serialized per run. Message chunks coalesce into
+the timeline at most every 250 ms. stderr to a 256 KiB redacted ring (`run.diagnostics`). Request
+ids are per run; pending requests fail with the run. No async runtime.
+
+## Takeover (AGT-067)
+`run.takeover {run, placement}`: only between turns; `session/close`, end the process, then start
+`drivers.acp.takeover` with `{session}` in a pane as a `pty` continuation of the same run (driver
+change recorded). Offered only when the kind's fixture proves the session resumes in the TUI.
+
+## Tests
+A stand-in ACP agent (test binary speaking recorded JSON-RPC transcripts) for: negotiation (v1,
+unknown future version), auth_required → request, turn + reply, tool/plan/usage/subagent events,
+permission paths (policy, grant, person, expiry), cancel mid-turn, crash and oversize → adapter
+error, resume after service restart, takeover handoff, unknown update kinds counted. Schema tests
+validate every message the stand-in and Seyal emit against the vendored official schema (with its
+license notice). Live: `bob acp`, `gemini --acp` when installed and signed in; blocker recorded
+otherwise.

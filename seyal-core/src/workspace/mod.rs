@@ -1,0 +1,8 @@
+//! Workspace domain: the key map and key actions, multiplexer commands, config actions and views.
+
+pub(crate) mod config;
+pub(crate) mod config_calls;
+pub(crate) mod keymap;
+pub(crate) mod keys;
+pub(crate) mod mux;
+pub mod views;

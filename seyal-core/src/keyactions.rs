@@ -1,0 +1,387 @@
+//! Actions behind the everyday keys (keys and mouse parity): font zoom, broadcast for a whole
+//! tab, scrolling by line/page/end, and jumping to the agent that wants a person. A client binds
+//! keys to these; nothing here is UI-only, so a script or agent can do the same.
+
+use std::sync::Arc;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    engine::api::Scroll,
+    layout::LayoutError,
+    proto::ErrorBody,
+    runtime::{ActionSpec, CallResult, Runtime, err, params},
+};
+
+const FONT_MIN: i64 = 6;
+const FONT_MAX: i64 = 72;
+const FONT_DEFAULT: i64 = 14;
+
+pub(crate) const SPECS: &[ActionSpec] = &[
+    ActionSpec {
+        name: "font.adjust",
+        description: "Make the terminal font one point larger or smaller, or back to the default size; the term.font_size setting is changed and persisted, so every window follows",
+        scope: "control",
+        params: "{step:in|out|reset}",
+    },
+    ActionSpec {
+        name: "tab.broadcast",
+        description: "Send typed input to every pane of a tab (the shown one by default): on:true/false, or omit on to toggle. Uses the same membership as pane.multifocus",
+        scope: "control",
+        params: "{tab?, on?}",
+    },
+    ActionSpec {
+        name: "session.scroll",
+        description: "Scroll a terminal's view by lines or pages (negative is up, towards older output) or to the top or bottom of its history. Nothing is sent to the program",
+        scope: "input",
+        params: "{session, lines?, pages?, to?:top|bottom}",
+    },
+    ActionSpec {
+        name: "session.link_at",
+        description: "The link under a cell: an OSC 8 hyperlink or a plain http, https or existing local file address in the output, with the cells it covers and whether link.validate allows it (http, https, file only). Nothing is opened",
+        scope: "read",
+        params: "{session, x, y}",
+    },
+    ActionSpec {
+        name: "session.foreground",
+        description: "The program running in front of a session's shell: running is true and name is its command when something other than the shell holds the terminal, false at the prompt (or when the system cannot say)",
+        scope: "read",
+        params: "{session}",
+    },
+    ActionSpec {
+        name: "session.click_cursor",
+        description: "Move the shell's text cursor to a cell of its command line by sending cursor keys, counting characters (wide ones, tabs, wrapped rows). Needs the shell's prompt marks and no program asking for the mouse; otherwise moved is 0 and nothing is sent. Controlled by terminal.click_to_move_cursor",
+        scope: "input",
+        params: "{session, x, y}",
+    },
+    ActionSpec {
+        name: "attention.jump",
+        description: "Focus the pane of the next agent that is blocked and wants a person (after the focused one); jumped is false when none does",
+        scope: "control",
+        params: "{}",
+    },
+];
+
+pub(crate) fn handles(m: &str) -> bool {
+    SPECS.iter().any(|s| s.name == m)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Zoom {
+    step: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Broadcast {
+    tab: Option<String>,
+    on: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cell {
+    session: String,
+    x: u16,
+    y: u16,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Scrolling {
+    session: String,
+    lines: Option<i32>,
+    pages: Option<i32>,
+    to: Option<String>,
+}
+
+/// The next font size for a zoom step; always within the setting's range.
+pub(crate) fn zoomed_size(current: i64, step: &str) -> Result<i64, ErrorBody> {
+    Ok(match step {
+        "in" => current + 1,
+        "out" => current - 1,
+        "reset" => FONT_DEFAULT,
+        _ => return Err(err("invalid_params", "step is in, out or reset")),
+    }
+    .clamp(FONT_MIN, FONT_MAX))
+}
+
+/// The scroll a request asks for: exactly one of lines, pages or to.
+fn scroll_of(a: &Scrolling) -> Result<Scroll, ErrorBody> {
+    match (a.lines, a.pages, a.to.as_deref()) {
+        (Some(n), None, None) => Ok(Scroll::Lines(n.clamp(-1_000_000, 1_000_000))),
+        (None, Some(n), None) => Ok(Scroll::Pages(n.clamp(-10_000, 10_000))),
+        (None, None, Some("top")) => Ok(Scroll::Top),
+        (None, None, Some("bottom")) => Ok(Scroll::Bottom),
+        _ => Err(err(
+            "invalid_params",
+            "give exactly one of lines, pages or to (top|bottom)",
+        )),
+    }
+}
+
+/// The agent after `current` (by pane) among those that are blocked, wrapping round.
+pub(crate) fn next_blocked<'a>(
+    agents: &'a [Value],
+    current_pane: Option<&str>,
+) -> Option<&'a Value> {
+    let blocked: Vec<&Value> = agents.iter().filter(|a| a["state"] == "blocked").collect();
+    let at = current_pane.and_then(|p| blocked.iter().position(|a| a["pane"] == p));
+    blocked
+        .get(at.map_or(0, |i| (i + 1) % blocked.len()))
+        .copied()
+}
+
+const MAX_LINK_CELLS: u16 = 512;
+
+fn link_answer(url: &str, kind: &str, spans: &[Value]) -> Value {
+    match crate::runtime::state::validate_link(url) {
+        Ok(scheme) => {
+            json!({"url": url, "kind": kind, "valid": true, "scheme": scheme, "spans": spans})
+        }
+        Err(reason) => {
+            json!({"url": url, "kind": kind, "valid": false, "reason": reason, "spans": spans})
+        }
+    }
+}
+
+/// An existing local file or directory a path in the output names: absolute, `~/` or relative to
+/// the terminal's directory. Anything that is not there is not a link.
+fn local_path(text: &str, cwd: Option<&str>) -> Option<std::path::PathBuf> {
+    let path = if let Some(rest) = text.strip_prefix("~/") {
+        std::path::PathBuf::from(std::env::var_os("HOME")?).join(rest)
+    } else if text.starts_with('/') {
+        std::path::PathBuf::from(text)
+    } else {
+        std::path::Path::new(cwd?).join(text)
+    };
+    path.is_absolute().then_some(())?;
+    std::fs::metadata(&path).ok()?;
+    Some(path)
+}
+
+/// `file://` address for a path, percent-encoding what a link may not carry.
+fn file_url(path: &std::path::Path) -> String {
+    let mut out = String::from("file://");
+    for b in path.to_string_lossy().bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+impl Runtime {
+    pub(crate) fn key_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
+        match m {
+            "font.adjust" => {
+                let a: Zoom = params(p)?;
+                let current = self.call("settings.get", json!({"key": "term.font_size"}))?["value"]
+                    .as_i64()
+                    .unwrap_or(FONT_DEFAULT);
+                let size = zoomed_size(current, &a.step)?;
+                if size != current {
+                    self.call(
+                        "settings.set",
+                        json!({"key": "term.font_size", "value": size}),
+                    )?;
+                }
+                Ok(json!({"size": size, "changed": size != current}))
+            }
+            "tab.broadcast" => {
+                let a: Broadcast = params(p)?;
+                let (tab, on) = self
+                    .model
+                    .locked()
+                    .set_tab_broadcast(a.tab.as_deref(), a.on)
+                    .map_err(|e| match e {
+                        LayoutError::NotFound(m) => err("not_found", m),
+                        LayoutError::Invalid(m) => err("invalid_state", m),
+                    })?;
+                self.save_layout();
+                self.emit("tab.changed", json!({"action": m}));
+                Ok(json!({"tab": tab, "broadcast": on}))
+            }
+            "session.scroll" => {
+                let a: Scrolling = params(p)?;
+                let scroll = scroll_of(&a)?;
+                self.get(&a.session)?.scroll(scroll);
+                Ok(Value::Null)
+            }
+            "session.foreground" => {
+                #[derive(Deserialize)]
+                struct A {
+                    session: String,
+                }
+                let a: A = params(p)?;
+                let (child, front) = self.get(&a.session)?.pids();
+                let busy = match (child, front) {
+                    (Some(child), Some(front)) => i64::from(front) != i64::from(child),
+                    _ => false,
+                };
+                let name = front.filter(|_| busy).and_then(command_name);
+                Ok(json!({"running": busy, "name": name}))
+            }
+            "session.click_cursor" => {
+                let a: Cell = params(p)?;
+                let session = self.get(&a.session)?;
+                let on = self.call(
+                    "settings.get",
+                    json!({"key": "terminal.click_to_move_cursor"}),
+                )?["value"]
+                    .as_bool()
+                    .unwrap_or(true);
+                let moved = if on { session.click_move(a.x, a.y)? } else { 0 };
+                Ok(json!({"moved": moved}))
+            }
+            "session.link_at" => {
+                let a: Cell = params(p)?;
+                let session = self.get(&a.session)?;
+                let screen = session.snapshot().screen;
+                if let Some(url) = session.hyperlink_at(a.x, a.y)? {
+                    // The cells either side that carry the same link (a stalled engine ends the
+                    // walk: the span found so far is still right).
+                    let same = |x: u16| {
+                        session.hyperlink_at(x, a.y).ok().flatten().as_deref() == Some(&url)
+                    };
+                    let mut first = a.x;
+                    while first > 0 && a.x - first < MAX_LINK_CELLS && same(first - 1) {
+                        first -= 1;
+                    }
+                    let mut last = a.x;
+                    while last + 1 < screen.cols && last - a.x < MAX_LINK_CELLS && same(last + 1) {
+                        last += 1;
+                    }
+                    let spans = [json!({"x": first, "y": a.y, "len": last - first + 1})];
+                    return Ok(link_answer(&url, "osc8", &spans));
+                }
+                for hint in crate::runtime::screen_hints_in(&screen, false) {
+                    let spans = hint["spans"].as_array().cloned().unwrap_or_default();
+                    let under = spans.iter().any(|s| {
+                        let (x, y, len) = (
+                            s["x"].as_u64().unwrap_or(0),
+                            s["y"].as_u64().unwrap_or(0),
+                            s["len"].as_u64().unwrap_or(0),
+                        );
+                        y == u64::from(a.y) && (x..x + len).contains(&u64::from(a.x))
+                    });
+                    if !under {
+                        continue;
+                    }
+                    let text = hint["text"].as_str().unwrap_or("");
+                    match hint["kind"].as_str() {
+                        Some("url") => return Ok(link_answer(text, "url", &spans)),
+                        Some("path") => {
+                            let Some(path) = local_path(text, screen.cwd.as_deref()) else {
+                                break;
+                            };
+                            return Ok(link_answer(&file_url(&path), "file", &spans));
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(json!({"url": null}))
+            }
+            "attention.jump" => {
+                let agents = self
+                    .call("agent.list", json!({}))?
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                let focused = self.model.locked().focused_pane();
+                let Some(agent) = next_blocked(&agents, focused.as_deref()) else {
+                    return Ok(json!({"jumped": false}));
+                };
+                let name = agent["agent"].clone();
+                self.call("agent.focus", json!({"agent": name}))?;
+                Ok(json!({"jumped": true, "agent": name, "pane": agent["pane"]}))
+            }
+            other => Err(err("unknown_method", format!("no action {other}"))),
+        }
+    }
+}
+
+/// The command name of a process group leader, as `ps` reports it (no path).
+fn command_name(pgid: i32) -> Option<String> {
+    let mut c = crate::childenv::command("ps");
+    c.args(["-o", "comm=", "-p", &pgid.to_string()]);
+    let out = crate::childenv::run_output(c, crate::childenv::PS_TIMEOUT, 1 << 16).ok()?;
+    if !out.success() || !out.complete {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let comm = text.trim().trim_start_matches('-');
+    let base = comm.rsplit('/').next().unwrap_or(comm);
+    (!base.is_empty()).then(|| base.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_steps_stay_in_range() {
+        assert_eq!(zoomed_size(14, "in").unwrap(), 15);
+        assert_eq!(zoomed_size(14, "out").unwrap(), 13);
+        assert_eq!(zoomed_size(30, "reset").unwrap(), 14);
+        assert_eq!(zoomed_size(72, "in").unwrap(), 72);
+        assert_eq!(zoomed_size(6, "out").unwrap(), 6);
+        assert!(zoomed_size(14, "sideways").is_err());
+    }
+
+    #[test]
+    fn scroll_takes_exactly_one_motion() {
+        let s = |lines, pages, to: Option<&str>| Scrolling {
+            session: "s".into(),
+            lines,
+            pages,
+            to: to.map(str::to_owned),
+        };
+        assert!(matches!(
+            scroll_of(&s(Some(-3), None, None)),
+            Ok(Scroll::Lines(-3))
+        ));
+        assert!(matches!(
+            scroll_of(&s(None, Some(1), None)),
+            Ok(Scroll::Pages(1))
+        ));
+        assert!(matches!(
+            scroll_of(&s(None, None, Some("top"))),
+            Ok(Scroll::Top)
+        ));
+        assert!(scroll_of(&s(None, None, None)).is_err());
+        assert!(scroll_of(&s(Some(1), Some(1), None)).is_err());
+        assert!(scroll_of(&s(None, None, Some("middle"))).is_err());
+    }
+
+    #[test]
+    fn file_links_are_encoded_and_only_existing_paths_qualify() {
+        assert_eq!(
+            file_url(std::path::Path::new("/tmp/a b/é")),
+            "file:///tmp/a%20b/%C3%A9"
+        );
+        assert!(local_path("/", None).is_some());
+        assert!(local_path("/definitely/not/here", None).is_none());
+        assert!(local_path("relative", None).is_none());
+        assert!(local_path("Cargo.toml", Some(env!("CARGO_MANIFEST_DIR"))).is_some());
+    }
+
+    #[test]
+    fn jump_goes_to_the_next_blocked_agent_and_wraps() {
+        let agents = vec![
+            json!({"agent":"a","pane":"p1","state":"blocked"}),
+            json!({"agent":"b","pane":"p2","state":"working"}),
+            json!({"agent":"c","pane":"p3","state":"blocked"}),
+        ];
+        assert_eq!(next_blocked(&agents, None).unwrap()["agent"], "a");
+        assert_eq!(next_blocked(&agents, Some("p1")).unwrap()["agent"], "c");
+        assert_eq!(next_blocked(&agents, Some("p3")).unwrap()["agent"], "a");
+        assert_eq!(next_blocked(&agents, Some("p2")).unwrap()["agent"], "a");
+        assert!(next_blocked(&agents[1..2], None).is_none());
+    }
+}

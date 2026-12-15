@@ -1,0 +1,41 @@
+[package]
+name = "seyal-term"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[features]
+default = ["embedded"]
+# The in-process runtime adapter: `--local`, `--service`, `--snapshot`, `--bench`, `--ctl`, `--mcp`
+# and the window-to-service bridge. Without it the binary is only a client of a running service
+# and does not link seyal-core at all (docs/architecture.md).
+embedded = ["dep:seyal-core"]
+
+[dependencies]
+accesskit = "0.25"
+accesskit_winit = "0.34"
+# The service client and its wire contract: all a service-only build links of ours.
+seyal-client = { path = "../seyal-client" }
+seyal-protocol = { path = "../seyal-protocol" }
+# The in-process runtime (embedded adapter), only with the `embedded` feature.
+seyal-core = { path = "../seyal-core", optional = true }
+serde_json = "1.0"
+winit = "0.30"
+wgpu = "30"
+cosmic-text = "0.19"
+swash = "0.2"
+fontdb = "0.23"
+pollster = "0.4"
+bytemuck = { version = "1.25", features = ["derive"] }
+libc = "0.2"
+arboard = "3.7"
+notify-rust = "4.19"
+png = "0.18.1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSEvent", "NSScreen"] }
+
+[lints]
+workspace = true

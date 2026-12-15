@@ -1,0 +1,757 @@
+//! What the default keys and the modifier-mouse gestures do: each is a Core action (or a window
+//! effect that has no meaning in Core, like full screen), so a script can do the same.
+
+use super::keys::{self, Command, Key as BaseKey, Mods};
+use super::*;
+use winit::window::Fullscreen;
+
+/// Find in scrollback: the query and where the current match is.
+#[derive(Default)]
+pub(super) struct FindState {
+    pub session: String,
+    pub query: String,
+    pub case_sensitive: bool,
+    pub matches: u64,
+    pub index: Option<i64>,
+    /// Cells of the current match inside the view: row, first column, length.
+    pub hit: Option<(u16, u16, u16)>,
+}
+
+/// A link under the pointer while the link modifier is held.
+pub(super) struct HoverLink {
+    pub session: String,
+    /// The address the hover showed (and the click is checked against).
+    pub url: String,
+    /// Where an OSC 8 link really goes: its label is whatever the program printed.
+    pub target: Option<String>,
+    pub spans: Vec<(u16, u16, u16)>,
+}
+
+/// A tab being dragged along the tab strip.
+pub(super) struct TabDrag {
+    pub tab: String,
+    pub start: Point,
+    pub moved: bool,
+    pub to: Option<usize>,
+}
+
+/// The base key a pressed key means, ignoring modifiers' effect on the character.
+pub(super) fn base_key(key: &WinitKey) -> Option<BaseKey> {
+    match key {
+        WinitKey::Character(c) => c.chars().next().map(|c| BaseKey::Char(keys::base_char(c))),
+        WinitKey::Named(NamedKey::PageUp) => Some(BaseKey::PageUp),
+        WinitKey::Named(NamedKey::PageDown) => Some(BaseKey::PageDown),
+        WinitKey::Named(NamedKey::Home) => Some(BaseKey::Home),
+        WinitKey::Named(NamedKey::End) => Some(BaseKey::End),
+        WinitKey::Named(NamedKey::ArrowUp) => Some(BaseKey::Up),
+        WinitKey::Named(NamedKey::ArrowDown) => Some(BaseKey::Down),
+        WinitKey::Named(NamedKey::F11) => Some(BaseKey::F11),
+        _ => None,
+    }
+}
+
+pub(super) fn mods_of(state: ModifiersState) -> Mods {
+    Mods {
+        ctrl: state.control_key(),
+        alt: state.alt_key(),
+        shift: state.shift_key(),
+        logo: state.super_key(),
+    }
+}
+
+/// A chord written as in scripts and docs ("Cmd+Shift+]", "Ctrl+Alt+Up", "F11").
+pub(super) fn parse_chord(text: &str) -> Option<(Mods, BaseKey)> {
+    let mut mods = Mods {
+        ctrl: false,
+        alt: false,
+        shift: false,
+        logo: false,
+    };
+    let mut key = None;
+    for part in text.split('+') {
+        match part.to_ascii_lowercase().as_str() {
+            "cmd" | "super" | "logo" => mods.logo = true,
+            "ctrl" => mods.ctrl = true,
+            "alt" | "opt" | "option" => mods.alt = true,
+            "shift" => mods.shift = true,
+            "pageup" => key = Some(BaseKey::PageUp),
+            "pagedown" => key = Some(BaseKey::PageDown),
+            "home" => key = Some(BaseKey::Home),
+            "end" => key = Some(BaseKey::End),
+            "up" => key = Some(BaseKey::Up),
+            "down" => key = Some(BaseKey::Down),
+            "f11" => key = Some(BaseKey::F11),
+            other if other.chars().count() == 1 => {
+                key = other.chars().next().map(keys::base_char).map(BaseKey::Char)
+            }
+            _ => return None,
+        }
+    }
+    // A bare "+" key splits into two empty parts.
+    if text.ends_with('+') && key.is_none() {
+        key = Some(BaseKey::Char('='));
+        mods.shift = true;
+    }
+    key.map(|key| (mods, key))
+}
+
+/// Sessions typed input goes to: the focused pane's, or every selected pane's when the focused
+/// pane is one of two or more selected (broadcast).
+pub(super) fn input_targets(
+    views: &[(&str, &str)],
+    selected: &HashSet<&str>,
+    focused: &str,
+) -> Vec<String> {
+    let mine = views.iter().find(|(pane, _)| *pane == focused);
+    let group: Vec<String> = views
+        .iter()
+        .filter(|(pane, _)| selected.contains(pane))
+        .map(|(_, session)| (*session).to_owned())
+        .collect();
+    if selected.contains(focused) && group.len() > 1 {
+        return group;
+    }
+    mine.map(|(_, session)| vec![(*session).to_owned()])
+        .unwrap_or_default()
+}
+
+/// Whether a press with these modifiers may start moving a pane from its content: ⌘ on macOS,
+/// Ctrl+Shift elsewhere (plain Ctrl only opens links there).
+pub(super) fn pane_move_gesture(mac: bool, mods: Mods) -> bool {
+    if mac {
+        mods.logo && !mods.ctrl
+    } else {
+        mods.ctrl && mods.shift
+    }
+}
+
+/// Whether a press is aimed at the program or at the terminal's own selection: programs that ask
+/// for the mouse get it unless Shift is held.
+pub(super) fn mouse_goes_to_program(mouse_mode: bool, shift: bool) -> bool {
+    mouse_mode && !shift
+}
+
+impl App {
+    pub(super) fn link_modifier_held(&self) -> bool {
+        if cfg!(target_os = "macos") {
+            self.modifiers.super_key()
+        } else {
+            self.modifiers.control_key()
+        }
+    }
+
+    pub(super) fn toast(&mut self, message: impl Into<String>) {
+        self.result = Some((message.into(), Instant::now()));
+        self.force_dirty = true;
+    }
+
+    /// Routine successes stay silent; only a failed action is surfaced.
+    pub(super) fn note_action_result(&mut self, name: &str, value: &Value) {
+        if let Some(error) = value.get("error") {
+            let message = error["message"].as_str().or_else(|| error.as_str());
+            self.toast(format!("{name}: {}", message.unwrap_or("failed")));
+        } else {
+            self.after_action(name, value);
+        }
+    }
+
+    /// Closing works like a document app: the last pane of a tab closes the tab, and closing the
+    /// last tab closes the window. The service and its shells keep running either way.
+    pub(super) fn after_action(&mut self, name: &str, value: &Value) {
+        // A new workspace starts with one terminal, like a new window would.
+        if name == "workspace.create"
+            && let Some(workspace) = value["workspace"].as_str()
+        {
+            let mut params = json!({"workspace":workspace, "name":"Terminal"});
+            if self.snapshot_mode {
+                params["argv"] = json!(["/bin/sh", "-i"]);
+            }
+            self.call("tab.create", params);
+            self.refresh_layout();
+            return;
+        }
+        if self.snapshot_mode
+            || !matches!(
+                name,
+                "pane.close"
+                    | "pane.terminate"
+                    | "tab.close"
+                    | "tab.close_others"
+                    | "workspace.close"
+            )
+        {
+            return;
+        }
+        self.refresh_layout();
+        for tab in empty_tabs_with_siblings(&self.last_layout) {
+            let _ = self.rt.call("tab.close", json!({"tab":tab,"confirm":true}));
+        }
+        self.refresh_layout();
+        if layout_is_empty(&self.last_layout) {
+            self.close_window = true;
+            self.force_dirty = true;
+        }
+    }
+
+    /// Runs a default-key command. The focused pane and active tab are the targets.
+    pub(super) fn run_command(&mut self, command: Command) {
+        let focused = self.focused.clone();
+        let session = self.active_session().map(str::to_owned);
+        match command {
+            Command::NewTab => self.new_tab(),
+            Command::NewWorkspace => self.new_workspace_prompt(),
+            Command::TabAt(n) => {
+                let tabs = active_workspace_tabs(&self.last_layout);
+                if let Some(id) = tabs
+                    .get(usize::from(n) - 1)
+                    .and_then(|t| t["id"].as_str())
+                    .map(str::to_owned)
+                {
+                    self.activate_tab(&id);
+                }
+            }
+            Command::NextTab => self.action("tab.navigate", json!({"direction":"next"})),
+            Command::PreviousTab => self.action("tab.navigate", json!({"direction":"previous"})),
+            Command::SplitRight => self.action("pane.split", json!({"pane":focused,"dir":"right"})),
+            Command::SplitDown => self.action("pane.split", json!({"pane":focused,"dir":"down"})),
+            Command::NextPane => self.action(
+                "pane.cycle",
+                json!({"pane":focused,"direction":"next","wrap":true}),
+            ),
+            Command::PreviousPane => self.action(
+                "pane.cycle",
+                json!({"pane":focused,"direction":"previous","wrap":true}),
+            ),
+            Command::ClosePane => self.confirm_focused_pane_close(),
+            Command::JumpToAttention => match self.rt.call("attention.jump", json!({})) {
+                Ok(v) if v["jumped"] == false => self.toast("No agent is waiting for you"),
+                Ok(_) => {
+                    self.refresh_layout();
+                    self.force_dirty = true;
+                }
+                Err(e) => self.toast(format!("{}: {}", e.code, e.message)),
+            },
+            Command::ToggleSidebar => self.toggle_panel("sidebar"),
+            Command::ToggleChanges => self.toggle_panel("changes"),
+            Command::ToggleFiles => self.toggle_panel("files"),
+            Command::Activity => {
+                self.work_page = 0;
+                self.selected = 0;
+                self.refresh_work_page();
+                self.set_overlay(Overlay::Work);
+            }
+            Command::ToggleFullscreen => {
+                if let Some(window) = &self.window {
+                    let next = window
+                        .fullscreen()
+                        .is_none()
+                        .then_some(Fullscreen::Borderless(None));
+                    window.set_fullscreen(next);
+                }
+            }
+            Command::FontLarger | Command::FontSmaller | Command::FontReset => {
+                let step = match command {
+                    Command::FontLarger => "in",
+                    Command::FontSmaller => "out",
+                    _ => "reset",
+                };
+                match self.rt.call("font.adjust", json!({"step":step})) {
+                    Ok(v) => {
+                        // The setting is shared; reload it here without waiting for the event.
+                        self.settings();
+                        self.toast(format!("Font size {}", v["size"]));
+                    }
+                    Err(e) => self.toast(format!("{}: {}", e.code, e.message)),
+                }
+            }
+            Command::Find => self.open_find(),
+            Command::ReopenClosed => self.action("pane.reopen", json!({})),
+            Command::ToggleBroadcast => match self.rt.call("tab.broadcast", json!({})) {
+                Ok(v) => {
+                    let on = v["broadcast"] == true;
+                    self.refresh_layout();
+                    self.toast(if on {
+                        "Broadcast on · typing goes to every pane of this tab"
+                    } else {
+                        "Broadcast off"
+                    });
+                }
+                Err(e) => self.toast(format!("{}: {}", e.code, e.message)),
+            },
+            Command::ScrollLines(n) => self.scroll(session, json!({"lines":n})),
+            Command::ScrollPages(n) => self.scroll(session, json!({"pages":n})),
+            Command::ScrollTop => self.scroll(session, json!({"to":"top"})),
+            Command::ScrollBottom => self.scroll(session, json!({"to":"bottom"})),
+            Command::PreviousPrompt | Command::NextPrompt => {
+                if let Some(session) = session {
+                    let direction = if command == Command::NextPrompt {
+                        "next"
+                    } else {
+                        "previous"
+                    };
+                    if let Err(e) = self.rt.call(
+                        "session.prompt_jump",
+                        json!({"session":session,"direction":direction}),
+                    ) {
+                        self.toast(format!("{}: {}", e.code, e.message));
+                    }
+                }
+            }
+            Command::WorkspaceSlot(n) => self.action("workspace.activate_slot", json!({"slot":n})),
+        }
+        self.force_dirty = true;
+        self.sync();
+    }
+
+    fn scroll(&mut self, session: Option<String>, mut motion: Value) {
+        if let Some(session) = session {
+            motion["session"] = json!(session);
+            let _ = self.rt.call("session.scroll", motion);
+        }
+    }
+
+    /// Sessions that receive typed input now.
+    pub(super) fn input_sessions(&self) -> Vec<String> {
+        let views: Vec<(&str, &str)> = self
+            .views
+            .iter()
+            .map(|v| (v.pane.as_str(), v.session.as_str()))
+            .collect();
+        let selected: HashSet<&str> = self.last_layout["model"]["panes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|p| p["selected"] == true)
+            .filter_map(|p| p["id"].as_str())
+            .collect();
+        input_targets(&views, &selected, &self.focused)
+    }
+
+    /// Whether this pane is one of several that receive the same typing.
+    pub(super) fn broadcasting(&self, pane: &str) -> bool {
+        let sessions = self.input_sessions();
+        sessions.len() > 1
+            && self
+                .views
+                .iter()
+                .any(|v| v.pane == pane && sessions.contains(&v.session))
+    }
+
+    pub(super) fn open_find(&mut self) {
+        let Some(session) = self.active_session().map(str::to_owned) else {
+            return;
+        };
+        let previous = self.find.take().filter(|f| f.session == session);
+        self.find = Some(previous.unwrap_or(FindState {
+            session,
+            ..FindState::default()
+        }));
+        self.set_overlay(Overlay::Find);
+        self.find_run(None);
+    }
+
+    pub(super) fn close_find(&mut self) {
+        self.find = None;
+        self.set_overlay(Overlay::None);
+    }
+
+    /// Searches the focused terminal: first match from the view, or the next/previous one from
+    /// the current match.
+    pub(super) fn find_run(&mut self, direction: Option<&str>) {
+        let Some(find) = &self.find else {
+            return;
+        };
+        if find.query.is_empty() {
+            if let Some(find) = &mut self.find {
+                find.matches = 0;
+                find.index = None;
+                find.hit = None;
+            }
+            self.force_dirty = true;
+            return;
+        }
+        let mut params = json!({"session":find.session,"query":find.query,
+            "case_sensitive":find.case_sensitive,"reveal":true,"direction":direction.unwrap_or("next")});
+        if direction.is_some()
+            && let Some(index) = find.index
+        {
+            params["current"] = json!(index);
+        }
+        let answer = self.rt.call("session.find", params);
+        let Some(find) = &mut self.find else {
+            return;
+        };
+        match answer {
+            Ok(v) => {
+                find.matches = v["matches"].as_u64().unwrap_or(0);
+                find.index = v["index"].as_i64();
+                find.hit = match (
+                    v["viewport_row"].as_u64(),
+                    v["match"]["start"].as_u64(),
+                    v["match"]["len"].as_u64(),
+                ) {
+                    (Some(row), Some(start), Some(len)) => {
+                        Some((row as u16, start as u16, len as u16))
+                    }
+                    _ => None,
+                };
+            }
+            Err(_) => {
+                find.matches = 0;
+                find.index = None;
+                find.hit = None;
+            }
+        }
+        self.force_dirty = true;
+    }
+
+    /// "3/12", "No matches" or empty before typing.
+    pub(super) fn find_status(&self) -> String {
+        match &self.find {
+            Some(f) if f.query.is_empty() => String::new(),
+            Some(f) if f.matches == 0 => "No matches".into(),
+            Some(f) => format!("{}/{}", f.index.map_or(0, |i| i + 1), f.matches),
+            None => String::new(),
+        }
+    }
+
+    /// Keys while the find bar is open. Always consumes the key.
+    pub(super) fn find_key(&mut self, key: &WinitKey, base: Option<BaseKey>) {
+        let mods = self.modifiers;
+        match key {
+            WinitKey::Named(NamedKey::Escape) => self.close_find(),
+            WinitKey::Named(NamedKey::Enter) => {
+                self.find_run(Some(if mods.shift_key() { "previous" } else { "next" }));
+            }
+            WinitKey::Named(NamedKey::Backspace) => {
+                if let Some(f) = &mut self.find {
+                    f.query.pop();
+                }
+                self.find_run(None);
+            }
+            _ if mods.alt_key() && base == Some(BaseKey::Char('c')) => {
+                if let Some(f) = &mut self.find {
+                    f.case_sensitive = !f.case_sensitive;
+                }
+                self.find_run(None);
+            }
+            WinitKey::Character(text) if !mods.control_key() && !mods.super_key() => {
+                if let Some(f) = &mut self.find
+                    && f.query.chars().count() < 256
+                {
+                    f.query.push_str(text);
+                }
+                self.find_run(None);
+            }
+            _ => {}
+        }
+        self.force_dirty = true;
+        self.sync();
+    }
+
+    /// A left press while the link modifier is held: a click opens the link under it, a drag
+    /// (with the move gesture) moves the pane. Which one it is is only known on release.
+    pub(super) fn press_with_modifier(&mut self) {
+        let pointer = self.logical_pointer();
+        if self.overlay != Overlay::None {
+            return;
+        }
+        let Some((v, pane, point)) = self.pane_at(pointer) else {
+            return;
+        };
+        if !contains(pane.content, point) {
+            return;
+        }
+        let (x, y) = self.geometry().terminal_cell(&pane, point);
+        let (session, pane_id) = (v.session.clone(), v.pane.clone());
+        self.pending_link = self.link_url_at(&session, x, y);
+        // The banner showed the address under the pointer a moment ago: a click that would open
+        // a different one (the output changed in between) is not opened.
+        if let Some(url) = &self.pending_link
+            && !super::links::click_matches_hover(
+                self.hover_link.as_ref().map(|h| h.url.as_str()),
+                url,
+            )
+        {
+            self.pending_link = None;
+            self.result = Some((
+                "Link changed under the pointer; not opened".to_owned(),
+                Instant::now(),
+            ));
+        }
+        if pane_move_gesture(cfg!(target_os = "macos"), mods_of(self.modifiers)) {
+            self.pane_drag = Some(pane_id);
+            self.pane_drag_start = Some(pointer);
+            self.pane_drag_moved = false;
+            self.content_drag = true;
+            self.drop_preview = None;
+        } else if let Some(url) = self.pending_link.take() {
+            self.activate_link(&url);
+        }
+    }
+
+    /// Looks under the pointer for a link while the link modifier is held, to underline it.
+    pub(super) fn update_hover_link(&mut self) {
+        let busy =
+            self.pane_drag.is_some() || self.resize_drag.is_some() || self.selecting.is_some();
+        let found = if self.link_modifier_held() && self.overlay == Overlay::None && !busy {
+            let point = self.logical_pointer();
+            self.pane_at(point)
+                .filter(|(_, pane, p)| contains(pane.content, *p))
+                .map(|(view, pane, p)| {
+                    let (x, y) = self.geometry().terminal_cell(&pane, p);
+                    (view.session.clone(), x, y)
+                })
+        } else {
+            None
+        };
+        let Some(probe) = found else {
+            self.clear_hover_link();
+            return;
+        };
+        if self.link_probe.as_ref() == Some(&probe) {
+            return;
+        }
+        self.link_probe = Some(probe.clone());
+        let (session, x, y) = probe;
+        let answer = self.call("session.link_at", json!({"session":session,"x":x,"y":y}));
+        let spans: Vec<(u16, u16, u16)> = if answer["valid"] == true {
+            answer["spans"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|s| {
+                    Some((
+                        s["x"].as_u64()? as u16,
+                        s["y"].as_u64()? as u16,
+                        s["len"].as_u64()? as u16,
+                    ))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if spans.is_empty() {
+            self.set_link_cursor(false);
+            if self.hover_link.take().is_some() {
+                self.force_dirty = true;
+            }
+        } else {
+            let target = (answer["source"] == "osc8")
+                .then(|| answer["url"].as_str().map(super::links::link_target))
+                .flatten();
+            self.hover_link = Some(HoverLink {
+                session,
+                url: answer["url"].as_str().unwrap_or("").to_owned(),
+                target,
+                spans,
+            });
+            self.set_link_cursor(true);
+            self.force_dirty = true;
+        }
+    }
+
+    fn clear_hover_link(&mut self) {
+        self.link_probe = None;
+        if self.hover_link.take().is_some() {
+            self.set_link_cursor(false);
+            self.force_dirty = true;
+        }
+    }
+
+    fn set_link_cursor(&self, on: bool) {
+        if let Some(window) = &self.window {
+            window.set_cursor(if on {
+                winit::window::CursorIcon::Pointer
+            } else {
+                winit::window::CursorIcon::Default
+            });
+        }
+    }
+
+    /// The valid link under a cell, if any (for opening it on release).
+    pub(super) fn link_url_at(&self, session: &str, x: u16, y: u16) -> Option<String> {
+        let answer = self.call("session.link_at", json!({"session":session,"x":x,"y":y}));
+        (answer["valid"] == true)
+            .then(|| answer["url"].as_str().map(str::to_owned))
+            .flatten()
+    }
+
+    /// Tab strip drag: follows the pointer and remembers the tab it is over.
+    pub(super) fn update_tab_drag(&mut self) {
+        let point = self.logical_pointer();
+        let Some(drag) = &self.tab_drag else {
+            return;
+        };
+        let moved = drag.moved
+            || (drag.start[0] - point[0]).abs() + (drag.start[1] - point[1]).abs() >= 5.0;
+        let slots = Toolbar::new(self, self.geometry().viewport[2]).tab_slots();
+        let tabs = active_workspace_tabs(&self.last_layout);
+        let to = moved
+            .then(|| tab_drop_index(&slots, point[0]))
+            .flatten()
+            .and_then(|id| tabs.iter().position(|t| t["id"] == id));
+        if let Some(drag) = &mut self.tab_drag {
+            drag.moved = moved;
+            drag.to = to;
+        }
+        self.force_dirty = true;
+    }
+
+    pub(super) fn finish_tab_drag(&mut self) {
+        let Some(drag) = self.tab_drag.take() else {
+            return;
+        };
+        self.force_dirty = true;
+        if let (true, Some(to)) = (drag.moved, drag.to) {
+            let from = active_workspace_tabs(&self.last_layout)
+                .iter()
+                .position(|t| t["id"] == drag.tab);
+            if from != Some(to) {
+                self.action("tab.reorder", json!({"tab":drag.tab,"index":to}));
+            }
+        }
+        self.sync();
+    }
+}
+
+/// The tab the pointer is over, or the nearest end tab when it is past either side.
+pub(super) fn tab_drop_index(slots: &[(Rect, String)], x: f32) -> Option<&str> {
+    let first = slots.first()?;
+    let last = slots.last()?;
+    if x < first.0[0] {
+        return Some(&first.1);
+    }
+    if x >= last.0[0] + last.0[2] {
+        return Some(&last.1);
+    }
+    slots
+        .iter()
+        .find(|(rect, _)| x >= rect[0] && x < rect[0] + rect[2] + 4.0)
+        .map(|(_, id)| id.as_str())
+}
+
+fn tab_has_panes(tab: &Value) -> bool {
+    fn any(node: &Value) -> bool {
+        node["pane"].is_string()
+            || (node["type"] == "split" && (any(&node["a"]) || any(&node["b"])))
+    }
+    any(&tab["root"])
+}
+
+/// Tabs left without a pane, in workspaces that have another tab to show.
+pub(super) fn empty_tabs_with_siblings(layout: &Value) -> Vec<String> {
+    layout["model"]["workspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|w| w["tabs"].as_array())
+        .filter(|tabs| tabs.len() > 1)
+        .flatten()
+        .filter(|tab| !tab_has_panes(tab))
+        .filter_map(|tab| tab["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// No pane is left in any workspace.
+pub(super) fn layout_is_empty(layout: &Value) -> bool {
+    !layout["model"]["workspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|w| w["tabs"].as_array())
+        .flatten()
+        .any(tab_has_panes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typing_goes_to_the_selected_group_only_when_the_focused_pane_is_in_it() {
+        let views = [("p1", "s1"), ("p2", "s2"), ("p3", "s3")];
+        let none = HashSet::new();
+        assert_eq!(input_targets(&views, &none, "p2"), vec!["s2"]);
+        let all: HashSet<&str> = ["p1", "p2", "p3"].into();
+        assert_eq!(input_targets(&views, &all, "p2"), vec!["s1", "s2", "s3"]);
+        // Selected panes elsewhere do not capture typing in an unselected one.
+        let two: HashSet<&str> = ["p1", "p3"].into();
+        assert_eq!(input_targets(&views, &two, "p2"), vec!["s2"]);
+        // One selected pane is not a broadcast.
+        let one: HashSet<&str> = ["p2"].into();
+        assert_eq!(input_targets(&views, &one, "p2"), vec!["s2"]);
+        // A selected pane that is not shown is left out.
+        let hidden: HashSet<&str> = ["p1", "p2", "gone"].into();
+        assert_eq!(input_targets(&views, &hidden, "p1"), vec!["s1", "s2"]);
+        assert!(input_targets(&views, &none, "missing").is_empty());
+    }
+
+    #[test]
+    fn mouse_belongs_to_the_program_unless_shift_selects() {
+        assert!(mouse_goes_to_program(true, false));
+        assert!(!mouse_goes_to_program(true, true));
+        assert!(!mouse_goes_to_program(false, false));
+        assert!(!mouse_goes_to_program(false, true));
+    }
+
+    #[test]
+    fn pane_move_needs_the_platform_modifier() {
+        let m = |ctrl, shift, logo| Mods {
+            ctrl,
+            alt: false,
+            shift,
+            logo,
+        };
+        assert!(pane_move_gesture(true, m(false, false, true)));
+        assert!(!pane_move_gesture(true, m(false, false, false)));
+        assert!(pane_move_gesture(false, m(true, true, false)));
+        assert!(!pane_move_gesture(false, m(true, false, false)));
+    }
+
+    #[test]
+    fn tab_drop_picks_the_tab_under_the_pointer_or_the_nearest_end() {
+        let slots = vec![
+            ([10.0, 6.0, 100.0, 39.0], "a".to_owned()),
+            ([114.0, 6.0, 100.0, 39.0], "b".to_owned()),
+            ([218.0, 6.0, 100.0, 39.0], "c".to_owned()),
+        ];
+        assert_eq!(tab_drop_index(&slots, 0.0), Some("a"));
+        assert_eq!(tab_drop_index(&slots, 60.0), Some("a"));
+        assert_eq!(tab_drop_index(&slots, 112.0), Some("a"));
+        assert_eq!(tab_drop_index(&slots, 150.0), Some("b"));
+        assert_eq!(tab_drop_index(&slots, 300.0), Some("c"));
+        assert_eq!(tab_drop_index(&slots, 900.0), Some("c"));
+        assert_eq!(tab_drop_index(&[], 5.0), None);
+    }
+
+    #[test]
+    fn script_chords_parse_like_the_docs() {
+        let (mods, key) = parse_chord("Cmd+Shift+]").unwrap();
+        assert!(mods.logo && mods.shift && !mods.ctrl);
+        assert_eq!(key, BaseKey::Char(']'));
+        let (mods, key) = parse_chord("Ctrl+Alt+Up").unwrap();
+        assert!(mods.ctrl && mods.alt);
+        assert_eq!(key, BaseKey::Up);
+        assert_eq!(parse_chord("F11").unwrap().1, BaseKey::F11);
+        assert!(parse_chord("Cmd+Banana").is_none());
+        assert!(parse_chord("Cmd+Shift").is_none());
+    }
+
+    #[test]
+    fn base_keys_ignore_shift_and_case() {
+        assert_eq!(
+            base_key(&WinitKey::Character("}".into())),
+            Some(BaseKey::Char(']'))
+        );
+        assert_eq!(
+            base_key(&WinitKey::Character("D".into())),
+            Some(BaseKey::Char('d'))
+        );
+        assert_eq!(
+            base_key(&WinitKey::Named(NamedKey::PageUp)),
+            Some(BaseKey::PageUp)
+        );
+        assert_eq!(base_key(&WinitKey::Named(NamedKey::Enter)), None);
+    }
+}

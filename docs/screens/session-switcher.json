@@ -1,0 +1,8 @@
+[
+  {"action":"tab.create","params":{"name":"Build"}},
+  {"action":"tab.create","params":{"name":"Logs"}},
+  {"wait_ms":160},
+  {"mouse":"down","x":151,"y":25},
+  {"mouse":"up","x":151,"y":25},
+  {"snapshot":"docs/screens/25-session-switcher.png"}
+]

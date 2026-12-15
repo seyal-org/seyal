@@ -1,0 +1,533 @@
+//! Labels, rename, metadata with TTL, bounded reads and the report-file channel
+//! (AGT-004, AGT-005, AGT-014, AGT-022, AGT-023).
+//!
+//! Metadata is a separate, claimed namespace. It is never an input to lifecycle state, and keys
+//! that look like state are refused outright.
+
+use crate::sync::LockExt;
+use std::{
+    collections::BTreeMap,
+    io::{Read, Seek, SeekFrom},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+
+use super::{Meta, manifest::redact, req_str, sanitize};
+use crate::{
+    agent::{Report, State, valid_name},
+    proto::ErrorBody,
+    runtime::{CallResult, Runtime, err, screen_text},
+};
+
+const MAX_LABELS: usize = 16;
+const MAX_META: usize = 24;
+const MAX_TTL: Duration = Duration::from_secs(24 * 3600);
+const RESERVED: &[&str] = &[
+    "state",
+    "status",
+    "lifecycle",
+    "approved",
+    "approval",
+    "blocked",
+    "done",
+    "success",
+    "result",
+];
+const MAX_READ_LINES: usize = 200;
+const MAX_HISTORY_LINES: usize = 2000;
+const MAX_READ_BYTES: usize = 256 * 1024;
+
+/// Blank rows at the bottom of the live screen (the history text includes them).
+fn trailing_blank_rows(s: &crate::engine::api::Screen) -> u64 {
+    let text = screen_text(s);
+    let lines: Vec<&str> = text.lines().collect();
+    let used = lines
+        .iter()
+        .rposition(|l| !l.trim().is_empty())
+        .map_or(0, |i| i + 1);
+    (s.rows.len().saturating_sub(used)) as u64
+}
+const REPORT_READ: u64 = 64 * 1024;
+
+fn key_ok(k: &str) -> bool {
+    !k.is_empty()
+        && k.len() <= 32
+        && k.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.'))
+}
+
+impl Runtime {
+    pub(crate) fn meta_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
+        Some(match m {
+            "agent.label" => self.x_label(p),
+            "agent.rename" => self.x_rename(p),
+            "agent.describe" => self.x_describe(p),
+            "agent.meta" => self.x_meta(p),
+            "agent.read" => self.x_read(p),
+            _ => return None,
+        })
+    }
+
+    fn x_label(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let sid = self.x_session(name)?;
+        // Validate everything before applying anything.
+        let mut sets: Vec<(String, Option<String>)> = vec![];
+        if let Some(o) = p["labels"].as_object() {
+            for (k, v) in o {
+                if !key_ok(k) {
+                    return Err(err("invalid_params", format!("bad label key {k}")));
+                }
+                match v {
+                    Value::Null => sets.push((k.clone(), None)),
+                    Value::String(s) => sets.push((k.clone(), Some(sanitize(s, 64, false)))),
+                    _ => return Err(err("invalid_params", "label values are strings or null")),
+                }
+            }
+        }
+        let alias = match p.get("alias") {
+            Some(Value::Null) => Some(None),
+            Some(Value::String(s)) => Some(Some(sanitize(s, 48, false))),
+            None => None,
+            _ => return Err(err("invalid_params", "alias is a string or null")),
+        };
+        let private = p["private"].as_bool();
+        self.x_per(name, &sid, |per| {
+            let mut labels = per.labels.clone();
+            for (k, v) in sets {
+                match v {
+                    Some(v) => {
+                        labels.insert(k, v);
+                    }
+                    None => {
+                        labels.remove(&k);
+                    }
+                }
+            }
+            if labels.len() > MAX_LABELS {
+                return Err(err("limit", format!("at most {MAX_LABELS} labels")));
+            }
+            per.labels = labels;
+            if let Some(a) = alias {
+                per.alias = a;
+            }
+            if let Some(b) = private {
+                per.private = b;
+            }
+            Ok(
+                json!({"agent": name, "alias": per.alias, "labels": per.labels, "private": per.private}),
+            )
+        })
+    }
+
+    fn x_rename(self: &Arc<Self>, p: &Value) -> CallResult {
+        let from = req_str(p, "agent")?;
+        let to = req_str(p, "to")?;
+        if !valid_name(to) {
+            return Err(err(
+                "invalid_params",
+                "name must match [a-z][a-z0-9_-]{0,31}",
+            ));
+        }
+        {
+            let mut a = self.agents.locked();
+            if a.contains_key(to) {
+                return Err(err("conflict", format!("agent {to} already exists")));
+            }
+            let mut ag = a
+                .remove(from)
+                .ok_or_else(|| err("not_found", format!("no agent {from}")))?;
+            ag.name = to.to_string();
+            a.insert(to.to_string(), ag);
+            for c in a.values_mut().filter(|c| c.parent.as_deref() == Some(from)) {
+                c.parent = Some(to.to_string());
+            }
+            // A grant's agent keeps belonging to the grant under its new name (F09): renaming
+            // is not a way out of revocation. (Lock order: agents, then tokens; nothing takes
+            // them the other way round.)
+            for list in self.rx.tokens.locked().owned.values_mut() {
+                for e in list.iter_mut().filter(|e| e.0 == "agent" && e.1 == from) {
+                    e.1 = to.to_string();
+                }
+            }
+        }
+        self.x_inner(|i| {
+            if let Some(v) = i.per.remove(from) {
+                i.per.insert(to.to_string(), v);
+            }
+            if let Some(v) = i.mail.remove(from) {
+                i.mail.insert(to.to_string(), v);
+            }
+            for t in i.tasks.values_mut() {
+                if t.parent == from {
+                    t.parent = to.into();
+                }
+                if t.child == from {
+                    t.child = to.into();
+                }
+            }
+            for f in i.fans.values_mut() {
+                for a in f.attempts.iter_mut().filter(|a| a.agent == from) {
+                    a.agent = to.into();
+                }
+            }
+        });
+        self.emit("agent.renamed", json!({"from": from, "to": to}));
+        Ok(json!({"agent": to, "was": from}))
+    }
+
+    fn x_meta(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let sid = self.x_session(name)?;
+        let seq = p["seq"].as_u64().unwrap_or(0);
+        let ttl = p["ttl_ms"]
+            .as_u64()
+            .map(Duration::from_millis)
+            .unwrap_or(Duration::from_secs(3600))
+            .min(MAX_TTL);
+        let patch = p["set"]
+            .as_object()
+            .ok_or_else(|| err("invalid_params", "set must be an object"))?;
+        let mut ops: Vec<(String, Option<Value>)> = vec![];
+        for (k, v) in patch {
+            if !key_ok(k) {
+                return Err(err("invalid_params", format!("bad key {k}")));
+            }
+            if RESERVED.contains(&k.as_str()) {
+                return Err(err(
+                    "reserved_key",
+                    format!("{k} is lifecycle vocabulary; metadata cannot carry state or approval"),
+                ));
+            }
+            ops.push((
+                k.clone(),
+                match v {
+                    Value::Null => None,
+                    Value::String(s) => Some(json!(sanitize(s, 256, false))),
+                    Value::Bool(_) => Some(v.clone()),
+                    Value::Number(n) if n.as_f64().is_some_and(|f| f.is_finite() && f >= 0.0) => {
+                        Some(v.clone())
+                    }
+                    _ => {
+                        return Err(err(
+                            "invalid_params",
+                            format!("{k}: only string, bool or non-negative number"),
+                        ));
+                    }
+                },
+            ));
+        }
+        self.x_per(name, &sid, |per| {
+            if seq != 0 && seq <= per.meta_seq {
+                return Ok(json!({"applied": false, "reason": "stale seq", "source": "claimed"}));
+            }
+            let now = Instant::now();
+            let mut next: BTreeMap<String, Meta> = std::mem::take(&mut per.meta);
+            next.retain(|_, m| m.expires.is_none_or(|e| e > now));
+            for (k, v) in ops {
+                match v {
+                    Some(value) => {
+                        next.insert(
+                            k,
+                            Meta {
+                                value,
+                                expires: Some(now + ttl),
+                            },
+                        );
+                    }
+                    None => {
+                        next.remove(&k);
+                    }
+                }
+            }
+            if next.len() > MAX_META {
+                // Refuse the whole patch; keep the previous (expired-pruned) set.
+                return Err(err(
+                    "limit",
+                    format!("at most {MAX_META} metadata keys; remove some with null"),
+                ));
+            }
+            per.meta = next;
+            if seq != 0 {
+                per.meta_seq = seq;
+            }
+            Ok(json!({"applied": true, "keys": per.meta.len(), "source": "claimed"}))
+        })
+    }
+
+    fn x_describe(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        self.poll_reports();
+        let (v, sid) = self.x_state(name)?;
+        let unread_mail = self.x_inner(|i| {
+            i.mail
+                .get(name)
+                .map(|q| q.iter().filter(|m| !m.seen).count())
+                .unwrap_or(0)
+        });
+        let kids = self
+            .agents
+            .locked()
+            .values()
+            .filter(|a| a.parent.as_deref() == Some(name))
+            .count();
+        let inferred = {
+            let text = v["text"].as_str().unwrap_or("");
+            let kind = v["kind"].as_str().unwrap_or("");
+            self.x_inner(|i| i.manifest.active.detect(kind, text).state)
+        };
+        self.x_per(name, &sid, |per| {
+            per.meta
+                .retain(|_, m| m.expires.is_none_or(|e| e > Instant::now()));
+            let meta: BTreeMap<_, _> = per
+                .meta
+                .iter()
+                .map(|(k, m)| {
+                    (
+                        k.clone(),
+                        json!({"value": m.value, "source": "claimed",
+                        "ttl_ms_left": m.expires.map(|e| e.saturating_duration_since(Instant::now()).as_millis() as u64)}),
+                    )
+                })
+                .collect();
+            Ok(json!({"agent": name, "kind": v["kind"], "session": sid, "parent": v["parent"],
+                "state": {"value": v["state"], "source": v["source"], "inferred_from_screen": inferred},
+                "alias": per.alias, "labels": per.labels, "private": per.private,
+                "metadata": meta, "holder": per.holder,
+                "unread": per.unread, "settled": per.settled_by.as_ref().map(|(b, t)| json!({"by": b, "at_ms": t})),
+                "children": kids, "mail_unread": unread_mail,
+                "queued_replies": per.queue.iter().filter(|q| q.status == "queued").count(),
+                "reports_rejected": per.reports_rejected}))
+        })
+    }
+
+    fn x_read(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let (_, sid) = self.x_state(name)?;
+        if self.x_per(name, &sid, |per| per.private) {
+            return Err(err("private", "this agent's output is marked private"));
+        }
+        let styled = match p["format"].as_str().unwrap_or("plain") {
+            "plain" => false,
+            "ansi" => true,
+            f => {
+                return Err(err("unsupported", format!("format {f}; use plain or ansi")));
+            }
+        };
+        let scope = p["scope"].as_str().unwrap_or("visible");
+        if !matches!(scope, "visible" | "history") {
+            return Err(err("invalid_params", "scope is visible or history"));
+        }
+        let history = scope == "history";
+        let max = if history {
+            MAX_HISTORY_LINES
+        } else {
+            MAX_READ_LINES
+        };
+        let n = (p["lines"].as_u64().unwrap_or(60) as usize).clamp(1, max);
+        let back = p["back"].as_u64().unwrap_or(0);
+        let unwrap = p["unwrap"].as_bool().unwrap_or(false);
+        let session = self.get(&sid)?;
+        let snap = session.snapshot();
+        let (mut plain, total) = if history || unwrap {
+            // `back` counts lines above the bottom of the whole scrollback; the screen's own
+            // blank tail is skipped so the last real output is what `back: 0` returns.
+            let tail = trailing_blank_rows(&snap.screen);
+            session
+                .history_text(back + tail, n, false, unwrap)?
+                .ok_or_else(|| err("unavailable", "the terminal could not provide history"))?
+        } else {
+            let text = screen_text(&snap.screen);
+            let mut lines: Vec<&str> = text.lines().collect();
+            while lines.last().is_some_and(|l| l.trim().is_empty()) {
+                lines.pop();
+            }
+            let start = lines.len().saturating_sub(n);
+            (lines[start..].join("\n"), 0)
+        };
+        if plain.len() > MAX_READ_BYTES {
+            let mut cut = plain.len() - MAX_READ_BYTES;
+            while !plain.is_char_boundary(cut) {
+                cut += 1;
+            }
+            plain = plain[cut..].to_string();
+        }
+        let (mut out, mut count) = (plain.clone(), 0);
+        if p["redact"].as_bool().unwrap_or(true) {
+            let (o, c) = redact(&out);
+            out = o;
+            count = c;
+        }
+        let mut format = "plain";
+        let mut downgraded = false;
+        if styled {
+            if count > 0 {
+                // Escape sequences can split a secret so redaction would miss it: never emit styled
+                // text for output that contained something redacted.
+                downgraded = true;
+            } else {
+                let tail = if history || unwrap {
+                    trailing_blank_rows(&snap.screen)
+                } else {
+                    0
+                };
+                let (txt, _) = if history || unwrap {
+                    session
+                        .history_text(back + tail, n, true, unwrap)?
+                        .ok_or_else(|| {
+                            err("unavailable", "the terminal could not provide history")
+                        })?
+                } else {
+                    (crate::terminal::capture::ansi(&snap.screen), 0)
+                };
+                if p["redact"].as_bool().unwrap_or(true) && redact(&txt).1 > 0 {
+                    downgraded = true;
+                } else {
+                    out = txt;
+                    format = "ansi";
+                }
+            }
+        }
+        let lines = out.lines().count();
+        Ok(
+            json!({"agent": name, "format": format, "format_downgraded": downgraded, "text": out,
+            "lines": lines, "redacted": count > 0, "redactions": count, "source": "observed",
+            "scope": scope, "unwrapped": unwrap, "back": back, "total_lines": total,
+            "history_lines_available": snap.screen.scroll.history, "exited": snap.exited}),
+        )
+    }
+
+    /// Applies new lines from every agent's report file (bounded, validated).
+    pub(crate) fn poll_reports(self: &Arc<Self>) {
+        let names: Vec<String> = self.x_inner(|i| i.per.keys().cloned().collect());
+        for n in names {
+            let _ = self.poll_report(&n, None);
+        }
+    }
+
+    pub(crate) fn poll_report(
+        self: &Arc<Self>,
+        name: &str,
+        expected: Option<&str>,
+    ) -> Result<(), ErrorBody> {
+        let sid = self.x_session(name)?;
+        self.check_agent_session(name, &sid, expected)?;
+        let Some((path, saved_offset, token)) = self.x_inner(|i| {
+            i.per
+                .get(name)
+                .filter(|p| p.session == sid)
+                .map(|p| (p.report_path.clone(), p.report_offset, p.token.clone()))
+        }) else {
+            return Ok(());
+        };
+        // The same channel arrives in-band as OSC 7501; the token still has to match.
+        if let Ok(session) = self.get(&sid) {
+            for body in session.take_status().iter().take(64) {
+                self.apply_report(name, &sid, &token, body);
+            }
+        }
+        let Some(path) = path else { return Ok(()) };
+        let Ok(mut f) = std::fs::File::open(&path) else {
+            return Ok(());
+        };
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        let off = if len < saved_offset { 0 } else { saved_offset };
+        if len == off {
+            return Ok(());
+        }
+        // Read at most REPORT_READ bytes; a longer backlog is skipped to its tail.
+        let start = if len - off > REPORT_READ {
+            len - REPORT_READ
+        } else {
+            off
+        };
+        let _ = f.seek(SeekFrom::Start(start));
+        let mut buf = vec![];
+        let _ = f.take(REPORT_READ).read_to_end(&mut buf);
+        // Only complete lines; the partial tail is re-read next time.
+        let end = buf
+            .iter()
+            .rposition(|b| *b == b'\n')
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        let consumed = start + end as u64;
+        let text = String::from_utf8_lossy(&buf[..end]).to_string();
+        for line in text.lines().take(64) {
+            self.apply_report(name, &sid, &token, line);
+        }
+        self.x_inner(|i| {
+            if let Some(p) = i.per.get_mut(name).filter(|p| p.session == sid)
+                && p.report_offset == saved_offset
+            {
+                p.report_offset = consumed;
+            }
+        });
+        Ok(())
+    }
+
+    /// Validates one report (a file line or an OSC 7501 body) and applies it.
+    fn apply_report(self: &Arc<Self>, name: &str, sid: &str, token: &str, line: &str) {
+        let mut agents = self.agents.locked();
+        let Some(agent) = agents.get_mut(name).filter(|a| a.session == sid) else {
+            return;
+        };
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            self.x_inner(|i| {
+                if let Some(p) = i.per.get_mut(name).filter(|p| p.session == sid) {
+                    p.reports_rejected += 1;
+                }
+            });
+            return;
+        };
+        let ok_token = v["token"].as_str() == Some(token);
+        let state = match v["state"].as_str() {
+            Some("idle") => State::Idle,
+            Some("working") => State::Working,
+            Some("blocked") => State::Blocked,
+            Some("done") => State::Done,
+            _ => State::Unknown,
+        };
+        let seq = v["seq"].as_u64().unwrap_or(0);
+        let accepted = self.x_inner(|i| {
+            let Some(p) = i.per.get_mut(name).filter(|p| p.session == sid) else {
+                return false;
+            };
+            if !ok_token || state == State::Unknown || seq == 0 || seq <= p.report_seq {
+                p.reports_rejected += 1;
+                return false;
+            }
+            // Lifecycle: nothing follows done except done.
+            if p.report_done && state != State::Done {
+                p.reports_rejected += 1;
+                return false;
+            }
+            p.report_seq = seq;
+            p.report_done = state == State::Done;
+            if let Some(t) = v["turn"].as_str() {
+                let t = sanitize(t, 64, false);
+                p.turn = (!t.is_empty()).then_some(t);
+            }
+            if v["ack"] == "cancel" {
+                p.cancel_acked = true;
+            }
+            true
+        });
+        if accepted {
+            let msg = v["message"].as_str().map(|m| sanitize(m, 200, false));
+            if let Some(m) = &msg {
+                crate::agents::integ::thread_push(self, name, "reported", "reply", m);
+            }
+            // The file/OSC sequence is validated separately from agent.report's sequence.
+            agent.report = Some(Report {
+                state,
+                message: msg,
+                seq: 0,
+                at: Instant::now(),
+            });
+            drop(agents);
+            self.note_reported(name, sid, state);
+        }
+    }
+}

@@ -1,0 +1,512 @@
+use super::*;
+
+impl App {
+    pub(super) fn set_overlay(&mut self, next: Overlay) {
+        if next == self.overlay {
+            return;
+        }
+        if next == Overlay::None {
+            *self.drawn_approval.borrow_mut() = None;
+            self.attention_focused = false;
+            self.attention_query.clear();
+            self.attention_shown_at = None;
+            if self.motion_allowed() && self.overlay != Overlay::None {
+                self.popover_transition = Some((Instant::now(), false));
+            } else {
+                self.overlay = Overlay::None;
+                self.popover_transition = None;
+            }
+        } else {
+            self.overlay = next;
+            if next == Overlay::Attention {
+                self.attention_shown_at = Some(Instant::now());
+            }
+            self.popover_transition = self.motion_allowed().then_some((Instant::now(), true));
+        }
+        self.force_dirty = true;
+    }
+    /// A click on a link in output: web links open, file links are only ever revealed, and the
+    /// outcome is shown (see `links.rs`).
+    pub(super) fn activate_link(&mut self, url: &str) {
+        self.result = Some((super::links::activate(url), Instant::now()));
+        self.force_dirty = true;
+    }
+    /// Asks for a workspace name; the new workspace takes focus and starts with one terminal.
+    pub(super) fn new_workspace_prompt(&mut self) {
+        self.ask_workspace_name("workspace.create", json!({"focus":true}), String::new());
+    }
+    /// Asks for the active workspace's new name, starting from the current one.
+    pub(super) fn rename_workspace_prompt(&mut self) {
+        let current = self.active_workspace_name();
+        self.ask_workspace_name(
+            "workspace.rename",
+            json!({"workspace":self.workspace}),
+            current,
+        );
+    }
+    pub(super) fn active_workspace_name(&self) -> String {
+        self.last_layout["model"]["workspaces"]
+            .as_array()
+            .and_then(|all| all.iter().find(|w| w["id"] == self.workspace.as_str()))
+            .and_then(|w| w["name"].as_str())
+            .unwrap_or("")
+            .to_owned()
+    }
+    fn ask_workspace_name(&mut self, action: &str, preset: Value, initial: String) {
+        self.set_overlay(Overlay::Palette);
+        self.param_fields = parse_param_fields("{name}");
+        self.param_index = 0;
+        self.param_values = preset.as_object().cloned().unwrap_or_default();
+        self.pending_action = Some(action.to_owned());
+        self.query = initial;
+        self.selected = 0;
+        self.force_dirty = true;
+    }
+    /// The workspace menu behind the sidebar's workspace card: the workspace actions, in the palette.
+    pub(super) fn open_workspace_menu(&mut self) {
+        self.pending_action = None;
+        self.param_fields.clear();
+        self.reset_palette_items();
+        self.query = "workspace".into();
+        self.selected = 0;
+        self.set_overlay(Overlay::Palette);
+        self.force_dirty = true;
+    }
+    pub(super) fn start_palette_action(&mut self, name: String, spec: &str) {
+        match name.as_str() {
+            "workspace.create" => return self.new_workspace_prompt(),
+            "workspace.rename" => return self.rename_workspace_prompt(),
+            _ => {}
+        }
+        // A tab or agent entry runs its own action at once.
+        if let Some(run) = self
+            .actions
+            .iter()
+            .find(|a| a["name"] == name.as_str() && a["run"].is_object())
+            .map(|a| a["run"].clone())
+        {
+            self.set_overlay(Overlay::None);
+            self.action(run["action"].as_str().unwrap_or(""), run["params"].clone());
+            return;
+        }
+        let focused_agent = self.agent_status.get(&self.focused).map(|a| a.0.clone());
+        let resolved = agent_ui::resolve(&name, &self.focused, focused_agent.as_deref());
+        let name = resolved.action;
+        self.param_fields = parse_param_fields(spec);
+        self.param_index = 0;
+        self.param_values.clear();
+        self.param_values.extend(resolved.preset);
+        if self.param_fields.is_empty() {
+            self.launch_action(name, json!({}));
+            self.set_overlay(Overlay::None);
+        } else {
+            self.pending_action = Some(name);
+            self.query.clear();
+            self.force_dirty = true;
+            self.confirm_if_next_is_confirm();
+        }
+    }
+    pub(super) fn open_palette_for(&mut self, name: &str) {
+        let spec = self
+            .actions
+            .iter()
+            .find(|a| a["name"] == name)
+            .and_then(|a| a["params"].as_str())
+            .unwrap_or("{}")
+            .to_owned();
+        self.set_overlay(Overlay::Palette);
+        self.start_palette_action(name.to_owned(), &spec);
+    }
+    pub(super) fn confirm_action(&mut self, name: &str, target_key: &str, target: &str) {
+        self.open_confirm(name, json!({ target_key: target }));
+    }
+    /// Asks before a destructive action runs; accepting the card runs it with `confirm: true`.
+    pub(super) fn open_confirm(&mut self, name: &str, params: Value) {
+        self.pending_action = None;
+        self.param_fields.clear();
+        self.param_values.clear();
+        self.refresh_layout();
+        let rt = self.rt.clone();
+        let running = move |session: &str| {
+            let v = rt
+                .call("session.foreground", json!({"session":session}))
+                .ok()?;
+            (v["running"] == true)
+                .then(|| v["name"].as_str().map(str::to_owned))
+                .flatten()
+        };
+        let rt = self.rt.clone();
+        let impact = move |target: &Value| rt.call("agent.close_impact", target.clone()).ok();
+        let card = confirm::describe(name, &params, &self.last_layout, &running, &impact);
+        // "Don't ask again" was chosen earlier for this kind and nothing is running: just do it.
+        if let Some(kind) = card.remember
+            && self.call("settings.get", json!({"key":format!("confirm.{kind}")}))["value"] == false
+        {
+            self.launch_action(card.action.clone(), card.accepted_params());
+            self.force_dirty = true;
+            return;
+        }
+        self.confirm = Some(card);
+        self.set_overlay(Overlay::Confirm);
+        self.force_dirty = true;
+    }
+    pub(super) fn confirm_key(&mut self, key: &WinitKey) {
+        let outcome = self.confirm.as_mut().map_or(confirm::Outcome::Cancel, |c| {
+            c.key(key, self.modifiers.shift_key())
+        });
+        match outcome {
+            confirm::Outcome::Pending => self.force_dirty = true,
+            confirm::Outcome::Cancel => self.close_confirm(false),
+            confirm::Outcome::Accept => self.close_confirm(true),
+        }
+        self.sync();
+    }
+    /// The card's layout in logical pixels for the current window.
+    pub(super) fn confirm_layout(&self) -> Option<confirm::Layout> {
+        let label = &self.confirm.as_ref()?.label;
+        let [_, _, w, h] = self.geometry().viewport;
+        Some(confirm::Layout::new(w, h, label))
+    }
+    /// A click on the card: a button runs, anywhere else does nothing.
+    pub(super) fn confirm_click(&mut self) {
+        let point = self.logical_pointer();
+        let layout = self.confirm_layout();
+        if let (Some(layout), Some(card)) = (&layout, self.confirm.as_mut())
+            && card.remember.is_some()
+            && layout.checkbox_at(point)
+        {
+            card.dont_ask = !card.dont_ask;
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        match layout.and_then(|l| l.button_at(point)) {
+            Some(0) => self.close_confirm(false),
+            Some(_) => self.close_confirm(true),
+            None => {}
+        }
+        self.sync();
+    }
+    /// The pointer over a button moves the focus to it.
+    pub(super) fn confirm_hover(&mut self) {
+        let point = self.logical_pointer();
+        let button = self.confirm_layout().and_then(|l| l.button_at(point));
+        if let (Some(button), Some(c)) = (button, self.confirm.as_mut())
+            && c.focus != button
+        {
+            c.focus = button;
+            self.force_dirty = true;
+        }
+    }
+    pub(super) fn close_confirm(&mut self, accept: bool) {
+        let asked = self.confirm.take();
+        self.set_overlay(Overlay::None);
+        if accept && let Some(asked) = asked {
+            if let Some(kind) = asked.remember.filter(|_| asked.dont_ask) {
+                self.call(
+                    "settings.set",
+                    json!({"key":format!("confirm.{kind}"),"value":false}),
+                );
+            }
+            self.launch_action(asked.action.clone(), asked.accepted_params());
+        }
+        self.force_dirty = true;
+    }
+    /// The palette reached a `confirm` parameter: the card asks instead of a text box.
+    pub(super) fn confirm_if_next_is_confirm(&mut self) -> bool {
+        let Some(field) = self.param_fields.get(self.param_index) else {
+            return false;
+        };
+        if field.name != "confirm" || field.optional {
+            return false;
+        }
+        let Some(name) = self.pending_action.take() else {
+            return false;
+        };
+        let params = Value::Object(std::mem::take(&mut self.param_values));
+        self.param_fields.clear();
+        self.open_confirm(&name, params);
+        true
+    }
+    pub(super) fn confirm_focused_pane_close(&mut self) {
+        self.confirm_action("pane.close", "pane", &self.focused.clone());
+    }
+    pub(super) fn accept_param_field(&mut self) {
+        let Some(field) = self.param_fields.get(self.param_index).cloned() else {
+            return;
+        };
+        if self.query.trim().is_empty() {
+            if !field.optional {
+                self.result = Some((format!("{} is required", field.name), Instant::now()));
+                return;
+            }
+        } else {
+            let value = parse_param_value(&self.query, field.hint.as_deref());
+            self.param_values.insert(field.name, value);
+        }
+        self.query.clear();
+        self.param_index += 1;
+        if self.confirm_if_next_is_confirm() {
+            return;
+        }
+        if self.param_index >= self.param_fields.len() {
+            if let Some(name) = self.pending_action.take() {
+                let values = Value::Object(std::mem::take(&mut self.param_values));
+                let values = agent_ui::shape_params(&name, values);
+                self.launch_action(name, values);
+            }
+            self.set_overlay(Overlay::None);
+        }
+        self.force_dirty = true;
+    }
+    pub(super) fn refresh_work_page(&mut self) {
+        self.work_rows.clear();
+        match self.work_page {
+            0 => {
+                self.work_title = "Background activity · inbox reports and managed jobs".into();
+                let inbox = self.call("inbox.list", json!({"include_hidden":false, "limit": 30}));
+                for item in inbox["items"].as_array().into_iter().flatten().take(30) {
+                    self.work_rows.push(work_inbox_line(item));
+                }
+                let jobs = self.call("job.list", json!({}));
+                for job in jobs.as_array().into_iter().flatten().take(30) {
+                    self.work_rows.push(work_job_line(job));
+                }
+                if self.work_rows.is_empty() {
+                    self.work_rows
+                        .push("No recent inbox items or managed jobs".into());
+                }
+            }
+            1 | 2 => {
+                let path = std::env::current_dir()
+                    .ok()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let changes = self.call("changes.get", json!({"path":path}));
+                if changes["error"].is_string() || changes["error"].is_object() {
+                    self.work_title = "Changes unavailable".into();
+                    self.work_rows.push(
+                        changes["error"]["message"]
+                            .as_str()
+                            .or(changes["error"].as_str())
+                            .unwrap_or("No repository changes available")
+                            .to_owned(),
+                    );
+                } else if self.work_page == 1 {
+                    self.work_title = format!(
+                        "Changes · observed against {}",
+                        changes["baseline"].as_str().unwrap_or("HEAD")
+                    );
+                    for file in changes["files"].as_array().into_iter().flatten().take(50) {
+                        self.work_rows.push(work_change_line(file));
+                    }
+                    if self.work_rows.is_empty() {
+                        self.work_rows.push("No observed file changes".into());
+                    }
+                } else {
+                    self.work_title = "Review · observed diff (no decision recorded)".into();
+                    let diff = changes["diff"].as_str().unwrap_or("");
+                    self.work_rows = diff.lines().take(80).map(str::to_owned).collect();
+                    if self.work_rows.is_empty() {
+                        self.work_rows.push("No diff to review".into());
+                    }
+                }
+            }
+            _ => {}
+        }
+        self.selected = self.selected.min(self.work_rows.len().saturating_sub(1));
+    }
+    pub(super) fn refresh_search_results(&mut self) {
+        if self.query.trim().is_empty() {
+            self.search_results.clear();
+            return;
+        }
+        let response = self.call("session.search", json!({"query":self.query,"limit":100}));
+        self.search_results = pane_search_results(response);
+        self.selected = self
+            .selected
+            .min(self.search_results.len().saturating_sub(1));
+    }
+    pub(super) fn refresh_hint_results(&mut self) {
+        let mut results = Vec::new();
+        let mut sessions = HashSet::new();
+        for view in &self.views {
+            if !sessions.insert(view.session.clone()) {
+                continue;
+            }
+            let response = self.call("session.hints", json!({"session":view.session}));
+            for item in response["items"].as_array().into_iter().flatten() {
+                let mut item = item.clone();
+                item["pane"] = json!(view.pane);
+                results.push(item);
+                if results.len() >= 128 {
+                    break;
+                }
+            }
+            if results.len() >= 128 {
+                break;
+            }
+        }
+        self.hint_results = results;
+        self.selected = 0;
+    }
+}
+
+pub(super) fn hint_can_open(item: &Value) -> bool {
+    item["kind"] == "url" && item["text"].as_str().is_some_and(super::links::is_web)
+}
+pub(super) fn work_inbox_line(item: &Value) -> String {
+    format!(
+        "Inbox {} · {} [{}]",
+        item["group"].as_str().unwrap_or("unknown"),
+        item["title"].as_str().unwrap_or(""),
+        item["kind"].as_str().unwrap_or("item")
+    )
+}
+pub(super) fn work_job_line(job: &Value) -> String {
+    format!(
+        "Managed job {} · {} · exit {}",
+        job["state"].as_str().unwrap_or("unknown"),
+        job["job"].as_str().unwrap_or(""),
+        job["exit"]
+            .as_i64()
+            .map_or("unknown".into(), |n| n.to_string())
+    )
+}
+pub(super) fn work_change_line(file: &Value) -> String {
+    format!(
+        "{} {}",
+        file[1].as_str().unwrap_or("?"),
+        file[0].as_str().unwrap_or("")
+    )
+}
+pub(super) fn multifocus_copy_sessions(
+    layout: &Value,
+    views: &[PaneView],
+    focused: &str,
+) -> Vec<String> {
+    let selected: HashSet<&str> = layout["model"]["panes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["selected"] == true)
+        .filter_map(|p| p["id"].as_str())
+        .collect();
+    let sessions: Vec<String> = views
+        .iter()
+        .filter(|view| selected.contains(view.pane.as_str()))
+        .map(|view| view.session.clone())
+        .collect();
+    if sessions.is_empty() {
+        views
+            .iter()
+            .find(|view| view.pane == focused)
+            .map(|view| vec![view.session.clone()])
+            .unwrap_or_default()
+    } else {
+        sessions
+    }
+}
+pub(super) fn pane_search_results(response: Value) -> Vec<Value> {
+    response["results"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|result| result["kind"] == "pane")
+        .collect()
+}
+pub(super) fn search_preview(result: &Value, selected: bool) -> String {
+    format!(
+        "{} {} · {} · {}",
+        if selected { ">" } else { " " },
+        result["title"]
+            .as_str()
+            .or(result["name"].as_str())
+            .unwrap_or(""),
+        result["tab_name"].as_str().unwrap_or(""),
+        result["workspace_name"].as_str().unwrap_or("")
+    )
+}
+pub(super) fn parse_param_fields(spec: &str) -> Vec<ParamField> {
+    let body = spec.trim().trim_start_matches('{').trim_end_matches('}');
+    split_param_fields(body)
+        .into_iter()
+        .filter_map(|part| {
+            let part = part.trim();
+            if part.is_empty() {
+                return None;
+            }
+            let (name, hint) = part
+                .split_once(':')
+                .map_or((part, None), |(n, h)| (n.trim(), Some(h.trim().to_owned())));
+            let optional = name.ends_with('?');
+            Some(ParamField {
+                name: name.trim_end_matches('?').to_owned(),
+                optional,
+                hint,
+            })
+        })
+        .collect()
+}
+pub(super) fn split_param_fields(body: &str) -> Vec<&str> {
+    let mut fields = Vec::new();
+    let mut start = 0;
+    let mut depth = 0i32;
+    let mut quoted = false;
+    let mut escaped = false;
+    for (index, ch) in body.char_indices() {
+        if quoted {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                quoted = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => quoted = true,
+            '[' | '{' | '(' | '<' => depth += 1,
+            ']' | '}' | ')' | '>' => depth -= 1,
+            ',' if depth == 0 => {
+                fields.push(body[start..index].trim());
+                start = index + ch.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    if start < body.len() {
+        fields.push(body[start..].trim());
+    }
+    fields
+}
+pub(super) fn parse_param_value(input: &str, hint: Option<&str>) -> Value {
+    let text = input.trim();
+    if let Some(hint) = hint {
+        let hint = hint.trim();
+        if hint == "bool" {
+            return Value::Bool(matches!(
+                text.to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            ));
+        }
+        if (hint.starts_with("u") || hint.starts_with("i"))
+            && let Ok(n) = text.parse::<i64>()
+        {
+            return json!(n);
+        }
+        if hint.starts_with('[') {
+            if let Ok(v) = serde_json::from_str::<Value>(text) {
+                return v;
+            }
+            return Value::Array(text.split_whitespace().map(|s| json!(s)).collect());
+        }
+    }
+    if let Ok(v) = serde_json::from_str::<Value>(text) {
+        v
+    } else {
+        json!(text)
+    }
+}

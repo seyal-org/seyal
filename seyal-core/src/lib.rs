@@ -1,0 +1,113 @@
+//! seyal-core: headless execution runtime. No GUI or GPU dependencies.
+
+// A panic in the runtime takes a session, or the daemon, with it: library code returns errors, and
+// locks recover from poisoning (`sync::LockExt`). Tests may unwrap.
+#![deny(clippy::unwrap_used, clippy::expect_used)]
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
+
+/// Clears the poison on each listed mutex that has it and pushes its name to `$out`. A lock is
+/// poisoned when a thread panicked while holding it; the panic was contained, so the lock is made
+/// usable again and the repair is reported (state that operation touched may be inconsistent).
+#[macro_export]
+macro_rules! unpoison {
+    ($out:ident, $($name:literal => $m:expr),+ $(,)?) => {
+        $( if $m.is_poisoned() { $m.clear_poison(); $out.push($name); } )+
+    };
+}
+
+/// Declares modules that exist only with the `runtime` feature (see Cargo.toml).
+macro_rules! runtime_modules {
+    ($($vis:vis mod $name:ident;)*) => { $( #[cfg(feature = "runtime")] $vis mod $name; )* };
+}
+
+// Re-exports of the contract and client crates: always built, so existing paths keep working.
+pub mod client;
+pub mod engine;
+pub mod lru;
+pub mod proto;
+pub mod screen_client;
+pub mod socket;
+pub mod sync;
+/// Private roots and exact-path cleanup for unit tests (the same code as `tests/common`).
+#[cfg(all(test, feature = "runtime"))]
+#[path = "../tests/common/mod.rs"]
+mod test_support;
+
+// Runtime: the in-process execution engine.
+runtime_modules! {
+    pub mod access;
+    mod activity;
+    pub mod agent;
+    pub mod agent_cli;
+    pub mod agents;
+    mod agents_api;
+    pub mod api_schema;
+    pub mod approvals;
+    pub mod browser;
+    pub mod bulk;
+    pub mod childenv;
+    pub mod completion;
+    pub mod ctl_cfg;
+    pub mod daemon;
+    pub mod embedded;
+    pub mod events;
+    mod grant_work;
+    pub mod gitsafe;
+    pub mod hooks;
+    pub mod integrations;
+    pub mod job_spool;
+    pub mod jobs;
+    mod keyactions;
+    pub mod layout;
+    pub mod limits;
+    mod layout_api;
+    pub mod mcp;
+    mod mcp_tools;
+    mod pane_env;
+    mod pane_new;
+    mod pane_spawn;
+    pub mod paging;
+    pub mod policy;
+    pub mod statelock;
+    mod policy_table;
+    mod panel_api;
+    pub mod lockrank;
+    pub mod platform;
+    pub mod plugins;
+    pub mod persistence;
+    pub mod peer;
+    pub mod pool;
+    pub mod private;
+    pub mod profiles;
+    pub mod pty;
+    pub mod redact;
+    pub mod remote;
+    pub mod requests;
+    pub mod roots;
+    pub mod runtime;
+    pub mod schema;
+    pub mod screen_sync;
+    pub mod server;
+    pub mod security;
+    pub mod service;
+    pub mod session;
+    pub mod settings;
+    pub mod seyalctl;
+    pub mod shell_integ;
+    pub mod standalone;
+    pub mod store_schema;
+    pub(crate) mod store_writer;
+    pub mod system_theme;
+    pub mod termnav;
+    pub mod terminal;
+    pub mod themes;
+    pub mod untargeted;
+    pub mod userconfig;
+    pub mod vcs;
+    mod vcs_api;
+    pub mod work;
+    pub mod workspace;
+    mod work_api;
+    pub mod work_cli;
+    mod work_review;
+}

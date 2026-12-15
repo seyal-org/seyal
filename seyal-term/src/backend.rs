@@ -1,0 +1,517 @@
+//! Where the window gets terminals from: its own runtime (tests, `--bench`, `--snapshot`) or a
+//! service it is a client of (the normal case). Every call is a Core action either way; the
+//! screens come from the runtime's sessions, or from `screen.sync` mirrors.
+
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use crate::lock::LockExt;
+use serde_json::{Value, json};
+use seyal_client::{
+    Client, ClientError,
+    screen_client::{ImageFetch, ScreenFollower},
+};
+#[cfg(feature = "embedded")]
+use seyal_core::runtime::Runtime;
+use seyal_protocol::{
+    ErrorBody,
+    screen::{Screen, Theme},
+};
+
+pub(crate) type CallResult = Result<Value, ErrorBody>;
+
+#[derive(Clone)]
+pub(crate) enum Backend {
+    #[cfg(feature = "embedded")]
+    Local(Arc<Runtime>),
+    Remote(Arc<Remote>),
+}
+
+/// Windows name themselves with this prefix; any other client (an agent, the CLI) is not a window.
+pub(crate) const WINDOW_CLIENT_PREFIX: &str = "window-";
+
+pub(crate) struct Remote {
+    pub socket: PathBuf,
+    /// Named in `session.resize` so one window at a time sizes a terminal.
+    pub client: String,
+    conn: Mutex<Option<Client>>,
+    follower: ScreenFollower,
+}
+
+fn unavailable(message: impl std::fmt::Display) -> ErrorBody {
+    ErrorBody {
+        code: "unavailable".into(),
+        message: format!("service not reachable: {message}"),
+    }
+}
+
+impl Remote {
+    /// `wake` runs (on a worker thread) whenever a followed screen changes or the link changes.
+    /// `revive` starts the service again when it cannot be reached (it exited or crashed); the
+    /// window then shows its restored layout.
+    pub(crate) fn connect(
+        socket: PathBuf,
+        wake: impl Fn() + Send + Sync + 'static,
+        revive: impl Fn() + Send + Sync + 'static,
+    ) -> Remote {
+        let path = socket.clone();
+        Remote {
+            client: format!("{WINDOW_CLIENT_PREFIX}{}", std::process::id()),
+            conn: Mutex::new(Client::connect(&socket).ok()),
+            follower: ScreenFollower::start(
+                move || {
+                    Client::connect(&path).or_else(|_| {
+                        revive();
+                        Client::connect(&path)
+                    })
+                },
+                wake,
+            ),
+            socket,
+        }
+    }
+
+    /// Another name for this window (two windows of one process, in tests).
+    #[cfg(test)]
+    pub fn named(mut self, client: String) -> Remote {
+        self.client = client;
+        self
+    }
+
+    fn call(&self, method: &str, params: Value) -> CallResult {
+        let mut guard = self.conn.locked();
+        // One retry on a fresh connection: the service may have restarted since the last call.
+        for attempt in 0..2 {
+            if guard.is_none() {
+                match Client::connect(&self.socket) {
+                    Ok(c) => *guard = Some(c),
+                    Err(e) => return Err(unavailable(e)),
+                }
+            }
+            let Some(client) = guard.as_mut() else {
+                return Err(unavailable("no connection"));
+            };
+            match client.call_checked(method, params.clone()) {
+                Ok(answer) => return answer,
+                Err(e) => {
+                    *guard = None;
+                    // Only a definite link failure (the request was never fully sent) is retried.
+                    // After a lost reply, or a reply that broke the protocol, the request may
+                    // have run: sending it again could repeat a non-idempotent action (pane.new,
+                    // session.write, job.start), so the caller gets the error instead.
+                    if !matches!(e, ClientError::Link(_)) || attempt == 1 {
+                        return Err(unavailable(e));
+                    }
+                }
+            }
+        }
+        unreachable!("the loop returns on its last attempt")
+    }
+}
+
+#[cfg_attr(
+    not(feature = "embedded"),
+    allow(
+        irrefutable_let_patterns,
+        reason = "the service-only build has the Remote variant alone"
+    )
+)]
+impl Backend {
+    pub(crate) fn call(&self, method: &str, params: Value) -> CallResult {
+        match self {
+            #[cfg(feature = "embedded")]
+            Backend::Local(rt) => rt.call_within_class(method, params),
+            Backend::Remote(r) => r.call(method, params),
+        }
+    }
+
+    /// The latest screen of a session and its generation.
+    pub(crate) fn screen(&self, session: &str) -> Option<(Arc<Screen>, u64)> {
+        match self {
+            #[cfg(feature = "embedded")]
+            Backend::Local(rt) => rt.session(session).map(|s| {
+                let snap = s.snapshot();
+                (snap.screen, snap.generation)
+            }),
+            // Before its first frame a followed terminal is an empty screen, as a new one is
+            // in a window's own runtime: it can be laid out and sized at once.
+            Backend::Remote(r) => r
+                .follower
+                .held(session)
+                .map(|h| (h.screen, h.generation))
+                .or_else(|| r.follower.follows(session).then(|| (Arc::default(), 0))),
+        }
+    }
+
+    pub(crate) fn generation(&self, session: &str) -> Option<u64> {
+        match self {
+            #[cfg(feature = "embedded")]
+            Backend::Local(rt) => rt.session(session).map(|s| s.generation()),
+            Backend::Remote(r) => r
+                .follower
+                .generation(session)
+                .or_else(|| r.follower.follows(session).then_some(0)),
+        }
+    }
+
+    /// True once the terminal has the theme.
+    pub(crate) fn set_theme(&self, session: &str, theme: Option<Theme>) -> bool {
+        match self {
+            #[cfg(feature = "embedded")]
+            Backend::Local(rt) => rt.session(session).is_some_and(|s| {
+                s.set_theme(theme);
+                true
+            }),
+            Backend::Remote(r) => r
+                .call("session.theme", json!({"session": session, "theme": theme}))
+                .is_ok(),
+        }
+    }
+
+    /// The runtime of a window that hosts its own (tests, `--snapshot`, `--local`).
+    #[cfg(feature = "embedded")]
+    pub(crate) fn local(&self) -> Option<&Arc<Runtime>> {
+        match self {
+            Backend::Local(rt) => Some(rt),
+            Backend::Remote(_) => None,
+        }
+    }
+
+    /// The sessions the window shows; a service sends only these.
+    pub(crate) fn follow(&self, sessions: Vec<String>) {
+        if let Backend::Remote(r) = self {
+            r.follower.follow(sessions);
+        }
+    }
+
+    /// The pixels of an inline image a screen's placement names. A service's are fetched in the
+    /// background (the window is woken when they land); a window's own runtime answers at once.
+    pub(crate) fn image(&self, session: &str, id: u32, generation: u64) -> ImageFetch {
+        match self {
+            #[cfg(feature = "embedded")]
+            Backend::Local(rt) => rt
+                .session(session)
+                .and_then(|s| s.image(id).ok().flatten())
+                .map_or(ImageFetch::Failed, |i| ImageFetch::Ready(Arc::new(i))),
+            Backend::Remote(r) => r.follower.image(session, id, generation),
+        }
+    }
+
+    /// Resize call parameters: a service sizes a terminal for one named window. `cell` is the
+    /// size of a cell in pixels, which sizes inline images.
+    pub(crate) fn resize_params(
+        &self,
+        session: &str,
+        cols: u16,
+        rows: u16,
+        cell: (u32, u32),
+    ) -> Value {
+        let mut p = json!({
+            "session": session, "cols": cols, "rows": rows,
+            "cell_w": cell.0, "cell_h": cell.1,
+        });
+        if let Backend::Remote(r) = self {
+            p["client"] = json!(r.client);
+        }
+        p
+    }
+
+    /// The name a window gives a service when it sizes terminals.
+    pub(crate) fn client_name(&self) -> String {
+        match self {
+            #[cfg(feature = "embedded")]
+            Backend::Local(_) => String::new(),
+            Backend::Remote(r) => r.client.clone(),
+        }
+    }
+
+    pub(crate) fn is_remote(&self) -> bool {
+        matches!(self, Backend::Remote(_))
+    }
+
+    /// Counts service runs seen (always 0 for a window's own runtime).
+    pub(crate) fn restarts(&self) -> u64 {
+        match self {
+            #[cfg(feature = "embedded")]
+            Backend::Local(_) => 0,
+            Backend::Remote(r) => r.follower.restarts(),
+        }
+    }
+
+    pub(crate) fn events(&self) -> EventSource {
+        match self {
+            #[cfg(feature = "embedded")]
+            Backend::Local(rt) => EventSource::Local(rt.clone()),
+            Backend::Remote(r) => EventSource::Remote(r.socket.clone(), None, None),
+        }
+    }
+}
+
+/// The kind of the event standing for events the window did not receive.
+pub(crate) const GAP_KIND: &str = "events.gap";
+
+/// One `events.poll` answer (bare list or object) as the list the window applies, with `*after`
+/// advanced by a [`seyal_protocol::Cursor`] so it can never stand still: an explicit gap (the
+/// window stalled past the service's bounded history), or a hole in the sequence (embedded
+/// answers carry no gap flag), moves `*after` to what the service holds now and yields one
+/// `events.gap` event, on which the window reloads its state instead of missing changes silently.
+pub(crate) fn normalize_poll(v: &Value, after: &mut u64) -> Value {
+    let mut cursor = seyal_protocol::Cursor {
+        last: *after,
+        boot: None,
+    };
+    let applied = cursor.apply(v);
+    if applied.error.is_some() {
+        // A refused answer must not become a tight loop.
+        std::thread::sleep(Duration::from_millis(500));
+        return Value::Null;
+    }
+    *after = cursor.last;
+    // The events as the service sent them (consumers read their own fields), minus duplicates.
+    let mut out: Vec<Value> = v
+        .get("events")
+        .unwrap_or(v)
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter(|e| {
+                    applied
+                        .fresh
+                        .iter()
+                        .any(|f| Some(f.seq) == e["seq"].as_u64())
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    if applied.gap {
+        out.push(json!({"seq": cursor.last, "kind": GAP_KIND}));
+    }
+    Value::Array(out)
+}
+
+/// Polls `events.poll` for one thread, on its own connection when remote.
+pub(crate) enum EventSource {
+    #[cfg(feature = "embedded")]
+    Local(Arc<Runtime>),
+    Remote(PathBuf, Option<Client>, Option<String>),
+}
+
+impl EventSource {
+    /// Events after `*after`. A new connection to a service (it may have restarted, and its
+    /// sequence numbers with it) starts over from 0.
+    pub(crate) fn poll(&mut self, after: &mut u64) -> Value {
+        match self {
+            #[cfg(feature = "embedded")]
+            EventSource::Local(rt) => rt
+                .call(
+                    "events.poll",
+                    json!({"after": *after, "timeout_ms": 30000, "limit": 128}),
+                )
+                .map_or_else(
+                    |_| {
+                        // A failed poll must not become a tight loop either.
+                        std::thread::sleep(Duration::from_millis(500));
+                        Value::Null
+                    },
+                    |v| normalize_poll(&v, after),
+                ),
+            EventSource::Remote(path, conn, boot) => {
+                if conn.is_none() {
+                    *conn = Client::connect(path).ok();
+                    *after = 0;
+                }
+                let params = json!({"after": *after, "timeout_ms": 30000, "limit": 128});
+                let Some(c) = conn.as_mut() else {
+                    std::thread::sleep(Duration::from_millis(500));
+                    return Value::Null;
+                };
+                match c.call_checked("events.poll", params) {
+                    Ok(Ok(v)) => {
+                        // Over the socket the events come with the service's boot id: a new
+                        // one means a restarted service, whose sequence numbers began again.
+                        let id = v["boot"].as_str().map(str::to_owned);
+                        if id != *boot {
+                            *boot = id;
+                            *after = 0;
+                        }
+                        normalize_poll(&v, after)
+                    }
+                    Ok(Err(_)) => {
+                        std::thread::sleep(Duration::from_millis(500));
+                        Value::Null
+                    }
+                    Err(_) => {
+                        *conn = None;
+                        std::thread::sleep(Duration::from_millis(500));
+                        Value::Null
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod poll_tests {
+    use super::*;
+
+    fn ev(seq: u64) -> Value {
+        json!({"seq": seq, "kind": "k", "data": {}})
+    }
+
+    #[test]
+    fn a_contiguous_batch_advances_the_position_without_a_gap() {
+        let mut after = 10;
+        let out = normalize_poll(
+            &json!({"events": [ev(11), ev(12)], "last_seq": 12, "gap": false, "boot": "b"}),
+            &mut after,
+        );
+        assert_eq!(after, 12);
+        assert_eq!(out.as_array().unwrap().len(), 2);
+        assert!(
+            out.as_array()
+                .unwrap()
+                .iter()
+                .all(|e| e["kind"] != GAP_KIND)
+        );
+    }
+
+    #[test]
+    fn an_evicted_gap_moves_the_position_so_the_next_poll_does_not_spin() {
+        // The window stalled past the 4096-event history: the service answers an explicit gap
+        // with no events. The position must jump to the service's last sequence.
+        let mut after = 5;
+        let gap = json!({"events": [], "last_seq": 9000, "gap": true, "gap_reason": "evicted", "boot": "b"});
+        let out = normalize_poll(&gap, &mut after);
+        assert_eq!(
+            after, 9000,
+            "the next poll asks for events after 9000, not after 5"
+        );
+        let items = out.as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            items[0]["kind"], GAP_KIND,
+            "and the window is told to reload"
+        );
+        // Polling again from there is an ordinary answer.
+        let out = normalize_poll(
+            &json!({"events": [], "last_seq": 9000, "gap": false, "boot": "b"}),
+            &mut after,
+        );
+        assert_eq!(out, json!([]));
+    }
+
+    #[test]
+    fn an_embedded_list_with_a_hole_is_reported_as_a_gap_not_swallowed() {
+        let mut after = 100;
+        let out = normalize_poll(&json!([ev(300), ev(301)]), &mut after);
+        assert_eq!(after, 301);
+        let kinds: Vec<_> = out
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["kind"].clone())
+            .collect();
+        assert_eq!(kinds, [json!("k"), json!("k"), json!(GAP_KIND)]);
+    }
+
+    #[test]
+    fn duplicates_and_a_rewind_never_move_the_position_back() {
+        let mut after = 50;
+        let out = normalize_poll(&json!([ev(49), ev(50), ev(51)]), &mut after);
+        assert_eq!((after, out.as_array().unwrap().len()), (51, 1));
+        let out = normalize_poll(
+            &json!({"events": [], "last_seq": 10, "gap": false}),
+            &mut after,
+        );
+        assert_eq!((after, out), (51, Value::Null));
+    }
+}
+
+#[cfg(test)]
+mod lost_reply_tests {
+    use super::*;
+    use seyal_protocol::{Frame, Response, read_frame, write_frame};
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// How the fake service answers `pane.new` after running it.
+    #[derive(Clone, Copy)]
+    enum Bad {
+        Drop,
+        OkWithError,
+        NotJson,
+        Oversized,
+    }
+
+    /// A service that counts runs of `pane.new`, then misbehaves; `Remote::call` must not send
+    /// the request a second time.
+    fn runs_after(how: Bad) -> u64 {
+        let dir =
+            crate::test_support::root().join(format!("sbk-{}-{}", std::process::id(), how as u8));
+        std::fs::create_dir_all(&dir).unwrap();
+        // The client refuses a socket directory open to group or others (umask 002 makes 775).
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
+        let path = dir.join("lost.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let runs = Arc::new(AtomicU64::new(0));
+        let r2 = runs.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let (Ok(mut conn), r) = (conn, r2.clone()) else {
+                    continue;
+                };
+                std::thread::spawn(move || {
+                    while let Ok(Some(Frame::Request(q))) = read_frame(&mut conn) {
+                        if q.method != "pane.new" {
+                            let _ = write_frame(&mut conn, &Response::success(q.id, json!({})));
+                            continue;
+                        }
+                        r.fetch_add(1, Ordering::SeqCst);
+                        match how {
+                            Bad::Drop => return,
+                            Bad::OkWithError => {
+                                let mut bad = Response::success(q.id, json!({}));
+                                bad.error = Some(ErrorBody::new("x", "ok and error together"));
+                                let _ = write_frame(&mut conn, &bad);
+                            }
+                            Bad::NotJson => {
+                                let body = b"this is not json";
+                                let _ = conn.write_all(&(body.len() as u32).to_be_bytes());
+                                let _ = conn.write_all(body);
+                            }
+                            Bad::Oversized => {
+                                let _ = conn.write_all(&u32::MAX.to_be_bytes());
+                            }
+                        }
+                        return;
+                    }
+                });
+            }
+        });
+        let remote = Remote::connect(path.clone(), || {}, || {});
+        let e = remote.call("pane.new", json!({})).unwrap_err();
+        assert_eq!(e.code, "unavailable");
+        let n = runs.load(Ordering::SeqCst);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+        n
+    }
+
+    #[test]
+    fn a_call_whose_reply_was_lost_or_broken_is_not_sent_again() {
+        for (name, how) in [
+            ("connection dropped", Bad::Drop),
+            ("ok reply carrying an error", Bad::OkWithError),
+            ("reply that is not json", Bad::NotJson),
+            ("oversized reply", Bad::Oversized),
+        ] {
+            assert_eq!(runs_after(how), 1, "{name}: replayed to the service");
+        }
+    }
+}

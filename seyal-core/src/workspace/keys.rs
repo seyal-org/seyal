@@ -1,0 +1,680 @@
+//! Keybinding registry (ACT-013): chord -> action, per context, with defaults, user overrides,
+//! conflict detection and persistence. Clients (the terminal, remote UIs) read it with
+//! `keys.list` and run the bound action; core never interprets key events itself here.
+
+use crate::sync::LockExt;
+use std::{collections::BTreeMap, path::Path, sync::Arc};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::runtime::{ACTIONS, CallResult, Runtime, err, params};
+
+const DEFAULTS: &[(&str, &str)] = &[
+    ("ctrl+shift+t", "tab.create"),
+    ("ctrl+shift+w", "pane.close"),
+    ("ctrl+shift+d", "pane.split"),
+    ("ctrl+shift+z", "pane.zoom"),
+];
+const NAMED: &[&str] = &[
+    "enter",
+    "tab",
+    "escape",
+    "space",
+    "backspace",
+    "delete",
+    "insert",
+    "home",
+    "end",
+    "pageup",
+    "pagedown",
+    "up",
+    "down",
+    "left",
+    "right",
+];
+const MAX_USER: usize = 512;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Binding {
+    pub action: String,
+    #[serde(default)]
+    pub params: Value,
+    /// In a mode: stay in the mode after running. Elsewhere: the chord may be pressed again
+    /// without its prefix for `keys.repeat_ms`.
+    #[serde(default)]
+    pub repeat: bool,
+}
+
+/// Where a binding came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Source {
+    Default,
+    /// From the config file's `[keys]` table.
+    Config,
+    User,
+    Preset(String),
+}
+
+impl Source {
+    pub(crate) fn name(&self) -> String {
+        match self {
+            Source::Default => "default".into(),
+            Source::Config => "config".into(),
+            Source::User => "user".into(),
+            Source::Preset(p) => format!("preset:{p}"),
+        }
+    }
+}
+
+/// Contexts that own the keyboard while active: plain keys are safe there.
+pub(crate) const MODES: &[&str] = &["focus", "tab", "pane"];
+
+/// Chord that starts prefixed sequences unless `keys.prefix` says otherwise.
+pub(crate) const DEFAULT_PREFIX: &str = "ctrl+b";
+
+/// Defaults reached after the prefix: (key, action, params JSON).
+const PREFIXED: &[(&str, &str, &str)] = &[
+    ("c", "tab.create", "null"),
+    ("x", "pane.close", "null"),
+    ("z", "pane.zoom", "null"),
+    ("d", "pane.split", r#"{"dir":"right"}"#),
+    ("s", "pane.split", r#"{"dir":"down"}"#),
+    ("n", "tab.navigate", r#"{"direction":"next"}"#),
+    ("p", "tab.navigate", r#"{"direction":"previous"}"#),
+    ("l", "tab.history", r#"{"direction":"back"}"#),
+    ("o", "pane.cycle", r#"{"direction":"next"}"#),
+    ("left", "pane.focus_directional", r#"{"direction":"left"}"#),
+    (
+        "right",
+        "pane.focus_directional",
+        r#"{"direction":"right"}"#,
+    ),
+    ("up", "pane.focus_directional", r#"{"direction":"up"}"#),
+    ("down", "pane.focus_directional", r#"{"direction":"down"}"#),
+    ("0", "tab.select", r#"{"last":true}"#),
+    ("1", "tab.select", r#"{"index":0}"#),
+    ("2", "tab.select", r#"{"index":1}"#),
+    ("3", "tab.select", r#"{"index":2}"#),
+    ("4", "tab.select", r#"{"index":3}"#),
+    ("5", "tab.select", r#"{"index":4}"#),
+    ("6", "tab.select", r#"{"index":5}"#),
+    ("7", "tab.select", r#"{"index":6}"#),
+    ("8", "tab.select", r#"{"index":7}"#),
+    ("9", "tab.select", r#"{"index":8}"#),
+];
+
+/// An entry as applied: key chord, binding and where it came from.
+pub(crate) type Effective = BTreeMap<(String, String), (Binding, Source)>;
+
+#[derive(Serialize, Deserialize)]
+struct Override {
+    context: String,
+    chord: String,
+    /// None: a default removed on purpose.
+    binding: Option<Binding>,
+    /// A preset that installed it; absent for the user's own.
+    #[serde(default)]
+    preset: Option<String>,
+}
+
+#[derive(Default)]
+pub struct Registry {
+    /// Bindings from the config file (None: a default switched off). Not persisted; the file is
+    /// the source. Sits between the defaults and the user's own overrides.
+    pub(crate) config: BTreeMap<(String, String), Option<Binding>>,
+    pub(crate) user: BTreeMap<(String, String), Option<Binding>>,
+    pub(crate) presets: BTreeMap<(String, String), String>,
+    file: Option<std::path::PathBuf>,
+    /// Stored entries that could not be used, with why (reported by `keys.doctor`).
+    pub(crate) dropped: Vec<(String, String, String)>,
+    /// The last save failed (error kind only); `core.health.write_failures` shows it.
+    pub(crate) write_error: Option<String>,
+    /// Saving is off (a panic left the bindings half-changed); the reason.
+    pub(crate) frozen: Option<String>,
+    /// A change was dropped because saving is off, and whether that was reported once.
+    change_dropped: bool,
+    drop_reported: bool,
+}
+
+#[cfg(test)]
+fn normalize(chord: &str) -> Result<String, String> {
+    normalize_in("global", chord)
+}
+
+/// Normalises a chord or sequence for a context. A plain character is accepted only where it
+/// cannot steal typing: in a mode (which owns the keyboard) or after the first step of a
+/// sequence (the first step is the prefix that was just pressed).
+pub(crate) fn normalize_in(context: &str, chord: &str) -> Result<String, String> {
+    let sequence: Vec<_> = chord.split_whitespace().collect();
+    if sequence.is_empty() || sequence.len() > 4 {
+        return Err("a key sequence must contain 1..4 chords".into());
+    }
+    let mode = MODES.contains(&context);
+    sequence
+        .into_iter()
+        .enumerate()
+        .map(|(i, c)| normalize_chord(c, mode || i > 0))
+        .collect::<Result<Vec<_>, _>>()
+        .map(|v| v.join(" "))
+}
+
+fn normalize_chord(chord: &str, plain_ok: bool) -> Result<String, String> {
+    let parts: Vec<String> = chord.split('+').map(|p| p.trim().to_lowercase()).collect();
+    let Some((key, mods)) = parts.split_last() else {
+        return Err("empty chord".into());
+    };
+    let mut seen = [false; 4];
+    for m in mods {
+        let i = match m.as_str() {
+            "ctrl" | "control" => 0,
+            "alt" | "option" => 1,
+            "shift" => 2,
+            "cmd" | "command" | "super" | "meta" => 3,
+            other => return Err(format!("unknown modifier {other:?}")),
+        };
+        seen[i] = true;
+    }
+    let function = key
+        .strip_prefix('f')
+        .is_some_and(|n| n.parse::<u8>().is_ok_and(|n| (1..=24).contains(&n)));
+    let named = NAMED.contains(&key.as_str()) || function;
+    let single = key.chars().count() == 1 && !key.chars().any(char::is_control) && key != "+";
+    if !named && !single {
+        return Err(format!("unknown key {key:?}"));
+    }
+    if single && !plain_ok && !seen[0] && !seen[1] && !seen[3] {
+        return Err(
+            "a plain character chord needs ctrl, alt or cmd (it would steal typing)".into(),
+        );
+    }
+    let mut out = String::new();
+    for (i, n) in ["ctrl", "alt", "shift", "cmd"].iter().enumerate() {
+        if seen[i] {
+            out.push_str(n);
+            out.push('+');
+        }
+    }
+    out.push_str(key);
+    Ok(out)
+}
+
+pub(super) fn context_ok(c: &str) -> bool {
+    !c.is_empty()
+        && c.len() <= 32
+        && c.chars()
+            .all(|x| x.is_ascii_alphanumeric() || "_.-".contains(x))
+}
+
+/// The prefix chords in `setting` (comma separated, at most three), and what was refused.
+pub(crate) fn parse_prefixes(setting: &str) -> (Vec<String>, Vec<String>) {
+    let mut ok = Vec::new();
+    let mut bad = Vec::new();
+    for raw in setting.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+        match normalize_chord(raw, false) {
+            Ok(c) if ok.len() < 3 && !ok.contains(&c) => ok.push(c),
+            Ok(_) => bad.push(format!("{raw}: duplicate or more than three aliases")),
+            Err(e) => bad.push(format!("{raw}: {e}")),
+        }
+    }
+    if ok.is_empty() {
+        ok.push(DEFAULT_PREFIX.into());
+    }
+    (ok, bad)
+}
+
+fn binding(action: &str, params: &str) -> Binding {
+    Binding {
+        action: action.into(),
+        params: serde_json::from_str(params).unwrap_or(Value::Null),
+        repeat: false,
+    }
+}
+
+impl Registry {
+    pub fn load(dir: Option<&Path>) -> Registry {
+        let file = dir.map(|d| d.join("keybindings.json"));
+        let items: Vec<Override> = file
+            .as_ref()
+            .and_then(|f| std::fs::read(f).ok())
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let mut user = BTreeMap::new();
+        let mut presets = BTreeMap::new();
+        let mut dropped = Vec::new();
+        if items.len() > MAX_USER {
+            dropped.push((
+                String::new(),
+                String::new(),
+                format!(
+                    "{} entries past the limit of {MAX_USER}",
+                    items.len() - MAX_USER
+                ),
+            ));
+        }
+        for o in items.into_iter().take(MAX_USER) {
+            let why = if !context_ok(&o.context) {
+                Some("invalid context".to_string())
+            } else if !normalize_in(&o.context, &o.chord).is_ok_and(|c| c == o.chord) {
+                Some(
+                    normalize_in(&o.context, &o.chord)
+                        .err()
+                        .unwrap_or_else(|| "chord is not in normal form".into()),
+                )
+            } else if o
+                .binding
+                .as_ref()
+                .is_some_and(|b| !ACTIONS.iter().any(|a| a.name == b.action))
+            {
+                Some("the action no longer exists".to_string())
+            } else {
+                None
+            };
+            match why {
+                None => {
+                    if let Some(p) = o.preset {
+                        presets.insert((o.context.clone(), o.chord.clone()), p);
+                    }
+                    user.insert((o.context, o.chord), o.binding);
+                }
+                Some(why) => dropped.push((o.context, o.chord, why)),
+            }
+        }
+        Registry {
+            config: BTreeMap::new(),
+            user,
+            presets,
+            file,
+            dropped,
+            write_error: None,
+            frozen: None,
+            change_dropped: false,
+            drop_reported: false,
+        }
+    }
+
+    /// Freezes saving when a panic poisoned the lock this registry sits behind.
+    pub(super) fn freeze_if_poisoned(&mut self, poisoned: bool) {
+        if poisoned {
+            self.frozen
+                .get_or_insert_with(|| crate::runtime::POISONED.into());
+        }
+    }
+
+    /// The freeze reason, once, if a change was dropped and not yet reported.
+    pub(crate) fn take_drop_report(&mut self) -> Option<String> {
+        if self.change_dropped && !self.drop_reported {
+            self.drop_reported = true;
+            return self.frozen.clone();
+        }
+        None
+    }
+
+    pub(super) fn save(&mut self) {
+        let Some(f) = &self.file else { return };
+        if self.frozen.is_some() {
+            self.change_dropped = true;
+            return;
+        }
+        let items: Vec<Override> = self
+            .user
+            .iter()
+            .map(|((c, k), b)| Override {
+                context: c.clone(),
+                chord: k.clone(),
+                binding: b.clone(),
+                preset: self.presets.get(&(c.clone(), k.clone())).cloned(),
+            })
+            .collect();
+        if let Ok(b) = serde_json::to_vec_pretty(&items) {
+            self.write_error = crate::private::write(f, &b)
+                .err()
+                .map(|e| format!("{:?}", e.kind()));
+        }
+    }
+
+    pub fn export(&self, prefixes: &[String]) -> Value {
+        json!(
+            self.effective(prefixes)
+                .iter()
+                .map(view)
+                .collect::<Vec<_>>()
+        )
+    }
+
+    fn default(context: &str, chord: &str, prefixes: &[String]) -> Option<Binding> {
+        if context != "global" {
+            return None;
+        }
+        if let Some((_, a)) = DEFAULTS.iter().find(|(c, _)| *c == chord) {
+            return Some(binding(a, "null"));
+        }
+        let (first, rest) = chord.split_once(' ')?;
+        if !prefixes.iter().any(|p| p == first) {
+            return None;
+        }
+        PREFIXED
+            .iter()
+            .find(|(k, _, _)| *k == rest)
+            .map(|(_, a, p)| binding(a, p))
+    }
+
+    pub(super) fn effective(&self, prefixes: &[String]) -> Effective {
+        let mut m: Effective = DEFAULTS
+            .iter()
+            .map(|(c, a)| {
+                (
+                    ("global".to_string(), c.to_string()),
+                    (binding(a, "null"), Source::Default),
+                )
+            })
+            .collect();
+        for prefix in prefixes {
+            for (k, a, p) in PREFIXED {
+                m.insert(
+                    ("global".to_string(), format!("{prefix} {k}")),
+                    (binding(a, p), Source::Default),
+                );
+            }
+        }
+        for (k, b) in &self.config {
+            match b {
+                Some(b) => {
+                    m.insert(k.clone(), (b.clone(), Source::Config));
+                }
+                None => {
+                    m.remove(k);
+                }
+            }
+        }
+        for (k, b) in &self.user {
+            match b {
+                Some(b) => {
+                    let source = match self.presets.get(k) {
+                        Some(p) => Source::Preset(p.clone()),
+                        None => Source::User,
+                    };
+                    m.insert(k.clone(), (b.clone(), source));
+                }
+                None => {
+                    m.remove(k);
+                }
+            }
+        }
+        m
+    }
+
+    /// Replaces the config-file layer: `(chord, action, params)` binds; a `None` chord switches
+    /// off every default binding of that action (with those params).
+    pub(crate) fn set_config(
+        &mut self,
+        entries: &[(Option<String>, String, Value)],
+        prefixes: &[String],
+    ) {
+        let base = <Registry as Default>::default().effective(prefixes);
+        let mut layer = BTreeMap::new();
+        for (chord, action, params) in entries {
+            match chord {
+                Some(c) => {
+                    let b = Binding {
+                        action: action.clone(),
+                        params: if params.is_null() {
+                            json!({})
+                        } else {
+                            params.clone()
+                        },
+                        repeat: false,
+                    };
+                    layer.insert(("global".to_string(), c.clone()), Some(b));
+                }
+                None => {
+                    for (k, (b, _)) in &base {
+                        let same = b.action == *action
+                            && (params.as_object().is_none_or(|o| o.is_empty())
+                                || b.params == *params);
+                        if same {
+                            layer.insert(k.clone(), None);
+                        }
+                    }
+                }
+            }
+        }
+        self.config = layer;
+    }
+
+    pub(super) fn get(&self, context: &str, chord: &str, prefixes: &[String]) -> Option<Binding> {
+        self.effective(prefixes)
+            .get(&(context.to_string(), chord.to_string()))
+            .map(|(b, _)| b.clone())
+    }
+
+    /// Whether the effective table holds (or the defaults have) this entry, to know whether an
+    /// unbind must be remembered as an explicit removal.
+    pub(super) fn has_default(context: &str, chord: &str, prefixes: &[String]) -> bool {
+        Self::default(context, chord, prefixes).is_some()
+    }
+}
+
+pub(super) fn view(((ctx, chord), (b, source)): (&(String, String), &(Binding, Source))) -> Value {
+    json!({"context": ctx, "chord": chord, "action": b.action, "params": b.params, "repeat": b.repeat,
+        "default": *source == Source::Default, "source": source.name(),
+        "available": ACTIONS.iter().any(|a| a.name == b.action)})
+}
+
+/// Longest argv a command binding may carry.
+const MAX_ARGV: usize = 32;
+
+impl Runtime {
+    /// The prefix chords in force.
+    pub(crate) fn key_prefixes(&self) -> Vec<String> {
+        parse_prefixes(&self.setting_str("keys.prefix")).0
+    }
+
+    pub(crate) fn keys_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
+        #[derive(Deserialize)]
+        struct A {
+            chord: Option<String>,
+            action: Option<String>,
+            #[serde(default)]
+            params: Value,
+            context: Option<String>,
+            #[serde(default)]
+            replace: bool,
+            #[serde(default)]
+            repeat: bool,
+            /// Run a program in a new tab: argv, never a shell string.
+            command: Option<Vec<String>>,
+            #[serde(default)]
+            unavailable: bool,
+        }
+        if m != "keys.list"
+            && m != "keys.conflicts"
+            && let Some(r) = self.keymap_call(m, &p)
+        {
+            return r;
+        }
+        let a: A = params(p)?;
+        let context = a.context.clone().unwrap_or_else(|| "global".into());
+        if !context_ok(&context) {
+            return Err(err(
+                "invalid_params",
+                "context must be 1..32 of [a-z0-9_.-]",
+            ));
+        }
+        let chord = a
+            .chord
+            .as_deref()
+            .map(|c| normalize_in(&context, c))
+            .transpose()
+            .map_err(|e| err("invalid_params", e))?;
+        let need = || {
+            chord
+                .clone()
+                .ok_or_else(|| err("invalid_params", "missing chord"))
+        };
+        let prefixes = self.key_prefixes();
+        let mut reg = self.st.keys.locked();
+        let out = match m {
+            "keys.list" => {
+                let all = reg.effective(&prefixes);
+                let items: Vec<Value> = all
+                    .iter()
+                    .filter(|((c, _), _)| a.context.is_none() || *c == context)
+                    .map(view)
+                    .filter(|v| !a.unavailable || v["available"] == false)
+                    .collect();
+                return Ok(json!({"bindings": items, "prefixes": prefixes,
+                    "sequence_timeout_ms": self.setting_int("keys.sequence_timeout_ms"),
+                    "repeat_ms": self.setting_int("keys.repeat_ms"), "modes": MODES}));
+            }
+            "keys.conflicts" => {
+                let all = reg.effective(&prefixes);
+                let mut out = vec![];
+                for ((c, k), (b, _)) in &all {
+                    if c != "global"
+                        && let Some((g, _)) = all.get(&("global".to_string(), k.clone()))
+                    {
+                        out.push(json!({"chord": k, "context": c, "action": b.action, "shadows_global": g.action}));
+                    }
+                }
+                return Ok(json!({"conflicts": out}));
+            }
+            "keys.bind" => {
+                let chord = need()?;
+                let (action, params) = match (a.action, a.command) {
+                    (Some(_), Some(_)) => {
+                        return Err(err("invalid_params", "give action or command, not both"));
+                    }
+                    (None, Some(argv)) => {
+                        if argv.is_empty()
+                            || argv.len() > MAX_ARGV
+                            || argv.iter().any(|x| x.len() > 1024 || x.contains('\0'))
+                        {
+                            return Err(err(
+                                "invalid_params",
+                                "command is 1..=32 arguments of at most 1024 bytes each, without NUL",
+                            ));
+                        }
+                        ("tab.create".to_string(), json!({"argv": argv}))
+                    }
+                    (Some(action), None) => (action, a.params),
+                    (None, None) => return Err(err("invalid_params", "missing action")),
+                };
+                if !ACTIONS.iter().any(|x| x.name == action) {
+                    return Err(err("not_found", format!("no action {action}")));
+                }
+                if !params.is_null() && !params.is_object() {
+                    return Err(err("invalid_params", "params must be an object"));
+                }
+                if params.to_string().len() > 4096 {
+                    return Err(err("invalid_params", "params are limited to 4 KiB"));
+                }
+                let new = Binding {
+                    action,
+                    params,
+                    repeat: a.repeat,
+                };
+                if let Some(old) = reg.get(&context, &chord, &prefixes)
+                    && old != new
+                    && !a.replace
+                {
+                    return Err(err(
+                        "conflict",
+                        format!(
+                            "{chord} in {context} is already bound to {}; pass replace:true to take it",
+                            old.action
+                        ),
+                    ));
+                }
+                if reg.user.len() >= MAX_USER
+                    && !reg.user.contains_key(&(context.clone(), chord.clone()))
+                {
+                    return Err(err("busy", "too many custom bindings"));
+                }
+                let shadows = (context != "global")
+                    .then(|| reg.get("global", &chord, &prefixes))
+                    .flatten()
+                    .map(|b| b.action);
+                reg.presets.remove(&(context.clone(), chord.clone()));
+                reg.user.insert((context.clone(), chord.clone()), Some(new));
+                json!({"chord": chord, "context": context, "shadows_global": shadows})
+            }
+            "keys.unbind" => {
+                let chord = need()?;
+                if reg.get(&context, &chord, &prefixes).is_none() {
+                    return Err(err(
+                        "not_found",
+                        format!("{chord} is not bound in {context}"),
+                    ));
+                }
+                reg.presets.remove(&(context.clone(), chord.clone()));
+                if Registry::has_default(&context, &chord, &prefixes) {
+                    reg.user.insert((context.clone(), chord.clone()), None);
+                } else {
+                    reg.user.remove(&(context.clone(), chord.clone()));
+                }
+                json!({"chord": chord, "context": context})
+            }
+            _ => {
+                // keys.reset
+                match chord {
+                    Some(chord) => {
+                        reg.user.remove(&(context.clone(), chord.clone()));
+                        reg.presets.remove(&(context.clone(), chord.clone()));
+                        json!({"chord": chord, "context": context, "binding": reg.get(&context, &chord, &prefixes)})
+                    }
+                    None => {
+                        reg.user.clear();
+                        reg.presets.clear();
+                        reg.dropped.clear();
+                        json!({"reset": "all"})
+                    }
+                }
+            }
+        };
+        reg.freeze_if_poisoned(self.st.keys.is_poisoned());
+        reg.save();
+        drop(reg);
+        self.emit("keys.changed", json!({"action": m}));
+        Ok(out)
+    }
+
+    pub(crate) fn setting_int(&self, key: &str) -> i64 {
+        self.settings
+            .locked()
+            .get(key)
+            .and_then(|v| v.as_i64())
+            .unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sequences_are_bounded_and_each_step_is_safe() {
+        assert_eq!(normalize("ctrl+k ctrl+c").unwrap(), "ctrl+k ctrl+c");
+        assert!(normalize("ctrl+k ctrl+c alt+x cmd+d shift+f").is_err());
+        // After a first step the next ones may be plain; the first step never is.
+        assert_eq!(normalize("ctrl+k x").unwrap(), "ctrl+k x");
+        assert!(normalize("x ctrl+k").is_err());
+        assert!(normalize_in("global", "j").is_err());
+        assert_eq!(normalize_in("focus", "J").unwrap(), "j");
+        assert_eq!(
+            parse_prefixes("Ctrl+A, ctrl+b,,ctrl+a").0,
+            ["ctrl+a", "ctrl+b"]
+        );
+        assert_eq!(parse_prefixes("zzz").0, [DEFAULT_PREFIX]);
+    }
+
+    #[test]
+    fn chords_normalise_and_reject_typing_keys() {
+        assert_eq!(normalize("Shift+Ctrl+K").unwrap(), "ctrl+shift+k");
+        assert_eq!(normalize("Command+Option+F5").unwrap(), "alt+cmd+f5");
+        assert!(normalize("k").is_err());
+        assert!(normalize("ctrl+nope").is_err());
+        assert!(normalize("hyper+k").is_err());
+        assert_eq!(normalize("f3").unwrap(), "f3");
+    }
+}

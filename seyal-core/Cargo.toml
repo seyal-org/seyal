@@ -1,0 +1,52 @@
+[package]
+name = "seyal-core"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[features]
+default = ["runtime"]
+# The in-process runtime: sessions, PTY, VT engine, state, actions, server. Without it the crate is
+# only the client slice (wire contract, client, screen mirror, shared screen types).
+runtime = ["dep:seyal-browser", "dep:portable-pty", "dep:libghostty-vt", "dep:png", "dep:sha2", "dep:regex", "dep:toml"]
+
+[[bin]]
+name = "seyald"
+path = "src/bin/seyald.rs"
+required-features = ["runtime"]
+
+[[bin]]
+name = "seyalctl"
+path = "src/bin/seyalctl.rs"
+required-features = ["runtime"]
+
+[[bin]]
+name = "seyal-mcp"
+path = "src/bin/seyal-mcp.rs"
+required-features = ["runtime"]
+
+[dependencies]
+anyhow = "1"
+# The wire contract, shared with every client (docs/architecture.md). Core depends on it, never the reverse.
+seyal-protocol = { path = "../seyal-protocol" }
+# The typed client and socket discovery; the embedded adapter implements its `Calls` trait.
+seyal-client = { path = "../seyal-client" }
+# The agent browser engine (docs/design/agent-browser.md); Core adds the actions, callers and settings.
+seyal-browser = { path = "../seyal-browser", optional = true }
+serde = { version = "1", features = ["derive"] }
+portable-pty = { version = "0.9", optional = true }
+libghostty-vt = { version = "=0.2.2", optional = true }
+libc = "0.2"
+png = { version = "0.18.1", optional = true }
+serde_json = "1"
+sha2 = { version = "0.10", optional = true }
+regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"], optional = true }
+toml = { version = "1", default-features = false, features = ["parse", "std"], optional = true }
+
+# VT core and rasterising loops are unusable unoptimised.
+[profile.dev.package."*"]
+opt-level = 2
+
+[lints]
+workspace = true

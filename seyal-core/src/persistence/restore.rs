@@ -1,0 +1,708 @@
+//! History restoration and resume (STATE-003/005/006/007/024).
+//!
+//! History is a bounded, redacted snapshot of the scrollback and screen text, saved atomically and shown
+//! after a visible boundary, before the new shell's own output. Restored text is fed to the
+//! emulator only; it is never written to the PTY, so nothing in it is ever run. Resume is
+//! fail-closed: an executable must be allowlisted by a client with `approve`, flags are checked
+//! against that allowlist, records expire, and nothing is taken from terminal output.
+
+use crate::platform::on_path;
+use crate::sync::LockExt;
+use std::{path::Path, sync::Arc};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::platform::clip;
+use crate::private::write_durable;
+use crate::redact::scrub;
+use crate::runtime::str_arg;
+use crate::runtime::{ActionSpec, CallResult, Runtime, err};
+use crate::work::now_ms;
+
+pub const SPECS: &[ActionSpec] = &[
+    ActionSpec {
+        name: "history.policy",
+        description: "Show or set history persistence: {enabled, max_lines}. Off by default; saved text is redacted and bounded",
+        scope: "admin",
+        params: "{enabled?, max_lines?}",
+    },
+    ActionSpec {
+        name: "history.save",
+        description: "Save the scrollback and screen text of a session (or all) as bounded redacted history (newest max_lines lines)",
+        scope: "control",
+        params: "{session?, all?}",
+    },
+    ActionSpec {
+        name: "history.get",
+        description: "Saved history of a session with its restored-boundary metadata, in pages of lines (offset, limit; the answer names total and more)",
+        scope: "read",
+        params: "{session, offset?, limit?}",
+    },
+    ActionSpec {
+        name: "history.restore",
+        description: "Show saved history in a session between visible boundary lines. Output only: nothing is typed into the shell or run",
+        scope: "control",
+        params: "{session, from?}",
+    },
+    ActionSpec {
+        name: "history.clear",
+        description: "Delete saved history of a session or all; needs confirm:\"clear\"",
+        scope: "control",
+        params: "{session?, all?, confirm}",
+    },
+    ActionSpec {
+        name: "resume.agent",
+        description: "Resume a provider conversation by its id for kinds with a known resume form; needs trust:true and the user's existing credentials. Failure is reported, never guessed around",
+        scope: "control",
+        params: "{name, kind, id, trust?}",
+    },
+    ActionSpec {
+        name: "resume.allow",
+        description: "Show or set the executables a program may ask to be resumed as: [{exe (absolute), flags:[string]}]",
+        scope: "approve",
+        params: "{set?:[{exe, flags}]}",
+    },
+    ActionSpec {
+        name: "resume.report",
+        description: "A program reports how to resume it (claimed). Validated against the allowlist; expires",
+        scope: "task",
+        params: "{session, exe, cwd, args?:[string], id?, expires_ms?}",
+    },
+    ActionSpec {
+        name: "resume.rules",
+        description: "Opt-in detection-based resume rules for commands that report nothing: {enabled, rules:[{command, keep_flags, value_flags, drop_flags, replace_exe?}]}",
+        scope: "approve",
+        params: "{enabled?, rules?}",
+    },
+    ActionSpec {
+        name: "resume.plan",
+        description: "Apply a rule to an observed argv; refuses any flag the rule does not name. Returns a record, runs nothing",
+        scope: "task",
+        params: "{argv:[string], cwd}",
+    },
+    ActionSpec {
+        name: "resume.list",
+        description: "Resume records (claimed or detected) with expiry",
+        scope: "read",
+        params: "{}",
+    },
+    ActionSpec {
+        name: "resume.run",
+        description: "Run a resume record in a restored pane via session.resume; needs confirm:true",
+        scope: "control",
+        params: "{record, session, confirm}",
+    },
+];
+
+pub fn handles(m: &str) -> bool {
+    SPECS.iter().any(|s| s.name == m)
+}
+
+const MAX_RECORDS: usize = 128;
+const MAX_TTL_MS: u64 = 7 * 24 * 3600 * 1000;
+const MAX_LINE: usize = 400;
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Policy {
+    pub enabled: bool,
+    pub max_lines: usize,
+}
+impl Default for Policy {
+    fn default() -> Self {
+        Policy {
+            enabled: false,
+            max_lines: 1000,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct AllowExe {
+    pub exe: String,
+    #[serde(default)]
+    pub flags: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Rule {
+    pub command: String,
+    #[serde(default)]
+    pub keep_flags: Vec<String>,
+    #[serde(default)]
+    pub value_flags: Vec<String>,
+    #[serde(default)]
+    pub drop_flags: Vec<String>,
+    pub replace_exe: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Record {
+    pub id: String,
+    /// `reported` (a program's claim, validated) or `detected` (rule applied to observed argv).
+    pub source: String,
+    pub session: Option<String>,
+    pub argv: Vec<String>,
+    pub cwd: String,
+    pub provider_id: Option<String>,
+    pub expires_ms: u64,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+pub struct Data {
+    pub policy: Policy,
+    pub allow: Vec<AllowExe>,
+    pub rules_enabled: bool,
+    pub rules: Vec<Rule>,
+    pub records: Vec<Record>,
+    pub next_record: u64,
+}
+
+fn valid_session(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 32
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+fn hist_file(rt: &Runtime, session: &str) -> Result<std::path::PathBuf, crate::proto::ErrorBody> {
+    if !valid_session(session) {
+        return Err(err("invalid_params", "bad session id"));
+    }
+    rt.st
+        .dir
+        .as_ref()
+        .map(|d| {
+            d.join("more")
+                .join("history")
+                .join(format!("{session}.json"))
+        })
+        .ok_or_else(|| {
+            err(
+                "unsupported",
+                "no state directory: history needs a daemon with saved state",
+            )
+        })
+}
+
+/// Control characters (including ESC) never reach the emulator from stored text.
+fn sanitize(line: &str) -> String {
+    clip(
+        &line.chars().filter(|c| !c.is_control()).collect::<String>(),
+        MAX_LINE,
+    )
+}
+
+fn save_one(rt: &Arc<Runtime>, session: &str) -> CallResult {
+    let (enabled, max) = {
+        let d = rt.more.d.locked();
+        (
+            d.restore.policy.enabled,
+            d.restore.policy.max_lines.clamp(1, 20_000),
+        )
+    };
+    if !enabled {
+        return Err(err(
+            "disabled",
+            "history is off; enable with history.policy {enabled:true}",
+        ));
+    }
+    let file = hist_file(rt, session)?;
+    // Scrollback and screen, oldest first; the newest `max` lines are kept.
+    let text = rt
+        .get(session)?
+        .history_text(0, usize::MAX, false, false)?
+        .map(|t| t.0)
+        .ok_or_else(|| err("unavailable", "terminal engine is not running"))?;
+    let literals = rt.redactions();
+    let mut lines: Vec<String> = text
+        .lines()
+        .map(|l| sanitize(&scrub(l.trim_end(), &literals)))
+        .collect();
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    let skip = lines.len().saturating_sub(max);
+    let lines: Vec<String> = lines.into_iter().skip(skip).collect();
+    let doc = json!({"schema": 1, "session": session, "saved_at_ms": now_ms(), "lines": lines, "visible_screen_only": false, "scrollback": true});
+    write_durable(&file, doc.to_string().as_bytes()).map_err(|e| err("io", e.to_string()))?;
+    Ok(
+        json!({"session": session, "lines": lines.len(), "saved_at_ms": doc["saved_at_ms"], "source": "observed"}),
+    )
+}
+
+fn load(file: &Path) -> Option<Value> {
+    let v: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    (v["schema"] == 1).then_some(v)
+}
+
+/// Shows saved history in `session` between boundary lines. Output only.
+pub fn show(rt: &Arc<Runtime>, session: &str, from: &str) -> CallResult {
+    let file = hist_file(rt, from)?;
+    let v =
+        load(&file).ok_or_else(|| err("not_found", format!("no saved history for {session}")))?;
+    let lines: Vec<String> = v["lines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|l| l.as_str().map(sanitize))
+        .collect();
+    let mut out = format!(
+        "\r\n\x1b[7m── restored history: {} lines saved at {} ms (read-only; nothing here is run) ──\x1b[0m\r\n",
+        lines.len(),
+        v["saved_at_ms"]
+    );
+    for l in &lines {
+        out.push_str("\x1b[2m");
+        out.push_str(l);
+        out.push_str("\x1b[0m\r\n");
+    }
+    out.push_str("\x1b[7m── end of restored history; new shell output below ──\x1b[0m\r\n");
+    rt.get(session)?.inject_output(out.into_bytes());
+    rt.emit(
+        "history.restored",
+        json!({"session": session, "lines": lines.len()}),
+    );
+    Ok(
+        json!({"session": session, "restored_lines": lines.len(), "boundary": true, "typed_into_shell": false}),
+    )
+}
+
+/// Called after a cold restart re-created a pane: show its history if the policy allows.
+pub fn on_restored(rt: &Arc<Runtime>, session: &str) {
+    if rt.more.d.locked().restore.policy.enabled {
+        let _ = show(rt, session, session);
+    }
+}
+
+/// Called when the daemon stops: keep history of live sessions when enabled.
+pub fn save_all(rt: &Arc<Runtime>) {
+    if !rt.more.d.locked().restore.policy.enabled {
+        return;
+    }
+    let ids: Vec<String> = rt.sessions.locked().keys().cloned().collect();
+    for s in ids {
+        let _ = save_one(rt, &s);
+    }
+}
+
+fn exe_ok(exe: &str) -> bool {
+    let p = Path::new(exe);
+    p.is_absolute() && !exe.contains('\0') && p.is_file()
+}
+
+fn arg_ok(a: &str) -> bool {
+    !a.is_empty()
+        && a.len() <= 256
+        && !a.contains(['\0', '\n'])
+        && !a.chars().any(|c| c.is_control())
+}
+
+fn flag_name(a: &str) -> &str {
+    a.split('=').next().unwrap_or(a)
+}
+
+/// Allowed flags for `exe`, if it is allowlisted.
+fn allowed(d: &Data, exe: &str) -> Option<Vec<String>> {
+    d.allow
+        .iter()
+        .find(|a| a.exe == exe)
+        .map(|a| a.flags.clone())
+}
+
+fn canon_dir(cwd: &str) -> Result<String, crate::proto::ErrorBody> {
+    if !Path::new(cwd).is_absolute() {
+        return Err(err("invalid_params", "cwd must be absolute"));
+    }
+    std::fs::canonicalize(cwd)
+        .ok()
+        .filter(|p| p.is_dir())
+        .map(|p| p.to_string_lossy().into_owned())
+        .ok_or_else(|| err("invalid_params", "cwd is not an existing directory"))
+}
+
+fn push_record(d: &mut Data, mut r: Record) -> Record {
+    let now = now_ms();
+    d.records.retain(|x| x.expires_ms > now);
+    if d.records.len() >= MAX_RECORDS {
+        d.records.remove(0);
+    }
+    d.next_record += 1;
+    r.id = format!("rr{}", d.next_record);
+    d.records.push(r.clone());
+    r
+}
+
+pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
+    if !handles(m) {
+        return None;
+    }
+    Some(dispatch(rt, m, p))
+}
+
+fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
+    match m {
+        "history.policy" => {
+            let mut g = rt.more.d.locked();
+            if let Some(e) = p["enabled"].as_bool() {
+                g.restore.policy.enabled = e;
+            }
+            if let Some(n) = p["max_lines"].as_u64() {
+                g.restore.policy.max_lines = (n as usize).clamp(1, 20_000);
+            }
+            let v = json!({"enabled": g.restore.policy.enabled, "max_lines": g.restore.policy.max_lines, "redacted": true, "visible_screen_only": false, "scrollback": true});
+            drop(g);
+            rt.more.save();
+            Ok(v)
+        }
+        "history.save" => {
+            if p["all"].as_bool() == Some(true) {
+                let ids: Vec<String> = rt.sessions.locked().keys().cloned().collect();
+                let saved: Vec<Value> = ids.iter().filter_map(|s| save_one(rt, s).ok()).collect();
+                return Ok(json!({"saved": saved}));
+            }
+            save_one(rt, str_arg(&p, "session")?)
+        }
+        "history.get" => {
+            let s = str_arg(&p, "session")?;
+            let v = load(&hist_file(rt, s)?).ok_or_else(|| err("not_found", "no saved history"))?;
+            // Paged: up to 20,000 saved lines cannot fit one reply. `offset`/`limit` pick lines
+            // (default 2000, at most 5000) and the page also stops at 2 MiB; `more` says to ask
+            // again with `offset` advanced by the lines returned.
+            let all = v["lines"].as_array().cloned().unwrap_or_default();
+            let offset = (p["offset"].as_u64().unwrap_or(0) as usize).min(all.len());
+            let limit = (p["limit"].as_u64().unwrap_or(2000) as usize).clamp(1, 5000);
+            let mut lines = vec![];
+            let mut bytes = 0usize;
+            for l in all.iter().skip(offset).take(limit) {
+                bytes += l.to_string().len() + 1;
+                if bytes > 2 * 1024 * 1024 && !lines.is_empty() {
+                    break;
+                }
+                lines.push(l.clone());
+            }
+            let more = offset + lines.len() < all.len();
+            Ok(
+                json!({"session": s, "restored": true, "source": "restored_history", "saved_at_ms": v["saved_at_ms"], "lines": lines, "offset": offset, "total": all.len(), "more": more, "visible_screen_only": false, "scrollback": true}),
+            )
+        }
+        "history.restore" => {
+            if !rt.more.d.locked().restore.policy.enabled {
+                return Err(err("disabled", "history is off"));
+            }
+            let s = str_arg(&p, "session")?;
+            show(rt, s, p["from"].as_str().unwrap_or(s))
+        }
+        "history.clear" => {
+            if p["confirm"] != "clear" {
+                return Err(err("confirm_required", "repeat with confirm:\"clear\""));
+            }
+            let mut n = 0;
+            if p["all"].as_bool() == Some(true) {
+                if let Some(d) = rt.st.dir.as_ref().map(|d| d.join("more").join("history"))
+                    && let Ok(rd) = std::fs::read_dir(d)
+                {
+                    for e in rd.flatten() {
+                        n += std::fs::remove_file(e.path()).is_ok() as u32;
+                    }
+                }
+            } else {
+                n = std::fs::remove_file(hist_file(rt, str_arg(&p, "session")?)?).is_ok() as u32;
+            }
+            Ok(json!({"deleted": n}))
+        }
+        "resume.agent" => {
+            if p["trust"] != true {
+                return Err(err(
+                    "confirm_required",
+                    "resuming starts a program with your existing credentials; repeat with trust:true",
+                ));
+            }
+            let (name, kind, id) = (
+                str_arg(&p, "name")?,
+                str_arg(&p, "kind")?,
+                str_arg(&p, "id")?,
+            );
+            let Some(argv) = crate::agent::resume_command(kind, id) else {
+                return Err(err(
+                    "unsupported",
+                    format!(
+                        "{kind} has no verified resume form or the id is not acceptable; start fresh instead"
+                    ),
+                ));
+            };
+            if !on_path(&argv[0]) {
+                return Err(err(
+                    "not_found",
+                    format!("{} is not installed on this host's PATH", argv[0]),
+                ));
+            }
+            match rt.call(
+                "agent.start",
+                json!({"name": name, "kind": kind, "resume": id}),
+            ) {
+                Ok(v) => Ok(
+                    json!({"resumed": true, "agent": v, "launch": argv[..argv.len() - 1], "note": "the provider restores its own conversation; continuity is not verified here"}),
+                ),
+                Err(e) => {
+                    Ok(json!({"resumed": false, "error": {"code": e.code, "message": e.message}}))
+                }
+            }
+        }
+        "resume.allow" => {
+            let mut g = rt.more.d.locked();
+            if let Some(set) = p["set"].as_array() {
+                let mut v: Vec<AllowExe> = vec![];
+                for x in set {
+                    let a: AllowExe = serde_json::from_value(x.clone())
+                        .map_err(|e| err("invalid_params", e.to_string()))?;
+                    if !exe_ok(&a.exe) || a.flags.iter().any(|f| !f.starts_with('-') || !arg_ok(f))
+                    {
+                        return Err(err(
+                            "invalid_params",
+                            format!(
+                                "{}: exe must be an absolute existing file; flags must start with '-'",
+                                a.exe
+                            ),
+                        ));
+                    }
+                    v.push(a);
+                }
+                g.restore.allow = v;
+            }
+            let v = json!({"allow": g.restore.allow});
+            drop(g);
+            rt.more.save();
+            Ok(v)
+        }
+        "resume.report" => {
+            let (exe, session) = (str_arg(&p, "exe")?, str_arg(&p, "session")?);
+            let args: Vec<String> = serde_json::from_value(p["args"].clone()).unwrap_or_default();
+            let expires = p["expires_ms"]
+                .as_u64()
+                .unwrap_or(now_ms() + 24 * 3600 * 1000);
+            let now = now_ms();
+            if expires <= now || expires > now + MAX_TTL_MS {
+                return Err(err(
+                    "invalid_params",
+                    "expires_ms must be in the future and within 7 days",
+                ));
+            }
+            if args.len() > 16 || args.iter().any(|a| !arg_ok(a)) {
+                return Err(err(
+                    "invalid_params",
+                    "up to 16 plain arguments of 256 bytes",
+                ));
+            }
+            let cwd = canon_dir(str_arg(&p, "cwd")?)?;
+            rt.get(session)?;
+            let mut g = rt.more.d.locked();
+            let flags = allowed(&g.restore, exe).ok_or_else(|| {
+                err(
+                    "denied",
+                    format!("{exe} is not an allowlisted resume executable (resume.allow)"),
+                )
+            })?;
+            if !exe_ok(exe) {
+                return Err(err("denied", "executable no longer exists"));
+            }
+            for a in &args {
+                if a.starts_with('-') && !flags.iter().any(|f| f == flag_name(a)) {
+                    return Err(err(
+                        "denied",
+                        format!("flag {} is not allowed for {exe}", flag_name(a)),
+                    ));
+                }
+            }
+            let id = p["id"].as_str().map(|s| clip(s, 128));
+            let mut argv = vec![exe.to_string()];
+            argv.extend(args);
+            let r = push_record(
+                &mut g.restore,
+                Record {
+                    id: String::new(),
+                    source: "reported".into(),
+                    session: Some(session.into()),
+                    argv,
+                    cwd,
+                    provider_id: id,
+                    expires_ms: expires,
+                },
+            );
+            drop(g);
+            rt.more.save();
+            Ok(
+                json!({"record": r.id, "source": "claimed", "expires_ms": r.expires_ms, "validated": true}),
+            )
+        }
+        "resume.rules" => {
+            let mut g = rt.more.d.locked();
+            if let Some(e) = p["enabled"].as_bool() {
+                g.restore.rules_enabled = e;
+            }
+            if let Some(rs) = p["rules"].as_array() {
+                let mut v: Vec<Rule> = vec![];
+                for x in rs {
+                    let r: Rule = serde_json::from_value(x.clone())
+                        .map_err(|e| err("invalid_params", e.to_string()))?;
+                    let flags = r
+                        .keep_flags
+                        .iter()
+                        .chain(&r.value_flags)
+                        .chain(&r.drop_flags);
+                    if r.command.is_empty()
+                        || r.command.contains('/')
+                        || flags
+                            .into_iter()
+                            .any(|f| !f.starts_with('-') || f.contains('='))
+                    {
+                        return Err(err(
+                            "invalid_params",
+                            "command is a bare name; flags start with '-' and carry no '='",
+                        ));
+                    }
+                    if r.replace_exe.as_deref().is_some_and(|e| !exe_ok(e)) {
+                        return Err(err(
+                            "invalid_params",
+                            "replace_exe must be an absolute existing file",
+                        ));
+                    }
+                    v.push(r);
+                }
+                g.restore.rules = v;
+            }
+            let v = json!({"enabled": g.restore.rules_enabled, "rules": g.restore.rules, "default": "off; commands without a rule are never resumed"});
+            drop(g);
+            rt.more.save();
+            Ok(v)
+        }
+        "resume.plan" => {
+            let argv: Vec<String> = serde_json::from_value(p["argv"].clone())
+                .map_err(|_| err("invalid_params", "argv:[string] is required"))?;
+            let cwd = canon_dir(str_arg(&p, "cwd")?)?;
+            let mut g = rt.more.d.locked();
+            if !g.restore.rules_enabled {
+                return Err(err(
+                    "disabled",
+                    "detection-based resume is off (resume.rules {enabled:true})",
+                ));
+            }
+            let first = argv
+                .first()
+                .filter(|a| arg_ok(a))
+                .ok_or_else(|| err("invalid_params", "argv is empty"))?;
+            let base = Path::new(first)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("");
+            let rule = g
+                .restore
+                .rules
+                .iter()
+                .find(|r| r.command == base)
+                .cloned()
+                .ok_or_else(|| err("denied", format!("no rule for {base}; not resumable")))?;
+            let exe = rule.replace_exe.clone().unwrap_or_else(|| first.clone());
+            if !exe_ok(&exe) {
+                return Err(err(
+                    "denied",
+                    "the executable must be an absolute existing path (observed argv[0] was not, and no replacement is set)",
+                ));
+            }
+            let (mut out, mut dropped, mut i) = (vec![exe], vec![], 1);
+            while i < argv.len() {
+                let a = &argv[i];
+                if !arg_ok(a) {
+                    return Err(err("denied", "an argument is not acceptable"));
+                }
+                let name = flag_name(a);
+                if a.starts_with('-') && rule.keep_flags.iter().any(|f| f == name) {
+                    out.push(a.clone());
+                } else if a.starts_with('-') && rule.value_flags.iter().any(|f| f == name) {
+                    out.push(a.clone());
+                    if !a.contains('=') {
+                        i += 1;
+                        let v = argv
+                            .get(i)
+                            .filter(|v| arg_ok(v) && !v.starts_with('-'))
+                            .ok_or_else(|| err("denied", format!("{name} needs a plain value")))?;
+                        out.push(v.clone());
+                    }
+                } else if a.starts_with('-') && rule.drop_flags.iter().any(|f| f == name) {
+                    dropped.push(a.clone());
+                } else {
+                    return Err(err(
+                        "denied",
+                        format!("{a} is not named by the rule for {base}; refusing to guess"),
+                    ));
+                }
+                i += 1;
+            }
+            let r = push_record(
+                &mut g.restore,
+                Record {
+                    id: String::new(),
+                    source: "detected".into(),
+                    session: None,
+                    argv: out,
+                    cwd,
+                    provider_id: None,
+                    expires_ms: now_ms() + 3600 * 1000,
+                },
+            );
+            drop(g);
+            rt.more.save();
+            Ok(
+                json!({"record": r.id, "argv": r.argv, "dropped": dropped, "source": "detected", "runs_nothing": true, "expires_ms": r.expires_ms}),
+            )
+        }
+        "resume.list" => {
+            let now = now_ms();
+            let g = rt.more.d.locked();
+            Ok(json!(g.restore.records.iter().map(|r| json!({"record": r.id, "source": r.source, "session": r.session, "argv": r.argv, "cwd": r.cwd, "expires_ms": r.expires_ms, "expired": r.expires_ms <= now})).collect::<Vec<_>>()))
+        }
+        "resume.run" => {
+            if p["confirm"] != true {
+                return Err(err("confirm_required", "repeat with confirm:true"));
+            }
+            let (rec, session) = (str_arg(&p, "record")?, str_arg(&p, "session")?);
+            let r = {
+                let g = rt.more.d.locked();
+                g.restore
+                    .records
+                    .iter()
+                    .find(|r| r.id == rec)
+                    .cloned()
+                    .ok_or_else(|| err("not_found", "no such record"))?
+            };
+            if r.expires_ms <= now_ms() {
+                return Err(err("expired", "the resume record has expired"));
+            }
+            if r.session.as_deref().is_some_and(|s| s != session) {
+                return Err(err("denied", "the record was reported for another session"));
+            }
+            {
+                let g = rt.more.d.locked();
+                let ok = r.source == "detected" || allowed(&g.restore, &r.argv[0]).is_some();
+                if !ok || !exe_ok(&r.argv[0]) {
+                    return Err(err(
+                        "denied",
+                        "executable is no longer allowlisted or no longer exists",
+                    ));
+                }
+            }
+            let mut argv: Vec<String> = [
+                "/bin/sh",
+                "-c",
+                "cd -- \"$1\" && shift && exec \"$@\"",
+                "sh",
+            ]
+            .map(String::from)
+            .to_vec();
+            argv.push(r.cwd.clone());
+            argv.extend(r.argv.clone());
+            rt.call("session.resume", json!({"session": session, "argv": argv}))
+        }
+        other => Err(err("unknown_method", other.to_string())),
+    }
+}

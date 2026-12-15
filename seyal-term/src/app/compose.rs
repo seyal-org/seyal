@@ -1,0 +1,816 @@
+use super::*;
+
+impl App {
+    /// Whether the session's resize owner is something other than a window (agent, CLI).
+    fn owner_is_not_a_window(&self, session: &str) -> bool {
+        self.rt
+            .call("session.list", json!({}))
+            .ok()
+            .and_then(|v| {
+                v.as_array()?.iter().find(|x| x["id"] == session).map(|x| {
+                    x["resize_owner"]
+                        .as_str()
+                        .map(|o| !o.starts_with(crate::app::backend::WINDOW_CLIENT_PREFIX))
+                })
+            })
+            .flatten()
+            .unwrap_or(false)
+    }
+
+    pub(super) fn active_transition(&self) -> bool {
+        let pane = self
+            .transition
+            .as_ref()
+            .is_some_and(|(t, _)| t.elapsed() < Duration::from_millis(150));
+        let popover = self
+            .popover_transition
+            .as_ref()
+            .is_some_and(|(t, _)| t.elapsed() < Duration::from_millis(150));
+        pane || popover
+    }
+    pub(super) fn pane_progress(&self, now: Instant) -> f32 {
+        self.transition.as_ref().map_or(1.0, |(started, _)| {
+            animation_progress(*started, now, Duration::from_millis(150))
+        })
+    }
+    pub(super) fn popover_progress(&self, now: Instant) -> (f32, bool) {
+        self.popover_transition
+            .map_or((1.0, true), |(started, opening)| {
+                (
+                    animation_progress(started, now, Duration::from_millis(150)),
+                    opening,
+                )
+            })
+    }
+    pub(super) fn pane_transform(&self, view: &PaneView, pane: &PaneGeometry) -> [f32; 5] {
+        self.transition
+            .as_ref()
+            .and_then(|(_, old)| old.get(&view.pane))
+            .map_or([0.0, 0.0, 1.0, 1.0, 1.0], |&old| {
+                let from = self.geometry().pane(old).card;
+                rect_transform(pane.card, from, self.scale, self.scale)
+            })
+    }
+    pub(super) fn resize(&mut self, s: winit::dpi::PhysicalSize<u32>, scale: f32) {
+        if s.width == 0 || s.height == 0 {
+            return;
+        }
+        self.scale = scale;
+        self.viewport_size = (s.width, s.height);
+        if let Some(g) = &mut self.gpu {
+            g.painter.set_font_size(self.font_size);
+            g.painter.set_font_options(
+                self.font_family.clone(),
+                self.font_fallback.clone(),
+                self.font_italic,
+                self.font_ligatures,
+                self.line_height,
+            );
+            self.cell = g.resize(s.width, s.height, scale);
+        }
+        self.cell_offsets.clear();
+        self.pane_sizes.clear();
+        self.generation.clear();
+        self.force_dirty = true;
+        self.sync();
+    }
+    pub(super) fn sync(&mut self) {
+        self.profiler.sync_begin();
+        let window = self.window.clone();
+        if self.rt.is_remote() {
+            let mut shown: Vec<String> = self.views.iter().map(|v| v.session.clone()).collect();
+            shown.sort();
+            shown.dedup();
+            self.rt.follow(shown);
+        }
+        self.publish_window_state();
+        let restarts = self.rt.restarts();
+        if restarts != self.seen_restarts {
+            // A different service run: its terminals are new ones, whatever their ids.
+            self.seen_restarts = restarts;
+            self.themed_sessions.clear();
+            self.pane_sizes.clear();
+            self.generation.clear();
+            self.refresh_layout();
+        }
+        let current_generations: Vec<_> = self
+            .views
+            .iter()
+            .filter_map(|v| {
+                self.rt
+                    .generation(&v.session)
+                    .map(|generation| (v.session.clone(), generation))
+            })
+            .collect();
+        // Images whose pixels were still on their way are tried again, and shown once they land.
+        let retry_images = std::mem::take(&mut self.images_pending);
+        if current_generations == self.generation && !self.force_dirty && !retry_images {
+            return;
+        }
+        let mut images = Vec::new();
+        let mut images_pending = false;
+        let (width, height) = self.viewport_size;
+        let geometry = self.geometry();
+        let [_, _, logical_width, logical_height] = geometry.viewport;
+        let colors = ChromeColors::new(self.current_theme.background, self.os_high_contrast);
+        let mut underlay = UiScene::default();
+        let mut chrome = UiScene::default();
+        chrome::shape(&mut underlay, geometry.viewport, 0.0, colors.canvas, [0; 4]);
+        let mut s = Screen {
+            background: self.current_theme.background,
+            foreground: self.current_theme.foreground,
+            cols: (width as f32 / self.cell.0).floor().max(1.0) as u16,
+            ..Default::default()
+        };
+        let cols = s.cols as usize;
+        let viewport_rows = usize::from((height as f32 / self.cell.1).floor().max(1.0) as u16);
+        let storage_limit = self.gpu.as_ref().map_or_else(
+            || GpuPainter::default_storage_row_limit(cols),
+            |gpu| gpu.painter.storage_row_limit(cols),
+        );
+        let rows = viewport_rows.min(storage_limit);
+        let storage_clipped = rows != viewport_rows;
+        let blank = Cell::default();
+        s.rows = vec![vec![blank.clone(); cols]; rows];
+        let mut gs = Vec::new();
+        let mut accessible_panes = Vec::new();
+        let identity = [0.0, 0.0, 1.0, 1.0, 1.0];
+        let mut cursor_transform = identity;
+        let mut cursor_extent = 0;
+        let mut cell_transforms = vec![identity; cols * rows];
+        let mut cell_offsets = vec![None; cols * rows];
+        // Only the title of the tab holding the panes; the tab list is built when a reader asks.
+        let active_tab_title = {
+            let layout_panes = self.last_layout["model"]["panes"]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice);
+            active_workspace_tabs(&self.last_layout)
+                .iter()
+                .find(|tab| tab["id"] == self.tab.as_str())
+                .map_or_else(String::new, |tab| {
+                    tabstrip::tab_title(tab, layout_panes, Some(self.focused.as_str()))
+                })
+        };
+        for view in &self.views {
+            let Some((screen, generation)) = self.rt.screen(&view.session) else {
+                continue;
+            };
+            if !self.themed_sessions.contains(&view.session)
+                && self.rt.set_theme(
+                    &view.session,
+                    (!self.shell_palette).then_some(self.current_theme),
+                )
+            {
+                self.themed_sessions.insert(view.session.clone());
+            }
+            let snap = ScreenSnap { screen, generation };
+            gs.push((view.session.clone(), snap.generation));
+            let pane = geometry.pane(view.rect);
+            let [x, y] = pane.slot;
+            let [cw, ch] = pane.size;
+            let pane_transform = self.pane_transform(view, &pane);
+            let motion = [
+                pane_transform[0],
+                pane_transform[1],
+                pane_transform[2],
+                pane_transform[3],
+            ];
+            underlay.set_pane_transform(motion);
+            chrome::card(
+                &mut underlay,
+                pane.card,
+                colors,
+                chrome::rgb(if snap.screen.rows.is_empty() {
+                    self.current_theme.background
+                } else {
+                    snap.screen.background
+                }),
+                view.pane == self.focused,
+            );
+            let model_pane = self.last_layout["model"]["panes"]
+                .as_array()
+                .and_then(|panes| panes.iter().find(|pane| pane["id"] == view.pane));
+            let title = model_pane
+                .and_then(|pane| pane["title_override"].as_str())
+                .or_else(|| {
+                    (!snap.screen.title.is_empty() && !self.snapshot_mode)
+                        .then_some(snap.screen.title.as_str())
+                })
+                .or_else(|| {
+                    model_pane
+                        .and_then(|pane| pane["title"].as_str())
+                        .filter(|title| !title.is_empty() && *title != "terminal")
+                })
+                .unwrap_or("Shell");
+            let agent = self.panels.dot_for(&view.pane).map(|dot| {
+                let name = self
+                    .panels
+                    .rows
+                    .iter()
+                    .find(|row| row.pane == view.pane)
+                    .and_then(|row| row.agent.as_ref())
+                    .map_or("agent", |agent| agent.name.as_str());
+                format!("{name} {}", dot.word())
+            });
+            accessible_panes.push(AccessiblePane {
+                id: view.pane.clone(),
+                screen: Arc::clone(&snap.screen),
+                header: pane.header,
+                zoomed: self.zoomed(&view.pane),
+                title: title.to_owned(),
+                tab: active_tab_title.clone(),
+                agent,
+            });
+            let cwd = if self.snapshot_mode {
+                Some("~")
+            } else {
+                snap.screen
+                    .cwd
+                    .as_deref()
+                    .or_else(|| model_pane.and_then(|pane| pane["cwd"].as_str()))
+            };
+            let cwd = cwd.map(display_cwd);
+            chrome::header(
+                &mut underlay,
+                self,
+                view,
+                pane.header,
+                title,
+                cwd.as_deref(),
+                colors,
+            );
+            if self.broadcasting(&view.pane) {
+                chrome::broadcast_badge(&mut underlay, pane.header, colors);
+            }
+            failed_marks::draw(&mut underlay, pane.content, ch, &snap.screen.marks);
+            underlay.set_pane_transform([0.0, 0.0, 1.0, 1.0]);
+            if cw == 0 || ch == 0 {
+                continue;
+            }
+            let target_size = (cw as u16, ch as u16);
+            if self.pane_sizes.get(&view.pane) != Some(&target_size) {
+                let mut sized = self.rt.call(
+                    "session.resize",
+                    self.rt.resize_params(
+                        &view.session,
+                        target_size.0,
+                        target_size.1,
+                        (self.cell.0.round() as u32, self.cell.1.round() as u32),
+                    ),
+                );
+                // If resize is denied (another owner), try to take over resize ownership
+                // Another window sizes this terminal: leave it to them. A session created by an
+                // agent or the CLI has no window owner, so the window showing it takes it over.
+                let needs_takeover = matches!(
+                    sized.as_ref().err().map(|e| &e.code[..]),
+                    Some("resize_denied")
+                ) && self.owner_is_not_a_window(&view.session);
+                if needs_takeover {
+                    // Try to take over as the displaying window
+                    let _ = self.rt.call(
+                        "session.resize_owner",
+                        json!({
+                            "session": view.session,
+                            "takeover": true
+                        }),
+                    );
+                    // Retry the resize after taking over
+                    sized = self.rt.call(
+                        "session.resize",
+                        self.rt.resize_params(
+                            &view.session,
+                            target_size.0,
+                            target_size.1,
+                            (self.cell.0.round() as u32, self.cell.1.round() as u32),
+                        ),
+                    );
+                }
+                if sized.is_ok() || sized.is_err_and(|e| e.code == "resize_denied") {
+                    self.pane_sizes.insert(view.pane.clone(), target_size);
+                }
+            }
+            images_pending |= pane_images(
+                &mut images,
+                self.gpu.as_mut().map(|g| &mut g.painter),
+                &self.rt,
+                &view.session,
+                &snap.screen,
+                PaneArea {
+                    origin: [pane.content[0] * self.scale, pane.content[1] * self.scale],
+                    size: [cw as f32 * self.cell.0, ch as f32 * self.cell.1],
+                    cell: self.cell,
+                },
+            );
+            let cell_index = |xx, yy| (y + yy) * cols + x + xx;
+            for (yy, row) in snap.screen.rows.iter().take(ch).enumerate() {
+                let start = cell_index(0, yy);
+                let len = row.len().min(cw).min((rows * cols).saturating_sub(start));
+                if len == 0 {
+                    break;
+                }
+                cell_transforms[start..start + len].fill(pane_transform);
+                s.rows[y + yy][x..x + len].clone_from_slice(&row[..len]);
+                cell_offsets[start..start + len].fill(Some(pane.offset));
+            }
+            if view.pane == self.focused {
+                s.cursor = snap.screen.cursor.and_then(|cursor| {
+                    let (xx, yy) = (usize::from(cursor.x), usize::from(cursor.y));
+                    let slot = cell_index(xx, yy);
+                    if xx >= cw
+                        || yy >= ch
+                        || slot >= rows * cols
+                        || cell_offsets.get(slot).copied().flatten().is_none()
+                    {
+                        return None;
+                    }
+                    cursor_extent = (cw - xx).min(rows * cols - slot);
+                    Some(seyal_protocol::screen::Cursor {
+                        x: (slot % cols) as u16,
+                        y: (slot / cols) as u16,
+                    })
+                });
+                cursor_transform = pane_transform;
+                s.cursor_blink = self.cursor_blink_setting;
+                s.cursor_style = self.cursor_style;
+                s.title = snap.screen.title.clone();
+            }
+        }
+        if let Some(cursor) = s.cursor.filter(|_| self.overlay == Overlay::None) {
+            let start = usize::from(cursor.y) * cols + usize::from(cursor.x);
+            for (offset, ch) in self.preedit.chars().take(cursor_extent).enumerate() {
+                let index = start + offset;
+                s.rows[index / cols][index % cols].text = ch.to_string();
+            }
+        }
+        let toolbar = Toolbar::new(self, logical_width);
+        toolbar.draw(&mut chrome, self, logical_width, colors);
+        if let Some((axis, position)) = self.resize_preview {
+            let [x, y, w, h] = geometry.workspace;
+            let line = match axis {
+                DividerAxis::Vertical => [position - 1.0, y, 2.0, h],
+                DividerAxis::Horizontal => [x, position - 1.0, w, 2.0],
+            };
+            chrome::shape(&mut chrome, line, 1.0, colors.accent, [0; 4]);
+        }
+        if let Some(pane) = &self.drops.highlight
+            && let Some(view) = self.views.iter().find(|view| &view.pane == pane)
+        {
+            let [r, g, b, _] = colors.accent;
+            chrome::shape(
+                &mut chrome,
+                geometry.pane(view.rect).card,
+                8.0,
+                [r, g, b, 40],
+                colors.accent,
+            );
+        }
+        if let Some((target, edge)) = &self.drop_preview
+            && let Some(view) = self.views.iter().find(|view| &view.pane == target)
+        {
+            let rect = pane_drop_indicator(geometry.pane(view.rect).card, edge);
+            let [r, g, b, _] = colors.accent;
+            chrome::shape(&mut chrome, rect, 8.0, [r, g, b, 57], colors.accent);
+        }
+        if self
+            .drop_preview
+            .as_ref()
+            .is_some_and(|(_, edge)| edge == "newtab")
+        {
+            let [r, g, b, _] = colors.accent;
+            chrome::shape(
+                &mut chrome,
+                [0.0, 0.0, logical_width, TITLE_HEIGHT - 3.0],
+                0.0,
+                [r, g, b, 40],
+                colors.accent,
+            );
+            chrome::banner(
+                &mut chrome,
+                geometry.workspace,
+                colors,
+                "Drop to move into a new tab",
+            );
+        }
+        if let Some(drag) = self.tab_drag.as_ref().filter(|d| d.moved)
+            && let Some(to) = drag.to
+        {
+            let tabs = active_workspace_tabs(&self.last_layout);
+            let from = tabs.iter().position(|t| t["id"] == drag.tab);
+            let target = tabs.get(to).and_then(|t| t["id"].as_str());
+            if let (Some(from), Some(target)) = (from, target)
+                && let Some((rect, _)) =
+                    toolbar.tab_slots().into_iter().find(|(_, id)| id == target)
+            {
+                let x = if to > from {
+                    rect[0] + rect[2] + 1.0
+                } else {
+                    rect[0] - 3.0
+                };
+                chrome::shape(&mut chrome, [x, 8.0, 3.0, 34.0], 1.5, colors.accent, [0; 4]);
+            }
+        }
+        if let Some(link) = &self.hover_link
+            && let Some(view) = self.views.iter().find(|v| v.session == link.session)
+        {
+            let pane = geometry.pane(view.rect);
+            for &(x, y, len) in &link.spans {
+                let r = geometry.span_rect(&pane, x, y, len);
+                chrome::shape(
+                    &mut chrome,
+                    [r[0], r[1] + r[3] - 2.0, r[2], 1.5],
+                    0.0,
+                    colors.accent,
+                    [0; 4],
+                );
+            }
+        }
+        if self.overlay == Overlay::Find
+            && let Some(find) = &self.find
+        {
+            if let Some((row, start, len)) = find.hit
+                && let Some(view) = self.views.iter().find(|v| v.session == find.session)
+            {
+                let pane = geometry.pane(view.rect);
+                let r = geometry.span_rect(&pane, start, row, len.max(1));
+                let [cr, cg, cb, _] = colors.accent;
+                chrome::shape(&mut chrome, r, 2.0, [cr, cg, cb, 70], colors.accent);
+            }
+            chrome::find_bar(
+                &mut chrome,
+                geometry.workspace,
+                colors,
+                &find.query,
+                &self.find_status(),
+                find.case_sensitive,
+            );
+        }
+        if let Some(sidebar) = geometry.sidebar {
+            draw_activity_sidebar(
+                self,
+                &mut chrome,
+                sidebar,
+                &self.call("agent.list", json!({})),
+            );
+        }
+        let pointer = self.logical_pointer();
+        if let Some(rect) = geometry.left_panel {
+            panels::draw_sidebar(&mut chrome, rect, &self.panels, pointer, colors);
+        }
+        if let Some(rect) = geometry.right_panel {
+            panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
+        }
+        agent_ui::draw_cards(
+            &mut chrome,
+            geometry.workspace,
+            colors,
+            &agent_ui::cards(&self.handovers),
+        );
+        let result = self
+            .result
+            .as_ref()
+            .filter(|(_, t)| t.elapsed() < Duration::from_secs(2))
+            .map(|(message, _)| message.as_str());
+        let target = self
+            .hover_link
+            .as_ref()
+            .and_then(|h| h.target.as_deref())
+            .map(|t| format!("Link goes to {t}"));
+        let banner = result.or(target.as_deref()).or({
+            if storage_clipped {
+                Some("GPU buffer limit reached · Some cells are outside the render buffer")
+            } else if self.copy_mode {
+                Some("Copy mode · arrows move · V select · Y yank · Esc exit")
+            } else if self.window_mode {
+                Some("Window mode · HJKL focus · D/S split · Esc exit")
+            } else {
+                self.layout_notice.as_deref().or_else(|| self.health.text())
+            }
+        });
+        if let Some(message) = banner {
+            chrome::banner(&mut chrome, geometry.workspace, colors, message);
+        }
+        if !matches!(self.overlay, Overlay::None | Overlay::Work) {
+            s.cursor = None;
+            draw_overlay(self, &mut chrome, logical_width, logical_height);
+        } else if self.pane_drag.is_none()
+            && self.resize_drag.is_none()
+            && self.pane_progress(Instant::now()) >= 1.0
+            && let Some((pane, rect, control)) = self.header_control_at(self.logical_pointer())
+        {
+            chrome::header_tooltip(
+                &mut chrome,
+                rect,
+                &format!(
+                    "{}  ·  {}",
+                    control.label(self.zoomed(pane)),
+                    control.shortcut()
+                ),
+                geometry.viewport,
+                colors,
+            );
+        }
+        if gs != self.generation || self.force_dirty || retry_images {
+            self.images_pending = images_pending;
+            if let Some(g) = &mut self.gpu {
+                g.painter.set_images(&images);
+            }
+            self.images = images;
+            let total_rows = s.rows.len();
+            let changed_rows = self.screen.as_ref().map_or_else(
+                || (0..total_rows).collect(),
+                |previous| damage::changed_rows(&previous.rows, &s.rows),
+            );
+            let changed_rows = damage::with_geometry(
+                changed_rows,
+                cols,
+                total_rows,
+                &self.cell_offsets,
+                &cell_offsets,
+                &self.cell_transforms,
+                &cell_transforms,
+            );
+            if let Some(g) = &mut self.gpu {
+                g.painter.set_underlay(&underlay, self.scale);
+                g.painter.set_ui(&chrome, self.scale);
+                if !changed_rows.is_empty() {
+                    g.painter.upload_rows_positioned_animated(
+                        &s,
+                        &changed_rows,
+                        &cell_offsets,
+                        &cell_transforms,
+                    );
+                }
+            }
+            self.generation = gs;
+            self.force_dirty = false;
+            self.cell_transforms = cell_transforms;
+            self.cell_offsets = cell_offsets;
+            self.underlay = underlay;
+            self.chrome = chrome;
+            self.cursor_transform = cursor_transform;
+            self.screen = Some(s);
+            if let Some(pane) = accessible_panes.iter().find(|pane| pane.id == self.focused)
+                && let Some(text) = latest_nonempty_line(&pane.screen)
+            {
+                (
+                    self.last_announcement,
+                    self.pending_announcement,
+                    self.last_announcement_at,
+                ) = throttle_announcement(
+                    &self.last_announcement,
+                    self.pending_announcement.take(),
+                    self.last_announcement_at,
+                    text,
+                    Instant::now(),
+                );
+            }
+            if let (Some(window), Some(cursor)) = (
+                &window,
+                self.screen.as_ref().and_then(|screen| screen.cursor),
+            ) {
+                window.set_ime_cursor_area(
+                    winit::dpi::PhysicalPosition::new(
+                        {
+                            let offset = self.cell_offsets
+                                [usize::from(cursor.y) * cols + usize::from(cursor.x)]
+                            .unwrap_or_default();
+                            f64::from(f32::from(cursor.x) * self.cell.0 + offset[0])
+                        },
+                        {
+                            let offset = self.cell_offsets
+                                [usize::from(cursor.y) * cols + usize::from(cursor.x)]
+                            .unwrap_or_default();
+                            f64::from(f32::from(cursor.y) * self.cell.1 + offset[1])
+                        },
+                    ),
+                    winit::dpi::PhysicalSize::new(
+                        self.cell.0.max(1.0) as u32,
+                        self.cell.1.max(1.0) as u32,
+                    ),
+                );
+            }
+            // Built only when a screen reader is attached: nothing here runs otherwise.
+            if let Some(mut adapter) = self.accessibility.take() {
+                let mut ids = std::mem::take(&mut self.accessibility_ids);
+                adapter.update_if_active(|| {
+                    self.accessible_tree(&mut ids, &accessible_panes, &geometry)
+                });
+                self.accessibility_ids = ids;
+                self.accessibility = Some(adapter);
+            }
+            if let Some(window) = &window {
+                window.request_redraw();
+            }
+        }
+        self.profiler.sync_end();
+    }
+    /// The accessibility tree of the current frame.
+    fn accessible_tree(
+        &self,
+        ids: &mut AccessibilityIds,
+        accessible_panes: &[AccessiblePane],
+        geometry: &Geometry,
+    ) -> TreeUpdate {
+        // The same request the popover draws and the keys answer.
+        let shown_approval = self.eligible_request().filter(|r| r["kind"] == "approve");
+        // The screen reader gets the same escaped text the popover draws.
+        let approval_text = shown_approval.map(|request| {
+            let [_, _, w, h] = geometry.viewport;
+            let review = super::popover::approval_review(request, w, h);
+            format!("{} {}", review.title, review.rows.join(" "))
+        });
+        // Approve is only offered for a request the popover shows in full.
+        let approvable = shown_approval.is_none_or(|request| {
+            let [_, _, w, h] = geometry.viewport;
+            super::popover::approval_review(request, w, h).reviewable
+                && self
+                    .drawn_approval
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|(d, _)| d == request["id"].as_str().unwrap_or(""))
+        });
+        let panel_nodes = panels::accessible_panels(
+            &self.panels,
+            geometry.left_panel.is_some(),
+            geometry.right_panel.is_some(),
+        );
+        let layout_panes = self.last_layout["model"]["panes"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice);
+        let accessible_tabs: Vec<AccessibleTab> = active_workspace_tabs(&self.last_layout)
+            .iter()
+            .filter_map(|tab| {
+                let selected = tab["id"] == self.tab.as_str();
+                Some(AccessibleTab {
+                    key: tab["id"].as_str()?.to_owned(),
+                    label: tabstrip::tab_title(
+                        tab,
+                        layout_panes,
+                        selected.then_some(self.focused.as_str()),
+                    ),
+                    selected,
+                    agent: chrome::tab_agent_dot(self, tab).map(agent_ui::Dot::word),
+                })
+            })
+            .collect();
+        accessibility_tree(
+            ids,
+            accessible_panes,
+            &self.focused,
+            self.scale,
+            match self.overlay {
+                Overlay::Palette => AccessibleOverlay::Palette {
+                    query: &self.query,
+                    actions: &self.filtered,
+                    selected: self.selected,
+                },
+                Overlay::Attention => AccessibleOverlay::Attention {
+                    approval_text: approval_text.as_deref().unwrap_or("Approval request"),
+                    approvable,
+                    focused: self.attention_focused,
+                },
+                Overlay::Confirm => self
+                    .confirm
+                    .as_ref()
+                    .map_or(AccessibleOverlay::None, AccessibleOverlay::Confirm),
+                _ => AccessibleOverlay::None,
+            },
+            &self.last_announcement,
+            AccessibleLists {
+                panels: &panel_nodes,
+                tabs: &accessible_tabs,
+            },
+        )
+    }
+    pub(super) fn render_snapshot(&self, painter: &mut GpuPainter) -> Result<FrameTexture, String> {
+        let screen = self
+            .screen
+            .as_ref()
+            .ok_or("UI composition produced no screen")?;
+        painter.set_underlay(&self.underlay, self.scale);
+        painter.set_ui(&self.chrome, self.scale);
+        painter.set_images(&self.images);
+        painter.upload_rows_positioned(
+            screen,
+            &(0..screen.rows.len()).collect::<Vec<_>>(),
+            &self.cell_offsets,
+        );
+        painter.render_snapshot(self.viewport_size, screen)
+    }
+    /// A frame whose approval text the renderer had to cut did not show the request in full:
+    /// forget it, so it cannot be answered from that frame (the refusal text explains where to
+    /// read it).
+    pub(super) fn note_frame_clipped(&self, clipped: bool) {
+        if clipped {
+            *self.drawn_approval.borrow_mut() = None;
+        }
+    }
+
+    pub(super) fn draw(&mut self) {
+        self.profiler.frame_begin(perf::WakeReason::Other);
+        let now = Instant::now();
+        let pane_progress = self.pane_progress(now);
+        let (popover_progress, popover_opening) = self.popover_progress(now);
+        let mut clipped = false;
+        if let (Some(w), Some(g), Some(s)) = (&self.window, &mut self.gpu, &self.screen) {
+            match g.draw_animated(
+                w,
+                s,
+                self.cursor_visible || !s.cursor_blink,
+                FrameAnimation {
+                    cursor_transform: self.cursor_transform,
+                    pane_progress,
+                    popover_progress,
+                    popover_opening,
+                },
+                &mut self.profiler,
+            ) {
+                Ok(()) => clipped = g.painter.approval_clipped(),
+                Err(e) => eprintln!("terminal frame failed: {e}"),
+            }
+        }
+        self.note_frame_clipped(clipped);
+        self.profiler.frame_end();
+    }
+}
+
+/// Adds the inline images a pane shows to `out`, fetching pixels for those the GPU lacks.
+/// True if some pixels are still on their way. Cells anchor images, so they scroll with the
+/// text; the pane's text area clips them.
+pub(super) fn pane_images(
+    out: &mut Vec<ImageDraw>,
+    mut painter: Option<&mut GpuPainter>,
+    rt: &Backend,
+    session: &str,
+    screen: &Screen,
+    area: PaneArea,
+) -> bool {
+    let mut pending = false;
+    let [ox, oy] = area.origin.map(f32::round);
+    let clip = [
+        ox.max(0.0) as u32,
+        oy.max(0.0) as u32,
+        area.size[0].round().max(0.0) as u32,
+        area.size[1].round().max(0.0) as u32,
+    ];
+    for p in &screen.images {
+        let key = (session.to_owned(), p.id, p.generation);
+        let mut pixels = None;
+        if !painter.as_deref_mut().is_some_and(|g| g.has_image(&key)) {
+            match rt.image(session, p.id, p.generation) {
+                ImageFetch::Ready(image) => {
+                    if painter
+                        .as_deref()
+                        .is_some_and(|g| !g.image_fits(image.width, image.height))
+                    {
+                        continue;
+                    }
+                    pixels = Some(image);
+                }
+                ImageFetch::Pending => {
+                    pending = true;
+                    continue;
+                }
+                ImageFetch::Failed => continue,
+            }
+        }
+        out.push(ImageDraw {
+            key,
+            pixels,
+            dst: [
+                ox + p.col as f32 * area.cell.0 + p.x_offset as f32,
+                oy + p.row as f32 * area.cell.1 + p.y_offset as f32,
+                p.width as f32,
+                p.height as f32,
+            ],
+            source: p.source,
+            clip,
+            above: p.z >= 0,
+        });
+    }
+    pending
+}
+pub(super) fn animation_progress(start: Instant, now: Instant, duration: Duration) -> f32 {
+    if duration.is_zero() {
+        return 1.0;
+    }
+    let t = (now.saturating_duration_since(start).as_secs_f32() / duration.as_secs_f32())
+        .clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+pub(super) fn rect_transform(
+    target: [f32; 4],
+    animated: [f32; 4],
+    width: f32,
+    height: f32,
+) -> [f32; 5] {
+    let sx = (animated[2] / target[2].max(0.0001)).clamp(0.1, 10.0);
+    let sy = (animated[3] / target[3].max(0.0001)).clamp(0.1, 10.0);
+    [
+        (animated[0] - target[0] * sx) * width,
+        (animated[1] - target[1] * sy) * height,
+        sx,
+        sy,
+        1.0,
+    ]
+}

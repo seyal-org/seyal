@@ -1,0 +1,90 @@
+# Terminal keyboard bindings
+
+Defaults live in `seyal-term/src/keys.rs` (one table per platform, tested). A binding a person adds
+(`keys.bind`, the `[keys]` config) wins over a default. Every command is a Core action, so a script
+can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find`, `session.prompt_jump`,
+`attention.jump`, `pane.reopen`, `pane.cycle`, `pane.break_out`, `session.link_at`.
+
+## Defaults
+
+| Command | macOS | Linux / other |
+|---|---|---|
+| New tab | ⌘T | Ctrl+Shift+T |
+| Tab 1–9 | ⌘1–⌘9 | Ctrl+Shift+1–9 |
+| Next / previous tab | ⌘⇧] / ⌘⇧[ | Ctrl+PageDown / Ctrl+PageUp |
+| Split right / down | ⌘D / ⌘⇧D | Ctrl+Shift+D / Ctrl+Shift+E |
+| Next / previous pane | ⌘] / ⌘[ (or click) | Ctrl+Shift+] / Ctrl+Shift+[ |
+| Close pane (asks first) | ⌘W | Ctrl+Shift+W |
+| Jump to the agent that wants you | ⌘J | Ctrl+Shift+J |
+| Action palette | ⌘⇧P | Ctrl+Shift+P |
+| Toggle the pane sidebar | ⌘\ | Ctrl+Shift+\ |
+| Right panel: changed files and diff / folder | ⌘⇧G / ⌘⇧O | Ctrl+Shift+G / Ctrl+Shift+O |
+| Full screen | ⌃⌘F | F11 (F11 also on macOS) |
+| Font larger / smaller / reset | ⌘= / ⌘- / ⌘0 | Ctrl+Shift+= / - / 0 |
+| Copy / paste | ⌘C / ⌘V | Ctrl+Shift+C / V |
+| Scroll a line | ⌘↑ / ⌘↓ | Ctrl+Shift+↑ / ↓ |
+| Previous / next prompt | ⌘⌥↑ / ⌘⌥↓ | Ctrl+Shift+Alt+↑ / ↓ |
+| Scroll page / top / bottom | ⇧PageUp / ⇧PageDown / ⇧Home / ⇧End | same |
+| Find in scrollback | ⌘F | Ctrl+Shift+F |
+| Reopen the last closed pane | ⌘⇧T (also ⌘P) | Ctrl+Shift+Z |
+| Broadcast typing to every pane of the tab | ⌘⌥I | palette: `tab.broadcast` |
+| Workspace quick slot 1–9 | ⌘⌥1–⌘⌥9 | Ctrl+Alt+1–9 |
+| Background activity, changes and review pages (the activity sidebar) | ⌘⌥0 | Ctrl+Alt+0 |
+| Line start / end (to the program) | ⌘← / ⌘→ | Home / End |
+| Delete to line start | ⌘⌫ | Ctrl+U (program's own) |
+| Word left / right | ⌥← / ⌥→ | Ctrl+← / Ctrl+→ |
+| Delete previous word | ⌥⌫ | Ctrl+W / Alt+Backspace (program's own) |
+| Focus pane left / right | ⌘⌥← / ⌘⌥→ | Ctrl+Shift+← / → |
+
+- Line editing keys go to the program, by what it is: at a shell prompt ⌘←/⌘→/⌘⌫ send ^A/^E/^U and ⌥←/⌥→/⌥⌫ (Linux Ctrl+←/→) send ESC b / ESC f / ESC DEL; in a full-screen program (alternate screen) ⌘←/⌘→ send Home/End in its cursor-key mode, ⌘⌫ sends ^U and the word keys keep the usual `CSI 1;3D` form; a program that enabled the kitty keyboard protocol gets that protocol's encoding. ⌘↑/⌘↓ stay window scroll, not program keys. This replaces the older ⌘←/⌘→ pane focus (now ⌘⌥←/⌘⌥→ on macOS; Linux keeps Ctrl+Shift+arrows).
+- Destructive actions (close pane, tab, workspace or other panes, terminate, quit and end all shells) ask with a card: the question, the pane/tab/workspace, what will end (the running program when there is one) and two buttons, [Cancel] and the red action. Cancel is focused first, so Enter cancels; Tab or the arrow keys move to the action, Enter presses the focused button, Esc cancels; both buttons are clickable and the card is an alert dialog to screen readers. Core still needs `confirm: true`; accepting the card sets it (`session.foreground` names the running program).
+- Font zoom changes the shared `term.font_size` setting by one point (6–72), so it persists and every window follows.
+- Find: type to search (the view jumps to the first match and marks it), Enter / Shift+Enter next / previous, Alt+C toggles case, Esc closes. The bar shows the match position (`3/12`) and `Aa` highlights when case matters.
+- Broadcast marks every pane of the shown tab with a BROADCAST badge; typed text and IME input go to all of them. Paste still goes to the focused pane (use `pane.broadcast_text`).
+- ⌘J / Ctrl+Shift+J cycles through blocked agents; a toast says so when none is waiting.
+- Reopen restores the last closed pane in its place with a new shell in the same directory.
+- Because they are now defaults above, these older leader keys moved: Linux zoom-pane (Ctrl+Shift+Z) is the header double-click or palette; Linux terminate-pane (Ctrl+Shift+E) is the palette; `Leader+=` / `+` resize actions, `Leader+0` and `Leader+1–9` slots moved as shown. Focus down is the arrow key (`Leader+J` is the jump).
+
+## Mouse
+
+- A plain click (no drag, no Shift) on the shell's command line moves the text cursor there by sending cursor keys, counting characters (wide characters, tabs, wrapped rows). It needs the prompt marks the shell integration reports (zsh, bash, fish 4) and does nothing on output rows, the prompt's own text, a full-screen program or a program that asked for the mouse; `terminal.click_to_move_cursor` (default on) turns it off. Core action: `session.click_cursor`. Shells in vi mode need their own bindings for the cursor keys.
+- Click for a cell, double-click a word, triple-click a line; drag selects; Shift+click extends.
+- Programs that ask for the mouse (vim `mouse=a`, htop, less) get clicks, drags and the wheel with their modifiers; hold **Shift** to select text instead.
+- Wheel scrolls the pane under the pointer.
+- Hold ⌘ (Linux Ctrl) over an `http`, `https` or existing local `file` address, or an OSC 8 link: it is underlined, the pointer becomes a hand, and a click opens it. Only `http`, `https` and `file` open (`link.validate` / `session.link_at`).
+- Drag a tab along the tab strip to reorder it; an accent bar shows where it lands.
+- To move a pane hold ⌘ (Linux Ctrl+Shift) and drag it from anywhere in the pane (the header drags it without a modifier): onto another pane's edge splits there, its middle swaps, a tab moves it into that tab, and the empty title bar moves it into a new tab. A preview shows the target. Panes keep their sessions. A pane alone in its tab cannot move to a new tab.
+- Dropping files on the window types their shell-quoted paths into the pane under the pointer (the focused pane when none is); nothing is ever submitted. The pane under the dragged files is outlined while they hover; macOS sends no pointer events during a drag, so the window reads the pointer position itself.
+- Drag a divider to resize; double-click a pane header to zoom.
+
+## More
+
+- `Cmd+Shift+P` (macOS) / `Ctrl+Shift+P` (other platforms): open the action palette. Every Core action, including templates and layout options, is available here.
+- In palette: type to filter, `Up`/`Down` selects, `Enter` runs or accepts a parameter, `Esc` closes.
+- Parameter prompts follow the action schema; a `confirm` parameter opens the confirmation card instead of a text box.
+- `Cmd+Shift+A` / `Ctrl+Shift+A`: open pending approvals; `Y` approves, `N` rejects, `Esc` closes.
+- `Cmd+Shift+H` / `Ctrl+Shift+H`: find visible URLs, paths and hashes across panes; arrows select, Enter or `1`–`9` copies, `O` opens a selected web URL, `Esc` closes.
+- Pane leader: `Cmd` on macOS; `Ctrl+Shift` elsewhere.
+- Leader+`D` / `S`: split right / down; leader+`W`: close pane (confirmation prompt).
+- Leader+arrows: `pane.focus_directional`; leader+`H/K/L` are directional aliases (`J` is the attention jump).
+- Leader+`Z`: zoom or restore; leader+`B`: balance; leader+`R`: rotate split.
+- Leader+`P`: reopen the last closed pane.
+- Leader+`PageUp` / `PageDown`: previous / next tab; leader+`,` / `.` or `Home` / `End`: previous / next workspace.
+- Leader+`T`: new tab; leader+`N`: new workspace.
+- Leader+`M`: master-stack parameters; `C`: columns parameters.
+- Leader+`Q`: reorder pane; `I`: move pane; `A`: reorder tab. Resize ratio / percentage are palette actions.
+- Leader+`X`: swap panes; `V`: multifocus; `U`: close other panes (confirmation); `E`: terminate pane (confirmation).
+- Leader+`Y`: enter Core copy mode. Arrows or `H/J/K/L` move, `V` selects characters, `Shift+V` selects lines, `Ctrl+V` selects a rectangle, `Y` yanks to clipboard, `Esc` exits.
+- Risky paste (control characters or several lines) asks for `Y` or `Esc`.
+- Parameterized actions without a dedicated shortcut, including resize, reorder, move, templates and layout schemes, are run from the action palette.
+- Pane leader + `?`: inspect effective key bindings and contextual conflict diagnostics (`showkeys` overlay); arrows scroll and `Esc` closes.
+- Pane leader + `Tab`: enter window-management mode. `H/J/K/L` focus, `D/S` split, `Z` zoom; `Tab` or bare `Esc` exits. In ordinary terminal mode, printable keys and bare `Esc` go to the child.
+- `term.focus_follows_pointer` optionally focuses the pane under the pointer; it is suspended during overlays and drag selection.
+- Pane leader + `/`: search pane titles, tabs, workspaces, sessions and agents; pane results show their tab/workspace and Enter restores the matching workspace/tab and focuses that pane.
+- Mouse selection uses one click for a cell, two for a word and three for a line; hold `Shift` while clicking to extend the current selection. With visible panes selected for multifocus, leader+`Y` enters copy mode for those panes; `Y` copies their selections in pane order.
+- Background activity (⌘⌥0 / Ctrl+Alt+0): open background activity, observed changes and review diff pages. Left/right switches pages; Enter opens the diff from the changes page. The review page reports observed diff content and does not record a decision.
+- Agent-backed panes show the agent name, state and state source in the pane header. New blocked/done transitions use a system notification only while the window is unfocused; focused windows do not receive system notifications.
+- Every pane header has Split Right, Split Down, Zoom Pane or Restore Pane, and Close Pane. Hover over a button for its shortcut. Double-click the header to toggle zoom and return the pane to its previous tile.
+- Drag a tiled pane by its top border: the center target preview swaps panes; edge previews retile the existing pane beside the target without restarting either session.
+- Custom key bindings are stored by Core in `keybindings.json` under its state directory; `keys.bind` validates action IDs, contexts and chords/sequences before writing. Multi-step sequences use space-separated chords (up to four); a pending prefix expires after 900 ms or cancels with `Esc`.
+- Use the action palette's `session.insert_path` action to insert a quoted path; it never submits Enter. `tab.create` accepts `cwd` to start a new shell in an existing directory.

@@ -1,39 +1,92 @@
-SHELL := /bin/bash
+# Convenience wrapper. Each product still builds alone (see README); nothing here is required.
+# with-zig.sh changes into seyal-core/, so commands are re-rooted at the repository.
+ZIG := sh seyal-core/scripts/with-zig.sh sh -c 'cd "$(CURDIR)" && exec "$$@"' _
+APP := target/Seyal.app
 
-.PHONY: bootstrap bootstrap-agents build test ui-test check bench governance-check docs docs-install docs-build docs-check
+.DEFAULT_GOAL := help
+.PHONY: help setup build run test test-full test-cross-uid load-runs fuzz audit soak soak-smoke coverage check bundle package install-cli stop clean-tools
 
-bootstrap:
-	@bash scripts/task.sh bootstrap
+help:
+	@echo "make setup        install Zig 0.15.2 into .tools/ if the one on PATH is not exact"
+	@echo "make build        release build of seyal-core and seyal-term"
+	@echo "make run          release build, then start seyal-term"
+	@echo "make test         fast tier: unit + light integration tests of both products (hermetic)"
+	@echo "make test-full    full tier: every test binary of both products (hermetic)"
+	@echo "make check        fmt (every source file) + clippy -D warnings (+ unreachable_pub on shipped code) + file-size + licences + script syntax + perf-harness selftest + core independence + dependency boundaries + service-only term build + supply-chain static checks (CI's non-test checks)"
+	@echo "make test-cross-uid  ignored test: another OS user cannot reach the socket (needs a second user and passwordless sudo)"
+	@echo "make load-runs flake finder: the whole suite N times under CPU hogs (RUNS=5 HOGS=4); prints the failing tests of each run"
+	@echo "make audit        supply chain: advisories, licences, sources, secrets, workflows, unsafe, exceptions + negative fixtures (needs cargo-deny, cargo-audit, gitleaks, actionlint)"
+	@echo "make fuzz         longer deterministic fuzz campaign (FUZZ_SEED, FUZZ_SCALE, FUZZ_ITERS; docs/fuzzing.md)"
+	@echo "make soak         sustained-load scenarios, then the 10-minute leak soak (soak-smoke: scenarios only, ~60 s)"
+	@echo "make coverage     line coverage per product (needs: cargo install cargo-llvm-cov)"
+	@echo "make bundle       build $(APP) (ad-hoc signed, macOS)"
+	@echo "make package      per-product archives and Seyal.app.zip in dist/"
+	@echo "make install-cli  symlink 'seyal' to the bundle's seyal-term in ~/.local/bin"
+	@echo "make stop         stop the running service and all its shells (asks first)"
+	@echo "make clean-tools  delete .tools/"
 
-bootstrap-agents:
-	@bash scripts/task.sh bootstrap-agents
+setup:
+	@$(ZIG) zig version
 
 build:
-	@bash scripts/task.sh build
+	@$(ZIG) cargo build --release --locked --workspace
+
+run: build
+	./target/release/seyal-term
 
 test:
-	@bash scripts/task.sh test
+	@$(ZIG) scripts/test.sh fast
 
-ui-test:
-	@bash scripts/task.sh ui-test
+test-full:
+	@$(ZIG) scripts/test.sh full
+
+test-cross-uid:
+	@$(ZIG) scripts/test.sh --release --locked -p seyal-core --test cross_uid -- --ignored
 
 check:
-	@bash scripts/task.sh check
+	@$(ZIG) sh -c 'cargo fmt --check && cargo clippy --release --locked --workspace --all-targets -- -D warnings && cargo clippy --release --locked --workspace --lib --bins -- -D unreachable_pub'
+	@sh scripts/check-fmt-all.sh
+	@sh scripts/check-file-size.sh
+	@python3 -I scripts/licenses.py seyal-protocol seyal-client seyal-browser seyal-core seyal-term
+	@python3 -I scripts/perf-harness.py selftest
+	@python3 -I scripts/check-test-hygiene.py selftest >/dev/null && python3 -I scripts/check-test-hygiene.py
+	@for f in scripts/*.sh seyal-core/scripts/*.sh; do sh -n "$$f" || exit 1; done
+	@$(ZIG) env LOCKED=1 sh scripts/check-independence.sh
+	@$(ZIG) cargo clippy --release --locked -p seyal-term --no-default-features -- -D warnings
+	@python3 -I scripts/supply-chain.py static
+	@python3 -I scripts/check-ci-parity.py --self-test >/dev/null && python3 -I scripts/check-ci-parity.py
+	@python3 -I scripts/check-standards-counts.py --self-test >/dev/null && python3 -I scripts/check-standards-counts.py
 
-bench:
-	@bash scripts/task.sh bench
+load-runs:
+	@$(ZIG) sh scripts/load-runs.sh $(or $(RUNS),5) $(or $(HOGS),4)
 
-governance-check:
-	@bash scripts/validate-governance.sh
+audit:
+	@python3 -I scripts/supply-chain.py all
 
-docs-install:
-	@npm --prefix site ci --no-audit --no-fund
+fuzz:
+	@$(ZIG) scripts/fuzz.sh
 
-docs: docs-install
-	@npm --prefix site run dev
+soak:
+	@$(ZIG) scripts/soak.sh
 
-docs-build: docs-install
-	@npm --prefix site run build
+soak-smoke:
+	@$(ZIG) scripts/soak.sh --smoke
 
-docs-check: docs-install
-	@npm --prefix site run check
+coverage:
+	@$(ZIG) scripts/coverage.sh
+
+bundle:
+	@$(ZIG) sh scripts/bundle-mac.sh $(APP)
+
+package:
+	@sh scripts/package.sh
+
+install-cli:
+	@sh scripts/install-cli.sh $(APP)
+
+stop:
+	@printf 'Stop the Seyal service and end ALL its shells? [y/N] '; read a; \
+	case "$$a" in y|Y|yes) ./target/release/seyal-term --ctl core.stop || echo "(the window-embedded runtime ends when its window closes; only a seyald service can be stopped here)" ;; *) echo cancelled ;; esac
+
+clean-tools:
+	rm -rf .tools

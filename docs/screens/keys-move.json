@@ -1,0 +1,16 @@
+[
+  {"key":"Cmd+D"},
+  {"wait_ms":300},
+  {"key":"Cmd+Shift+D"},
+  {"wait_ms":300},
+  {"mouse":"down","x":300,"y":300,"mods":["cmd"],"mods_after":true},
+  {"mouse":"move","x":700,"y":200,"mods":["cmd"],"mods_after":true},
+  {"snapshot":"docs/screens/keys/move-edge.png"},
+  {"mouse":"move","x":800,"y":520,"mods":["cmd"],"mods_after":true},
+  {"snapshot":"docs/screens/keys/move-center.png"},
+  {"mouse":"move","x":600,"y":25,"mods":["cmd"],"mods_after":true},
+  {"snapshot":"docs/screens/keys/move-newtab.png"},
+  {"mouse":"up","x":600,"y":25,"mods":["cmd"]},
+  {"wait_ms":200},
+  {"snapshot":"docs/screens/keys/move-newtab-done.png"}
+]

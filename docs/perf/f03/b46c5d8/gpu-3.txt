@@ -1,0 +1,22 @@
+load: cpu_busy_pct=2 loadavg=3.67 5.64 6.54 waited_s=0 quiet=1
+ui_cpu_overhead_ms=0.304
+ui_completed_overhead_ms=0.288
+adapter_name=Apple M5 Pro
+adapter_backend=Metal
+adapter_device_type=IntegratedGpu
+hardware_gpu=true
+startup_ms=65.173
+session_snapshot_rendered=true
+full_redraw_cells=12000
+full_redraw_target=1600x1020
+frame_cpu_ms_mean=1.807
+frame_row_build_upload_ms_mean=1.763
+frame_encode_submit_ms_mean=0.045
+gpu_submit_to_completion_ms_mean=2.167
+pty_source_payload_bytes=200000000
+pty_session_cols=80
+pty_session_rows=24
+pty_throughput_mib_s=81.43
+idle_cpu_percent=0.00
+rss_peak_mib=65.64
+rc=0

@@ -1,0 +1,20 @@
+{
+  "comment": "Action calls that must give the same typed outcome through the embedded adapter (Runtime::call) and through the daemon socket. `result_subset` must be contained in the result; `error` is the stable code. Request params are strict (an unknown parameter is `invalid_params`, at both boundaries) except `core.hello`, which ignores unknown fields; additive tolerance is for envelopes, results, events and hello. A case that ends a daemon connection is run on a fresh one.",
+  "cases": [
+    {"name": "info_reports_the_protocol", "method": "core.info", "params": {}, "result_subset": {"name": "seyal-core", "protocol": 1, "min_protocol": 1}},
+    {"name": "hello_negotiates_the_current_major", "method": "core.hello", "params": {"protocol": 1}, "result_subset": {"negotiated": 1}},
+    {"name": "hello_unsupported_major", "method": "core.hello", "params": {"protocol": 9, "min_protocol": 4}, "error": "incompatible_protocol"},
+    {"name": "hello_invalid_payload", "method": "core.hello", "params": {"protocol": "one"}, "error": "invalid_params"},
+    {"name": "unknown_method", "method": "no.such.method", "params": {}, "error": "unknown_method"},
+    {"name": "unknown_method_with_null_params", "method": "no.such.method", "params": null, "error": "unknown_method"},
+    {"name": "empty_method_name", "method": "", "params": {}, "error": "unknown_method"},
+    {"name": "missing_required_param", "method": "session.send_key", "params": {}, "error": "invalid_params"},
+    {"name": "param_of_the_wrong_type", "method": "session.send_key", "params": {"session": 7, "key": "enter"}, "error": "invalid_params"},
+    {"name": "params_not_an_object", "method": "session.send_key", "params": "s1", "error": "invalid_params"},
+    {"name": "unknown_session_is_not_found", "method": "session.screen", "params": {"session": "s404"}, "error": "not_found"},
+    {"name": "hello_tolerates_an_added_param", "method": "core.hello", "params": {"protocol": 1, "added_later": true}, "result_subset": {"negotiated": 1}},
+    {"name": "other_methods_reject_an_unknown_param", "method": "events.poll", "params": {"after": 0, "added_later": true}, "error": "invalid_params"},
+    {"name": "events_poll_with_no_events", "method": "events.poll", "params": {"after": 0}, "events_poll": true},
+    {"name": "events_poll_invalid_payload", "method": "events.poll", "params": {"after": "zero"}, "error": "invalid_params"}
+  ]
+}

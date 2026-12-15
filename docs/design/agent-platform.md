@@ -1,0 +1,91 @@
+# Agent platform architecture (AGT-052..079; ADR-0005..0008)
+
+Seyal's product claim: run many agents of any kind, see exactly what each is doing, let any of them
+orchestrate others, and keep an audit-grade record of what happened. This note is the map; the
+linked notes hold the contracts.
+
+## Concepts
+| Concept | Meaning | Defined in |
+|---|---|---|
+| **Kind** | an agent CLI described by a data profile (detect, launch, drivers, hooks, capabilities) | [agent-profiles](agent-profiles.md) |
+| **Driver** | how Seyal hosts one agent process: `pty` (its real TUI in a pane) or `acp` (headless JSON-RPC over stdio) | [agent-acp](agent-acp.md) |
+| **Source** | where evidence comes from: `process`, `protocol`, `hook`, `screen`, `git`, `seyal` | below |
+| **Run** | one agent session occupancy, stable id, parent/root, driver, worktrees, baseline | [agent-runs](agent-runs.md) |
+| **Event** | one normalized, sequenced, source-labelled fact about a run | below |
+| **Task** | work sent from one run (or person/client) to another, awaited for a result | [agent-orchestration](agent-orchestration.md) |
+
+## Data flow (one pipeline for monitoring, logs and orchestration)
+```
+ drivers & sources                     seyal-agents (pure)                  Core (effects)
+ ─────────────────                     ───────────────────                  ──────────────
+ process supervisor ─┐
+ ACP session updates ─┤  normalize    ┌──────────┐  apply   ┌───────────┐   persist  run store (timeline,
+ agent hook reports ──┼────────────▶  │ AgentEvent│───────▶  │  reducer  │─────────▶  projections, tasks)
+ screen detection ────┤  (seq, src,   └──────────┘  per run │ authority │   publish  client events (Term, CLI, MCP)
+ git/worktree scan ───┤   run id)                   serial  │ precedence│   resolve  task awaiters, wake
+ Seyal actions ───────┘                                     └───────────┘   raise     approval requests, notifications
+```
+- **One writer per run.** Events for a run are applied in order by one reducer; projections (state,
+  activity, counters, plan, usage) are pure functions of the event log, so the UI, CLI, MCP,
+  awaiters and the persisted record never disagree.
+- **Binding.** Seyal launches every agent with `SEYAL_RUN=<run id>` (plus the pane token); hook
+  reports and ACP traffic carry the run id, so a report from a replaced process cannot touch the
+  new run. Detected agents (not launched by Seyal) bind by session + generation.
+- **Stale/out-of-order** source sequence numbers are rejected per source; a fresh session id or a
+  proven process exit re-anchors (lesson from the reference multiplexer's hook history).
+
+## State authority (highest first)
+1. `process`: exit or suspension is final evidence.
+2. `protocol`: ACP updates for an `acp`-driven run (turn start/end, permission request, cancel).
+3. `hook` with profile `authority = "lifecycle"`, qualified by fixtures.
+4. `screen`: profile rules, labelled `inferred`.
+5. `hook` with `authority = "session"`: recorded as hints only.
+
+Safety override: a `blocked` signal from any source can raise a block but only the authority that
+raised it (or a person) clears it. Every derived state carries `{source, since, evidence_seq}`.
+
+## What each layer gives (per kind, declared in its profile)
+| Layer | Works for | State | Reply text | Tool calls / plan / usage | Approval | Human takeover |
+|---|---|---|---|---|---|---|
+| screen (always) | any TUI | inferred | screen extraction | no | answer keys | it *is* the TUI |
+| hooks | kinds with hook systems | authority per profile | turn-end field if sent | tool calls if hooked | no (screen) | yes |
+| acp driver | kinds that speak ACP | authoritative | exact | yes (`tool_call`, `plan_update`, `usage_update`, `subagent_update`) | structured, native popover | via profile `takeover` (resume in a pane) |
+
+## Monitoring (what a person sees)
+Projections over the event log, live and after the fact: run tree (root → children → subagents),
+per-run *now* (state + source, current activity e.g. `edit src/auth.rs`, elapsed, turns, tool
+calls, files touched, usage/cost when reported, plan progress), **stall** (working with no event
+and no screen change for `agents.stall_after_secs`), adapter health, and one inbox of everything
+blocked across all agents. Specified in [agent-runs](agent-runs.md#monitoring).
+
+## Logs and audit
+Timeline per run (bounded, redacted, source-labelled) incl. tool calls, approvals with who/what
+decided, tasks, results, worktrees and commits; pinned git evidence; `run.export` (JSON or
+Markdown) of a run tree for review or audit. Retention and confirmed cleanup.
+
+## Orchestration
+Any run (Claude, Codex, Bob, any profiled kind), a person, or an external MCP client sends tasks
+to new or existing agents, chooses driver (`pty` visible, `acp` headless, `auto`), awaits results,
+follows up in the same thread, cancels a subtree, and is protected by depth/concurrency/deadline
+budgets, deadlock refusal and approval routing. Specified in [agent-orchestration](agent-orchestration.md).
+
+## Module map (ADR-0005)
+`seyal-agents` (pure): `profile`, `detect`, `launch`, `integrate`, `event`, `reduce`, `monitor`,
+`acp` (types, codec, session state machine), `policy` (approval rules), `runs` (record, store,
+retention), `orch` (tasks, await graph, budgets).
+Core (effects, new modules, no growth of `Runtime` god-methods): `agents/pipeline.rs` (per-run
+serial apply, publish), `agents/drivers/{pty,acp}.rs`, `agents/sources/{hooks,screen,process,git}.rs`,
+`runs_api.rs`, `orch_api.rs`, `acp_api.rs`. Term: run tree, run detail (now, timeline, changes,
+conversation, approvals), inbox; via actions only.
+
+## Delivery order
+A1 crate → A3 pipeline + runs ∥ A2 profiles → A5 ACP driver → A4 orchestration → A6 Bob
+qualification (needs a real Bob install) → T-runs. Briefs in `docs/tasks/agents-*.md`.
+
+## Not now (reasons)
+- `exec` driver (`bob run --format stream-json`, `claude -p` …): one-shot only; for Bob it needs an
+  API key (SSO is not reused). ACP covers multi-turn work. Revisit when a kind offers neither ACP nor hooks.
+- ACP client capabilities `fs`/`terminal`: not advertised; agents use their own tools, so Seyal is
+  not a file-write proxy. Revisit with a sandbox story.
+- Remote-host agents: drivers keep transport abstract (stdio over a local process or an SSH
+  channel); qualification follows REMOTE work.

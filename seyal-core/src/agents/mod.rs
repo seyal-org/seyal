@@ -1,0 +1,1017 @@
+//! Agent orchestration actions layered on `agent.*` (M05/M06/M07).
+//!
+//! Every result separates what was *observed* (screen, process table, git) from what an agent or
+//! client *claimed* (reports, metadata, mail, results): look for the `source` field. Nothing here
+//! approves anything by itself; a blocked prompt is answered only by an explicit action bound to the
+//! exact prompt the caller saw.
+//!
+//! Layout: this file holds shared state, dispatch and helpers; `ext/*` hold one feature family each.
+
+use crate::sync::LockExt;
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    proto::ErrorBody,
+    runtime::{CallResult, Runtime, err},
+};
+
+pub mod attrib;
+pub mod discover;
+pub mod dispatch;
+mod handover;
+pub mod integ;
+pub(crate) mod lifecycle;
+pub mod manifest;
+mod meta;
+mod ops;
+mod orch;
+mod ship;
+pub(crate) mod spawn;
+pub(crate) mod workflow;
+
+/// Automation will not type into a prompt a person touched this recently.
+pub(crate) const HUMAN_GRACE: Duration = Duration::from_secs(3);
+
+pub(crate) const NAMES: &[&str] = &[
+    // wrapped existing actions (guards, report-file polling, env injection)
+    "agent.start",
+    "agent.get",
+    "agent.list",
+    "agent.wait",
+    "agent.prompt",
+    "agent.interrupt",
+    "agent.close",
+    "agent.close_impact",
+    "agent.handover",
+    "agent.handovers",
+    "agent.result",
+    // new
+    "agent.label",
+    "agent.rename",
+    "agent.describe",
+    "agent.meta",
+    "agent.read",
+    "agent.keys",
+    "agent.blocked",
+    "agent.answer",
+    "agent.attach",
+    "agent.release",
+    "agent.focus",
+    "agent.manifest",
+    "agent.manifest_load",
+    "agent.manifest_rollback",
+    "agent.explain",
+    "agent.discover",
+    "agent.auto_detect",
+    "agent.presets",
+    "agent.start_preset",
+    "agent.delegate",
+    "agent.delegation",
+    "agent.delegation_result",
+    "agent.cancel",
+    "agent.children",
+    "agent.rollup",
+    "agent.inbox",
+    "agent.settle",
+    "agent.mark_unread",
+    "agent.snooze",
+    "agent.queue_reply",
+    "agent.queue_list",
+    "agent.mail_send",
+    "agent.mail_read",
+    "agent.mail_policy",
+    "agent.mail_grant",
+    "fan.start",
+    "fan.status",
+    "fan.compare",
+    "fan.select",
+    "fan.verify",
+    "review.comment",
+    "review.list",
+    "review.send",
+    "ship.preview",
+    "ship.commit",
+    "ship.push",
+    "ship.pr",
+    "ship.merge_check",
+    "ship.merge",
+];
+
+pub fn handles(m: &str) -> bool {
+    NAMES.contains(&m)
+}
+
+thread_local! {
+    static SPAWN_ENV: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Environment for the session being created on this thread (set only around `agent.start`).
+pub(crate) fn spawn_env() -> Vec<(String, String)> {
+    SPAWN_ENV.with(|e| e.borrow().clone())
+}
+
+struct EnvGuard;
+impl EnvGuard {
+    fn set(env: Vec<(String, String)>) -> EnvGuard {
+        SPAWN_ENV.with(|e| *e.borrow_mut() = env);
+        EnvGuard
+    }
+}
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        SPAWN_ENV.with(|e| e.borrow_mut().clear());
+    }
+}
+
+pub(crate) use crate::work::now_ms;
+
+/// Strips control characters (keeping `\n` and `\t` only when `multiline`) and bounds length.
+pub(crate) fn sanitize(s: &str, max: usize, multiline: bool) -> String {
+    let mut out = String::new();
+    // A remote URL in git's output or a reply never carries the user and token it was set up with.
+    for c in crate::redact::strip_url_userinfo(s).chars() {
+        let keep = !c.is_control() || (multiline && (c == '\n' || c == '\t'));
+        if keep {
+            if out.len() + c.len_utf8() > max {
+                break;
+            }
+            out.push(c);
+        }
+    }
+    out
+}
+
+pub(crate) fn sha_hex(parts: &[&str]) -> String {
+    let mut h = Sha256::new();
+    for p in parts {
+        h.update(p.as_bytes());
+        h.update([0]);
+    }
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+pub(crate) fn random_token() -> String {
+    use std::io::Read;
+    let mut b = [0u8; 16];
+    let ok = std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut b))
+        .is_ok();
+    if !ok {
+        // Never used for anything but a same-user report token; still mix in time and address.
+        let seed = format!("{}{:p}{}", now_ms(), &b, std::process::id());
+        let h = sha_hex(&[&seed]);
+        return h[..32].to_string();
+    }
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+// ---------------------------------------------------------------- state
+
+pub(crate) struct Meta {
+    pub value: Value,
+    pub expires: Option<Instant>,
+}
+
+pub(crate) struct Queued {
+    pub id: u64,
+    pub text: String,
+    pub queued_ms: u64,
+    pub delivered_ms: Option<u64>,
+    pub status: &'static str,
+}
+
+/// Per-agent extension state. Tied to one session: when a different session occupies the same
+/// agent name, this is dropped (names and labels expire with their occupant).
+pub(crate) struct Per {
+    pub session: String,
+    pub child_pid: Option<u32>,
+    pub alias: Option<String>,
+    pub labels: BTreeMap<String, String>,
+    pub private: bool,
+    pub meta: BTreeMap<String, Meta>,
+    pub meta_seq: u64,
+    pub holder: Option<String>,
+    pub token: String,
+    pub report_path: Option<std::path::PathBuf>,
+    pub report_offset: u64,
+    pub report_seq: u64,
+    pub report_done: bool,
+    pub control_path: Option<std::path::PathBuf>,
+    pub control_seq: u64,
+    /// Last turn id the agent reported (`turn` field), when it negotiated turn_ids.
+    pub turn: Option<String>,
+    pub cancel_acked: bool,
+    /// Directory to checkpoint when the agent is observed to finish a turn (opt-in).
+    pub auto_cp: Option<std::path::PathBuf>,
+    pub turns: u64,
+    pub reports_rejected: u64,
+    pub last_state: Option<String>,
+    pub saw_work: bool,
+    pub unread: bool,
+    pub settled_by: Option<(String, u64)>,
+    pub unread_by: Option<(String, u64)>,
+    pub snoozed_until: Option<u64>,
+    pub stopped_since: Option<u64>,
+    pub children_settled_emitted: bool,
+    pub queue: VecDeque<Queued>,
+    pub next_queue: u64,
+    pub wake: String,
+    pub wake_budget: u32,
+    pub last_wake: Option<Instant>,
+    pub grants: HashSet<String>,
+}
+
+impl Per {
+    fn new(session: &str) -> Per {
+        Per {
+            session: session.into(),
+            child_pid: None,
+            alias: None,
+            labels: BTreeMap::new(),
+            private: false,
+            meta: BTreeMap::new(),
+            meta_seq: 0,
+            holder: None,
+            token: random_token(),
+            report_path: None,
+            report_offset: 0,
+            report_seq: 0,
+            report_done: false,
+            control_path: None,
+            control_seq: 0,
+            turn: None,
+            cancel_acked: false,
+            auto_cp: None,
+            turns: 0,
+            reports_rejected: 0,
+            last_state: None,
+            saw_work: false,
+            unread: false,
+            settled_by: None,
+            unread_by: None,
+            snoozed_until: None,
+            stopped_since: None,
+            children_settled_emitted: false,
+            queue: VecDeque::new(),
+            next_queue: 0,
+            wake: "hook".into(),
+            wake_budget: 5,
+            last_wake: None,
+            grants: HashSet::new(),
+        }
+    }
+}
+
+pub(crate) struct Mail {
+    pub id: u64,
+    pub thread: String,
+    pub from: String,
+    pub verified: bool,
+    pub kind: String,
+    pub subject: String,
+    pub body: String,
+    pub at_ms: u64,
+    pub seen: bool,
+}
+
+pub(crate) struct Task {
+    pub parent: String,
+    pub child: String,
+    pub parent_session: String,
+    pub child_session: String,
+    pub depth: usize,
+    pub status: String,
+    pub result: Option<(String, u64)>,
+    pub created_ms: u64,
+    /// First line of the task, for lists and the handover card.
+    pub summary: String,
+    /// `none`, `queued`, `delivered`, `undelivered`: whether the prompt reached the receiver.
+    pub delivery: String,
+    /// `delegate` or `handover`.
+    pub kind: &'static str,
+}
+
+pub(crate) struct Attempt {
+    pub idx: usize,
+    pub agent: String,
+    pub kind: String,
+    pub argv: Option<Vec<String>>,
+    pub worktree: std::path::PathBuf,
+    pub branch: String,
+    pub baseline: String,
+    pub status: String,
+    pub saw_work: bool,
+    pub error: Option<String>,
+    /// Last observed verification run (`fan.verify`).
+    pub verify: Option<Value>,
+    /// Preset options applied to this attempt (model, effort, permission) as validated.
+    pub options: Vec<Value>,
+}
+
+pub(crate) struct Fan {
+    pub prompt: String,
+    pub max_parallel: usize,
+    pub attempts: Vec<Attempt>,
+    pub selected: Option<(usize, String, u64)>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Comment {
+    pub id: u64,
+    pub rev: String,
+    pub file: String,
+    pub line: usize,
+    pub line_hash: String,
+    /// Hash of the line and up to three lines either side: the hunk the comment sits in.
+    pub ctx_hash: String,
+    pub hunk: Option<String>,
+    pub text: String,
+    pub author: String,
+    pub agent: Option<String>,
+    pub at_ms: u64,
+}
+
+#[derive(Clone)]
+pub(crate) struct Plan {
+    pub path: std::path::PathBuf,
+    pub branch: String,
+    pub head: String,
+    pub remote: Option<String>,
+    pub digest: String,
+    pub committed: Option<String>,
+    pub pushed: Option<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct Inner {
+    pub per: HashMap<String, Per>,
+    pub mail: HashMap<String, VecDeque<Mail>>,
+    pub next_mail: u64,
+    pub tasks: HashMap<String, Task>,
+    pub next_task: u64,
+    pub fans: HashMap<String, Fan>,
+    pub comments: HashMap<(String, String), Vec<Comment>>,
+    pub next_comment: u64,
+    pub plans: HashMap<String, Plan>,
+    pub next_plan: u64,
+    pub manifest: manifest::Store,
+    /// Pane a pane was opened from (by an agent or on its behalf).
+    pub pane_parent: HashMap<String, String>,
+    /// Subagents each agent reported (claims), by the session they were claimed in.
+    pub subagents: crate::activity::Subs,
+    /// What the supervisor tick last looked at per agent; unchanged agents are not sampled again.
+    pub observed: HashMap<String, crate::activity::Obs>,
+}
+
+#[derive(Default)]
+pub struct Ext {
+    pub(crate) inner: Mutex<Inner>,
+    pump: std::sync::atomic::AtomicBool,
+}
+
+impl Runtime {
+    pub(crate) fn x_session(&self, name: &str) -> Result<String, ErrorBody> {
+        let sid = self
+            .agents
+            .locked()
+            .get(name)
+            .map(|a| a.session.clone())
+            .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
+        self.check_agent_session(name, &sid, None)?;
+        Ok(sid)
+    }
+
+    pub(crate) fn check_agent_session(
+        &self,
+        name: &str,
+        sid: &str,
+        expected: Option<&str>,
+    ) -> Result<(), ErrorBody> {
+        if expected.is_some_and(|expected| expected != sid) {
+            return Err(err(
+                "agent_replaced",
+                format!("agent {name} changed sessions"),
+            ));
+        }
+        self.check_spawn_session(sid)
+    }
+
+    /// The existing `agent.get` view (state, source, text); no ext hooks.
+    /// Manifest detection can only *raise* a block (a safety signal); it never hides one.
+    pub(crate) fn x_view(self: &Arc<Self>, name: &str) -> CallResult {
+        self.x_view_in_session(name, None)
+    }
+
+    fn x_view_in_session(self: &Arc<Self>, name: &str, expected: Option<&str>) -> CallResult {
+        let mut v = self.agent_json(name, true, expected)?;
+        if v["state"] != "blocked" && v["state"] != "done" {
+            let kind = v["kind"].as_str().unwrap_or("").to_string();
+            let text = v["text"].as_str().unwrap_or("").to_string();
+            let det = self.x_inner(|i| i.manifest.active.detect(&kind, &text));
+            if det.state == "blocked" {
+                v["state"] = json!("blocked");
+                v["source"] = json!("observed");
+                v["detection"] = json!({"rule": det.rule.map(|r| r.id), "inferred": true});
+            }
+        }
+        let turn = self
+            .ext
+            .inner
+            .locked()
+            .per
+            .get(name)
+            .filter(|p| v["session"].as_str() == Some(p.session.as_str()))
+            .and_then(|p| p.turn.clone());
+        if let Some(t) = turn {
+            v["turn"] = json!({"id": t, "source": "reported"});
+        }
+        Ok(v)
+    }
+
+    /// Runs `f` on the agent's ext state, replacing it when another session now holds the name.
+    pub(crate) fn x_per<T>(&self, name: &str, session: &str, f: impl FnOnce(&mut Per) -> T) -> T {
+        let mut g = self.ext.inner.locked();
+        let p = g
+            .per
+            .entry(name.to_string())
+            .or_insert_with(|| Per::new(session));
+        if p.session != session {
+            *p = Per::new(session);
+        }
+        f(p)
+    }
+
+    /// Per agent with unread mail: (agent, unread count, newest unread id, newest unread time).
+    /// Counts only; bodies are untrusted and never leave the mailbox through this.
+    pub(crate) fn mail_unread(&self) -> Vec<(String, usize, u64, u64)> {
+        self.x_inner(|i| {
+            i.mail
+                .iter()
+                .filter_map(|(n, q)| {
+                    let un: Vec<&Mail> = q.iter().filter(|m| !m.seen).collect();
+                    let last = un.iter().max_by_key(|m| m.id)?;
+                    Some((n.clone(), un.len(), last.id, last.at_ms))
+                })
+                .collect()
+        })
+    }
+
+    pub(crate) fn x_inner<T>(&self, f: impl FnOnce(&mut Inner) -> T) -> T {
+        f(&mut self.ext.inner.locked())
+    }
+
+    /// View plus ext bookkeeping (identity, unread transitions). Returns (view, session).
+    pub(crate) fn x_state(self: &Arc<Self>, name: &str) -> Result<(Value, String), ErrorBody> {
+        self.x_state_in_session(name, None)
+    }
+
+    fn x_state_in_session(
+        self: &Arc<Self>,
+        name: &str,
+        expected: Option<&str>,
+    ) -> Result<(Value, String), ErrorBody> {
+        let v = self.x_view_in_session(name, expected)?;
+        let sid = v["session"].as_str().unwrap_or("").to_string();
+        let st = v["state"].as_str().unwrap_or("unknown").to_string();
+        let agents = self.agents.locked();
+        let agent = agents
+            .get(name)
+            .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
+        self.check_agent_session(name, &agent.session, Some(&sid))?;
+        // The record exists for this session (a different occupant's is replaced).
+        self.x_per(name, &sid, |_| ());
+        drop(agents);
+        self.note_state(name, &sid, &st);
+        Ok((v, sid))
+    }
+
+    /// Records a state the agent was seen in or reported, and what follows from a turn that
+    /// ended (unread mark, turn count, the opt-in checkpoint). Only touches the record of this
+    /// exact session: a replaced agent's record is never reset from here.
+    pub(crate) fn note_state(self: &Arc<Self>, name: &str, sid: &str, st: &str) {
+        let fired = self.x_inner(|i| {
+            let p = i.per.get_mut(name).filter(|p| p.session == sid)?;
+            let prev = p.last_state.replace(st.to_string());
+            let mut fired = None;
+            if st == "working" {
+                p.saw_work = true;
+                p.settled_by = None;
+                p.unread = false;
+            } else if prev.as_deref() != Some(st)
+                && p.saw_work
+                && matches!(st, "idle" | "done" | "blocked")
+                && prev.as_deref() == Some("working")
+            {
+                p.unread = true;
+                p.unread_by = None;
+                p.turns += 1;
+                fired = p.auto_cp.clone().map(|d| (d, p.turns));
+            }
+            if st == "done" && prev.as_deref() != Some("done") {
+                p.unread |= p.saw_work;
+            }
+            fired
+        });
+        if let Some((dir, turn)) = fired {
+            self.queue_checkpoint(name, st, dir, turn);
+        }
+    }
+
+    /// A report arrived (agent.report, report file or in-band): apply its state transition now.
+    pub(crate) fn note_reported(
+        self: &Arc<Self>,
+        name: &str,
+        sid: &str,
+        state: crate::agent::State,
+    ) {
+        if matches!(
+            state,
+            crate::agent::State::Working
+                | crate::agent::State::Idle
+                | crate::agent::State::Blocked
+                | crate::agent::State::Done
+        ) {
+            self.note_state(name, sid, state.to_string_lower());
+        }
+    }
+
+    /// A turn boundary was seen: snapshot the directory the agent asked to have kept. The Git
+    /// work runs on its own short thread (at most a few at once), never on the caller's.
+    fn queue_checkpoint(
+        self: &Arc<Self>,
+        name: &str,
+        st: &str,
+        dir: std::path::PathBuf,
+        turn: u64,
+    ) {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        static RUNNING: AtomicUsize = AtomicUsize::new(0);
+        const MAX_RUNNING: usize = 4;
+        if RUNNING.fetch_add(1, SeqCst) >= MAX_RUNNING {
+            RUNNING.fetch_sub(1, SeqCst);
+            self.emit(
+                "checkpoint.auto_failed",
+                json!({"agent": name, "error": "too many checkpoints in progress"}),
+            );
+            return;
+        }
+        let (rt, name, st) = (self.clone(), name.to_string(), st.to_string());
+        // Tracked: shutdown joins it (it runs git and emits events).
+        crate::runtime::lifecycle::spawn_tracked_in(&self.life, move || {
+            let note =
+                json!({"agent": name, "state": st, "turn_count": turn, "source": "observed"})
+                    .to_string();
+            match crate::vcs::checkpoint_create_noted(&dir, &format!("turn-{turn}"), &note) {
+                Ok(id) => rt.emit(
+                    "checkpoint.auto",
+                    json!({"agent": name, "id": id, "turn": turn}),
+                ),
+                Err(e) => rt.emit(
+                    "checkpoint.auto_failed",
+                    json!({"agent": name, "error": sanitize(&e, 300, false)}),
+                ),
+            }
+            RUNNING.fetch_sub(1, SeqCst);
+        });
+    }
+
+    /// Turns automatic turn-boundary checkpoints on (a directory) or off (None) for an agent.
+    pub(crate) fn set_auto_checkpoint(
+        &self,
+        name: &str,
+        dir: Option<std::path::PathBuf>,
+    ) -> Result<(), ErrorBody> {
+        let sid = self.x_session(name)?;
+        if let Some(d) = &dir
+            && !d.is_dir()
+        {
+            return Err(err("invalid_params", "path must be an existing directory"));
+        }
+        self.x_per(name, &sid, |p| p.auto_cp = dir);
+        Ok(())
+    }
+
+    /// Refuses when another holder controls the agent (AGT-011).
+    pub(crate) fn x_guard(
+        self: &Arc<Self>,
+        name: &str,
+        holder: Option<&str>,
+    ) -> Result<(Value, String), ErrorBody> {
+        self.x_guard_in_session(name, holder, None)
+    }
+
+    fn x_guard_in_session(
+        self: &Arc<Self>,
+        name: &str,
+        holder: Option<&str>,
+        expected: Option<&str>,
+    ) -> Result<(Value, String), ErrorBody> {
+        let (v, sid) = self.x_state_in_session(name, expected)?;
+        let h = self.x_inner(|i| {
+            i.per
+                .get(name)
+                .filter(|p| p.session == sid)
+                .and_then(|p| p.holder.clone())
+        });
+        if let Some(h) = h
+            && holder != Some(h.as_str())
+        {
+            return Err(err(
+                "taken_over",
+                format!("{name} is controlled by {h}; automation is refused until it is released"),
+            ));
+        }
+        Ok((v, sid))
+    }
+
+    /// Refuses to type over a person's draft unless forced.
+    pub(crate) fn x_human_check(&self, sid: &str, force: bool) -> Result<(), ErrorBody> {
+        let s = self.get(sid)?;
+        if !force && s.human_idle().is_some_and(|d| d < HUMAN_GRACE) {
+            return Err(err(
+                "human_active",
+                "a person is typing in this session; retry later",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
+        // Read-only enumeration on a saved host goes through the host bridge (the same scopes,
+        // argv quoting and blocked-host rules as `host.api`); the answer is the remote's own.
+        if matches!(m, "agent.list" | "agent.get")
+            && let Some(h) = p["host_id"].as_str()
+        {
+            let mut inner = p.clone();
+            if let Some(o) = inner.as_object_mut() {
+                o.remove("host_id");
+                o.remove("forward_id");
+            }
+            let bridge =
+                json!({"host_id": h, "method": m, "params": inner, "forward_id": p["forward_id"]});
+            // The caller needs the scope of the bridge, not just of a read.
+            self.gate(&crate::access::current(), "host.api", &bridge)?;
+            let mut r = self.call("host.api", bridge)?;
+            if let Some(a) = r.as_array_mut() {
+                for v in a {
+                    v["host_id"] = json!(h);
+                }
+            } else if r.is_object() {
+                r["host_id"] = json!(h);
+                // A page: the agents are in `items`; each says which host it is from.
+                if let Some(items) = r["items"].as_array_mut() {
+                    for v in items {
+                        v["host_id"] = json!(h);
+                    }
+                }
+            }
+            return Ok(r);
+        }
+        match m {
+            "agent.start" => return self.ext_start(p),
+            "agent.get" => {
+                self.poll_reports();
+                return self.x_view(p["agent"].as_str().unwrap_or(""));
+            }
+            "agent.list" => {
+                self.poll_reports();
+                let mut names: Vec<String> = self.agents.locked().keys().cloned().collect();
+                names.sort();
+                return Ok(json!(
+                    names
+                        .iter()
+                        .filter_map(|n| self.x_view(n).ok())
+                        .map(|mut v| {
+                            v.as_object_mut().map(|o| o.remove("text"));
+                            v
+                        })
+                        .collect::<Vec<_>>()
+                ));
+            }
+            "agent.wait" => {
+                self.poll_reports();
+                return self.agent_call(m, p);
+            }
+            "agent.prompt" => return self.ext_prompt(p, None),
+            "agent.interrupt" => {
+                let holder = p["holder"].as_str().map(String::from);
+                self.x_guard(p["agent"].as_str().unwrap_or(""), holder.as_deref())?;
+                return self.agent_call(m, p);
+            }
+            _ => {}
+        }
+        if let Some(r) = self.agent_lifecycle_call(m, &p) {
+            return r;
+        }
+        if let Some(r) = self.handover_call(m, &p) {
+            return r;
+        }
+        if let Some(r) = self.meta_call(m, &p) {
+            return r;
+        }
+        if let Some(r) = self.ops_call(m, &p) {
+            return r;
+        }
+        if let Some(r) = self.discover_call(m, &p) {
+            return r;
+        }
+        if let Some(r) = self.orch_call(m, &p) {
+            return r;
+        }
+        if let Some(r) = self.workflow_call(m, &p) {
+            return r;
+        }
+        if let Some(r) = self.ship_call(m, &p) {
+            return r;
+        }
+        Err(err("unknown_method", format!("no action {m}")))
+    }
+
+    fn ext_start(self: &Arc<Self>, mut p: Value) -> CallResult {
+        self.start_defaults(&mut p)?;
+        let prompt = p["prompt"].as_str().map(String::from);
+        let name = p["agent_name"]
+            .as_str()
+            .or_else(|| p["name"].as_str())
+            .unwrap_or("")
+            .to_string();
+        // Validate the program before anything starts: it must exist and be runnable, and the
+        // arguments must be sane. A kind's own command is checked the same way.
+        let explicit: Option<Vec<String>> = p["argv"].as_array().map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        });
+        let launch: Option<Vec<String>> = match (&explicit, p["resume"].is_null()) {
+            (Some(v), _) if !v.is_empty() => Some(v.clone()),
+            (_, true) => crate::agent::command_for(p["kind"].as_str().unwrap_or(""))
+                .map(|c| c.iter().map(|s| s.to_string()).collect()),
+            _ => None,
+        };
+        if let Some(argv) = &launch {
+            if argv.len() > 64 || argv.iter().any(|a| a.len() > 4096 || a.contains('\0')) {
+                return Err(err(
+                    "invalid_params",
+                    "argv: at most 64 arguments of 4096 bytes, no NUL",
+                ));
+            }
+            if !executable_on_path(&argv[0]) {
+                return Err(err(
+                    "not_installed",
+                    format!(
+                        "{} is not an executable file or on PATH; nothing was started",
+                        sanitize(&argv[0], 100, false)
+                    ),
+                ));
+            }
+        }
+        let ready_wait = p["wait_ready"].as_bool().unwrap_or(false);
+        let ready_ms = p["ready_timeout_ms"].as_u64().unwrap_or(10_000).min(60_000);
+        let token = random_token();
+        let dir = report_dir();
+        let path = dir.join(format!("{name}-{}.rep", &token[..8]));
+        let kind = p["kind"].as_str().unwrap_or("").to_string();
+        let control = dir.join(format!("{name}-{}.ctl", &token[..8]));
+        let env = vec![
+            ("SEYAL_AGENT_NAME".to_string(), name.clone()),
+            ("SEYAL_AGENT_KIND".to_string(), kind),
+            ("SEYAL_AGENT_TOKEN".to_string(), token.clone()),
+            ("SEYAL_AGENT_REPORT".to_string(), path.display().to_string()),
+            (
+                "SEYAL_AGENT_CONTROL".to_string(),
+                control.display().to_string(),
+            ),
+            ("SEYAL_AGENT_PROTOCOL".to_string(), "1".to_string()),
+        ];
+        let r = {
+            let _g = EnvGuard::set(env);
+            self.agent_call("agent.start", p.clone())
+        };
+        let mut r = r?;
+        let sid = r["session"].as_str().unwrap_or("").to_string();
+        let (child, _) = self.get(&sid).map(|s| s.pids()).unwrap_or((None, None));
+        let rp = path.clone();
+        self.x_per(&name, &sid, |per| {
+            per.token = token;
+            per.report_path = Some(rp);
+            per.control_path = Some(control);
+            per.child_pid = child;
+        });
+        if ready_wait {
+            r["ready"] = self.wait_ready(&name, &sid, ready_ms);
+        }
+        if let Some(w) = p["worktree_created"].as_object() {
+            r["worktree"] = json!(w);
+        }
+        // A first prompt is written when the agent is idle, never into a half-booted screen.
+        if let Some(text) = prompt {
+            self.deliver_when_ready(&name, &sid, &text, None, 120);
+            r["prompt"] = json!("queued");
+        }
+        r["report_channel"] = json!({"protocol": 1, "env": ["SEYAL_AGENT_NAME", "SEYAL_AGENT_TOKEN", "SEYAL_AGENT_REPORT", "SEYAL_AGENT_CONTROL"],
+            "format": "append one JSON object per line: {token, seq, state, message?, turn?, ack?}", "source": "reported"});
+        Ok(r)
+    }
+
+    /// Waits for a quiet prompt or dialog, process exit, or timeout.
+    fn wait_ready(self: &Arc<Self>, name: &str, sid: &str, timeout_ms: u64) -> Value {
+        let Ok(s) = self.get(sid) else {
+            return json!({"ready": false, "reason": "no_session"});
+        };
+        let start = Instant::now();
+        let end = start + Duration::from_millis(timeout_ms);
+        loop {
+            let snap = s.snapshot();
+            let Ok(view) = self.x_view_in_session(name, Some(sid)) else {
+                return json!({"ready": false, "reason": "no_session"});
+            };
+            let quiet = s
+                .quiet_for()
+                .is_some_and(|q| q >= Duration::from_millis(400))
+                && snap.generation == s.generation();
+            let (ready, reason) = if view["process"]["exited"] == true {
+                (false, "exited")
+            } else if quiet && view["state"] == "blocked" {
+                (false, "blocked")
+            } else if quiet
+                && view["state"] == "idle"
+                && crate::agent::observe(view["text"].as_str().unwrap_or_default())
+                    == crate::agent::State::Idle
+            {
+                (true, "settled")
+            } else if Instant::now() >= end {
+                (false, "timeout")
+            } else {
+                s.wait_change(
+                    snap.generation,
+                    end.saturating_duration_since(Instant::now())
+                        .min(Duration::from_millis(100)),
+                );
+                continue;
+            };
+            return json!({"ready": ready, "reason": reason, "waited_ms": start.elapsed().as_millis() as u64, "source": "observed"});
+        }
+    }
+
+    fn ext_prompt(self: &Arc<Self>, p: Value, expected: Option<&str>) -> CallResult {
+        let name = p["agent"].as_str().unwrap_or("").to_string();
+        let holder = p["holder"].as_str().map(String::from);
+        self.poll_reports();
+        let (v, sid) = self.x_guard_in_session(&name, holder.as_deref(), expected)?;
+        if v["state"] == "blocked" {
+            return Err(err(
+                "blocked",
+                "agent is waiting on an approval prompt; use agent.blocked then agent.answer, or attach and answer it natively",
+            ));
+        }
+        let text = p["text"].as_str().unwrap_or("").to_string();
+        let turn_before = v["turn"].clone();
+        let mut r = self.prompt_session(p, Some(&sid))?;
+        if let Ok(v) = self.x_view_in_session(&name, Some(&sid)) {
+            if !v["turn"].is_null() && v["turn"] != turn_before {
+                r["turn"] = v["turn"].clone();
+            }
+            let agents = self.agents.locked();
+            if agents.get(&name).is_some_and(|agent| agent.session == sid) {
+                // What was sent through the terminal is on the thread, labelled as typed input.
+                crate::agents::integ::thread_push(self, &name, "typed", "prompt", &text);
+            }
+        }
+        Ok(r)
+    }
+
+    /// Drops everything keyed to a closed agent.
+    pub(crate) fn x_forget(&self, name: &str, session: &str) {
+        let mut g = self.ext.inner.locked();
+        g.subagents.remove(session);
+        g.observed.remove(name);
+        if let Some(p) = g.per.remove(name)
+            && let Some(f) = p.report_path
+        {
+            let _ = std::fs::remove_file(f);
+            if let Some(c) = p.control_path {
+                let _ = std::fs::remove_file(c);
+            }
+        }
+        g.mail.remove(name);
+        drop(g);
+        crate::agents::integ::thread_drop(self, name);
+        let mut g = self.ext.inner.locked();
+        for t in g.tasks.values_mut() {
+            if t.child_session == session && t.status == "running" {
+                t.status = "closed".into();
+            }
+        }
+    }
+
+    /// Lazily starts one background pump for queued replies; it stops when nothing is queued
+    /// or the runtime is gone.
+    pub(crate) fn x_start_pump(self: &Arc<Self>) {
+        use std::sync::atomic::Ordering::SeqCst;
+        if self.ext.pump.swap(true, SeqCst) {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        self.life.spawn("seyal-pump", move |life| {
+            loop {
+                if !life.sleep(Duration::from_millis(150)) {
+                    return;
+                }
+                let Some(rt) = weak.upgrade() else { return };
+                let pending = rt.pump_queues();
+                if !pending {
+                    rt.ext.pump.store(false, SeqCst);
+                    // A reply queued between the check and the store must not be stranded.
+                    if rt.pump_queues() && !rt.ext.pump.swap(true, SeqCst) {
+                        continue;
+                    }
+                    return;
+                }
+            }
+        });
+    }
+}
+
+/// True when `cmd` is an executable file (a path) or is found on PATH.
+fn executable_on_path(cmd: &str) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let ok = |p: &std::path::Path| {
+        std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if cmd.contains('/') {
+        return ok(std::path::Path::new(cmd));
+    }
+    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| ok(&d.join(cmd))))
+}
+
+fn report_dir() -> std::path::PathBuf {
+    use std::os::unix::fs::DirBuilderExt;
+    let d = std::env::temp_dir().join(format!("seyal-agent-{}", std::process::id()));
+    let _ = std::fs::DirBuilder::new().mode(0o700).create(&d);
+    d
+}
+
+pub(crate) fn git_out(dir: &std::path::Path, args: &[&str]) -> Result<String, String> {
+    git_out_as(dir, args, crate::gitsafe::Profile::Read)
+}
+
+/// Like `git_out`, for the steps that publish work: the repository's own hooks run (they are
+/// never bypassed), so callers must have checked `require_publishable` first.
+pub(crate) fn git_out_publish(dir: &std::path::Path, args: &[&str]) -> Result<String, String> {
+    git_out_as(dir, args, crate::gitsafe::Profile::Publish)
+}
+
+fn git_out_as(
+    dir: &std::path::Path,
+    args: &[&str],
+    profile: crate::gitsafe::Profile,
+) -> Result<String, String> {
+    let args = if profile == crate::gitsafe::Profile::Read {
+        crate::gitsafe::read_args(args)
+    } else {
+        args.to_vec()
+    };
+    let mut c = crate::gitsafe::command(dir, profile);
+    c.args(args);
+    // A publish step may reach a network (a push, hooks): it gets the longer deadline.
+    let limit = if profile == crate::gitsafe::Profile::Read {
+        crate::childenv::LOCAL_TIMEOUT
+    } else {
+        crate::childenv::NETWORK_TIMEOUT
+    };
+    let o = crate::childenv::run_output(c, limit, crate::childenv::OUTPUT_CAP)
+        .map_err(|e| format!("git: {e}"))?;
+    if o.timed_out {
+        return Err(format!(
+            "git did not finish within {} s and was stopped",
+            limit.as_secs()
+        ));
+    }
+    if o.success() && !o.complete {
+        return Err(
+            "git completed but its output was incomplete; reconcile before retrying".into(),
+        );
+    }
+    if o.success() {
+        Ok(String::from_utf8_lossy(&o.stdout).trim_end().to_string())
+    } else {
+        let mut m = String::from_utf8_lossy(&o.stderr).trim().to_string();
+        if m.is_empty() {
+            m = String::from_utf8_lossy(&o.stdout).trim().to_string();
+        }
+        Err(m)
+    }
+}
+
+pub(crate) fn req_str<'a>(p: &'a Value, k: &str) -> Result<&'a str, ErrorBody> {
+    p[k].as_str()
+        .ok_or_else(|| err("invalid_params", format!("{k} is required")))
+}

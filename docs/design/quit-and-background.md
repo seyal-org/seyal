@@ -1,0 +1,59 @@
+# Closing, quitting and background work (MUX-049, MUX-050)
+
+**Problem.** The service keeps every shell, server and agent running when the window closes (MUX-001,
+like a tmux server). That is the point of the design, but today it is invisible: closing the window
+looks like stopping, and the only way to end everything is the palette entry "Quit and end all
+shells" (`app.quit_all`, confirm card) or `seyal-term --stop-all`. Some people expect a quit to stop
+everything (battery, a laptop going home, agents spending money in the background); others expect
+their dev server and agents to keep going. Both are legitimate, so it is a choice, made visibly.
+
+## Options
+1. Keep running silently (today). Rejected: work and cost continue unseen; no window-less way to stop.
+2. Always end everything on quit (plain terminal behaviour). Rejected: loses the multiplexer value
+   and kills long agent runs by accident.
+3. **Explicit verbs + a remembered choice + a visible background indicator.** Chosen.
+
+## Decision
+- **Two verbs everywhere** (app menu, palette, status item): **Close Window** (work keeps running)
+  and **Quit Seyal and End All…** (existing `app.quit_all` confirm card). Plus `seyalctl`/CLI.
+- **Setting `app.on_close`**: `ask` (default) | `keep_running` | `end_all`. It applies when the last
+  window closes and on the platform's quit (macOS ⌘Q, the window close button elsewhere).
+  `ask` shows a card only when something would keep running; otherwise the window just closes:
+  "3 agents (2 working, 1 waiting for you) and 2 programs keep running" with the list, buttons
+  **Keep running** (default) and **Quit and end all**, and "Remember my choice" (writes the setting).
+  `end_all` still shows the existing confirm card when agents are working (it ends paid work).
+- **Background notice**: after closing with work running, one system notification "Seyal is still
+  running 3 agents and 2 programs" (click opens Seyal); not repeated within
+  `app.background_notice_secs` (3600).
+- **Status item** (menu bar on macOS, tray where the desktop supports one): shown while the service
+  runs without a window (`app.status_item`: `when_background` default | `always` | `never`). Icon
+  carries agent counts as text in the menu (blocked first); menu: Open Seyal, the agents (click
+  focuses), programs count, Quit Seyal and End All…. Where no tray exists, notifications are the
+  fallback and the docs say so.
+- **One source of truth**: Core action `app.quit_impact` returns agents by state (with usage when
+  reported), running programs per pane (foreground non-shell and background processes, from
+  `activity.state`), managed jobs; the card, notice, status item and `app.quit_all` card all use it.
+- **Platform**: pure Rust. macOS status item and app menu through objc2 AppKit bindings; Linux
+  StatusNotifierItem over D-Bus only if a small, licence-checked crate fits, else notification
+  fallback; Windows later with the Windows adapter. The design task measures dependency cost first.
+
+## System restart (no change of principle, made explicit in the UI)
+A reboot ends every process: the kernel stops them, for tmux and Herdr too. Seyal does not start
+at login unless the person opts in (`seyald --print-unit systemd|launchd` prints a unit today;
+an opt-in "Start at login" toggle belongs to ACT-025). When Seyal next starts:
+- the layout returns with fresh login shells in the saved folders, each pane labelled "restored;
+  original process ended" (STATE-004); commands are never re-run silently (PRD ADR-03);
+- programs the person allowlisted can be re-run in restored panes (STATE-006/007 resume rules,
+  e.g. a dev server);
+- agents are offered to resume their conversations (AGT-076, `agents.resume_on_restore = ask`);
+- saved scrollback is shown only if history saving was turned on (STATE-003, off by default);
+- run records, timelines and pinned git evidence are intact (AGT-055..057); open orchestration
+  tasks continue on resumed agents or end `orphaned`.
+The startup card summarises this once: "Restored 4 tabs. 2 agents can be resumed. 1 program can be
+restarted." with per-item buttons.
+
+## Tests
+Core: `app.quit_impact` counts with stand-in agents, programs and jobs. Term: card shown only when
+something runs; each setting value; remember choice; notice rate limit; status item model (counts,
+blocked first, actions call the same Core actions); restart summary model from a restored
+snapshot. Live: macOS menu bar item and ⌘Q path on the owner's machine; Linux tray where available.

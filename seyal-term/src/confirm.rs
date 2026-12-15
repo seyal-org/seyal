@@ -1,0 +1,644 @@
+//! The confirmation dialog for destructive actions (close pane, tab or workspace, close others,
+//! terminate, quit and end all shells): a card with the question, what will end, and two buttons.
+//! Core still requires `confirm: true`; accepting the dialog is what sets it.
+//!
+//! Keys: Esc cancels; Enter presses the focused button; Tab, Shift+Tab and the arrow keys move
+//! between the buttons. Cancel is focused first, so a stray Enter never destroys anything.
+
+use serde_json::{Value, json};
+use winit::keyboard::{Key as WinitKey, NamedKey};
+
+use super::gpu::UiRect;
+
+const MARGIN: f32 = 16.0;
+const PAD: f32 = 14.0;
+const WIDTH: f32 = 460.0;
+const CONTENT_HEIGHT: f32 = 136.0;
+const BUTTON_HEIGHT: f32 = 32.0;
+const BUTTON_GAP: f32 = 8.0;
+/// Most running programs the card names.
+const MAX_NAMED: usize = 3;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Confirm {
+    pub title: String,
+    /// The pane, tab or workspace the question is about.
+    pub subject: String,
+    /// What will end.
+    pub detail: String,
+    /// The agents that end with it, from `agent.close_impact`.
+    pub agents: Option<String>,
+    pub action: String,
+    pub params: Value,
+    pub label: String,
+    /// 0 is Cancel, 1 the action.
+    pub focus: usize,
+    /// The settings kind (`confirm.<kind>`) the "Don't ask again" box turns off; offered only
+    /// when nothing is running in what will close.
+    pub remember: Option<&'static str>,
+    pub dont_ask: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    Pending,
+    Cancel,
+    Accept,
+}
+
+/// Where the card and its buttons are, in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Layout {
+    pub panel: UiRect,
+    pub cancel: UiRect,
+    pub accept: UiRect,
+    /// The "Don't ask again" box and its label.
+    pub checkbox: UiRect,
+}
+
+impl Layout {
+    pub(crate) fn new(width: f32, height: f32, label: &str) -> Self {
+        let w = (width - 2.0 * MARGIN).clamp(0.0, WIDTH);
+        let h = (height - 2.0 * MARGIN).clamp(0.0, CONTENT_HEIGHT + 2.0 * PAD);
+        let panel = [(width - w) * 0.5, (height - h) * 0.5, w, h];
+        let row_y = panel[1] + panel[3] - PAD - BUTTON_HEIGHT;
+        let accept_w = (label.chars().count() as f32 * 8.0 + 32.0).clamp(96.0, 220.0);
+        let cancel_w = 96.0;
+        let right = panel[0] + panel[2] - PAD;
+        let accept = [right - accept_w, row_y, accept_w, BUTTON_HEIGHT];
+        let cancel = [
+            accept[0] - BUTTON_GAP - cancel_w,
+            row_y,
+            cancel_w,
+            BUTTON_HEIGHT,
+        ];
+        let checkbox = [
+            panel[0] + PAD,
+            row_y - 26.0,
+            180.0_f32.min(panel[2] - 2.0 * PAD),
+            20.0,
+        ];
+        Self {
+            panel,
+            cancel,
+            accept,
+            checkbox,
+        }
+    }
+
+    pub(crate) fn checkbox_at(&self, point: [f32; 2]) -> bool {
+        let [x, y, w, h] = self.checkbox;
+        point[0] >= x && point[0] < x + w && point[1] >= y && point[1] < y + h
+    }
+
+    /// The button under a point: 0 Cancel, 1 the action.
+    pub(crate) fn button_at(&self, point: [f32; 2]) -> Option<usize> {
+        let inside = |[x, y, w, h]: UiRect| {
+            point[0] >= x && point[0] < x + w && point[1] >= y && point[1] < y + h
+        };
+        if inside(self.cancel) {
+            Some(0)
+        } else if inside(self.accept) {
+            Some(1)
+        } else {
+            None
+        }
+    }
+}
+
+impl Confirm {
+    pub(crate) fn key(&mut self, key: &WinitKey, shift: bool) -> Outcome {
+        match key {
+            WinitKey::Named(NamedKey::Escape) => Outcome::Cancel,
+            WinitKey::Named(NamedKey::Enter) => {
+                if self.focus == 1 {
+                    Outcome::Accept
+                } else {
+                    Outcome::Cancel
+                }
+            }
+            WinitKey::Named(NamedKey::Space) if self.remember.is_some() => {
+                self.dont_ask = !self.dont_ask;
+                Outcome::Pending
+            }
+            WinitKey::Named(
+                NamedKey::Tab
+                | NamedKey::ArrowLeft
+                | NamedKey::ArrowRight
+                | NamedKey::ArrowUp
+                | NamedKey::ArrowDown,
+            ) => {
+                let _ = shift; // two buttons: either direction lands on the other one
+                self.focus = 1 - self.focus;
+                Outcome::Pending
+            }
+            _ => Outcome::Pending,
+        }
+    }
+
+    /// The parameters to run the action with: the question's own, plus `confirm: true`.
+    pub(crate) fn accepted_params(&self) -> Value {
+        let mut params = self.params.clone();
+        params["confirm"] = json!(true);
+        params
+    }
+}
+
+/// What the card says for an action, from the layout model. `running` names the program in front
+/// of a session, if one is running there (not the shell itself).
+pub(crate) fn describe(
+    action: &str,
+    params: &Value,
+    layout: &Value,
+    running: &dyn Fn(&str) -> Option<String>,
+    impact: &dyn Fn(&Value) -> Option<Value>,
+) -> Confirm {
+    let model = &layout["model"];
+    let panes = model["panes"].as_array().map_or(&[][..], Vec::as_slice);
+    let pane = |id: &str| panes.iter().find(|p| p["id"] == id);
+    let pane_name = |p: &Value| {
+        p["title_override"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .or_else(|| {
+                p["title"]
+                    .as_str()
+                    .filter(|t| !t.is_empty() && *t != "terminal")
+            })
+            .unwrap_or("Shell")
+            .to_owned()
+    };
+    let tabs: Vec<&Value> = model["workspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|w| w["tabs"].as_array())
+        .flatten()
+        .collect();
+    let tab_panes = |tab: &Value| {
+        let mut out = Vec::new();
+        collect_panes(&tab["root"], &mut out);
+        out
+    };
+    // The running programs among some panes, named once each, as text.
+    let programs = |ids: &[String]| -> Option<String> {
+        let mut names: Vec<String> = Vec::new();
+        for id in ids {
+            if let Some(name) = pane(id)
+                .and_then(|p| p["session"].as_str())
+                .and_then(running)
+                && !names.contains(&name)
+            {
+                names.push(name);
+            }
+        }
+        if names.is_empty() {
+            return None;
+        }
+        let more = names.len().saturating_sub(MAX_NAMED);
+        names.truncate(MAX_NAMED);
+        let mut text = names.join(", ");
+        if more > 0 {
+            text.push_str(&format!(" and {more} more"));
+        }
+        Some(text)
+    };
+    let panes_word = |n: usize| {
+        if n == 1 {
+            "1 pane".to_owned()
+        } else {
+            format!("{n} panes")
+        }
+    };
+    let (title, subject, detail, label) = match action {
+        "pane.close" | "pane.terminate" => {
+            let id = params["pane"].as_str().unwrap_or("");
+            let p = pane(id);
+            let ids = [id.to_owned()];
+            let program = programs(&ids);
+            let terminate = action == "pane.terminate";
+            let detail = match (&program, terminate) {
+                (Some(p), _) => format!("{p} is running and will be ended."),
+                (None, true) => "Its shell is killed now.".to_owned(),
+                (None, false) => "The shell in this pane will end.".to_owned(),
+            };
+            (
+                if terminate {
+                    "Terminate pane?"
+                } else {
+                    "Close pane?"
+                },
+                p.map(pane_name).unwrap_or_else(|| id.to_owned()),
+                detail,
+                if terminate { "Terminate" } else { "Close pane" },
+            )
+        }
+        "pane.close_others" => {
+            let id = params["pane"].as_str().unwrap_or("");
+            let others: Vec<String> = tabs
+                .iter()
+                .map(|t| tab_panes(t))
+                .find(|ids| ids.iter().any(|i| i == id))
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|i| i != id)
+                .collect();
+            let mut detail = format!("{} in this tab will end.", panes_word(others.len()));
+            if let Some(p) = programs(&others) {
+                detail.push_str(&format!(" Running: {p}."));
+            }
+            (
+                "Close other panes?",
+                pane(id).map(pane_name).unwrap_or_default(),
+                detail,
+                "Close others",
+            )
+        }
+        "tab.close" | "tab.close_others" => {
+            let id = params["tab"].as_str().unwrap_or("");
+            let tab = tabs.iter().find(|t| t["id"] == id);
+            let (ids, subject, title, label) = if action == "tab.close" {
+                (
+                    tab.map(|t| tab_panes(t)).unwrap_or_default(),
+                    tab.and_then(|t| t["name"].as_str())
+                        .unwrap_or(id)
+                        .to_owned(),
+                    "Close tab?",
+                    "Close tab",
+                )
+            } else {
+                let workspace = model["workspaces"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|w| {
+                        w["tabs"]
+                            .as_array()
+                            .is_some_and(|t| t.iter().any(|t| t["id"] == id))
+                    });
+                let ids = workspace
+                    .and_then(|w| w["tabs"].as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter(|t| t["id"] != id)
+                    .flat_map(tab_panes)
+                    .collect();
+                (
+                    ids,
+                    tab.and_then(|t| t["name"].as_str())
+                        .unwrap_or(id)
+                        .to_owned(),
+                    "Close other tabs?",
+                    "Close others",
+                )
+            };
+            let mut detail = format!("{} and their shells will end.", panes_word(ids.len()));
+            if let Some(p) = programs(&ids) {
+                detail.push_str(&format!(" Running: {p}."));
+            }
+            (title, subject, detail, label)
+        }
+        "workspace.close" => {
+            let id = params["workspace"].as_str().unwrap_or("");
+            let workspace = model["workspaces"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|w| w["id"] == id);
+            let ids: Vec<String> = workspace
+                .and_then(|w| w["tabs"].as_array())
+                .into_iter()
+                .flatten()
+                .flat_map(tab_panes)
+                .collect();
+            let mut detail = format!("{} and their shells will end.", panes_word(ids.len()));
+            if let Some(p) = programs(&ids) {
+                detail.push_str(&format!(" Running: {p}."));
+            }
+            (
+                "Close workspace?",
+                workspace
+                    .and_then(|w| w["name"].as_str())
+                    .unwrap_or(id)
+                    .to_owned(),
+                detail,
+                "Close workspace",
+            )
+        }
+        "app.quit_all" => {
+            let ids: Vec<String> = panes
+                .iter()
+                .filter_map(|p| p["id"].as_str().map(str::to_owned))
+                .collect();
+            let mut detail =
+                "Every shell ends; the layout comes back with fresh shells.".to_owned();
+            if let Some(p) = programs(&ids) {
+                detail.push_str(&format!(" Running: {p}."));
+            }
+            (
+                "Quit and end all shells?",
+                "Seyal".to_owned(),
+                detail,
+                "Quit and end all",
+            )
+        }
+        other => (
+            "Confirm?",
+            other.to_owned(),
+            "This action asks for confirmation before it runs.".to_owned(),
+            "Confirm",
+        ),
+    };
+    let agents = ["pane", "tab", "workspace"]
+        .into_iter()
+        .find(|k| params[*k].is_string() && !action.ends_with("_others"))
+        .and_then(|k| impact(&json!({ k: params[k] })))
+        .and_then(|v| agent_line(&v));
+    let agents_none = agents.is_none();
+    let no_program = !detail.contains("Running:") && !detail.contains(" is running");
+    let remember = match action {
+        "pane.close" => Some("pane"),
+        "tab.close" => Some("tab"),
+        "workspace.close" => Some("workspace"),
+        _ => None,
+    };
+    Confirm {
+        title: title.to_owned(),
+        subject,
+        detail,
+        agents,
+        action: action.to_owned(),
+        params: params.clone(),
+        label: label.to_owned(),
+        focus: 0,
+        remember: remember.filter(|_| agents_none && no_program),
+        dont_ask: false,
+    }
+}
+
+/// One line about the agents a close ends (`agent.close_impact`), or none when there are none.
+fn agent_line(impact: &Value) -> Option<String> {
+    let agents = impact["agents"].as_array().filter(|a| !a.is_empty())?;
+    let mut parts: Vec<String> = Vec::new();
+    for a in agents.iter().take(MAX_NAMED) {
+        let state = a["state"].as_str().unwrap_or("idle");
+        let mut part = format!("{} ({state})", a["agent"].as_str().unwrap_or("agent"));
+        let kids = a["children"].as_array().map_or(0, Vec::len);
+        let open = a["open_delegations"].as_array().map_or(0, Vec::len);
+        if kids > 0 {
+            part.push_str(&format!(", {kids} child agent(s) detached"));
+        }
+        if open > 0 {
+            part.push_str(&format!(", {open} open delegation(s) orphaned"));
+        }
+        parts.push(part);
+    }
+    let more = agents.len().saturating_sub(MAX_NAMED);
+    let mut text = format!("Agents ending: {}", parts.join("; "));
+    if more > 0 {
+        text.push_str(&format!(" and {more} more"));
+    }
+    Some(text)
+}
+
+fn collect_panes(node: &Value, out: &mut Vec<String>) {
+    if let Some(id) = node["pane"].as_str() {
+        out.push(id.to_owned());
+    }
+    for child in ["a", "b"] {
+        if node[child].is_object() {
+            collect_panes(&node[child], out);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn layout() -> Value {
+        json!({"model": {
+            "panes": [
+                {"id": "p1", "session": "s1", "title": "terminal", "title_override": "build"},
+                {"id": "p2", "session": "s2", "title": "zsh"},
+                {"id": "p3", "session": "s3", "title": "zsh"},
+            ],
+            "workspaces": [{"id": "w1", "name": "Work", "tabs": [
+                {"id": "t1", "name": "main", "root": {"type":"split","dir":"right","ratio":0.5,
+                    "a": {"type":"pane","pane":"p1"}, "b": {"type":"pane","pane":"p2"}}},
+                {"id": "t2", "name": "logs", "root": {"type":"pane","pane":"p3"}},
+            ]}],
+        }})
+    }
+
+    fn no_impact(_: &Value) -> Option<Value> {
+        None
+    }
+
+    fn running(session: &str) -> Option<String> {
+        (session == "s1").then(|| "cargo".to_owned())
+    }
+
+    #[test]
+    fn a_pane_close_names_the_pane_and_the_program_that_will_end() {
+        let c = describe(
+            "pane.close",
+            &json!({"pane":"p1"}),
+            &layout(),
+            &running,
+            &no_impact,
+        );
+        assert_eq!(c.title, "Close pane?");
+        assert_eq!(c.subject, "build");
+        assert_eq!(c.detail, "cargo is running and will be ended.");
+        assert_eq!(c.label, "Close pane");
+        let idle = describe(
+            "pane.close",
+            &json!({"pane":"p2"}),
+            &layout(),
+            &running,
+            &no_impact,
+        );
+        assert_eq!(idle.subject, "zsh");
+        assert_eq!(idle.detail, "The shell in this pane will end.");
+        let t = describe(
+            "pane.terminate",
+            &json!({"pane":"p2"}),
+            &layout(),
+            &running,
+            &no_impact,
+        );
+        assert_eq!(
+            (t.title.as_str(), t.label.as_str()),
+            ("Terminate pane?", "Terminate")
+        );
+    }
+
+    #[test]
+    fn agents_that_end_with_a_close_are_listed() {
+        let impact = |p: &Value| {
+            (p["pane"] == "p1").then(|| {
+                json!({"agents":[{"agent":"coder","state":"working","running":true,
+                    "children":["helper"],"open_delegations":["T1"]}],"running":true})
+            })
+        };
+        let c = describe(
+            "pane.close",
+            &json!({"pane":"p1"}),
+            &layout(),
+            &running,
+            &impact,
+        );
+        assert_eq!(
+            c.agents.as_deref(),
+            Some(
+                "Agents ending: coder (working), 1 child agent(s) detached, 1 open delegation(s) orphaned"
+            )
+        );
+        let none = describe(
+            "pane.close",
+            &json!({"pane":"p2"}),
+            &layout(),
+            &running,
+            &impact,
+        );
+        assert_eq!(none.agents, None);
+    }
+
+    #[test]
+    fn bigger_actions_count_what_they_end() {
+        let l = layout();
+        let tab = describe("tab.close", &json!({"tab":"t1"}), &l, &running, &no_impact);
+        assert_eq!(
+            (tab.title.as_str(), tab.subject.as_str()),
+            ("Close tab?", "main")
+        );
+        assert_eq!(
+            tab.detail,
+            "2 panes and their shells will end. Running: cargo."
+        );
+        let others = describe(
+            "tab.close_others",
+            &json!({"tab":"t1"}),
+            &l,
+            &running,
+            &no_impact,
+        );
+        assert_eq!(others.detail, "1 pane and their shells will end.");
+        let ws = describe(
+            "workspace.close",
+            &json!({"workspace":"w1"}),
+            &l,
+            &running,
+            &no_impact,
+        );
+        assert_eq!(ws.subject, "Work");
+        assert!(ws.detail.starts_with("3 panes"), "{}", ws.detail);
+        let panes = describe(
+            "pane.close_others",
+            &json!({"pane":"p1"}),
+            &l,
+            &running,
+            &no_impact,
+        );
+        assert_eq!(panes.detail, "1 pane in this tab will end.");
+        let quit = describe("app.quit_all", &json!({}), &l, &running, &no_impact);
+        assert_eq!(quit.title, "Quit and end all shells?");
+        assert!(quit.detail.contains("cargo"));
+    }
+
+    #[test]
+    fn keys_cancel_first_and_move_between_buttons() {
+        let mut c = describe(
+            "pane.close",
+            &json!({"pane":"p2"}),
+            &layout(),
+            &running,
+            &no_impact,
+        );
+        assert_eq!(c.focus, 0, "Cancel is focused first");
+        let named = |k| WinitKey::Named(k);
+        assert_eq!(c.key(&named(NamedKey::Enter), false), Outcome::Cancel);
+        assert_eq!(c.key(&named(NamedKey::Escape), false), Outcome::Cancel);
+        assert_eq!(c.key(&named(NamedKey::Tab), false), Outcome::Pending);
+        assert_eq!(c.focus, 1);
+        assert_eq!(c.key(&named(NamedKey::Enter), false), Outcome::Accept);
+        assert_eq!(c.key(&named(NamedKey::ArrowLeft), false), Outcome::Pending);
+        assert_eq!(c.focus, 0);
+        assert_eq!(c.key(&named(NamedKey::ArrowRight), false), Outcome::Pending);
+        assert_eq!(c.key(&named(NamedKey::Tab), true), Outcome::Pending);
+        assert_eq!(c.focus, 0);
+        assert_eq!(
+            c.key(&WinitKey::Character("y".into()), false),
+            Outcome::Pending
+        );
+        assert_eq!(c.accepted_params(), json!({"pane":"p2","confirm":true}));
+    }
+
+    #[test]
+    fn buttons_have_hit_areas_inside_the_card() {
+        let l = Layout::new(800.0, 600.0, "Close pane");
+        let centre = |[x, y, w, h]: UiRect| [x + w / 2.0, y + h / 2.0];
+        assert_eq!(l.button_at(centre(l.cancel)), Some(0));
+        assert_eq!(l.button_at(centre(l.accept)), Some(1));
+        assert_eq!(l.button_at([l.panel[0] + 2.0, l.panel[1] + 2.0]), None);
+        assert!(l.accept[0] + l.accept[2] <= l.panel[0] + l.panel[2]);
+        assert!(l.cancel[0] + l.cancel[2] < l.accept[0]);
+        // A small window keeps the card inside it.
+        let s = Layout::new(300.0, 200.0, "Quit and end all");
+        assert!(s.panel[0] >= 0.0 && s.panel[0] + s.panel[2] <= 300.0);
+    }
+
+    #[test]
+    fn dont_ask_again_is_offered_only_when_nothing_is_running() {
+        let idle = describe(
+            "pane.close",
+            &json!({"pane":"p2"}),
+            &layout(),
+            &running,
+            &no_impact,
+        );
+        assert_eq!(idle.remember, Some("pane"));
+        let busy = describe(
+            "pane.close",
+            &json!({"pane":"p1"}),
+            &layout(),
+            &running,
+            &no_impact,
+        );
+        assert_eq!(busy.remember, None);
+        let quit = describe("app.quit_all", &json!({}), &layout(), &running, &no_impact);
+        assert_eq!(quit.remember, None);
+        let tab = describe(
+            "tab.close",
+            &json!({"tab":"t2"}),
+            &layout(),
+            &running,
+            &no_impact,
+        );
+        assert_eq!(tab.remember, Some("tab"));
+    }
+
+    #[test]
+    fn space_toggles_the_box_and_the_box_is_clickable() {
+        let mut c = describe(
+            "pane.close",
+            &json!({"pane":"p2"}),
+            &layout(),
+            &running,
+            &no_impact,
+        );
+        assert!(!c.dont_ask);
+        assert_eq!(
+            c.key(&WinitKey::Named(NamedKey::Space), false),
+            Outcome::Pending
+        );
+        assert!(c.dont_ask);
+        let l = Layout::new(800.0, 600.0, &c.label);
+        let [x, y, _, h] = l.checkbox;
+        assert!(l.checkbox_at([x + 4.0, y + h / 2.0]));
+        assert!(l.button_at([x + 4.0, y + h / 2.0]).is_none());
+        // The box never overlaps the buttons.
+        assert!(l.checkbox[1] + l.checkbox[3] <= l.cancel[1]);
+    }
+}

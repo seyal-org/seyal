@@ -1,0 +1,770 @@
+//! Cold restart, resume safety, stop/restart, state info and crash containment.
+
+use crate::sync::LockExt;
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::runtime::state::{Fault, SessMeta};
+use crate::runtime::{CallResult, Runtime, err, params};
+
+const MAX_FAULTS: usize = 32;
+/// A screen that changed this recently counts as active for `core.stop {if_idle}`.
+const QUIET: Duration = Duration::from_secs(2);
+pub(crate) const RESTORED_NOTE: &str = "restored; original process ended";
+
+/// Runs `f` at a boundary. A panic is recorded (see `core.health`) and swallowed so one bad
+/// connection, hook or thread cannot take the daemon or other sessions down.
+pub fn contain<T>(rt: &Runtime, place: &str, f: impl FnOnce() -> T) -> Option<T> {
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(v) => Some(v),
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| payload.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "panic".into());
+            // The panic may have left locks poisoned: make them usable so one failed operation
+            // does not turn every later one into a panic. What it half-did is reported, not undone.
+            let repaired = rt.repair_poisoned_locks();
+            // A panic message may carry whatever the failing code was holding: never a secret.
+            let message = rt.redact_text(&message);
+            let mut q = rt.st.faults.lock().unwrap_or_else(|e| e.into_inner());
+            if q.len() >= MAX_FAULTS {
+                q.pop_front();
+            }
+            q.push_back(Fault {
+                at: crate::security::token::now(),
+                place: place.into(),
+                message,
+                repaired,
+            });
+            None
+        }
+    }
+}
+
+use crate::store_schema::frozen_reason_code;
+
+impl Runtime {
+    /// Raises `store.frozen_change_dropped` once for each frozen store that has dropped a change:
+    /// the store keeps the change in memory, and a restart loses it. Called on the save-retry timer
+    /// and at shutdown, so the event follows the first dropped change by a few seconds at most.
+    pub(crate) fn report_dropped_changes(&self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let mut told: Vec<(&str, String)> = vec![];
+        let layout = self.st.persist.locked().take_drop_report();
+        told.extend(layout.map(|w| ("layout", w)));
+        let settings = self.settings.locked().store.take_drop_report();
+        told.extend(settings.map(|w| ("settings", w)));
+        let work = self.work.locked().store.take_drop_report();
+        told.extend(work.map(|w| ("work", w)));
+        let tokens = self.rx.tokens.locked().store.take_drop_report();
+        told.extend(tokens.map(|w| ("tokens", w)));
+        let more = self.more.store.locked().take_drop_report();
+        told.extend(more.map(|w| ("more", w)));
+        let hosts = &self.rx.hosts_drop;
+        if hosts[0].load(SeqCst)
+            && !hosts[1].swap(true, SeqCst)
+            && let Some(w) = self.rx.hosts_frozen.clone().or_else(|| {
+                self.rx
+                    .hosts
+                    .is_poisoned()
+                    .then(|| crate::runtime::POISONED.to_string())
+            })
+        {
+            told.push(("hosts", w));
+        }
+        let keys = self.st.keys.locked().take_drop_report();
+        told.extend(keys.map(|w| ("keys", w)));
+        for (store, why) in told {
+            self.emit(
+                "store.frozen_change_dropped",
+                json!({"store": store, "reason": frozen_reason_code(&why)}),
+            );
+        }
+    }
+
+    /// Names of `*.corrupt-*` files (set aside by recovery) next to the state files.
+    fn quarantined_files(&self) -> Vec<String> {
+        let Some(base) = &self.st.dir else {
+            return vec![];
+        };
+        let mut out = vec![];
+        for d in [
+            base.clone(),
+            base.join("ext"),
+            base.join("work"),
+            base.join("more"),
+            base.join("jobs"),
+        ] {
+            let Ok(rd) = std::fs::read_dir(&d) else {
+                continue;
+            };
+            for e in rd.flatten() {
+                let n = e.file_name().to_string_lossy().into_owned();
+                if n.contains(".corrupt-") || n.ends_with(".corrupt") {
+                    out.push(n);
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Brings the saved layout back after a daemon restart: every pane whose session is gone gets
+    /// a NEW login shell under its old id, labelled as restored. Nothing from the old process is
+    /// re-run and no PID continuity is claimed (STATE-004, STATE-008).
+    pub fn cold_restore(self: &Arc<Self>) -> Value {
+        let on = self
+            .settings
+            .locked()
+            .get("core.restore")
+            .and_then(|v| v.as_str().map(String::from))
+            .unwrap_or_default();
+        if on == "off" {
+            return json!({"restored": [], "skipped": "core.restore is off"});
+        }
+        let want: Vec<(String, String, Option<String>)> = {
+            let live = self.sessions.locked();
+            self.model
+                .locked()
+                .panes
+                .iter()
+                .filter(|p| !live.contains_key(&p.session))
+                .map(|p| (p.id.clone(), p.session.clone(), p.cwd.clone()))
+                .collect()
+        };
+        let (mut done, mut failed) = (vec![], vec![]);
+        for (pane, session, cwd) in want {
+            // The new shell starts where the old one was, when that directory still exists.
+            let cwd = cwd
+                .map(std::path::PathBuf::from)
+                .filter(|d| d.is_absolute() && d.is_dir());
+            match self.spawn_session_for(
+                &session,
+                &[],
+                None,
+                None,
+                cwd.as_deref(),
+                &[],
+                crate::pane_env::PaneRef::Existing(&pane),
+            ) {
+                Ok(()) => {
+                    self.st.meta.locked().insert(
+                        session.clone(),
+                        SessMeta {
+                            origin: Some("restored"),
+                            note: Some(RESTORED_NOTE.into()),
+                            ..Default::default()
+                        },
+                    );
+                    if let Some(p) = self.model.locked().panes.iter_mut().find(|p| p.id == pane) {
+                        p.note = Some(RESTORED_NOTE.into());
+                    }
+                    self.emit(
+                        "session.restored",
+                        json!({"session": session, "pane": pane, "note": RESTORED_NOTE}),
+                    );
+                    crate::persistence::restore::on_restored(self, &session);
+                    done.push(session);
+                }
+                Err(e) => failed.push(json!({"session": session, "error": e.message})),
+            }
+        }
+        self.save_layout();
+        json!({"restored": done, "failed": failed, "note": RESTORED_NOTE})
+    }
+
+    /// Marks this runtime as standalone: no daemon, nothing outlives the process.
+    pub fn set_standalone(&self) {
+        self.st.standalone.store(true, Ordering::SeqCst);
+    }
+
+    pub fn restart_requested(&self) -> bool {
+        self.st.restart.load(Ordering::SeqCst)
+    }
+
+    fn busy_reasons(&self) -> Vec<String> {
+        let mut why = vec![];
+        let running = self
+            .jobs
+            .locked()
+            .map
+            .iter()
+            .filter(|(_, j)| j.0.locked().finished.is_none())
+            .map(|(k, _)| k.clone())
+            .collect::<Vec<_>>();
+        if !running.is_empty() {
+            why.push(format!("jobs running: {}", running.join(",")));
+        }
+        for (id, s) in self.sessions.locked().iter() {
+            if !s.snapshot().exited && s.quiet_for().is_some_and(|q| q < QUIET) {
+                why.push(format!("session {id} is active"));
+            }
+        }
+        why
+    }
+
+    pub(crate) fn lifecycle_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
+        match m {
+            "core.stop" => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct A {
+                    #[serde(default)]
+                    if_idle: bool,
+                    #[serde(default)]
+                    discard: bool,
+                    confirm: Option<String>,
+                    restore: Option<bool>,
+                    #[serde(default)]
+                    restart: bool,
+                }
+                let a: A = params(p)?;
+                if a.discard && a.confirm.as_deref() != Some("discard") {
+                    return Err(err(
+                        "confirm_required",
+                        "discard deletes the saved layout; repeat with confirm:\"discard\"",
+                    ));
+                }
+                if a.discard && a.restart {
+                    return Err(err(
+                        "invalid_params",
+                        "discard and restart cannot be combined",
+                    ));
+                }
+                let hook = self.sx.shutdown.locked();
+                if hook.is_none() {
+                    return Err(err(
+                        "unsupported",
+                        "not running under seyald; nothing to stop",
+                    ));
+                }
+                if a.if_idle {
+                    let why = self.busy_reasons();
+                    if !why.is_empty() {
+                        return Err(err("busy", format!("not idle: {}", why.join("; "))));
+                    }
+                }
+                if a.restore == Some(false) {
+                    let seq = {
+                        let mut s = self.settings.locked();
+                        s.values.insert("core.restore".into(), json!("off"));
+                        s.save()
+                    };
+                    self.flush_settings(seq);
+                }
+                if a.discard {
+                    // Frozen first, under the layout write lock: a save still waiting for it sees
+                    // the freeze and cannot recreate the file just removed.
+                    let _writes = self.save_written.locked();
+                    self.st.persist.locked().frozen = Some("discarded".into());
+                    if let Some(f) = &self.state_file {
+                        let _ = std::fs::remove_file(f);
+                    }
+                } else {
+                    self.save_layout();
+                }
+                crate::persistence::restore::save_all(self);
+                self.st.restart.store(a.restart, Ordering::SeqCst);
+                if let Some(h) = hook.as_ref() {
+                    h();
+                }
+                Ok(
+                    json!({"stopping": true, "restart": a.restart, "discarded": a.discard,
+                    "restore_next_start": a.restore != Some(false) && !a.discard}),
+                )
+            }
+            "core.health" => {
+                let faults: Vec<Value> = self
+                    .st
+                    .faults
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .iter()
+                    .map(|f| json!({"at": f.at, "where": f.place, "message": f.message, "repaired_locks": f.repaired}))
+                    .collect();
+                let poisoned: Vec<&str> = [
+                    ("sessions", self.sessions.is_poisoned()),
+                    ("model", self.model.is_poisoned()),
+                    ("jobs", self.jobs.is_poisoned()),
+                    ("settings", self.settings.is_poisoned()),
+                    ("work", self.work.is_poisoned()),
+                    ("more", self.more.d.is_poisoned()),
+                    ("hosts", self.rx.hosts.is_poisoned()),
+                    ("keys", self.st.keys.is_poisoned()),
+                    ("plugins", self.plugins.is_poisoned()),
+                    ("requests", self.requests.is_poisoned()),
+                    ("agents", self.agents.is_poisoned()),
+                ]
+                .into_iter()
+                .filter(|(_, p)| *p)
+                .map(|(n, _)| n)
+                .collect();
+                // A frozen store (rolled back, discarded, deleted, or newer than this build) never
+                // writes to disk again until a restart: its later changes live in memory only.
+                // A store whose lock a panic poisoned is frozen too (see `runtime::POISONED`).
+                let or_poisoned = |poisoned: bool, why: Option<String>| {
+                    why.or_else(|| poisoned.then(|| crate::runtime::POISONED.to_string()))
+                };
+                let frozen: Vec<Value> = [
+                    (
+                        "layout",
+                        or_poisoned(
+                            self.model.is_poisoned(),
+                            self.st.persist.locked().frozen.clone(),
+                        ),
+                    ),
+                    ("settings", self.settings.locked().store.frozen.clone()),
+                    ("tokens", self.rx.tokens.locked().store.frozen.clone()),
+                    (
+                        "work",
+                        or_poisoned(
+                            self.work.is_poisoned(),
+                            self.work.locked().store.frozen.clone(),
+                        ),
+                    ),
+                    (
+                        "more",
+                        or_poisoned(
+                            self.more.d.is_poisoned(),
+                            self.more.store.locked().frozen.clone(),
+                        ),
+                    ),
+                    (
+                        "hosts",
+                        or_poisoned(self.rx.hosts.is_poisoned(), self.rx.hosts_frozen.clone()),
+                    ),
+                    (
+                        "keys",
+                        or_poisoned(
+                            self.st.keys.is_poisoned(),
+                            self.st.keys.locked().frozen.clone(),
+                        ),
+                    ),
+                ]
+                .into_iter()
+                .filter_map(|(store, why)| {
+                    why.map(|why| json!({"store": store, "reason": frozen_reason_code(&why)}))
+                })
+                .collect();
+                // A save that failed: memory holds state the disk does not (it is retried by the
+                // next change). The reason is an error kind (StorageFull, PermissionDenied ...).
+                let failing: Vec<Value> = [
+                    ("layout", self.st.persist.locked().write_error.clone()),
+                    ("settings", self.settings.locked().store.write_error.clone()),
+                    ("tokens", self.rx.tokens.locked().store.write_error.clone()),
+                    ("work", self.work.locked().store.write_error.clone()),
+                    ("more", self.more.store.locked().write_error.clone()),
+                ]
+                .into_iter()
+                .filter_map(|(store, e)| e.map(|e| json!({"store": store, "error": e})))
+                .collect();
+                // The smaller files: hosts, keys, the capture index, job logs (error kind only).
+                let mut failing = failing;
+                let hosts_err = self.rx.hosts_write_error.locked().clone();
+                failing.extend(hosts_err.map(|e| json!({"store": "hosts", "error": e})));
+                let keys_err = self.st.keys.locked().write_error.clone();
+                failing.extend(keys_err.map(|e| json!({"store": "keys", "error": e})));
+                for (name, e) in self.st.side_writes.locked().iter() {
+                    failing.push(json!({"store": name, "error": e}));
+                }
+                let logs_failed = self
+                    .jobs
+                    .locked()
+                    .map
+                    .values()
+                    // A job busy with a slow rewrite is skipped, not waited for.
+                    .filter(|j| j.0.try_lock().is_ok_and(|g| g.spool_failed))
+                    .count();
+                if logs_failed > 0 {
+                    failing.push(
+                        json!({"store": "job_log", "error": "WriteFailed", "jobs": logs_failed}),
+                    );
+                }
+                // Files set aside as unusable (kept whole, never deleted by Seyal): names only, in the
+                // state directory and the stores' subdirectories. Nothing bounds how many pile up;
+                // see docs/recovery.md.
+                let aside = self.quarantined_files();
+                let degraded = !faults.is_empty()
+                    || !poisoned.is_empty()
+                    || !frozen.is_empty()
+                    || !failing.is_empty()
+                    || !aside.is_empty();
+                Ok(
+                    json!({"status": if degraded {"degraded"} else {"ok"}, "faults": faults,
+                    "poisoned_locks": poisoned, "frozen_stores": frozen, "write_failures": failing, "quarantined": aside.iter().take(64).collect::<Vec<_>>(), "quarantined_total": aside.len(),
+                    "action": if !poisoned.is_empty() { json!("restart the daemon: core.stop {restart:true}") }
+                        else if faults.iter().any(|f| f["repaired_locks"].as_array().is_some_and(|a| !a.is_empty())) {
+                            json!("locks were repaired after a panic; what the failed operation half-did is not undone, so restart when convenient: core.stop {restart:true}")
+                        } else { Value::Null },
+                    "state_lock": self.state_lock_status(),
+                    "uptime_secs": self.sx.started.elapsed().as_secs(),
+                    "limits": crate::limits::global().snapshot(),
+                    "bulk_transfers": crate::bulk::open_count(self),
+                    "sessions": self.sessions.locked().len()}),
+                )
+            }
+            "state.info" => {
+                let s = self.st.persist.locked().clone();
+                Ok(
+                    json!({"schema": crate::persistence::persist::SCHEMA, "found": s.found,
+                    "migrated_from": s.migrated_from, "backup": s.backup,
+                    "frozen": s.frozen, "quarantined": s.quarantined, "recovered_from": s.recovered_from,
+                    "layout_revision": self.layout_revision(), "file": self.state_file,
+                    "stores": {"settings": self.settings.locked().store.clone(),
+                        "tokens": self.rx.tokens.locked().store.clone(),
+                        "work": self.work.locked().store.clone(),
+                        "more": self.more.store.locked().clone()}}),
+                )
+            }
+            "state.rollback" if p["store"].as_str().is_some_and(|s| s != "layout") => {
+                let dir = self
+                    .st
+                    .dir
+                    .clone()
+                    .ok_or_else(|| err("unsupported", "no state directory"))?;
+                // Each store is frozen *before* its file is put back, and the store's own write
+                // lock is held across both, so no save can land between them or after them (a
+                // save checks `frozen` under that same lock). A failed restore unfreezes.
+                const FROZEN: &str = "rolled back";
+                let bak = match p["store"].as_str().unwrap_or("") {
+                    "settings" => {
+                        let _writes = self.settings_w.hold();
+                        let mut g = self.settings.locked();
+                        let prev = g.store.frozen.replace(FROZEN.into());
+                        crate::store_schema::rollback(&dir.join("settings.json"))
+                            .inspect_err(|_| g.store.frozen = prev)
+                    }
+                    "tokens" => {
+                        let mut g = self.rx.tokens.locked();
+                        let prev = g.store.frozen.replace(FROZEN.into());
+                        crate::store_schema::rollback(&dir.join("ext").join("tokens.json"))
+                            .inspect_err(|_| g.store.frozen = prev)
+                    }
+                    "work" => {
+                        let _writes = self.work_w.hold();
+                        let mut g = self.work.locked();
+                        let prev = g.store.frozen.replace(FROZEN.into());
+                        crate::store_schema::rollback(&dir.join("work").join("work.json"))
+                            .inspect_err(|_| g.store.frozen = prev)
+                    }
+                    "more" => self.more.rollback(),
+                    other => {
+                        return Err(err(
+                            "invalid_params",
+                            format!(
+                                "unknown store {other}; layout, settings, tokens, work or more"
+                            ),
+                        ));
+                    }
+                }
+                .map_err(|e| err("not_found", e))?;
+                Ok(json!({"store": p["store"], "restored_from": bak, "restart_required": true}))
+            }
+            "state.rollback" => {
+                let Some(f) = &self.state_file else {
+                    return Err(err("unsupported", "no state file"));
+                };
+                // Frozen first, under the layout write lock (every save checks `frozen` there), so
+                // no snapshot can overwrite the restored file; a failed restore unfreezes.
+                let _writes = self.save_written.locked();
+                let prev = self
+                    .st
+                    .persist
+                    .locked()
+                    .frozen
+                    .replace("rolled back; restart with the older build".into());
+                let bak = crate::persistence::persist::rollback(f)
+                    .inspect_err(|_| self.st.persist.locked().frozen = prev)
+                    .map_err(|e| err("not_found", e))?;
+                Ok(json!({"restored_from": bak, "restart_required": true}))
+            }
+            "session.resume" => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct A {
+                    session: String,
+                    argv: Vec<String>,
+                }
+                let a: A = params(p)?;
+                let origin = self.st.meta.locked().get(&a.session).and_then(|m| m.origin);
+                if origin != Some("restored") {
+                    return Err(err(
+                        "not_resumable",
+                        format!(
+                            "{} is not a restored pane; only restored panes can be resumed",
+                            a.session
+                        ),
+                    ));
+                }
+                if a.argv.first().is_none_or(|c| c.is_empty())
+                    || a.argv.iter().any(|x| x.contains('\0'))
+                {
+                    return Err(err(
+                        "ambiguous",
+                        "resume needs an explicit argv from the caller; commands are never taken from terminal output",
+                    ));
+                }
+                self.get(&a.session)?;
+                self.spawn_session(&a.session, &a.argv, None, None)?;
+                // The grant that asked for the program owns it (revoking the grant closes it).
+                self.note_owned_quiet("session", &a.session);
+                let note = format!("resumed by request: {}", a.argv[0]);
+                self.st.meta.locked().insert(
+                    a.session.clone(),
+                    SessMeta {
+                        origin: Some("resumed"),
+                        note: Some(note.clone()),
+                        ..Default::default()
+                    },
+                );
+                for pane in self.model.locked().panes.iter_mut() {
+                    if pane.session == a.session {
+                        pane.note = Some(note.clone());
+                    }
+                }
+                self.save_layout();
+                self.emit(
+                    "session.resumed",
+                    json!({"session": a.session, "argv": a.argv, "requested": true}),
+                );
+                Ok(json!({"session": a.session, "origin": "resumed", "requested": true}))
+            }
+            other => Err(err("unknown_method", format!("no action {other}"))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contain;
+    use crate::runtime::Runtime;
+    use crate::sync::LockExt;
+    use serde_json::json;
+
+    /// A thread that panics while holding a core lock poisons it. Before repair, every later call
+    /// that needs the lock would panic too; now the boundary clears the poison and says so. (The
+    /// locks of persisted stores are not cleared: they stay frozen, see `f19_state_tests`.)
+    #[test]
+    fn a_panic_holding_core_locks_is_repaired_and_the_daemon_keeps_serving() {
+        let rt = Runtime::new();
+        let s = rt
+            .call(
+                "session.create",
+                json!({"argv":["/bin/sh","-c","sleep 20"]}),
+            )
+            .unwrap()["session"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let r2 = rt.clone();
+        let out = std::thread::spawn(move || {
+            contain(&r2, "an action holding locks", || {
+                let _a = r2.sessions.lock().unwrap();
+                let _b = r2.agents.lock().unwrap();
+                let _c = r2.jobs.lock().unwrap();
+                let _d = r2.st.meta.lock().unwrap();
+                panic!("died holding four locks");
+            })
+        })
+        .join()
+        .unwrap();
+        assert!(out.is_none());
+        assert!(
+            !rt.sessions.is_poisoned()
+                && !rt.agents.is_poisoned()
+                && !rt.jobs.is_poisoned()
+                && !rt.st.meta.is_poisoned()
+        );
+        // Everything that needs those locks still answers, including the untouched session.
+        assert!(rt.call("work.list", json!({})).unwrap().is_array());
+        assert!(rt.call("job.list", json!({})).unwrap().is_array());
+        assert_eq!(rt.call("session.list", json!({})).unwrap()[0]["session"], s);
+        assert!(rt.call("session.read", json!({"session": s})).is_ok());
+        let h = rt.call("core.health", json!({})).unwrap();
+        assert_eq!(h["status"], "degraded", "a fault is still reported");
+        let repaired = h["faults"][0]["repaired_locks"].as_array().unwrap();
+        for name in ["sessions", "agents", "jobs", "meta"] {
+            assert!(repaired.iter().any(|x| x == name), "{name}: {h}");
+        }
+        assert_eq!(h["poisoned_locks"], json!([]));
+        assert!(
+            h["action"]
+                .as_str()
+                .unwrap()
+                .contains("restart when convenient")
+        );
+    }
+
+    /// A rollback holds the store's write lock across freezing and restoring: with the lock held
+    /// elsewhere (a save in progress) it waits, and it finishes when the lock is released. A
+    /// failed rollback (no backup) leaves the store unfrozen.
+    #[test]
+    fn rollback_waits_for_the_write_lock_and_a_failed_one_unfreezes() {
+        use std::time::{Duration, Instant};
+        struct TempDir(std::path::PathBuf);
+        impl Drop for TempDir {
+            fn drop(&mut self) {
+                let _ = crate::test_support::remove_own(&self.0);
+            }
+        }
+        let dir =
+            TempDir(crate::test_support::root().join(format!("sy-f07-rb-{}", std::process::id())));
+        let _ = crate::test_support::remove_own(&dir.0);
+        std::fs::create_dir_all(&dir.0).unwrap();
+        let rt = Runtime::with_state(Some(dir.0.join("layout.json")));
+        for (store, hold) in [("layout", 0), ("more", 1)] {
+            let guard = if hold == 0 {
+                rt.save_written.lock().unwrap_or_else(|e| e.into_inner())
+            } else {
+                rt.more.save_written_for_test()
+            };
+            let r2 = rt.clone();
+            let h = std::thread::spawn(move || r2.call("state.rollback", json!({"store": store})));
+            let end = Instant::now() + Duration::from_millis(300);
+            while Instant::now() < end {
+                assert!(
+                    !h.is_finished(),
+                    "{store}: rollback did not wait for the write lock"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            drop(guard);
+            // No backup exists: the rollback fails, and the store is not left frozen.
+            assert_eq!(h.join().unwrap().unwrap_err().code, "not_found", "{store}");
+        }
+        assert!(rt.st.persist.locked().frozen.is_none());
+        assert!(rt.more.store.locked().frozen.is_none());
+    }
+
+    /// `core.stop {discard}` and `privacy.delete {layout}` freeze the layout store and remove its
+    /// file under the layout write lock: with that lock held elsewhere (a snapshot waiting to be
+    /// written) they wait, so that snapshot cannot recreate what was just removed. With the old
+    /// order (remove, then freeze, no lock) neither call waits and this test fails.
+    #[test]
+    fn discard_and_delete_layout_wait_for_the_write_lock_and_leave_no_file() {
+        use std::time::{Duration, Instant};
+        for (method, params) in [
+            ("core.stop", json!({"discard": true, "confirm": "discard"})),
+            (
+                "privacy.delete",
+                json!({"what": ["layout"], "confirm": "delete"}),
+            ),
+        ] {
+            let dir = crate::test_support::root()
+                .join(format!("sy-f07-dd-{}-{method}", std::process::id()));
+            let _ = crate::test_support::remove_own(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            struct Cleanup(std::path::PathBuf);
+            impl Drop for Cleanup {
+                fn drop(&mut self) {
+                    let _ = crate::test_support::remove_own(&self.0);
+                }
+            }
+            let _cleanup = Cleanup(dir.clone());
+            let layout = dir.join("layout.json");
+            let rt = Runtime::with_state(Some(layout.clone()));
+            rt.set_shutdown_hook(|| {}); // `core.stop` needs a daemon's hook; this one does nothing
+            rt.save_layout();
+            assert!(layout.exists(), "{method}: a layout is on disk to discard");
+            let guard = rt.save_written.lock().unwrap_or_else(|e| e.into_inner());
+            let r2 = rt.clone();
+            let p2 = params.clone();
+            let h = std::thread::spawn(move || r2.call(method, p2));
+            let end = Instant::now() + Duration::from_millis(300);
+            while Instant::now() < end {
+                if h.is_finished() {
+                    panic!(
+                        "{method} did not wait for the layout write lock: {:?}",
+                        h.join().unwrap()
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // A snapshot waiting for the same lock goes next; it must not bring the file back.
+            let r3 = rt.clone();
+            let saver = std::thread::spawn(move || r3.save_layout());
+            drop(guard);
+            h.join().unwrap().unwrap();
+            saver.join().unwrap();
+            assert!(!layout.exists(), "{method}: the layout file was recreated");
+            assert!(rt.st.persist.locked().frozen.is_some());
+        }
+    }
+
+    fn dropped_events(rt: &Runtime) -> Vec<String> {
+        rt.events_after(0, std::time::Duration::ZERO)
+            .into_iter()
+            .filter(|e| e.kind == "store.frozen_change_dropped")
+            .map(|e| e.data["store"].as_str().unwrap_or("").to_string())
+            .collect()
+    }
+
+    /// ARCH-F19-04: a frozen store makes the daemon degraded, and the first change it drops is
+    /// announced once per store.
+    #[test]
+    fn a_frozen_store_is_degraded_and_its_first_dropped_change_is_announced_once() {
+        let d = crate::test_support::unique_dir("f19-frozen-event");
+        let rt = Runtime::with_state(Some(d.join("layout.json")));
+        assert_eq!(rt.call("core.health", json!({})).unwrap()["status"], "ok");
+        rt.settings.locked().store.frozen = Some("rolled back".into());
+        rt.st.persist.locked().frozen = Some("newer than this build".into());
+        let h = rt.call("core.health", json!({})).unwrap();
+        assert_eq!(h["status"], "degraded", "{h}");
+        assert_eq!(h["frozen_stores"].as_array().unwrap().len(), 2, "{h}");
+        // Nothing dropped yet: nothing announced.
+        rt.retry_failed_saves();
+        assert!(dropped_events(&rt).is_empty());
+        for _ in 0..3 {
+            rt.call(
+                "settings.set",
+                json!({"key": "activity.show_args", "value": true}),
+            )
+            .unwrap();
+            rt.call("workspace.create", json!({"name": "w"})).unwrap();
+            rt.retry_failed_saves();
+        }
+        let mut told = dropped_events(&rt);
+        told.sort();
+        assert_eq!(told, ["layout", "settings"], "once per store");
+        let e = rt
+            .events_after(0, std::time::Duration::ZERO)
+            .into_iter()
+            .find(|e| e.kind == "store.frozen_change_dropped" && e.data["store"] == "settings")
+            .unwrap();
+        assert_eq!(e.data["reason"], "rolled_back");
+    }
+
+    /// The other stores announce their first dropped change too: work, `more`, hosts and tokens
+    /// (a revocation a frozen token store could not save).
+    #[test]
+    fn work_more_hosts_and_tokens_announce_their_dropped_changes() {
+        let d = crate::test_support::unique_dir("f19-frozen-events-more");
+        // An unreadable hosts file freezes the hosts store at start.
+        std::fs::create_dir_all(d.join("ext").join("hosts.json")).unwrap();
+        let rt = Runtime::with_state(Some(d.join("layout.json")));
+        let (id, _) = rt
+            .tokens()
+            .issue("a", "device", "x", vec!["read".into()], None, 600)
+            .unwrap();
+        rt.work.locked().store.frozen = Some("rolled back".into());
+        rt.more.store.locked().frozen = Some("rolled back".into());
+        rt.rx.tokens.locked().store.frozen = Some("rolled back".into());
+        rt.call("task.create", json!({"title": "a"})).unwrap();
+        rt.more.save();
+        rt.rx.save_hosts(&rt.rx.hosts.locked());
+        rt.tokens().revoke(&id);
+        rt.retry_failed_saves();
+        rt.retry_failed_saves();
+        let mut told = dropped_events(&rt);
+        told.sort();
+        assert_eq!(told, ["hosts", "more", "tokens", "work"]);
+    }
+}

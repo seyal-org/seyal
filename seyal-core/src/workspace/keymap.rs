@@ -1,0 +1,483 @@
+//! Keymap tools on top of the registry: presets, explanations, a doctor and export (ACT-014,
+//! ACT-016, ACT-034). Clients read the same answers, so a terminal and a phone agree.
+
+use crate::sync::LockExt;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::runtime::{ACTIONS, CallResult, Runtime, err, params};
+use crate::workspace::keys::{
+    Binding, MODES, Source, context_ok, normalize_in, parse_prefixes, view,
+};
+
+/// Chords a terminal cannot tell apart from another key without the enhanced keyboard protocol.
+const LEGACY: &[(&str, &str)] = &[
+    ("ctrl+i", "tab"),
+    ("ctrl+m", "enter"),
+    ("ctrl+j", "newline"),
+    ("ctrl+h", "backspace"),
+    ("ctrl+[", "escape"),
+];
+const NEEDS_PROTOCOL: &[&str] = &["enter", "tab", "backspace", "space"];
+
+type Entry = (&'static str, &'static str, &'static str, &'static str, bool);
+
+/// Extra prefix-style bindings: (context, chord, action, params, repeat).
+const PRESET_PREFIX: &[Entry] = &[
+    ("global", "ctrl+b b", "pane.balance", "null", false),
+    ("global", "ctrl+b r", "pane.rotate_split", "null", false),
+    ("global", "ctrl+b [", "copymode.enter", "null", false),
+    ("global", "ctrl+b ,", "tab.rename", "null", false),
+    ("global", "ctrl+b &", "tab.close", "null", false),
+    ("global", "ctrl+b w", "session.search", "null", false),
+];
+
+/// Mode-style bindings: entering a mode gives the keyboard to its context until escape.
+const PRESET_MODAL: &[Entry] = &[
+    (
+        "global",
+        "ctrl+alt+f",
+        "keys.mode",
+        r#"{"mode":"focus"}"#,
+        false,
+    ),
+    (
+        "global",
+        "ctrl+alt+t",
+        "keys.mode",
+        r#"{"mode":"tab"}"#,
+        false,
+    ),
+    (
+        "global",
+        "ctrl+alt+p",
+        "keys.mode",
+        r#"{"mode":"pane"}"#,
+        false,
+    ),
+    (
+        "focus",
+        "h",
+        "pane.focus_directional",
+        r#"{"direction":"left"}"#,
+        true,
+    ),
+    (
+        "focus",
+        "j",
+        "pane.focus_directional",
+        r#"{"direction":"down"}"#,
+        true,
+    ),
+    (
+        "focus",
+        "k",
+        "pane.focus_directional",
+        r#"{"direction":"up"}"#,
+        true,
+    ),
+    (
+        "focus",
+        "l",
+        "pane.focus_directional",
+        r#"{"direction":"right"}"#,
+        true,
+    ),
+    ("focus", "escape", "keys.mode", r#"{"mode":"none"}"#, false),
+    (
+        "tab",
+        "h",
+        "tab.navigate",
+        r#"{"direction":"previous"}"#,
+        true,
+    ),
+    ("tab", "l", "tab.navigate", r#"{"direction":"next"}"#, true),
+    ("tab", "n", "tab.create", "null", false),
+    ("tab", "x", "tab.close", "null", false),
+    ("tab", "escape", "keys.mode", r#"{"mode":"none"}"#, false),
+    ("pane", "d", "pane.split", r#"{"dir":"right"}"#, false),
+    ("pane", "s", "pane.split", r#"{"dir":"down"}"#, false),
+    ("pane", "x", "pane.close", "null", false),
+    ("pane", "z", "pane.zoom_toggle", "null", false),
+    ("pane", "escape", "keys.mode", r#"{"mode":"none"}"#, false),
+];
+
+#[derive(Deserialize, Default)]
+struct A {
+    name: Option<String>,
+    #[serde(default)]
+    dry_run: bool,
+    chord: Option<String>,
+    context: Option<String>,
+    mode: Option<String>,
+    format: Option<String>,
+}
+
+impl Runtime {
+    /// The actions added to the key registry; `None` for the ones the registry itself serves.
+    pub(crate) fn keymap_call(&self, method: &str, p: &Value) -> Option<CallResult> {
+        let f: fn(&Runtime, A) -> CallResult = match method {
+            "keys.preset" => Runtime::keys_preset,
+            "keys.doctor" => |rt, _| rt.keys_doctor(),
+            "keys.explain" => Runtime::keys_explain,
+            "keys.export" => Runtime::keys_export,
+            "keys.mode" => Runtime::keys_mode,
+            _ => return None,
+        };
+        Some(params::<A>(p.clone()).and_then(|a| f(self, a)))
+    }
+
+    fn keys_mode(&self, a: A) -> CallResult {
+        let mode = a
+            .mode
+            .ok_or_else(|| err("invalid_params", "missing mode"))?;
+        if mode == "none" {
+            return Ok(json!({"mode": null, "bindings": []}));
+        }
+        if !MODES.contains(&mode.as_str()) {
+            return Err(err(
+                "not_found",
+                format!("no mode {mode}; modes are {MODES:?}"),
+            ));
+        }
+        let prefixes = self.key_prefixes();
+        let reg = self.st.keys.locked();
+        let bindings: Vec<Value> = reg
+            .effective(&prefixes)
+            .iter()
+            .filter(|((c, _), _)| *c == mode)
+            .map(view)
+            .collect();
+        Ok(json!({"mode": mode, "bindings": bindings, "exit": "escape",
+            "repeat_ms": self.setting_int("keys.repeat_ms")}))
+    }
+
+    fn keys_preset(&self, a: A) -> CallResult {
+        let name = a
+            .name
+            .ok_or_else(|| err("invalid_params", "missing name"))?;
+        let entries: &[Entry] = match name.as_str() {
+            "prefix" => PRESET_PREFIX,
+            "modal" => PRESET_MODAL,
+            "none" => &[],
+            _ => {
+                return Err(err(
+                    "not_found",
+                    "presets are prefix, modal and none (remove all preset bindings)",
+                ));
+            }
+        };
+        let prefixes = self.key_prefixes();
+        let mut reg = self.st.keys.locked();
+        // A preset replaces the previous preset's bindings, never the user's own.
+        let old: Vec<_> = reg.presets.keys().cloned().collect();
+        let mut applied = Vec::new();
+        let mut skipped = Vec::new();
+        let mut unsupported = Vec::new();
+        let mut staged: Vec<((String, String), Binding)> = Vec::new();
+        for (ctx, raw, action, prm, repeat) in entries {
+            // The preset's own prefix is whatever prefix the user chose.
+            let raw = match raw.strip_prefix("ctrl+b ") {
+                Some(rest) => format!("{} {rest}", prefixes[0]),
+                None => (*raw).to_string(),
+            };
+            let chord = match normalize_in(ctx, &raw) {
+                Ok(c) => c,
+                Err(e) => {
+                    unsupported.push(json!({"context": ctx, "chord": raw, "reason": e}));
+                    continue;
+                }
+            };
+            if !ACTIONS.iter().any(|x| x.name == *action) {
+                unsupported.push(json!({"context": ctx, "chord": chord, "reason": format!("no action {action}")}));
+                continue;
+            }
+            let key = ((*ctx).to_string(), chord.clone());
+            let existing = reg.effective(&prefixes).get(&key).cloned();
+            let mine = old.contains(&key);
+            if let Some((b, src)) = existing
+                && !mine
+                && (src != Source::Default || b.action != *action)
+            {
+                skipped.push(json!({"context": ctx, "chord": chord, "kept": b.action, "source": src.name(), "wanted": action}));
+                continue;
+            }
+            applied.push(json!({"context": ctx, "chord": chord, "action": action}));
+            staged.push((
+                key,
+                Binding {
+                    action: (*action).into(),
+                    params: serde_json::from_str(prm).unwrap_or(Value::Null),
+                    repeat: *repeat,
+                },
+            ));
+        }
+        if !a.dry_run {
+            for key in old {
+                reg.user.remove(&key);
+                reg.presets.remove(&key);
+            }
+            for (key, b) in staged {
+                reg.presets.insert(key.clone(), name.clone());
+                reg.user.insert(key, Some(b));
+            }
+            reg.freeze_if_poisoned(self.st.keys.is_poisoned());
+            reg.save();
+        }
+        drop(reg);
+        if !a.dry_run {
+            self.emit(
+                "keys.changed",
+                json!({"action": "keys.preset", "preset": name}),
+            );
+        }
+        Ok(
+            json!({"preset": name, "dry_run": a.dry_run, "applied": applied, "skipped_conflicts": skipped, "unsupported": unsupported}),
+        )
+    }
+
+    fn keys_explain(&self, a: A) -> CallResult {
+        let context = a.context.unwrap_or_else(|| "global".into());
+        if !context_ok(&context) {
+            return Err(err(
+                "invalid_params",
+                "context must be 1..32 of [a-z0-9_.-]",
+            ));
+        }
+        let raw = a
+            .chord
+            .ok_or_else(|| err("invalid_params", "missing chord"))?;
+        let chord = match normalize_in(&context, &raw) {
+            Ok(c) => c,
+            Err(e) => return Ok(json!({"valid": false, "chord": raw, "error": e})),
+        };
+        let prefixes = self.key_prefixes();
+        let all = self.st.keys.locked().effective(&prefixes);
+        let direct = all.get(&(context.clone(), chord.clone()));
+        let lead = format!("{chord} ");
+        let next: Vec<Value> = all
+            .iter()
+            .filter(|((c, k), _)| *c == context && k.starts_with(&lead))
+            .map(|((_, k), (b, src))| json!({"chord": k[lead.len()..], "action": b.action, "params": b.params, "source": src.name()}))
+            .collect();
+        let mut notes = note_for(&chord);
+        if prefixes.contains(&chord) {
+            notes.push("this is a prefix chord: it starts the sequences listed in next".into());
+        }
+        Ok(json!({"valid": true, "chord": chord, "context": context,
+            "binding": direct.map(|(b, s)| json!({"action": b.action, "params": b.params, "repeat": b.repeat, "source": s.name(),
+                "title": ACTIONS.iter().find(|x| x.name == b.action).map(|x| x.description)})),
+            "prefix": !next.is_empty(), "next": next, "notes": notes}))
+    }
+
+    fn keys_doctor(&self) -> CallResult {
+        let setting = self.setting_str("keys.prefix");
+        let (prefixes, bad_prefix) = parse_prefixes(&setting);
+        let reg = self.st.keys.locked();
+        let all = reg.effective(&prefixes);
+        let mut findings: Vec<Value> = Vec::new();
+        let mut add = |level: &str, kind: &str, ctx: &str, chord: &str, msg: String| {
+            findings.push(json!({"level": level, "kind": kind, "context": ctx, "chord": chord, "message": msg}));
+        };
+        for b in bad_prefix {
+            add(
+                "warning",
+                "unsupported",
+                "global",
+                "",
+                format!("keys.prefix: {b}"),
+            );
+        }
+        for (ctx, chord, why) in &reg.dropped {
+            add(
+                "warning",
+                "unsupported",
+                ctx,
+                chord,
+                format!("a stored binding was ignored: {why}"),
+            );
+        }
+        for ((ctx, chord), (b, _)) in &all {
+            if !ACTIONS.iter().any(|a| a.name == b.action) {
+                add(
+                    "error",
+                    "unavailable_action",
+                    ctx,
+                    chord,
+                    format!("{} is not a registered action", b.action),
+                );
+            }
+            if ctx != "global"
+                && !MODES.contains(&ctx.as_str())
+                && let Some((g, _)) = all.get(&("global".to_string(), chord.clone()))
+            {
+                add(
+                    "info",
+                    "shadows_global",
+                    ctx,
+                    chord,
+                    format!("shadows {} in global", g.action),
+                );
+            }
+            for n in note_for(chord) {
+                add("warning", "terminal_support", ctx, chord, n);
+            }
+            // A complete binding that is also the start of a longer sequence can never fire
+            // the longer one.
+            let lead = format!("{chord} ");
+            if all.keys().any(|(c, k)| c == ctx && k.starts_with(&lead)) {
+                add(
+                    "warning",
+                    "prefix_shadow",
+                    ctx,
+                    chord,
+                    format!(
+                        "{} is bound, so the sequences that start with it are unreachable",
+                        b.action
+                    ),
+                );
+            }
+        }
+        for prefix in &prefixes {
+            if let Some((b, _)) = all.get(&("global".to_string(), prefix.clone())) {
+                add(
+                    "warning",
+                    "prefix_collision",
+                    "global",
+                    prefix,
+                    format!("the prefix is also bound directly to {}", b.action),
+                );
+            }
+        }
+        let errors = findings.iter().filter(|f| f["level"] == "error").count();
+        Ok(
+            json!({"ok": findings.iter().all(|f| f["level"] == "info"), "errors": errors, "prefixes": prefixes, "findings": findings}),
+        )
+    }
+
+    fn keys_export(&self, a: A) -> CallResult {
+        let prefixes = self.key_prefixes();
+        let reg = self.st.keys.locked();
+        let rows: Vec<Value> = reg.effective(&prefixes).iter().map(view).collect();
+        match a.format.as_deref().unwrap_or("json") {
+            "json" => Ok(json!({"format": "json", "prefixes": prefixes, "bindings": rows})),
+            "text" => {
+                let mut out = String::new();
+                for r in &rows {
+                    out.push_str(&format!(
+                        "{}\t{}\t{}\t{}\t{}\n",
+                        r["context"].as_str().unwrap_or(""),
+                        r["chord"].as_str().unwrap_or(""),
+                        r["action"].as_str().unwrap_or(""),
+                        r["params"],
+                        r["source"].as_str().unwrap_or("")
+                    ));
+                }
+                Ok(json!({"format": "text", "text": out}))
+            }
+            _ => Err(err("invalid_params", "format is json or text")),
+        }
+    }
+}
+
+/// Why a terminal may not deliver this chord as written.
+fn note_for(chord: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for step in chord.split(' ') {
+        if let Some((_, what)) = LEGACY.iter().find(|(c, _)| *c == step) {
+            out.push(format!(
+                "{step} is the same byte as {what} in a plain terminal; only the native client tells them apart"
+            ));
+        }
+        let key = step.rsplit('+').next().unwrap_or("");
+        let shift = step.split('+').any(|m| m == "shift");
+        let ctrl = step.split('+').any(|m| m == "ctrl");
+        if (ctrl && shift && key.chars().count() == 1)
+            || (shift && NEEDS_PROTOCOL.contains(&key))
+            || (ctrl && NEEDS_PROTOCOL.contains(&key))
+        {
+            out.push(format!(
+                "{step} needs the enhanced keyboard protocol; a plain terminal sends the unmodified key"
+            ));
+        }
+    }
+    out
+}
+
+impl Runtime {
+    /// Palette search (ACT-002): ranked actions with shortcut and availability.
+    pub(crate) fn actions_search(&self, p: Value) -> CallResult {
+        #[derive(Deserialize)]
+        struct S {
+            query: Option<String>,
+            scopes: Option<Vec<String>>,
+            #[serde(default)]
+            context: serde_json::Map<String, Value>,
+            #[serde(default)]
+            available: bool,
+            limit: Option<usize>,
+        }
+        let a: S = params(p)?;
+        let query = a.query.unwrap_or_default();
+        let prefixes = self.key_prefixes();
+        let keys = self.st.keys.locked().effective(&prefixes);
+        let shortcut = |name: &str| -> Option<String> {
+            keys.iter()
+                .filter(|((c, _), (b, _))| c == "global" && b.action == name && b.params.is_null())
+                .map(|((_, k), _)| k.clone())
+                .min_by_key(|k| (k.split(' ').count(), k.len()))
+        };
+        let mut rows: Vec<(usize, Value)> = Vec::new();
+        for spec in ACTIONS.iter() {
+            let title = crate::schema::title(spec.name);
+            let words = crate::schema::keywords(spec);
+            let best = [
+                crate::schema::rank(&title, &query),
+                crate::schema::rank(spec.name, &query).map(|r| r + 1),
+                words
+                    .iter()
+                    .filter_map(|w| crate::schema::rank(w, &query))
+                    .min()
+                    .map(|r| r + 5),
+            ]
+            .into_iter()
+            .flatten()
+            .min();
+            let Some(best) = best else { continue };
+            let mut why = None;
+            if let Some(scopes) = &a.scopes
+                && !scopes.iter().any(|s| s == spec.scope)
+                && !(spec.scope == "task" && scopes.iter().any(|s| s == "control"))
+            {
+                why = Some(format!("needs scope {}", spec.scope));
+            }
+            if why.is_none() {
+                for arg in crate::schema::parse(spec.params) {
+                    if arg.required
+                        && matches!(arg.name.as_str(), "pane" | "tab" | "session" | "workspace")
+                        && a.context.get(&arg.name).is_none_or(Value::is_null)
+                    {
+                        why = Some(format!("needs a {}", arg.name));
+                        break;
+                    }
+                }
+            }
+            if a.available && why.is_some() {
+                continue;
+            }
+            let mut row = crate::schema::describe(spec, "core");
+            row["shortcut"] = json!(shortcut(spec.name));
+            row["available"] = json!(why.is_none());
+            row["unavailable_reason"] = json!(why);
+            rows.push((best, row));
+        }
+        rows.sort_by(|x, y| (x.0, x.1["name"].as_str()).cmp(&(y.0, y.1["name"].as_str())));
+        let total = rows.len();
+        let shown: Vec<Value> = rows
+            .into_iter()
+            .take(a.limit.unwrap_or(30).min(100))
+            .map(|r| r.1)
+            .collect();
+        Ok(json!({"results": shown, "matches": total}))
+    }
+}

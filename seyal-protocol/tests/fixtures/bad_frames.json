@@ -1,0 +1,16 @@
+{
+  "comment": "Streams a reader must reject. The stream is a 4-byte big-endian length (`len`, default: the body's byte count; `header_bytes` cuts the header short) then `body`. `expect`: too_large, truncated, malformed, or clean_close (end of stream before any frame; not an error).",
+  "cases": [
+    {"name": "empty_stream_is_a_clean_close", "body": "", "no_header": true, "expect": "clean_close"},
+    {"name": "partial_length_header", "body": "", "header_bytes": 3, "expect": "truncated"},
+    {"name": "header_promises_more_than_arrives", "len": 30, "body": "{\"id\":1}", "expect": "truncated"},
+    {"name": "length_over_the_limit", "len": 67108865, "body": "", "expect": "too_large"},
+    {"name": "maximum_u32_length", "len": 4294967295, "body": "", "expect": "too_large"},
+    {"name": "zero_length_body", "body": "", "expect": "malformed"},
+    {"name": "not_json", "body": "xxxx", "expect": "malformed"},
+    {"name": "json_but_not_an_object", "body": "[]", "expect": "malformed"},
+    {"name": "request_with_non_string_method", "body": "{\"id\":1,\"method\":12}", "expect": "malformed"},
+    {"name": "request_with_negative_id", "body": "{\"id\":-1,\"method\":\"core.info\"}", "expect": "malformed"},
+    {"name": "object_matching_no_frame_kind", "body": "{\"foo\":1}", "expect": "malformed"}
+  ]
+}

@@ -1,0 +1,863 @@
+mod common;
+
+use serde_json::json;
+use seyal_core::runtime::Runtime;
+
+#[test]
+fn pane_retile_action_preserves_sessions_and_places_edge_target() {
+    let rt = Runtime::new();
+    let ws = rt
+        .call("workspace.create", json!({"name":"drop-test"}))
+        .unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let first = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    let tab = first["tab"].as_str().unwrap().to_owned();
+    let a = first["pane"].as_str().unwrap().to_owned();
+    let b = rt
+        .call(
+            "pane.split",
+            json!({"pane":a,"dir":"right","argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap()["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let before = rt.call("layout.get", json!({})).unwrap();
+    let sessions = [a.as_str(), b.as_str()].map(|id| {
+        before["model"]["panes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == id)
+            .unwrap()["session"]
+            .clone()
+    });
+    rt.call("pane.retile", json!({"pane":a,"target":b,"edge":"left"}))
+        .unwrap();
+    let after = rt.call("layout.get", json!({})).unwrap();
+    assert_eq!(after["rects"][tab.as_str()][0]["pane"], a);
+    assert_eq!(after["rects"][tab.as_str()][0]["rect"][0], 0.0);
+    for (id, expected) in [(a, sessions[0].clone()), (b, sessions[1].clone())] {
+        assert_eq!(
+            after["model"]["panes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["id"] == id)
+                .unwrap()["session"],
+            expected
+        );
+    }
+}
+
+#[test]
+fn navigation_resize_swap_titles_and_templates_use_runtime_actions() {
+    let rt = Runtime::new();
+    let ws = rt.call("workspace.create", json!({"name":"work"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    let tid = tab["tab"].as_str().unwrap();
+    let p1 = tab["pane"].as_str().unwrap().to_owned();
+    let p2 = rt
+        .call(
+            "pane.split",
+            json!({"pane":p1,"dir":"right","argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap()["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        rt.call("pane.cycle", json!({"pane":p1,"direction":"next"}))
+            .unwrap()["pane"],
+        p2
+    );
+    rt.call("pane.resize", json!({"pane":p1,"ratio":0.6}))
+        .unwrap();
+    rt.call("pane.balance", json!({"tab":tid})).unwrap();
+    let before = rt.call("layout.get", json!({})).unwrap();
+    let session1 = before["model"]["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == p1)
+        .unwrap()["session"]
+        .clone();
+    rt.call("pane.swap", json!({"a":p1,"b":p2})).unwrap();
+    let after = rt.call("layout.get", json!({})).unwrap();
+    assert_eq!(
+        after["model"]["panes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == p1)
+            .unwrap()["session"],
+        session1
+    );
+    assert_eq!(
+        after["rects"][tid]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["pane"] == p2)
+            .unwrap()["rect"][0],
+        0.0
+    );
+    assert_eq!(
+        rt.call(
+            "pane.focus_directional",
+            json!({"pane":p1,"direction":"left"})
+        )
+        .unwrap()["pane"],
+        p2
+    );
+    assert_eq!(
+        rt.call(
+            "pane.focus_directional",
+            json!({"pane":p1,"direction":"right","wrap":true})
+        )
+        .unwrap()["pane"],
+        p2
+    );
+    assert!(
+        rt.call(
+            "pane.cycle",
+            json!({"pane":p1,"direction":"next","wrap":false})
+        )
+        .is_err()
+    );
+    rt.call("pane.title", json!({"pane":p1,"title":"manual"}))
+        .unwrap();
+    rt.call("pane.title", json!({"pane":p1})).unwrap();
+    rt.call("pane.multifocus", json!({"pane":p1,"selected":true}))
+        .unwrap();
+    rt.call("layout.template.save", json!({"name":"two-pane","tab":tid}))
+        .unwrap();
+    let other = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    let other_id = other["tab"].as_str().unwrap();
+    let op1 = other["pane"].as_str().unwrap();
+    let op2 = rt
+        .call(
+            "pane.split",
+            json!({"pane":op1,"dir":"down","argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap()["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    rt.call(
+        "layout.template.load",
+        json!({"name":"two-pane","tab":other_id}),
+    )
+    .unwrap();
+    let other_rects = rt.call("layout.get", json!({})).unwrap();
+    assert_eq!(other_rects["rects"][other_id].as_array().unwrap().len(), 2);
+    assert_ne!(op1, op2);
+    assert_eq!(
+        rt.call("tab.navigate", json!({"direction":"next"}))
+            .unwrap()["tab"],
+        tid
+    );
+    assert_eq!(
+        rt.call("tab.navigate", json!({"direction":"previous"}))
+            .unwrap()["tab"],
+        other_id
+    );
+    rt.call("tab.rename", json!({"tab":tid,"name":"renamed"}))
+        .unwrap();
+    rt.call("tab.reorder", json!({"tab":tid,"index":1}))
+        .unwrap();
+    assert!(
+        rt.call("layout.template.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n == "two-pane")
+    );
+    rt.call("layout.template.load", json!({"name":"two-pane","tab":tid}))
+        .unwrap();
+    rt.call("layout.template.delete", json!({"name":"two-pane"}))
+        .unwrap();
+    rt.call("session.list", json!({}))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .for_each(|s| {
+            let _ = rt.call("session.close", json!({"session":s["session"]}));
+        });
+}
+
+#[test]
+fn tab_workspace_and_multifocus_operations_are_registered() {
+    let rt = Runtime::new();
+    let ws = rt.call("workspace.create", json!({"name":"work"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    rt.call(
+        "workspace.collapse",
+        json!({"workspace":ws,"collapsed":true}),
+    )
+    .unwrap();
+    rt.call("workspace.slot", json!({"workspace":ws,"slot":3}))
+        .unwrap();
+    assert_eq!(
+        rt.call("workspace.activate_slot", json!({"slot":3}))
+            .unwrap()["workspace"],
+        ws
+    );
+    rt.call("workspace.activate", json!({"workspace":ws}))
+        .unwrap();
+    assert!(
+        rt.call("workspace.slot", json!({"workspace":ws,"slot":10}))
+            .unwrap_err()
+            .message
+            .contains("1..=9")
+    );
+    let close_err = rt
+        .call("workspace.close", json!({"workspace":ws}))
+        .unwrap_err();
+    assert_eq!(close_err.code, "confirmation_required");
+    rt.call("workspace.close", json!({"workspace":ws,"confirm":true}))
+        .unwrap();
+}
+
+#[test]
+fn transfer_layout_modes_templates_and_session_names_preserve_ids() {
+    let rt = Runtime::new();
+    let w1 = rt.call("workspace.create", json!({"name":"one"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let w2 = rt.call("workspace.create", json!({"name":"two"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let t1 = rt
+        .call(
+            "tab.create",
+            json!({"workspace":w1,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    let t2 = rt
+        .call(
+            "tab.create",
+            json!({"workspace":w1,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    let tab1 = t1["tab"].as_str().unwrap().to_owned();
+    let tab2 = t2["tab"].as_str().unwrap().to_owned();
+    let p1 = t1["pane"].as_str().unwrap().to_owned();
+    let p2 = rt
+        .call(
+            "pane.split",
+            json!({"pane":p1,"dir":"right","argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap()["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let sid = rt.call("layout.get", json!({})).unwrap()["model"]["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == p2)
+        .unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    rt.call("session.rename", json!({"session":sid,"name":"named"}))
+        .unwrap();
+    assert_eq!(
+        rt.call("session.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["session"] == sid)
+            .unwrap()["name"],
+        "named"
+    );
+    rt.call("pane.move", json!({"pane":p2,"tab":tab2})).unwrap();
+    let moved = rt.call("layout.get", json!({})).unwrap();
+    assert_eq!(
+        moved["model"]["panes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == p2)
+            .unwrap()["session"],
+        sid
+    );
+    rt.call(
+        "layout.scheme.set",
+        json!({"tab":tab2,"scheme":"longest_side"}),
+    )
+    .unwrap();
+    let p3 = rt
+        .call(
+            "pane.split_auto",
+            json!({"pane":p2,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap()["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let first_rects = rt.call("layout.get", json!({})).unwrap()["rects"][tab2.as_str()].clone();
+    let p2_rect = &first_rects
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["pane"] == p2)
+        .unwrap()["rect"];
+    let p3_rect = &first_rects
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["pane"] == p3)
+        .unwrap()["rect"];
+    assert!(p3_rect[1].as_f64().unwrap() > p2_rect[1].as_f64().unwrap());
+    rt.call("pane.split_preselect", json!({"tab":tab2,"dir":"right"}))
+        .unwrap();
+    let p4 = rt
+        .call(
+            "pane.split_auto",
+            json!({"pane":p3,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap()["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    rt.call("pane.rotate_split", json!({"pane":p4})).unwrap();
+    let rotated = rt.call("layout.get", json!({})).unwrap()["rects"][tab2.as_str()].clone();
+    let p3_after = &rotated
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["pane"] == p3)
+        .unwrap()["rect"];
+    let p4_after = &rotated
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["pane"] == p4)
+        .unwrap()["rect"];
+    assert!((p4_after[0].as_f64().unwrap() - p3_after[0].as_f64().unwrap()).abs() < 0.001);
+    assert!(p4_after[1].as_f64().unwrap() > p3_after[1].as_f64().unwrap());
+    let constrained = rt
+        .call(
+            "pane.resize_percent",
+            json!({"pane":p4,"percent":95,"available_cells":80,"min_cells":8}),
+        )
+        .unwrap();
+    assert!((constrained["ratio"].as_f64().unwrap() - 0.9).abs() < 0.001);
+    rt.call("layout.master_stack", json!({"tab":tab2,"ratio":0.6}))
+        .unwrap();
+    rt.call("layout.master_stack", json!({"tab":tab2,"ratio":0.7}))
+        .unwrap();
+    let adjusted = rt.call("layout.get", json!({})).unwrap()["rects"][tab2.as_str()].clone();
+    let master = &adjusted.as_array().unwrap()[0];
+    assert!((master["rect"][2].as_f64().unwrap() - 0.7).abs() < 0.001);
+    rt.call("layout.master_stack", json!({"tab":tab2,"ratio":0.7}))
+        .unwrap();
+    assert_eq!(
+        rt.call("layout.get", json!({})).unwrap()["rects"][tab2.as_str()]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+    rt.call("layout.master_stack", json!({"tab":tab2,"ratio":0.6}))
+        .unwrap();
+    rt.call("tab.set_gap", json!({"tab":tab2,"gap_cells":0}))
+        .unwrap();
+    rt.call("layout.columns", json!({"tab":tab2,"width":0.2}))
+        .unwrap();
+    assert_eq!(
+        rt.call("layout.rects", json!({"tab":tab2,"cols":4,"rows":40}))
+            .unwrap_err()
+            .code,
+        "invalid_params"
+    );
+    rt.call("layout.columns", json!({"tab":tab2,"width":0.5}))
+        .unwrap();
+    rt.call("tab.set_gap", json!({"tab":tab2,"gap_cells":2}))
+        .unwrap();
+    let cell_rects = rt
+        .call("layout.rects", json!({"tab":tab2,"cols":100,"rows":40}))
+        .unwrap();
+    assert_eq!(cell_rects.as_array().unwrap().len(), 4);
+    let column_cells = rt
+        .call("layout.rects", json!({"tab":tab2,"cols":4,"rows":40}))
+        .unwrap();
+    assert!(
+        column_cells
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|x| x["rect"][2].as_f64().unwrap() >= 0.25)
+    );
+    let a = &cell_rects[0]["rect"];
+    let b = &cell_rects[1]["rect"];
+    assert!(
+        (b[0].as_f64().unwrap() - (a[0].as_f64().unwrap() + a[2].as_f64().unwrap() + 0.02)).abs()
+            < 0.001
+    );
+    rt.call("layout.columns.scroll", json!({"tab":tab2,"offset":1}))
+        .unwrap();
+    let rects = rt.call("layout.get", json!({})).unwrap()["rects"][tab2.as_str()].clone();
+    assert!(
+        rects
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["rect"][0].as_f64().unwrap() < 0.0)
+    );
+    rt.call(
+        "layout.template.save",
+        json!({"name":"export-me","tab":tab2}),
+    )
+    .unwrap();
+    assert_eq!(
+        rt.call("layout.template.export", json!({"name":"export-me"}))
+            .unwrap()["name"],
+        "export-me"
+    );
+    rt.call("tab.move", json!({"tab":tab1,"workspace":w2}))
+        .unwrap();
+    assert!(
+        rt.call("layout.get", json!({})).unwrap()["model"]["workspaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["id"] == w2)
+            .unwrap()["tabs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["id"] == tab1)
+    );
+    for s in rt
+        .call("session.list", json!({}))
+        .unwrap()
+        .as_array()
+        .unwrap()
+    {
+        let _ = rt.call("session.close", json!({"session":s["session"]}));
+    }
+}
+
+#[test]
+fn pane_close_retains_for_reopen_then_expires() {
+    let rt = Runtime::new();
+    let ws = rt.call("workspace.create", json!({"name":"undo"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    let pane = tab["pane"].as_str().unwrap().to_owned();
+    let session = tab["session"].as_str().unwrap().to_owned();
+    rt.call("pane.close", json!({"pane":pane,"confirm":true}))
+        .unwrap();
+    assert_eq!(
+        rt.call("session.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(rt.call("pane.reopen", json!({})).unwrap()["pane"], pane);
+    rt.call(
+        "settings.set",
+        json!({"key":"mux.undo_close_secs","value":1}),
+    )
+    .unwrap();
+    rt.call("pane.close", json!({"pane":pane,"confirm":true}))
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1_200));
+    assert!(rt.call("session.read", json!({"session":session})).is_err());
+}
+
+#[test]
+fn broadcast_and_close_others_only_use_visible_membership() {
+    let rt = Runtime::new();
+    let ws = rt
+        .call("workspace.create", json!({"name":"broadcast"}))
+        .unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    let p1 = tab["pane"].as_str().unwrap().to_owned();
+    let p2 = rt
+        .call(
+            "pane.split",
+            json!({"pane":p1,"dir":"right","argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap()["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    rt.call("pane.multifocus", json!({"pane":p1,"selected":true}))
+        .unwrap();
+    rt.call("pane.multifocus", json!({"pane":p2,"selected":true}))
+        .unwrap();
+    rt.call("pane.zoom_toggle", json!({"pane":p1})).unwrap();
+    let sent = rt
+        .call(
+            "pane.broadcast_text",
+            json!({"text":"echo mux-broadcast\n","confirm":true}),
+        )
+        .unwrap();
+    assert_eq!(sent["sent"], json!([p1]));
+    rt.call("pane.zoom_toggle", json!({"pane":p1})).unwrap();
+    let sent = rt
+        .call(
+            "pane.broadcast_text",
+            json!({"text":"echo mux-visible\n","confirm":true}),
+        )
+        .unwrap();
+    assert_eq!(sent["sent"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        rt.call("pane.close_others", json!({"pane":p1}))
+            .unwrap_err()
+            .code,
+        "confirmation_required"
+    );
+    rt.call("pane.close_others", json!({"pane":p1,"confirm":true}))
+        .unwrap();
+    assert_eq!(
+        rt.call("session.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn hidden_zoom_target_is_neither_broadcast_nor_auto_split() {
+    let rt = Runtime::new();
+    let ws = rt.call("workspace.create", json!({"name":"zoom"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    let p1 = tab["pane"].as_str().unwrap().to_owned();
+    let p2 = rt
+        .call(
+            "pane.split",
+            json!({"pane":p1,"dir":"right","argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap()["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    rt.call("pane.multifocus", json!({"pane":p1,"selected":true}))
+        .unwrap();
+    rt.call("pane.multifocus", json!({"pane":p2,"selected":true}))
+        .unwrap();
+    rt.call("pane.zoom", json!({"pane":p1,"on":true})).unwrap();
+    assert_eq!(
+        rt.call(
+            "pane.split_auto",
+            json!({"pane":p2,"argv":["/bin/sh","-c","sleep 30"]})
+        )
+        .unwrap_err()
+        .code,
+        "invalid_params"
+    );
+    assert_eq!(
+        rt.call(
+            "pane.broadcast_text",
+            json!({"text":"echo visible\n","confirm":true})
+        )
+        .unwrap()["sent"],
+        json!([p1])
+    );
+    rt.call("pane.zoom", json!({"pane":p1,"on":false})).unwrap();
+    rt.call("pane.terminate", json!({"pane":p2,"confirm":true}))
+        .unwrap();
+    let ids =
+        rt.call("layout.get", json!({})).unwrap()["rects"][tab["tab"].as_str().unwrap()].clone();
+    assert_eq!(
+        ids.as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x["pane"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec![p1.as_str()]
+    );
+}
+
+#[test]
+fn last_tab_setting_controls_empty_tab_retention() {
+    let rt = Runtime::new();
+    let ws = rt.call("workspace.create", json!({"name":"tabs"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    let id = tab["tab"].as_str().unwrap().to_owned();
+    let pane = tab["pane"].as_str().unwrap().to_owned();
+    rt.call(
+        "pane.split",
+        json!({"pane":pane,"dir":"right","argv":["/bin/sh","-c","sleep 30"]}),
+    )
+    .unwrap();
+    rt.call(
+        "settings.set",
+        json!({"key":"mux.last_tab_behavior","value":"keep_empty"}),
+    )
+    .unwrap();
+    assert_eq!(
+        rt.call("tab.close", json!({"tab":id,"confirm":true}))
+            .unwrap()["kept_empty_tab"],
+        true
+    );
+    assert!(
+        rt.call("layout.get", json!({})).unwrap()["model"]["workspaces"][0]["tabs"][0]["root"]
+            .is_null()
+    );
+    assert_eq!(
+        rt.call("layout.get", json!({})).unwrap()["model"]["workspaces"][0]["tabs"][0]["layout_mode"],
+        "bsp"
+    );
+    assert_eq!(
+        rt.call("pane.title", json!({"pane":pane,"title":"stale"}))
+            .unwrap_err()
+            .code,
+        "not_found"
+    );
+    rt.call(
+        "settings.set",
+        json!({"key":"mux.last_tab_behavior","value":"close_session"}),
+    )
+    .unwrap();
+    rt.call("tab.close", json!({"tab":id,"confirm":true}))
+        .unwrap();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    let id = tab["tab"].as_str().unwrap().to_owned();
+    rt.call(
+        "settings.set",
+        json!({"key":"mux.last_tab_behavior","value":"close_session"}),
+    )
+    .unwrap();
+    rt.call("tab.close", json!({"tab":id,"confirm":true}))
+        .unwrap();
+    assert!(
+        rt.call("layout.get", json!({})).unwrap()["model"]["workspaces"][0]["tabs"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn close_others_reorder_cell_resize_and_extreme_layout_inputs_are_safe() {
+    let rt = Runtime::new();
+    let ws = rt.call("workspace.create", json!({"name":"ops"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let first = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    let tab = first["tab"].as_str().unwrap().to_owned();
+    let p1 = first["pane"].as_str().unwrap().to_owned();
+    let p2 = rt
+        .call(
+            "pane.split",
+            json!({"pane":p1,"dir":"right","argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap()["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    rt.call("pane.focus", json!({"pane":p1})).unwrap();
+    rt.call("pane.reorder", json!({"pane":p2,"index":0}))
+        .unwrap();
+    assert_eq!(
+        rt.call("layout.get", json!({})).unwrap()["rects"][tab.as_str()][0]["pane"],
+        p2
+    );
+    let layout = rt.call("layout.get", json!({})).unwrap();
+    let tab_model = layout["model"]["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|w| w["tabs"].as_array().unwrap())
+        .find(|t| t["id"] == tab)
+        .unwrap();
+    assert_eq!(tab_model["focus"], p1);
+    let resized = rt
+        .call(
+            "pane.resize_cells",
+            json!({"pane":p2,"cells":70,"available_cells":80,"min_cells":8}),
+        )
+        .unwrap();
+    assert!((resized["ratio"].as_f64().unwrap() - 0.875).abs() < 0.001);
+    let second = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    assert_eq!(
+        rt.call("tab.close_others", json!({"tab":tab,"confirm":true}))
+            .unwrap()["closed_panes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        rt.call("session.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    rt.call("tab.set_gap", json!({"tab":tab,"gap_cells":64}))
+        .unwrap();
+    let rects = rt
+        .call("layout.rects", json!({"tab":tab,"cols":128,"rows":64}))
+        .unwrap();
+    for item in rects.as_array().unwrap() {
+        let r = item["rect"].as_array().unwrap();
+        assert!(r[2].as_f64().unwrap() > 0.0);
+        assert!(r[0].as_f64().unwrap() + r[2].as_f64().unwrap() <= 1.00001);
+    }
+    rt.call(
+        "layout.columns.scroll",
+        json!({"tab":tab,"offset":isize::MAX}),
+    )
+    .unwrap();
+    assert!(!second["tab"].as_str().unwrap().is_empty());
+}
+
+#[test]
+fn pane_transfers_and_mode_restores_keep_each_live_pane_once() {
+    let rt = Runtime::new();
+    let ws = rt
+        .call("workspace.create", json!({"name":"transfers"}))
+        .unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let a = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    let p1 = a["pane"].as_str().unwrap().to_owned();
+    let p2 = rt
+        .call(
+            "pane.split",
+            json!({"pane":p1,"dir":"right","argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap()["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let b = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    let tab_b = b["tab"].as_str().unwrap().to_owned();
+    let p3 = b["pane"].as_str().unwrap().to_owned();
+    rt.call("pane.move", json!({"pane":p1,"tab":tab_b}))
+        .unwrap();
+    let layout = rt.call("layout.get", json!({})).unwrap();
+    assert!(
+        layout["rects"][a["tab"].as_str().unwrap()]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["pane"] == p2)
+    );
+    let rects = layout["rects"][tab_b.as_str()].as_array().unwrap();
+    assert!(rects.iter().any(|x| x["pane"] == p1));
+    assert!(rects.iter().any(|x| x["pane"] == p3));
+    let p4 = rt
+        .call(
+            "pane.split",
+            json!({"pane":p1,"dir":"down","argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap()["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let restored = rt.call("layout.get", json!({})).unwrap()["rects"][tab_b.as_str()].clone();
+    assert!(restored.as_array().unwrap().iter().any(|x| x["pane"] == p4));
+    rt.call("layout.master_stack", json!({"tab":tab_b,"ratio":0.6}))
+        .unwrap();
+    rt.call("layout.master_stack", json!({"tab":tab_b,"ratio":0.6}))
+        .unwrap();
+    let layout = rt.call("layout.get", json!({})).unwrap();
+    let mut ids: Vec<_> = layout["rects"][tab_b.as_str()]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["pane"].as_str().unwrap())
+        .collect();
+    ids.sort_unstable();
+    let mut expected = [p1.as_str(), p3.as_str(), p4.as_str()];
+    expected.sort_unstable();
+    assert_eq!(ids, expected);
+}

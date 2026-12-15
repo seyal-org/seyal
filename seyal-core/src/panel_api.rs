@@ -1,0 +1,360 @@
+//! Accessors for the window's information panels: what the sidebar lists (a row per pane with
+//! its folder, git branch and agent) and the pager pane that shows one file's diff. Both are
+//! built from existing actions and observed state; nothing here is a claim.
+
+use crate::sync::LockExt;
+use std::{
+    io::Write,
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    proto::ErrorBody,
+    runtime::{ActionSpec, CallResult, Runtime, err, params},
+};
+
+pub(crate) const SPECS: &[ActionSpec] = &[
+    ActionSpec {
+        name: "panel.state",
+        description: "What the sidebar shows: a row per pane of the active workspace (folder, git branch, agent state with whether it was observed or claimed), the focused pane's directory and repository, and the activity view. The process table is read only when processes is true, or when omitted and the sidebar is shown",
+        scope: "read",
+        params: "{processes?}",
+    },
+    ActionSpec {
+        name: "panel.toggle",
+        description: "Show or hide a panel of the window: the pane sidebar, the right panel, or its changes or files view (on omitted flips it)",
+        scope: "control",
+        params: "{panel:sidebar|right|changes|files, on?}",
+    },
+    ActionSpec {
+        name: "diff.view",
+        description: "Open a new pane that pages the observed diff of one changed file (or of every change): `q` closes it. The diff is plain text with control characters removed",
+        scope: "control",
+        params: "{path, file?}",
+    },
+];
+
+pub(crate) fn handles(m: &str) -> bool {
+    SPECS.iter().any(|s| s.name == m)
+}
+
+const MAX_ROWS: usize = 100;
+/// Longest diff text handed to the pager.
+const MAX_VIEW: usize = 1 << 20;
+
+/// The repository a directory belongs to and its checked-out branch, read from `.git` directly:
+/// nothing the repository defines is run. A detached head shows its short commit.
+pub(crate) fn repo_of(dir: &Path) -> Option<(PathBuf, String)> {
+    for ancestor in dir.ancestors().take(64) {
+        let dot = ancestor.join(".git");
+        let Ok(meta) = std::fs::symlink_metadata(&dot) else {
+            continue;
+        };
+        let git_dir = if meta.is_dir() {
+            dot
+        } else if meta.is_file() {
+            let text = std::fs::read_to_string(&dot).ok()?;
+            let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
+            let target = Path::new(target);
+            if target.is_absolute() {
+                target.to_path_buf()
+            } else {
+                ancestor.join(target)
+            }
+        } else {
+            continue;
+        };
+        let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+        let head = head.trim();
+        let branch = match head.strip_prefix("ref: ") {
+            Some(r) => r.strip_prefix("refs/heads/").unwrap_or(r).to_string(),
+            None => head.chars().take(8).collect(),
+        };
+        let branch = branch
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(80)
+            .collect();
+        return Some((ancestor.to_path_buf(), branch));
+    }
+    None
+}
+
+/// Colours a unified diff for a pager and removes every other control character: file contents
+/// are untrusted and must not be able to drive the viewing terminal.
+pub(crate) fn pager_text(diff: &str) -> String {
+    let mut out = String::with_capacity(diff.len() + diff.len() / 8);
+    for line in diff.lines() {
+        let line: String = line
+            .chars()
+            .map(|c| {
+                if c == '\t' {
+                    c
+                } else if c.is_control() {
+                    '\u{fffd}'
+                } else {
+                    c
+                }
+            })
+            .collect();
+        let colour = match line.as_bytes().first() {
+            _ if line.starts_with("+++") || line.starts_with("---") => "1",
+            Some(b'+') => "32",
+            Some(b'-') => "31",
+            Some(b'@') => "36",
+            _ if line.starts_with("diff ") => "1;33",
+            _ => "",
+        };
+        if colour.is_empty() {
+            out.push_str(&line);
+        } else {
+            out.push_str(&format!("\x1b[{colour}m{line}\x1b[0m"));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// The part of a git diff that concerns `file`.
+pub(crate) fn file_section(diff: &str, file: &str) -> String {
+    let mut out = String::new();
+    let mut keep = false;
+    for line in diff.split_inclusive('\n') {
+        if line.starts_with("diff --git ") {
+            keep = line.trim_end().ends_with(&format!(" b/{file}"));
+        }
+        if keep {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
+fn private_diff_file() -> Result<(PathBuf, std::fs::File), ErrorBody> {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    let uid = unsafe { libc::geteuid() };
+    let dir = std::env::temp_dir().join(format!("seyal-diff-{uid}"));
+    let io = |e: std::io::Error| err("io", e.to_string());
+    match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(io(e)),
+    }
+    let meta = std::fs::symlink_metadata(&dir).map_err(io)?;
+    if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
+        return Err(err("io", "diff directory is not private to this user"));
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let path = dir.join(format!("{}-{nanos}.diff", std::process::id()));
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(io)?;
+    Ok((path, file))
+}
+
+#[derive(Deserialize, Default)]
+struct StateArgs {
+    processes: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct Toggle {
+    panel: String,
+    on: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct View {
+    path: PathBuf,
+    file: Option<String>,
+}
+
+impl Runtime {
+    pub(crate) fn panel_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
+        match m {
+            "panel.state" => self.panel_state(params(p).unwrap_or_default()),
+            "diff.view" => self.diff_view(params(p)?),
+            "panel.toggle" => self.panel_toggle(params(p)?),
+            other => Err(err("unknown_method", format!("no action {other}"))),
+        }
+    }
+
+    fn panel_state(self: &Arc<Self>, a: StateArgs) -> CallResult {
+        let (focus, tab, tab_ids) = {
+            let m = self.model.locked();
+            let ws = m.workspaces.get(m.active_workspace);
+            let tab = ws.and_then(|w| w.tabs.get(w.active_tab));
+            let mut ids: Vec<(String, String, String)> = Vec::new();
+            for w in ws.into_iter() {
+                for t in &w.tabs {
+                    let mut panes = Vec::new();
+                    if let Some(r) = &t.root {
+                        r.panes(&mut panes);
+                    }
+                    for pane in panes {
+                        ids.push((pane, t.id.clone(), t.name.clone()));
+                    }
+                }
+            }
+            (
+                tab.and_then(|t| t.focus.clone()),
+                tab.map(|t| t.id.clone()),
+                ids,
+            )
+        };
+        let titles = self.pane_titles(None)?;
+        let agents = self
+            .call("agent.list", json!({}))
+            .ok()
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
+        let mut rows = Vec::new();
+        for (pane, tab_id, tab_name) in tab_ids.into_iter().take(MAX_ROWS) {
+            let Some(t) = titles.iter().find(|t| t["pane"] == pane) else {
+                continue;
+            };
+            // What the shell reported, else (for a local program) where its process is.
+            let sid = t["session"].as_str().unwrap_or("");
+            let remote = self
+                .st
+                .meta
+                .locked()
+                .get(sid)
+                .is_some_and(|m| m.host.is_some());
+            // Only the process-verified directory is trusted to find a repository (SEC-F19-01):
+            // what the shell reports is output, so a program could point this at any clone.
+            let verified = self
+                .session(sid)
+                .filter(|_| !remote)
+                .and_then(|s| crate::runtime::state::verified_cwd(&s));
+            let cwd = verified
+                .clone()
+                .or_else(|| t["cwd"].as_str().map(String::from));
+            let repo = verified.as_deref().and_then(|c| repo_of(Path::new(c)));
+            let folder = cwd
+                .as_deref()
+                .and_then(|c| Path::new(c).file_name())
+                .map(|n| n.to_string_lossy().into_owned());
+            let agent = agents.iter().find(|a| a["pane"] == pane).map(|a| {
+                json!({"agent": a["agent"], "state": a["state"], "source": a["source"],
+                    "message": a["reported_message"], "state_secs": a["state_secs"]})
+            });
+            rows.push(json!({"pane": pane, "session": t["session"], "tab": tab_id, "tab_name": tab_name,
+                "title": t["title"], "cwd": cwd, "folder": folder,
+                "repo": repo.as_ref().map(|(r, _)| r.display().to_string()),
+                "branch": repo.as_ref().map(|(_, b)| b), "focused": focus.as_deref() == Some(pane.as_str()),
+                "agent": agent}));
+        }
+        let focused = rows.iter().find(|r| r["focused"] == true).cloned();
+        let processes = a
+            .processes
+            .unwrap_or_else(|| self.setting_str("ui.sidebar") != "hidden");
+        let activity = self.activity_view(&agents, processes);
+        Ok(json!({"tab": tab, "focused": focused, "rows": rows, "activity": activity}))
+    }
+
+    fn panel_toggle(self: &Arc<Self>, a: Toggle) -> CallResult {
+        let (key, shown_when, on_value) = match a.panel.as_str() {
+            "sidebar" => ("ui.sidebar", None, "expanded"),
+            "right" => ("ui.right_panel", None, "auto"),
+            "changes" => ("ui.right_panel", Some("changes"), "changes"),
+            "files" => ("ui.right_panel", Some("files"), "files"),
+            _ => {
+                return Err(err(
+                    "invalid_params",
+                    "panel must be sidebar, right, changes or files",
+                ));
+            }
+        };
+        let current = self.setting_str(key);
+        let shown = match shown_when {
+            Some(view) => current == view,
+            None => current != "hidden",
+        };
+        let on = a.on.unwrap_or(!shown);
+        let value = if on { on_value } else { "hidden" };
+        self.call("settings.set", json!({"key": key, "value": value}))?;
+        Ok(json!({"panel": a.panel, "shown": on, "setting": key, "value": value}))
+    }
+
+    fn diff_view(self: &Arc<Self>, a: View) -> CallResult {
+        let changes =
+            crate::vcs::worktree::changes(&a.path, None, None).map_err(|e| err("git_failed", e))?;
+        let diff = changes["diff"].as_str().unwrap_or("");
+        let text = match &a.file {
+            Some(f) => file_section(diff, f),
+            None => diff.to_string(),
+        };
+        if text.is_empty() {
+            return Err(err("not_found", "no observed change for that file"));
+        }
+        let mut text = pager_text(&text);
+        if text.len() > MAX_VIEW {
+            let mut n = MAX_VIEW;
+            while !text.is_char_boundary(n) {
+                n -= 1;
+            }
+            text.truncate(n);
+            text.push_str("\n… diff cut short\n");
+        }
+        let (path, mut file) = private_diff_file()?;
+        file.write_all(text.as_bytes())
+            .map_err(|e| err("io", e.to_string()))?;
+        drop(file);
+        // `q` quits the pager and the pane ends with it; the copy is removed either way.
+        let script = r#"f=$1; if command -v less >/dev/null 2>&1; then less -R "$f"; else cat "$f"; printf '\n(Enter closes)'; read -r _; fi; rm -f "$f""#;
+        let title = a.file.as_deref().unwrap_or("changes");
+        let out = self.pane_new(json!({
+            "argv": ["/bin/sh", "-c", script, "seyal-diff", path],
+            "title": format!("diff {title}"),
+        }));
+        if out.is_err() {
+            let _ = std::fs::remove_file(&path);
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn branch_comes_from_head_without_running_git() {
+        let dir = crate::test_support::root().join(format!("seyal-panel-{}", std::process::id()));
+        let sub = dir.join("a/b");
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(dir.join(".git/HEAD"), "ref: refs/heads/feature/x\n").unwrap();
+        let (root, branch) = repo_of(&sub).unwrap();
+        assert_eq!((root, branch.as_str()), (dir.clone(), "feature/x"));
+        std::fs::write(dir.join(".git/HEAD"), "0123456789abcdef\n").unwrap();
+        assert_eq!(repo_of(&sub).unwrap().1, "01234567");
+        crate::test_support::remove_own(&dir).unwrap();
+    }
+
+    #[test]
+    fn pager_text_colours_lines_and_strips_escapes() {
+        let out = pager_text("+ok\n-gone\n@@ -1 +1 @@\n+bad\x1b[2J\x07\n");
+        assert!(out.contains("\x1b[32m+ok\x1b[0m"));
+        assert!(out.contains("\x1b[31m-gone\x1b[0m"));
+        assert!(!out.contains("\x1b[2J") && !out.contains('\x07'));
+    }
+
+    #[test]
+    fn file_section_picks_one_file() {
+        let diff = "diff --git a/x b/x\n+1\ndiff --git a/y b/y\n+2\n";
+        assert_eq!(file_section(diff, "y"), "diff --git a/y b/y\n+2\n");
+        assert_eq!(file_section(diff, "z"), "");
+    }
+}

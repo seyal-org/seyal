@@ -1,0 +1,700 @@
+use super::*;
+use winit::event::MouseScrollDelta;
+
+impl App {
+    pub(super) fn logical_pointer(&self) -> Point {
+        [
+            self.pointer.0 as f32 / self.scale,
+            self.pointer.1 as f32 / self.scale,
+        ]
+    }
+    pub(super) fn pane_pointer(&self, view: &PaneView, pane: &PaneGeometry, point: Point) -> Point {
+        if self.transition.is_none() {
+            return point;
+        }
+        let [x, y, sx, sy, _] = self.pane_transform(view, pane);
+        let remaining = 1.0 - self.pane_progress(Instant::now());
+        [
+            (point[0] - x * remaining / self.scale) / (1.0 + (sx - 1.0) * remaining),
+            (point[1] - y * remaining / self.scale) / (1.0 + (sy - 1.0) * remaining),
+        ]
+    }
+    pub(super) fn pane_at(&self, pointer: Point) -> Option<(&PaneView, PaneGeometry, Point)> {
+        let geometry = self.geometry();
+        self.views.iter().rev().find_map(|view| {
+            let pane = geometry.pane(view.rect);
+            let point = self.pane_pointer(view, &pane, pointer);
+            contains(pane.card, point).then_some((view, pane, point))
+        })
+    }
+    pub(super) fn pointer_cell_for_session(&self, session: &str) -> Option<(u16, u16)> {
+        let view = self.views.iter().find(|view| view.session == session)?;
+        let geometry = self.geometry();
+        let pane = geometry.pane(view.rect);
+        Some(geometry.terminal_cell(
+            &pane,
+            self.pane_pointer(view, &pane, self.logical_pointer()),
+        ))
+    }
+    pub(super) fn header_control_at(&self, pointer: Point) -> Option<(&str, Rect, PaneControl)> {
+        if !matches!(self.overlay, Overlay::None | Overlay::Work) {
+            return None;
+        }
+        let (view, pane, point) = self.pane_at(pointer)?;
+        chrome::header_buttons(pane.header).find_map(|(rect, control)| {
+            contains(rect, point).then_some((view.pane.as_str(), rect, control))
+        })
+    }
+    pub(super) fn move_pointer(&mut self, position: (f64, f64)) {
+        let old = self.logical_pointer();
+        self.pointer = position;
+        let new = self.logical_pointer();
+        if old == new {
+            return;
+        }
+        let toolbar_changed = if old[1] < TITLE_HEIGHT || new[1] < TITLE_HEIGHT {
+            let toolbar = Toolbar::new(self, self.geometry().viewport[2]);
+            toolbar.hit(old) != toolbar.hit(new)
+        } else {
+            false
+        };
+        self.force_dirty |= toolbar_changed
+            || self.header_control_at(old) != self.header_control_at(new)
+            || self.panel_contains(old)
+            || self.panel_contains(new);
+    }
+    pub(super) fn divider_at_pointer(&self) -> Option<DividerHit> {
+        if !matches!(self.overlay, Overlay::None | Overlay::Work) {
+            return None;
+        }
+        let pointer = self.logical_pointer();
+        if self.header_control_at(pointer).is_some() {
+            return None;
+        }
+        if let Some((_, old)) = &self.transition {
+            let progress = self.pane_progress(Instant::now());
+            let mut visible = self.views.clone();
+            for view in &mut visible {
+                if let Some(previous) = old.get(&view.pane) {
+                    for (current, from) in view.rect.iter_mut().zip(previous) {
+                        *current = *from + (*current - *from) * progress;
+                    }
+                }
+            }
+            self.geometry().divider_at(&visible, pointer)
+        } else {
+            self.geometry().divider_at(&self.views, pointer)
+        }
+    }
+    pub(super) fn begin_divider_drag(&mut self) -> bool {
+        let Some(hit) = self.divider_at_pointer() else {
+            return false;
+        };
+        let now = Instant::now();
+        if self.last_divider_click.as_ref().is_some_and(|(pane, at)| {
+            pane == &hit.pane && now.saturating_duration_since(*at) <= Duration::from_millis(450)
+        }) {
+            self.last_divider_click = None;
+            self.action("pane.balance", json!({"tab":self.tab}));
+            self.sync();
+            return true;
+        }
+        self.last_divider_click = Some((hit.pane.clone(), now));
+        let point = self.logical_pointer();
+        let origin = point[usize::from(hit.axis == DividerAxis::Horizontal)];
+        self.resize_preview = Some((hit.axis, hit.position));
+        self.resize_drag = Some(DividerDrag { hit, origin });
+        self.force_dirty = true;
+        self.sync();
+        true
+    }
+    /// Middle-click on a tab closes it, after the usual confirmation.
+    pub(super) fn middle_press(&mut self) {
+        if self.overlay != Overlay::None {
+            return;
+        }
+        let width = self.geometry().viewport[2];
+        let id = match Toolbar::new(self, width).hit(self.logical_pointer()) {
+            Some(Tool::Tab(id) | Tool::TabClose(id)) => id.clone(),
+            _ => return,
+        };
+        self.confirm_action("tab.close", "tab", &id);
+        self.sync();
+    }
+    pub(super) fn activate_toolbar_at_pointer(&mut self) -> bool {
+        if self.overlay == Overlay::Bell {
+            let width = self.geometry().viewport[2];
+            let on_toolbar = Toolbar::new(self, width)
+                .hit(self.logical_pointer())
+                .is_some();
+            if self.bell_click(on_toolbar) {
+                return true;
+            }
+        }
+        if self.panel_click_at_pointer() {
+            return true;
+        }
+        let point = self.logical_pointer();
+        let [_, _, width, height] = self.geometry().viewport;
+        if self.overlay == Overlay::Sessions {
+            let (progress, opening) = self.popover_progress(Instant::now());
+            let opacity = if opening { progress } else { 1.0 - progress };
+            let popup_point = [point[0], point[1] + POPOVER_TRAVEL * (1.0 - opacity)];
+            if let Some(hit) = session_switcher_hits(self, width, height)
+                .into_iter()
+                .find(|hit| contains(hit.rect, popup_point))
+            {
+                match hit.target {
+                    SessionTarget::Session(id) => self.activate_tab(&id),
+                    SessionTarget::NewSession => self.new_tab(),
+                    SessionTarget::AddRemoteHost => self.open_palette_for("host.add"),
+                }
+                self.sync();
+                return true;
+            }
+        }
+        let toolbar = Toolbar::new(self, width);
+        let Some(tool) = toolbar.hit(point) else {
+            return false;
+        };
+        match tool {
+            Tool::Sessions => {
+                self.query.clear();
+                self.selected = 0;
+                self.set_overlay(if self.overlay == Overlay::Sessions {
+                    Overlay::None
+                } else {
+                    Overlay::Sessions
+                });
+            }
+            Tool::Sidebar => self.toggle_panel("sidebar"),
+            Tool::Panel => self.toggle_panel("right"),
+            Tool::Attention if self.overlay == Overlay::Bell => self.set_overlay(Overlay::None),
+            Tool::Attention => {
+                self.attention_focused = true;
+                self.selected = 0;
+                self.attention_query.clear();
+                self.reload_pending(true);
+                if self.eligible_request().is_some() {
+                    self.set_overlay(Overlay::Attention);
+                } else {
+                    self.open_bell();
+                }
+                self.force_dirty = true;
+            }
+            Tool::Palette => {
+                self.query.clear();
+                self.pending_action = None;
+                self.reset_palette_items();
+                self.selected = 0;
+                self.set_overlay(Overlay::Palette);
+                self.force_dirty = true;
+            }
+            Tool::NewTab => self.new_tab(),
+            Tool::TabClose(id) => self.confirm_action("tab.close", "tab", id),
+            Tool::Tab(id) => {
+                self.activate_tab(id);
+                self.tab_drag = Some(TabDrag {
+                    tab: id.clone(),
+                    start: point,
+                    moved: false,
+                    to: None,
+                });
+            }
+        }
+        self.sync();
+        true
+    }
+    pub(super) fn activate_pane_control(&mut self, pane: &str, control: PaneControl) {
+        match control {
+            PaneControl::SplitRight => {
+                self.action("pane.split", json!({"pane":pane,"dir":"right"}))
+            }
+            PaneControl::SplitDown => self.action("pane.split", json!({"pane":pane,"dir":"down"})),
+            PaneControl::Zoom => self.action("pane.zoom_toggle", json!({"pane":pane})),
+            PaneControl::Close => self.confirm_action("pane.close", "pane", pane),
+        }
+        self.sync();
+    }
+    pub(super) fn update_divider_drag(&mut self) {
+        let Some(drag) = &self.resize_drag else {
+            return;
+        };
+        let axis = drag.hit.axis;
+        let dimension = usize::from(axis == DividerAxis::Horizontal);
+        let delta = self.logical_pointer()[dimension] - drag.origin;
+        let step = if dimension == 0 {
+            self.cell.0
+        } else {
+            self.cell.1
+        } / self.scale;
+        let available = drag.hit.available_cells.max(16);
+        let percent = (drag.hit.percent as f32 + delta * 100.0 / (step * f32::from(available)))
+            .round()
+            .clamp(8.0, 92.0) as u8;
+        let params = json!({"pane":drag.hit.pane,"percent":percent,"available_cells":available,"min_cells":8});
+        if let Err(error) = self.rt.call("pane.resize_percent", params) {
+            self.result = Some((format!("Resize blocked: {}", error.message), Instant::now()));
+        } else {
+            self.refresh_layout();
+        }
+        let guide = self
+            .divider_at_pointer()
+            .filter(|hit| hit.axis == axis)
+            .map_or(self.logical_pointer()[dimension], |hit| hit.position);
+        self.resize_preview = Some((axis, guide));
+        self.force_dirty = true;
+        self.sync();
+    }
+    pub(super) fn end_divider_drag(&mut self) {
+        self.resize_drag = None;
+        self.resize_preview = None;
+        if let Some(window) = &self.window {
+            window.set_cursor(winit::window::CursorIcon::Default);
+        }
+        self.force_dirty = true;
+        self.sync();
+    }
+    pub(super) fn begin_pane_drag_at_pointer(&mut self) -> bool {
+        let pointer = self.logical_pointer();
+        let Some((view, geometry, point)) = self.pane_at(pointer) else {
+            return false;
+        };
+        if !contains(geometry.header, point) {
+            return false;
+        }
+        let pane = view.pane.clone();
+        if let Some((_, control)) =
+            chrome::header_buttons(geometry.header).find(|(rect, _)| contains(*rect, point))
+        {
+            self.last_header_click = None;
+            self.activate_pane_control(&pane, control);
+            return true;
+        }
+        let now = Instant::now();
+        if self
+            .last_header_click
+            .as_ref()
+            .is_some_and(|(previous, at)| {
+                previous == &pane
+                    && now.saturating_duration_since(*at) <= Duration::from_millis(450)
+            })
+        {
+            self.last_header_click = None;
+            self.activate_pane_control(&pane, PaneControl::Zoom);
+            return true;
+        }
+        self.last_header_click = Some((pane.clone(), now));
+        self.pane_drag = Some(pane);
+        self.pane_drag_start = Some(pointer);
+        self.pane_drag_moved = false;
+        self.drop_preview = None;
+        true
+    }
+    pub(super) fn update_pane_drag_at_pointer(&mut self) {
+        let Some(source) = self.pane_drag.as_ref() else {
+            return;
+        };
+        let point = self.logical_pointer();
+        self.pane_drag_moved |= self
+            .pane_drag_start
+            .is_some_and(|start| (start[0] - point[0]).abs() + (start[1] - point[1]).abs() >= 5.0);
+        if !self.pane_drag_moved {
+            return;
+        }
+        self.drop_preview = if point[1] < TITLE_HEIGHT {
+            match Toolbar::new(self, self.geometry().viewport[2]).hit(point) {
+                Some(Tool::Tab(tab)) => Some((tab.clone(), "tab".into())),
+                // The empty part of the title bar and the new-tab button.
+                None | Some(Tool::NewTab) => Some((String::new(), "newtab".into())),
+                _ => None,
+            }
+        } else {
+            self.pane_at(point)
+                .filter(|(target, _, _)| target.pane != *source)
+                .map(|(target, bounds, point)| {
+                    let [left, top, width, height] = bounds.card;
+                    let edge = drop_edge((point[0] - left) / width, (point[1] - top) / height);
+                    (target.pane.clone(), edge.to_owned())
+                })
+        };
+        self.force_dirty = true;
+    }
+    pub(super) fn finish_pane_drag_at_pointer(&mut self) {
+        let Some(source) = self.pane_drag.take() else {
+            return;
+        };
+        let from_content = std::mem::take(&mut self.content_drag);
+        if !self.pane_drag_moved {
+            self.pane_drag_start = None;
+            self.drop_preview = None;
+            self.action("pane.focus", json!({"pane":source}));
+            if from_content && let Some(url) = self.pending_link.take() {
+                self.activate_link(&url);
+            }
+            self.pending_link = None;
+            self.sync();
+            return;
+        }
+        self.pending_link = None;
+        self.pane_drag_start = None;
+        self.pane_drag_moved = false;
+        // A completed drag is never a click. Keeping the first press around
+        // makes the next quick drag look like a header double-click.
+        self.last_header_click = None;
+        if let Some((target, edge)) = self.drop_preview.take() {
+            if edge == "newtab" {
+                match self.rt.call("pane.break_out", json!({"pane":source})) {
+                    Ok(_) => {}
+                    Err(error) => self.toast(format!("Could not move pane: {}", error.message)),
+                }
+            } else if edge == "tab" {
+                if target != self.tab {
+                    let _ = self
+                        .rt
+                        .call("pane.move", json!({"pane":source,"tab":target}));
+                    let _ = self.rt.call("tab.activate", json!({"tab":target}));
+                }
+            } else if edge == "center" {
+                let _ = self.rt.call("pane.swap", json!({"a":source,"b":target}));
+            } else {
+                let _ = self.rt.call(
+                    "pane.retile",
+                    json!({"pane":source,"target":target,"edge":edge}),
+                );
+            }
+        }
+        let _ = self.rt.call("pane.focus", json!({"pane":source}));
+        self.focused = source;
+        self.refresh_layout();
+        self.force_dirty = true;
+        self.sync();
+    }
+    /// Modifiers a program that asked for the mouse sees with a mouse event.
+    pub(super) fn mouse_mods(&self) -> Value {
+        json!({"shift":self.modifiers.shift_key(),"ctrl":self.modifiers.control_key(),
+            "alt":self.modifiers.alt_key(),"logo":self.modifiers.super_key()})
+    }
+}
+
+pub(super) fn selection_unit(clicks: u8) -> &'static str {
+    match clicks {
+        2 => "Word",
+        3 => "Line",
+        _ => "Cell",
+    }
+}
+pub(super) fn should_focus_follows_pointer(
+    enabled: bool,
+    overlay: Overlay,
+    selecting: bool,
+    dragging: bool,
+) -> bool {
+    enabled && overlay == Overlay::None && !selecting && !dragging
+}
+pub(super) fn pane_drop_indicator([x, y, w, h]: Rect, edge: &str) -> Rect {
+    match edge {
+        "left" => [x, y, w * 0.32, h],
+        "right" => [x + w * 0.68, y, w * 0.32, h],
+        "top" => [x, y, w, h * 0.32],
+        "bottom" => [x, y + h * 0.68, w, h * 0.32],
+        _ => [x, y, w, h],
+    }
+}
+pub(super) fn drop_edge(x: f32, y: f32) -> &'static str {
+    if (0.25..=0.75).contains(&x) && (0.25..=0.75).contains(&y) {
+        return "center";
+    }
+    let distances = [
+        (x, "left"),
+        (1.0 - x, "right"),
+        (y, "top"),
+        (1.0 - y, "bottom"),
+    ];
+    distances
+        .into_iter()
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or("center", |(_, edge)| edge)
+}
+
+impl App {
+    pub(super) fn left_press(&mut self) {
+        if self.overlay == Overlay::Confirm {
+            self.confirm_click();
+            return;
+        }
+        if self.activate_toolbar_at_pointer() {
+            return;
+        }
+        if !matches!(self.overlay, Overlay::None | Overlay::Work) {
+            return;
+        }
+        let point = self.logical_pointer();
+        if point[1] < TITLE_HEIGHT {
+            if let Some(window) = &self.window {
+                let _ = window.drag_window();
+            }
+            return;
+        }
+        if self.begin_divider_drag() || self.begin_pane_drag_at_pointer() {
+            return;
+        }
+        self.click_to_move = None;
+        if let Some((v, pane, point)) = self
+            .pane_at(point)
+            .map(|(view, pane, point)| (view.clone(), pane, point))
+        {
+            let _ = self.rt.call("pane.focus", json!({"pane":v.pane}));
+            self.focused = v.pane.clone();
+            self.force_dirty = true;
+            if !contains(pane.content, point) {
+                self.sync();
+                return;
+            }
+            let (cx, cy) = self.geometry().terminal_cell(&pane, point);
+            let mouse_mode = self.call("session.screen", json!({"session":v.session}))["mouse"]
+                .as_bool()
+                .unwrap_or(false);
+            if commands::mouse_goes_to_program(mouse_mode, self.modifiers.shift_key()) {
+                let event = json!({"action":"Press","button":"Left","x":cx,"y":cy,"mods":self.mouse_mods()});
+                let _ = self
+                    .rt
+                    .call("session.mouse", json!({"session":v.session,"event":event}));
+                self.mouse_drag = Some((v.session, CoreMouseButton::Left));
+            } else {
+                if self.modifiers.shift_key() && !mouse_mode {
+                    let _ = self.rt.call(
+                        "session.select",
+                        json!({"session":v.session,"select":{"Extend":{"x":cx,"y":cy}}}),
+                    );
+                    self.selecting = Some(v.session);
+                } else {
+                    let clicks = self
+                        .last_mouse_click
+                        .as_ref()
+                        .filter(|(session, x, y, at, _)| {
+                            session == &v.session
+                                && *x == cx
+                                && *y == cy
+                                && at.elapsed() <= Duration::from_millis(500)
+                        })
+                        .map_or(1, |(_, _, _, _, count)| count % 3 + 1);
+                    self.last_mouse_click =
+                        Some((v.session.clone(), cx, cy, Instant::now(), clicks));
+                    let unit = selection_unit(clicks);
+                    let _ = self.rt.call(
+                        "session.select",
+                        json!({"session":v.session,"select":{"Start":{"x":cx,"y":cy,"unit":unit}}}),
+                    );
+                    self.click_to_move = (clicks == 1).then(|| (v.session.clone(), cx, cy));
+                    self.selecting = (clicks == 1).then_some(v.session);
+                }
+            }
+        }
+    }
+}
+
+impl App {
+    pub(super) fn cursor_moved(&mut self, position: winit::dpi::PhysicalPosition<f64>) {
+        self.move_pointer((position.x, position.y));
+        if self.overlay == Overlay::Confirm {
+            self.confirm_hover();
+        }
+        if self.tab_drag.is_some() {
+            self.update_tab_drag();
+        } else if self.resize_drag.is_some() {
+            self.update_divider_drag();
+        } else if self.pane_drag.is_some() {
+            self.update_pane_drag_at_pointer();
+        } else if self.hover_link.is_some() || self.link_modifier_held() {
+            self.update_hover_link();
+        } else if let Some(window) = &self.window {
+            let icon = match self.divider_at_pointer().map(|hit| hit.axis) {
+                Some(DividerAxis::Vertical) => winit::window::CursorIcon::ColResize,
+                Some(DividerAxis::Horizontal) => winit::window::CursorIcon::RowResize,
+                None => winit::window::CursorIcon::Default,
+            };
+            window.set_cursor(icon);
+        }
+        if should_focus_follows_pointer(
+            self.focus_follows_pointer,
+            self.overlay,
+            self.selecting.is_some(),
+            self.mouse_drag.is_some() || self.pane_drag.is_some() || self.resize_drag.is_some(),
+        ) && let Some((view, _, _)) = self.pane_at(self.logical_pointer())
+            && view.pane != self.focused
+        {
+            let pane = view.pane.clone();
+            let _ = self.rt.call("pane.focus", json!({"pane":pane}));
+            self.focused = pane;
+            self.force_dirty = true;
+        }
+        if let Some(session) = &self.selecting {
+            if let Some((x, y)) = self.pointer_cell_for_session(session) {
+                let _ = self.rt.call(
+                    "session.select",
+                    json!({"session":session,"select":{"Extend":{"x":x,"y":y}}}),
+                );
+                self.force_dirty = true;
+            }
+        } else if let Some((session, button)) = &self.mouse_drag
+            && let Some((x, y)) = self.pointer_cell_for_session(session)
+        {
+            let _ = self.rt.call("session.mouse", json!({"session":session,"event":{"action":"Motion","button":button,"x":x,"y":y,"mods":self.mouse_mods()}}));
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum WheelDestination {
+    Terminal(String),
+    Sidebar,
+    RightPanel,
+}
+
+#[derive(Default)]
+pub(super) struct WheelRemainder {
+    destination: Option<(WheelDestination, ModifiersState)>,
+    lines: f64,
+}
+
+impl WheelRemainder {
+    fn accumulate(
+        &mut self,
+        destination: &WheelDestination,
+        modifiers: ModifiersState,
+        delta: MouseScrollDelta,
+        cell_height: f32,
+    ) -> i32 {
+        if !self
+            .destination
+            .as_ref()
+            .is_some_and(|(last, mods)| last == destination && *mods == modifiers)
+        {
+            self.destination = Some((destination.clone(), modifiers));
+            self.lines = 0.0;
+        }
+        // Winit supplies the system's scroll direction and momentum. Convert from content
+        // movement to the viewport direction, and keep the part smaller than one row.
+        let delta = match delta {
+            MouseScrollDelta::LineDelta(_, y) => f64::from(y),
+            MouseScrollDelta::PixelDelta(p) => p.y / f64::from(cell_height),
+        };
+        if !delta.is_finite() {
+            return 0;
+        }
+        let lines = self.lines - delta;
+        self.lines = lines.fract();
+        lines.trunc() as i32
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn wheel_accumulates_fractional_pixels_and_lines_until_the_target_changes() {
+    let mut wheel = WheelRemainder::default();
+    let terminal = WheelDestination::Terminal("s1".into());
+    let pixels = |y| MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, y));
+    let no_mods = ModifiersState::empty();
+    assert_eq!(wheel.accumulate(&terminal, no_mods, pixels(5.0), 20.0), 0);
+    assert_eq!(wheel.accumulate(&terminal, no_mods, pixels(23.0), 20.0), -1);
+    assert_eq!(
+        wheel.accumulate(
+            &terminal,
+            no_mods,
+            MouseScrollDelta::LineDelta(0.0, 0.75),
+            20.0
+        ),
+        -1
+    );
+    assert_eq!(wheel.accumulate(&terminal, no_mods, pixels(-9.0), 20.0), 0);
+    assert_eq!(wheel.accumulate(&terminal, no_mods, pixels(-20.0), 20.0), 1);
+    assert_eq!(
+        wheel.accumulate(&terminal, ModifiersState::SHIFT, pixels(-12.0), 20.0),
+        0
+    );
+    assert_eq!(
+        wheel.accumulate(
+            &WheelDestination::Sidebar,
+            ModifiersState::SHIFT,
+            pixels(-12.0),
+            20.0
+        ),
+        0
+    );
+}
+
+impl App {
+    pub(super) fn wheel(&mut self, delta: MouseScrollDelta) {
+        let point = self.logical_pointer();
+        let geometry = self.geometry();
+        let (target, (x, y)) = if geometry
+            .left_panel
+            .is_some_and(|rect| contains(rect, point))
+        {
+            (WheelDestination::Sidebar, (0, 0))
+        } else if geometry
+            .right_panel
+            .is_some_and(|rect| contains(rect, point))
+        {
+            (WheelDestination::RightPanel, (0, 0))
+        } else if let Some((view, pane, point)) = self.pane_at(point) {
+            (
+                WheelDestination::Terminal(view.session.clone()),
+                geometry.terminal_cell(&pane, point),
+            )
+        } else if let Some(session) = self.active_session() {
+            (WheelDestination::Terminal(session.to_owned()), (0, 0))
+        } else {
+            self.wheel_remainder = WheelRemainder::default();
+            return;
+        };
+        let lines = self
+            .wheel_remainder
+            .accumulate(&target, self.modifiers, delta, self.cell.1);
+        if lines == 0 {
+            return;
+        }
+        if let WheelDestination::Terminal(session) = target {
+            let _ = self.rt.call(
+                "session.wheel",
+                json!({"session":session,"lines":lines,"x":x,"y":y,"mods":self.mouse_mods()}),
+            );
+        } else {
+            self.panel_wheel(lines);
+        }
+    }
+}
+
+impl App {
+    pub(super) fn left_release(&mut self) {
+        if self.tab_drag.is_some() {
+            self.finish_tab_drag();
+            return;
+        }
+        if self.resize_drag.is_some() {
+            self.end_divider_drag();
+            return;
+        }
+        self.selecting = None;
+        // A click released where it was pressed (no drag) moves the shell's cursor; Core
+        // decides whether that cell is on the command line.
+        if let Some((session, x, y)) = self.click_to_move.take()
+            && self.pointer_cell_for_session(&session) == Some((x, y))
+        {
+            let _ = self.rt.call(
+                "session.click_cursor",
+                json!({"session":session,"x":x,"y":y}),
+            );
+        }
+        if self.pane_drag.is_some() {
+            self.finish_pane_drag_at_pointer();
+            return;
+        }
+        if let Some((session, button)) = self.mouse_drag.take()
+            && let Some((x, y)) = self.pointer_cell_for_session(&session)
+        {
+            let _ = self.rt.call("session.mouse", json!({"session":session,"event":{"action":"Release","button":button,"x":x,"y":y,"mods":self.mouse_mods()}}));
+        }
+    }
+}

@@ -1,0 +1,1 @@
+n=100000 send_key_ns_per_call=2006 send_key_allocs_per_call=23.7 send_key_bytes_per_call=1558 core_info_ns_per_call=1728 core_info_allocs_per_call=105.0 emit_full_log_ns_per_call=3597 emit_full_log_allocs_per_call=11.0

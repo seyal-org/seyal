@@ -1,0 +1,260 @@
+//! Model ids, workspaces and tabs: creation, activation, closing.
+
+use super::*;
+
+impl Model {
+    pub(super) fn id(&mut self, prefix: &str) -> String {
+        self.next += 1;
+        format!("{prefix}{}", self.next)
+    }
+
+    /// The highest number any pane, tab or workspace id has used.
+    pub fn id_mark(&self) -> u64 {
+        self.next
+    }
+
+    /// Makes sure no id at or below `mark` is issued again (ids seen by an earlier run whose
+    /// layout file was lost, damaged or never saved). Never lowers the counter.
+    pub fn raise_id_mark(&mut self, mark: u64) {
+        self.next = self.next.max(mark);
+    }
+
+    /// Picks the id of the pane that will be created for `session`.
+    pub fn reserve_pane(&mut self, session: &str) -> String {
+        let id = self.id("p");
+        self.reserved.insert(session.into(), id.clone());
+        id
+    }
+
+    /// Forgets a reservation (the session ended before its pane existed).
+    pub fn release_pane(&mut self, session: &str) {
+        self.reserved.remove(session);
+    }
+
+    pub(super) fn pane_id_for(&mut self, session: &str) -> String {
+        match self.reserved.remove(session) {
+            Some(id) => id,
+            None => self.id("p"),
+        }
+    }
+
+    pub fn create_workspace(&mut self, name: &str) -> String {
+        let id = self.id("w");
+        // The new workspace is shown, so explicit broadcast membership does not follow.
+        self.clear_selection();
+        self.workspaces.push(Workspace {
+            id: id.clone(),
+            name: name.into(),
+            tabs: vec![],
+            active_tab: 0,
+            collapsed: false,
+            quick_slot: None,
+            cwd: None,
+            env: Default::default(),
+        });
+        self.active_workspace = self.workspaces.len() - 1;
+        id
+    }
+
+    pub(crate) fn ws_mut(&mut self, id: &str) -> R<&mut Workspace> {
+        self.workspaces
+            .iter_mut()
+            .find(|w| w.id == id)
+            .ok_or_else(|| LayoutError::NotFound(format!("no workspace {id}")))
+    }
+
+    pub fn activate_workspace(&mut self, id: &str) -> R<()> {
+        let index = self
+            .workspaces
+            .iter()
+            .position(|workspace| workspace.id == id)
+            .ok_or_else(|| LayoutError::NotFound(format!("no workspace {id}")))?;
+        if self.active_workspace != index {
+            // Explicit broadcast membership never follows the user into another workspace.
+            for p in &mut self.panes {
+                p.selected = false;
+            }
+        }
+        self.active_workspace = index;
+        Ok(())
+    }
+
+    /// The tab a pane is in.
+    pub fn tab_id_of_pane(&self, pane: &str) -> Option<String> {
+        self.workspaces.iter().flat_map(|w| &w.tabs).find_map(|t| {
+            let mut ids = Vec::new();
+            if let Some(r) = &t.root {
+                r.panes(&mut ids);
+            }
+            (ids.iter().any(|p| p == pane)).then(|| t.id.clone())
+        })
+    }
+
+    /// The pane with focus in the shown tab, if any.
+    pub fn focused_pane(&self) -> Option<String> {
+        self.workspaces
+            .get(self.active_workspace)
+            .and_then(|w| w.tabs.get(w.active_tab))
+            .and_then(|t| t.focus.clone())
+    }
+
+    /// Drops every multifocus selection (detach, session change).
+    pub fn clear_selection(&mut self) -> usize {
+        let n = self.panes.iter().filter(|p| p.selected).count();
+        for p in &mut self.panes {
+            p.selected = false;
+        }
+        n
+    }
+
+    pub fn activate_tab(&mut self, id: &str) -> R<()> {
+        for (workspace_index, workspace) in self.workspaces.iter_mut().enumerate() {
+            if let Some(tab_index) = workspace.tabs.iter().position(|tab| tab.id == id) {
+                if self.active_workspace != workspace_index {
+                    for p in &mut self.panes {
+                        p.selected = false;
+                    }
+                }
+                self.active_workspace = workspace_index;
+                workspace.active_tab = tab_index;
+                return Ok(());
+            }
+        }
+        nf("tab", id)
+    }
+
+    pub fn close_workspace(&mut self, id: &str) -> R<Vec<String>> {
+        let i = self
+            .workspaces
+            .iter()
+            .position(|w| w.id == id)
+            .ok_or_else(|| LayoutError::NotFound(format!("no workspace {id}")))?;
+        let w = self.workspaces.remove(i);
+        let mut gone = vec![];
+        for t in &w.tabs {
+            gone.extend(self.tab_panes(t));
+        }
+        self.panes.retain(|p| !gone.contains(&p.id));
+        self.active_workspace = self
+            .active_workspace
+            .min(self.workspaces.len().saturating_sub(1));
+        Ok(gone)
+    }
+
+    pub fn close_tab(&mut self, id: &str) -> R<Vec<String>> {
+        let (wi, ti) = self
+            .workspaces
+            .iter()
+            .enumerate()
+            .find_map(|(wi, w)| w.tabs.iter().position(|t| t.id == id).map(|ti| (wi, ti)))
+            .ok_or_else(|| LayoutError::NotFound(format!("no tab {id}")))?;
+        let tab = self.workspaces[wi].tabs.remove(ti);
+        let ids = self.tab_panes(&tab);
+        self.panes.retain(|p| !ids.contains(&p.id));
+        self.workspaces[wi].active_tab = self.workspaces[wi]
+            .active_tab
+            .min(self.workspaces[wi].tabs.len().saturating_sub(1));
+        Ok(ids)
+    }
+
+    pub fn close_other_tabs(&mut self, keep_id: &str) -> R<Vec<String>> {
+        let wi = self
+            .workspaces
+            .iter()
+            .position(|w| w.tabs.iter().any(|t| t.id == keep_id))
+            .ok_or_else(|| LayoutError::NotFound(format!("no tab {keep_id}")))?;
+        let workspace = &mut self.workspaces[wi];
+        let mut removed = Vec::new();
+        let mut kept = Vec::with_capacity(1);
+        for tab in workspace.tabs.drain(..) {
+            if tab.id == keep_id {
+                kept.push(tab);
+            } else {
+                if let Some(root) = &tab.root {
+                    root.panes(&mut removed);
+                }
+            }
+        }
+        workspace.tabs = kept;
+        workspace.active_tab = 0;
+        self.panes.retain(|p| !removed.contains(&p.id));
+        Ok(removed)
+    }
+
+    pub fn clear_tab(&mut self, id: &str) -> R<Vec<String>> {
+        let t = self
+            .workspaces
+            .iter_mut()
+            .flat_map(|w| &mut w.tabs)
+            .find(|t| t.id == id)
+            .ok_or_else(|| LayoutError::NotFound(format!("no tab {id}")))?;
+        let mut ids = Vec::new();
+        if let Some(r) = &t.root {
+            r.panes(&mut ids);
+        }
+        t.root = None;
+        t.focus = None;
+        t.zoomed = None;
+        t.previous_root = None;
+        t.layout_mode = LayoutMode::Bsp;
+        t.scroll_offset = 0;
+        t.split_preselect = None;
+        self.panes.retain(|p| !ids.contains(&p.id));
+        Ok(ids)
+    }
+
+    fn tab_panes(&self, t: &Tab) -> Vec<String> {
+        let mut v = vec![];
+        if let Some(r) = &t.root {
+            r.panes(&mut v);
+        }
+        v
+    }
+
+    /// Adds a tab with one pane bound to `session`. Returns (tab id, pane id).
+    pub fn create_tab(
+        &mut self,
+        workspace: &str,
+        name: &str,
+        session: &str,
+    ) -> R<(String, String)> {
+        check_name(name)?;
+        let tab_id = self.id("t");
+        let pane_id = self.pane_id_for(session);
+        self.panes.push(Pane {
+            id: pane_id.clone(),
+            session: session.into(),
+            title: String::new(),
+            title_override: None,
+            note: None,
+            icon: None,
+            cwd: None,
+            selected: false,
+        });
+        let ws = self.ws_mut(workspace)?;
+        let mut tab = Tab::blank(tab_id.clone(), name);
+        tab.root = Some(Node::Pane {
+            pane: pane_id.clone(),
+        });
+        tab.focus = Some(pane_id.clone());
+        ws.tabs.push(tab);
+        ws.active_tab = ws.tabs.len() - 1;
+        Ok((tab_id, pane_id))
+    }
+
+    pub(crate) fn tab_of_pane(&mut self, pane: &str) -> R<&mut Tab> {
+        for w in &mut self.workspaces {
+            for t in &mut w.tabs {
+                let in_tree = t.root.as_ref().is_some_and(|r| {
+                    let mut v = vec![];
+                    r.panes(&mut v);
+                    v.iter().any(|p| p == pane)
+                });
+                if in_tree {
+                    return Ok(t);
+                }
+            }
+        }
+        nf("pane", pane)
+    }
+}

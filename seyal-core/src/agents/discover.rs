@@ -1,0 +1,388 @@
+//! Wrapper-aware discovery, suspended identity and launch presets (AGT-033/034/035).
+//!
+//! Discovery reads the real process table. A process name alone never confirms an agent: the
+//! screen must also match the manifest's `identify` text. When a launch wrapper (container, VM,
+//! sandbox, remote shell) sits between us and the program, its inside is unknown, not guessed.
+
+use crate::platform::on_path;
+use std::{collections::HashMap, sync::Arc};
+
+use serde_json::{Value, json};
+
+use super::{now_ms, req_str};
+use crate::runtime::{CallResult, Runtime, err};
+
+pub struct Proc {
+    pub pid: i32,
+    pub ppid: i32,
+    pub stat: String,
+    pub comm: String,
+}
+
+pub fn base(comm: &str) -> String {
+    let c = comm.trim_start_matches('-');
+    c.rsplit('/').next().unwrap_or(c).to_string()
+}
+
+pub fn process_table() -> Vec<Proc> {
+    let mut c = crate::childenv::command("ps");
+    c.args(["-A", "-o", "pid=,ppid=,stat=,comm="]);
+    // A stalled `ps` returns an empty table within the bound (this runs on the supervisor).
+    let Ok(o) = crate::childenv::run_output(c, crate::childenv::PS_TIMEOUT, 16 << 20) else {
+        return vec![];
+    };
+    if !o.success() || !o.complete {
+        return vec![];
+    }
+    String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace();
+            let pid = it.next()?.parse().ok()?;
+            let ppid = it.next()?.parse().ok()?;
+            let stat = it.next()?.to_string();
+            let comm = it.collect::<Vec<_>>().join(" ");
+            Some(Proc {
+                pid,
+                ppid,
+                stat,
+                comm,
+            })
+        })
+        .collect()
+}
+
+pub fn base_pid_matches_kind(kind: &str, pid: i32, manifest: &super::manifest::Manifest) -> bool {
+    let table = process_table();
+    if let Some(proc) = table.iter().find(|p| p.pid == pid) {
+        let proc_name = base(&proc.comm);
+        if let Some(km) = manifest.kinds.get(kind) {
+            return km.process_names.contains(&proc_name);
+        }
+    }
+    false
+}
+
+impl Runtime {
+    pub(crate) fn discover_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
+        Some(match m {
+            "agent.discover" => self.x_discover(p),
+            "agent.presets" => Ok(self.x_presets(p["verify"] == true)),
+            "agent.start_preset" => self.x_start_preset(p),
+            "agent.auto_detect" => self.x_auto_detect(),
+            _ => return None,
+        })
+    }
+
+    /// Auto-detect agents from foreground processes in all sessions.
+    /// Returns a list of (session_id, kind) pairs for processes matching manifest agent kinds.
+    pub(crate) fn x_auto_detect(self: &Arc<Self>) -> CallResult {
+        let manifest = self.x_inner(|i| i.manifest.active.clone());
+        let sessions: Vec<String> = self.sessions.locked().keys().cloned().collect();
+        let mut detected: Vec<(String, String, String)> = vec![];
+        let table = process_table();
+
+        for sid in sessions {
+            if let Ok(s) = self.get(&sid) {
+                let (_, fg_pid) = s.pids();
+                if let Some(fg) = fg_pid
+                    && let Some(proc) = table.iter().find(|p| p.pid == fg)
+                {
+                    let proc_name = base(&proc.comm);
+                    for (kind, km) in &manifest.manifest.kinds {
+                        if km.process_names.contains(&proc_name) {
+                            detected.push((sid, kind.clone(), proc_name));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(json!({"detected": detected}))
+    }
+
+    fn get_wrappers(self: &Arc<Self>) -> Vec<String> {
+        let manifest = self.x_inner(|i| i.manifest.active.clone());
+        let mut wrappers = manifest.manifest.wrappers.clone();
+
+        if let Some(user_setting) = self.settings.locked().get("agents.wrappers")
+            && let Some(user_str) = user_setting.as_str()
+            && !user_str.is_empty()
+        {
+            if let Ok(user_list) = serde_json::from_str::<Vec<String>>(user_str) {
+                wrappers.extend(user_list);
+            } else {
+                for item in user_str.split(',') {
+                    let trimmed = item.trim();
+                    if !trimmed.is_empty() {
+                        wrappers.push(trimmed.to_string());
+                    }
+                }
+            }
+        }
+
+        wrappers.sort();
+        wrappers.dedup();
+        wrappers
+    }
+
+    fn x_discover(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let (v, sid) = self.x_state(name)?;
+        let (child, fg) = self.get(&sid)?.pids();
+        let table = process_table();
+        let Some(root) = child.map(|c| c as i32) else {
+            return Ok(
+                json!({"agent": name, "classification": "unknown", "reason": "no_process_id"}),
+            );
+        };
+        // Descendants of the pty child (including it), bounded.
+        let mut set = vec![root];
+        let mut i = 0;
+        while i < set.len() && set.len() < 64 {
+            let cur = set[i];
+            set.extend(table.iter().filter(|x| x.ppid == cur).map(|x| x.pid));
+            i += 1;
+        }
+        let procs: Vec<&Proc> = table.iter().filter(|x| set.contains(&x.pid)).collect();
+        let occupant_alive = procs.iter().any(|x| x.pid == root);
+        let text = v["text"].as_str().unwrap_or("").to_lowercase();
+        let declared = v["kind"].as_str().unwrap_or("").to_string();
+        let manifest = self.x_inner(|i| i.manifest.active.clone());
+        // Match process names against every kind, but remember which kind is declared.
+        let mut candidates: HashMap<String, Vec<i32>> = HashMap::new();
+        for pr in &procs {
+            let b = base(&pr.comm);
+            for (k, km) in &manifest.manifest.kinds {
+                if km.process_names.contains(&b) {
+                    candidates.entry(k.clone()).or_default().push(pr.pid);
+                }
+            }
+        }
+        let wrapper_names = self.get_wrappers();
+        let wrappers: Vec<String> = procs
+            .iter()
+            .map(|x| base(&x.comm))
+            .filter(|b| wrapper_names.contains(b))
+            .collect();
+        let (class, kind, reason): (&str, Option<String>, &str) =
+            if let Some((k, _)) = candidates.iter().find(|(k, _)| {
+                manifest
+                    .kind(k)
+                    .is_some_and(|km| km.identify.iter().any(|s| text.contains(&s.to_lowercase())))
+            }) {
+                (
+                    "confirmed",
+                    Some(k.clone()),
+                    "process name and screen both match the manifest",
+                )
+            } else if let Some((k, _)) = candidates.iter().next() {
+                (
+                    "process_name_only",
+                    Some(k.clone()),
+                    "name matched but the screen does not confirm it; not trusted",
+                )
+            } else if !wrappers.is_empty() {
+                if let Some((k, _)) =
+                    manifest.manifest.kinds.iter().find(|(_, km)| {
+                        km.identify.iter().any(|s| text.contains(&s.to_lowercase()))
+                    })
+                {
+                    (
+                        "screen_only",
+                        Some(k.clone()),
+                        "wrapper hides process but screen identifies the agent",
+                    )
+                } else {
+                    (
+                        "unknown",
+                        None,
+                        "wrapper_hides_process: a launch wrapper is the visible process",
+                    )
+                }
+            } else {
+                ("unknown", None, "no known agent process in the tree")
+            };
+        let main_stopped = procs
+            .iter()
+            .any(|x| x.pid == root && x.stat.starts_with('T'))
+            || procs
+                .iter()
+                .any(|x| Some(x.pid) == fg && x.stat.starts_with('T'));
+        // Identity: retained across suspension; invalidated only when a different process
+        // occupies the session (a new child pid under the same name).
+        let (invalidated, since) = self.x_per(name, &sid, |per| {
+            let inval = per.child_pid.is_some_and(|c| c as i32 != root);
+            if inval {
+                per.child_pid = Some(root as u32);
+                per.stopped_since = None;
+            }
+            if per.child_pid.is_none() {
+                per.child_pid = Some(root as u32);
+            }
+            if main_stopped {
+                per.stopped_since.get_or_insert(now_ms());
+            } else {
+                per.stopped_since = None;
+            }
+            (inval, per.stopped_since)
+        });
+        let exited = v["state"] == "done" || !occupant_alive;
+        let lifecycle = if exited {
+            "exited"
+        } else if main_stopped {
+            "stopped"
+        } else {
+            "running"
+        };
+        Ok(
+            json!({"agent": name, "declared_kind": declared, "classification": class, "kind": kind,
+            "reason": reason, "confirmed": class == "confirmed",
+            "process_lifecycle": lifecycle, "stopped_since_ms": since,
+            "identity": {"retained": !exited && !invalidated, "invalidated": invalidated},
+            "wrappers": wrappers,
+            "processes": procs.iter().take(32).map(|x| json!({"pid": x.pid, "name": base(&x.comm), "stat": x.stat})).collect::<Vec<_>>(),
+            "source": "observed",
+            "note": "stopped is not done: a suspended agent keeps its identity; done means the process exited"}),
+        )
+    }
+
+    /// With `verify`, asks each installed harness for its own `--help` and checks that every
+    /// flag and value a preset passes is something that build documents. `supported:null`
+    /// means it could not be checked (not installed or no help text), never "assumed fine".
+    fn x_presets(self: &Arc<Self>, verify: bool) -> Value {
+        let m = self.x_inner(|i| i.manifest.active.clone());
+        let mut kinds: Vec<_> = m
+            .manifest
+            .kinds
+            .iter()
+            .filter(|(_, k)| !k.command.is_empty())
+            .collect();
+        kinds.sort_by_key(|(k, _)| (*k).clone());
+        json!(kinds.into_iter().map(|(k, km)| {
+            let installed = on_path(&km.command[0]);
+            let help = (verify && installed).then(|| {
+                let argv: Vec<&str> = km.command.iter().map(|s| s.as_str()).chain(["--help"]).collect();
+                crate::childenv::run_bounded(&argv, None, std::time::Duration::from_secs(8), 256 * 1024)
+                    .map(|r| r.out)
+                    .filter(|h| h.len() > 40)
+            });
+            // Every token a preset option adds must appear in the help of the installed build.
+            let check = |args: &[String]| -> Value {
+                match &help {
+                    Some(Some(h)) => {
+                        let missing: Vec<&String> = args
+                            .iter()
+                            .filter(|a| !a.contains("{}") && !h.contains(a.as_str()))
+                            .collect();
+                        json!({"supported": missing.is_empty(), "missing": missing})
+                    }
+                    _ => json!({"supported": null}),
+                }
+            };
+            json!({"kind": k, "installed": installed, "command": km.command,
+            "models": km.models, "efforts": km.efforts,
+            "permissions": km.permissions.iter().map(|p| {
+                let mut o = json!({"name": p.name, "weakens_approvals": p.weakens});
+                if verify { o["verified"] = check(&p.args); }
+                o
+            }).collect::<Vec<_>>(),
+            "options": verify.then(|| json!({"model": check(&km.model_args), "effort": check(&km.effort_args)})),
+            "default_permission": km.default_permission, "hosts": ["local"],
+            "verified_against": help.as_ref().map(|h| h.is_some())})}).collect::<Vec<_>>())
+    }
+
+    /// The argv and applied options for a preset selection (model, effort, permission), after
+    /// checking each against the manifest. Weakening approvals needs `confirm_weaken`.
+    pub(crate) fn preset_argv(
+        self: &Arc<Self>,
+        kind: &str,
+        p: &Value,
+    ) -> Result<(Vec<String>, Vec<Value>), crate::proto::ErrorBody> {
+        let m = self.x_inner(|i| i.manifest.active.clone());
+        let km = m
+            .kind(kind)
+            .filter(|k| !k.command.is_empty())
+            .ok_or_else(|| err("invalid_params", format!("no preset for kind {kind}")))?;
+        let mut argv = km.command.clone();
+        let mut applied = vec![];
+        let subst = |args: &[String], v: &str| -> Vec<String> {
+            args.iter().map(|a| a.replace("{}", v)).collect()
+        };
+        for (field, val, list, args) in [
+            ("model", p["model"].as_str(), &km.models, &km.model_args),
+            ("effort", p["effort"].as_str(), &km.efforts, &km.effort_args),
+        ] {
+            let Some(v) = val else { continue };
+            if args.is_empty() {
+                return Err(err(
+                    "unsupported_option",
+                    format!("{kind} has no {field} option"),
+                ));
+            }
+            // An empty model list means any value passes through (names change often).
+            if !list.is_empty() && !list.iter().any(|x| x == v) {
+                return Err(err(
+                    "unsupported_option",
+                    format!("{field} {v} is not supported for {kind}"),
+                ));
+            }
+            if v.starts_with('-') || v.chars().any(|c| c.is_control() || c.is_whitespace()) {
+                return Err(err("invalid_params", format!("bad {field}")));
+            }
+            argv.extend(subst(args, v));
+            applied.push(json!({field: v}));
+        }
+        let perm = p["permission"]
+            .as_str()
+            .or(km.default_permission.as_deref());
+        if let Some(pn) = perm {
+            let pm = km
+                .permissions
+                .iter()
+                .find(|x| x.name == pn)
+                .ok_or_else(|| {
+                    err(
+                        "unsupported_option",
+                        format!("permission {pn} is not supported for {kind}"),
+                    )
+                })?;
+            if pm.weakens && !p["confirm_weaken"].as_bool().unwrap_or(false) {
+                return Err(err(
+                    "weakens_approvals",
+                    format!(
+                        "permission {pn} lowers approval prompts; pass confirm_weaken to select it"
+                    ),
+                ));
+            }
+            argv.extend(pm.args.clone());
+            applied.push(json!({"permission": pn, "weakens_approvals": pm.weakens}));
+        }
+        if !on_path(&km.command[0]) {
+            return Err(err(
+                "not_installed",
+                format!("{} is not on PATH", km.command[0]),
+            ));
+        }
+        Ok((argv, applied))
+    }
+
+    fn x_start_preset(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "name")?;
+        let kind = req_str(p, "kind")?;
+        if p["host"].as_str().is_some_and(|h| h != "local") {
+            return Err(err("unsupported", "only host local is supported"));
+        }
+        let (argv, applied) = self.preset_argv(kind, p)?;
+        let mut sp = json!({"name": name, "kind": kind, "argv": argv});
+        for k in ["workspace", "parent", "role", "lifetime"] {
+            if !p[k].is_null() {
+                sp[k] = p[k].clone();
+            }
+        }
+        let mut r = self.ext_call("agent.start", sp)?;
+        r["preset"] = json!({"applied": applied, "argv": argv});
+        Ok(r)
+    }
+}

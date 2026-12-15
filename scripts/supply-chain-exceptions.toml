@@ -1,0 +1,39 @@
+# Ledger for every relaxation in deny.toml (advisories.ignore, licenses.exceptions, bans.skip/allow,
+# extra sources). scripts/supply-chain.py fails on an entry that is expired, expires more than
+# 180 days out, lacks a field, or matches nothing in deny.toml, and on a deny.toml relaxation
+# with no entry here. No wildcards.
+#
+# [[exception]]
+# kind = "advisory"            # advisory | license | ban | source
+# id = "RUSTSEC-0000-0000"     # advisory id, crate name, or source URL
+# rationale = "why it is acceptable and what removes it"
+# owner = "github-login"
+# expires = 2027-01-31
+
+[[exception]]
+kind = "advisory"
+id = "RUSTSEC-2026-0192"
+rationale = "ttf-parser is unmaintained (transitive, via the GPU/font or desktop stack); no fixed upgrade exists. Re-check upstream and replace or renew."
+owner = "seyal-org/maintainers"
+expires = 2027-06-01
+
+[[exception]]
+kind = "advisory"
+id = "RUSTSEC-2026-0371"
+rationale = "zbus_names is unmaintained (transitive, via the GPU/font or desktop stack); no fixed upgrade exists. Re-check upstream and replace or renew."
+owner = "seyal-org/maintainers"
+expires = 2027-06-01
+
+[[exception]]
+kind = "advisory"
+id = "RUSTSEC-2026-0370"
+rationale = "zvariant is unmaintained (transitive, via the GPU/font or desktop stack); no fixed upgrade exists. Re-check upstream and replace or renew."
+owner = "seyal-org/maintainers"
+expires = 2027-06-01
+
+[[exception]]
+kind = "advisory"
+id = "RUSTSEC-2026-0372"
+rationale = "zvariant_derive is unmaintained (transitive, via the GPU/font or desktop stack); no fixed upgrade exists. Re-check upstream and replace or renew."
+owner = "seyal-org/maintainers"
+expires = 2027-06-01

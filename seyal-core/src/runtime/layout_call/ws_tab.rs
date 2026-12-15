@@ -1,0 +1,335 @@
+//! Layout actions: workspace and tab actions.
+
+use super::*;
+use crate::sync::LockExt;
+
+impl Runtime {
+    pub(super) fn ws_tab_arms(self: &Arc<Self>, method: &str, p: Value) -> Result<Flow, ErrorBody> {
+        let out = match method {
+            "tab.select" => {
+                #[derive(Deserialize)]
+                struct A {
+                    index: Option<usize>,
+                    #[serde(default)]
+                    last: bool,
+                }
+                let a: A = params(p)?;
+                json!({"tab":self.model.locked().select_tab(a.index, a.last).map_err(le)?})
+            }
+            "tab.history" => {
+                let a: Direction = params(p)?;
+                let n = match a.direction.as_str() {
+                    "back" => -1,
+                    "forward" => 1,
+                    _ => {
+                        return Err(err("invalid_params", "direction must be back or forward"));
+                    }
+                };
+                json!({"tab":self.model.locked().tab_history_step(n).map_err(le)?})
+            }
+            "tab.rename" => {
+                let a: TabName = params(p)?;
+                self.model
+                    .locked()
+                    .rename_tab(&a.tab, &a.name)
+                    .map_err(le)?;
+                Value::Null
+            }
+            "tab.navigate" => {
+                let a: Direction = params(p)?;
+                let n = if a.direction == "previous" {
+                    -1
+                } else if a.direction == "next" {
+                    1
+                } else {
+                    return Err(err("invalid_params", "direction must be next or previous"));
+                };
+                json!({"tab":self.model.locked().navigate_tab(n).map_err(le)?})
+            }
+            "tab.reorder" => {
+                let a: TabIndex = params(p)?;
+                self.model
+                    .locked()
+                    .reorder_tab(&a.tab, a.index)
+                    .map_err(le)?;
+                Value::Null
+            }
+            "workspace.collapse" => {
+                let a: WsCollapse = params(p)?;
+                self.model
+                    .locked()
+                    .toggle_workspace(&a.workspace, a.collapsed)
+                    .map_err(le)?;
+                Value::Null
+            }
+            "workspace.slot" => {
+                let a: WsSlot = params(p)?;
+                self.model
+                    .locked()
+                    .set_slot(a.slot, &a.workspace)
+                    .map_err(le)?;
+                Value::Null
+            }
+            "workspace.activate_slot" => {
+                let a: Slot = params(p)?;
+                if !a.create {
+                    json!({"workspace":self.model.locked().activate_slot(a.slot).map_err(le)?})
+                } else {
+                    // One caller at a time: two clients switching to an empty slot get one shell.
+                    static FIRST_SHELL: Mutex<()> = Mutex::new(());
+                    let _one = FIRST_SHELL.locked();
+                    let (id, made) = self
+                        .model
+                        .locked()
+                        .slot_workspace_or_create(a.slot)
+                        .map_err(le)?;
+                    let empty = self
+                        .model
+                        .locked()
+                        .workspaces
+                        .iter()
+                        .find(|w| w.id == id)
+                        .is_some_and(|w| w.tabs.is_empty());
+                    let mut shell = Value::Null;
+                    if empty {
+                        let sid = self.new_session_for(&[], None, None, None, &[], PaneRef::New)?;
+                        match self.model.locked().create_tab(&id, "shell", &sid) {
+                            Ok((t, p)) => shell = json!({"tab": t, "pane": p, "session": sid}),
+                            Err(e) => {
+                                self.end_session(&sid);
+                                return Err(le(e));
+                            }
+                        }
+                    }
+                    json!({"workspace":id,"created_workspace":made,"shell":shell})
+                }
+            }
+            "tab.move" => {
+                let a: TabWorkspace = params(p)?;
+                self.model
+                    .locked()
+                    .move_tab(&a.tab, &a.workspace)
+                    .map_err(le)?;
+                Value::Null
+            }
+            "tab.set_gap" => {
+                let a: Gap = params(p)?;
+                self.model
+                    .locked()
+                    .set_gap_cells(&a.tab, a.gap_cells)
+                    .map_err(le)?;
+                Value::Null
+            }
+            "workspace.create" => {
+                let a: NewWs = params(p)?;
+                if let Some(c) = &a.cwd
+                    && !(Path::new(c).is_absolute() && Path::new(c).is_dir())
+                {
+                    return Err(err(
+                        "invalid_params",
+                        "cwd must be an existing absolute directory",
+                    ));
+                }
+                if let Some(env) = &a.env
+                    && (env.len() > 32
+                        || env.iter().any(|(k, v)| {
+                            !crate::layout_api::env_name_ok(k) || v.len() > 4096 || v.contains('\0')
+                        }))
+                {
+                    return Err(err(
+                        "invalid_params",
+                        "env: at most 32 variables with safe names (not PATH, HOME, SHELL, TERM, loader or Seyal socket variables) and values of at most 4096 bytes",
+                    ));
+                }
+                crate::layout::check_name(&a.name).map_err(le)?;
+                let mut model = self.model.locked();
+                // A new workspace does not take the person's focus unless asked, or it is the first.
+                let was = model.active_workspace;
+                let first = model.workspaces.is_empty();
+                let id = model.create_workspace(&a.name);
+                if !a.focus && !first {
+                    model.active_workspace = was;
+                }
+                let w = model.ws_mut(&id).map_err(le)?;
+                w.cwd = a.cwd;
+                w.env = a.env.unwrap_or_default();
+                json!({"workspace": id, "focused": a.focus || first})
+            }
+            "workspace.activate" => {
+                let a: ActivateWorkspace = params(p)?;
+                self.model
+                    .locked()
+                    .activate_workspace(&a.workspace)
+                    .map_err(le)?;
+                Value::Null
+            }
+            "tab.activate" => {
+                let a: ActivateTab = params(p)?;
+                self.model.locked().activate_tab(&a.tab).map_err(le)?;
+                Value::Null
+            }
+            "workspace.close" => {
+                let a: Ws = params(p)?;
+                if !a.confirm {
+                    return Err(err(
+                        "confirmation_required",
+                        "workspace.close requires confirm:true",
+                    ));
+                }
+                let (panes, sessions) = {
+                    let mut m = self.model.locked();
+                    let sess: Vec<String> = m.panes.iter().map(|p| p.session.clone()).collect();
+                    let gone = m.close_workspace(&a.workspace).map_err(le)?;
+                    let keep: Vec<String> = m.panes.iter().map(|p| p.session.clone()).collect();
+                    (
+                        gone,
+                        sess.into_iter()
+                            .filter(|s| !keep.contains(s))
+                            .collect::<Vec<_>>(),
+                    )
+                };
+                if !a.keep_sessions {
+                    for s in &sessions {
+                        self.end_session(s);
+                    }
+                }
+                json!({"closed_panes": panes, "kept_sessions": if a.keep_sessions { sessions } else { Vec::new() }})
+            }
+            "tab.create" => {
+                let a: NewTab = params(p)?;
+                let cwd = a.cwd.as_deref().map(PathBuf::from);
+                if cwd.as_ref().is_some_and(|path| !path.is_dir()) {
+                    return Err(err("invalid_params", "cwd must be an existing directory"));
+                }
+                // Explicit directory, else (if asked) the one the focused pane reports, else the
+                // workspace's own; the workspace's variables always apply.
+                let (ws_cwd, ws_env) = crate::layout_api::workspace_start(self, &a.workspace);
+                let source = self
+                    .model
+                    .locked()
+                    .workspaces
+                    .iter()
+                    .find(|w| w.id == a.workspace)
+                    .and_then(|w| w.tabs.get(w.active_tab))
+                    .and_then(|t| t.focus.clone());
+                let source = crate::pane_spawn::origin().map(|o| o.pane).or(source);
+                let cwd = cwd
+                    .or_else(|| source.and_then(|p| self.inherited_cwd(&p)))
+                    .or(ws_cwd);
+                // Before the program starts: a refused name must not have run anything.
+                crate::layout::check_name(a.name.as_deref().unwrap_or("tab")).map_err(le)?;
+                let sid = self.new_session_for(
+                    &a.argv,
+                    a.cols,
+                    a.rows,
+                    cwd.as_deref(),
+                    &ws_env,
+                    PaneRef::New,
+                )?;
+                let r = {
+                    let mut model = self.model.locked();
+                    crate::pane_spawn::origin()
+                        .map_or(Ok(()), |o| o.check_workspace(&model, &a.workspace))
+                        .and_then(|()| {
+                            model.create_tab(&a.workspace, a.name.as_deref().unwrap_or("tab"), &sid)
+                        })
+                };
+                match r {
+                    Ok((t, p)) => json!({"tab": t, "pane": p, "session": sid}),
+                    Err(e) => {
+                        self.end_session(&sid);
+                        return Err(le(e));
+                    }
+                }
+            }
+            "tab.close_others" => {
+                let a: TabClose = params(p)?;
+                if !a.confirm {
+                    return Err(err(
+                        "confirmation_required",
+                        "tab.close_others requires confirm:true",
+                    ));
+                }
+                let (panes, sessions) = {
+                    let mut model = self.model.locked();
+                    let by_pane = model
+                        .panes
+                        .iter()
+                        .map(|p| (p.id.clone(), p.session.clone()))
+                        .collect::<HashMap<_, _>>();
+                    let panes = model.close_other_tabs(&a.tab).map_err(le)?;
+                    let still_live = model
+                        .panes
+                        .iter()
+                        .map(|p| p.session.clone())
+                        .collect::<std::collections::HashSet<_>>();
+                    let sessions = panes
+                        .iter()
+                        .filter_map(|id| by_pane.get(id))
+                        .filter(|id| !still_live.contains(*id))
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    (panes, sessions)
+                };
+                for id in &sessions {
+                    self.end_session(id);
+                }
+                self.undo_closed
+                    .locked()
+                    .retain(|c| !sessions.contains(&c.pane.session));
+                json!({"closed_panes":panes})
+            }
+            "tab.close" => {
+                let a: TabClose = params(p)?;
+                if !a.confirm {
+                    return Err(err(
+                        "confirmation_required",
+                        "tab.close requires confirm:true",
+                    ));
+                }
+                let behavior = self
+                    .settings
+                    .locked()
+                    .get("mux.last_tab_behavior")
+                    .and_then(|v| v.as_str().map(str::to_owned))
+                    .unwrap_or_else(|| "keep_empty".into());
+                let (ids, sessions, kept_empty) = {
+                    let mut m = self.model.locked();
+                    let (wi, _) = m
+                        .workspaces
+                        .iter()
+                        .enumerate()
+                        .find_map(|(wi, w)| {
+                            w.tabs.iter().position(|t| t.id == a.tab).map(|ti| (wi, ti))
+                        })
+                        .ok_or_else(|| err("not_found", format!("no tab {}", a.tab)))?;
+                    let last = m.workspaces[wi].tabs.len() == 1;
+                    let map = m
+                        .panes
+                        .iter()
+                        .map(|p| (p.id.clone(), p.session.clone()))
+                        .collect::<HashMap<_, _>>();
+                    let ids = if last && behavior == "keep_empty" {
+                        m.clear_tab(&a.tab)
+                    } else {
+                        m.close_tab(&a.tab)
+                    }
+                    .map_err(le)?;
+                    let sessions = ids
+                        .iter()
+                        .filter_map(|id| map.get(id).cloned())
+                        .collect::<Vec<_>>();
+                    (ids, sessions, last && behavior == "keep_empty")
+                };
+                for id in &sessions {
+                    self.end_session(id);
+                }
+                let mut q = self.undo_closed.locked();
+                q.retain(|c| !sessions.contains(&c.pane.session));
+                json!({"closed_panes":ids,"kept_empty_tab":kept_empty})
+            }
+            other => return Err(err("unknown_method", format!("no action {other}"))),
+        };
+        Ok(Flow::Settled(out))
+    }
+}

@@ -1,0 +1,242 @@
+//! `activity.state`: agents with claimed subagents, and background work seen in the process table.
+mod common;
+
+use serde_json::json;
+use seyal_core::runtime::Runtime;
+use std::time::{Duration, Instant};
+
+#[test]
+fn background_process_and_subagents_are_listed() {
+    let rt = Runtime::new();
+    let ws = rt.call("workspace.create", json!({"name":"w"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-c","set -m; sleep 307 & wait"]}),
+        )
+        .unwrap();
+    let pane = tab["pane"].as_str().unwrap().to_owned();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let state = loop {
+        let s = rt.call("activity.state", json!({})).unwrap();
+        let found = s["background"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["label"] == "sleep");
+        if found || Instant::now() > deadline {
+            break s;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(
+        state["background"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["kind"] == "process" && b["label"] == "sleep"),
+        "the program name only by default: {state}"
+    );
+    assert_eq!(state["processes_available"], true, "{state}");
+    rt.call(
+        "settings.set",
+        json!({"key":"activity.show_args","value":true}),
+    )
+    .unwrap();
+    let s = rt.call("activity.state", json!({})).unwrap();
+    assert!(
+        s["background"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b["label"].as_str().is_some_and(|l| l.contains("sleep 307"))),
+        "{s}"
+    );
+
+    for id in ["a", "b"] {
+        rt.call(
+            "pane.subagent",
+            json!({"pane":pane,"event":"start","id":id,"kind":"explore"}),
+        )
+        .unwrap();
+    }
+    rt.call(
+        "pane.subagent",
+        json!({"pane":pane,"event":"stop","id":"a"}),
+    )
+    .unwrap();
+    let s = rt
+        .call("activity.state", json!({"processes":false}))
+        .unwrap();
+    assert_eq!(s["counts"]["agents"], 1, "{s}");
+    assert_eq!(s["agents"][0]["subagents"][0]["id"], "b");
+    assert_eq!(s["counts"]["subagents"], 1);
+    assert_eq!(
+        s["counts"]["background"], 0,
+        "processes:false skips the scan"
+    );
+    let bad = rt.call("pane.subagent", json!({"pane":pane,"event":"x","id":"c"}));
+    assert!(bad.is_err());
+    let _ = rt.call("tab.close", json!({"tab": tab["tab"]}));
+}
+
+#[test]
+fn blocked_agents_come_first_with_a_place_to_go() {
+    let rt = Runtime::new();
+    for name in ["calm", "stuck"] {
+        rt.call(
+            "agent.start",
+            json!({"kind":"worker","name":name,"placement":"tab","argv":["/bin/sh","-c","sleep 313"]}),
+        )
+        .unwrap();
+    }
+    rt.call(
+        "agent.report",
+        json!({"agent":"stuck","state":"blocked","message":"approve?"}),
+    )
+    .unwrap();
+    rt.call("agent.report", json!({"agent":"calm","state":"idle"}))
+        .unwrap();
+    let s = rt
+        .call("activity.state", json!({"processes":false}))
+        .unwrap();
+    assert_eq!(s["agents"][0]["agent"], "stuck", "{s}");
+    assert_eq!(s["counts"]["blocked"], 1);
+    for a in s["agents"].as_array().unwrap() {
+        assert!(
+            a["pane"].is_string() && a["tab"].is_string() && a["workspace"].is_string(),
+            "{a}"
+        );
+    }
+    assert!(s["active"]["tab"].is_string());
+}
+
+fn agent(rt: &std::sync::Arc<Runtime>, name: &str) -> serde_json::Value {
+    rt.call(
+        "agent.start",
+        json!({"kind":"worker","name":name,"placement":"tab","argv":["/bin/sh","-c","sleep 317"]}),
+    )
+    .unwrap()
+}
+
+#[test]
+fn cap_ranks_before_truncating_and_counts_cover_everything() {
+    let rt = Runtime::new();
+    for name in ["aaa", "mmm", "zzz"] {
+        agent(&rt, name);
+    }
+    rt.call("agent.report", json!({"agent":"zzz","state":"blocked"}))
+        .unwrap();
+    rt.call("agent.report", json!({"agent":"aaa","state":"idle"}))
+        .unwrap();
+    rt.call(
+        "settings.set",
+        json!({"key":"activity.max_items","value":1}),
+    )
+    .unwrap();
+    let s = rt
+        .call("activity.state", json!({"processes":false}))
+        .unwrap();
+    assert_eq!(s["agents"].as_array().unwrap().len(), 1, "{s}");
+    assert_eq!(s["agents"][0]["agent"], "zzz", "the blocked one survives");
+    assert_eq!(s["counts"]["agents"], 3, "{s}");
+    assert_eq!(s["counts"]["blocked"], 1);
+    assert_eq!(s["shown"]["agents"], 1);
+    assert!(s["processes_available"].is_null(), "not asked: {s}");
+}
+
+#[test]
+fn reading_never_marks_seen_and_a_report_between_samples_counts() {
+    let rt = Runtime::new();
+    let a = agent(&rt, "turn");
+    let pane = a["pane"].as_str().unwrap().to_owned();
+    rt.call("agent.report", json!({"agent":"turn","state":"working"}))
+        .unwrap();
+    rt.call("agent.report", json!({"agent":"turn","state":"idle"}))
+        .unwrap();
+    // The pane is focused (just created), yet no amount of reading clears the mark.
+    for _ in 0..3 {
+        let s = rt
+            .call("activity.state", json!({"processes":false}))
+            .unwrap();
+        assert_eq!(s["agents"][0]["unseen"], true, "{s}");
+        assert_eq!(s["counts"]["unseen"], 1);
+    }
+    let r = rt.call("activity.seen", json!({"pane":pane})).unwrap();
+    assert_eq!(r["cleared"], true, "{r}");
+    let s = rt
+        .call("activity.state", json!({"processes":false}))
+        .unwrap();
+    assert_eq!(s["agents"][0]["unseen"], false, "{s}");
+    let again = rt.call("activity.seen", json!({"pane":pane})).unwrap();
+    assert_eq!(again["cleared"], false);
+    let none = rt.call("activity.seen", json!({"pane":"no-such"})).unwrap();
+    assert!(none["agent"].is_null());
+}
+
+#[test]
+fn rejected_and_unmatched_events_change_nothing() {
+    let rt = Runtime::new();
+    let a = agent(&rt, "host");
+    let pane = a["pane"].as_str().unwrap().to_owned();
+    rt.call(
+        "pane.subagent",
+        json!({"pane":pane,"event":"start","id":"keep"}),
+    )
+    .unwrap();
+    // An invalid event naming an existing claim does not remove it.
+    assert!(
+        rt.call(
+            "pane.subagent",
+            json!({"pane":pane,"event":"explode","id":"keep"})
+        )
+        .is_err()
+    );
+    let s = rt
+        .call("activity.state", json!({"processes":false}))
+        .unwrap();
+    assert_eq!(s["counts"]["subagents"], 1, "{s}");
+    // A stop with nothing to stop, in a pane that has no agent, registers nothing.
+    let bare = rt
+        .call(
+            "tab.create",
+            json!({"workspace":rt.call("workspace.create", json!({"name":"w2"})).unwrap()["workspace"],
+            "argv":["/bin/sh","-c","sleep 319"]}),
+        )
+        .unwrap();
+    let before = rt.call("agent.list", json!({})).unwrap();
+    let r = rt
+        .call(
+            "pane.subagent",
+            json!({"pane":bare["pane"],"event":"stop","id":"ghost"}),
+        )
+        .unwrap();
+    assert_eq!(r["applied"], false, "{r}");
+    assert_eq!(rt.call("agent.list", json!({})).unwrap(), before);
+}
+
+#[test]
+fn claims_follow_the_session_not_the_name() {
+    let rt = Runtime::new();
+    let a = agent(&rt, "reuse");
+    let pane = a["pane"].as_str().unwrap().to_owned();
+    rt.call(
+        "pane.subagent",
+        json!({"pane":pane,"event":"start","id":"old"}),
+    )
+    .unwrap();
+    rt.call("agent.close", json!({"agent":"reuse","confirm":true}))
+        .unwrap();
+    let b = agent(&rt, "reuse");
+    assert_ne!(a["session"], b["session"]);
+    let s = rt
+        .call("activity.state", json!({"processes":false}))
+        .unwrap();
+    assert_eq!(
+        s["counts"]["subagents"], 0,
+        "the new occupant starts clean: {s}"
+    );
+}

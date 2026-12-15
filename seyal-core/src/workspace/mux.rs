@@ -1,0 +1,261 @@
+//! Resize authority (MUX-025), session search (MUX-016) and remote-host staleness (MUX-027).
+
+use crate::sync::LockExt;
+use std::sync::Arc;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::runtime::{CallResult, Runtime, err, params};
+
+const MAX_RESULTS: usize = 100;
+
+/// A host is stale when never seen, or not seen for `stale_secs`.
+pub(crate) fn is_stale(last_seen: Option<u64>, now: u64, stale_secs: u64) -> bool {
+    last_seen.is_none_or(|t| now.saturating_sub(t) >= stale_secs)
+}
+
+impl Runtime {
+    /// Records that a remote host answered just now.
+    pub(crate) fn touch_host(&self, id: &str) {
+        self.st
+            .host_seen
+            .locked()
+            .insert(id.into(), crate::security::token::now());
+    }
+
+    pub(crate) fn host_freshness(&self, id: &str) -> Value {
+        let seen = self.st.host_seen.locked().get(id).copied();
+        let limit = self
+            .settings
+            .locked()
+            .get("remote.stale_secs")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(60);
+        let now = crate::security::token::now();
+        json!({"last_seen": seen, "age_secs": seen.map(|t| now.saturating_sub(t)),
+            "stale": is_stale(seen, now, limit), "stale_after_secs": limit})
+    }
+
+    /// `session.resize` with one owner per session: the first client to name itself owns it.
+    pub(crate) fn resize_with_authority(self: &Arc<Self>, mut p: Value) -> CallResult {
+        // The client that asked: named in the call, else the connection's own identity.
+        let client = p
+            .as_object_mut()
+            .and_then(|o| o.remove("client"))
+            .and_then(|v| v.as_str().map(String::from))
+            .or_else(|| {
+                crate::runtime::state::current_ctx()
+                    .and_then(|c| c["client"].as_str().map(String::from))
+            });
+        let id = p["session"].as_str().unwrap_or("").to_string();
+        self.get(&id)?;
+        {
+            let mut meta = self.st.meta.locked();
+            let md = meta.entry(id.clone()).or_default();
+            match (&md.resize_owner, &client) {
+                (Some(owner), Some(c)) if owner == c => {}
+                (Some(owner), _) => {
+                    return Err(err(
+                        "resize_denied",
+                        format!(
+                            "{id} is sized by {owner}; use session.resize_owner with takeover:true to take over"
+                        ),
+                    ));
+                }
+                (None, Some(c)) => md.resize_owner = Some(c.clone()),
+                (None, None) => {}
+            }
+        }
+        self.call_core("session.resize", p)
+    }
+
+    pub(crate) fn mux_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
+        match m {
+            "session.resize_owner" => {
+                #[derive(Deserialize)]
+                struct A {
+                    session: String,
+                    client: Option<String>,
+                    #[serde(default)]
+                    takeover: bool,
+                }
+                let mut a: A = params(p)?;
+                self.get(&a.session)?;
+                if a.client.is_none() {
+                    a.client = crate::runtime::state::current_ctx()
+                        .and_then(|c| c["client"].as_str().map(String::from));
+                }
+                let mut meta = self.st.meta.locked();
+                let md = meta.entry(a.session.clone()).or_default();
+                let previous = md.resize_owner.clone();
+                if let Some(c) = &a.client {
+                    if c.is_empty() || c.len() > 64 {
+                        return Err(err("invalid_params", "client must be 1..64 characters"));
+                    }
+                    if previous.as_ref().is_some_and(|o| o != c) && !a.takeover {
+                        return Err(err(
+                            "resize_denied",
+                            format!(
+                                "owned by {}; pass takeover:true",
+                                previous.unwrap_or_default()
+                            ),
+                        ));
+                    }
+                    md.resize_owner = Some(c.clone());
+                }
+                let owner = md.resize_owner.clone();
+                drop(meta);
+                if owner != previous {
+                    self.emit(
+                        "session.resize_owner",
+                        json!({"session": a.session, "owner": owner, "previous": previous}),
+                    );
+                }
+                Ok(json!({"session": a.session, "owner": owner, "previous": previous}))
+            }
+            "session.search" => {
+                #[derive(Deserialize)]
+                struct A {
+                    query: String,
+                    limit: Option<usize>,
+                }
+                let a: A = params(p)?;
+                let q = a.query.trim().to_lowercase();
+                if q.is_empty() || q.len() > 128 {
+                    return Err(err("invalid_params", "query must be 1..128 characters"));
+                }
+                let limit = a.limit.unwrap_or(25).clamp(1, MAX_RESULTS);
+                let hit = |s: &str| s.to_lowercase().contains(&q);
+                let meta = self.st.meta.locked().clone();
+                let mut out: Vec<Value> = vec![];
+                let model = self.model.locked().clone();
+                let live: std::collections::HashSet<String> =
+                    self.sessions.locked().keys().cloned().collect();
+                let mut seen_sessions = std::collections::HashSet::new();
+                for w in &model.workspaces {
+                    for t in &w.tabs {
+                        let mut panes: Vec<String> = Vec::new();
+                        if let Some(root) = &t.root {
+                            root.panes(&mut panes);
+                        }
+                        if hit(&t.name) || hit(&t.id) {
+                            out.push(json!({"kind": "tab", "tab": t.id, "name": t.name, "workspace": w.id, "workspace_name": w.name}));
+                        }
+                        for pid in panes {
+                            let Some(pane) = model.panes.iter().find(|p| p.id == pid) else {
+                                continue;
+                            };
+                            let name = model.session_names.get(&pane.session);
+                            let title = pane.title_override.as_deref().unwrap_or(&pane.title);
+                            // What is on the pane now and where its shell says it is.
+                            let (preview, cwd) = self
+                                .session(&pane.session)
+                                .map(|s| {
+                                    let screen = s.snapshot().screen;
+                                    let lines: Vec<String> = screen
+                                        .rows
+                                        .iter()
+                                        .map(|r| {
+                                            r.iter()
+                                                .map(|c| {
+                                                    if c.text.is_empty() {
+                                                        " "
+                                                    } else {
+                                                        c.text.as_str()
+                                                    }
+                                                })
+                                                .collect::<String>()
+                                                .trim_end()
+                                                .to_string()
+                                        })
+                                        .filter(|l| !l.is_empty())
+                                        .collect();
+                                    let tail = lines
+                                        .iter()
+                                        .rev()
+                                        .take(3)
+                                        .rev()
+                                        .cloned()
+                                        .collect::<Vec<_>>()
+                                        .join(" | ");
+                                    (
+                                        tail.chars()
+                                            .map(|c| if c.is_control() { ' ' } else { c })
+                                            .take(160)
+                                            .collect::<String>(),
+                                        screen.cwd.clone(),
+                                    )
+                                })
+                                .unwrap_or_default();
+                            let host = meta.get(&pane.session).and_then(|m| m.host.clone());
+                            let fields = [
+                                pane.id.as_str(),
+                                pane.session.as_str(),
+                                title,
+                                name.map_or("", |s| s.as_str()),
+                                w.name.as_str(),
+                                t.name.as_str(),
+                                preview.as_str(),
+                                cwd.as_deref().unwrap_or(""),
+                            ];
+                            if fields.iter().any(|f| hit(f)) {
+                                seen_sessions.insert(pane.session.clone());
+                                out.push(json!({"kind": "pane", "pane": pane.id, "session": pane.session,
+                                    "title": title, "name": name, "tab": t.id, "tab_name": t.name,
+                                    "workspace": w.id, "workspace_name": w.name, "live": live.contains(&pane.session),
+                                    "note": pane.note, "preview": preview, "cwd": cwd,
+                                    "host": host.as_deref().unwrap_or("local")}));
+                            }
+                        }
+                    }
+                }
+                for (id, name) in &model.session_names {
+                    if !seen_sessions.contains(id) && (hit(id) || hit(name)) {
+                        out.push(json!({"kind": "session", "session": id, "name": name, "live": live.contains(id)}));
+                        seen_sessions.insert(id.clone());
+                    }
+                }
+                for id in &live {
+                    if !seen_sessions.contains(id) && hit(id) {
+                        out.push(json!({"kind": "session", "session": id, "name": Value::Null, "live": true}));
+                    }
+                }
+                for ag in self.agents.locked().values() {
+                    if hit(&ag.name) || hit(&ag.kind) || ag.role.as_deref().is_some_and(&hit) {
+                        out.push(json!({"kind": "agent", "agent": ag.name, "agent_kind": ag.kind, "role": ag.role,
+                            "session": ag.session, "pane": ag.pane}));
+                    }
+                }
+                // Hosts with their connection state, so one picker covers local and remote.
+                if let Ok(hosts) = self.call("host.list", json!({})) {
+                    for h in hosts.as_array().into_iter().flatten() {
+                        let text = |k: &str| h[k].as_str().unwrap_or("");
+                        if hit(text("label")) || hit(text("host")) || hit(text("host_id")) {
+                            out.push(json!({"kind": "host", "host_id": h["host_id"], "label": h["label"], "host": h["host"],
+                                "state": h["state"], "stale": h["stale"], "last_seen": h["last_seen"], "error": h["error"]}));
+                        }
+                    }
+                }
+                let total = out.len();
+                out.truncate(limit);
+                Ok(
+                    json!({"query": a.query, "results": out, "total": total, "truncated": total > limit}),
+                )
+            }
+            other => Err(err("unknown_method", format!("no action {other}"))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_stale;
+
+    #[test]
+    fn staleness_needs_a_recent_sighting() {
+        assert!(is_stale(None, 100, 60));
+        assert!(!is_stale(Some(90), 100, 60));
+        assert!(is_stale(Some(40), 100, 60));
+    }
+}

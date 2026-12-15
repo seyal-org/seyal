@@ -1,0 +1,47 @@
+# Status
+
+One place for what is shipped, what is verified and what is open. Detail lives in the linked documents; the former per-feature log is in git history (`git log -p -- docs/status.md`). Requirements and their milestones: `terminal_feature_backlog.csv`. Decisions: [ADRs](adr/).
+
+## What exists
+
+- **`seyal-core`**: headless runtime (`seyald`, `seyalctl`, `seyal-mcp`). Sessions (PTY + libghostty-vt), layout, agents and activity, jobs, requests and approvals, plugins, git worktrees/checkpoints/ship, ssh hosts, scoped tokens, persistence with recovery. Everything is a typed action in one registry ([architecture](architecture.md)).
+- **`seyal-term`**: the native client (wgpu, winit, AccessKit). A window is a client of a persistent service (`seyal-term --service`); `--local` embeds a runtime. Also `--ctl` and `--mcp` ([service](service.md), [keys](term-keys.md), [panels](panels.md), [config](config.md)).
+- **Agent browser** (BROWSER-001..007): Core drives a system Chromium-family browser for agents over the debugging pipe: accessibility snapshot with refs, actions that answer their consequence, `browser.events` back to the agent, `browser.pick` for the person. Verified headless on Linux; headed, macOS and a live model session not yet ([design](design/agent-browser.md)).
+- **`seyal-protocol`, `seyal-client`**: the wire contract and the typed client shared by both ([architecture](architecture.md), section 7).
+- Behaviour contracts: [limits](limits.md), [recovery](recovery.md), [runtime](runtime.md), [security](security.md), [MCP permissions](mcp-permissions.md). Changes that affect existing users: [upgrade notes](upgrade.md).
+
+## Verified, and how
+
+| Claim | Evidence |
+|---|---|
+| Builds and passes the local checks on macOS arm64 | `make check`, `make test`, `make test-full` ([engineering](engineering.md)) |
+| Live ssh against a real loopback sshd (needs docker) | `seyal-core/tests/live_ssh.rs`; host-key and uncertain-outcome cases in `tests/remote_ext.rs` (fake ssh) |
+| Terminal compatibility: byte-exact PTY input/replies, 12 hostile streams, real programs | [compat](compat.md), [macOS](compat-results-macos.md) and [Linux](compat-results-linux.md) results |
+| GPU renderer on hardware | Apple M5 Pro, Metal, `seyal-term --bench` ([baseline-perf](baseline-perf.md)); no other adapter |
+| Supply chain: advisories, licences, sources, secrets, workflows, unsafe | `make audit` ([engineering](engineering.md)) |
+| Leak soak | `make soak` (10 min) / `make soak-smoke` (60 s) |
+
+## Performance
+
+Method and harness: [performance](performance.md), [perf-harness](perf-harness.md). Recorded baseline (200,000,000-byte PTY flood at 80x24, 200x60 GPU frames, `seyald` RSS; M5 Pro, macOS, release, 3 runs): [baseline-perf](baseline-perf.md). No milestone-qualification run of the full harness has been recorded yet, and no comparison against other terminals exists. Treat performance targets in `AGENTS.md` as targets, not results.
+
+## Platforms
+
+[platforms](platforms.md). Supported and run: macOS arm64. Linux: core and compat tests in an aarch64 Debian container; no Linux window or GPU run. Windows: unsupported. x86_64: not run.
+
+## Hosted CI
+
+The workflow uses `macos-15` and `ubuntu-latest`. The private development repository’s hosted jobs were blocked at startup by its billing configuration. The public workflow needs a hosted run on both platforms. Use the local verification commands in [engineering](engineering.md) for current evidence.
+
+## Planned (designed, not built)
+
+- **Agent platform** (AGT-052..079, ADR-0005..0008): agent kinds as data profiles, an ACP driver for headless agents, event-sourced runs with monitoring, audit export and pinned git evidence, and orchestration (tasks, await, approval routing, budgets). Map: [agent-platform](design/agent-platform.md); acceptance anchor: the [reference workflow](design/agent-orchestration.md#the-reference-workflow-acceptance-scenario). Order: A1 [crate](tasks/agents-crate.md) → A3 [pipeline+runs](tasks/agents-runs.md) ∥ A2 [profiles](tasks/agents-profiles.md) → A5 [ACP](tasks/agents-acp.md) → A4 [orchestration](tasks/agents-orch.md) → A6 [Bob](tasks/agents-bob.md) → [term-runs](tasks/term-runs.md). Blocker for A6 and live qualification: signed-in Bob, Claude, Codex and Gemini installs.
+- **Quit and background work** (MUX-049, MUX-050): an explicit Close Window vs Quit and End All choice (`app.on_close`, default ask), a background notice and a status item; restart behaviour stated. [Design](design/quit-and-background.md), task [term-quit](tasks/term-quit.md).
+
+## Open
+
+- Accessibility: AccessKit tree has unit tests only; no screen-reader, zoom or contrast run ([accessibility](accessibility.md)).
+- Real agent sessions: Claude Code and Codex are not exercised live (no authenticated session was run); fixtures and stand-ins only ([baseline](baseline.md)).
+- No remote network transport (local Unix socket only); no sixel; one window per client process (no tear-off or global hotkey).
+- Perf rows the harness reports as `unsupported` (input-to-present latency, atlas pressure, idle wakeups): [perf-harness](perf-harness.md). Scale is measured, not unsupported: the `service` row records seyald and child RSS at 1, 4, 16 and 50 panes with the per-pane increment (F15); other scale columns (search, scrollback, reconnect under load) are not measured.
+- Historical notes per task, kept for context only: [`docs/tasks/`](tasks/), [`docs/design/`](design/), [baseline](baseline.md) (a snapshot of the repository before the Foundation work).
