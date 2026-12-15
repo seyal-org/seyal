@@ -58,9 +58,10 @@ pub(in crate::app) fn navigator_rows(layout: &Value, panes: &[PaneRow]) -> Vec<N
                 continue;
             };
             let active = index as u64 == active_tab;
+            let focused = if active { tab["focus"].as_str() } else { None };
             out.push(NavigatorRow::Tab(TabRow {
                 id: id.to_owned(),
-                name: plain(&tab_title(tab, layout_panes, tab["focus"].as_str()), 120),
+                name: plain(&tab_title(tab, layout_panes, focused), 120),
                 active,
             }));
             if active {
