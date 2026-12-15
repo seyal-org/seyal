@@ -1,0 +1,25 @@
+name: Repository hygiene
+description: Run the build-independent repository checks
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: sh scripts/check-file-size.sh
+    - shell: bash
+      run: python3 -I scripts/licenses.py crates/seyal-protocol crates/seyal-client crates/seyal-browser crates/seyal-core crates/seyal-term
+    - shell: bash
+      run: for f in scripts/*.sh crates/seyal-core/scripts/*.sh; do sh -n "$f" || exit 1; done
+    - shell: bash
+      run: python3 -I scripts/perf-harness.py selftest
+    - shell: bash
+      run: python3 -I scripts/check-test-hygiene.py selftest >/dev/null && python3 -I scripts/check-test-hygiene.py
+    - shell: bash
+      run: python3 -I scripts/check-ci-parity.py --self-test && python3 -I scripts/check-ci-parity.py
+    - shell: bash
+      run: python3 -I scripts/check-standards-counts.py --self-test && python3 -I scripts/check-standards-counts.py
+    - shell: bash
+      run: python3 -I scripts/supply-chain.py static
+    - shell: bash
+      run: cargo fmt --check
+    - shell: bash
+      run: sh scripts/check-fmt-all.sh
