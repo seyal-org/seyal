@@ -1,5 +1,7 @@
 # Seyal
 
+The [customer docs site](website/README.md) covers installation, daily use, agents, and troubleshooting.
+
 Headless-first, agent-native execution workspace with a native GPU terminal. Rust monorepo
 (wgpu, winit, libghostty-vt; no GPUI). Project rules: `AGENTS.md`; decisions: `docs/adr/`; what is
 verified and what is open: [`docs/status.md`](docs/status.md); structure and dependency rules:
