@@ -27,8 +27,8 @@ pub(super) const SIDEBAR_MIN_WINDOW: f32 = 700.0;
 pub(super) const RIGHT_MIN_WINDOW: f32 = 980.0;
 const NONE: UiColor = [0; 4];
 
-const SIDEBAR_ROW: f32 = 36.0;
-const SIDEBAR_PITCH: f32 = 38.0;
+const SIDEBAR_ROW: f32 = 33.0;
+const SIDEBAR_PITCH: f32 = 34.0;
 const LIST_ROW: f32 = 22.0;
 const DIFF_LINE: f32 = 15.0;
 const MAX_DIFF_LINES: usize = 4000;
@@ -138,7 +138,9 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
         .flatten()
         .filter_map(|row| {
             let pane = opt(&row["pane"], 64)?;
-            let title = opt(&row["title"], 120).unwrap_or_else(|| pane.clone());
+            let title = opt(&row["title"], 120)
+                .filter(|title| title != &pane && !title.eq_ignore_ascii_case("terminal"))
+                .unwrap_or_else(|| "Shell".into());
             let folder = opt(&row["folder"], 120).unwrap_or_else(|| title.clone());
             let agent = row["agent"].is_object().then(|| AgentChip {
                 name: opt(&row["agent"]["agent"], 48).unwrap_or_else(|| "agent".into()),

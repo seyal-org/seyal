@@ -36,37 +36,44 @@ fn draw_workspace(
     index: usize,
 ) {
     let keyed = state.focus == Some(PanelFocus::Sidebar) && state.sidebar_sel == index;
-    if workspace.active || keyed || contains(rect, pointer) {
+    if keyed || contains(rect, pointer) {
         shape(
             scene,
             rect,
-            7.0,
+            5.0,
             colors.surface,
-            if keyed || workspace.active {
-                colors.accent
-            } else {
-                NONE
-            },
+            if keyed { colors.accent } else { NONE },
         );
     }
     let [x, y, w, h] = rect;
+    if workspace.active {
+        shape(
+            scene,
+            [x + 1.0, y + 8.0, 2.0, h - 16.0],
+            1.0,
+            colors.accent,
+            NONE,
+        );
+    }
+    let count_width = if workspace.tabs > 1 { 46.0 } else { 0.0 };
     label(
         scene,
-        [x + 8.0, y, w - 84.0, h],
+        [x + 9.0, y, w - count_width - 28.0, h],
         &workspace.name,
         13.0,
         colors.text,
         workspace.active,
     );
-    let suffix = if workspace.tabs == 1 { "tab" } else { "tabs" };
-    label(
-        scene,
-        [x + w - 68.0, y, 48.0, h],
-        &format!("{} {suffix}", workspace.tabs),
-        10.5,
-        colors.muted,
-        false,
-    );
+    if workspace.tabs > 1 {
+        label(
+            scene,
+            [x + w - 68.0, y, 48.0, h],
+            &format!("{} tabs", workspace.tabs),
+            10.5,
+            colors.muted,
+            false,
+        );
+    }
     if let Some(dot) = state.workspace_attention(&workspace.id) {
         draw_dot(
             scene,
@@ -84,12 +91,9 @@ pub(in crate::app) fn draw_sidebar(
     pointer: Point,
     colors: ChromeColors,
 ) {
-    card(
-        scene,
-        rect,
-        colors,
-        state.focus == Some(PanelFocus::Sidebar),
-    );
+    let [x, y, w, h] = rect;
+    shape(scene, rect, 8.0, colors.bar, NONE);
+    shape(scene, [x + w - 1.0, y, 1.0, h], 0.0, colors.border, NONE);
     let (layout, lines) = state.activity_view(rect);
     let [hx, hy, hw, hh] = layout.header;
     if contains(layout.header, pointer) {
@@ -151,7 +155,7 @@ pub(in crate::app) fn draw_sidebar(
             NavigatorRow::Tab(tab) => {
                 let row = [r[0] + 12.0, r[1], r[2] - 12.0, r[3]];
                 let keyed = state.focus == Some(PanelFocus::Sidebar) && state.sidebar_sel == index;
-                if tab.active || keyed || contains(row, pointer) {
+                if keyed || contains(row, pointer) {
                     shape(
                         scene,
                         row,
@@ -188,15 +192,15 @@ pub(in crate::app) fn draw_sidebar(
             shape(
                 scene,
                 r,
-                9.0,
-                colors.surface,
-                if keyed {
-                    colors.accent
-                } else if row.focused {
-                    colors.border
+                5.0,
+                if row.focused {
+                    std::array::from_fn(|i| {
+                        ((u16::from(colors.surface[i]) * 4 + u16::from(colors.accent[i])) / 5) as u8
+                    })
                 } else {
-                    NONE
+                    colors.surface
                 },
+                if keyed { colors.accent } else { NONE },
             );
         }
         let [x, y, w, _] = r;
@@ -228,14 +232,14 @@ pub(in crate::app) fn draw_sidebar(
                 let chip_w = 62.0;
                 label(
                     scene,
-                    [x + 21.0, y + 20.0, w - 28.0 - chip_w, 16.0],
+                    [x + 21.0, y + 17.0, w - 28.0 - chip_w, 15.0],
                     &format!("{} · {}", agent.name, state_text(&agent.state)),
                     11.0,
                     state_color(&agent.state, colors),
                     false,
                 );
                 let observed = agent.source == "observed";
-                let chip = [x + w - chip_w - 6.0, y + 21.0, chip_w, 15.0];
+                let chip = [x + w - chip_w - 6.0, y + 18.0, chip_w, 14.0];
                 shape(
                     scene,
                     chip,
@@ -262,7 +266,7 @@ pub(in crate::app) fn draw_sidebar(
             }
             None => label(
                 scene,
-                [x + 21.0, y + 20.0, w - 28.0, 16.0],
+                [x + 21.0, y + 17.0, w - 28.0, 15.0],
                 &row.branch.as_ref().map_or_else(
                     || row.folder.clone(),
                     |branch| format!("{} · {branch}", row.folder),
@@ -341,21 +345,23 @@ pub(in crate::app) fn draw_sidebar(
                         true,
                     );
                 }
-                shape(
-                    scene,
-                    [x + w - 28.0, y + 3.0, 24.0, h - 6.0],
-                    8.0,
-                    colors.canvas,
-                    NONE,
-                );
-                label(
-                    scene,
-                    [x + w - 24.0, y, 20.0, h],
-                    &count.to_string(),
-                    11.0,
-                    colors.text,
-                    false,
-                );
+                if *count > 0 {
+                    shape(
+                        scene,
+                        [x + w - 28.0, y + 3.0, 24.0, h - 6.0],
+                        8.0,
+                        colors.canvas,
+                        NONE,
+                    );
+                    label(
+                        scene,
+                        [x + w - 24.0, y, 20.0, h],
+                        &count.to_string(),
+                        11.0,
+                        colors.text,
+                        false,
+                    );
+                }
             }
             ActLine::Agent {
                 name, dot, depth, ..
