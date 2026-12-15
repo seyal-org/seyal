@@ -36,7 +36,7 @@ version = 1
 # The panel on the right: the focused pane's changed files and diff, or its folder; auto shows it while the pane has an agent or its repository has changes (one of auto, changes, files, hidden)
 # right_panel = "auto"
 # Sidebar width in cells when expanded (whole number 12 to 80)
-# sidebar_width = 28
+# sidebar_width = 32
 # Workspace navigator depth: workspaces only, workspaces and tabs, or workspaces, tabs and panes (one of workspaces, tabs, panes)
 # sidebar_mode = "panes"
 # Horizontal workspace navigator padding in logical points (whole number 0 to 24)

@@ -26,10 +26,15 @@ outside the terminal colour import. [Ghostty colour option reference](https://gh
 **Appearance** is independent of the terminal palette. Set `ui.appearance` to `system`, `light` or `dark`.
 `ui.light_palette` selects Light or Sand. `ui.dark_palette` selects Graphite or Aurora. Use `ui.accent`,
 `ui.workspace_colors` and the `ui.status_*` keys to override the supplied colours.
-`ui.pane_header` selects `minimal`, `compact` or `detailed`. The `ui.show_*` settings control header metadata.
+Right-click a workspace and choose **Change Color…** to set an individual workspace swatch.
+See [workspace navigation](panels.md) for labels, status colours and rename shortcuts.
+`ui.pane_header` selects `minimal`, `compact` or `detailed`. Use `ui.show_pane_cwd`, `ui.show_process`,
+`ui.show_pane_status` and `ui.show_process_icon` for directory, foreground executable, agent status,
+and process icon visibility.
 Use `ui.text_size`, `ui.sidebar_width`, `ui.sidebar_padding`, `ui.sidebar_spacing`, `ui.pane_padding`,
 `ui.pane_gap`, `ui.border_width`, `ui.corner_radius` and `ui.pane_radius` to adjust the interface.
-Use `term.font_size` to size the terminal text. `--window-size WIDTHxHEIGHT` starts the window at a specific size
+Use `term.font_size` to size the terminal text. A program can suppress its own ANSI colours when
+its environment sets `NO_COLOR`. Seyal displays the colours the program emits. `--window-size WIDTHxHEIGHT` starts the window at a specific size
 in logical points.
 
 **Colour queries**: OSC 10/11/12/4 are answered by the VT engine from the active theme (bounded, junk ignored). New

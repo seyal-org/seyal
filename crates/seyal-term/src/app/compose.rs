@@ -176,7 +176,9 @@ impl App {
                 .and_then(|row| row.cwd.as_deref())
                 .or(snap.screen.cwd.as_deref())
                 .or_else(|| model_pane.and_then(|pane| pane["cwd"].as_str()));
-            let directory_name = cwd.map(tabstrip::cwd_name);
+            let directory_name = cwd
+                .filter(|_| self.appearance.show_cwd)
+                .map(tabstrip::cwd_name);
             let title = model_pane
                 .and_then(|pane| pane["title_override"].as_str())
                 .or(directory_name.as_deref())

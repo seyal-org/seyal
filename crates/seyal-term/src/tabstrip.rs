@@ -40,14 +40,14 @@ pub(super) fn is_home_path(path: &str) -> bool {
         || home_relative_path(path).is_some_and(|relative| relative.as_os_str().is_empty())
 }
 
-/// The last path component, or `~` / `/` for a home or root directory.
+/// The last path component, or `Home` / `/` for a home or root directory.
 pub(super) fn cwd_name(cwd: &str) -> String {
     let trimmed = cwd.trim_end_matches('/');
     if trimmed.is_empty() {
         return "/".into();
     }
     if is_home_path(cwd) {
-        return "~".into();
+        return "Home".into();
     }
     trimmed.rsplit('/').next().unwrap_or(trimmed).to_owned()
 }

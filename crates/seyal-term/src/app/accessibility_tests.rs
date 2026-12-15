@@ -420,7 +420,7 @@ fn workspace_navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
     let nav_pane_node = NodeId(
         nav.rows
             .iter()
-            .find(|(_, text, _)| text == "Build jobs, workspace Build")
+            .find(|(_, text, _)| text == "Terminal, workspace Build")
             .unwrap()
             .0,
     );

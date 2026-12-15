@@ -927,6 +927,7 @@ fn workspace_context_menu_targets_an_inactive_workspace_with_the_same_name() {
 
     open(&mut app);
     app.workspace_menu_key(&WinitKey::Named(NamedKey::ArrowDown));
+    app.workspace_menu_key(&WinitKey::Named(NamedKey::ArrowDown));
     app.workspace_menu_key(&WinitKey::Named(NamedKey::Enter));
     let card = app.confirm.as_ref().unwrap();
     assert_eq!(card.subject, "2026");
@@ -938,7 +939,12 @@ fn workspace_context_menu_targets_an_inactive_workspace_with_the_same_name() {
     open(&mut app);
     let menu = app.panels.workspace_menu.as_ref().unwrap();
     let [_, _, w, h] = app.geometry().viewport;
-    let delete = panels::workspace_menu_layout(menu.anchor, w, h, &menu.actions).1[1];
+    let choice = menu
+        .actions
+        .iter()
+        .position(|action| *action == panels::SidebarMenuAction::CloseWorkspace)
+        .unwrap();
+    let delete = panels::workspace_menu_layout(menu.anchor, w, h, &menu.actions).1[choice];
     app.pointer = (f64::from(delete[0] + 2.0), f64::from(delete[1] + 2.0));
     app.left_press();
     assert!(app.overlay == Overlay::Confirm);

@@ -53,7 +53,7 @@ impl App {
                 .map_or(default, |n| n as f32)
         };
         let cells = number(self, "ui.sidebar_width", 32.0);
-        self.panels.sidebar_width = cells * (174.0 / 28.0);
+        self.panels.sidebar_width = (cells * (174.0 / 28.0)).round();
         self.panels.sidebar_metrics = super::panels::SidebarMetrics {
             padding: number(self, "ui.sidebar_padding", 7.0),
             spacing: number(self, "ui.sidebar_spacing", 4.0),

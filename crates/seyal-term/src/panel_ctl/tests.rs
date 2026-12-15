@@ -189,3 +189,42 @@ fn panes_cwd_and_git_root_are_authorized_by_default_other_folders_can_be_allowed
     let _ = crate::test_support::remove_own(dir);
     let _ = crate::test_support::remove_own(&unauthorized);
 }
+
+#[test]
+fn workspace_color_menu_updates_the_selected_workspace_and_resets_it() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    app.viewport_size = (1200, 720);
+    app.setup_layout();
+    let original = app.workspace.clone();
+    let created = app.call("workspace.create", json!({"name":"Other"}));
+    let other = created["workspace"].as_str().unwrap().to_owned();
+    app.refresh_layout();
+    for (input, expected) in [("#954d9c", Some("#954d9c")), ("", None)] {
+        app.sidebar_menu_for_target(NavigationTarget::Workspace(other.clone()));
+        let menu = app.panels.workspace_menu.as_ref().unwrap();
+        let color = menu.actions.iter().position(|action| {
+            *action == super::super::panels::SidebarMenuAction::ChangeWorkspaceColor
+        });
+        app.finish_workspace_menu(color);
+        assert!(app.editing_workspace_color());
+        app.query = "pink".to_owned();
+        app.finish_workspace_rename(true);
+        assert!(
+            app.editing_workspace_color(),
+            "invalid input keeps the editor open"
+        );
+        app.query = input.to_owned();
+        app.finish_workspace_rename(true);
+        app.refresh_layout();
+        let model = &app.last_layout["model"];
+        let workspace = model["workspaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|workspace| workspace["id"] == other)
+            .unwrap();
+        assert_eq!(workspace["color"].as_str(), expected);
+        assert_eq!(app.workspace, original);
+    }
+}

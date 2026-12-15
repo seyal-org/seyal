@@ -19,12 +19,21 @@ window side; both have tests).
   branch. Click a name to activate its workspace, tab, or pane. With sidebar focus, use Left and
   Right to fold and unfold branches, and Left on a pane to select its tab.
   A fresh session starts in **Workspace**. New workspaces use the first available default name,
-  such as **Workspace 2**. Right-click a heading to rename or close the workspace, copy its ID, or reveal its configured local folder. Right-click a tab or pane to rename it. The default shortcuts are
+  such as **Workspace 2**. Right-click a workspace to rename or close it, copy its ID, reveal its configured local folder, or choose **Change Color…**. Enter a hex colour such as `#0f887b` and choose **Apply**. Clear the field and apply to restore the palette colour. Seyal saves the override and uses it on the workspace swatch, active tab stripe, and focused pane outline. Right-click a tab or pane to rename it. The default shortcuts are
   Ctrl+Shift+F2 for a pane, Ctrl+Shift+F3 for a tab and Ctrl+Shift+F4 for a workspace. Closing uses
   the existing confirmation with the affected workspace and shell count.
-- **Sidebar details.** Pane rows show the executable of the PTY foreground process when known and
-  display status only when the runtime has lifecycle evidence. Hover over a pane row to see its
-  directory. Agents and Background remain global.
+- **Tab labels.** Tabs with automatic names use **Terminal 1**, **Terminal 2**, and so on in
+  workspace order. Tabs show their directory below the name when every pane in the tab is known
+  to share it. With mixed directories, each pane shows its own path in the sidebar. Custom names
+  remain in place across restarts and directory or process changes.
+- **Pane labels.** The first line shows the pane's name or path. The second line shows the
+  foreground executable, such as `zsh` or `node`. Hover over a pane row for the full directory.
+  When an agent reports a state, the pane's status text and dot reflect it. Amber means the
+  agent needs input or approval, blue means working, green means success, red means failure,
+  and grey means the agent reported idle. Unknown states have no dot. The runtime still
+  records shell prompt and command exit states. **Idle** means the shell reached its prompt,
+  and **Succeeded** means the preceding command exited with zero. Those states stay out of
+  ordinary shell and tool labels. Agents and Background remain global.
 - **Auto-show.** `ui.right_panel = auto` (default) shows the right panel while the focused pane has an
   agent or its repository has changes. `hidden` / `changes` / `files` pin it.
 - **Narrow windows** have no sidebar (under 700 px) and no right panel (under 980 px).

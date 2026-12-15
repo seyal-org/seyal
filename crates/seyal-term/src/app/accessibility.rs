@@ -500,14 +500,15 @@ impl AccessibilityIds {
                     (row.target(), name, tab.active)
                 }
                 panels::NavigatorRow::Pane(pane) => {
-                    let mut name = format!("{}, workspace {}", pane.title, pane.workspace);
+                    let title = pane.label(appearance.show_cwd);
+                    let mut name = format!("{title}, workspace {}", pane.workspace);
                     if let Some(row) = state.pane_metadata(&pane.id) {
                         if let Some(process) =
                             row.process_description(appearance.show_process, appearance.show_status)
                         {
                             name.push_str(&format!(", {process}"));
                         }
-                        if row.folder != pane.title {
+                        if appearance.show_cwd && row.folder != title && pane.has_custom_title {
                             name.push_str(&format!(", {}", row.folder));
                         }
                         if let Some(branch) = &row.branch {

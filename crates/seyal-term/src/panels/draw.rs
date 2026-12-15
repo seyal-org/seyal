@@ -315,8 +315,9 @@ pub(in crate::app) fn draw_sidebar(
                 }
                 icon(scene, [x + 12.0, mid], Icon::Terminal, colors.sidebar_muted);
                 let status = pane.status.filter(|_| appearance.show_status);
+                let title = pane.label(appearance.show_cwd);
                 let process = pane.process.as_deref().filter(|process| {
-                    appearance.show_process && !pane.title.eq_ignore_ascii_case(process)
+                    appearance.show_process && !title.eq_ignore_ascii_case(process)
                 });
                 let info = match (process, status) {
                     (Some(process), Some(status)) => {
@@ -336,7 +337,7 @@ pub(in crate::app) fn draw_sidebar(
                 label(
                     scene,
                     title_rect,
-                    &pane.title,
+                    title,
                     text_size,
                     colors.sidebar_text,
                     pane.focused,

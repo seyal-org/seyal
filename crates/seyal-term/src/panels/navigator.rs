@@ -58,11 +58,22 @@ pub(in crate::app) struct TerminalRow {
     pub workspace_color: Option<super::UiColor>,
     pub focused: bool,
     pub cwd: Option<String>,
+    pub has_custom_title: bool,
     pub process: Option<String>,
     pub status: Option<Status>,
 }
 
 /// One order for drawing, clicking and keyboard navigation.
+impl TerminalRow {
+    pub(in crate::app) fn label(&self, show_cwd: bool) -> &str {
+        if show_cwd || self.has_custom_title {
+            &self.title
+        } else {
+            "Terminal"
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub(in crate::app) enum NavigatorRow {
     Workspace(WorkspaceRow),
@@ -191,9 +202,11 @@ pub(in crate::app) fn navigator_rows(
                 let Some(pane) = layout_panes.get(id.as_str()) else {
                     continue;
                 };
-                let live = live.get(id.as_str());
+                let live = live.get(id.as_str()).copied();
                 let cwd = directory(&id);
-                let title = opt(&pane["title_override"], 120)
+                let custom = opt(&pane["title_override"], 120);
+                let has_custom_title = custom.is_some();
+                let title = custom
                     .or_else(|| {
                         cwd.map(|path| {
                             if tabstrip::is_home_path(path) {
@@ -213,6 +226,7 @@ pub(in crate::app) fn navigator_rows(
                     workspace_color,
                     focused,
                     cwd: cwd.map(str::to_owned),
+                    has_custom_title,
                     process: live.and_then(|row| row.process.clone()),
                     status: live.and_then(PaneRow::agent_status),
                 }));
