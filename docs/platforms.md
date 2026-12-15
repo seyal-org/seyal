@@ -9,7 +9,14 @@ A row says only what was actually run (summary: [status](status.md)). `core.info
 | Linux x86_64 | unverified | unverified | no run |
 | macOS x86_64 | unverified | unverified | no run |
 | Windows | unsupported (Unix sockets and PTY backend are not qualified; CORE-002 deferred) | unverified | no run |
-| Hosted CI runners | unverified | unverified | jobs do not start (account and runner configuration; see [status](status.md)); nothing ran |
+
+## Automated coverage
+
+Pull requests and pushes to `main` run the fast suite on Linux x86-64. Scheduled and manual
+workflow runs cover the full suite on Linux and macOS, each on x86-64 and Arm64. Windows
+x86-64 and Arm64 run the transport-independent protocol tests only. Native Windows Core and
+Terminal depend on porting the Unix socket and PTY paths. See the workflow results for the
+latest evidence. [GitHub Actions](https://github.com/seyal-org/seyal/actions)
 
 ## Capabilities by OS (`core.info.platform.capabilities`)
 | Capability | macOS | Linux | Other |

@@ -31,7 +31,7 @@ Method and harness: [performance](performance.md), [perf-harness](perf-harness.m
 
 ## Hosted CI
 
-The workflow uses `macos-15` and `ubuntu-latest`. The private development repository’s hosted jobs were blocked at startup by its billing configuration. The public workflow runs on GitHub-hosted runners. See [GitHub Actions](https://github.com/seyal-org/seyal/actions) for the latest results and [engineering](engineering.md) for local verification commands.
+The workflow runs a fast Linux PR gate and a nightly Linux and macOS matrix on x86-64 and Arm64, plus Windows protocol tests. The private development repository’s hosted jobs were blocked at startup by its billing configuration. The public workflow runs on GitHub-hosted runners. See [GitHub Actions](https://github.com/seyal-org/seyal/actions) for the latest results and [engineering](engineering.md) for local verification commands.
 
 ## Planned (designed, not built)
 

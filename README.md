@@ -30,8 +30,9 @@ every target.
 
 Tests run with a private HOME, state directory and socket, so they never touch a running app or
 `~/.local/state/seyal-next`. Which checks a change needs, and a Linux/Docker recipe:
-[`docs/engineering.md`](docs/engineering.md). GitHub Actions runs the checks on Linux and macOS. Successful runs provide per-platform package
-artifacts with SHA-256 checksums. The macOS app bundle is ad-hoc signed. Maintainers handle
+[`docs/engineering.md`](docs/engineering.md). GitHub Actions runs fast tests and required checks on Linux x86-64 for pull requests and pushes
+to `main`. Nightly and manual runs test Linux and macOS on x86-64 and Arm64, test the wire
+protocol on Windows, and upload checksum-verified Linux and macOS packages. Maintainers handle
 release signing and publication. Benchmarks:
 [`docs/performance.md`](docs/performance.md), [`docs/perf-harness.md`](docs/perf-harness.md).
 Platforms actually run: [`docs/platforms.md`](docs/platforms.md).

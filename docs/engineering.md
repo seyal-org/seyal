@@ -31,10 +31,18 @@ Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), 
 | --- | --- |
 | hygiene: file size, licences, script syntax | `make check` (also runs fmt, clippy and independence below) |
 | fmt (every file), all-target clippy `-D warnings`, `unreachable_pub`, service-only clippy, test hygiene, perf-harness selftest | `make check` (workspace; CI runs the same per package; `scripts/check-ci-parity.py` fails when `make check` runs a script or flag set CI does not) |
-| tests, hermetic | `make test` (fast) or `make test-full` (CI scope); one binary: `scripts/test.sh --release --locked -p seyal-core --test <name>` |
+| tests, hermetic | `make test` (PR and main) or `make test-full` (nightly and manual); one binary: `scripts/test.sh --release --locked -p seyal-core --test <name>` |
 | Core independence | `make check` (runs `LOCKED=1 sh scripts/check-independence.sh`) |
 
-Not mirrored by `make check`: the `package` and `soak-smoke` (`make soak-smoke`: the sustained-load scenarios, about 60 s; the flood leak soak is part of `make soak` only; see [fuzzing and soak](fuzzing.md)) jobs run on demand; `make fuzz` runs the longer deterministic fuzz campaign; `supply-chain` and `advisories` run on every push and PR in CI (`make audit` is the local equivalent). Linux (Docker, from the repository root; `rust:latest` already has python3, curl, xz and a C toolchain; fmt, file size, licences, clippy and two test binaries of seyal-core):
+Pull requests and pushes to `main` run hygiene, the supply-chain gate, advisory reporting, and
+the fast hermetic suite on Linux x86-64. The full workflow runs nightly at 03:23 UTC on the
+default branch and on manual dispatch. It runs the full hermetic suite on Linux and macOS
+(x86-64 and Arm64), the protocol crate tests on Windows (x86-64 and Arm64), and the Linux
+soak smoke test (`make soak-smoke`). If the blocking checks pass, the full workflow builds,
+checksums, and uploads packages for all four Linux and macOS targets.
+
+`make audit` runs the local supply-chain and advisory checks. `make soak` includes the flood
+leak soak, and `make fuzz` runs the longer deterministic fuzz campaign. Linux (Docker, from the repository root; `rust:latest` already has python3, curl, xz and a C toolchain; fmt, file size, licences, clippy and two test binaries of seyal-core):
 
 ```sh
 docker run --rm -v "$PWD":/w:ro rust:latest sh -ec '
