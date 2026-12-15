@@ -422,7 +422,14 @@ impl App {
         }
         let pointer = self.logical_pointer();
         if let Some(rect) = geometry.left_panel {
-            panels::draw_sidebar(&mut chrome, rect, &self.panels, pointer, colors);
+            panels::draw_sidebar(
+                &mut chrome,
+                rect,
+                &self.panels,
+                pointer,
+                colors,
+                &self.appearance,
+            );
         }
         if let Some(rect) = geometry.right_panel {
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
@@ -473,6 +480,18 @@ impl App {
                     control.label(self.zoomed(pane)),
                     control.shortcut()
                 ),
+                geometry.viewport,
+                colors,
+            );
+        } else if self.appearance.show_cwd
+            && let Some(rect) = geometry.left_panel
+            && contains(rect, pointer)
+            && let Some((row, cwd)) = self.panels.pane_directory_at(rect, pointer)
+        {
+            chrome::header_tooltip(
+                &mut chrome,
+                row,
+                &display_cwd(cwd),
                 geometry.viewport,
                 colors,
             );

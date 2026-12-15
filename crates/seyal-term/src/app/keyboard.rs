@@ -237,6 +237,9 @@ pub(super) fn key_chord(key: &WinitKey, mods: ModifiersState) -> Option<String> 
             NamedKey::ArrowRight => "right".into(),
             NamedKey::Backspace => "backspace".into(),
             NamedKey::Delete => "delete".into(),
+            NamedKey::F2 => "f2".into(),
+            NamedKey::F3 => "f3".into(),
+            NamedKey::F4 => "f4".into(),
             _ => return None,
         },
         _ => return None,
@@ -454,6 +457,10 @@ impl App {
                     KeySequenceStep::Exact(binding) => {
                         let action = binding["action"].as_str().unwrap_or("").to_owned();
                         let params = binding["params"].clone();
+                        if self.rename_focused(&action, &params) {
+                            self.sync();
+                            return;
+                        }
                         if params.is_object() {
                             self.action(&action, params);
                             self.sync();
@@ -470,7 +477,22 @@ impl App {
                         self.sync();
                         return;
                     }
-                    KeySequenceStep::None => {}
+                    KeySequenceStep::None => {
+                        let action = self
+                            .user_bindings
+                            .iter()
+                            .find(|binding| {
+                                binding["default"] == true && binding["chord"] == candidate
+                            })
+                            .and_then(|binding| binding["action"].as_str())
+                            .map(str::to_owned);
+                        if let Some(action) = action
+                            && self.rename_focused(&action, &Value::Null)
+                        {
+                            self.sync();
+                            return;
+                        }
+                    }
                 }
             }
         }

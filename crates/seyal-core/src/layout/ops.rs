@@ -205,6 +205,7 @@ impl Model {
             .find(|t| t.id == id)
             .ok_or_else(|| LayoutError::NotFound(format!("no tab {id}")))?;
         t.name = name.into();
+        t.name_is_custom = true;
         Ok(())
     }
 
@@ -546,7 +547,9 @@ impl Model {
     }
 
     pub fn toggle_workspace(&mut self, id: &str, collapsed: bool) -> R<()> {
-        self.ws_mut(id)?.collapsed = collapsed;
+        let workspace = self.ws_mut(id)?;
+        workspace.collapsed = collapsed;
+        workspace.disclosure_set = true;
         Ok(())
     }
 

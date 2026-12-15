@@ -61,7 +61,10 @@ pub(super) fn collect(node: &Value, out: &mut Vec<String>) {
 /// A tab's title: the name the user gave it, else what its focused pane is running, else the
 /// pane's working directory. Never a generic placeholder when something better is known.
 pub(crate) fn tab_title(tab: &Value, panes: &[Value], focused: Option<&str>) -> String {
-    if let Some(name) = tab["name"].as_str().filter(|n| !is_generic(n)) {
+    if let Some(name) = tab["name"]
+        .as_str()
+        .filter(|n| tab["name_is_custom"] == true || !is_generic(n))
+    {
         return name.to_owned();
     }
     let mut ids = Vec::new();

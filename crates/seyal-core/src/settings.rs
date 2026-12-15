@@ -79,6 +79,12 @@ pub const DEFS: &[Def] = &[
         description: "Sidebar width in cells when expanded",
     },
     Def {
+        key: "ui.sidebar_mode",
+        kind: Kind::Choice(&["workspaces", "tabs", "panes"]),
+        default: || json!("panes"),
+        description: "Workspace navigator depth: workspaces only, workspaces and tabs, or workspaces, tabs and panes",
+    },
+    Def {
         key: "ui.text_size",
         kind: Kind::Int(8, 32),
         default: || json!(13),

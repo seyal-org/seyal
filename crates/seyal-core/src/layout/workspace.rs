@@ -48,6 +48,7 @@ impl Model {
             tabs: vec![],
             active_tab: 0,
             collapsed: false,
+            disclosure_set: false,
             quick_slot: None,
             cwd: None,
             env: Default::default(),

@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 mod draw;
 #[path = "panels/navigator.rs"]
 mod navigator;
-pub(super) use navigator::{NavigatorRow, WorkspaceRow, navigator_rows};
+pub(super) use navigator::{NavigatorRow, TreeDepth, WorkspaceRow, navigator_rows};
 #[cfg(test)]
 #[path = "panels/tests.rs"]
 mod tests;
@@ -29,6 +29,13 @@ const NONE: UiColor = [0; 4];
 
 const SIDEBAR_ROW: f32 = 32.0;
 const SIDEBAR_PITCH: f32 = 35.0;
+const SIDEBAR_PAD: f32 = 7.0;
+const SIDEBAR_HEADING_HEIGHT: f32 = 30.0;
+const SIDEBAR_TOP_PAD: f32 = 3.0;
+const SIDEBAR_DEPTH_INSET: f32 = 12.0;
+const SIDEBAR_CHEVRON: f32 = 10.0;
+pub(super) const WORKSPACE_DISCLOSURE_END: f32 = 21.0;
+pub(super) const TAB_DISCLOSURE_END: f32 = WORKSPACE_DISCLOSURE_END + SIDEBAR_DEPTH_INSET;
 const LIST_ROW: f32 = 22.0;
 const DIFF_LINE: f32 = 15.0;
 const MAX_DIFF_LINES: usize = 4000;
@@ -70,10 +77,10 @@ pub(super) struct PanelPlan {
     pub right: f32,
 }
 
-pub(super) fn plan(window_width: f32, sidebar: bool, right: bool) -> PanelPlan {
+pub(super) fn plan(window_width: f32, sidebar: bool, right: bool, sidebar_width: f32) -> PanelPlan {
     PanelPlan {
         left: if sidebar && window_width >= SIDEBAR_MIN_WINDOW {
-            (window_width * 0.22).clamp(190.0, 252.0)
+            sidebar_width.min(window_width * 0.45)
         } else {
             0.0
         },
@@ -114,6 +121,8 @@ pub(super) struct PaneRow {
     pub branch: Option<String>,
     pub focused: bool,
     pub agent: Option<AgentChip>,
+    pub process: Option<String>,
+    pub status: Option<String>,
 }
 
 /// Keeps printable text only: what a terminal wrote may not carry controls into a label.
@@ -158,6 +167,8 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 title,
                 folder,
                 agent,
+                process: opt(&row["process"], 128),
+                status: opt(&row["process_status"], 32),
             })
         })
         .collect()
@@ -704,16 +715,25 @@ pub(super) fn sidebar_layout_with(
     show_activity: bool,
 ) -> SidebarLayout {
     let [x, y, w, h] = rect;
-    let pad = 11.0;
+    let pad = SIDEBAR_PAD;
     let inner = (w - 2.0 * pad).max(0.0);
-    let header = [x + pad, y + 8.0, (inner - 34.0).max(0.0), 32.0];
-    let add = [x + w - pad - 30.0, y + 8.0, 30.0, 32.0];
-    let label = [x + pad, y + 43.0, inner, 13.0];
+    let header = [
+        x + pad,
+        y + SIDEBAR_TOP_PAD,
+        (inner - 28.0).max(0.0),
+        SIDEBAR_HEADING_HEIGHT,
+    ];
+    let add = [
+        x + w - pad - 25.0,
+        y + SIDEBAR_TOP_PAD,
+        25.0,
+        SIDEBAR_HEADING_HEIGHT,
+    ];
+    let label = [x + pad, y + 35.0, inner, 12.0];
     let bottom = y + h - 8.0;
-    let compact_top = y + 46.0;
-    let range_top = y + 57.0;
+    let compact_top = y + 35.0;
     let gap = 14.0;
-    let room = (bottom - range_top - gap).max(0.0);
+    let room = (bottom - compact_top - gap).max(0.0);
     let activity_lines = if show_activity {
         let preferred = ((room * 0.4) / ACT_LINE).floor().max(3.0);
         let available = ((room - SIDEBAR_PITCH) / ACT_LINE).floor().max(0.0);
@@ -723,13 +743,10 @@ pub(super) fn sidebar_layout_with(
     };
     let act_h = activity_lines * ACT_LINE;
     let act_top = bottom - act_h;
-    let capacity = |top: f32| ((act_top - gap - top) / SIDEBAR_PITCH).floor().max(0.0) as usize;
-    let rows_top = if row_count > capacity(compact_top) || row_count == 0 {
-        range_top
-    } else {
-        compact_top
-    };
-    let visible = capacity(rows_top);
+    let rows_top = compact_top;
+    let visible = ((act_top - gap - rows_top) / SIDEBAR_PITCH)
+        .floor()
+        .max(0.0) as usize;
     let first = first.min(row_count.saturating_sub(visible));
     let rows = (first..row_count)
         .take(visible)
@@ -777,6 +794,7 @@ pub(super) enum SidebarMenuAction {
     CloseWorkspace,
     CopyWorkspaceId,
     RevealDirectory,
+    RenameTab,
     RenamePane,
 }
 
@@ -788,6 +806,7 @@ impl SidebarMenuAction {
             Self::CopyWorkspaceId => "Copy Workspace ID",
             Self::RevealDirectory if cfg!(target_os = "macos") => "Show in Finder",
             Self::RevealDirectory => "Show in File Manager",
+            Self::RenameTab => "Rename Tab…",
             Self::RenamePane => "Rename Pane…",
         }
     }
@@ -976,6 +995,9 @@ impl FilesView {
 
 pub(super) struct PanelsState {
     pub sidebar_on: bool,
+    pub tree_depth: TreeDepth,
+    pub sidebar_width: f32,
+    pub tab_disclosure: std::collections::HashMap<String, bool>,
     pub workspace_menu: Option<SidebarMenu>,
     pub pref: RightPref,
     pub mode: RightMode,
@@ -1016,6 +1038,9 @@ impl PanelsState {
     pub(crate) fn new() -> Self {
         Self {
             sidebar_on: true,
+            tree_depth: TreeDepth::Panes,
+            sidebar_width: 174.0,
+            tab_disclosure: Default::default(),
             workspace_menu: None,
             pref: RightPref::Auto,
             mode: RightMode::Changes,
@@ -1064,9 +1089,22 @@ impl PanelsState {
             .iter()
             .rposition(|row| match row {
                 NavigatorRow::Workspace(workspace) => workspace.active,
+                NavigatorRow::Tab(tab) => tab.active,
                 NavigatorRow::Pane(pane) => pane.focused,
             })
             .unwrap_or(0)
+    }
+
+    pub(super) fn pane_directory_at(&self, rect: Rect, pointer: Point) -> Option<(Rect, &str)> {
+        let layout = self.activity_view(rect).0;
+        let &(row, index) = layout
+            .rows
+            .iter()
+            .find(|(row, _)| contains(*row, pointer))?;
+        match self.navigator.get(index)? {
+            NavigatorRow::Pane(pane) => Some((row, pane.cwd.as_deref()?)),
+            _ => None,
+        }
     }
 
     pub(super) fn workspace_detail(&self, workspace: &WorkspaceRow) -> Option<String> {
@@ -1113,7 +1151,13 @@ impl PanelsState {
     ) -> (SidebarLayout, Vec<ActLine>, [usize; 2]) {
         let (agents, bg) = (self.agents_open, self.bg_open);
         let hide_background = self.activity.background.is_empty();
-        let layout = sidebar_layout_with(rect, self.navigator_len(), self.sidebar_first, true);
+        let show_activity = !self.activity.agents.is_empty() || !hide_background;
+        let layout = sidebar_layout_with(
+            rect,
+            self.navigator_len(),
+            self.sidebar_first,
+            show_activity,
+        );
         let fit = (layout.activity[3] / ACT_LINE).floor() as usize;
         if fit == 0 {
             return (layout, Vec::new(), [0, 0]);

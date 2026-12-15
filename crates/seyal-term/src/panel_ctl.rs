@@ -7,9 +7,10 @@ use super::{
     accessibility::NavigationTarget,
     panels::{
         ACT_LINE, ActClick, ActLine, NavigatorRow, PanelFocus, PanelPlan, Place, RightHit,
-        RightMode, RightPref, SidebarHit, accessible_activity, activity_hit, goto_actions,
-        join_path, keep_visible, navigator_rows, pane_rows, parent_of, parse_activity,
-        parse_changes, parse_entries, plan, right_hit, right_layout, section_of, sidebar_hit,
+        RightMode, RightPref, SidebarHit, TreeDepth, accessible_activity, activity_hit,
+        goto_actions, join_path, keep_visible, navigator_rows, pane_rows, parent_of,
+        parse_activity, parse_changes, parse_entries, plan, right_hit, right_layout, section_of,
+        sidebar_hit,
     },
     scene::contains,
 };
@@ -30,6 +31,7 @@ impl App {
             self.viewport_size.0 as f32 / self.scale,
             self.panels.sidebar_on,
             self.panels.right_shown(),
+            self.panels.sidebar_width,
         )
     }
 
@@ -43,12 +45,21 @@ impl App {
                 .to_owned()
         };
         self.panels.sidebar_on = setting(self, "ui.sidebar") != "hidden";
+        let old_depth = self.panels.tree_depth;
+        self.panels.tree_depth = TreeDepth::parse(&setting(self, "ui.sidebar_mode"));
+        let cells = self.call("settings.get", json!({"key":"ui.sidebar_width"}))["value"]
+            .as_u64()
+            .unwrap_or(28);
+        self.panels.sidebar_width = cells as f32 * (174.0 / 28.0);
         self.panels.pref = RightPref::parse(&setting(self, "ui.right_panel"));
         self.panels.mode = if self.panels.pref == RightPref::Files {
             RightMode::Files
         } else {
             RightMode::Changes
         };
+        if self.panels.tree_depth != old_depth {
+            self.refresh_navigator();
+        }
         self.panels_resized(before)
     }
 
@@ -59,8 +70,8 @@ impl App {
             self.cell_offsets.clear();
             self.pane_sizes.clear();
             self.generation.clear();
+            self.force_dirty = true;
         }
-        self.force_dirty = true;
         changed
     }
 
@@ -166,7 +177,12 @@ impl App {
 
     /// Projects the current layout using the pane metadata already available to the window.
     pub(super) fn refresh_navigator(&mut self) {
-        let navigator = navigator_rows(&self.last_layout, &self.panels.rows);
+        let navigator = navigator_rows(
+            &self.last_layout,
+            &self.panels.rows,
+            self.panels.tree_depth,
+            &mut self.panels.tab_disclosure,
+        );
         let changed = navigator != self.panels.navigator;
         if changed {
             let selection = if self.panels.focus == Some(PanelFocus::Sidebar) {
@@ -408,11 +424,7 @@ impl App {
             .panels
             .navigator
             .iter()
-            .position(|row| match (row, &target) {
-                (NavigatorRow::Workspace(row), NavigationTarget::Workspace(id)) => &row.id == id,
-                (NavigatorRow::Pane(row), NavigationTarget::Pane(id)) => &row.id == id,
-                _ => false,
-            });
+            .position(|row| row.target() == target);
         if let Some(index) = index {
             self.activate_sidebar_row(index);
         }
@@ -421,27 +433,14 @@ impl App {
     pub(super) fn activate_sidebar_row(&mut self, index: usize) {
         match self.panels.navigator.get(index) {
             Some(NavigatorRow::Workspace(w)) => {
-                let id = w.id.clone();
-                let collapsed = w.expanded;
-                self.action(
-                    "workspace.collapse",
-                    json!({"workspace":id,"collapsed":collapsed}),
-                );
-                if let Some(index) = self
-                    .panels
-                    .navigator
-                    .iter()
-                    .position(|row| matches!(row, NavigatorRow::Workspace(w) if w.id == id))
-                    && let Some(rect) = self.geometry().left_panel
-                {
-                    self.panels.sidebar_sel = index;
-                    self.panels.sidebar_first = keep_visible(
-                        self.panels.sidebar_first,
-                        index,
-                        self.panels.activity_view(rect).0.visible,
-                        self.panels.navigator_len(),
-                    );
+                if let Some(tab) = w.active_tab.clone() {
+                    self.focus_tab(tab, None);
+                } else {
+                    self.action("workspace.activate", json!({"workspace":w.id}));
                 }
+            }
+            Some(NavigatorRow::Tab(tab)) => {
+                self.focus_tab(tab.id.clone(), None);
             }
             Some(NavigatorRow::Pane(pane)) => {
                 let id = pane.id.clone();
@@ -451,6 +450,29 @@ impl App {
             None => return,
         }
         self.sync();
+    }
+
+    fn toggle_workspace_disclosure(&mut self, index: usize) {
+        if let Some(NavigatorRow::Workspace(workspace)) = self.panels.navigator.get(index) {
+            let params = json!({"workspace":workspace.id,"collapsed":workspace.expanded});
+            self.panels.sidebar_sel = index;
+            self.panels.focus = Some(PanelFocus::Sidebar);
+            self.action("workspace.collapse", params);
+        }
+    }
+
+    fn toggle_tab_disclosure(&mut self, index: usize) {
+        if self.panels.tree_depth != TreeDepth::Panes {
+            return;
+        }
+        if let Some(NavigatorRow::Tab(tab)) = self.panels.navigator.get(index) {
+            self.panels.sidebar_sel = index;
+            self.panels.focus = Some(PanelFocus::Sidebar);
+            self.panels
+                .tab_disclosure
+                .insert(tab.id.clone(), !tab.expanded);
+            self.refresh_navigator();
+        }
     }
 
     /// Takes the person to a pane: its workspace and tab first, then the pane itself, shown
@@ -587,13 +609,27 @@ impl App {
             return;
         }
         let anchor = self.logical_pointer();
-        let target = self.geometry().left_panel.and_then(|rect| {
-            let layout = self.panels.activity_view(rect).0;
-            let SidebarHit::Row(index) = sidebar_hit(&layout, anchor)? else {
-                return None;
-            };
-            self.panels.navigator.get(index).map(NavigatorRow::target)
-        });
+        let geometry = self.geometry();
+        let target = geometry
+            .left_panel
+            .and_then(|rect| {
+                let layout = self.panels.activity_view(rect).0;
+                let SidebarHit::Row(index) = sidebar_hit(&layout, anchor)? else {
+                    return None;
+                };
+                self.panels.navigator.get(index).map(NavigatorRow::target)
+            })
+            .or_else(|| {
+                super::chrome::Toolbar::new(self, geometry.viewport[2])
+                    .tab_slots()
+                    .into_iter()
+                    .find(|(rect, _)| contains(*rect, anchor))
+                    .map(|(_, tab)| NavigationTarget::Tab(tab))
+            })
+            .or_else(|| {
+                let (view, pane, point) = self.pane_at(anchor)?;
+                contains(pane.header, point).then(|| NavigationTarget::Pane(view.pane.clone()))
+            });
         if let Some(target) = target {
             self.show_sidebar_menu(target, anchor);
         } else if self.overlay == Overlay::WorkspaceMenu {
@@ -624,6 +660,7 @@ impl App {
                 }
                 actions
             }
+            NavigationTarget::Tab(_) => vec![RenameTab],
             NavigationTarget::Pane(_) => vec![RenamePane],
         };
         self.panels.workspace_menu = Some(SidebarMenu {
@@ -729,6 +766,7 @@ impl App {
                         self.toast(super::links::reveal_directory(path));
                     }
                 }
+                (RenameTab, NavigationTarget::Tab(id)) => self.rename_tab_at(&id),
                 (RenamePane, NavigationTarget::Pane(id)) => self.rename_pane_at(&id),
                 _ => {}
             }
@@ -752,7 +790,28 @@ impl App {
                 return true;
             }
             match sidebar_hit(&layout, point) {
-                Some(SidebarHit::Row(i)) => self.activate_sidebar_row(i),
+                Some(SidebarHit::Row(i)) => {
+                    let offset = layout
+                        .rows
+                        .iter()
+                        .find(|(_, index)| *index == i)
+                        .map_or(f32::INFINITY, |(row, _)| point[0] - row[0]);
+                    match self.panels.navigator.get(i) {
+                        Some(NavigatorRow::Workspace(_))
+                            if self.panels.tree_depth != TreeDepth::Workspaces
+                                && offset < super::panels::WORKSPACE_DISCLOSURE_END =>
+                        {
+                            self.toggle_workspace_disclosure(i);
+                        }
+                        Some(NavigatorRow::Tab(_))
+                            if self.panels.tree_depth == TreeDepth::Panes
+                                && offset < super::panels::TAB_DISCLOSURE_END =>
+                        {
+                            self.toggle_tab_disclosure(i);
+                        }
+                        _ => self.activate_sidebar_row(i),
+                    }
+                }
                 Some(SidebarHit::NewWorkspace) => self.new_workspace(),
                 _ => self.panels.focus = Some(PanelFocus::Sidebar),
             }
@@ -973,13 +1032,27 @@ impl App {
                 let index = self.panels.sidebar_sel;
                 let expand = *named == NamedKey::ArrowRight;
                 match self.panels.navigator.get(index) {
-                    Some(NavigatorRow::Workspace(w)) if w.expanded != expand => {
-                        self.activate_sidebar_row(index);
+                    Some(NavigatorRow::Workspace(w))
+                        if self.panels.tree_depth != TreeDepth::Workspaces
+                            && w.expanded != expand =>
+                    {
+                        self.toggle_workspace_disclosure(index);
                     }
-                    Some(NavigatorRow::Pane(_)) if !expand => {
-                        if let Some(parent) = self.panels.navigator[..index]
-                            .iter()
-                            .rposition(|row| matches!(row, NavigatorRow::Workspace(_)))
+                    Some(NavigatorRow::Tab(tab))
+                        if tab.expanded != expand && self.panels.tree_depth == TreeDepth::Panes =>
+                    {
+                        self.toggle_tab_disclosure(index);
+                    }
+                    Some(NavigatorRow::Pane(_) | NavigatorRow::Tab(_)) if !expand => {
+                        let pane = matches!(self.panels.navigator[index], NavigatorRow::Pane(_));
+                        if let Some(parent) =
+                            self.panels.navigator[..index].iter().rposition(|row| {
+                                if pane {
+                                    matches!(row, NavigatorRow::Tab(_))
+                                } else {
+                                    matches!(row, NavigatorRow::Workspace(_))
+                                }
+                            })
                         {
                             self.panels.sidebar_sel = parent;
                         }

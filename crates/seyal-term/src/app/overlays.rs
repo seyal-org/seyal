@@ -68,20 +68,60 @@ impl App {
     }
 
     pub(super) fn rename_pane_at(&mut self, id: &str) {
-        let Some(title) = self.panels.navigator.iter().find_map(|row| match row {
-            panels::NavigatorRow::Pane(pane) if pane.id == id => Some(pane.title.clone()),
-            _ => None,
-        }) else {
-            return;
-        };
-        let title = self.last_layout["model"]["panes"]
+        let Some(pane) = self.last_layout["model"]["panes"]
             .as_array()
             .into_iter()
             .flatten()
             .find(|pane| pane["id"] == id)
-            .and_then(|pane| pane["title_override"].as_str())
-            .map_or(title, str::to_owned);
+        else {
+            return;
+        };
+        let title = pane["title_override"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| {
+                self.panels.navigator.iter().find_map(|row| match row {
+                    panels::NavigatorRow::Pane(pane) if pane.id == id => Some(pane.title.clone()),
+                    _ => None,
+                })
+            })
+            .or_else(|| {
+                pane["title"]
+                    .as_str()
+                    .filter(|title| *title != id)
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "Terminal".into());
         self.ask_sidebar_name("pane.title", "title", json!({"pane":id}), title);
+    }
+
+    pub(super) fn rename_tab_at(&mut self, id: &str) {
+        let model = &self.last_layout["model"];
+        let Some(tab) = model["workspaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|workspace| workspace["tabs"].as_array().into_iter().flatten())
+            .find(|tab| tab["id"] == id)
+        else {
+            return;
+        };
+        let panes = model["panes"].as_array().map_or(&[][..], Vec::as_slice);
+        let title = tabstrip::tab_title(tab, panes, tab["focus"].as_str());
+        self.ask_sidebar_name("tab.rename", "name", json!({"tab":id}), title);
+    }
+
+    pub(super) fn rename_focused(&mut self, action: &str, params: &Value) -> bool {
+        if !params.is_null() && !params.as_object().is_some_and(|params| params.is_empty()) {
+            return false;
+        }
+        match action {
+            "workspace.rename" => self.rename_workspace_prompt(),
+            "tab.rename" => self.rename_tab_at(&self.tab.clone()),
+            "pane.title" => self.rename_pane_at(&self.focused.clone()),
+            _ => return false,
+        }
+        true
     }
 
     #[cfg(test)]
@@ -108,17 +148,20 @@ impl App {
     }
     pub(super) fn renaming_sidebar_item(&self) -> bool {
         self.overlay == Overlay::Palette
-            && (self.pending_action.as_deref() == Some("workspace.rename")
-                || self.pending_action.as_deref() == Some("pane.title")
-                    && self.param_values.contains_key("pane")
-                    && self.param_fields.len() == 1)
+            && self.param_fields.len() == 1
+            && match self.pending_action.as_deref() {
+                Some("workspace.rename") => self.param_values.contains_key("workspace"),
+                Some("tab.rename") => self.param_values.contains_key("tab"),
+                Some("pane.title") => self.param_values.contains_key("pane"),
+                _ => false,
+            }
     }
 
     pub(super) fn sidebar_rename_labels(&self) -> (&'static str, &'static str) {
-        if self.pending_action.as_deref() == Some("pane.title") {
-            ("Rename Pane", "Pane name")
-        } else {
-            ("Rename Workspace", "Workspace name")
+        match self.pending_action.as_deref() {
+            Some("pane.title") => ("Rename Pane", "Pane name"),
+            Some("tab.rename") => ("Rename Tab", "Tab name"),
+            _ => ("Rename Workspace", "Workspace name"),
         }
     }
 
@@ -275,7 +318,10 @@ impl App {
     pub(super) fn start_palette_action(&mut self, name: String, spec: &str) {
         match name.as_str() {
             "workspace.create" => return self.new_workspace(),
-            "workspace.rename" => return self.rename_workspace_prompt(),
+            "workspace.rename" | "tab.rename" | "pane.title" => {
+                self.rename_focused(&name, &Value::Null);
+                return;
+            }
             "workspace.close" => {
                 return self.confirm_action(
                     "workspace.close",

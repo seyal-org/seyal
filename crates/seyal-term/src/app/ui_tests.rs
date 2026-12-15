@@ -843,23 +843,18 @@ fn sidebar_expands_independent_workspaces_and_reveals_a_pane_directly() {
 
     app.panels.focus = Some(panels::PanelFocus::Sidebar);
     assert!(app.panel_key(&WinitKey::Named(NamedKey::Home)));
-    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowLeft)));
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowRight)));
     assert_eq!(app.workspace, second);
     assert_eq!(app.focused, other_pane);
     assert_eq!(
         app.panels.navigator_len(),
-        3,
-        "only the first workspace collapsed"
+        6,
+        "both workspaces are open while only the active tab is expanded"
     );
     assert_eq!(app.panels.sidebar_sel, 0);
-    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowRight)));
-    assert_eq!(
-        app.panels.navigator_len(),
-        5,
-        "both workspaces can be expanded"
-    );
-
     assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowRight)));
     assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
     let pane = app.last_layout["model"]["workspaces"][0]["tabs"][1]["root"]["pane"].clone();
     app.action("pane.title", json!({"pane":pane,"title":"Build log"}));
@@ -875,7 +870,7 @@ fn sidebar_expands_independent_workspaces_and_reveals_a_pane_directly() {
         .0
         .rows
         .iter()
-        .find(|(_, i)| *i == 2)
+        .find(|(_, i)| *i == 3)
         .unwrap()
         .0;
     app.pointer = (f64::from(target[0] + 4.0), f64::from(target[1] + 4.0));
@@ -956,6 +951,8 @@ fn pane_context_menu_renames_the_clicked_pane_without_switching_workspaces() {
     let (mut app, tabs) = app_with_real_tabs(2);
     app.viewport_size = (1200, 720);
     app.action("tab.activate", json!({"tab":tabs[0]}));
+    app.panels.tab_disclosure.insert(tabs[1].clone(), true);
+    app.refresh_navigator();
     let focused = app.focused.clone();
     let target = pane_of_tab(&app, &tabs[1]).unwrap();
     let geometry = app.geometry().left_panel.unwrap();

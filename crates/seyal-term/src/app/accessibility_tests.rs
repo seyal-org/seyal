@@ -400,13 +400,18 @@ fn workspace_navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
         {"id":"w1","name":"Build","tabs":[{"id":"t1","name":"Build jobs","root":{"pane":"p1"}}]},
         {"id":"w2","name":"Deploy","tabs":[{"id":"t2","name":"Deployment"}]}
     ]}});
-    state.navigator = panels::navigator_rows(&layout, &[]);
+    state.navigator = panels::navigator_rows(
+        &layout,
+        &[],
+        panels::TreeDepth::Panes,
+        &mut Default::default(),
+    );
     let mut ids = AccessibilityIds::default();
     let nav = ids.navigation_panel(&state);
     let workspace_node = NodeId(
         nav.rows
             .iter()
-            .find(|(_, text, _)| text == "Workspace Deploy, expanded")
+            .find(|(_, text, _)| text == "Workspace Deploy, collapsed")
             .unwrap()
             .0,
     );
@@ -452,7 +457,12 @@ fn workspace_navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
 
     layout["model"]["active_workspace"] = json!(1);
     layout["model"]["workspaces"][0]["collapsed"] = json!(true);
-    state.navigator = panels::navigator_rows(&layout, &[]);
+    state.navigator = panels::navigator_rows(
+        &layout,
+        &[],
+        panels::TreeDepth::Panes,
+        &mut Default::default(),
+    );
     let nav = ids.navigation_panel(&state);
     assert!(
         nav.rows

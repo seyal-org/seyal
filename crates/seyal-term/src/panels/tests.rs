@@ -3,11 +3,11 @@ use serde_json::json;
 
 #[test]
 fn narrow_windows_have_no_sidebar_and_wide_ones_both_panels() {
-    assert_eq!(plan(600.0, true, true), PanelPlan::default());
-    let p = plan(1200.0, true, true);
-    assert!(p.left >= 190.0 && p.right >= 280.0);
-    assert_eq!(plan(1200.0, false, false), PanelPlan::default());
-    assert_eq!(plan(800.0, true, true).right, 0.0);
+    assert_eq!(plan(600.0, true, true, 174.0), PanelPlan::default());
+    let p = plan(1200.0, true, true, 174.0);
+    assert!(p.left == 174.0 && p.right >= 280.0);
+    assert_eq!(plan(1200.0, false, false, 174.0), PanelPlan::default());
+    assert_eq!(plan(800.0, true, true, 174.0).right, 0.0);
 }
 
 #[test]
@@ -122,55 +122,81 @@ fn bell_rows_sit_inside_the_dropdown() {
 #[test]
 fn home_rows_use_a_readable_label_and_keep_custom_pane_names() {
     let mut layout = json!({"model":{"panes":[{"id":"p1","title":"~","cwd":"~"}],
-        "workspaces":[{"id":"w1","name":"Personal","cwd":"~/","tabs":[{"root":{"pane":"p1"}}]}]
+        "workspaces":[{"id":"w1","name":"Personal","cwd":"~/","tabs":[{"id":"t1","root":{"pane":"p1"}}]}]
     }});
     let state = PanelsState::new();
-    let rows = navigator_rows(&layout, &[]);
+    let rows = navigator_rows(&layout, &[], TreeDepth::Panes, &mut Default::default());
     assert!(
         matches!(&rows[0], NavigatorRow::Workspace(w) if state.workspace_detail(w).as_deref() == Some("Home"))
     );
-    assert!(matches!(&rows[1], NavigatorRow::Pane(p) if p.title == "Home"));
+    assert!(matches!(&rows[2], NavigatorRow::Pane(p) if p.title == "Home"));
     layout["model"]["panes"][0]["title_override"] = json!("Notes");
     assert!(
-        matches!(&navigator_rows(&layout, &[])[1], NavigatorRow::Pane(p) if p.title == "Notes")
+        matches!(&navigator_rows(&layout, &[], TreeDepth::Panes, &mut Default::default())[2], NavigatorRow::Pane(p) if p.title == "Notes")
     );
     layout["model"]["panes"][0]["title_override"] = Value::Null;
     layout["model"]["panes"][0]["cwd"] = json!("/tmp/~");
     layout["model"]["workspaces"][0]["cwd"] = json!("/tmp/~");
-    let rows = navigator_rows(&layout, &[]);
+    let rows = navigator_rows(&layout, &[], TreeDepth::Panes, &mut Default::default());
     assert!(
         matches!(&rows[0], NavigatorRow::Workspace(w) if state.workspace_detail(w).as_deref() == Some("/tmp/~"))
     );
-    assert!(matches!(&rows[1], NavigatorRow::Pane(p) if p.title == "~"));
+    assert!(matches!(&rows[2], NavigatorRow::Pane(p) if p.title == "~"));
 }
 
 #[test]
-fn workspace_navigator_nests_panes_and_shows_a_scroll_range() {
-    let colors = ChromeColors::new(seyal_protocol::screen::Rgb(10, 10, 12), false);
+fn workspace_navigator_projects_three_depths_and_reaches_all_forty_panes() {
     let mut state = PanelsState::new();
-    let mut root = json!({"type":"pane", "pane":"p0"});
-    for i in 1..40 {
-        root = json!({"type":"split", "a":root, "b":{"type":"pane", "pane":format!("p{i}")}});
-    }
-    let model_panes: Vec<_> = (0..41).map(|i| json!({"id":format!("p{i}")})).collect();
+    let tabs: Vec<_> = (0..10)
+        .map(|tab| {
+            let mut root = json!({"type":"pane", "pane":format!("p{}", tab * 4)});
+            for pane in tab * 4 + 1..tab * 4 + 4 {
+                root = json!({"type":"split", "a":root, "b":{"type":"pane", "pane":format!("p{pane}")}});
+            }
+            json!({"id":format!("t{tab}"),"name":format!("Tab {tab}"),"root":root,"focus":"p0"})
+        })
+        .collect();
+    let model_panes: Vec<_> = (0..40).map(|i| json!({"id":format!("p{i}")})).collect();
     let layout_model = json!({"model": {"active_workspace": 1, "panes":model_panes,"workspaces": [
-        {"id": "w1", "name": "Production", "tabs":[{"id":"t0","root":{"pane":"p40"}}]},
-        {"id": "w2", "name": "Development", "tabs": [{"id":"t1","root":root,"focus":"p0","zoomed":"p0"}]},
+        {"id": "w1", "name": "Production", "tabs":[]},
+        {"id": "w2", "name": "Development", "tabs": tabs},
     ]}});
-    state.navigator = navigator_rows(&layout_model, &[]);
-    assert!(matches!(&state.navigator[0], NavigatorRow::Workspace(w) if w.id == "w1"));
-    assert!(matches!(&state.navigator[1], NavigatorRow::Pane(p) if p.id == "p40" && !p.focused));
-    assert!(matches!(&state.navigator[2], NavigatorRow::Workspace(w) if w.active));
-    assert!(matches!(&state.navigator[3], NavigatorRow::Pane(p) if p.id == "p0" && p.focused));
-    assert!(matches!(&state.navigator[42], NavigatorRow::Pane(p) if p.id == "p39"));
+    assert_eq!(
+        navigator_rows(
+            &layout_model,
+            &[],
+            TreeDepth::Workspaces,
+            &mut Default::default()
+        )
+        .len(),
+        2
+    );
+    assert_eq!(
+        navigator_rows(&layout_model, &[], TreeDepth::Tabs, &mut Default::default()).len(),
+        12
+    );
+    let default = navigator_rows(
+        &layout_model,
+        &[],
+        TreeDepth::Panes,
+        &mut Default::default(),
+    );
+    assert_eq!(default.len(), 16);
+    assert!(matches!(&default[3], NavigatorRow::Pane(p) if p.id == "p0" && p.focused));
+    assert!(matches!(&default[7], NavigatorRow::Tab(t) if t.id == "t1" && !t.expanded));
+    let mut disclosure = (0..10).map(|i| (format!("t{i}"), true)).collect();
+    state.navigator = navigator_rows(&layout_model, &[], TreeDepth::Panes, &mut disclosure);
+    assert!(matches!(&state.navigator[51], NavigatorRow::Pane(p) if p.id == "p39"));
     assert_eq!(state.navigator_focus(), 3);
     state.sidebar_first = usize::MAX;
     let rect = [8.0, 52.0, 220.0, 400.0];
     let layout = state.activity_view(rect).0;
-    assert_eq!(layout.rows.last().unwrap().1, 42);
-    let mut scene = UiScene::default();
-    draw_sidebar(&mut scene, rect, &state, [0.0, 0.0], colors);
-    assert!(scene.texts().iter().any(|t| t.text.ends_with("43 of 43")));
+    let (last, index) = layout.rows.last().unwrap();
+    assert_eq!(*index, 51);
+    assert_eq!(
+        sidebar_hit(&layout, [last[0] + 2.0, last[1] + 2.0]),
+        Some(SidebarHit::Row(51)),
+    );
     assert_eq!(
         sidebar_hit(&layout, [layout.add[0] + 2.0, layout.add[1] + 2.0]),
         Some(SidebarHit::NewWorkspace),
@@ -425,6 +451,8 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
             branch: None,
             focused: i == 0,
             agent: None,
+            process: None,
+            status: None,
         })
         .collect();
     state

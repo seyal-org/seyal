@@ -41,6 +41,7 @@ const A11Y_NAVIGATION_LIMIT: u64 = 1 << 32;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum NavigationTarget {
     Workspace(String),
+    Tab(String),
     Pane(String),
 }
 
@@ -310,6 +311,7 @@ pub(super) fn accessibility_tree(
             let mut menu = Node::new(Role::Menu);
             menu.set_label(match context.target {
                 NavigationTarget::Workspace(_) => "Workspace actions",
+                NavigationTarget::Tab(_) => "Tab actions",
                 NavigationTarget::Pane(_) => "Pane actions",
             });
             let options: Vec<_> = context
@@ -483,8 +485,26 @@ impl AccessibilityIds {
                     }
                     (NavigationTarget::Workspace(w.id.clone()), name, w.active)
                 }
+                panels::NavigatorRow::Tab(tab) => {
+                    let state = if tab.expanded {
+                        "expanded"
+                    } else {
+                        "collapsed"
+                    };
+                    (
+                        row.target(),
+                        format!("Tab {}, {state}, {} panes", tab.title, tab.pane_count),
+                        tab.active,
+                    )
+                }
                 panels::NavigatorRow::Pane(pane) => {
                     let mut name = format!("{}, workspace {}", pane.title, pane.workspace);
+                    if let Some(process) = &pane.process {
+                        name.push_str(&format!(", {process}"));
+                    }
+                    if let Some(status) = &pane.status {
+                        name.push_str(&format!(", {}", status.replace('_', " ")));
+                    }
                     if let Some(row) = state.rows.iter().find(|row| row.pane == pane.id) {
                         if row.folder != pane.title {
                             name.push_str(&format!(", {}", row.folder));

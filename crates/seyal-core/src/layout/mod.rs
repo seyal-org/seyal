@@ -72,6 +72,7 @@ impl Tab {
         Tab {
             id,
             name: name.into(),
+            name_is_custom: false,
             root: None,
             focus: None,
             zoomed: None,
@@ -94,6 +95,8 @@ impl Tab {
 pub struct Tab {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub name_is_custom: bool,
     pub root: Option<Node>,
     pub focus: Option<String>,
     /// A pane expanded to fill the tab.
@@ -133,6 +136,8 @@ pub struct Workspace {
     pub active_tab: usize,
     #[serde(default)]
     pub collapsed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disclosure_set: bool,
     #[serde(default)]
     pub quick_slot: Option<u8>,
     /// Directory new shells in this workspace start in.

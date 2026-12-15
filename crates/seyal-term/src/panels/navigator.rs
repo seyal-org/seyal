@@ -12,6 +12,37 @@ pub(in crate::app) struct WorkspaceRow {
     pub directory: Option<String>,
     pub active: bool,
     pub expanded: bool,
+    pub index: usize,
+    pub tab_count: usize,
+    pub active_tab: Option<String>,
+}
+
+#[derive(Debug, PartialEq)]
+pub(in crate::app) struct TabRow {
+    pub id: String,
+    pub title: String,
+    pub active: bool,
+    pub expanded: bool,
+    pub pane_count: usize,
+    pub status: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) enum TreeDepth {
+    Workspaces,
+    Tabs,
+    #[default]
+    Panes,
+}
+
+impl TreeDepth {
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "workspaces" => Self::Workspaces,
+            "tabs" => Self::Tabs,
+            _ => Self::Panes,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -20,12 +51,16 @@ pub(in crate::app) struct TerminalRow {
     pub title: String,
     pub workspace: String,
     pub focused: bool,
+    pub cwd: Option<String>,
+    pub process: Option<String>,
+    pub status: Option<String>,
 }
 
 /// One order for drawing, clicking and keyboard navigation.
 #[derive(Debug, PartialEq)]
 pub(in crate::app) enum NavigatorRow {
     Workspace(WorkspaceRow),
+    Tab(TabRow),
     Pane(TerminalRow),
 }
 
@@ -34,6 +69,7 @@ impl NavigatorRow {
         use crate::app::accessibility::NavigationTarget;
         match self {
             Self::Workspace(row) => NavigationTarget::Workspace(row.id.clone()),
+            Self::Tab(row) => NavigationTarget::Tab(row.id.clone()),
             Self::Pane(row) => NavigationTarget::Pane(row.id.clone()),
         }
     }
@@ -41,18 +77,23 @@ impl NavigatorRow {
     pub(in crate::app) fn same_target(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Workspace(a), Self::Workspace(b)) => a.id == b.id,
+            (Self::Tab(a), Self::Tab(b)) => a.id == b.id,
             (Self::Pane(a), Self::Pane(b)) => a.id == b.id,
             _ => false,
         }
     }
 }
 
-pub(in crate::app) fn navigator_rows(layout: &Value, panes: &[PaneRow]) -> Vec<NavigatorRow> {
+pub(in crate::app) fn navigator_rows(
+    layout: &Value,
+    panes: &[PaneRow],
+    depth: TreeDepth,
+    tab_disclosure: &mut HashMap<String, bool>,
+) -> Vec<NavigatorRow> {
     let model = &layout["model"];
-    let layout_panes: HashMap<_, _> = model["panes"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    let pane_values = model["panes"].as_array().map_or(&[][..], Vec::as_slice);
+    let layout_panes: HashMap<_, _> = pane_values
+        .iter()
         .filter_map(|pane| Some((pane["id"].as_str()?, pane)))
         .collect();
     let live: HashMap<_, _> = panes
@@ -61,6 +102,7 @@ pub(in crate::app) fn navigator_rows(layout: &Value, panes: &[PaneRow]) -> Vec<N
         .collect();
     let active_workspace = model["active_workspace"].as_u64().unwrap_or(0);
     let mut out = Vec::new();
+    let mut kept = HashMap::new();
     for (index, workspace) in model["workspaces"]
         .as_array()
         .into_iter()
@@ -72,27 +114,65 @@ pub(in crate::app) fn navigator_rows(layout: &Value, panes: &[PaneRow]) -> Vec<N
         };
         let name = opt(&workspace["name"], 120).unwrap_or_else(|| "Workspace".into());
         let active = index as u64 == active_workspace;
-        let expanded = workspace["collapsed"] != true;
+        let active_tab = workspace["active_tab"].as_u64().unwrap_or(0) as usize;
+        let tabs = workspace["tabs"].as_array().map_or(&[][..], Vec::as_slice);
+        let expanded = depth != TreeDepth::Workspaces
+            && workspace["collapsed"] != true
+            && (active || workspace["disclosure_set"] == true);
         out.push(NavigatorRow::Workspace(WorkspaceRow {
             id: id.to_owned(),
             name: name.clone(),
             directory: opt(&workspace["cwd"], 256),
             active,
             expanded,
+            index,
+            tab_count: tabs.len(),
+            active_tab: tabs
+                .get(active_tab)
+                .and_then(|tab| tab["id"].as_str())
+                .map(str::to_owned),
         }));
-        if !expanded {
-            continue;
-        }
-        let active_tab = workspace["active_tab"].as_u64().unwrap_or(0);
-        for (index, tab) in workspace["tabs"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            let selected = active && index as u64 == active_tab;
+        for (index, tab) in tabs.iter().enumerate() {
+            let Some(tab_id) = tab["id"].as_str() else {
+                continue;
+            };
+            let disclosed = tab_disclosure.get(tab_id).copied();
+            if let Some(disclosed) = disclosed {
+                kept.insert(tab_id.to_owned(), disclosed);
+            }
+            if !expanded {
+                continue;
+            }
+            let selected = active && index == active_tab;
+            let tab_expanded = depth == TreeDepth::Panes && disclosed.unwrap_or(selected);
             let mut ids = Vec::new();
             tabstrip::collect(&tab["root"], &mut ids);
+            let status = ids
+                .iter()
+                .filter_map(|id| live.get(id.as_str())?.status.as_deref())
+                .filter_map(|status| {
+                    let severity = match status {
+                        "failed" => 4,
+                        "approval" | "awaiting_input" => 3,
+                        "working" => 2,
+                        "running" | "succeeded" => 1,
+                        _ => return None,
+                    };
+                    Some((severity, status))
+                })
+                .max_by_key(|&(severity, _)| severity)
+                .map(|(_, status)| status.to_owned());
+            out.push(NavigatorRow::Tab(TabRow {
+                id: tab_id.to_owned(),
+                title: tabstrip::tab_title(tab, pane_values, tab["focus"].as_str()),
+                active: selected,
+                expanded: tab_expanded,
+                pane_count: ids.len(),
+                status,
+            }));
+            if !tab_expanded {
+                continue;
+            }
             for id in ids {
                 let Some(pane) = layout_panes.get(id.as_str()) else {
                     continue;
@@ -110,6 +190,7 @@ pub(in crate::app) fn navigator_rows(layout: &Value, panes: &[PaneRow]) -> Vec<N
                 let title = opt(&pane["title_override"], 120)
                     .or_else(|| live.map(|row| &row.title).filter(|s| specific(s)).cloned())
                     .or_else(|| opt(&pane["title"], 120).filter(|s| *s != id && specific(s)))
+                    .or_else(|| live.and_then(|row| row.process.clone()))
                     .or_else(|| {
                         cwd.filter(|_| !home)
                             .map(tabstrip::cwd_name)
@@ -123,9 +204,13 @@ pub(in crate::app) fn navigator_rows(layout: &Value, panes: &[PaneRow]) -> Vec<N
                     title,
                     workspace: name.clone(),
                     focused,
+                    cwd: cwd.map(str::to_owned),
+                    process: live.and_then(|row| row.process.clone()),
+                    status: live.and_then(|row| row.status.clone()),
                 }));
             }
         }
     }
+    *tab_disclosure = kept;
     out
 }
