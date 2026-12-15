@@ -1,5 +1,5 @@
 # Task: seyal-core window management operations (M03) — owner: codex, worktree worktrees/core-mux, branch core-mux
-Read AGENTS.md, docs/adr/0002-agent-native-api.md, seyal-core/src/layout.rs and the layout actions in runtime.rs.
+Read AGENTS.md, docs/adr/0002-agent-native-api.md, crates/seyal-core/src/layout.rs and the layout actions in runtime.rs.
 Extend layout.rs (pure, unit-tested) and its actions (add specs + arms; keep the file organized; new `src/layout_api.rs` for arms is fine) for:
 MUX-002 named sessions (rename; stable ids), MUX-006 focus directional/next/prev with wrap option, MUX-008 resize (cells or percentage) and balance,
 MUX-009 move/swap/reorder panes preserving processes, MUX-013 move pane to another tab / tab to another workspace, MUX-015 tab navigation + reorder + rename,

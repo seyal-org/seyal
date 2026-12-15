@@ -22,7 +22,7 @@ The planned work (profiles, run ledger, orchestration) roughly doubles this surf
 4. **One pure domain crate, Core does the effects.** Chosen.
 
 ## Decision
-`seyal-core/crates/seyal-agents` (library, `publish = false`, Apache-2.0), a path dependency of
+`crates/seyal-core/crates/seyal-agents` (library, `publish = false`, Apache-2.0), a path dependency of
 seyal-core and a member of the root dev workspace. It moves with seyal-core when that becomes its
 own repository. seyal-term never depends on it (Term uses the versioned client interface).
 

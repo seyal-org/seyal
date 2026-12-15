@@ -5,7 +5,7 @@ Requirements source of truth: `terminal_prd_and_adrs.md`, `terminal_feature_back
 Use the issue and PR for evidence. Update `docs/status.md` only when product status changes.
 
 ## Architecture
-- `seyal-core/` (headless runtime) and `seyal-term/` (GPU client) are independent future repos: own manifest, tests, assets, docs.
+- `crates/seyal-core/` (headless runtime) and `crates/seyal-term/` (GPU client) are independent future repos: own manifest, tests, assets, docs.
 - Core never depends on Term, GUI or GPU crates. Term never touches Core internals/storage; use the versioned client interface.
 - Keep the embedded adapter and service client on one contract. F05 and F06 define the protocol and client split. Protect the service-only build from runtime dependencies.
 - Agent-native (ADR-0002): every feature is a typed action in Core's registry; CLI, MCP, protocol and Term UI derive from it. No UI-only behavior. Protocol is transport-agnostic, resumable, state-based (no pixels) so mobile/remote clients fit later.

@@ -197,13 +197,13 @@ fn a_client_refuses_a_socket_served_by_another_user() {
 }
 
 fn repo_file(rel: &str) -> String {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     std::fs::read_to_string(root.join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
 #[test]
 fn the_download_fallback_uses_a_private_directory_not_a_predictable_path() {
-    let script = repo_file("seyal-core/scripts/build.sh");
+    let script = repo_file("crates/seyal-core/scripts/build.sh");
     assert!(
         script.contains("mktemp -d"),
         "build.sh must make a private directory"
@@ -221,7 +221,7 @@ fn ci_pins_cargo_audit_and_the_linux_fd_receive_closes_on_exec_atomically() {
         ci.contains("tool: \"cargo-audit@"),
         "the advisories job installs an unpinned cargo-audit"
     );
-    let live = repo_file("seyal-core/src/persistence/live.rs");
+    let live = repo_file("crates/seyal-core/src/persistence/live.rs");
     assert!(
         live.contains("MSG_CMSG_CLOEXEC"),
         "recvmsg must ask for close-on-exec with the receive (Linux), not only afterwards"
@@ -238,7 +238,7 @@ fn an_existing_zig_that_is_not_the_pinned_one_is_replaced_not_trusted() {
     std::fs::create_dir_all(&scripts).unwrap();
     std::fs::write(
         scripts.join("with-zig.sh"),
-        repo_file("seyal-core/scripts/with-zig.sh"),
+        repo_file("crates/seyal-core/scripts/with-zig.sh"),
     )
     .unwrap();
     let (os, arch) = (

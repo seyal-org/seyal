@@ -4,7 +4,7 @@ Status: proposed implementation architecture; not a claim of delivered remote fu
 
 ## 1. Baseline and readiness (2026-12-15)
 
-Foundation PR #27 is merged (7931e43493497fae0ca4befd1fd72d2d31650311). The relevant files on master match their blobs at that merge: Cargo.toml, AGENTS.md, docs/{status,architecture,security,recovery,limits}.md, docs/adr/0002-agent-native-api.md, seyal-core/src/{server.rs,runtime/call.rs}, seyal-client/src/lib.rs, seyal-protocol/src/lib.rs and seyal-core/tests/live_ssh.rs. This is a source/document inspection, not a new run of tests. #25 still open; confirm owner-accepted exact-head evidence before production implementation; #41 remains open; #66 is closed but remote disconnect/wait budgets must be retested. Do not reopen or weaken Foundation gates. Check latest master and repo instructions at each PR.
+Foundation PR #27 is merged (7931e43493497fae0ca4befd1fd72d2d31650311). The relevant files on master match their blobs at that merge: Cargo.toml, AGENTS.md, docs/{status,architecture,security,recovery,limits}.md, docs/adr/0002-agent-native-api.md, crates/seyal-core/src/{server.rs,runtime/call.rs}, crates/seyal-client/src/lib.rs, crates/seyal-protocol/src/lib.rs and crates/seyal-core/tests/live_ssh.rs. This is a source/document inspection, not a new run of tests. #25 still open; confirm owner-accepted exact-head evidence before production implementation; #41 remains open; #66 is closed but remote disconnect/wait budgets must be retested. Do not reopen or weaken Foundation gates. Check latest master and repo instructions at each PR.
 
 | Existing seam | Evidence | Required F21 delta |
 |---|---|---|

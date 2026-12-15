@@ -2,7 +2,7 @@
 # (own manifests/lockfiles; both depend on the shared seyal-protocol contract crate); this file may be deleted when they move to separate repos.
 [workspace]
 resolver = "3"
-members = ["seyal-protocol", "seyal-client", "seyal-browser", "seyal-core", "seyal-term"]
+members = ["crates/seyal-protocol", "crates/seyal-client", "crates/seyal-browser", "crates/seyal-core", "crates/seyal-term"]
 
 # Mirrors the per-product profile (cargo only reads profiles at the workspace root).
 [profile.dev.package."*"]

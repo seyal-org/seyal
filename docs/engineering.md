@@ -25,12 +25,12 @@ Rust conventions (lints, unsafe, panics, visibility, secrets, queues, file size)
 
 ## Reproducible checks (macOS and Linux)
 
-Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), Python 3.11 or later, git; Zig 0.15.2 is installed into `.tools/` on demand (`make setup`). macOS needs Command Line Tools SDK 26.3 or older for Zig (see `seyal-core/scripts/with-zig.sh`). Linux building `seyal-term` also needs `build-essential pkg-config fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1` (same as CI). Every build and test command uses `--locked`.
+Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), Python 3.11 or later, git; Zig 0.15.2 is installed into `.tools/` on demand (`make setup`). macOS needs Command Line Tools SDK 26.3 or older for Zig (see `crates/seyal-core/scripts/with-zig.sh`). Linux building `seyal-term` also needs `build-essential pkg-config fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1` (same as CI). Every build and test command uses `--locked`.
 
 | CI step | Local command |
 | --- | --- |
 | hygiene: file size, licences, script syntax | `make check` (also runs fmt, clippy and independence below) |
-| fmt (every file), all-target clippy `-D warnings`, `unreachable_pub`, service-only clippy, test hygiene, perf-harness selftest | `make check` (workspace; CI runs the same per package; `scripts/check-ci-parity.py` fails when `make check` runs a script or flag set CI does not) |
+| fmt (every file), all-target clippy `-D warnings`, `unreachable_pub`, service-only clippy, test hygiene, perf-harness selftest | `make check` (workspace; full CI runs the same checks; `scripts/check-ci-parity.py` fails when `make check` runs a script or flag set CI does not) |
 | tests, hermetic | `scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins` (PR and main) or `make test-full` (nightly and manual); one binary: `scripts/test.sh --release --locked -p seyal-core --test <name>` |
 | Core independence | `make check` (runs `LOCKED=1 sh scripts/check-independence.sh`) |
 
@@ -51,9 +51,9 @@ mkdir /s && cd /w && tar --exclude=./target --exclude=./worktrees --exclude=./.t
 cd /s && export CARGO_TARGET_DIR=/tmp/t
 cargo fmt --check -p seyal-core
 sh scripts/check-file-size.sh
-python3 -I scripts/licenses.py seyal-protocol seyal-client seyal-browser seyal-core seyal-term
-sh seyal-core/scripts/with-zig.sh sh -c "cd /s && cargo clippy --release --locked -p seyal-core --all-targets -- -D warnings"
-sh seyal-core/scripts/with-zig.sh sh -c "cd /s && scripts/test.sh --release --locked -p seyal-core --test agents_ext --test agents_ext_ship"
+python3 -I scripts/licenses.py crates/seyal-protocol crates/seyal-client crates/seyal-browser crates/seyal-core crates/seyal-term
+sh crates/seyal-core/scripts/with-zig.sh sh -c "cd /s && cargo clippy --release --locked -p seyal-core --all-targets -- -D warnings"
+sh crates/seyal-core/scripts/with-zig.sh sh -c "cd /s && scripts/test.sh --release --locked -p seyal-core --test agents_ext --test agents_ext_ship"
 '
 ```
 
@@ -71,11 +71,11 @@ sh seyal-core/scripts/with-zig.sh sh -c "cd /s && scripts/test.sh --release --lo
 
 ## Supply chain
 
-The build also fetches Ghostty's source at the commit `libghostty-vt-sys` pins (`GHOSTTY_SOURCE_DIR` replaces the clone) and Zig's hash-pinned packages; neither is covered by `cargo deny` sources or `supply-chain.py` (see [security](security.md), SEC-F19-06). The CI advisories job pins `cargo-audit` (0.23.0) and `seyal-core/scripts/with-zig.sh` uses an existing `.tools/zig` only if it recorded the pinned archive checksum when it installed it (the binary is never run to find out); this catches drift, not tampering: a forged sidecar with the pinned sum is trusted; otherwise it reinstalls. `make audit` runs `scripts/supply-chain.py all`; `make check` runs its offline `static` part. Needs `cargo-deny`, `cargo-audit`, `gitleaks`, `actionlint`; a missing tool fails with its install command (never skipped).
+The build also fetches Ghostty's source at the commit `libghostty-vt-sys` pins (`GHOSTTY_SOURCE_DIR` replaces the clone) and Zig's hash-pinned packages; neither is covered by `cargo deny` sources or `supply-chain.py` (see [security](security.md), SEC-F19-06). The CI advisories job pins `cargo-audit` (0.23.0) and `crates/seyal-core/scripts/with-zig.sh` uses an existing `.tools/zig` only if it recorded the pinned archive checksum when it installed it (the binary is never run to find out); this catches drift, not tampering: a forged sidecar with the pinned sum is trusted; otherwise it reinstalls. `make audit` runs `scripts/supply-chain.py all`; `make check` runs its offline `static` part. Needs `cargo-deny`, `cargo-audit`, `gitleaks`, `actionlint`; a missing tool fails with its install command (never skipped).
 
 | Gate | Policy | Fixture that must fail |
 | --- | --- | --- |
-| Workflows (`static`) | Actions pinned to a full SHA with a `# vX.Y.Z` comment; every job declares `permissions` (read only); no `pull_request_target`; no secrets except `GITHUB_TOKEN`; `persist-credentials: false`; cargo needs `--locked`; `actionlint` | tag/branch pin, missing or write permission, custom secret, unlocked cargo |
+| Workflows (`static`) | Actions pinned to a full SHA with a `# vX.Y.Z` comment; every job declares `permissions`; release publishing has scoped write access; no `pull_request_target`; no secrets except `GITHUB_TOKEN`; `persist-credentials: false`; cargo needs `--locked`; `actionlint` | tag/branch pin, missing or write permission, custom secret, unlocked cargo |
 | Unsafe (`static`) | Blocks only, in files listed in `scripts/unsafe-allowlist.txt`; no `unsafe fn/impl/trait/extern` in `src`; clippy still requires `// SAFETY:` | unlisted file, `unsafe fn`, stale entry |
 | Advisories | `deny.toml`: vulnerabilities, unsound, yanked and unmaintained all fail (`unmaintained = "all"`); four transitive unmaintained crates (`ttf-parser`, `zbus_names`, `zvariant*`, no upstream fix) are ignored via dated ledger entries; `deny.toml` keys and values are fixed by `check_policy` (no `skip-tree`, `clarify`, `allow-org`, `graph.exclude`, weaker severities); `cargo audit` on both lockfiles | local advisory DB hit on `libc` |
 | Licences, sources, bans | Permissive allowlist only; crates.io only (no git or other registry); wildcard versions denied; `scripts/licenses.py` stays | GPL crate, git dependency |

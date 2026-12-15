@@ -1,5 +1,5 @@
 # Task: seyal-core agent orchestration features (M05/M06/M07) — owner: claude, worktree worktrees/core-agents, branch core-agents
-Read AGENTS.md, docs/adr/0002-agent-native-api.md, docs/security.md, seyal-core/src/{agent,agents_api,runtime,requests,vcs,vcs_api,work,work_api}.rs.
+Read AGENTS.md, docs/adr/0002-agent-native-api.md, docs/security.md, crates/seyal-core/src/{agent,agents_api,runtime,requests,vcs,vcs_api,work,work_api}.rs.
 New files (src/agents_ext.rs + tests/agents_ext.rs) plus minimal registration in runtime.rs. Satisfy the acceptance column of these backlog ids
 (terminal_feature_backlog.csv), marking "Partial: ..." only for what you really test:
 AGT-004 labels; AGT-005 agent read/capture (formats plain/ansi? at least plain with scrollback tail, bounded); AGT-006 send raw keys list;
@@ -13,4 +13,4 @@ queued replies while busy (delivered when idle, never into a human draft); AGT-0
 AGT-045/046 fan-out attempts in separate worktrees + comparison summary (observed diff stats, never agent claims); AGT-047 review line comments
 stored per checkpoint; AGT-050/051 ship preview (commit/push/PR as separate confirmed steps bound to exact commit; conflict recovery report only).
 Distinguish claims from observed facts in every result (`source` field). No auto-approval, no invented progress.
-Run cd seyal-core && sh scripts/with-zig.sh cargo test --release, cargo clippy --release -- -D warnings, cargo fmt. Commit small. Final note <= 12 lines.
+Run cd crates/seyal-core && sh scripts/with-zig.sh cargo test --release, cargo clippy --release -- -D warnings, cargo fmt. Commit small. Final note <= 12 lines.

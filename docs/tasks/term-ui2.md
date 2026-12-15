@@ -1,5 +1,5 @@
 # Task: seyal-term UI breadth (M03/M04/M11) — owner: codex, worktree worktrees/term-ui2, branch term-ui2
-You own seyal-term/ (core changes only as tiny justified accessors). Read AGENTS.md, ADR-0001/0002, docs/term-keys.md. Everything via registry actions.
+You own crates/seyal-term/ (core changes only as tiny justified accessors). Read AGENTS.md, ADR-0001/0002, docs/term-keys.md. Everything via registry actions.
 Satisfy acceptance (terminal_feature_backlog.csv) and mark status "Partial: ..." only with a test: ACT-005/006/010 text-input and single/multi-choice picker popovers (used by palette, request.create pick/prompt,
 `ui.prompt`-style actions from agents; presentation constraints, keyboard + IME), ACT-007/008/012 client targeting + first-answer-wins arbitration + per-client action queue (core adds `client.*` if needed),
 ACT-014/015/016/034 key sequences/modes, indexed+custom commands (user keymap file validated; core keybinding registry exists), keymap inspection + presets + conflict diagnostics UI (showkeys/spotlight ACT-038),

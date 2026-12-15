@@ -2,7 +2,7 @@
 
 A sidebar on the left, a panel on the right and a bell in the top bar. They sit inside the window
 around the pane grid and shrink it; they never float. Every effect is a Core action, so a script
-or agent can do the same (`seyal-term/src/panels.rs` is the layout and drawing, `panel_ctl.rs` the
+or agent can do the same (`crates/seyal-term/src/panels.rs` is the layout and drawing, `panel_ctl.rs` the
 window side; both have tests).
 
 | What | Core action | Default key (macOS / Linux) |

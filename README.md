@@ -37,10 +37,14 @@ release signing and publication. Benchmarks:
 [`docs/performance.md`](docs/performance.md), [`docs/perf-harness.md`](docs/perf-harness.md).
 Platforms actually run: [`docs/platforms.md`](docs/platforms.md).
 
-One product alone: `cd seyal-core && sh scripts/with-zig.sh cargo build --release --locked`.
+One product alone: `cd crates/seyal-core && sh scripts/with-zig.sh cargo build --release --locked`.
 `LOCKED=1 sh scripts/check-independence.sh` proves core builds without graphics dependencies.
 `sh scripts/check-file-size.sh` fails a Rust file over 1,500 lines unless
 `scripts/file-size-allowlist.txt` caps it higher with a reason.
+
+## Homebrew
+
+[Apple Silicon release and Homebrew tap instructions](docs/homebrew.md).
 
 ## Use Seyal Terminal
 
