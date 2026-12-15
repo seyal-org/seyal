@@ -31,15 +31,22 @@ Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), 
 | --- | --- |
 | hygiene: file size, licences, script syntax | `make check` (also runs fmt, clippy and independence below) |
 | fmt (every file), all-target clippy `-D warnings`, `unreachable_pub`, service-only clippy, test hygiene, perf-harness selftest | `make check` (workspace; full CI runs the same checks; `scripts/check-ci-parity.py` fails when `make check` runs a script or flag set CI does not) |
-| tests, hermetic | `scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins` (PR and main) or `make test-full` (nightly and manual); one binary: `scripts/test.sh --release --locked -p seyal-core --test <name>` |
+| tests, hermetic | `scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins` (PR and main) or `scripts/test.sh hosted` (weekly and manual), or `make test-full` locally; one binary: `scripts/test.sh --release --locked -p seyal-core --test <name>` |
 | Core independence | `make check` (runs `LOCKED=1 sh scripts/check-independence.sh`) |
 
-Pull requests and pushes to `main` run workspace unit tests and shipped-code lints on macOS
-Arm64, with hygiene, supply-chain, and advisory checks alongside them. The full workflow runs
-nightly at 03:23 UTC on the default branch and on manual dispatch. It runs the full hermetic suite on Linux and macOS
-(x86-64 and Arm64), the protocol crate tests on Windows (x86-64 and Arm64), and the Linux
-soak smoke test (`make soak-smoke`). If the blocking checks pass, the full workflow builds,
-checksums, and uploads packages for all four Linux and macOS targets.
+[CI](../.github/workflows/ci.yml) runs on pull requests and pushes to `main`. Each run uses one
+macOS Arm64 job for workspace unit tests and shipped-code lints, alongside Linux hygiene and
+supply-chain checks. The required check names are `hygiene` and `test (macos-15)`. A newer commit
+cancels the previous run for that PR or branch.
+
+[Extended CI](../.github/workflows/ci-extended.yml) runs Mondays at 03:23 UTC and on manual dispatch.
+It calls the reusable native-test and security workflows. It runs the hosted hermetic suite on
+Linux and macOS, protocol tests on Windows, and the Linux soak smoke test. The hosted suite omits
+the reference-machine timing benchmark, which remains in `make test-full`. Manual runs can also
+build and verify packages for all four Linux and macOS targets. Package artifacts expire after
+three days. Standard public runners are used throughout, with at most two native matrix jobs or
+two packaging jobs from one extended run at a time. Native jobs share the Zig, Linux package,
+and Rust cache setup in [setup-native](../.github/actions/setup-native/action.yml).
 
 `make audit` runs the local supply-chain and advisory checks. `make soak` includes the flood
 leak soak, and `make fuzz` runs the longer deterministic fuzz campaign. Linux (Docker, from the repository root; `rust:latest` already has python3, curl, xz and a C toolchain; fmt, file size, licences, clippy and two test binaries of seyal-core):

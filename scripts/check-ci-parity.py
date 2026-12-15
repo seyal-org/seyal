@@ -4,7 +4,8 @@
 Every command of the Makefile `check` recipe that runs a `scripts/<file>` (with its arguments and
 leading `NAME=value` settings), `cargo fmt --check`, the `sh -n` syntax loop and every
 `cargo clippy` invocation (target-shape flags, `-D` lints and the packages it covers) must also be
-run by a step of .github/workflows/ci.yml. A check added to `make check` alone fails here.
+run by CI or extended CI, including their local reusable workflows. A check added to
+`make check` alone fails here.
 
 What counts as a CI step that runs: a top-level `run:` key of a step (not `with: run:`), in a job
 and step without `if:` (an `if:` mentioning `runner.os` is a platform filter and is fine), without
@@ -68,8 +69,10 @@ def clippy_runs(text, workspace):
     return out
 
 
-def ci_commands(ci):
-    """The shell text of every step of ci.yml that really runs (see the module docstring)."""
+def ci_commands(ci, workflows=None, visited=None):
+    """Commands in enabled jobs, including local reusable workflow calls."""
+    workflows = workflows or {}
+    visited = set() if visited is None else visited
     lines = [ln.rstrip() for ln in ci.splitlines()]
     cmds, i = [], 0
     jobs = [n for n, ln in enumerate(lines) if re.match(r"  [A-Za-z0-9_-]+:\s*$", ln)]
@@ -79,6 +82,10 @@ def ci_commands(ci):
         job_keys = {m.group(1): m.group(2).strip().strip("'\"") for ln in body if (m := re.match(r"    ([A-Za-z-]+):\s*(.*)$", ln))}
         if job_keys.get("continue-on-error", "").lower() == "true" or "if" in job_keys:
             continue
+        callee = job_keys.get("uses", "")
+        if callee in workflows and callee not in visited:
+            visited.add(callee)
+            cmds.append(ci_commands(workflows[callee], workflows, visited))
         steps, cur = [], None
         for ln in body:
             if re.match(r"      - ", ln):
@@ -118,24 +125,25 @@ def ci_commands(ci):
     return "\n".join(cmds)
 
 
-def problems(makefile, ci, workspace=("seyal-protocol", "seyal-client", "seyal-browser", "seyal-core", "seyal-term")):
+def problems(makefile, ci, workspace=("seyal-protocol", "seyal-client", "seyal-browser", "seyal-core", "seyal-term"), *, extended="", workflows=None):
     recipe = check_recipe(makefile)
     if not recipe:
         return ["Makefile: no `check` recipe found"]
-    runs = ci_commands(ci)
+    visited = set()
+    runs = "\n".join(ci_commands(entry, workflows, visited) for entry in (ci, extended))
     errs = []
     have = script_commands(runs)
     for env, script, args in sorted(script_commands(recipe), key=str):
         if script == "scripts/check-boundaries.py":
             continue  # runs inside check-independence.sh
         if not any(s == script and a == args and env <= e for e, s, a in have):
-            errs.append(f"ci.yml does not run `{' '.join([*sorted(env), script, *args])}`, which `make check` runs")
-    errs += [f"ci.yml does not run `{f}`, which `make check` runs" for f in FRAGMENTS if f in recipe and f not in runs]
+            errs.append(f"CI does not run `{' '.join([*sorted(env), script, *args])}`, which `make check` runs")
+    errs += [f"CI does not run `{f}`, which `make check` runs" for f in FRAGMENTS if f in recipe and f not in runs]
     ci_clippy = clippy_runs(runs, workspace)
     for (shape, lints), pkgs in sorted(clippy_runs(recipe, workspace).items(), key=str):
         covered = ci_clippy.get((shape, lints), set())
         if not pkgs <= covered:
-            errs.append(f"ci.yml misses `cargo clippy` {sorted(shape)} {sorted(lints)} for {sorted(pkgs - covered)}, which `make check` runs")
+            errs.append(f"CI misses `cargo clippy` {sorted(shape)} {sorted(lints)} for {sorted(pkgs - covered)}, which `make check` runs")
     return errs
 
 
@@ -157,6 +165,12 @@ def self_test():
     )
     f = lambda text: problems(mk, text, W)
     assert f(ok) == [], f(ok)
+    caller = "jobs:\n  checks:\n    uses: ./.github/workflows/checks.yml\n"
+    reusable = {"./.github/workflows/checks.yml": "on:\n  workflow_call:\n" + ok}
+    assert problems(mk, "jobs:", W, extended=caller, workflows=reusable) == []
+    assert problems(mk, "jobs:", W, workflows=reusable), "an uncalled workflow provides no coverage"
+    assert problems(mk, caller.replace("    uses:", "    if: false\n    uses:"), W, workflows=reusable)
+
     bad = {
         "removed": ok.replace("      - run: sh scripts/a.sh\n", ""),
         "commented out": ok.replace("      - run: sh scripts/a.sh", "      # - run: sh scripts/a.sh"),
@@ -192,11 +206,24 @@ def main():
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     members = re.search(r"members\s*=\s*\[([^\]]*)\]", (root / "Cargo.toml").read_text())
     workspace = re.findall(r'"([^"]+)"', members.group(1)) if members else []
-    errs = problems((root / "Makefile").read_text(), (root / ".github/workflows/ci.yml").read_text(), workspace)
+    directory = root / ".github/workflows"
+    extended = directory / "ci-extended.yml"
+    workflows = {}
+    for path in directory.glob("*.y*ml"):
+        content = path.read_text()
+        if re.search(r"^  workflow_call:\s*$", content, re.M):
+            workflows[f"./.github/workflows/{path.name}"] = content
+    errs = problems(
+        (root / "Makefile").read_text(),
+        (directory / "ci.yml").read_text(),
+        workspace,
+        extended=extended.read_text() if extended.is_file() else "",
+        workflows=workflows,
+    )
     for e in errs:
         print(e, file=sys.stderr)
     if not errs:
-        print("ci parity: ci.yml runs every script and flag set of `make check`")
+        print("ci parity: CI runs every script and flag set of `make check`")
     return 1 if errs else 0
 
 
