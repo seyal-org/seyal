@@ -64,6 +64,7 @@ impl App {
         };
         self.ask_workspace_name("workspace.rename", json!({"workspace":id}), name);
         self.workspace_name_selected = true;
+        self.workspace_name_caret = self.query.len();
         // This small dialog has immediate pointer targets.
         self.popover_transition = None;
     }
@@ -100,6 +101,7 @@ impl App {
         } else if contains(layout.field, point) {
             self.selected = 0;
             self.workspace_name_selected = false;
+            self.workspace_name_caret = self.query.len();
             self.force_dirty = true;
             self.sync();
         }
@@ -144,13 +146,34 @@ impl App {
             WinitKey::Named(NamedKey::Backspace | NamedKey::Delete) if self.selected == 0 => {
                 if std::mem::take(&mut self.workspace_name_selected) {
                     self.query.clear();
+                    self.workspace_name_caret = 0;
                 } else {
-                    self.query.pop();
+                    let caret = self.workspace_name_caret;
+                    if *key == WinitKey::Named(NamedKey::Backspace) {
+                        let previous = self.workspace_name_previous();
+                        self.query.drain(previous..caret);
+                        self.workspace_name_caret = previous;
+                    } else {
+                        self.query.drain(caret..self.workspace_name_next());
+                    }
                 }
             }
             WinitKey::Named(
-                NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::End | NamedKey::Home,
-            ) if self.selected == 0 => self.workspace_name_selected = false,
+                named @ (NamedKey::ArrowLeft
+                | NamedKey::ArrowRight
+                | NamedKey::End
+                | NamedKey::Home),
+            ) if self.selected == 0 => {
+                let selected = std::mem::take(&mut self.workspace_name_selected);
+                self.workspace_name_caret = match named {
+                    NamedKey::Home => 0,
+                    NamedKey::End => self.query.len(),
+                    NamedKey::ArrowLeft if selected => 0,
+                    NamedKey::ArrowLeft => self.workspace_name_previous(),
+                    NamedKey::ArrowRight if selected => self.query.len(),
+                    _ => self.workspace_name_next(),
+                };
+            }
             WinitKey::Character(c) if command && c.eq_ignore_ascii_case("a") => {
                 self.selected = 0;
                 self.workspace_name_selected = true;
@@ -173,13 +196,45 @@ impl App {
         self.sync();
     }
 
+    fn workspace_name_previous(&self) -> usize {
+        self.query[..self.workspace_name_caret]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(i, _)| i)
+    }
+
+    fn workspace_name_next(&self) -> usize {
+        let caret = self.workspace_name_caret;
+        self.query[caret..]
+            .chars()
+            .next()
+            .map_or(caret, |c| caret + c.len_utf8())
+    }
+
     pub(super) fn workspace_rename_text(&mut self, text: &str) {
-        if self.selected == 0 {
-            if std::mem::take(&mut self.workspace_name_selected) {
-                self.query.clear();
-            }
-            self.query.extend(text.chars().filter(|c| !c.is_control()));
+        if self.selected != 0 {
+            return;
         }
+        if std::mem::take(&mut self.workspace_name_selected) {
+            self.query.clear();
+            self.workspace_name_caret = 0;
+        }
+        // Core accepts up to 128 UTF-8 bytes in a workspace name.
+        let mut remaining = 128usize.saturating_sub(self.query.len());
+        let insertion: String = text
+            .chars()
+            .filter(|c| !c.is_control())
+            .take_while(|c| {
+                if let Some(next) = remaining.checked_sub(c.len_utf8()) {
+                    remaining = next;
+                    true
+                } else {
+                    false
+                }
+            })
+            .collect();
+        self.query.insert_str(self.workspace_name_caret, &insertion);
+        self.workspace_name_caret += insertion.len();
     }
 
     pub(super) fn start_palette_action(&mut self, name: String, spec: &str) {

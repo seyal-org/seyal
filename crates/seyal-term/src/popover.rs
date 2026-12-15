@@ -344,19 +344,22 @@ fn draw_palette(app: &App, scene: &mut UiScene, width: f32, height: f32, colors:
 pub(super) struct WorkspaceRenameLayout {
     panel: Panel,
     pub(super) field: UiRect,
+    scale: f32,
     pub(super) buttons: [UiRect; 2],
 }
 
 impl WorkspaceRenameLayout {
     pub(super) fn new(width: f32, height: f32) -> Self {
         let panel = Panel::centered(width, height, 380.0, 151.0);
-        let footer = panel.band(116.0, 34.0);
+        let scale = panel.content[3] / 151.0;
+        let footer = panel.band(116.0 * scale, 34.0 * scale);
         let gap = GUTTER.min(footer[2] * 0.15);
         let button_width = ((footer[2] - gap) * 0.5).min(94.0);
         let start = footer[2] - button_width * 2.0 - gap;
         Self {
             panel,
-            field: panel.band(56.0, 36.0),
+            field: panel.band(56.0 * scale, 36.0 * scale),
+            scale,
             buttons: [
                 column(footer, start, button_width),
                 column(footer, start + button_width + gap, button_width),
@@ -370,13 +373,13 @@ fn draw_workspace_rename(app: &App, scene: &mut UiScene, width: f32, height: f32
     layout.panel.draw(scene, colors);
     heading(
         scene,
-        layout.panel.band(0.0, 25.0),
+        layout.panel.band(0.0, 25.0 * layout.scale),
         "Rename Workspace",
         colors,
     );
     text(
         scene,
-        layout.panel.band(32.0, 20.0),
+        layout.panel.band(32.0 * layout.scale, 20.0 * layout.scale),
         "Workspace name",
         colors.muted,
         12.0,
@@ -389,7 +392,17 @@ fn draw_workspace_rename(app: &App, scene: &mut UiScene, width: f32, height: f32
     };
     shape(scene, layout.field, colors.inset, field_border, 7.0, 0.0);
     let caption = inset(layout.field, 10.0, 0.0);
-    let name = format!("{}{}", app.query, app.preedit);
+    let mut name = app.query.clone();
+    let mut caret = app.workspace_name_caret;
+    if !app.preedit.is_empty() {
+        if app.workspace_name_selected {
+            name.clone_from(&app.preedit);
+            caret = name.len();
+        } else {
+            name.insert_str(caret, &app.preedit);
+            caret += app.preedit.len();
+        }
+    }
     if app.workspace_name_selected && app.selected == 0 && app.preedit.is_empty() {
         // Color the edit field to signal that typing replaces the prefilled name.
         shape(
@@ -408,7 +421,8 @@ fn draw_workspace_rename(app: &App, scene: &mut UiScene, width: f32, height: f32
             text: name,
             color: colors.primary,
             size: 14.0,
-            caret: app.selected == 0 && !app.workspace_name_selected,
+            caret: app.selected == 0 && (!app.workspace_name_selected || !app.preedit.is_empty()),
+            caret_index: Some(caret),
             ..Default::default()
         },
     );
@@ -439,7 +453,18 @@ fn draw_workspace_rename(app: &App, scene: &mut UiScene, width: f32, height: f32
         if app.selected == index + 1 {
             shape(scene, inset(rect, -2.0, -2.0), CLEAR, colors.blue, 9.0, 0.0);
         }
-        text(scene, inset(rect, 13.0, 0.0), title, ink, 13.0, true);
+        paint_text(
+            scene,
+            UiText {
+                rect: inset(rect, 4.0, 0.0),
+                text: title.into(),
+                color: ink,
+                size: 13.0,
+                weight: true,
+                align_center: true,
+                ..Default::default()
+            },
+        );
     }
 }
 

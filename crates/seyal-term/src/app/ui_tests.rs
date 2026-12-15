@@ -980,6 +980,18 @@ fn rename_dialog_buttons_cancel_or_commit_the_current_name() {
     assert_eq!(app.query, "W");
     app.workspace_rename_text("Draft");
     assert_eq!(app.query, "Draft", "typing replaces the selected name");
+    app.workspace_rename_key(&WinitKey::Named(NamedKey::Home));
+    app.workspace_rename_key(&WinitKey::Named(NamedKey::Delete));
+    app.workspace_rename_text("é");
+    assert_eq!(app.query, "éraft");
+    app.workspace_rename_text(&"é".repeat(128));
+    assert!(app.query.len() <= 128 && app.query.ends_with("raft"));
+    assert!(
+        super::popover::WorkspaceRenameLayout::new(800.0, 150.0)
+            .buttons
+            .iter()
+            .all(|r| r[3] > 0.0)
+    );
     click(&mut app, layout.buttons[0]);
     app.refresh_layout();
     assert_eq!(app.active_workspace_name(), "W");

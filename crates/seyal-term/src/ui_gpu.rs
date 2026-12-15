@@ -28,7 +28,9 @@ pub(crate) struct UiText {
     pub size: f32,
     pub weight: bool,
     pub align_right: bool,
+    pub align_center: bool,
     pub caret: bool,
+    pub caret_index: Option<usize>,
     /// Approval text: the renderer must not cut it. When the face is wider than the layout
     /// assumed, the frame is reported (`UiRenderer::approval_clipped`) and the request is not
     /// answerable from it.
@@ -405,6 +407,8 @@ impl Raster<'_> {
             let origin_x = clip[0]
                 + if text.align_right {
                     (width - run.line_w).max(0.0)
+                } else if text.align_center {
+                    ((width - run.line_w) * 0.5).max(0.0)
                 } else {
                     0.0
                 };
@@ -444,7 +448,10 @@ impl Raster<'_> {
                 }
             }
             let end = run
-                .cursor_position(&Cursor::new(run.line_i, line.len()))
+                .cursor_position(&Cursor::new(
+                    run.line_i,
+                    text.caret_index.unwrap_or(line.len()).min(line.len()),
+                ))
                 .unwrap_or(run.line_w);
             caret_x = origin_x + end;
         }
