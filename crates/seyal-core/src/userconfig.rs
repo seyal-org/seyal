@@ -288,6 +288,8 @@ fn kind_hint(k: &Kind) -> String {
         Kind::Bool => "true or false".into(),
         Kind::Int(a, b) => format!("whole number {a} to {b}"),
         Kind::Text => "text".into(),
+        Kind::Color => "an RGB hex colour or empty text".into(),
+        Kind::ColorPalette => "four comma-separated RGB hex colours".into(),
         Kind::Choice(c) => format!("one of {}", c.join(", ")),
     }
 }

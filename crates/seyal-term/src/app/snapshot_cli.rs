@@ -68,7 +68,11 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
     };
     let mut app = App::with_runtime(None, Runtime::new());
     // Screenshots must not depend on the machine's terminal config or appearance.
-    app.call("settings.set", json!({"key":"term.theme","value":"dark"}));
+    app.call("theme.apply", json!({"name":"dark"}));
+    app.call(
+        "settings.set",
+        json!({"key":"ui.appearance","value":"dark"}),
+    );
     app.viewport_size = (width, height);
     app.snapshot_mode = true;
     app.scale = scale;
@@ -95,7 +99,6 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
     app.font_italic = false;
     app.font_ligatures = false;
     app.line_height = 1.0;
-    app.current_theme = Theme::seyal_dark();
     app.themed_sessions.clear();
     app.cursor_style = CursorStyle::Block;
     app.cursor_blink_setting = false;
@@ -484,17 +487,11 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             if matches!(action, "agent.start" | "agent.report") {
                 app.refresh_agent_status();
             }
-            if action == "settings.set" {
+            if matches!(
+                action,
+                "settings.set" | "theme.apply" | "theme.preview" | "theme.revert"
+            ) {
                 app.settings();
-                if params["key"] == "term.theme" && params["value"] == "light" {
-                    for view in &app.views {
-                        let _ = app.rt.call(
-                            "session.type_text",
-                            json!({"session":view.session,"text":"clear\n"}),
-                        );
-                    }
-                    std::thread::sleep(Duration::from_millis(500));
-                }
             }
             if let Some((message, _)) = &app.result {
                 return Err(format!("script action {action} failed: {message}"));

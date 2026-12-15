@@ -96,7 +96,7 @@ impl App {
         let (width, height) = self.viewport_size;
         let geometry = self.geometry();
         let [_, _, logical_width, logical_height] = geometry.viewport;
-        let colors = ChromeColors::new(self.current_theme.background, self.os_high_contrast);
+        let colors = self.chrome_colors();
         let mut underlay = UiScene::default();
         let mut chrome = UiScene::default();
         chrome::shape(&mut underlay, geometry.viewport, 0.0, colors.canvas, [0; 4]);
@@ -219,8 +219,16 @@ impl App {
                 self,
                 view,
                 pane.header,
-                title,
-                cwd.as_deref(),
+                chrome::HeaderText {
+                    title,
+                    cwd: cwd.as_deref(),
+                    status: self
+                        .agent_status
+                        .get(&view.pane)
+                        .filter(|(_, _, source)| source == "claimed")
+                        .and_then(|(_, state, _)| super::appearance::Status::parse(state)),
+                    ..Default::default()
+                },
                 colors,
             );
             if self.broadcasting(&view.pane) {

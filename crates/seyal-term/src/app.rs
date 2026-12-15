@@ -5,6 +5,8 @@ mod accessibility;
 mod accessibility_tests;
 #[path = "agent_ui.rs"]
 mod agent_ui;
+#[path = "appearance.rs"]
+mod appearance;
 #[path = "approval.rs"]
 mod approval;
 #[path = "backend.rs"]
@@ -90,6 +92,7 @@ mod wake;
 #[path = "windows.rs"]
 mod windows;
 use self::accessibility::*;
+use self::appearance::Appearance;
 use self::backend::Backend;
 #[cfg(feature = "embedded")]
 use self::bench::{run_bench, screen_contains};
@@ -310,6 +313,8 @@ struct App {
     agent_status: HashMap<String, (String, String, String)>,
     /// Handovers between agents, for the cards in the workspace corner.
     handovers: Value,
+    appearance: Appearance,
+    os_dark: bool,
     current_theme: Theme,
     /// `term.theme = shell`: sessions get no palette of ours (the chrome still needs colours).
     shell_palette: bool,
@@ -478,6 +483,8 @@ impl App {
             agents_dirty: false,
             agent_status: HashMap::new(),
             handovers: Value::Null,
+            appearance: Appearance::default(),
+            os_dark: true,
             current_theme: Theme::seyal_dark(),
             shell_palette: false,
             themed_sessions: HashSet::new(),
@@ -782,7 +789,10 @@ impl App {
                 self.refresh_agent_status();
                 layout_changed = true;
             }
-            if e["kind"] == "settings.changed" {
+            if matches!(
+                e["kind"].as_str(),
+                Some("settings.changed" | "theme.preview" | "theme.reverted")
+            ) {
                 self.settings();
             }
             if e["kind"] == "config.reloaded" {
@@ -1045,6 +1055,7 @@ impl App {
             self.cell,
             self.overlay == Overlay::Work,
         )
+        .with_appearance(self.appearance)
         .with_panels(self.panel_plan())
     }
 

@@ -14,6 +14,8 @@ pub(crate) struct UiShape {
     pub rect: UiRect,
     pub fill: UiColor,
     pub border: UiColor,
+    /// Stroke in logical points, with a one-point default.
+    pub border_width: Option<f32>,
     /// Logical corner radii in top-left, top-right, bottom-right, bottom-left order.
     pub radii: [f32; 4],
     /// Shadow blur in logical pixels. Zero disables the shadow.
@@ -169,7 +171,11 @@ impl Instance {
             fill: linear_color(shape.fill),
             border: linear_color(shape.border),
             radii_or_uv: shape.radii.map(|r| (r * scale).max(0.0).min(radius_limit)),
-            style: [scale, (shape.shadow * scale).max(0.0), 0.0],
+            style: [
+                shape.border_width.unwrap_or(1.0) * scale,
+                (shape.shadow * scale).max(0.0),
+                0.0,
+            ],
             ..Self::zeroed()
         }
     }

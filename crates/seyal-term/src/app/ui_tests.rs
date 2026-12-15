@@ -342,8 +342,8 @@ fn logical_hit_testing_matches_padded_card_at_two_scales() {
             false,
         );
         let pane = geometry.pane(rect);
-        assert!(contains(pane.card, [544.0, 52.0]));
-        assert!(!contains(pane.card, [543.0, 52.0]));
+        assert!(contains(pane.card, [541.0, 52.0]));
+        assert!(!contains(pane.card, [540.0, 52.0]));
         assert_eq!(
             geometry.terminal_cell(
                 &pane,

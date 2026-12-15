@@ -218,8 +218,11 @@ fn ui_overhead(
         &app,
         &pane,
         [8.0, 52.0, width - 16.0, 29.0],
-        "Shell",
-        Some("~"),
+        chrome::HeaderText {
+            title: "Shell",
+            cwd: Some("~"),
+            ..Default::default()
+        },
         colors,
     );
 

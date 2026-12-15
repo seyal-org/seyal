@@ -2,6 +2,8 @@ use super::*;
 
 impl App {
     pub(super) fn settings(&mut self) {
+        self.appearance =
+            Appearance::from_settings(&self.call("settings.list", json!({"section":"ui"})));
         self.read_panel_settings();
         let animations = self.call("settings.get", json!({"key":"term.animations"}))["value"]
             .as_bool()
@@ -26,7 +28,6 @@ impl App {
             .call("settings.get", json!({"key":"term.focus_follows_pointer"}))["value"]
             .as_bool()
             .unwrap_or(false);
-        self.font_size = font_size;
         let join = |v: &Value| {
             v.as_array()
                 .map(|a| {
@@ -37,7 +38,7 @@ impl App {
                 })
                 .unwrap_or_default()
         };
-        self.font_family = {
+        let font_family = {
             let f = join(&font["families"]);
             if f.is_empty() {
                 "monospace".to_owned()
@@ -45,18 +46,31 @@ impl App {
                 f
             }
         };
-        self.font_fallback = join(&font["fallbacks"]);
-        self.font_italic =
+        let font_fallback = join(&font["fallbacks"]);
+        let font_italic =
             self.call("settings.get", json!({"key":"term.font_style"}))["value"] == "italic";
-        self.font_ligatures =
+        let font_ligatures =
             self.call("settings.get", json!({"key":"term.font_ligatures"}))["value"]
                 .as_bool()
                 .unwrap_or(false);
-        self.line_height = self.call("settings.get", json!({"key":"term.line_height"}))["value"]
+        let line_height = self.call("settings.get", json!({"key":"term.line_height"}))["value"]
             .as_f64()
             .unwrap_or(100.0)
             .clamp(80.0, 200.0) as f32
             / 100.0;
+        let font_changed = self.font_size != font_size
+            || self.font_family != font_family
+            || self.font_fallback != font_fallback
+            || self.font_italic != font_italic
+            || self.font_ligatures != font_ligatures
+            || self.line_height != line_height;
+        self.font_size = font_size;
+        self.font_family = font_family;
+        self.font_fallback = font_fallback;
+        self.font_italic = font_italic;
+        self.font_ligatures = font_ligatures;
+        self.line_height = line_height;
+
         // Core decides the colours (the chosen theme, or what the terminal config or system
         // appearance says for `auto`); this window only reports which appearance it is in.
         let appearance = self
@@ -67,23 +81,29 @@ impl App {
                 winit::window::Theme::Dark => "dark",
                 winit::window::Theme::Light => "light",
             });
+        if let Some(appearance) = appearance {
+            self.os_dark = appearance == "dark";
+        }
         let resolved = self.call("theme.resolve", json!({"appearance": appearance}));
         if let Some(error) = resolved["error"].as_str() {
             self.result = Some((format!("Theme: {error}"), Instant::now()));
         }
-        self.shell_palette = resolved["source"] == "shell";
+        let shell_palette = resolved["source"] == "shell";
         let theme = serde_json::from_value::<Theme>(resolved["theme"].clone())
             .unwrap_or_else(|_| Theme::seyal_dark());
-        let sessions_theme = (!self.shell_palette).then_some(theme);
-        self.current_theme = theme;
-        self.themed_sessions.clear();
-        let sessions: HashSet<String> =
-            self.views.iter().map(|view| view.session.clone()).collect();
-        for id in sessions {
-            if self.set_session_theme(&id, sessions_theme) {
-                self.themed_sessions.insert(id);
+        if self.current_theme != theme || self.shell_palette != shell_palette {
+            let sessions_theme = (!shell_palette).then_some(theme);
+            self.current_theme = theme;
+            self.shell_palette = shell_palette;
+            self.themed_sessions.clear();
+            let sessions: HashSet<_> = self.views.iter().map(|view| view.session.clone()).collect();
+            for id in sessions {
+                if self.set_session_theme(&id, sessions_theme) {
+                    self.themed_sessions.insert(id);
+                }
             }
         }
+        self.force_dirty = true;
         self.cursor_blink_setting = cursor_blink;
         self.cursor_visible = true;
         self.last_cursor_blink = Instant::now();
@@ -92,10 +112,16 @@ impl App {
             "underline" => CursorStyle::Underline,
             _ => CursorStyle::Block,
         };
-        if let Some(window) = self.window.clone() {
+        if (font_changed || self.cell == (1.0, 1.0))
+            && let Some(window) = self.window.clone()
+        {
             self.resize(window.inner_size(), window.scale_factor() as f32);
         }
     }
+    pub(super) fn chrome_colors(&self) -> ChromeColors {
+        self.appearance.colors(self.os_dark, self.os_high_contrast)
+    }
+
     /// Shows the first config problem (a "config issue" note); the rest are in `config check`.
     pub(super) fn config_note(&mut self) {
         let issues = self.call("config.issues", json!({}));

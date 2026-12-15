@@ -1,60 +1,25 @@
 use super::{
     App, Overlay, PaneView, Value, active_workspace_tabs,
     agent_ui::Dot,
+    appearance::{HeaderDensity, Status},
     gpu::{UiColor, UiScene, UiShape, UiText},
     scene::{
-        PANE_CONTROL_COUNT, PANE_CONTROL_SIZE, Point, Rect, TITLE_HEIGHT, contains,
+        HEADER_HEIGHT, PANE_CONTROL_COUNT, PANE_CONTROL_SIZE, Point, Rect, TITLE_HEIGHT, contains,
         pane_control_columns,
     },
     tabstrip::{CLOSE_SIZE, TAB_GAP, TAB_HEIGHT, TAB_MAX_WIDTH, TAB_MIN_WIDTH, TAB_Y, tab_title},
 };
 use seyal_protocol::screen::Rgb;
 
-#[derive(Clone, Copy)]
-pub(super) struct ChromeColors {
-    pub canvas: UiColor,
-    pub bar: UiColor,
-    pub surface: UiColor,
-    pub border: UiColor,
-    pub text: UiColor,
-    pub muted: UiColor,
-    pub accent: UiColor,
-    /// An agent that needs the person.
-    pub danger: UiColor,
-    focus: UiColor,
-}
+pub(super) use super::appearance::ChromeColors;
 
+#[cfg(any(feature = "embedded", test))]
 impl ChromeColors {
     pub(crate) fn new(Rgb(r, g, b): Rgb, high_contrast: bool) -> Self {
-        if u16::from(r) + u16::from(g) + u16::from(b) > 400 {
-            Self {
-                canvas: [232, 235, 241, 255],
-                bar: [242, 244, 248, 255],
-                surface: [255, 255, 255, 255],
-                border: [205, 211, 223, 255],
-                text: [32, 40, 55, 255],
-                muted: [86, 98, 119, 255],
-                accent: [34, 91, 175, 255],
-                danger: [196, 43, 43, 255],
-                focus: [124, 159, 213, 255],
-            }
-        } else {
-            Self {
-                canvas: [23, 25, 31, 255],
-                bar: [29, 31, 38, 255],
-                surface: [41, 45, 55, 255],
-                border: [53, 58, 70, 255],
-                text: [238, 240, 245, 255],
-                muted: [159, 169, 185, 255],
-                accent: [132, 182, 253, 255],
-                danger: [240, 98, 98, 255],
-                focus: if high_contrast {
-                    [132, 182, 253, 255]
-                } else {
-                    [78, 109, 155, 255]
-                },
-            }
-        }
+        super::appearance::Appearance::default().colors(
+            u16::from(r) + u16::from(g) + u16::from(b) <= 400,
+            high_contrast,
+        )
     }
 }
 
@@ -129,6 +94,7 @@ pub(super) enum Icon {
     Sidebar,
     Terminal,
     Folder,
+    TabLayout,
     ChevronRight,
     ChevronDown,
     Attention,
@@ -188,6 +154,11 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
         Icon::Folder => {
             shape(scene, [x - 7.0, y - 5.5, 7.0, 5.0], 1.5, NONE, color);
             shape(scene, [x - 7.0, y - 3.5, 14.0, 9.0], 2.0, NONE, color);
+        }
+        Icon::TabLayout => {
+            bar(scene, [-6.0, -5.0, 12.0, 3.2]);
+            bar(scene, [-6.0, -0.7, 5.5, 5.7]);
+            bar(scene, [0.5, -0.7, 5.5, 5.7]);
         }
         Icon::Terminal => {
             frame(scene, 14.0, 12.0);
@@ -488,13 +459,7 @@ impl Toolbar {
                 );
             }
             if active {
-                shape(
-                    scene,
-                    [x + 8.0, y + h - 2.0, w - 16.0, 2.0],
-                    1.0,
-                    colors.accent,
-                    NONE,
-                );
+                shape(scene, [x, y, w, 2.0], 1.0, colors.accent, NONE);
             }
             icon(
                 scene,
@@ -515,7 +480,7 @@ impl Toolbar {
                 scene,
                 [x + 29.0, y, (w - 29.0 - reserve).max(0.0), h],
                 &title,
-                12.0,
+                colors.metrics.text_size,
                 if active { colors.text } else { colors.muted },
                 active,
             );
@@ -601,9 +566,8 @@ impl PaneControl {
 pub(super) fn header_buttons([x, y, w, h]: Rect) -> impl Iterator<Item = (Rect, PaneControl)> {
     let size = PANE_CONTROL_SIZE;
     let columns = pane_control_columns(w);
-    let rows = PANE_CONTROL_COUNT.div_ceil(columns);
     let margin = (w - columns as f32 * size).clamp(0.0, 6.0);
-    let top = ((h - rows as f32 * size) * 0.5).max(0.0);
+    let top = ((HEADER_HEIGHT - size) * 0.5).max(0.0);
     PaneControl::ALL
         .into_iter()
         .enumerate()
@@ -656,13 +620,25 @@ pub(super) fn card(
     body: UiColor,
     focused: bool,
 ) {
-    shape(
-        scene,
-        bounds,
-        10.0,
-        body,
-        if focused { colors.focus } else { colors.border },
-    );
+    if bounds[2] <= 0.0 || bounds[3] <= 0.0 {
+        return;
+    }
+    scene.shape(UiShape {
+        rect: bounds,
+        fill: body,
+        border: if focused { colors.focus } else { colors.border },
+        border_width: Some(colors.metrics.border),
+        radii: [colors.metrics.pane_radius; 4],
+        ..Default::default()
+    });
+}
+
+#[derive(Default)]
+pub(super) struct HeaderText<'a> {
+    pub title: &'a str,
+    pub cwd: Option<&'a str>,
+    pub process: Option<&'a str>,
+    pub status: Option<Status>,
 }
 
 pub(super) fn header(
@@ -670,15 +646,33 @@ pub(super) fn header(
     app: &App,
     view: &PaneView,
     bounds: Rect,
-    title: &str,
-    cwd: Option<&str>,
+    text: HeaderText<'_>,
     colors: ChromeColors,
 ) {
+    let HeaderText {
+        title,
+        cwd,
+        process,
+        status,
+    } = text;
     let [x, y, w, h] = bounds;
-    if w < 24.0 || h < 14.0 {
+    if w < PANE_CONTROL_SIZE || h < 14.0 {
         return;
     }
+    let appearance = app.appearance;
     let focused = view.pane == app.focused;
+    let border = colors.metrics.border.min(w * 0.5).min(h * 0.5);
+    let radius = (colors.metrics.pane_radius - border).max(0.0);
+    scene.shape(UiShape {
+        rect: [x + border, y + border, w - 2.0 * border, h - border],
+        fill: if focused {
+            colors.focused_header
+        } else {
+            colors.pane_header
+        },
+        radii: [radius, radius, 0.0, 0.0],
+        ..Default::default()
+    });
     let pane = app.geometry().pane(view.rect);
     let pointer = app.pane_pointer(view, &pane, app.logical_pointer());
     let zoomed = app.zoomed(&view.pane);
@@ -687,7 +681,7 @@ pub(super) fn header(
     for (rect, control) in header_buttons(bounds) {
         right = right.min(rect[0] - 4.0);
         if matches!(app.overlay, Overlay::None | Overlay::Work) && contains(rect, pointer) {
-            shape(scene, rect, 6.0, colors.surface, NONE);
+            shape(scene, rect, colors.metrics.radius, colors.surface, NONE);
         }
         icon(
             scene,
@@ -696,56 +690,164 @@ pub(super) fn header(
             color,
         );
     }
-    if right - x < 26.0 {
-        return;
-    }
-    icon(scene, [x + 16.0, y + h * 0.5], Icon::Terminal, color);
-    let info = app.agent_status.get(&view.pane);
-    if let Some(dot) = pane_dot(app, &view.pane) {
-        super::agent_ui::draw_dot(
+    let first_line = HEADER_HEIGHT.max(colors.metrics.text_size + 5.0).min(h);
+    let title_x = x + 29.0;
+    if right - x >= 26.0 {
+        icon(
             scene,
-            [right - 16.0, y + h * 0.5 - 4.0, 8.0, 8.0],
-            dot,
+            [x + 16.0, y + HEADER_HEIGHT.min(h) * 0.5],
+            Icon::Terminal,
+            color,
+        );
+    }
+    let process = process.filter(|_| appearance.show_process);
+    let status = status.filter(|_| appearance.show_status);
+    let title_size = colors.metrics.text_size;
+    let detail_size = title_size - 1.0;
+    if appearance.header == HeaderDensity::Minimal {
+        let has_details = process.is_some() || status.is_some();
+        let detail_x = if has_details && right - title_x >= 56.0 {
+            title_x
+                + (title.chars().count() as f32 * title_size * 0.55 + 10.0)
+                    .min((right - title_x) * 0.52)
+        } else {
+            right
+        };
+        label(
+            scene,
+            [title_x, y, detail_x - title_x, first_line],
+            title,
+            title_size,
+            colors.text,
+            true,
+        );
+        pane_detail(
+            scene,
+            [detail_x, y, right - detail_x, first_line],
+            None,
+            process,
+            status,
+            appearance,
+            colors,
+        );
+    } else {
+        label(
+            scene,
+            [title_x, y, right - title_x, first_line],
+            title,
+            title_size,
+            colors.text,
+            true,
+        );
+        let row_height = appearance.header_detail_height();
+        let control_rows = PANE_CONTROL_COUNT.div_ceil(pane_control_columns(w));
+        let mut detail_y = y + first_line + (control_rows - 1) as f32 * PANE_CONTROL_SIZE;
+        let cwd = cwd.filter(|_| appearance.show_cwd);
+        let detail_x = title_x.min(x + 8.0 + w * 0.25);
+        let detail_width = x + w - 8.0 - detail_x;
+        if appearance.header == HeaderDensity::Detailed && appearance.show_cwd {
+            if let Some(cwd) = cwd {
+                label(
+                    scene,
+                    [
+                        detail_x,
+                        detail_y,
+                        detail_width,
+                        row_height.min(y + h - detail_y),
+                    ],
+                    cwd,
+                    detail_size,
+                    colors.muted,
+                    false,
+                );
+            }
+            detail_y += row_height;
+        }
+        pane_detail(
+            scene,
+            [
+                detail_x,
+                detail_y,
+                detail_width,
+                row_height.min(y + h - detail_y),
+            ],
+            cwd.filter(|_| appearance.header == HeaderDensity::Compact),
+            process,
+            status,
+            appearance,
             colors,
         );
     }
-    let title = info.map_or(title, |(agent, _, _)| agent);
-    let detail = match (cwd, info) {
-        (Some(cwd), Some((_, state, source))) => format!("{cwd}  ·  {state} ({source})"),
-        (Some(cwd), None) => cwd.to_owned(),
-        (None, Some((_, state, source))) => format!("{state} ({source})"),
-        (None, None) => String::new(),
-    };
-    let left = x + 29.0;
-    let available = (right - left).max(0.0);
-    // A narrow header gives all its room to the title; the cwd and agent detail return with width.
-    let detail_start = if detail.is_empty() || available < 110.0 {
-        right
-    } else {
-        left + (title.chars().take(23).count() as f32 * 6.6 + 8.0).min(available * 0.55)
-    };
-    label(
-        scene,
-        [left, y, detail_start - left - 3.0, h],
-        title,
-        12.0,
-        colors.text,
-        true,
-    );
-    label(
-        scene,
-        [detail_start, y, right - detail_start, h],
-        &detail,
-        11.5,
-        colors.muted,
-        false,
-    );
     shape(
         scene,
-        [x + 8.0, y + h - 1.0, w - 16.0, 1.0],
+        [x + border, y + h - border, w - 2.0 * border, border],
         0.0,
         colors.border,
         NONE,
+    );
+}
+
+fn pane_detail(
+    scene: &mut UiScene,
+    bounds: Rect,
+    cwd: Option<&str>,
+    process: Option<&str>,
+    status: Option<Status>,
+    appearance: super::appearance::Appearance,
+    colors: ChromeColors,
+) {
+    let [mut x, y, w, h] = bounds;
+    if w <= 0.0 || h <= 0.0 {
+        return;
+    }
+    let right = x + w;
+    let detail_size = colors.metrics.text_size - 1.0;
+    if let Some(cwd) = cwd {
+        let width = if process.is_some() || status.is_some() {
+            (cwd.chars().count() as f32 * detail_size * 0.55 + 4.0).min(w * 0.58)
+        } else {
+            w
+        };
+        label(
+            scene,
+            [x, y, width, h],
+            cwd,
+            detail_size,
+            colors.muted,
+            false,
+        );
+        x += width + 5.0;
+    }
+    if let Some(status) = status.filter(|_| right - x >= 6.0 && h >= 6.0) {
+        let size = 6.0;
+        shape(
+            scene,
+            [x, y + (h - size) * 0.5, size, size],
+            size * 0.5,
+            colors.status_color(status),
+            NONE,
+        );
+        x += size + 5.0;
+    }
+    if appearance.show_process_icon && process.is_some() && h >= 12.0 && right - x >= 17.0 {
+        icon(scene, [x + 7.0, y + h * 0.5], Icon::Terminal, colors.muted);
+        x += 17.0;
+    }
+    let status = status
+        .filter(|_| appearance.header == HeaderDensity::Detailed)
+        .map(Status::label);
+    let detail = match (process, status) {
+        (Some(process), Some(status)) => std::borrow::Cow::Owned(format!("{process} · {status}")),
+        (Some(text), None) | (None, Some(text)) => std::borrow::Cow::Borrowed(text),
+        (None, None) => return,
+    };
+    label(
+        scene,
+        [x, y, right - x, h],
+        &detail,
+        detail_size,
+        colors.muted,
+        false,
     );
 }
 
@@ -828,7 +930,7 @@ pub(super) fn broadcast_badge(scene: &mut UiScene, header: Rect, colors: ChromeC
     }
     let rect = [
         x + hw - 4.0 * 24.0 - 12.0 - w,
-        y + (h - 18.0) * 0.5,
+        y + (HEADER_HEIGHT.min(h) - 18.0) * 0.5,
         w,
         18.0,
     ];
@@ -865,6 +967,34 @@ mod tests {
                 }));
             }
         }
+    }
+
+    #[test]
+    fn header_density_changes_content_height_without_moving_the_controls() {
+        let geometry = Geometry::new((733, 450), 1.0, (8.0, 16.0), false);
+        let mut appearance = super::super::appearance::Appearance::default();
+        let mut buttons = None;
+        let mut header_heights = Vec::new();
+        for density in [
+            HeaderDensity::Minimal,
+            HeaderDensity::Compact,
+            HeaderDensity::Detailed,
+        ] {
+            appearance.header = density;
+            let pane = geometry
+                .with_appearance(appearance)
+                .pane([0.5, 0.5, 0.5, 0.5]);
+            let current = header_buttons(pane.header).collect::<Vec<_>>();
+            assert_eq!(current.len(), 4);
+            if let Some(previous) = &buttons {
+                assert!(previous == &current);
+            }
+            buttons = Some(current);
+            header_heights.push(pane.header[3]);
+            assert!(pane.content[1] > pane.header[1] + pane.header[3]);
+            assert!(pane.content[1] + pane.content[3] <= pane.card[1] + pane.card[3]);
+        }
+        assert_eq!(header_heights, [29.0, 44.0, 59.0]);
     }
 
     #[test]

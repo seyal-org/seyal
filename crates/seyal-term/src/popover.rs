@@ -1,5 +1,5 @@
 use super::approval;
-use super::chrome::{ChromeColors, LOCAL_HOST};
+use super::chrome::LOCAL_HOST;
 use super::confirm::Layout as ConfirmLayout;
 use super::gpu::{UiColor, UiRect, UiScene, UiShape, UiText};
 use super::palette::palette_window;
@@ -128,6 +128,7 @@ fn shape(
             border,
             radii: [radius; 4],
             shadow,
+            ..Default::default()
         });
     }
 }
@@ -1129,7 +1130,7 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
         if let Some(menu) = &app.panels.workspace_menu {
             scene.start_overlay();
             scene.start_popover();
-            let colors = ChromeColors::new(app.current_theme.background, app.os_high_contrast);
+            let colors = app.chrome_colors();
             super::panels::draw_workspace_menu(scene, menu, width, height, app.selected, colors);
         }
         return;
@@ -1137,7 +1138,7 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
     if app.overlay == Overlay::Bell {
         scene.start_overlay();
         scene.start_popover();
-        let chrome = ChromeColors::new(app.current_theme.background, app.os_high_contrast);
+        let chrome = app.chrome_colors();
         super::panels::draw_bell(
             scene,
             width,
