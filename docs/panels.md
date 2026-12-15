@@ -14,16 +14,17 @@ window side; both have tests).
 | Bell: agents that need input or finished, across every workspace, with a count; click or Enter jumps there | `agent.list`, `agent.focus` | ⌘J jumps to the next blocked agent (`attention.jump`) |
 | Palette also lists your tabs and agents | `tab.activate`, `agent.focus` | ⌘⇧P / Ctrl+Shift+P |
 
-- **Workspace tree.** Each expanded workspace shows its panes directly, including panes in other
-  tabs. Click a workspace heading to expand or collapse it. Click a pane to open its workspace and
-  tab and focus the pane. The entire workspace heading toggles its branch. With sidebar focus,
-  use Left and Right to fold and unfold a workspace, and Left on a pane to select its heading.
+- **Workspace tree.** `ui.sidebar_mode` selects workspaces, tabs, or panes. By default the active
+  workspace and its active tab expand. Click the disclosure next to a workspace or tab to fold its
+  branch. Click a name to activate its workspace, tab, or pane. With sidebar focus, use Left and
+  Right to fold and unfold branches, and Left on a pane to select its tab.
   A fresh session starts in **Workspace**. New workspaces use the first available default name,
-  such as **Workspace 2**. Right-click a heading to rename or close the workspace, copy its ID, or reveal its configured local folder. Right-click a pane to rename it. Closing uses
+  such as **Workspace 2**. Right-click a heading to rename or close the workspace, copy its ID, or reveal its configured local folder. Right-click a tab or pane to rename it. The default shortcuts are
+  Ctrl+Shift+F2 for a pane, Ctrl+Shift+F3 for a tab and Ctrl+Shift+F4 for a workspace. Closing uses
   the existing confirmation with the affected workspace and shell count.
-- **Sidebar details.** A workspace shows its configured directory when available. The active
-  workspace shows the focused pane's folder and Git branch when known. Agent rows show their state
-  and workspace beneath the agent name. Agents and Background remain global.
+- **Sidebar details.** Pane rows show the executable of the PTY foreground process when known and
+  display status only when the runtime has lifecycle evidence. Hover over a pane row to see its
+  directory. Agents and Background remain global.
 - **Auto-show.** `ui.right_panel = auto` (default) shows the right panel while the focused pane has an
   agent or its repository has changes. `hidden` / `changes` / `files` pin it.
 - **Narrow windows** have no sidebar (under 700 px) and no right panel (under 980 px).

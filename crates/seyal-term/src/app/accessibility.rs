@@ -24,7 +24,7 @@ pub(super) struct AccessibleTab {
     pub(super) key: String,
     pub(super) label: String,
     pub(super) selected: bool,
-    pub(super) agent: Option<&'static str>,
+    pub(super) status: Option<&'static str>,
 }
 /// Node ids of the tab strip (below the pane id range, clear of the panels' ranges).
 const A11Y_TABS: u64 = 0x7000_C000;
@@ -402,8 +402,8 @@ pub(super) fn accessibility_tree(
             let mut node = Node::new(Role::Tab);
             node.set_label(safe_text(&tab.label, 120));
             node.set_selected(tab.selected);
-            if let Some(agent) = tab.agent {
-                node.set_description(format!("Agent {agent}"));
+            if let Some(status) = tab.status {
+                node.set_description(status);
             }
             node.add_action(Action::Click);
             nodes.push((id, node));

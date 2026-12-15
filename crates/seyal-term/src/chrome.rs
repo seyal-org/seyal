@@ -1,6 +1,5 @@
 use super::{
     App, Overlay, PaneView, Value, active_workspace, active_workspace_tabs,
-    agent_ui::Dot,
     appearance::{HeaderDensity, Status},
     gpu::{UiColor, UiScene, UiShape, UiText},
     scene::{
@@ -67,28 +66,6 @@ pub(super) const LOCAL_HOST: &str = if cfg!(target_os = "macos") {
 } else {
     "Local"
 };
-
-/// The dot of a pane's agent: its live state with the unseen flag of the activity list.
-fn pane_dot(app: &App, pane: &str) -> Option<Dot> {
-    app.panels.dot_for(pane)
-}
-
-/// The most urgent dot among the agents of a tab.
-pub(super) fn tab_agent_dot(app: &App, tab: &Value) -> Option<Dot> {
-    fn walk(app: &App, node: &Value) -> Option<Dot> {
-        if let Some(pane) = node["pane"].as_str() {
-            pane_dot(app, pane)
-        } else if node["type"] == "split" {
-            match (walk(app, &node["a"]), walk(app, &node["b"])) {
-                (Some(a), Some(b)) => Some(a.max(b)),
-                (a, b) => a.or(b),
-            }
-        } else {
-            None
-        }
-    }
-    walk(app, &tab["root"])
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Icon {
@@ -506,7 +483,10 @@ impl Toolbar {
             let [x, y, w, h] = *rect;
             let active = tab["id"] == app.tab;
             let hot = contains(*rect, pointer);
-            let agent = tab_agent_dot(app, tab);
+            let status = tab["id"]
+                .as_str()
+                .and_then(|id| app.panels.tab_status(id))
+                .filter(|_| app.appearance.show_status);
             let title = tab_title(tab, panes, active.then_some(app.focused.as_str()));
             let drop = app
                 .drop_preview
@@ -524,16 +504,22 @@ impl Toolbar {
             if active {
                 shape(scene, [x, y, w, 2.0], 1.0, colors.accent, NONE);
             }
-            icon(
-                scene,
-                [x + 15.0, y + h * 0.5],
-                Icon::Terminal,
-                if active || agent.is_some() {
-                    colors.accent
-                } else {
-                    colors.muted
-                },
-            );
+            if let Some(status) = status {
+                shape(
+                    scene,
+                    [x + 11.0, y + h * 0.5 - 3.5, 7.0, 7.0],
+                    3.5,
+                    colors.status_color(status),
+                    NONE,
+                );
+            } else {
+                icon(
+                    scene,
+                    [x + 15.0, y + h * 0.5],
+                    Icon::Terminal,
+                    if active { colors.accent } else { colors.muted },
+                );
+            }
             let reserve = if active || hot {
                 CLOSE_SIZE + 10.0
             } else {
@@ -547,14 +533,6 @@ impl Toolbar {
                 if active { colors.text } else { colors.muted },
                 active,
             );
-            if let Some(dot) = agent {
-                super::agent_ui::draw_dot(
-                    scene,
-                    [x + w - reserve - 12.0, y + h * 0.5 - 4.0, 8.0, 8.0],
-                    dot,
-                    colors,
-                );
-            }
         }
         for &(rect, ref tool) in &self.controls {
             if matches!(tool, Tool::TabClose(_)) {

@@ -649,7 +649,11 @@ impl App {
                         selected.then_some(self.focused.as_str()),
                     ),
                     selected,
-                    agent: chrome::tab_agent_dot(self, tab).map(agent_ui::Dot::word),
+                    status: self
+                        .panels
+                        .tab_status(tab["id"].as_str()?)
+                        .filter(|_| self.appearance.show_status)
+                        .map(super::appearance::Status::label),
                 })
             })
             .collect();

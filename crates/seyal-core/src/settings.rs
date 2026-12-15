@@ -95,7 +95,7 @@ pub const DEFS: &[Def] = &[
     Def {
         key: "ui.sidebar_spacing",
         kind: Kind::Int(0, 20),
-        default: || json!(3),
+        default: || json!(5),
         description: "Space between workspace navigator rows in logical points",
     },
     Def {

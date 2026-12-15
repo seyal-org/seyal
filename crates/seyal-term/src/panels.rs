@@ -32,8 +32,9 @@ const SIDEBAR_HEADING_HEIGHT: f32 = 30.0;
 const SIDEBAR_TOP_PAD: f32 = 3.0;
 const SIDEBAR_DEPTH_INSET: f32 = 12.0;
 const SIDEBAR_CHEVRON: f32 = 10.0;
-pub(super) const WORKSPACE_DISCLOSURE_END: f32 = 21.0;
-pub(super) const TAB_DISCLOSURE_END: f32 = WORKSPACE_DISCLOSURE_END + SIDEBAR_DEPTH_INSET;
+const WORKSPACE_DISCLOSURE_X: f32 = 27.0;
+pub(super) const WORKSPACE_DISCLOSURE: std::ops::Range<f32> = 20.0..33.0;
+pub(super) const TAB_DISCLOSURE_END: f32 = 21.0 + SIDEBAR_DEPTH_INSET;
 const LIST_ROW: f32 = 22.0;
 const DIFF_LINE: f32 = 15.0;
 const MAX_DIFF_LINES: usize = 4000;
@@ -52,7 +53,7 @@ impl Default for SidebarMetrics {
     fn default() -> Self {
         Self {
             padding: 7.0,
-            spacing: 3.0,
+            spacing: 5.0,
             text: 12.0,
         }
     }
@@ -1097,6 +1098,14 @@ impl PanelsState {
 
     pub(super) fn navigator_len(&self) -> usize {
         self.navigator.len()
+    }
+
+    pub(super) fn tab_status(&self, tab: &str) -> Option<Status> {
+        self.rows
+            .iter()
+            .filter(|row| row.tab == tab)
+            .filter_map(|row| row.status)
+            .max_by_key(|status| status.priority())
     }
 
     pub(super) fn navigator_focus(&self) -> usize {

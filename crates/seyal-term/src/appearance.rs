@@ -41,6 +41,16 @@ impl Status {
             Self::Idle => "Idle",
         }
     }
+
+    pub(super) fn priority(self) -> u8 {
+        match self {
+            Self::Failed => 4,
+            Self::Approval | Self::AwaitingInput => 3,
+            Self::Working => 2,
+            Self::Running | Self::Succeeded => 1,
+            Self::Idle | Self::Completed => 0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

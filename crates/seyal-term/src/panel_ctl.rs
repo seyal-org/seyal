@@ -56,7 +56,7 @@ impl App {
         self.panels.sidebar_width = cells * (174.0 / 28.0);
         self.panels.sidebar_metrics = super::panels::SidebarMetrics {
             padding: number(self, "ui.sidebar_padding", 7.0),
-            spacing: number(self, "ui.sidebar_spacing", 3.0),
+            spacing: number(self, "ui.sidebar_spacing", 5.0),
             text: self.appearance.metrics.text_size,
         };
         self.panels.pref = RightPref::parse(&setting(self, "ui.right_panel"));
@@ -807,7 +807,7 @@ impl App {
                     match self.panels.navigator.get(i) {
                         Some(NavigatorRow::Workspace(_))
                             if self.panels.tree_depth != TreeDepth::Workspaces
-                                && offset < super::panels::WORKSPACE_DISCLOSURE_END =>
+                                && super::panels::WORKSPACE_DISCLOSURE.contains(&offset) =>
                         {
                             self.toggle_workspace_disclosure(i);
                         }

@@ -23,6 +23,15 @@ and `palette-generate` / `palette-harmonious` through the pinned libghostty-vt 0
 take precedence over generated ones. Cursor colours that depend on the cell and other UI-specific options are
 outside the terminal colour import. [Ghostty colour option reference](https://ghostty.org/docs/config/reference#palette)
 
+**Appearance** is independent of the terminal palette. Set `ui.appearance` to `system`, `light` or `dark`.
+`ui.light_palette` selects Light or Sand. `ui.dark_palette` selects Graphite or Aurora. Use `ui.accent`,
+`ui.workspace_colors` and the `ui.status_*` keys to override the supplied colours.
+`ui.pane_header` selects `minimal`, `compact` or `detailed`. The `ui.show_*` settings control header metadata.
+Use `ui.text_size`, `ui.sidebar_width`, `ui.sidebar_padding`, `ui.sidebar_spacing`, `ui.pane_padding`,
+`ui.pane_gap`, `ui.border_width`, `ui.corner_radius` and `ui.pane_radius` to adjust the interface.
+Use `term.font_size` to size the terminal text. `--window-size WIDTHxHEIGHT` starts the window at a specific size
+in logical points.
+
 **Colour queries**: OSC 10/11/12/4 are answered by the VT engine from the active theme (bounded, junk ignored). New
 sessions get the theme before the program's first byte, plus `COLORFGBG` (vim reads it; vim does not query this terminal).
 Limit: `COLORFGBG` is fixed when the session starts.

@@ -150,18 +150,8 @@ pub(in crate::app) fn navigator_rows(
             let status = ids
                 .iter()
                 .filter_map(|id| live.get(id.as_str())?.status)
-                .filter_map(|status| {
-                    let severity = match status {
-                        Status::Failed => 4,
-                        Status::Approval | Status::AwaitingInput => 3,
-                        Status::Working => 2,
-                        Status::Running | Status::Succeeded => 1,
-                        _ => return None,
-                    };
-                    Some((severity, status))
-                })
-                .max_by_key(|&(severity, _)| severity)
-                .map(|(_, status)| status);
+                .filter(|status| status.priority() > 0)
+                .max_by_key(|status| status.priority());
             out.push(NavigatorRow::Tab(TabRow {
                 id: tab_id.to_owned(),
                 title: tabstrip::tab_title(tab, pane_values, tab["focus"].as_str()),

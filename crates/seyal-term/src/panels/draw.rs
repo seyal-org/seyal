@@ -66,7 +66,6 @@ fn draw_workspace(
     colors: ChromeColors,
 ) {
     let [x, y, w, h] = rect;
-    let compact = depth == TreeDepth::Workspaces;
     highlight(
         scene,
         rect,
@@ -76,52 +75,41 @@ fn draw_workspace(
         colors,
         colors.workspace_selection,
     );
-    let swatch = colors.workspace_color(workspace.index);
-    let title_x = if compact {
-        if workspace.active {
-            shape(
-                scene,
-                [x + 1.0, y + 5.0, 2.5, h - 10.0],
-                1.25,
-                colors.accent,
-                NONE,
-            );
-        }
+    if workspace.active {
         shape(
             scene,
-            [x + 10.0, y + (h - 11.0) * 0.5, 13.0, 11.0],
-            3.0,
-            swatch,
+            [x + 1.0, y + 5.0, 2.5, h - 10.0],
+            1.25,
+            colors.accent,
             NONE,
         );
-        x + 32.0
-    } else {
+    }
+    let swatch = colors.workspace_color(workspace.index);
+    shape(
+        scene,
+        [x + 10.0, y + (h - 11.0) * 0.5, 13.0, 11.0],
+        3.0,
+        swatch,
+        NONE,
+    );
+    if depth != TreeDepth::Workspaces {
         disclosure(
             scene,
-            x + SIDEBAR_CHEVRON,
+            x + WORKSPACE_DISCLOSURE_X,
             y + h * 0.5,
             workspace.expanded,
-            colors.sidebar_text,
+            colors.sidebar_muted,
         );
-        icon(scene, [x + 27.0, y + h * 0.5], Icon::Folder, swatch);
-        x + 39.0
-    };
-    let count = if compact {
-        workspace.tab_count.to_string()
-    } else if workspace.tab_count == 1 {
-        "1 tab".to_owned()
-    } else {
-        format!("{} tabs", workspace.tab_count)
-    };
+    }
     label(
         scene,
-        [title_x, y, x + w - title_x - 42.0, h],
+        [x + 34.0, y, w - 55.0, h],
         &workspace.name,
         colors.metrics.text_size,
         colors.sidebar_text,
         true,
     );
-    trailing_count(scene, rect, &count, colors, 7.0);
+    trailing_count(scene, rect, &workspace.tab_count.to_string(), colors, 7.0);
 }
 
 fn trailing_count(
@@ -236,15 +224,7 @@ pub(in crate::app) fn draw_sidebar(
                 );
             }
             NavigatorRow::Tab(tab) => {
-                highlight(
-                    scene,
-                    r,
-                    tab.active,
-                    keyed,
-                    pointer,
-                    colors,
-                    colors.workspace_selection,
-                );
+                highlight(scene, r, false, keyed, pointer, colors, colors.surface);
                 if state.tree_depth == TreeDepth::Panes {
                     disclosure(
                         scene,
@@ -277,15 +257,16 @@ pub(in crate::app) fn draw_sidebar(
                 }
             }
             NavigatorRow::Pane(pane) => {
-                highlight(
-                    scene,
-                    r,
-                    pane.focused,
-                    keyed,
-                    pointer,
-                    colors,
-                    colors.selection,
-                );
+                highlight(scene, r, false, keyed, pointer, colors, colors.surface);
+                if pane.focused {
+                    shape(
+                        scene,
+                        [x + 1.0, y + 6.0, 2.0, h - 12.0],
+                        1.0,
+                        colors.accent,
+                        NONE,
+                    );
+                }
                 icon(scene, [x + 12.0, mid], Icon::Terminal, colors.sidebar_muted);
                 let status = pane.status.filter(|_| appearance.show_status);
                 let process = pane.process.as_deref().filter(|_| appearance.show_process);
