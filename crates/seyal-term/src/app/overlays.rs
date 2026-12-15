@@ -39,10 +39,12 @@ impl App {
         self.set_overlay(Overlay::None);
         self.overlay = Overlay::None;
         self.popover_transition = None;
-        self.action(
-            "workspace.create",
-            json!({"name":DEFAULT_WORKSPACE_NAME,"focus":true,"unique_name":true}),
-        );
+        let mut tab = json!({"name":"Terminal"});
+        if self.snapshot_mode {
+            tab["argv"] = json!(["/bin/sh", "-i"]);
+        }
+        let workspace = json!({"name":DEFAULT_WORKSPACE_NAME,"focus":true,"unique_name":true});
+        self.open_terminal(tab, Some(workspace));
         self.sync();
     }
 
@@ -291,7 +293,12 @@ impl App {
             .map(|a| a["run"].clone())
         {
             self.set_overlay(Overlay::None);
-            self.action(run["action"].as_str().unwrap_or(""), run["params"].clone());
+            let method = run["action"].as_str().unwrap_or("");
+            if self.proxy.is_some() {
+                self.launch_action(method.to_owned(), run["params"].clone());
+            } else {
+                self.action(method, run["params"].clone());
+            }
             return;
         }
         let focused_agent = self.agent_status.get(&self.focused).map(|a| a.0.clone());

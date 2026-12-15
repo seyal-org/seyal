@@ -13,6 +13,7 @@ pub use portable_pty::Child;
 
 pub struct Pty {
     master: Box<dyn MasterPty + Send>,
+    cell_size: Option<(u32, u32)>,
 }
 
 pub struct Spawned {
@@ -103,6 +104,7 @@ pub fn spawn(
     Ok(Spawned {
         pty: Pty {
             master: pair.master,
+            cell_size: None,
         },
         reader,
         writer,
@@ -126,8 +128,27 @@ impl Pty {
         self.master.process_group_leader()
     }
 
-    pub fn resize(&self, cols: u16, rows: u16) -> Result<()> {
-        self.master.resize(size(cols, rows))
+    pub fn resize(&mut self, cols: u16, rows: u16) -> Result<()> {
+        self.resize_with_cell_size(cols, rows, None)
+    }
+
+    pub(crate) fn resize_with_cell_size(
+        &mut self,
+        cols: u16,
+        rows: u16,
+        cell: Option<(u32, u32)>,
+    ) -> Result<()> {
+        let cell_size = cell.or(self.cell_size);
+        let mut dimensions = size(cols, rows);
+        if let Some((width, height)) = cell_size {
+            let pixels =
+                |count, cell: u32| u16::try_from(u32::from(count) * cell).unwrap_or(u16::MAX);
+            dimensions.pixel_width = pixels(dimensions.cols, width);
+            dimensions.pixel_height = pixels(dimensions.rows, height);
+        }
+        self.master.resize(dimensions)?;
+        self.cell_size = cell_size;
+        Ok(())
     }
 }
 
@@ -177,8 +198,8 @@ mod adopted {
             let ws = libc::winsize {
                 ws_row: size.rows,
                 ws_col: size.cols,
-                ws_xpixel: 0,
-                ws_ypixel: 0,
+                ws_xpixel: size.pixel_width,
+                ws_ypixel: size.pixel_height,
             };
             // SAFETY: valid descriptor owned by `self`; `ws` is a live winsize for the call.
             let rc = unsafe { libc::ioctl(self.0.as_raw_fd(), libc::TIOCSWINSZ as _, &ws) };
@@ -279,12 +300,20 @@ mod adopted {
 /// Takes over a terminal master whose child `pid` keeps running (live handoff).
 pub fn adopt(fd: std::os::fd::OwnedFd, pid: i32, cols: u16, rows: u16) -> Result<Spawned> {
     let master = adopted::Master(std::sync::Arc::new(fd));
-    let _ = master.resize(size(cols, rows));
-    let master: Box<dyn MasterPty + Send> = Box::new(master);
-    let reader = master.try_clone_reader()?;
-    let writer = master.take_writer()?;
+    let cell_size = master.get_size().ok().and_then(|size| {
+        let width = size.pixel_width.checked_div(size.cols)?;
+        let height = size.pixel_height.checked_div(size.rows)?;
+        (width > 0 && height > 0).then_some((u32::from(width), u32::from(height)))
+    });
+    let mut pty = Pty {
+        master: Box::new(master),
+        cell_size,
+    };
+    let _ = pty.resize(cols, rows);
+    let reader = pty.master.try_clone_reader()?;
+    let writer = pty.master.take_writer()?;
     Ok(Spawned {
-        pty: Pty { master },
+        pty,
         reader,
         writer,
         child: Box::new(adopted::Adopted(pid)),

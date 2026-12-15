@@ -66,8 +66,45 @@ impl App {
 
     /// Looks at the panes, the focused pane's repository and folder again.
     pub(super) fn refresh_panels(&mut self) {
+        let Some(proxy) = self.proxy.clone() else {
+            let state = self.call("panel.state", json!({}));
+            self.apply_panel_state(state);
+            return;
+        };
+        if self.panels.refreshing {
+            self.panels.refresh_again = true;
+            return;
+        }
+        self.panels.refreshing = true;
+        let rt = self.rt.clone();
+        std::thread::spawn(move || {
+            let state = rt
+                .call_background("panel.state", json!({}))
+                .unwrap_or_default();
+            let _ = proxy.send_event(UserEvent::PanelState(state));
+        });
+    }
+
+    pub(super) fn panel_state_finished(&mut self, state: Value) {
+        self.panels.refreshing = false;
+        if std::mem::take(&mut self.panels.refresh_again) {
+            self.refresh_panels();
+            return;
+        }
+        // The service can switch tabs or panes before its corresponding layout event gets here.
+        // Wait for that refresh before using these rows for focus or file operations.
+        self.panels.refreshed = Some(Instant::now());
+        let focused = state["focused"]["pane"].as_str();
+        if state["tab"].as_str().unwrap_or("") == self.tab
+            && focused.is_none_or(|pane| pane == self.focused)
+            && state["rows"].is_array()
+        {
+            self.apply_panel_state(state);
+        }
+    }
+
+    fn apply_panel_state(&mut self, state: Value) {
         let before = self.panel_plan();
-        let state = self.call("panel.state", json!({}));
         if state["rows"].is_array() {
             let rows = pane_rows(&state);
             let activity = parse_activity(&state);
@@ -80,37 +117,7 @@ impl App {
                 self.force_dirty = true;
             }
         }
-        let navigator = navigator_rows(&self.last_layout, &self.panels.rows);
-        let changed = navigator != self.panels.navigator;
-        if changed {
-            let selection = if self.panels.focus == Some(PanelFocus::Sidebar) {
-                let index = self.panels.sidebar_sel;
-                if let Some(row) = self.panels.navigator.get(index) {
-                    navigator.iter().position(|next| next.same_target(row))
-                } else {
-                    Some(navigator.len() + index - self.panels.navigator.len())
-                }
-            } else {
-                None
-            };
-            self.panels.navigator = navigator;
-            self.panels.sidebar_sel = selection.unwrap_or_else(|| self.panels.navigator_focus());
-            self.force_dirty = true;
-        } else if self.panels.focus != Some(PanelFocus::Sidebar) {
-            self.panels.sidebar_sel = self.panels.navigator_focus();
-        }
-        if changed
-            && self.panels.sidebar_sel < self.panels.navigator_len()
-            && let Some(rect) = self.geometry().left_panel
-        {
-            let visible = self.panels.activity_view(rect).0.visible;
-            self.panels.sidebar_first = keep_visible(
-                self.panels.sidebar_first,
-                self.panels.sidebar_sel,
-                visible,
-                self.panels.navigator_len(),
-            );
-        }
+        self.refresh_navigator();
         self.panels.refreshed = Some(Instant::now());
         self.mark_focused_seen();
         let focus = self.panels.focused_row().cloned();
@@ -157,6 +164,41 @@ impl App {
         self.clamp_panel_scroll();
     }
 
+    /// Projects the current layout using the pane metadata already available to the window.
+    pub(super) fn refresh_navigator(&mut self) {
+        let navigator = navigator_rows(&self.last_layout, &self.panels.rows);
+        let changed = navigator != self.panels.navigator;
+        if changed {
+            let selection = if self.panels.focus == Some(PanelFocus::Sidebar) {
+                let index = self.panels.sidebar_sel;
+                if let Some(row) = self.panels.navigator.get(index) {
+                    navigator.iter().position(|next| next.same_target(row))
+                } else {
+                    Some(navigator.len() + index - self.panels.navigator.len())
+                }
+            } else {
+                None
+            };
+            self.panels.navigator = navigator;
+            self.panels.sidebar_sel = selection.unwrap_or_else(|| self.panels.navigator_focus());
+            self.force_dirty = true;
+        } else if self.panels.focus != Some(PanelFocus::Sidebar) {
+            self.panels.sidebar_sel = self.panels.navigator_focus();
+        }
+        if changed
+            && self.panels.sidebar_sel < self.panels.navigator_len()
+            && let Some(rect) = self.geometry().left_panel
+        {
+            let visible = self.panels.activity_view(rect).0.visible;
+            self.panels.sidebar_first = keep_visible(
+                self.panels.sidebar_first,
+                self.panels.sidebar_sel,
+                visible,
+                self.panels.navigator_len(),
+            );
+        }
+    }
+
     fn request_changes(&mut self, repo: String) {
         self.panels.loading = Some(repo.clone());
         let params = json!({"path":repo});
@@ -164,7 +206,7 @@ impl App {
             let rt = self.rt.clone();
             std::thread::spawn(move || {
                 let value = rt
-                    .call("changes.get", params)
+                    .call_background("changes.get", params)
                     .unwrap_or_else(|e| json!({"error":{"message":e.message}}));
                 let _ = proxy.send_event(UserEvent::PanelChanges(repo, value));
             });
@@ -198,36 +240,20 @@ impl App {
         self.panels_resized(before);
     }
 
-    /// Ensures the focused pane's cwd and git root are in the authorized roots before listing files.
-    /// This provides default access to the pane's current context without requiring explicit
-    /// root authorization.
-    fn ensure_default_roots(&mut self) {
-        let focus = self.panels.focused_row();
-        let mut to_add = vec![];
-        if let Some(row) = focus {
-            if let Some(c) = &row.cwd {
-                to_add.push(json!(c));
-            }
-            if let Some(r) = &row.repo {
-                to_add.push(json!(r));
-            }
-        }
-        if !to_add.is_empty() {
-            let mut roots: Vec<Value> = self.call("files.roots", json!({}))["roots"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            for new_root in to_add {
-                if !roots.iter().any(|r| r == &new_root) {
-                    roots.push(new_root);
-                }
-            }
-            let _ = self.rt.call("files.roots", json!({"set":roots}));
-        }
+    fn load_files(&mut self, dir: String) {
+        self.load_files_with_root(dir, None);
     }
 
-    fn load_files(&mut self, dir: String) {
-        self.ensure_default_roots();
+    fn load_files_with_root(&mut self, dir: String, allowed: Option<String>) {
+        let roots = self
+            .panels
+            .focused_row()
+            .into_iter()
+            .flat_map(|row| [row.cwd.as_ref(), row.repo.as_ref()])
+            .flatten()
+            .chain(allowed.as_ref())
+            .map(|path| json!(path))
+            .collect();
         let files = &mut self.panels.files;
         files.dir = dir.clone();
         files.selected = 0;
@@ -235,10 +261,65 @@ impl App {
         files.entries.clear();
         files.error = None;
         files.denied = false;
-        match self.rt.call("files.list", json!({"path":dir})) {
-            Ok(v) => self.panels.files.entries = parse_entries(&v),
-            Err(e) if e.code == "denied" => self.panels.files.denied = true,
-            Err(e) => self.panels.files.error = Some(super::panels::plain(&e.message, 120)),
+        self.force_dirty = true;
+        self.panels.files_requested = Some((dir, roots));
+        self.start_files_load();
+    }
+
+    fn start_files_load(&mut self) {
+        if self.panels.files_loading {
+            return;
+        }
+        let Some((dir, to_add)) = self.panels.files_requested.take() else {
+            return;
+        };
+        let request = move |call: &mut dyn FnMut(&str, Value) -> super::backend::CallResult| {
+            // Preserve the focused pane's default access before listing the requested directory.
+            if !to_add.is_empty() {
+                let mut roots = call("files.roots", json!({}))?["roots"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                let count = roots.len();
+                for path in to_add {
+                    if !roots.contains(&path) {
+                        roots.push(path);
+                    }
+                }
+                if roots.len() != count {
+                    call("files.roots", json!({"set":roots}))?;
+                }
+            }
+            call("files.list", json!({"path":dir}))
+        };
+        self.panels.files_loading = true;
+        let requested_dir = self.panels.files.dir.clone();
+        if let Some(proxy) = self.proxy.clone() {
+            let rt = self.rt.clone();
+            std::thread::spawn(move || {
+                let result = request(&mut |method, params| rt.call_background(method, params));
+                let _ = proxy.send_event(UserEvent::FilesReady(requested_dir, result));
+            });
+        } else {
+            let result = request(&mut |method, params| self.rt.call(method, params));
+            self.finish_files(requested_dir, result);
+        }
+    }
+
+    pub(super) fn finish_files(&mut self, dir: String, result: super::backend::CallResult) {
+        self.panels.files_loading = false;
+        if self.panels.files_requested.is_some() {
+            self.start_files_load();
+            return;
+        }
+        let files = &mut self.panels.files;
+        if files.dir != dir {
+            return;
+        }
+        match result {
+            Ok(value) => files.entries = parse_entries(&value),
+            Err(e) if e.code == "denied" => files.denied = true,
+            Err(e) => files.error = Some(super::panels::plain(&e.message, 120)),
         }
         self.force_dirty = true;
     }
@@ -265,7 +346,11 @@ impl App {
     /// When the panels should look again, if they should.
     pub(super) fn panel_refresh_due(&self) -> Option<Instant> {
         let showing = self.panel_plan() != PanelPlan::default();
-        if self.window.is_none() || !self.window_focused || self.window_occluded {
+        if self.panels.refreshing
+            || self.window.is_none()
+            || !self.window_focused
+            || self.window_occluded
+        {
             return None;
         }
         let every = if showing || self.panels.right_shown() {
@@ -361,7 +446,7 @@ impl App {
             Some(NavigatorRow::Pane(pane)) => {
                 let id = pane.id.clone();
                 self.panels.focus = None;
-                self.action("pane.reveal", json!({"pane":id}));
+                self.reveal_pane(id);
             }
             None => return,
         }
@@ -371,6 +456,11 @@ impl App {
     /// Takes the person to a pane: its workspace and tab first, then the pane itself, shown
     /// even when another pane is zoomed over it.
     pub(super) fn goto_place(&mut self, place: &Place) {
+        if self.input_transition.pending && !place.tab.is_empty() {
+            self.panels.focus = None;
+            self.reveal_pane(place.pane.clone());
+            return;
+        }
         let steps = goto_actions(place, &self.panels.activity.active_workspace, &self.tab);
         for (name, params) in steps {
             self.action(name, params);
@@ -418,6 +508,9 @@ impl App {
         let Some(pane) = self.panels.focused_row().map(|r| r.pane.clone()) else {
             return;
         };
+        if pane != self.focused {
+            return;
+        }
         let changed = self.panels.seen_pane.as_deref() != Some(pane.as_str());
         if changed || self.panels.activity.unseen_pane(&pane) {
             let _ = self.rt.call("activity.seen", json!({"pane": pane}));
@@ -431,7 +524,11 @@ impl App {
             return;
         };
         let repo = self.panels.changes.repo.clone();
-        self.action("diff.view", json!({"path":repo,"file":file}));
+        if self.proxy.is_some() {
+            self.launch_action("diff.view".into(), json!({"path":repo,"file":file}));
+        } else {
+            self.action("diff.view", json!({"path":repo,"file":file}));
+        }
         self.panels.focus = None;
         self.refresh_panels();
         self.sync();
@@ -461,39 +558,18 @@ impl App {
         if entry.dir {
             self.load_files(path);
         } else if let Some(session) = self.active_session().map(str::to_owned) {
-            match self.rt.call(
+            self.terminal_input(
                 "session.insert_path",
                 json!({"session":session,"path":path}),
-            ) {
-                Ok(_) => {
-                    self.panels.focus = None;
-                    self.toast(format!(
-                        "Typed {} (press Enter in the terminal to use it)",
-                        entry.name
-                    ));
-                }
-                Err(e) => self.toast(format!("{}: {}", e.code, e.message)),
-            }
+            );
+            self.panels.focus = None;
         }
     }
 
     /// The person agreed to let the browser read this folder.
     fn allow_folder(&mut self) {
         let dir = self.panels.files.dir.clone();
-        let mut roots: Vec<Value> = self.call("files.roots", json!({}))["roots"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        if !roots.iter().any(|r| r.as_str() == Some(&dir)) {
-            roots.push(json!(dir.clone()));
-            match self.rt.call("files.roots", json!({"set":roots})) {
-                Ok(_) => {
-                    self.toast(format!("Allowed browsing {}", dir));
-                    self.load_files(dir);
-                }
-                Err(e) => self.toast(format!("{}: {}", e.code, e.message)),
-            }
-        }
+        self.load_files_with_root(dir.clone(), Some(dir));
     }
 
     // ----------------------------------------------------------- pointer

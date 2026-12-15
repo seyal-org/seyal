@@ -337,6 +337,73 @@ fn alternate_screen_1049_restores_the_primary_screen_and_cursor() {
 }
 
 #[test]
+fn resize_reports_cell_pixels_through_the_real_pty() {
+    if !std::process::Command::new("python3")
+        .args(["-c", "pass"])
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        common::skipped("no python3 to read the child PTY dimensions");
+        return;
+    }
+    let rt = Runtime::new();
+    let probe = r#"
+import fcntl, struct, sys, termios
+print("ready", flush=True)
+for query in sys.stdin:
+    rows, cols, width, height = struct.unpack("HHHH", fcntl.ioctl(0, termios.TIOCGWINSZ, bytes(8)))
+    print(f"{query.strip()}: {cols} {rows} {width} {height}", flush=True)
+"#;
+    let session = ok(
+        &rt,
+        "session.create",
+        json!({"argv":["python3","-c",probe],"cols":80,"rows":24}),
+    );
+    let sid = session["session"].as_str().unwrap();
+    let wait = |marker: &str| {
+        let out = ok(
+            &rt,
+            "session.wait",
+            json!({"session":sid,"contains":marker,"timeout_ms":20000}),
+        );
+        assert_eq!(out["matched"], true, "{out}");
+        out["text"].as_str().unwrap().to_owned()
+    };
+    wait("ready");
+    let check_size = |query: &str, expected: &str| {
+        ok(
+            &rt,
+            "session.send_text",
+            json!({"session":sid,"text":format!("{query}\n")}),
+        );
+        let screen = wait(&format!("{query}: "));
+        assert!(screen.contains(expected), "{screen}");
+    };
+    check_size("initial", "initial: 80 24 0 0");
+    for (i, (cols, rows, cell, width, height)) in [
+        (80, 24, Some((9, 18)), 720, 432),
+        (100, 40, None, 900, 720),
+        (100, 40, Some((11, 22)), 1100, 880),
+        (100, 40, Some((1024, 22)), 65535, 880),
+        (20, 10, None, 20480, 220),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut resize = json!({"session":sid,"cols":cols,"rows":rows});
+        if let Some((w, h)) = cell {
+            resize["cell_w"] = json!(w);
+            resize["cell_h"] = json!(h);
+        }
+        ok(&rt, "session.resize", resize);
+        check_size(
+            &i.to_string(),
+            &format!("{i}: {cols} {rows} {width} {height}"),
+        );
+    }
+}
+
+#[test]
 fn resize_reaches_the_program_with_sigwinch_and_exact_dimensions_and_zero_sizes_are_survived() {
     let rt = Runtime::new();
     let file = tmp("winch");

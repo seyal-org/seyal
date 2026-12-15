@@ -1,0 +1,47 @@
+---
+title: Agent automation
+description: Start, inspect, and wait for agents using Seyal's action interface.
+---
+
+The desktop CLI calls the same registry that the terminal and [MCP server](/reference/mcp/) use. In these examples, `seyal --ctl` addresses the desktop service. Use `seyalctl` with the separate headless runtime.
+
+## Find the agent and its pane
+
+Start by checking the current runtime and available actions:
+
+```sh
+seyal --ctl actions.list
+seyal --ctl agent.list
+seyal --ctl layout.get
+```
+
+Use the agent's registered name from `agent.list` when calling an `agent.*` action. A pane ID and a terminal session ID identify different targets. With multiple runtimes, add `--session NAME` immediately after `--ctl` to direct the desktop CLI to the intended runtime.
+
+## Start a tracked agent
+
+From a shell whose current directory is your project, replace `/absolute/path/to/project` with that directory. This example opens a new tab without taking focus. It assumes Claude Code is installed and available to the runtime.
+
+```sh
+seyal --ctl agent.start '{"name":"review","kind":"claude","cwd":"/absolute/path/to/project","placement":"tab","focus":false}'
+```
+
+Use `kind` for a known launch command or pass an `argv` array specifying the executable and arguments. Copy the returned agent name for later calls. For a split, use `placement: "split"` with the intended pane as `anchor` and choose `dir: "right"` or `"down"`. Inspect `seyal --ctl help agent.start` for the parameters supported by your build.
+
+## Send a prompt and observe the result
+
+Read the target's screen before sending anything. These examples use the agent named `review`:
+
+```sh
+seyal --ctl agent.read '{"agent":"review","lines":30}'
+seyal --ctl agent.prompt '{"agent":"review","text":"Inspect the current diff and summarize the changes."}'
+seyal --ctl agent.wait '{"agents":["review"],"until":["blocked","done","idle"],"timeout_ms":30000}'
+seyal --ctl agent.read '{"agent":"review","lines":30}'
+```
+
+If a person is typing, let them finish. A blocked agent needs its prompt inspected. Leave any approval decision with the person authorized to make it. If you receive `already_matched: true`, the state already matched when the wait began. Read the output to determine whether the new work has started or finished. For multiple agents, choose `mode: "any"` to return when one matches or `mode: "all"` to wait for all of them.
+
+## Take over and return control
+
+Use `agent.focus` to bring the agent's pane into view in the desktop window. Use `agent.attach` with a holder name when you want automation input held back while you work directly, then use `agent.release` with the same holder to let it resume. If you want to end the agent, inspect `agent.close_impact` first for the pane and downstream work affected.
+
+If an action times out, check the agent and its current output before retrying. Resending a prompt can submit the same work twice.

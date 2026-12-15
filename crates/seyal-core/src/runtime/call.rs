@@ -491,11 +491,10 @@ impl Runtime {
             "session.resize" => {
                 let a: Size = params(p)?;
                 let session = self.get(&a.session)?;
-                if (1..=1024).contains(&a.cell_w) && (1..=1024).contains(&a.cell_h) {
-                    session.set_cell_size(a.cell_w, a.cell_h);
-                }
+                let cell = ((1..=1024).contains(&a.cell_w) && (1..=1024).contains(&a.cell_h))
+                    .then_some((a.cell_w, a.cell_h));
                 session
-                    .resize(a.cols, a.rows)
+                    .resize_with_cell_size(a.cols, a.rows, cell)
                     .map_err(|e| err("resize_failed", e.to_string()))?;
                 Ok(Value::Null)
             }
