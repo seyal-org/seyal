@@ -509,7 +509,7 @@ impl Toolbar {
                     })
                 })
                 .flatten()
-                .map(super::display_cwd);
+                .map(|path| super::panels::plain(&super::display_cwd(path), 256));
             let drop = app
                 .drop_preview
                 .as_ref()

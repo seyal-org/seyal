@@ -1201,14 +1201,14 @@ impl App {
     /// The palette's entries for the tabs and agents there are right now: each runs a Core action.
     pub(super) fn palette_extras(&self) -> Vec<Value> {
         let mut out = Vec::new();
-        for tab in super::active_workspace_tabs(&self.last_layout) {
-            let (Some(id), name) = (
-                tab["id"].as_str(),
-                tab["name"].as_str().unwrap_or("Terminal"),
-            ) else {
+        for (index, tab) in super::active_workspace_tabs(&self.last_layout)
+            .iter()
+            .enumerate()
+        {
+            let Some(id) = tab["id"].as_str() else {
                 continue;
             };
-            let name = super::panels::plain(name, 60);
+            let name = super::panels::plain(&super::tabstrip::tab_title(tab, index), 60);
             out.push(json!({
                 "name": format!("tab: {name}"),
                 "description": format!("Switch to the tab {name} (tab.activate)"),

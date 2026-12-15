@@ -594,8 +594,16 @@ pub(super) fn filtered_session_tabs(app: &App) -> Vec<Value> {
     let query = app.query.to_lowercase();
     active_workspace_tabs(&app.last_layout)
         .iter()
-        .filter(|tab| query.is_empty() || field(tab, "name", "").to_lowercase().contains(&query))
-        .cloned()
+        .enumerate()
+        .filter_map(|(index, tab)| {
+            let title = super::tabstrip::tab_title(tab, index);
+            if !query.is_empty() && !title.to_lowercase().contains(&query) {
+                return None;
+            }
+            let mut tab = tab.clone();
+            tab["name"] = Value::String(title);
+            Some(tab)
+        })
         .collect()
 }
 

@@ -10,6 +10,7 @@ pub(crate) const CLOSE_SIZE: f32 = 18.0;
 pub(super) fn is_generic(name: &str) -> bool {
     let name = name.trim();
     matches!(name, "" | "~")
+        || name.eq_ignore_ascii_case("tab")
         || name.eq_ignore_ascii_case("terminal")
         || name.eq_ignore_ascii_case("shell")
 }
@@ -93,6 +94,7 @@ mod tests {
     #[test]
     fn numbered_tabs_keep_explicit_names_even_when_they_look_generic() {
         assert_eq!(tab_title(&json!({"name":"~"}), 0), "Terminal 1");
+        assert_eq!(tab_title(&json!({"name":"tab"}), 1), "Terminal 2");
         assert_eq!(tab_title(&json!({"name":"Terminal"}), 2), "Terminal 3");
         assert_eq!(tab_title(&json!({"name":"Build"}), 3), "Build");
         assert_eq!(

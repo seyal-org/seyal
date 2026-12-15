@@ -188,7 +188,7 @@ pub(in crate::app) fn navigator_rows(
                 workspace: id.to_owned(),
                 title: tabstrip::tab_title(tab, index),
                 directory: tabstrip::shared_directory(&tab["root"], &directory)
-                    .map(crate::app::display_cwd),
+                    .map(|path| plain(&crate::app::display_cwd(path), 256)),
                 active: selected,
                 expanded: tab_expanded,
                 pane_count: ids.len(),
