@@ -1,5 +1,5 @@
 use super::{
-    App, Overlay, PaneView, Value, active_workspace, active_workspace_tabs,
+    App, Overlay, PaneView, Value, active_workspace_tabs,
     appearance::{HeaderDensity, Status},
     gpu::{UiColor, UiScene, UiShape, UiText},
     scene::{
@@ -218,7 +218,6 @@ const NEW_TAB_WIDTH: f32 = 26.0;
 pub(super) struct Toolbar {
     controls: Vec<(Rect, Tool)>,
     tabs: Vec<(Rect, Value)>,
-    tab_count: usize,
 }
 
 impl Toolbar {
@@ -255,7 +254,6 @@ impl Toolbar {
         let tab_control_y = tab_y + (tab_height - CONTROL_HEIGHT).max(0.0) * 0.5;
         let button = NEW_TAB_WIDTH + TAB_GAP;
         let tabs = active_workspace_tabs(&app.last_layout);
-        let tab_count = tabs.len();
         let available = (tab_end - tab_start - button).max(0.0);
         let fit = |span: f32| ((span + TAB_GAP) / (TAB_MIN_WIDTH + TAB_GAP)) as usize;
         let overflow = tabs.len() > fit(available);
@@ -276,10 +274,19 @@ impl Toolbar {
                 .iter()
                 .position(|tab| tab["id"] == app.tab)
                 .unwrap_or(0);
-            let each = ((span - TAB_GAP * count.saturating_sub(1) as f32) / count as f32)
-                .min(TAB_MAX_WIDTH);
+            let extra_tabs = count.saturating_sub(1) as f32;
+            let usable = span - TAB_GAP * extra_tabs;
+            let equal = (usable / count as f32).min(TAB_MAX_WIDTH);
+            // The active tab always carries its close button. Give its title the spare width.
+            let active_width = equal.max(116.0).min(usable - TAB_MIN_WIDTH * extra_tabs);
+            let inactive_width = ((usable - active_width) / extra_tabs.max(1.0)).min(TAB_MAX_WIDTH);
             let first = active.saturating_add(1).saturating_sub(count);
             for tab in tabs.into_iter().skip(first).take(count) {
+                let each = if tab["id"] == app.tab {
+                    active_width
+                } else {
+                    inactive_width
+                };
                 let bounds = [x, tab_y, each, tab_height];
                 if let Some(id) = tab["id"].as_str() {
                     // The close button shows on the active tab and the one under the pointer.
@@ -314,7 +321,6 @@ impl Toolbar {
         Self {
             controls,
             tabs: slots,
-            tab_count,
         }
     }
 
@@ -349,32 +355,6 @@ impl Toolbar {
             colors.metrics.text_size,
             colors.text,
             true,
-        );
-        let heading = geometry.workspace_heading();
-        let [hx, hy, hw, hh] = heading;
-        shape(scene, heading, 0.0, colors.workspace_header, NONE);
-        let name = active_workspace(&app.last_layout)
-            .and_then(|workspace| workspace["name"].as_str())
-            .unwrap_or("");
-        let count = self.tab_count;
-        let count_label = format!("/ {count} tab{}", if count == 1 { "" } else { "s" });
-        let name_width = (name.chars().count() as f32 * colors.metrics.text_size * 0.54 + 6.0)
-            .min((hw - 86.0).max(0.0));
-        label(
-            scene,
-            [hx + 12.0, hy, name_width, hh],
-            name,
-            colors.metrics.text_size,
-            colors.text,
-            true,
-        );
-        label(
-            scene,
-            [hx + 12.0 + name_width, hy, hw - name_width - 20.0, hh],
-            &count_label,
-            colors.metrics.text_size - 1.0,
-            colors.muted,
-            false,
         );
         shape(scene, geometry.tab_strip(), 0.0, colors.bar, NONE);
         draw_status_line(scene, app, geometry.status_line(), colors);
@@ -522,7 +502,7 @@ impl Toolbar {
             };
             label(
                 scene,
-                [x + 29.0, y, (w - 29.0 - reserve).max(0.0), h],
+                [x + 24.0, y, (w - 24.0 - reserve).max(0.0), h],
                 &title,
                 colors.metrics.text_size,
                 if active { colors.text } else { colors.muted },
@@ -574,7 +554,7 @@ fn draw_status_line(scene: &mut UiScene, app: &App, bounds: Rect, colors: Chrome
 
 fn title_start(app: &App) -> f32 {
     if cfg!(target_os = "macos") || app.snapshot_mode {
-        70.0
+        78.0
     } else {
         12.0
     }
@@ -688,7 +668,7 @@ pub(super) fn card(
     bounds: Rect,
     colors: ChromeColors,
     body: UiColor,
-    focused: bool,
+    focus: Option<UiColor>,
 ) {
     if bounds[2] <= 0.0 || bounds[3] <= 0.0 {
         return;
@@ -696,7 +676,7 @@ pub(super) fn card(
     scene.shape(UiShape {
         rect: bounds,
         fill: body,
-        border: if focused { colors.focus } else { colors.border },
+        border: focus.unwrap_or(colors.border),
         border_width: Some(colors.metrics.border),
         radii: [colors.metrics.pane_radius; 4],
         ..Default::default()
@@ -735,11 +715,7 @@ pub(super) fn header(
     let radius = (colors.metrics.pane_radius - border).max(0.0);
     scene.shape(UiShape {
         rect: [x + border, y + border, w - 2.0 * border, h - border],
-        fill: if focused {
-            colors.focused_header
-        } else {
-            colors.pane_header
-        },
+        fill: colors.pane_header,
         radii: [radius, radius, 0.0, 0.0],
         ..Default::default()
     });
@@ -775,7 +751,10 @@ pub(super) fn header(
     let title_size = colors.metrics.text_size;
     let detail_size = title_size - 1.0;
     if appearance.header == HeaderDensity::Minimal {
-        let has_details = process.is_some() || status.is_some();
+        let cwd = cwd.filter(|_| appearance.show_cwd);
+        let process = process.filter(|process| !process.eq_ignore_ascii_case(title));
+        let status = status.filter(|status| *status != Status::Idle || process.is_some());
+        let has_details = cwd.is_some() || process.is_some() || status.is_some();
         let detail_x = if has_details && right - title_x >= 56.0 {
             title_x
                 + (title.chars().count() as f32 * title_size * 0.55 + 10.0)
@@ -794,7 +773,7 @@ pub(super) fn header(
         pane_detail(
             scene,
             [detail_x, y, right - detail_x, first_line],
-            None,
+            cwd,
             process,
             status,
             appearance,

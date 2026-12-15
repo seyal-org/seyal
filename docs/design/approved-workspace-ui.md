@@ -10,7 +10,7 @@ Measurements below are from the attachment pixels. Convert the window compositio
 | --- | --- | --- |
 | Window content | Image 3, x 70–1536, y 39–938 | 733 × 450 pt at 2× |
 | Left sidebar | Image 3, x 70–418 | 174 pt wide |
-| Title and tab areas | Image 3, y 39–107, 107–169, 169–232 | 34, 31, 31.5 pt. Reuse the existing tab controls within the horizontal tab row. |
+| Title and tab areas | Image 3, y 39–107 and 169–232 | 34 and 31.5 pt. The walkthrough revision places the existing tab row directly below the title bar. |
 | Sidebar selection | Image 3, x 84–404, y 173–230 | 7 pt inset, 29 pt high, ~5 pt radius |
 | Workspace label / tab label / pane label | Images 1, 3, 5 | System sans, approximately 12 pt semibold / 11 pt medium / 11 pt medium |
 | Tree depth and secondary type | Images 1 and 5 | Indent each depth by 12 pt. Use approximately 10 pt regular type for counts and process subtitles. |
@@ -32,11 +32,11 @@ Measurements below are from the attachment pixels. Convert the window compositio
 
 Image 3 also samples a light window bar of `#eaedf2`, workspace heading surface of `#f8fafc`, sidebar of `#f2f4f8`, focused pane header of `#e9f0fe`, unfocused pane header of `#f5f7fa`, and secondary text of `#677389`. Image 5 uses `#f2f4f8` for the tree, `#dee7f8` for the selected pane, `#0d0d0d` for tree labels and `#5d5d5d` for secondary lines. Image 1 uses separate workspace and pane selection fills, `#e2e9f6` and `#d8e3fa`.
 
-- Default workspace swatches in reference order are blue `#3662e3`, teal `#439288`, red `#ca3a31`, purple `#883ae1`. Use folder outlines in the expanded tree and the compact swatch in workspaces-only navigation.
+- Default workspace swatches in reference order are blue `#3662e3`, teal `#439288`, red `#ca3a31`, purple `#883ae1`. Use the same swatch in every mode and use its colour for the focused pane border.
 - Verified status defaults are working blue `#3662e3`, awaiting input or approval amber `#cc7c2e`, running or successful green `#4ca154`, failure red `#ca3a31`, idle grey `#97a2b6`. Unknown has no activity dot. Keep the status column right-aligned and use the existing terminal and workspace glyph vocabulary.
 - Expose System, Light and Dark appearance, palette selection, accent, workspace and status colours, UI and terminal font sizes, sidebar width, padding, spacing, border width and radii. Terminal palette selection remains independent of chrome appearance and updates live. Match compatible terminal theme files against the pinned terminal library and verify indexed and default colours end to end.
 - Use one compact left navigator. Workspaces-only shows workspace rows, tabs mode adds tab rows, and panes mode adds pane rows nested under their tab. Default to panes mode with the active workspace and active tab expanded. Disclosures operate independently of selection. Keep counts at the trailing edge and preserve scroll access to every visible row.
-- Use the workspaces-only title, swatch, trailing count, and active background in every navigator mode. Place the disclosure next to the swatch in the two expandable modes. Space the nested rows apart and use a slim focus marker on the pane row. Reserve the blue background for the workspace row.
+- Use the workspaces-only title, swatch, trailing count, and active background in every navigator mode. Put the disclosure in a separate target beside the trailing count in the two expandable modes. Use a 28 pt default row with a 4 pt gap and a slim focus marker on the pane row. Reserve the blue background for the workspace row.
 - Keep the existing tab strip controls and shortcuts. Keep the terminal icon and pane name before the existing split right, split below, maximize/restore and close cluster. Terminal bounds, independent scrollback and resize hit targets remain owned by the existing split layout.
 
 ## Names, process information and density
@@ -45,8 +45,8 @@ Workspace, tab and pane context menus and configurable keyboard shortcuts open t
 
 | Header density | First line | Second line | Third line |
 | --- | --- | --- | --- |
-| Minimal | Terminal icon, pane name, active process, existing controls | | |
-| Compact (default) | Terminal icon, pane name, existing controls | Working directory and active process | |
+| Minimal (default) | Terminal icon, pane name, working directory, process when distinct, existing controls | | |
+| Compact | Terminal icon, pane name, existing controls | Working directory and active process | |
 | Detailed | Terminal icon, pane name, existing controls | Working directory | Active process and verified status |
 
 Expose working directory, process label, process icon and status visibility. In the tree use pane name on the first line and process and verified status on the second. Keep the directory available through the detailed presentation or a tooltip. Elide long metadata before it reaches controls. Retain complete labels in accessibility text and rename fields.

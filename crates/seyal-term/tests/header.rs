@@ -92,10 +92,10 @@ fn every_pane_header_shows_its_title_in_a_crowded_grid() {
     };
     // With eight columns and no sidebar, each pane is about 160 points wide. Check title
     // pixels between the always-visible terminal icon and the controls on the first row.
-    let lit = lit_pixels(&img, 190, 29, 99, 96, 125);
+    let lit = lit_pixels(&img, 190, 29, 68, 96, 94);
     assert!(lit > 20, "the header title is missing: {lit} light pixels");
     // The focused (last) card shows the long title truncated inside its own header.
-    let lit = lit_pixels(&img, 190, 1150, 99, 1214, 125);
+    let lit = lit_pixels(&img, 190, 1150, 68, 1214, 94);
     assert!(lit > 20, "the long title is missing: {lit} light pixels");
 }
 

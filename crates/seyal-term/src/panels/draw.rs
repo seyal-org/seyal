@@ -95,7 +95,7 @@ fn draw_workspace(
     if depth != TreeDepth::Workspaces {
         disclosure(
             scene,
-            x + WORKSPACE_DISCLOSURE_X,
+            workspace_disclosure_rect(rect)[0] + 10.0,
             y + h * 0.5,
             workspace.expanded,
             colors.sidebar_muted,
@@ -103,7 +103,7 @@ fn draw_workspace(
     }
     label(
         scene,
-        [x + 34.0, y, w - 55.0, h],
+        [x + 32.0, y, w - 75.0, h],
         &workspace.name,
         colors.metrics.text_size,
         colors.sidebar_text,
@@ -166,7 +166,7 @@ pub(in crate::app) fn draw_sidebar(
         scene,
         [hx + 5.0, hy, hw - 5.0, hh],
         "Workspaces",
-        text_size + 2.0,
+        text_size + 1.0,
         colors.sidebar_text,
         true,
     );
@@ -247,7 +247,7 @@ pub(in crate::app) fn draw_sidebar(
                     scene,
                     [x + 39.0, y, w - 52.0 - inset, h],
                     &tab.title,
-                    text_size - 1.0,
+                    text_size,
                     colors.sidebar_text,
                     tab.active,
                 );
@@ -281,7 +281,7 @@ pub(in crate::app) fn draw_sidebar(
                 let inset = 25.0;
                 let text_width = w - inset - 16.0;
                 let title_rect = if info.is_some() {
-                    [x + inset, y + 2.0, text_width, h * 0.5]
+                    [x + inset, y + 1.0, text_width, h * 0.5]
                 } else {
                     [x + inset, y, text_width, h]
                 };
@@ -289,14 +289,14 @@ pub(in crate::app) fn draw_sidebar(
                     scene,
                     title_rect,
                     &pane.title,
-                    text_size - 1.0,
+                    text_size,
                     colors.sidebar_text,
                     pane.focused,
                 );
                 if let Some(info) = info {
                     label(
                         scene,
-                        [x + inset, mid + 1.0, text_width, h * 0.5 - 2.0],
+                        [x + inset, mid, text_width, h * 0.5 - 1.0],
                         &info,
                         text_size - 2.0,
                         colors.sidebar_muted,

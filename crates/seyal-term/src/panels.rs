@@ -28,12 +28,11 @@ pub(super) const SIDEBAR_MIN_WINDOW: f32 = 700.0;
 pub(super) const RIGHT_MIN_WINDOW: f32 = 980.0;
 const NONE: UiColor = [0; 4];
 
-const SIDEBAR_HEADING_HEIGHT: f32 = 30.0;
+const SIDEBAR_HEADING_HEIGHT: f32 = 28.0;
 const SIDEBAR_TOP_PAD: f32 = 3.0;
 const SIDEBAR_DEPTH_INSET: f32 = 12.0;
 const SIDEBAR_CHEVRON: f32 = 10.0;
-const WORKSPACE_DISCLOSURE_X: f32 = 27.0;
-pub(super) const WORKSPACE_DISCLOSURE: std::ops::Range<f32> = 20.0..33.0;
+const WORKSPACE_DISCLOSURE_INSET: f32 = 32.0;
 pub(super) const TAB_DISCLOSURE_END: f32 = 21.0 + SIDEBAR_DEPTH_INSET;
 const LIST_ROW: f32 = 22.0;
 const DIFF_LINE: f32 = 15.0;
@@ -53,7 +52,7 @@ impl Default for SidebarMetrics {
     fn default() -> Self {
         Self {
             padding: 7.0,
-            spacing: 5.0,
+            spacing: 4.0,
             text: 12.0,
         }
     }
@@ -760,26 +759,27 @@ pub(super) fn sidebar_layout_with(
 ) -> SidebarLayout {
     let [x, y, w, h] = rect;
     let pad = metrics.padding;
-    let row_height = metrics.text * 2.0 + 8.0;
+    let row_height = metrics.text * 2.0 + 4.0;
     let pitch = row_height + metrics.spacing;
+    let heading_height = SIDEBAR_HEADING_HEIGHT.max(metrics.text + 8.0);
+    let rows_top = y + heading_height + 5.0;
     let inner = (w - 2.0 * pad).max(0.0);
     let header = [
         x + pad,
         y + SIDEBAR_TOP_PAD,
         (inner - 28.0).max(0.0),
-        SIDEBAR_HEADING_HEIGHT,
+        heading_height,
     ];
     let add = [
         x + w - pad - 25.0,
         y + SIDEBAR_TOP_PAD,
         25.0,
-        SIDEBAR_HEADING_HEIGHT,
+        heading_height,
     ];
-    let label = [x + pad, y + 35.0, inner, 12.0];
+    let label = [x + pad, rows_top, inner, 12.0];
     let bottom = y + h - 8.0;
-    let compact_top = y + 35.0;
     let gap = 14.0;
-    let room = (bottom - compact_top - gap).max(0.0);
+    let room = (bottom - rows_top - gap).max(0.0);
     let activity_lines = if show_activity {
         let preferred = ((room * 0.4) / ACT_LINE).floor().max(3.0);
         let available = ((room - pitch) / ACT_LINE).floor().max(0.0);
@@ -789,7 +789,6 @@ pub(super) fn sidebar_layout_with(
     };
     let act_h = activity_lines * ACT_LINE;
     let act_top = bottom - act_h;
-    let rows_top = compact_top;
     let visible = ((act_top - gap - rows_top) / pitch).floor().max(0.0) as usize;
     let first = first.min(row_count.saturating_sub(visible));
     let rows = (first..row_count)
@@ -810,6 +809,15 @@ pub(super) fn sidebar_layout_with(
         visible,
         activity: [x + pad, act_top, inner, act_h],
     }
+}
+
+pub(super) fn workspace_disclosure_rect([x, y, width, height]: Rect) -> Rect {
+    [
+        x + width - WORKSPACE_DISCLOSURE_INSET - 10.0,
+        y,
+        20.0,
+        height,
+    ]
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

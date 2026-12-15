@@ -97,6 +97,9 @@ impl App {
         let geometry = self.geometry();
         let [_, _, logical_width, logical_height] = geometry.viewport;
         let colors = self.chrome_colors();
+        let pane_focus_color = self.last_layout["model"]["active_workspace"]
+            .as_u64()
+            .map_or(colors.focus, |index| colors.workspace_color(index as usize));
         let mut underlay = UiScene::default();
         let mut chrome = UiScene::default();
         chrome::shape(&mut underlay, geometry.viewport, 0.0, colors.canvas, [0; 4]);
@@ -169,7 +172,7 @@ impl App {
                 } else {
                     snap.screen.background
                 }),
-                view.pane == self.focused,
+                (view.pane == self.focused).then_some(pane_focus_color),
             );
             let model_pane = self.last_layout["model"]["panes"]
                 .as_array()

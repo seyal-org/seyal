@@ -55,8 +55,8 @@ impl Status {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum HeaderDensity {
-    Minimal,
     #[default]
+    Minimal,
     Compact,
     Detailed,
 }
@@ -118,7 +118,7 @@ impl Default for Appearance {
             workspaces: [0x3662e3, 0x439288, 0xca3a31, 0x883ae1].map(color),
             statuses: [0x3662e3, 0xcc7c2e, 0x4ca154, 0xca3a31, 0x97a2b6].map(color),
             metrics: Metrics::default(),
-            header: HeaderDensity::Compact,
+            header: HeaderDensity::Minimal,
             show_cwd: true,
             show_process: true,
             show_process_icon: false,
@@ -187,9 +187,9 @@ impl Appearance {
                 pane_radius: number("ui.pane_radius", defaults.metrics.pane_radius),
             },
             header: match text("ui.pane_header") {
-                Some("minimal") => HeaderDensity::Minimal,
+                Some("compact") => HeaderDensity::Compact,
                 Some("detailed") => HeaderDensity::Detailed,
-                _ => HeaderDensity::Compact,
+                _ => HeaderDensity::Minimal,
             },
             show_cwd: enabled("ui.show_pane_cwd", defaults.show_cwd),
             show_process: enabled("ui.show_process", defaults.show_process),
@@ -241,7 +241,6 @@ impl Appearance {
             text: palette.text,
             muted: palette.muted,
             sidebar: palette.sidebar,
-            workspace_header: palette.workspace_header,
             sidebar_text: palette.sidebar_text,
             sidebar_muted: palette.sidebar_muted,
             selection,
@@ -258,11 +257,6 @@ impl Appearance {
                 palette.focus
             },
             pane_header: palette.pane_header,
-            focused_header: if self.accent.is_some() {
-                tint(palette.pane_header, accent, if dark { 14 } else { 8 })
-            } else {
-                palette.focused_header
-            },
             workspaces: self.workspaces,
             statuses: self.statuses,
             metrics: self.metrics,
@@ -280,7 +274,6 @@ pub(super) struct ChromeColors {
     pub text: UiColor,
     pub muted: UiColor,
     pub sidebar: UiColor,
-    pub workspace_header: UiColor,
     pub sidebar_text: UiColor,
     pub sidebar_muted: UiColor,
     pub selection: UiColor,
@@ -289,7 +282,6 @@ pub(super) struct ChromeColors {
     pub danger: UiColor,
     pub focus: UiColor,
     pub pane_header: UiColor,
-    pub focused_header: UiColor,
     workspaces: [UiColor; 4],
     statuses: [UiColor; 5],
     pub metrics: Metrics,
@@ -319,7 +311,6 @@ struct Palette {
     text: UiColor,
     muted: UiColor,
     sidebar: UiColor,
-    workspace_header: UiColor,
     sidebar_text: UiColor,
     sidebar_muted: UiColor,
     selection: UiColor,
@@ -327,7 +318,6 @@ struct Palette {
     accent: UiColor,
     focus: UiColor,
     pane_header: UiColor,
-    focused_header: UiColor,
 }
 
 const LIGHT: Palette = Palette {
@@ -338,7 +328,6 @@ const LIGHT: Palette = Palette {
     text: color(0x364153),
     muted: color(0x677389),
     sidebar: color(0xf2f4f8),
-    workspace_header: color(0xf8fafc),
     sidebar_text: color(0x0d0d0d),
     sidebar_muted: color(0x5d5d5d),
     selection: color(0xdee7f8),
@@ -346,7 +335,6 @@ const LIGHT: Palette = Palette {
     accent: color(0x3662e3),
     focus: color(0x6f94e6),
     pane_header: color(0xf5f7fa),
-    focused_header: color(0xe9f0fe),
 };
 
 const GRAPHITE: Palette = Palette {
@@ -357,7 +345,6 @@ const GRAPHITE: Palette = Palette {
     text: color(0xdee4ee),
     muted: color(0xa8b3c7),
     sidebar: color(0x242a33),
-    workspace_header: color(0x242a33),
     sidebar_text: color(0xdee4ee),
     sidebar_muted: color(0xa8b3c7),
     selection: color(0x38455d),
@@ -365,7 +352,6 @@ const GRAPHITE: Palette = Palette {
     accent: color(0x8aa9f9),
     focus: color(0x8aa9f9),
     pane_header: color(0x191c22),
-    focused_header: color(0x263143),
 };
 
 const SAND: Palette = Palette {
@@ -376,7 +362,6 @@ const SAND: Palette = Palette {
     text: color(0x4f463c),
     muted: color(0x716454),
     sidebar: color(0xefeae1),
-    workspace_header: color(0xf6f1e8),
     sidebar_text: color(0x4f463c),
     sidebar_muted: color(0x716454),
     selection: color(0xe7dac5),
@@ -384,7 +369,6 @@ const SAND: Palette = Palette {
     accent: color(0xa85923),
     focus: color(0xa85923),
     pane_header: color(0xfffcf6),
-    focused_header: color(0xf4ead9),
 };
 
 const AURORA: Palette = Palette {
@@ -395,7 +379,6 @@ const AURORA: Palette = Palette {
     text: color(0xd9e4ee),
     muted: color(0xa4b5c7),
     sidebar: color(0x1e2b3a),
-    workspace_header: color(0x1e2b3a),
     sidebar_text: color(0xd9e4ee),
     sidebar_muted: color(0xa4b5c7),
     selection: color(0x2c474c),
@@ -403,7 +386,6 @@ const AURORA: Palette = Palette {
     accent: color(0x68d1bf),
     focus: color(0x68d1bf),
     pane_header: color(0x131c27),
-    focused_header: color(0x20363d),
 };
 
 const fn color(hex: u32) -> UiColor {

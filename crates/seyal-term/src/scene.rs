@@ -4,10 +4,9 @@ pub(super) type Rect = [f32; 4];
 pub(super) type Point = [f32; 2];
 
 pub(super) const TITLE_HEIGHT: f32 = 34.0;
-const WORKSPACE_HEADING_HEIGHT: f32 = 31.0;
 const TAB_STRIP_HEIGHT: f32 = 31.0;
 const STATUS_HEIGHT: f32 = 21.0;
-pub(super) const TABS_TOP: f32 = TITLE_HEIGHT + WORKSPACE_HEADING_HEIGHT;
+pub(super) const TABS_TOP: f32 = TITLE_HEIGHT;
 pub(super) const GRID_TOP: f32 = TABS_TOP + TAB_STRIP_HEIGHT;
 pub(super) const HEADER_HEIGHT: f32 = 29.0;
 pub(super) const PANE_CONTROL_SIZE: f32 = 24.0;
@@ -106,16 +105,6 @@ impl Geometry {
         }
         self.workspace = [left, top, (right - left).max(0.0), height];
         self
-    }
-
-    pub(super) fn workspace_heading(self) -> Rect {
-        let top = TITLE_HEIGHT.min(self.viewport[3]);
-        [
-            self.workspace[0],
-            top,
-            self.workspace[2],
-            (TABS_TOP.min(self.viewport[3]) - top).max(0.0),
-        ]
     }
 
     pub(super) fn tab_strip(self) -> Rect {

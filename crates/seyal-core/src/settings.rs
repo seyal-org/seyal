@@ -95,7 +95,7 @@ pub const DEFS: &[Def] = &[
     Def {
         key: "ui.sidebar_spacing",
         kind: Kind::Int(0, 20),
-        default: || json!(5),
+        default: || json!(4),
         description: "Space between workspace navigator rows in logical points",
     },
     Def {
@@ -167,7 +167,7 @@ pub const DEFS: &[Def] = &[
     Def {
         key: "ui.pane_header",
         kind: Kind::Choice(&["minimal", "compact", "detailed"]),
-        default: || json!("compact"),
+        default: || json!("minimal"),
         description: "Pane-header density",
     },
     Def {

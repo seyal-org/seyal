@@ -8,9 +8,9 @@
   {"snapshot":"docs/screens/keys/move-edge.png"},
   {"mouse":"move","x":800,"y":520,"mods":["cmd"],"mods_after":true},
   {"snapshot":"docs/screens/keys/move-center.png"},
-  {"mouse":"move","x":780,"y":80,"mods":["cmd"],"mods_after":true},
+  {"mouse":"move","x":780,"y":49,"mods":["cmd"],"mods_after":true},
   {"snapshot":"docs/screens/keys/move-newtab.png"},
-  {"mouse":"up","x":780,"y":80,"mods":["cmd"]},
+  {"mouse":"up","x":780,"y":49,"mods":["cmd"]},
   {"wait_ms":200},
   {"snapshot":"docs/screens/keys/move-newtab-done.png"}
 ]
