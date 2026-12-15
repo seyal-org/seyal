@@ -283,6 +283,7 @@ mod tests {
         assert_eq!(stale.code, "resize_denied");
         let current = rt.call("session.list", json!({})).unwrap();
         assert_eq!(current[0]["resize_owner"], "window-incumbent");
+        assert_eq!(current[0]["guarded_resize_owner"], true);
     }
 
     #[test]

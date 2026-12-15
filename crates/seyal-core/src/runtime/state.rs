@@ -452,6 +452,7 @@ impl Runtime {
                     item["origin"] = json!(md.origin.unwrap_or("created"));
                     item["note"] = json!(md.note);
                     item["resize_owner"] = json!(md.resize_owner);
+                    item["guarded_resize_owner"] = json!(true);
                 }
                 v
             })),

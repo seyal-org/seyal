@@ -793,6 +793,7 @@ fn resize_terminal(
         && let Ok(sessions) = call("session.list", json!({}))
         && let Some(owner) = sessions.as_array().into_iter().flatten()
             .find(|session| session["session"] == params["session"])
+            .filter(|session| session["guarded_resize_owner"] == true)
             .and_then(|session| session["resize_owner"].as_str())
         && !owner.starts_with(backend::WINDOW_CLIENT_PREFIX)
         && call("session.resize_owner", json!({
