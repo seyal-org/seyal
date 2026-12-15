@@ -899,6 +899,8 @@ fn idv(v: &serde_json::Value) -> String {
 fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
     use seyal_client::Client;
     use seyal_protocol::limits::CONTROL_FRAME_BYTES;
+    // The macOS lsof backend returns exit 1 when there are no TCP listeners.
+    let _listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
     let rt = Runtime::with_state(Some(common::unique_dir("big-state").join("layout.json")));
     let sock = common::unique_socket("big-state");
     let (r, sk) = (rt.clone(), sock.clone());
