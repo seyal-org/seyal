@@ -8,20 +8,12 @@ A Seyal window shows your workspaces and terminals. The background service owns 
 ## How terminals are organized
 
 <div class="docs-hierarchy">
-  <strong>Workspace</strong> · Project or task
-  <ol>
-    <li>
-      <strong>Tab</strong> · One layout of panes
-      <ol>
-        <li>
-          <strong>Pane</strong> · A view of a terminal
-          <ol>
-            <li><strong>Terminal session</strong> · The running shell or program</li>
-          </ol>
-        </li>
-      </ol>
-    </li>
-  </ol>
+
+- **Workspace** · Project or task
+  - **Tab** · One layout of panes
+    - **Pane** · A view of a terminal
+      - **Terminal session** · The running shell or program
+
 </div>
 
 For example, a workspace called **API** could have a **Development** tab split between a coding agent and a shell for tests, plus a **Logs** tab for the running server. You can [move a terminal to another tab](/terminal/layout/#move-a-running-terminal) while its program keeps running.

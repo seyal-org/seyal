@@ -7,12 +7,18 @@ Seyal is a terminal workspace for shells, coding agents, and the commands you ru
 
 ## Get started
 
-<ul class="docs-jump-grid">
-  <li><a href="/start/install/">Install Seyal<span>Install from Homebrew and open your first window.</span></a></li>
-  <li><a href="/start/quick-start/">Quick start<span>Open a project, split a terminal, and run a command.</span></a></li>
-  <li><a href="/start/concepts/">Concepts<span>See how workspaces, tabs, panes, and sessions fit together.</span></a></li>
-  <li><a href="/agents/">Coding agents<span>Run agents in panes and see which ones need your input.</span></a></li>
-</ul>
+<div class="docs-jump-grid">
+
+- [Install Seyal](/start/install/)\
+  Install from Homebrew and open your first window.
+- [Quick start](/start/quick-start/)\
+  Open a project, split a terminal, and run a command.
+- [Concepts](/start/concepts/)\
+  See how workspaces, tabs, panes, and sessions fit together.
+- [Coding agents](/agents/)\
+  Run agents in panes and see which ones need your input.
+
+</div>
 
 ## Everyday tasks
 

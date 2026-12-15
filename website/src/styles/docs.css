@@ -85,10 +85,17 @@ main h1 {
   padding: 1.15rem 1.3rem;
 }
 
-.docs-hierarchy ol {
+.docs-hierarchy ul {
+  list-style: none;
+}
+
+.docs-hierarchy > ul {
+  padding: 0;
+}
+
+.docs-hierarchy ul ul {
   margin-block: 0.35rem 0;
   padding-inline-start: 1.1rem;
-  list-style: none;
   border-inline-start: 1px solid var(--sl-color-hairline-light);
 }
 
@@ -96,7 +103,7 @@ main h1 {
   margin-block: 0.35rem;
 }
 
-.docs-jump-grid {
+.docs-jump-grid > ul {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
   gap: 0.75rem;
@@ -105,29 +112,30 @@ main h1 {
 }
 
 .sl-markdown-content .docs-jump-grid li {
+  position: relative;
   margin: 0;
-}
-
-.docs-jump-grid a {
-  display: block;
-  height: 100%;
   padding: 1rem 1.15rem;
   background: var(--docs-panel);
   border: 1px solid var(--sl-color-hairline-light);
   border-radius: 0.75rem;
+  color: var(--sl-color-gray-2);
+  font-size: 0.9rem;
+}
+
+.docs-jump-grid a {
   color: var(--sl-color-accent-high);
+  font-size: 1rem;
   font-weight: 650;
   text-decoration: none;
 }
 
-.docs-jump-grid a:hover {
-  border-color: var(--sl-color-accent);
+.docs-jump-grid a::after {
+  position: absolute;
+  inset: 0;
+  content: "";
 }
 
-.docs-jump-grid span {
-  display: block;
-  margin-block-start: 0.25rem;
-  color: var(--sl-color-gray-2);
-  font-size: 0.9rem;
-  font-weight: 400;
+.docs-jump-grid li:focus-within,
+.docs-jump-grid li:hover {
+  border-color: var(--sl-color-accent);
 }
