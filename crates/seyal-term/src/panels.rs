@@ -1015,7 +1015,7 @@ impl PanelsState {
             return Some(format!("{} · {branch}", row.folder));
         }
         workspace.directory.as_ref().map(|path| {
-            if super::tabstrip::cwd_name(path) == "~" {
+            if super::tabstrip::is_home_path(path) {
                 "Home".into()
             } else {
                 shorten_path(path, 36)

@@ -134,6 +134,14 @@ fn home_rows_use_a_readable_label_and_keep_custom_pane_names() {
     assert!(
         matches!(&navigator_rows(&layout, &[])[1], NavigatorRow::Pane(p) if p.title == "Notes")
     );
+    layout["model"]["panes"][0]["title_override"] = Value::Null;
+    layout["model"]["panes"][0]["cwd"] = json!("/tmp/~");
+    layout["model"]["workspaces"][0]["cwd"] = json!("/tmp/~");
+    let rows = navigator_rows(&layout, &[]);
+    assert!(
+        matches!(&rows[0], NavigatorRow::Workspace(w) if state.workspace_detail(w).as_deref() == Some("/tmp/~"))
+    );
+    assert!(matches!(&rows[1], NavigatorRow::Pane(p) if p.title == "~"));
 }
 
 #[test]

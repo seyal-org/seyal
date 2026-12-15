@@ -14,15 +14,20 @@ pub(super) fn is_generic(name: &str) -> bool {
     name.is_empty() || name.eq_ignore_ascii_case("terminal") || name.eq_ignore_ascii_case("shell")
 }
 
+pub(super) fn is_home_path(path: &str) -> bool {
+    let path = path.trim_end_matches('/');
+    path == "~"
+        || std::env::var("HOME")
+            .is_ok_and(|home| !home.is_empty() && path == home.trim_end_matches('/'))
+}
+
 /// The last path component, or `~` / `/` for a home or root directory.
 pub(super) fn cwd_name(cwd: &str) -> String {
     let trimmed = cwd.trim_end_matches('/');
     if trimmed.is_empty() {
         return "/".into();
     }
-    if let Ok(home) = std::env::var("HOME")
-        && trimmed == home.trim_end_matches('/')
-    {
+    if is_home_path(cwd) {
         return "~".into();
     }
     trimmed.rsplit('/').next().unwrap_or(trimmed).to_owned()
