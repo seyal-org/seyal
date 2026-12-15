@@ -30,7 +30,7 @@ export default defineConfig({
         },
         {
           label: 'Configure',
-          items: ['configure/configuration', 'configure/config-reference', 'configure/plugins'],
+          items: ['configure/configuration', 'configure/config-reference', 'configure/plugins', 'configure/marketplace'],
         },
         {
           label: 'Reference',
