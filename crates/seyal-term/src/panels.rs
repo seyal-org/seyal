@@ -1029,6 +1029,9 @@ impl PanelsState {
             want - usize::from(hide_background),
         );
         let fit = (layout.activity[3] / ACT_LINE).floor() as usize;
+        if fit == 0 {
+            return (layout, Vec::new(), [0, 0]);
+        }
         let (mut lines, max) = activity_window(
             &self.activity,
             agents,

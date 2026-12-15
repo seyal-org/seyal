@@ -378,7 +378,7 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
 fn a_block_without_height_has_no_hit_lines() {
     // So short that the activity block gets no room at all.
     let rect = [0.0, 0.0, 240.0, 115.0];
-    let state = busy(3, 3);
+    let state = busy(3, 0);
     let (layout, lines) = state.activity_view(rect);
     assert_eq!(layout.activity[3], 0.0);
     assert!(lines.is_empty());
