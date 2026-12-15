@@ -964,6 +964,11 @@ fn pane_context_menu_renames_the_clicked_pane_without_switching_workspaces() {
         matches!(&app.panels.navigator[*index], panels::NavigatorRow::Pane(p) if p.id == target)
     }).unwrap();
     app.pointer = (f64::from(rect[0] + 4.0), f64::from(rect[1] + 4.0));
+    app.set_overlay(Overlay::Work);
+    app.open_workspace_row_menu();
+    assert!(app.overlay == Overlay::Work);
+    app.animations = false;
+    app.set_overlay(Overlay::None);
     app.open_workspace_row_menu();
     assert!(app.overlay == Overlay::WorkspaceMenu);
     assert_eq!(

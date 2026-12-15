@@ -507,10 +507,7 @@ impl App {
     }
 
     pub(super) fn open_workspace_row_menu(&mut self) {
-        if !matches!(
-            self.overlay,
-            Overlay::None | Overlay::Work | Overlay::WorkspaceMenu
-        ) {
+        if !matches!(self.overlay, Overlay::None | Overlay::WorkspaceMenu) {
             return;
         }
         let anchor = self.logical_pointer();
