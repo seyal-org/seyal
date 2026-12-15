@@ -373,7 +373,7 @@ mod tests {
 
     #[test]
     fn textures_upload_lazily_and_the_least_recently_drawn_are_freed() {
-        let Ok((mut painter, ..)) = pollster::block_on(create_headless()) else {
+        let Ok((mut painter, ..)) = pollster::block_on(create_headless(|| {})) else {
             crate::test_support::skipped("image texture test: no GPU adapter");
             return;
         };

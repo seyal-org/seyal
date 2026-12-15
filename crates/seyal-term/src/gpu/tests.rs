@@ -140,7 +140,7 @@ fn instance_builder_preserves_cell_geometry_and_selection_colors() {
 
 #[test]
 fn pixel_scene_composites_with_positioned_terminal_on_gpu() {
-    let (mut painter, adapter, hardware) = match pollster::block_on(create_headless()) {
+    let (mut painter, adapter, hardware) = match pollster::block_on(create_headless(|| {})) {
         Ok(gpu) => gpu,
         Err(error) => {
             crate::test_support::skipped(&format!("pixel UI GPU test: {error}"));
@@ -274,7 +274,7 @@ fn approval_scene(rect: UiRect, text: &str) -> UiScene {
 /// request cannot be approved from that frame.
 #[test]
 fn approval_text_is_measured_at_start_up_and_a_cut_row_is_reported() {
-    let (mut painter, _adapter, _hardware) = match pollster::block_on(create_headless()) {
+    let (mut painter, _adapter, _hardware) = match pollster::block_on(create_headless(|| {})) {
         Ok(gpu) => gpu,
         Err(error) => {
             crate::test_support::skipped(&format!("approval GPU test: {error}"));

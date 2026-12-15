@@ -978,11 +978,7 @@ impl GpuPainter {
     }
 }
 
-pub(crate) async fn create_headless() -> Result<(GpuPainter, wgpu::AdapterInfo, bool), String> {
-    create_headless_with_device_ready(|| {}).await
-}
-
-pub(crate) async fn create_headless_with_device_ready(
+pub(crate) async fn create_headless(
     device_ready: impl FnOnce(),
 ) -> Result<(GpuPainter, wgpu::AdapterInfo, bool), String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());

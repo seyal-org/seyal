@@ -3,10 +3,9 @@ use super::*;
 pub(super) fn run_bench() -> Result<(), String> {
     let startup = Instant::now();
     let mut device_ready = startup;
-    let (mut painter, info, hardware) =
-        pollster::block_on(gpu::create_headless_with_device_ready(|| {
-            device_ready = Instant::now();
-        }))?;
+    let (mut painter, info, hardware) = pollster::block_on(create_headless(|| {
+        device_ready = Instant::now();
+    }))?;
     if !hardware {
         return Err(format!(
             "adapter {:?} is not a hardware GPU",

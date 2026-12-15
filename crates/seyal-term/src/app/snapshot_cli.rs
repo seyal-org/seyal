@@ -101,7 +101,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
     app.cursor_blink_setting = false;
     app.force_dirty = true;
     let (mut painter, info, _) =
-        pollster::block_on(create_headless()).map_err(|error| format!("no GPU: {error}"))?;
+        pollster::block_on(create_headless(|| {})).map_err(|error| format!("no GPU: {error}"))?;
     painter.set_font_size(app.font_size);
     painter.set_font_options(
         app.font_family.clone(),
