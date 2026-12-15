@@ -4,3 +4,4 @@ target/
 dist/
 /release-stats/
 __pycache__/
+/website/site/
