@@ -11,9 +11,20 @@ Install a Chromium-family browser where the Seyal runtime runs. If discovery fai
 
 Use the [CLI action catalog](/reference/cli/) or the granted [MCP tools](/reference/mcp/) to discover browser actions and their parameters.
 
-1. Open a browser session with `browser.open`.
-2. Use `browser.snapshot` to read page structure and get element references.
-3. After interacting, take another snapshot if the page has changed. Use the new references for subsequent actions.
-4. Close the browser session with `browser.close` when finished.
+Open a page and use the returned `browser` value in place of `BROWSER_ID`:
+
+```sh
+seyal --ctl browser.open '{"url":"https://example.com/"}'
+seyal --ctl browser.snapshot '{"browser":"BROWSER_ID"}'
+```
+
+The snapshot lists accessible elements and their references. Use the reference of the specific link or button you intend to click. For example, if the snapshot shows `ref=e3`:
+
+```sh
+seyal --ctl browser.click '{"browser":"BROWSER_ID","ref":"e3"}'
+seyal --ctl browser.snapshot '{"browser":"BROWSER_ID"}'
+```
+
+Take a fresh snapshot after navigation and use its new references. When finished, run `seyal --ctl browser.close '{"browser":"BROWSER_ID"}'`. If you are using the separate headless runtime, replace `seyal --ctl` with `seyalctl`.
 
 Seyal uses a temporary browser profile for each instance. Web pages and their resources can make network requests. See [privacy and data](/help/support/#local-data-and-privacy).
