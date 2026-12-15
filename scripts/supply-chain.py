@@ -236,8 +236,12 @@ def run(cmd, cwd=ROOT, env=None):
     return p.returncode, p.stdout + p.stderr
 
 
-def missing_tools():
-    return [f"{t} not found. Install: {c}" for t, c in TOOLS.items() if not shutil.which(t)]
+def missing_tools(audit=True):
+    return [
+        f"{tool} not found. Install: {command}"
+        for tool, command in TOOLS.items()
+        if (audit or tool != "cargo-audit") and not shutil.which(tool)
+    ]
 
 
 def gitleaks_history(cwd=ROOT):
@@ -256,7 +260,7 @@ def gitleaks_history(cwd=ROOT):
 
 
 def tool_gates(audit=True):
-    bad = [m for m in missing_tools() if audit or not m.startswith("cargo-audit")]
+    bad = missing_tools(audit)
     if bad:
         return bad
     gates = [
@@ -467,7 +471,7 @@ def self_test():
     results.append(("repository deny.toml policy passes", check_policy(tomllib.loads((ROOT / "deny.toml").read_text())) == [], ""))
     expect("extra source rejected without ledger", check_exceptions(with_deny({"sources": {"allow-git": ["https://example.invalid/r"]}}), {}), "source https", results)
     # tool-backed fixtures
-    miss = missing_tools()
+    miss = missing_tools(audit=False)
     if miss:
         results.append(("tool fixtures", False, "\n".join(miss)))
     else:

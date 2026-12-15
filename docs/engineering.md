@@ -30,11 +30,19 @@ Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), 
 | CI step | Local command |
 | --- | --- |
 | hygiene: file size, licences, script syntax | `make check` (also runs fmt, clippy and independence below) |
-| fmt (every file), all-target clippy `-D warnings`, `unreachable_pub`, service-only clippy, test hygiene, perf-harness selftest | `make check` (workspace; CI runs the same per package; `scripts/check-ci-parity.py` fails when `make check` runs a script or flag set CI does not) |
-| tests, hermetic | `make test` (fast) or `make test-full` (CI scope); one binary: `scripts/test.sh --release --locked -p seyal-core --test <name>` |
+| fmt (every file), all-target clippy `-D warnings`, `unreachable_pub`, service-only clippy, test hygiene, perf-harness selftest | `make check` (workspace; full CI runs the same checks; `scripts/check-ci-parity.py` fails when `make check` runs a script or flag set CI does not) |
+| tests, hermetic | `scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins` (PR and main) or `make test-full` (nightly and manual); one binary: `scripts/test.sh --release --locked -p seyal-core --test <name>` |
 | Core independence | `make check` (runs `LOCKED=1 sh scripts/check-independence.sh`) |
 
-Not mirrored by `make check`: the `package` and `soak-smoke` (`make soak-smoke`: the sustained-load scenarios, about 60 s; the flood leak soak is part of `make soak` only; see [fuzzing and soak](fuzzing.md)) jobs run on demand; `make fuzz` runs the longer deterministic fuzz campaign; `supply-chain` and `advisories` run on every push and PR in CI (`make audit` is the local equivalent). Linux (Docker, from the repository root; `rust:latest` already has python3, curl, xz and a C toolchain; fmt, file size, licences, clippy and two test binaries of seyal-core):
+Pull requests and pushes to `main` run workspace unit tests and shipped-code lints on macOS
+Arm64, with hygiene, supply-chain, and advisory checks alongside them. The full workflow runs
+nightly at 03:23 UTC on the default branch and on manual dispatch. It runs the full hermetic suite on Linux and macOS
+(x86-64 and Arm64), the protocol crate tests on Windows (x86-64 and Arm64), and the Linux
+soak smoke test (`make soak-smoke`). If the blocking checks pass, the full workflow builds,
+checksums, and uploads packages for all four Linux and macOS targets.
+
+`make audit` runs the local supply-chain and advisory checks. `make soak` includes the flood
+leak soak, and `make fuzz` runs the longer deterministic fuzz campaign. Linux (Docker, from the repository root; `rust:latest` already has python3, curl, xz and a C toolchain; fmt, file size, licences, clippy and two test binaries of seyal-core):
 
 ```sh
 docker run --rm -v "$PWD":/w:ro rust:latest sh -ec '
@@ -59,7 +67,7 @@ sh crates/seyal-core/scripts/with-zig.sh sh -c "cd /s && scripts/test.sh --relea
 2. `sudo apt-get install build-essential pkg-config python3 git tmux htop vim neovim zsh fish curl lsof fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1 xvfb`, then rustup (the pinned toolchain installs on first use; `check-independence.sh` exports it for its temporary copies). `make audit` also needs `cargo-deny`, `cargo-audit`, `gitleaks` and `actionlint`, and a git history to scan.
 3. Run the make targets above. Ubuntu's default umask is 0002. `scripts/test-runner.sh` runs every test under umask 022, but the build is yours: build with umask 022, because the daemon refuses a live handoff to a successor binary that others or the group can write (`fr_c` fails with `handoff_failed` on a binary built under 002). Do not start a run under `nohup` unless a test is known to cope with an ignored SIGHUP.
 4. `make test-cross-uid` needs passwordless `sudo` and the `nobody` user (both exist in the VM).
-5. Soak budgets in `scripts/soak.sh` were measured on macOS; see [fuzzing and soak](fuzzing.md) for the Linux figures. Hosted jobs do not start (account and runner configuration); no hosted step has run, local checks are the gate.
+5. Soak budgets in `scripts/soak.sh` were measured on macOS; see [fuzzing and soak](fuzzing.md) for the Linux figures. See [GitHub Actions](https://github.com/seyal-org/seyal/actions) for hosted results.
 
 ## Supply chain
 
@@ -67,14 +75,14 @@ The build also fetches Ghostty's source at the commit `libghostty-vt-sys` pins (
 
 | Gate | Policy | Fixture that must fail |
 | --- | --- | --- |
-| Workflows (`static`) | Actions pinned to a full SHA with a `# vX.Y.Z` comment; every job declares `permissions` (read only); no `pull_request_target`; no secrets except `GITHUB_TOKEN`; `persist-credentials: false`; cargo needs `--locked`; `actionlint` | tag/branch pin, missing or write permission, custom secret, unlocked cargo |
+| Workflows (`static`) | Actions pinned to a full SHA with a `# vX.Y.Z` comment; every job declares `permissions`; release publishing has scoped write access; no `pull_request_target`; no secrets except `GITHUB_TOKEN`; `persist-credentials: false`; cargo needs `--locked`; `actionlint` | tag/branch pin, missing or write permission, custom secret, unlocked cargo |
 | Unsafe (`static`) | Blocks only, in files listed in `scripts/unsafe-allowlist.txt`; no `unsafe fn/impl/trait/extern` in `src`; clippy still requires `// SAFETY:` | unlisted file, `unsafe fn`, stale entry |
 | Advisories | `deny.toml`: vulnerabilities, unsound, yanked and unmaintained all fail (`unmaintained = "all"`); four transitive unmaintained crates (`ttf-parser`, `zbus_names`, `zvariant*`, no upstream fix) are ignored via dated ledger entries; `deny.toml` keys and values are fixed by `check_policy` (no `skip-tree`, `clarify`, `allow-org`, `graph.exclude`, weaker severities); `cargo audit` on both lockfiles | local advisory DB hit on `libc` |
 | Licences, sources, bans | Permissive allowlist only; crates.io only (no git or other registry); wildcard versions denied; `scripts/licenses.py` stays | GPL crate, git dependency |
 | Secrets | `gitleaks git` over full history (the same tool as the commit hook) | generated token in a temp tree |
 | Exceptions | Every relaxation in `deny.toml` needs an entry in `scripts/supply-chain-exceptions.toml` with kind, id, rationale, owner and `expires` (at most 180 days out). Expired, unmatched or wildcard entries fail. None exist today. | expired, ownerless, unmatched, wildcard |
 
-`python3 -I scripts/supply-chain.py self-test` runs all fixtures (51). CI mirrors this: the `supply-chain` job is blocking and includes `cargo deny check advisories` (so a new advisory fails CI by design); only the `advisories` job (`cargo audit`, a second feed reader) is `continue-on-error`. Hosted runs are unverified. Lockfile drift fails because every cargo call is `--locked`; the toolchain is pinned in `rust-toolchain.toml`. Reporting: `SECURITY.md` (private reporting setup is pending).
+`python3 -I scripts/supply-chain.py self-test` runs all fixtures (51). CI mirrors this: the `supply-chain` job is blocking and includes `cargo deny check advisories` (so a new advisory fails CI by design); only the `advisories` job (`cargo audit`, a second feed reader) is `continue-on-error`. Lockfile drift fails because every cargo call is `--locked`; the toolchain is pinned in `rust-toolchain.toml`. Reporting: `SECURITY.md` (private reporting setup is pending).
 
 ## Review the boundaries the change touches
 

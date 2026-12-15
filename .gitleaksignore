@@ -1,0 +1,2 @@
+# Pass 7 validation checks the literal terminal completion flag final_pty_completion=true.
+4490d89fd32f96fe5ff04393a5470944c592f546:scripts/check-pass7-validation-matrix.py:generic-api-key:68

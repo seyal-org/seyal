@@ -43,10 +43,16 @@ fn revoking_a_grant_closes_its_sessions_forwards_and_host_connection_and_leaves_
         .unwrap();
     let s2 = pane["session"].as_str().unwrap().to_string();
     c.call("host.connect", json!({"host_id": h})).unwrap();
+    // Ask the OS for a free port. The fake SSH transport does not bind it.
+    let port = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
     let f = c
         .call(
             "forward.open",
-            json!({"host_id": h, "direction": "local", "listen_port": 48612, "target_port": 3000}),
+            json!({"host_id": h, "direction": "local", "listen_port": port, "target_port": 3000}),
         )
         .unwrap();
     let sessions = |c: &mut Client| -> Vec<String> {

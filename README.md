@@ -30,8 +30,10 @@ every target.
 
 Tests run with a private HOME, state directory and socket, so they never touch a running app or
 `~/.local/state/seyal-next`. Which checks a change needs, and a Linux/Docker recipe:
-[`docs/engineering.md`](docs/engineering.md). Hosted CI jobs do not start (see
-[`docs/status.md`](docs/status.md)); the local commands are the gate. Benchmarks:
+[`docs/engineering.md`](docs/engineering.md). GitHub Actions runs workspace unit tests and shipped-code lints on macOS Arm64 for pull requests
+and pushes to `main`, alongside repository hygiene and supply-chain checks. Nightly and manual runs test Linux and macOS on x86-64 and Arm64, test the wire
+protocol on Windows, and upload checksum-verified Linux and macOS packages. Maintainers handle
+release signing and publication. Benchmarks:
 [`docs/performance.md`](docs/performance.md), [`docs/perf-harness.md`](docs/perf-harness.md).
 Platforms actually run: [`docs/platforms.md`](docs/platforms.md).
 
