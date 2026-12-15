@@ -963,6 +963,21 @@ fn workspace_context_menu_targets_an_inactive_workspace_with_the_same_name() {
 }
 
 #[test]
+fn workspace_palette_dismisses_before_closing_without_a_confirmation() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.call("workspace.create", json!({"name":"Other"}));
+    app.call(
+        "settings.set",
+        json!({"key":"confirm.workspace","value":false}),
+    );
+    app.open_workspace_menu();
+    app.start_palette_action("workspace.close".into(), "{}");
+    assert!(app.overlay == Overlay::None);
+    app.refresh_layout();
+    assert_eq!(app.active_workspace_name(), "Other");
+}
+
+#[test]
 fn rename_starts_from_the_current_name() {
     let (mut app, _) = app_with_real_tabs(1);
     app.rename_workspace_prompt();

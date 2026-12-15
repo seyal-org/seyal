@@ -164,6 +164,9 @@ impl App {
         if let Some(kind) = card.remember
             && self.call("settings.get", json!({"key":format!("confirm.{kind}")}))["value"] == false
         {
+            self.set_overlay(Overlay::None);
+            self.overlay = Overlay::None;
+            self.popover_transition = None;
             self.launch_action(card.action.clone(), card.accepted_params());
             self.force_dirty = true;
             return;

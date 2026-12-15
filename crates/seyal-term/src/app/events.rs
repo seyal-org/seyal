@@ -196,6 +196,15 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
+                        && request.action == Action::ShowContextMenu
+                        && let Some(accessibility::NavigationTarget::Workspace(id)) = self
+                            .accessibility_ids
+                            .navigation_target(request.target_node) =>
+                {
+                    self.workspace_menu_for_id(id);
+                }
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
                         && self.overlay == Overlay::WorkspaceMenu
                         && matches!(request.target_node.0, 9 | 10) =>

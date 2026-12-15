@@ -386,7 +386,6 @@ pub(in crate::app) fn draw_workspace_menu(
     anchor: Point,
     width: f32,
     height: f32,
-    pointer: Point,
     selected: usize,
     colors: ChromeColors,
 ) {
@@ -397,7 +396,7 @@ pub(in crate::app) fn draw_workspace_menu(
         .zip(["Rename workspace…", "Delete workspace…"])
         .enumerate()
     {
-        if contains(rect, pointer) || selected == index {
+        if selected == index {
             shape(scene, rect, 5.0, colors.surface, NONE);
         }
         let [x, y, w, h] = rect;

@@ -521,24 +521,57 @@ impl App {
             None
         });
         if let Some(target) = target {
-            self.panels.workspace_menu = Some((target, anchor));
-            self.selected = 0;
-            self.set_overlay(Overlay::WorkspaceMenu);
+            self.show_workspace_menu(target, anchor);
         } else if self.overlay == Overlay::WorkspaceMenu {
             self.set_overlay(Overlay::None);
         }
         self.sync();
     }
 
-    pub(super) fn workspace_menu_click(&mut self) {
-        let choice = self.panels.workspace_menu.as_ref().and_then(|(_, anchor)| {
-            let [_, _, w, h] = self.geometry().viewport;
-            super::panels::workspace_menu_layout(*anchor, w, h)
-                .1
+    fn show_workspace_menu(&mut self, id: String, anchor: super::Point) {
+        self.panels.workspace_menu = Some((id, anchor));
+        self.selected = 0;
+        self.set_overlay(Overlay::WorkspaceMenu);
+    }
+
+    pub(super) fn workspace_menu_for_id(&mut self, id: String) {
+        if self.overlay != Overlay::None
+            || !self
+                .panels
+                .navigator
                 .iter()
-                .position(|rect| contains(*rect, self.logical_pointer()))
-        });
-        self.finish_workspace_menu(choice);
+                .any(|row| matches!(row, NavigatorRow::Workspace(w) if w.id == id))
+        {
+            return;
+        }
+        let Some(rect) = self.geometry().left_panel else {
+            return;
+        };
+        let layout = self.panels.activity_view(rect).0;
+        let row = layout.rows.iter().find(|(_, index)| {
+            matches!(&self.panels.navigator[*index], NavigatorRow::Workspace(w) if w.id == id)
+        }).map_or(layout.header, |(row, _)| *row);
+        self.show_workspace_menu(id, [row[0] + 15.0, row[1] + row[3]]);
+        self.sync();
+    }
+
+    fn workspace_menu_item_at_pointer(&self) -> Option<usize> {
+        let (_, anchor) = self.panels.workspace_menu.as_ref()?;
+        let [_, _, w, h] = self.geometry().viewport;
+        super::panels::workspace_menu_layout(*anchor, w, h)
+            .1
+            .iter()
+            .position(|rect| contains(*rect, self.logical_pointer()))
+    }
+
+    pub(super) fn workspace_menu_hover(&mut self) {
+        if let Some(choice) = self.workspace_menu_item_at_pointer() {
+            self.selected = choice;
+        }
+    }
+
+    pub(super) fn workspace_menu_click(&mut self) {
+        self.finish_workspace_menu(self.workspace_menu_item_at_pointer());
     }
 
     pub(super) fn workspace_menu_key(&mut self, key: &WinitKey) {
@@ -735,6 +768,18 @@ impl App {
         let mut used = true;
         let mut delta = 0i64;
         match named {
+            NamedKey::ContextMenu | NamedKey::F10
+                if focus == PanelFocus::Sidebar
+                    && (*named == NamedKey::ContextMenu || self.modifiers.shift_key()) =>
+            {
+                let Some(NavigatorRow::Workspace(workspace)) =
+                    self.panels.navigator.get(self.panels.sidebar_sel)
+                else {
+                    return false;
+                };
+                self.workspace_menu_for_id(workspace.id.clone());
+                return true;
+            }
             NamedKey::Escape => self.panels.focus = None,
             NamedKey::ArrowDown => delta = 1,
             NamedKey::ArrowUp => delta = -1,

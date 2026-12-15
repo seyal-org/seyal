@@ -319,6 +319,11 @@ pub(super) fn accessibility_tree(
     status.set_value(safe_text(announcement, 400));
     nodes.push((status_id, status));
     children.push(status_id);
+    let workspace_nodes: HashSet<_> = ids
+        .navigation
+        .iter()
+        .filter_map(|(target, &id)| matches!(target, NavigationTarget::Workspace(_)).then_some(id))
+        .collect();
     for panel in panels {
         let id = NodeId::from(panel.id);
         let mut group = Node::new(Role::List);
@@ -330,6 +335,9 @@ pub(super) fn accessibility_tree(
             node.set_label(safe_text(text, 600));
             node.set_selected(*selected);
             node.add_action(Action::Click);
+            if workspace_nodes.contains(row_id) {
+                node.add_action(Action::ShowContextMenu);
+            }
             nodes.push((row, node));
             rows.push(row);
         }

@@ -52,6 +52,9 @@ impl App {
         if old == new {
             return;
         }
+        if self.overlay == Overlay::WorkspaceMenu {
+            self.workspace_menu_hover();
+        }
         let toolbar_changed = if old[1] < TITLE_HEIGHT || new[1] < TITLE_HEIGHT {
             let toolbar = Toolbar::new(self, self.geometry().viewport[2]);
             toolbar.hit(old) != toolbar.hit(new)
