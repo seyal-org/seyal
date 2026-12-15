@@ -59,7 +59,7 @@ sh seyal-core/scripts/with-zig.sh sh -c "cd /s && scripts/test.sh --release --lo
 2. `sudo apt-get install build-essential pkg-config python3 git tmux htop vim neovim zsh fish curl lsof fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1 xvfb`, then rustup (the pinned toolchain installs on first use; `check-independence.sh` exports it for its temporary copies). `make audit` also needs `cargo-deny`, `cargo-audit`, `gitleaks` and `actionlint`, and a git history to scan.
 3. Run the make targets above. Ubuntu's default umask is 0002. `scripts/test-runner.sh` runs every test under umask 022, but the build is yours: build with umask 022, because the daemon refuses a live handoff to a successor binary that others or the group can write (`fr_c` fails with `handoff_failed` on a binary built under 002). Do not start a run under `nohup` unless a test is known to cope with an ignored SIGHUP.
 4. `make test-cross-uid` needs passwordless `sudo` and the `nobody` user (both exist in the VM).
-5. Soak budgets in `scripts/soak.sh` were measured on macOS; see [fuzzing and soak](fuzzing.md) for the Linux figures. Hosted jobs do not start (account and runner configuration); no hosted step has run, local checks are the gate.
+5. Soak budgets in `scripts/soak.sh` were measured on macOS; see [fuzzing and soak](fuzzing.md) for the Linux figures. See [GitHub Actions](https://github.com/seyal-org/seyal/actions) for hosted results.
 
 ## Supply chain
 
@@ -74,7 +74,7 @@ The build also fetches Ghostty's source at the commit `libghostty-vt-sys` pins (
 | Secrets | `gitleaks git` over full history (the same tool as the commit hook) | generated token in a temp tree |
 | Exceptions | Every relaxation in `deny.toml` needs an entry in `scripts/supply-chain-exceptions.toml` with kind, id, rationale, owner and `expires` (at most 180 days out). Expired, unmatched or wildcard entries fail. None exist today. | expired, ownerless, unmatched, wildcard |
 
-`python3 -I scripts/supply-chain.py self-test` runs all fixtures (51). CI mirrors this: the `supply-chain` job is blocking and includes `cargo deny check advisories` (so a new advisory fails CI by design); only the `advisories` job (`cargo audit`, a second feed reader) is `continue-on-error`. Hosted runs are unverified. Lockfile drift fails because every cargo call is `--locked`; the toolchain is pinned in `rust-toolchain.toml`. Reporting: `SECURITY.md` (private reporting setup is pending).
+`python3 -I scripts/supply-chain.py self-test` runs all fixtures (51). CI mirrors this: the `supply-chain` job is blocking and includes `cargo deny check advisories` (so a new advisory fails CI by design); only the `advisories` job (`cargo audit`, a second feed reader) is `continue-on-error`. Lockfile drift fails because every cargo call is `--locked`; the toolchain is pinned in `rust-toolchain.toml`. Reporting: `SECURITY.md` (private reporting setup is pending).
 
 ## Review the boundaries the change touches
 

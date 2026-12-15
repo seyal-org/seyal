@@ -30,8 +30,9 @@ every target.
 
 Tests run with a private HOME, state directory and socket, so they never touch a running app or
 `~/.local/state/seyal-next`. Which checks a change needs, and a Linux/Docker recipe:
-[`docs/engineering.md`](docs/engineering.md). Hosted CI jobs do not start (see
-[`docs/status.md`](docs/status.md)); the local commands are the gate. Benchmarks:
+[`docs/engineering.md`](docs/engineering.md). GitHub Actions runs the checks on Linux and macOS. Successful runs provide per-platform package
+artifacts with SHA-256 checksums. The macOS app bundle is ad-hoc signed. Maintainers handle
+release signing and publication. Benchmarks:
 [`docs/performance.md`](docs/performance.md), [`docs/perf-harness.md`](docs/perf-harness.md).
 Platforms actually run: [`docs/platforms.md`](docs/platforms.md).
 
