@@ -14,6 +14,7 @@ Reviewed 2026-12-15. The inventory follows English product documentation routes 
 
 - [#127](https://github.com/seyal-org/seyal/issues/127) for drafting a multiline prompt against a running agent. AGT-007 already covers submission, and WORK-020 covers task drafts.
 - [#128](https://github.com/seyal-org/seyal/issues/128) for a desktop resource view over the measurements in SEC-010.
-- [#129](https://github.com/seyal-org/seyal/issues/129) for evaluating access to existing remote tmux workspaces. SCRIPT-028 covers a local command shim.
 
 Existing items already cover multi-window and global summon (MUX-022–024), provider resume (STATE-005–008 and [#81](https://github.com/seyal-org/seyal/issues/81)), network and mobile clients (REMOTE-018/019/025/026 and [#4](https://github.com/seyal-org/seyal/issues/4)), CLI/TUI attach ([#38](https://github.com/seyal-org/seyal/issues/38)), and shared templates ([#64](https://github.com/seyal-org/seyal/issues/64)). Windows and a full desktop task board have backlog entries CORE-002 and WORK-020.
+
+Seyal uses its built-in multiplexer. Native remote attachment and reconnect belong to [#38](https://github.com/seyal-org/seyal/issues/38). The separate compatibility proposal was closed in [#129](https://github.com/seyal-org/seyal/issues/129).
