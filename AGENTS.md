@@ -28,6 +28,8 @@ Use the issue and PR for evidence. Update `docs/status.md` only when product sta
 
 ## Delivery
 
+Use the applicable contributor skill for [choosing work](.agents/skills/seyal-whats-next/SKILL.md), [planning](.agents/skills/seyal-plan/SKILL.md), [implementation](.agents/skills/seyal-implement/SKILL.md), or [independent review](.agents/skills/seyal-review/SKILL.md). Open the linked file directly if the client does not discover it.
+
 Follow [engineering checks](docs/engineering.md) for every PR and [performance qualification](docs/performance.md) at each milestone end. Run checks with isolated test state and leave running application sessions alone.
 
 Open focused PRs against the repository’s default branch. Include local test evidence and an independent review of the proposed revision. Respect branch protections. Maintainers control merges, release signing, and repository administration.
