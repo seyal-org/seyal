@@ -1,6 +1,6 @@
 #!/bin/sh
 # rustfmt --check on every Rust source file, including modules declared inside macros
-# (`runtime_modules!` in seyal-core/src/lib.rs) that `cargo fmt` does not reach.
+# (`runtime_modules!` in crates/seyal-core/src/lib.rs) that `cargo fmt` does not reach.
 set -eu
 cd "$(dirname "$0")/.."
 bad=0

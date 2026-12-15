@@ -1,6 +1,6 @@
 # Core performance budgets (SEC-012, SEC-013 core part)
 
-Test: `seyal-core/tests/bench_core.rs` (real `seyald` binary, real socket; prints figures with `--nocapture`).
+Test: `crates/seyal-core/tests/bench_core.rs` (real `seyald` binary, real socket; prints figures with `--nocapture`).
 Budgets are loose multiples of the reference run so a loaded host passes and an order-of-magnitude regression fails.
 
 | Measure | macOS arm64 (M5 Pro) | Linux aarch64 (Debian container) | Budget |

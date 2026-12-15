@@ -2,7 +2,7 @@
 # Offline install of an unpacked seyal-core archive. It copies files under a prefix and links the
 # commands; it never edits a shell profile, PATH, launch agents or any file outside the prefix.
 #   install.sh [--prefix DIR] [--dry-run]       (default prefix: $HOME/.local)
-# Layout: PREFIX/lib/seyal-core/<version>/{bin/*,INSTALLED}, PREFIX/bin/<cmd> -> that version.
+# Layout: PREFIX/lib/crates/seyal-core/<version>/{bin/*,INSTALLED}, PREFIX/bin/<cmd> -> that version.
 # A running seyald keeps running the old binary until it is restarted (seyald --stop --restart).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -24,7 +24,7 @@ sum() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$@"; else sha2
 done < SHA256SUMS) || exit 1
 ver=$(cat "$here/VERSION")
 case "$ver" in *[!A-Za-z0-9._-]*|"") echo "bad VERSION" >&2; exit 1 ;; esac
-dest="$prefix/lib/seyal-core/$ver"
+dest="$prefix/lib/crates/seyal-core/$ver"
 cmds="seyald seyalctl seyal-mcp"
 if [ "$dry" = 1 ]; then
   echo "would copy bin/* to $dest/bin and link $cmds in $prefix/bin"
@@ -41,7 +41,7 @@ for c in $cmds; do
   # Never replace something we did not install: a file or a link into another place stays.
   if [ -e "$link" ] || [ -L "$link" ]; then
     target=$(readlink "$link" 2>/dev/null || true)
-    case "$target" in "$prefix/lib/seyal-core/"*) ;; *) echo "kept existing $link (not ours); the new binary is at $dest/bin/$c" >&2; continue ;; esac
+    case "$target" in "$prefix/lib/crates/seyal-core/"*) ;; *) echo "kept existing $link (not ours); the new binary is at $dest/bin/$c" >&2; continue ;; esac
   fi
   ln -sfn "$dest/bin/$c" "$link.new.$$" && mv -f "$link.new.$$" "$link"
 done

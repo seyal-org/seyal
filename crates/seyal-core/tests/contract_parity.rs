@@ -1,6 +1,6 @@
 //! The wire contract held at both boundaries of the service: the embedded adapter
 //! (`Runtime::call`, in process) and the daemon (frames over the Unix socket). The checked-in
-//! fixture corpus (`seyal-protocol/tests/fixtures`) runs against both and must give the same typed
+//! fixture corpus (`crates/seyal-protocol/tests/fixtures`) runs against both and must give the same typed
 //! outcome; frame-level rejection, version negotiation failure and event resume are proven on the
 //! daemon and on a client that reads from a hostile or restarted peer.
 mod common;
@@ -25,7 +25,7 @@ use seyal_protocol::{Cursor, ErrorCode, EventPoll, GapReason};
 
 fn fixture(name: &str) -> Vec<Value> {
     let path = format!(
-        "{}/../seyal-protocol/tests/fixtures/{name}",
+        "{}/../crates/seyal-protocol/tests/fixtures/{name}",
         env!("CARGO_MANIFEST_DIR")
     );
     let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();

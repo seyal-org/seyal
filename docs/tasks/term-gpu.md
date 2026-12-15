@@ -1,6 +1,6 @@
 # Task: seyal-term GPU renderer (M01) — owner: codex, worktree worktrees/term-gpu, branch term-gpu
 
-Read AGENTS.md and docs/adr/0001-renderer.md first. You own `seyal-term/` only. Do not edit seyal-core
+Read AGENTS.md and docs/adr/0001-renderer.md first. You own `crates/seyal-term/` only. Do not edit seyal-core
 (report needed core changes in your final note). Do not name other terminals/products in code.
 
 Build a native terminal window:
@@ -19,4 +19,4 @@ Build a native terminal window:
 5. Targeted tests for key mapping and atlas/damage logic. Keep deps minimal; list each new dependency
    and its license in your final note.
 Commit on branch term-gpu in small commits. Run: `cd seyal-term && cargo build --release` (core needs
-`sh ../seyal-core/scripts/with-zig.sh`). Final note: <=20 lines: what works, what doesn't, bench output.
+`sh ../crates/seyal-core/scripts/with-zig.sh`). Final note: <=20 lines: what works, what doesn't, bench output.

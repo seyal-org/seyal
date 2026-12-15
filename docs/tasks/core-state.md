@@ -1,5 +1,5 @@
 # Task: seyal-core persistence/lifecycle/security P0 gaps (M02/M11) — owner: claude, worktree worktrees/core-state, branch core-state
-Read AGENTS.md, ADR-0002, docs/security.md, seyal-core/src/{runtime,server,proto,client,session,jobs,settings,layout,remote_ext,script_ext}.rs, bin/*.
+Read AGENTS.md, ADR-0002, docs/security.md, crates/seyal-core/src/{runtime,server,proto,client,session,jobs,settings,layout,remote_ext,script_ext}.rs, bin/*.
 Close these open P0 requirements (acceptance in terminal_feature_backlog.csv; mark "Partial: ..." or "Done: ..." ONLY with test evidence in tests/state.rs etc.):
 STATE-004 cold restart (restore layout, new shells, panes labelled "restored; original process ended", never claim PID continuity); STATE-008 resume safety
 (never replay terminal-output commands; fail closed); STATE-010 server stop/restart (`core.stop {if_idle?, discard?}` with explicit destructive confirm; seyald --stop/--status);

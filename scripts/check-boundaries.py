@@ -7,8 +7,8 @@
      `embedded` feature); a whole module, a glob or an unreadable group is an error. The client slice (wire contract, client, screen types and follower)
      is reached through seyal-client and seyal-protocol, never seyal-core.
   3. Entry points named in docs/architecture.md exist (file and symbol).
-  4. The VT library is named only in seyal-core/src/engine/vt, the PTY library only in
-     seyal-core/src/{pty,childenv}.rs.
+  4. The VT library is named only in crates/seyal-core/src/engine/vt, the PTY library only in
+     crates/seyal-core/src/{pty,childenv}.rs.
   6. seyal-client (typed client) depends on seyal-protocol only among Seyal crates and names
      neither seyal-core nor seyal-term.
   5. seyal-protocol (the wire contract) depends on no other Seyal crate and names no transport
@@ -41,8 +41,8 @@ EMBEDDED = {
     "seyalctl::run",
 }
 CONFINED = {  # token -> path prefixes allowed to name it
-    "libghostty_vt": ("seyal-core/src/engine/vt/",),
-    "portable_pty": ("seyal-core/src/pty.rs", "seyal-core/src/childenv.rs"),
+    "libghostty_vt": ("crates/seyal-core/src/engine/vt/",),
+    "portable_pty": ("crates/seyal-core/src/pty.rs", "crates/seyal-core/src/childenv.rs"),
 }
 PROTOCOL_FORBIDDEN = [  # token -> why the contract crate must not contain it
     (r"\bseyal_(core|term|client)\b", "names another Seyal crate"),
@@ -103,7 +103,7 @@ def term_uses(text):
 def check(root):
     errors = []
     rel = lambda p: p.relative_to(root).as_posix()
-    for m in [root / "seyal-core/Cargo.toml"]:
+    for m in [root / "crates/seyal-core/Cargo.toml"]:
         # The shared siblings: the contract, the typed client and the browser engine.
         text = m.read_text() if m.exists() else ""
         for shared in ("seyal-protocol", "seyal-client", "seyal-browser"):
@@ -114,20 +114,20 @@ def check(root):
     if (cl / "Cargo.toml").exists():
         deps = re.sub(r"seyal-protocol\s*=\s*\{\s*path\s*=\s*[\"']\.\./seyal-protocol[\"']\s*\}", "", (cl / "Cargo.toml").read_text())
         if re.search(r"seyal-(core|term)|path\s*=", deps):
-            errors.append("seyal-client/Cargo.toml: the client depends on a Seyal crate other than seyal-protocol")
+            errors.append("crates/seyal-client/Cargo.toml: the client depends on a Seyal crate other than seyal-protocol")
     for p in sorted((cl / "src").rglob("*.rs")) if cl.exists() else []:
         if re.search(r"\bseyal_(core|term)\b", re.sub(r"//[^\n]*", "", p.read_text())):
             errors.append(f"{rel(p)}: seyal-client names seyal-core or seyal-term")
     # The browser engine depends on no Seyal crate: the runtime embeds it, never the reverse.
     br = root / "seyal-browser"
     if (br / "Cargo.toml").exists() and re.search(r"seyal-(core|term|client|protocol)|path\s*=", (br / "Cargo.toml").read_text()):
-        errors.append("seyal-browser/Cargo.toml: the browser engine depends on a Seyal crate or a path")
+        errors.append("crates/seyal-browser/Cargo.toml: the browser engine depends on a Seyal crate or a path")
     for p in sorted((br / "src").rglob("*.rs")) if br.exists() else []:
         if re.search(r"\bseyal_(core|term|client|protocol)\b", re.sub(r"//[^\n]*", "", p.read_text())):
             errors.append(f"{rel(p)}: seyal-browser names another Seyal crate")
     proto = root / "seyal-protocol"
     if (proto / "Cargo.toml").exists() and re.search(r"seyal-(core|term|client)|path\s*=", (proto / "Cargo.toml").read_text()):
-        errors.append("seyal-protocol/Cargo.toml: the contract crate depends on a Seyal crate or a path")
+        errors.append("crates/seyal-protocol/Cargo.toml: the contract crate depends on a Seyal crate or a path")
     for p in sorted([*(proto / "src").rglob("*.rs"), *proto.glob("build.rs")]):
         if "target" in p.parts:
             continue
@@ -155,7 +155,7 @@ def check(root):
                     f"path (embedded adapter only, exact paths in EMBEDDED); use seyal-client / seyal-protocol for the rest"
                 )
             used |= term_uses(text)
-    if (root / "seyal-term/src").is_dir() and (root / "seyal-core/ownership.txt").exists():  # the real tree only
+    if (root / "crates/seyal-term/src").is_dir() and (root / "crates/seyal-core/ownership.txt").exists():  # the real tree only
         for path in sorted(EMBEDDED - used):
             errors.append(f"scripts/check-boundaries.py: EMBEDDED lists seyal_core::{path}, which seyal-term no longer uses; remove it")
     doc = root / "docs/architecture.md"
@@ -184,7 +184,7 @@ LOCK_ORDERS = [
     ["st.gate", "save_written", "st.persist", "sessions", "alerts", "settings", "sx.config_keys", "model", "pane_tree"],
 ]
 # Orders local to one file (the names are fields of a different struct there).
-FILE_ORDERS = {"seyal-core/src/runtime/families.rs": ["save_written", "store"]}
+FILE_ORDERS = {"crates/seyal-core/src/runtime/families.rs": ["save_written", "store"]}
 DOC_ORDERS = LOCK_ORDERS + [["more.save_written", "more.store"]]
 GUARD = re.compile(r"^\s*let (?:mut )?\w+ = (?:self|rt|rt2|runtime)\.((?:st\.|sx\.)?[a-z_]+)\.(?:locked|lock)\(\);\s*$")
 ANY_LOCK = re.compile(r"\b(?:self|rt|rt2|runtime)\.((?:st\.|sx\.)?[a-z_]+)\.(?:locked|lock)\(\)")
@@ -212,7 +212,7 @@ def lock_order_errors(files):
 
 def runtime_note_errors(root):
     doc = root / "docs/runtime.md"
-    own = root / "seyal-core/ownership.txt"
+    own = root / "crates/seyal-core/ownership.txt"
     if not doc.exists() or not own.exists():
         return []
     errors = []
@@ -227,27 +227,27 @@ def runtime_note_errors(root):
     for order in DOC_ORDERS:
         if " > ".join(order) not in text.replace("`", ""):
             errors.append(f"docs/runtime.md: the lock order {' > '.join(order)} does not match scripts/check-boundaries.py LOCK_ORDERS/DOC_ORDERS")
-    files = [(p.relative_to(root).as_posix(), p.read_text()) for p in sorted((root / "seyal-core/src").rglob("*.rs"))]
+    files = [(p.relative_to(root).as_posix(), p.read_text()) for p in sorted((root / "crates/seyal-core/src").rglob("*.rs"))]
     return errors + lock_order_errors(files)
 
 
 def self_test():
     with tempfile.TemporaryDirectory() as d:
         root = pathlib.Path(d)
-        for sub in ("seyal-core/src", "seyal-term/src", "seyal-term/tests", "seyal-protocol/src"):
+        for sub in ("crates/seyal-core/src", "crates/seyal-term/src", "crates/seyal-term/tests", "crates/seyal-protocol/src"):
             (root / sub).mkdir(parents=True)
-        (root / "seyal-core/Cargo.toml").write_text("[package]\nname = 'seyal-core'\n")
-        (root / "seyal-core/src/lib.rs").write_text("pub mod a;\n")
+        (root / "crates/seyal-core/Cargo.toml").write_text("[package]\nname = 'seyal-core'\n")
+        (root / "crates/seyal-core/src/lib.rs").write_text("pub mod a;\n")
         good = (
             "use seyal_client::Client; use seyal_protocol::screen::Screen;\nuse seyal_core::{runtime::{ActionSpec, Runtime}};\n"
             "fn f() { seyal_core::server::serve_new(p); }\n"
         )
-        (root / "seyal-term/src/main.rs").write_text(good)
+        (root / "crates/seyal-term/src/main.rs").write_text(good)
         assert [e for e in check(root) if "no longer uses" not in e] == [], check(root)
-        (root / "seyal-term/src/bad.rs").write_text("use seyal_core::{state_ext::persist};\n")
-        (root / "seyal-term/src/old.rs").write_text("use seyal_core::{client::Client, proto::ErrorBody, engine::api::Screen, screen_client::ImageFetch};\n")
-        (root / "seyal-core/src/leak.rs").write_text("use libghostty_vt::Terminal;\n")
-        (root / "seyal-term/tests/t.rs").write_text("fn f() { let _ = seyal_core::work::Store::load(None); }\n")
+        (root / "crates/seyal-term/src/bad.rs").write_text("use seyal_core::{state_ext::persist};\n")
+        (root / "crates/seyal-term/src/old.rs").write_text("use seyal_core::{client::Client, proto::ErrorBody, engine::api::Screen, screen_client::ImageFetch};\n")
+        (root / "crates/seyal-core/src/leak.rs").write_text("use libghostty_vt::Terminal;\n")
+        (root / "crates/seyal-term/tests/t.rs").write_text("fn f() { let _ = seyal_core::work::Store::load(None); }\n")
         errors = check(root)
         wanted = ["bad.rs: seyal-term uses seyal_core::state_ext", "leak.rs: names libghostty_vt",
                   "t.rs: seyal-term uses seyal_core::work"]
@@ -257,27 +257,27 @@ def self_test():
             assert any(f"old.rs: seyal-term uses seyal_core::{mod}," in e for e in errors), (mod, errors)
         assert len([e for e in errors if "no longer uses" not in e]) == 7, errors
         # Exact paths: an allowed module does not allow its other items (the mutation the old prefix rule missed).
-        (root / "seyal-term/src/deep.rs").write_text("use seyal_core::runtime::state::State;\n")
-        (root / "seyal-term/src/deep2.rs").write_text("fn f() { let _ = seyal_core::pool::Pool::new(); let _ = seyal_core::session::Other; }\n")
+        (root / "crates/seyal-term/src/deep.rs").write_text("use seyal_core::runtime::state::State;\n")
+        (root / "crates/seyal-term/src/deep2.rs").write_text("fn f() { let _ = seyal_core::pool::Pool::new(); let _ = seyal_core::session::Other; }\n")
         errors = check(root)
         for w in ["deep.rs: seyal-term uses seyal_core::runtime::state::State", "deep2.rs: seyal-term uses seyal_core::pool::Pool::new", "deep2.rs: seyal-term uses seyal_core::session::Other"]:
             assert any(w in e for e in errors), (w, errors)
-        (root / "seyal-term/src/deep.rs").unlink()
-        (root / "seyal-term/src/deep2.rs").unlink()
+        (root / "crates/seyal-term/src/deep.rs").unlink()
+        (root / "crates/seyal-term/src/deep2.rs").unlink()
         # Globs and unparsable groups are errors (and must not hang the reader).
         for i, text in enumerate(["use seyal_core::*;", "use seyal_core::{*};", "use seyal_core::{runtime::{*}};",
                                   "use seyal_core::runtime::*;", "use seyal_core::{", "use seyal_core::{runtime::Runtime, ?}"]):
-            g = root / f"seyal-term/src/glob{i}.rs"
+            g = root / f"crates/seyal-term/src/glob{i}.rs"
             g.write_text(text + "\n")
             errors = check(root)
             assert any(f"glob{i}.rs: seyal-term uses seyal_core::" in e for e in errors), (text, errors)
             g.unlink()
         # An `as` rename is read as the renamed path (not as a path named `as`).
-        (root / "seyal-term/src/ren.rs").write_text("use seyal_core::{runtime::Runtime as R, session::Session as S};\n")
+        (root / "crates/seyal-term/src/ren.rs").write_text("use seyal_core::{runtime::Runtime as R, session::Session as S};\n")
         assert not any("ren.rs" in e for e in check(root)), check(root)
-        (root / "seyal-term/src/ren.rs").write_text("use seyal_core::{runtime::Other as R};\n")
+        (root / "crates/seyal-term/src/ren.rs").write_text("use seyal_core::{runtime::Other as R};\n")
         assert any("ren.rs: seyal-term uses seyal_core::runtime::Other," in e for e in check(root)), check(root)
-        (root / "seyal-term/src/ren.rs").unlink()
+        (root / "crates/seyal-term/src/ren.rs").unlink()
         # A bare module in the allowlist itself is rejected.
         EMBEDDED.add("bare")
         try:
@@ -285,45 +285,45 @@ def self_test():
         finally:
             EMBEDDED.discard("bare")
         # A whole module is not an exact path: `use seyal_core::server;` fails.
-        (root / "seyal-term/src/whole.rs").write_text("use seyal_core::server;\n")
+        (root / "crates/seyal-term/src/whole.rs").write_text("use seyal_core::server;\n")
         assert any("whole.rs: seyal-term uses seyal_core::server," in e for e in check(root)), check(root)
-        (root / "seyal-term/src/whole.rs").unlink()
-        (root / "seyal-term/src/old.rs").unlink()
-        (root / "seyal-core/src/leak.rs").unlink()
-        (root / "seyal-term/src/bad.rs").unlink()
-        (root / "seyal-term/tests/t.rs").unlink()
+        (root / "crates/seyal-term/src/whole.rs").unlink()
+        (root / "crates/seyal-term/src/old.rs").unlink()
+        (root / "crates/seyal-core/src/leak.rs").unlink()
+        (root / "crates/seyal-term/src/bad.rs").unlink()
+        (root / "crates/seyal-term/tests/t.rs").unlink()
         # The contract crate: prose may mention a scope, code may not name a transport or authority.
-        (root / "seyal-protocol/src/lib.rs").write_text("// scopes are the service's business\npub fn f() {}\n")
-        (root / "seyal-protocol/Cargo.toml").write_text("[package]\nname = 'seyal-protocol'\n")
+        (root / "crates/seyal-protocol/src/lib.rs").write_text("// scopes are the service's business\npub fn f() {}\n")
+        (root / "crates/seyal-protocol/Cargo.toml").write_text("[package]\nname = 'seyal-protocol'\n")
         assert check(root) == [], check(root)
-        (root / "seyal-protocol/src/t.rs").write_text("use std::os::unix::net::UnixStream;\n")
-        (root / "seyal-protocol/src/a.rs").write_text("fn f(c: &Caller) {}\n")
-        (root / "seyal-protocol/src/c.rs").write_text("use seyal_core::proto;\n")
+        (root / "crates/seyal-protocol/src/t.rs").write_text("use std::os::unix::net::UnixStream;\n")
+        (root / "crates/seyal-protocol/src/a.rs").write_text("fn f(c: &Caller) {}\n")
+        (root / "crates/seyal-protocol/src/c.rs").write_text("use seyal_core::proto;\n")
         errors = check(root)
         for w in ["t.rs: seyal-protocol names a transport", "a.rs: seyal-protocol names an authority", "c.rs: seyal-protocol names another Seyal crate"]:
             assert any(w in e for e in errors), (w, errors)
-        (root / "seyal-protocol/src/d.rs").write_text("fn f() { std::thread::spawn(|| ()); let _ = std::fs::read(p); }\n")
-        (root / "seyal-protocol/src/e.rs").write_text("use std::{io, process};\n")
+        (root / "crates/seyal-protocol/src/d.rs").write_text("fn f() { std::thread::spawn(|| ()); let _ = std::fs::read(p); }\n")
+        (root / "crates/seyal-protocol/src/e.rs").write_text("use std::{io, process};\n")
         errors = check(root)
         for w in ["d.rs: seyal-protocol touches threads", "e.rs: seyal-protocol touches threads"]:
             assert any(w in e for e in errors), (w, errors)
-        (root / "seyal-protocol/Cargo.toml").write_text("[dependencies]\nseyal-core = { path = '../seyal-core' }\n")
+        (root / "crates/seyal-protocol/Cargo.toml").write_text("[dependencies]\nseyal-core = { path = '../seyal-core' }\n")
         assert any("contract crate depends" in e for e in check(root))
-        (root / "seyal-client/src").mkdir(parents=True)
-        (root / "seyal-client/Cargo.toml").write_text("[dependencies]\nseyal-protocol = { path = '../seyal-protocol' }\n")
-        (root / "seyal-client/src/lib.rs").write_text("pub fn ok() {}\n")
+        (root / "crates/seyal-client/src").mkdir(parents=True)
+        (root / "crates/seyal-client/Cargo.toml").write_text("[dependencies]\nseyal-protocol = { path = '../seyal-protocol' }\n")
+        (root / "crates/seyal-client/src/lib.rs").write_text("pub fn ok() {}\n")
         assert not any("seyal-client" in e for e in check(root)), check(root)
-        (root / "seyal-client/src/lib.rs").write_text("use seyal_core::runtime::Runtime;\n")
-        (root / "seyal-client/Cargo.toml").write_text("[dependencies]\nseyal-core = { path = '../seyal-core' }\n")
+        (root / "crates/seyal-client/src/lib.rs").write_text("use seyal_core::runtime::Runtime;\n")
+        (root / "crates/seyal-client/Cargo.toml").write_text("[dependencies]\nseyal-core = { path = '../seyal-core' }\n")
         errs = check(root)
         assert any("seyal-client names seyal-core" in e for e in errs) and any("client depends on a Seyal crate" in e for e in errs), errs
-        (root / "seyal-core/Cargo.toml").write_text("[dependencies]\nseyal-protocol = { path = '../seyal-protocol' }\nother = { path = '../x' }\n")
+        (root / "crates/seyal-core/Cargo.toml").write_text("[dependencies]\nseyal-protocol = { path = '../seyal-protocol' }\nother = { path = '../x' }\n")
         assert any("sibling path other than seyal-protocol, seyal-client and seyal-browser" in e for e in check(root))
-        (root / "seyal-core/Cargo.toml").write_text('[dependencies]\nseyal-browser = { path = "../seyal-browser", optional = true }\n')
+        (root / "crates/seyal-core/Cargo.toml").write_text('[dependencies]\nseyal-browser = { path = "../seyal-browser", optional = true }\n')
         assert not any("sibling path" in e for e in check(root)), check(root)
-        (root / "seyal-browser/src").mkdir(parents=True)
-        (root / "seyal-browser/Cargo.toml").write_text("[dependencies]\nseyal-core = { path = '../seyal-core' }\n")
-        (root / "seyal-browser/src/lib.rs").write_text("use seyal_core::runtime::Runtime;\n")
+        (root / "crates/seyal-browser/src").mkdir(parents=True)
+        (root / "crates/seyal-browser/Cargo.toml").write_text("[dependencies]\nseyal-core = { path = '../seyal-core' }\n")
+        (root / "crates/seyal-browser/src/lib.rs").write_text("use seyal_core::runtime::Runtime;\n")
         errs = check(root)
         assert any("browser engine depends on a Seyal crate" in e for e in errs) and any("seyal-browser names another Seyal crate" in e for e in errs), errs
     rev = "fn f(){\n    let m = self.model.locked();\n    let s = self.sessions.locked();\n}\n"
@@ -331,7 +331,7 @@ def self_test():
     rev2 = "fn f(){\n    let p = self.st.persist.locked();\n    let w = self.save_written.locked();\n}\n"
     assert lock_order_errors([("a.rs", rev2)]), "persist then save_written must be reported"
     rev3 = "fn f(){\n    let p = self.store.locked();\n    let w = self.save_written.locked();\n}\n"
-    assert lock_order_errors([("seyal-core/src/runtime/families.rs", rev3)]), "more: store then save_written must be reported"
+    assert lock_order_errors([("crates/seyal-core/src/runtime/families.rs", rev3)]), "more: store then save_written must be reported"
     fwd = "fn f(){\n    let s = self.sessions.locked();\n    let m = self.model.locked();\n}\n"
     assert not lock_order_errors([("a.rs", fwd)])
     print("self-test ok: allowed paths pass; state_ext, work, a stray libghostty_vt, and transport/authority/Seyal crates in the contract crate are rejected")

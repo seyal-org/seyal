@@ -4,7 +4,7 @@
 //! 1. A fake `ps` that never answers is on PATH of a child process of this test; the
 //!    process-table read the supervisor's auto-detect uses must return (empty) within the
 //!    bound, and the whole child must end long before the fake would.
-//! 2. A guard: `.output()` / `.status()` on a command in `seyal-core/src` is only allowed
+//! 2. A guard: `.output()` / `.status()` on a command in `crates/seyal-core/src` is only allowed
 //!    where listed here with a reason. Everything else goes through `childenv::run_output` or
 //!    `run_bounded` (process-group kill, deadline-bounded join, typed `timeout`).
 mod common;

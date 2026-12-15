@@ -5,10 +5,10 @@
 # Seyal crate.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
-if grep -nE 'seyal-term|\.\./' "$root/seyal-core/Cargo.toml" | grep -vE 'seyal-(protocol|client) = \{ path = "\.\./seyal-(protocol|client)" \}|seyal-browser = \{ path = "\.\./seyal-browser", optional = true \}'; then echo "core depends on a sibling other than seyal-protocol, seyal-client and seyal-browser" >&2; exit 1; fi
-if grep -nE 'seyal-(core|term)' "$root/seyal-client/Cargo.toml"; then echo "the client crate depends on core or term" >&2; exit 1; fi
-if grep -nE 'seyal-(core|term|client)|path *=' "$root/seyal-protocol/Cargo.toml"; then echo "the contract crate depends on a Seyal crate" >&2; exit 1; fi
-if grep -nE 'seyal-(core|term|client|protocol)|path *=' "$root/seyal-browser/Cargo.toml"; then echo "the browser crate depends on a Seyal crate" >&2; exit 1; fi
+if grep -nE 'seyal-term|\.\./' "$root/crates/seyal-core/Cargo.toml" | grep -vE 'seyal-(protocol|client) = \{ path = "\.\./seyal-(protocol|client)" \}|seyal-browser = \{ path = "\.\./seyal-browser", optional = true \}'; then echo "core depends on a sibling other than seyal-protocol, seyal-client and seyal-browser" >&2; exit 1; fi
+if grep -nE 'seyal-(core|term)' "$root/crates/seyal-client/Cargo.toml"; then echo "the client crate depends on core or term" >&2; exit 1; fi
+if grep -nE 'seyal-(core|term|client)|path *=' "$root/crates/seyal-protocol/Cargo.toml"; then echo "the contract crate depends on a Seyal crate" >&2; exit 1; fi
+if grep -nE 'seyal-(core|term|client|protocol)|path *=' "$root/crates/seyal-browser/Cargo.toml"; then echo "the browser crate depends on a Seyal crate" >&2; exit 1; fi
 # The copies below have no rust-toolchain.toml; without this a rustup with no default toolchain
 # (a fresh Linux install) cannot choose a cargo there.
 [ -n "${RUSTUP_TOOLCHAIN:-}" ] || RUSTUP_TOOLCHAIN=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' "$root/rust-toolchain.toml"); export RUSTUP_TOOLCHAIN
@@ -33,7 +33,7 @@ sh scripts/with-zig.sh cargo build --release ${LOCKED:+--locked}
 if cargo tree -e normal --prefix none | grep -Ei '^(wgpu|winit|gpui|metal|ash|cosmic-text|fontdb)'; then
   echo "core links graphics crates" >&2; exit 1
 fi
-[ -n "${SYNC_LOCK:-}" ] && cp Cargo.lock "$root/seyal-core/Cargo.lock"
+[ -n "${SYNC_LOCK:-}" ] && cp Cargo.lock "$root/crates/seyal-core/Cargo.lock"
 # The contract crate builds and tests alone, with serde as its only dependency family.
 cd "$tmp/seyal-protocol"
 [ -f Cargo.lock ] || cargo generate-lockfile ${LOCKED:+--locked}
@@ -43,7 +43,7 @@ direct=$(cargo tree -p seyal-protocol -e normal --depth 1 --prefix none | sed 1d
 if [ "$direct" != "serde serde_json " ]; then
   echo "the contract crate's direct dependencies must be exactly serde and serde_json, found: $direct" >&2; exit 1
 fi
-[ -n "${SYNC_LOCK:-}" ] && cp Cargo.lock "$root/seyal-protocol/Cargo.lock"
+[ -n "${SYNC_LOCK:-}" ] && cp Cargo.lock "$root/crates/seyal-protocol/Cargo.lock"
 # The client crate depends on the contract and nothing else of ours.
 cd "$tmp/seyal-client"
 [ -f Cargo.lock ] || cargo generate-lockfile ${LOCKED:+--locked}
@@ -52,7 +52,7 @@ direct=$(cargo tree -p seyal-client -e normal --depth 1 --prefix none | sed 1d |
 if [ "$direct" != "libc serde serde_json seyal-protocol " ]; then
   echo "the client crate's direct dependencies must be exactly libc, serde, serde_json and seyal-protocol, found: $direct" >&2; exit 1
 fi
-[ -n "${SYNC_LOCK:-}" ] && cp Cargo.lock "$root/seyal-client/Cargo.lock"
+[ -n "${SYNC_LOCK:-}" ] && cp Cargo.lock "$root/crates/seyal-client/Cargo.lock"
 # The browser engine builds and tests alone and depends on no Seyal crate.
 cd "$tmp/seyal-browser"
 [ -f Cargo.lock ] || cargo generate-lockfile ${LOCKED:+--locked}
@@ -61,7 +61,7 @@ direct=$(cargo tree -p seyal-browser -e normal --depth 1 --prefix none | sed 1d 
 if [ "$direct" != "libc serde_json " ]; then
   echo "the browser crate's direct dependencies must be exactly libc and serde_json, found: $direct" >&2; exit 1
 fi
-[ -n "${SYNC_LOCK:-}" ] && cp Cargo.lock "$root/seyal-browser/Cargo.lock"
+[ -n "${SYNC_LOCK:-}" ] && cp Cargo.lock "$root/crates/seyal-browser/Cargo.lock"
 # The service-only client build must not contain seyal-core or its native and process dependencies.
 cd "$root"
 tree=$(cargo tree ${LOCKED:+--locked} -p seyal-term --no-default-features -e normal --prefix none)
