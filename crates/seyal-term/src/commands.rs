@@ -162,7 +162,7 @@ impl App {
         if name == "workspace.create"
             && let Some(workspace) = value["workspace"].as_str()
         {
-            let mut params = json!({"workspace":workspace, "name":"Terminal"});
+            let mut params = json!({"workspace":workspace});
             if self.snapshot_mode {
                 params["argv"] = json!(["/bin/sh", "-i"]);
             }

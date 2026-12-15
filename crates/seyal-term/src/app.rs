@@ -630,10 +630,7 @@ impl App {
                 .as_str()
                 .unwrap_or("")
                 .into();
-            let _ = self.call(
-                "tab.create",
-                json!({"workspace":self.workspace,"name":"Terminal"}),
-            );
+            let _ = self.call("tab.create", json!({"workspace":self.workspace}));
         } else {
             // A service restored its shells itself; only panes without a live one get a fresh shell.
             let live: HashSet<String> = if self.rt.is_remote() {
@@ -1067,7 +1064,7 @@ impl App {
     }
 
     fn new_tab(&mut self) {
-        let mut params = json!({"workspace":self.workspace, "name":"Terminal"});
+        let mut params = json!({"workspace":self.workspace});
         if self.snapshot_mode {
             params["argv"] = json!(["/bin/sh", "-i"]);
         }

@@ -39,7 +39,7 @@ impl App {
         self.set_overlay(Overlay::None);
         self.overlay = Overlay::None;
         self.popover_transition = None;
-        let mut tab = json!({"name":"Terminal"});
+        let mut tab = json!({});
         if self.snapshot_mode {
             tab["argv"] = json!(["/bin/sh", "-i"]);
         }
