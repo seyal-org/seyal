@@ -31,12 +31,12 @@ Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), 
 | --- | --- |
 | hygiene: file size, licences, script syntax | `make check` (also runs fmt, clippy and independence below) |
 | fmt (every file), all-target clippy `-D warnings`, `unreachable_pub`, service-only clippy, test hygiene, perf-harness selftest | `make check` (workspace; CI runs the same per package; `scripts/check-ci-parity.py` fails when `make check` runs a script or flag set CI does not) |
-| tests, hermetic | `make test` (PR and main) or `make test-full` (nightly and manual); one binary: `scripts/test.sh --release --locked -p seyal-core --test <name>` |
+| tests, hermetic | `scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins` (PR and main) or `make test-full` (nightly and manual); one binary: `scripts/test.sh --release --locked -p seyal-core --test <name>` |
 | Core independence | `make check` (runs `LOCKED=1 sh scripts/check-independence.sh`) |
 
-Pull requests and pushes to `main` run hygiene, the supply-chain gate, advisory reporting, and
-the fast hermetic suite on Linux x86-64. The full workflow runs nightly at 03:23 UTC on the
-default branch, on manual dispatch, and on PRs labeled `full-ci`. It runs the full hermetic suite on Linux and macOS
+Pull requests and pushes to `main` run workspace unit tests and shipped-code lints on macOS
+Arm64, with hygiene, supply-chain, and advisory checks alongside them. The full workflow runs
+nightly at 03:23 UTC on the default branch and on manual dispatch. It runs the full hermetic suite on Linux and macOS
 (x86-64 and Arm64), the protocol crate tests on Windows (x86-64 and Arm64), and the Linux
 soak smoke test (`make soak-smoke`). If the blocking checks pass, the full workflow builds,
 checksums, and uploads packages for all four Linux and macOS targets.
