@@ -1,25 +1,19 @@
-# CI for both products on macOS and Linux.
-# Supply chain: scripts/supply-chain.py (docs/engineering.md). Actions are pinned to full SHAs.
+# Keep the required hygiene and test (macos-15) check names stable.
 name: ci
 on:
   push:
     branches: [main]
   pull_request:
-  schedule:
-    - cron: '23 3 * * *'
-  workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'full' || 'quick' }}
+  group: ci-quick-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  TEST_TIER: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'full' || 'unit' }}
 
 jobs:
-  # Repository hygiene that needs no build: file size, licences, script syntax.
   hygiene:
     runs-on: ubuntu-latest
     permissions:
@@ -29,178 +23,24 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false, fetch-depth: 0 }
-      - run: sh scripts/check-file-size.sh
-      - run: python3 -I scripts/licenses.py crates/seyal-protocol crates/seyal-client crates/seyal-browser crates/seyal-core crates/seyal-term
-      - run: for f in scripts/*.sh crates/seyal-core/scripts/*.sh; do sh -n "$f" || exit 1; done
-      - run: python3 -I scripts/perf-harness.py selftest
-      - run: python3 -I scripts/check-test-hygiene.py selftest >/dev/null && python3 -I scripts/check-test-hygiene.py
-      # The same list as `make check`: a command added there must appear here (self-tested).
-      - run: python3 -I scripts/check-ci-parity.py --self-test && python3 -I scripts/check-ci-parity.py
-      - run: python3 -I scripts/check-standards-counts.py --self-test && python3 -I scripts/check-standards-counts.py
-      - run: python3 -I scripts/supply-chain.py static
+      - uses: ./.github/actions/check-hygiene
 
   test:
     strategy:
-      fail-fast: false
       matrix:
-        # macos-15 is arm64; macos-15-intel is x64. Both use macOS 15 for Zig 0.15.2.
-        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-24.04","ubuntu-24.04-arm","macos-15","macos-15-intel"]' || '["macos-15"]') }}
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 25
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
-        with: { version: 0.15.2 }
-      # Verified in a Debian container: building and testing seyal-term needs no X11/Wayland dev
-      # packages (windowing libraries are loaded at run time); the emoji font and the software Vulkan driver (lavapipe) are for the glyph and snapshot tests.
-      - name: System packages (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo fmt --check
-      - run: sh scripts/check-fmt-all.sh
-      - name: Rust lint checks
-        run: |
-          if [ "$TEST_TIER" = full ]; then
-            cargo clippy --release --locked --workspace --all-targets -- -D warnings
-            cargo clippy --release --locked --workspace --lib --bins -- -D unreachable_pub
-            cargo clippy --release --locked -p seyal-term --no-default-features -- -D warnings
-          else
-            cargo clippy --release --locked --workspace --lib --bins -- -D warnings -D unreachable_pub
-          fi
-      - name: Select Chrome on Linux x86-64
-        if: runner.os == 'Linux' && runner.arch == 'X64'
-        run: |
-          browser=$(command -v google-chrome)
-          printf 'SEYAL_BROWSER=%s\n' "$browser" >> "$GITHUB_ENV"
-      - name: Hermetic tests
-        run: |
-          if [ "$TEST_TIER" = full ]; then
-            scripts/test.sh full
-          else
-            scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins
-          fi
-      - name: Standalone Core checks
-        run: |
-          if [ "$TEST_TIER" = full ]; then
-            LOCKED=1 scripts/check-independence.sh
-          fi
+      - uses: ./.github/actions/setup-native
+      - run: cargo clippy --release --locked --workspace --lib --bins -- -D warnings -D unreachable_pub
+      - run: scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins
 
-  # The wire protocol is portable. The runtime and client require Unix sockets and PTYs.
-  windows-protocol:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025, windows-11-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+  security:
+    uses: ./.github/workflows/ci-security.yml
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with: { persist-credentials: false }
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test --release --locked -p seyal-protocol
-
-  package:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    needs: [hygiene, test, windows-protocol, supply-chain, soak-smoke]
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
-    runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with: { persist-credentials: false }
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
-        with: { version: 0.15.2 }
-      - name: System packages (Linux)
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: sh scripts/package.sh
-      - name: Verify package checksums
-        working-directory: dist
-        run: |
-          for checksum in *.sha256; do
-            shasum -a 256 -c "$checksum" || exit 1
-          done
-      - name: Upload verified packages
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: seyal-packages-${{ matrix.os }}-${{ runner.arch }}
-          path: dist/
-          if-no-files-found: error
-
-  # Leaks: a 60 s run of the sustained-load scenarios (docs/fuzzing.md); fails on growth past budget.
-  soak-smoke:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with: { persist-credentials: false }
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
-        with: { version: 0.15.2 }
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: scripts/soak.sh --smoke
-
-  # Blocking: workflow hardening, unsafe boundary, exception ledger, licences, bans, sources,
-  # secret scan (full history) and the negative fixtures. `make audit` runs the same locally.
-  supply-chain:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with: { persist-credentials: false, fetch-depth: 0 }
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-        with: { tool: "cargo-deny@0.22.3" }
-      - name: Install pinned gitleaks and actionlint binaries
-        shell: bash
-        run: |
-          bin_dir="$RUNNER_TEMP/supply-chain-bin"
-          mkdir -p "$bin_dir"
-          install_release() {
-            local tool="$1" url="$2" digest="$3"
-            local archive="$RUNNER_TEMP/$tool.tar.gz"
-            curl --fail --silent --show-error --location --retry 3 --output "$archive" "$url"
-            printf '%s  %s\n' "$digest" "$archive" | sha256sum --check
-            tar -xzf "$archive" -C "$bin_dir" "$tool"
-          }
-          install_release gitleaks \
-            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
-            551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-          install_release actionlint \
-            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
-            8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-          printf '%s\n' "$bin_dir" >> "$GITHUB_PATH"
-      - run: python3 -I scripts/supply-chain.py all --skip-audit
-
-  # cargo audit duplicates the blocking `cargo deny check advisories` against the RustSec feed
-  # directly; it is informational so an outage or format change there cannot block unrelated work.
-  advisories:
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with: { persist-credentials: false }
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-        with: { tool: "cargo-audit@0.23.0" }
-      - run: cargo audit
-      - run: cargo audit -f crates/seyal-core/Cargo.lock

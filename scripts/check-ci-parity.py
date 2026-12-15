@@ -4,7 +4,8 @@
 Every command of the Makefile `check` recipe that runs a `scripts/<file>` (with its arguments and
 leading `NAME=value` settings), `cargo fmt --check`, the `sh -n` syntax loop and every
 `cargo clippy` invocation (target-shape flags, `-D` lints and the packages it covers) must also be
-run by a step of .github/workflows/ci.yml. A check added to `make check` alone fails here.
+run by CI or extended CI, including their local reusable workflows and composite actions. A check added to
+`make check` alone fails here.
 
 What counts as a CI step that runs: a top-level `run:` key of a step (not `with: run:`), in a job
 and step without `if:` (an `if:` mentioning `runner.os` is a platform filter and is fine), without
@@ -68,10 +69,18 @@ def clippy_runs(text, workspace):
     return out
 
 
-def ci_commands(ci):
-    """The shell text of every step of ci.yml that really runs (see the module docstring)."""
+def ci_commands(ci, workflows=None, visited=None):
+    """Commands in enabled jobs, including local reusable workflow calls."""
+    workflows = workflows or {}
+    visited = set() if visited is None else visited
     lines = [ln.rstrip() for ln in ci.splitlines()]
-    cmds, i = [], 0
+    cmds = []
+
+    def follow(target):
+        if target in workflows and target not in visited:
+            visited.add(target)
+            cmds.append(ci_commands(workflows[target], workflows, visited))
+
     jobs = [n for n, ln in enumerate(lines) if re.match(r"  [A-Za-z0-9_-]+:\s*$", ln)]
     for j, start in enumerate(jobs):
         end = jobs[j + 1] if j + 1 < len(jobs) else len(lines)
@@ -79,6 +88,7 @@ def ci_commands(ci):
         job_keys = {m.group(1): m.group(2).strip().strip("'\"") for ln in body if (m := re.match(r"    ([A-Za-z-]+):\s*(.*)$", ln))}
         if job_keys.get("continue-on-error", "").lower() == "true" or "if" in job_keys:
             continue
+        follow(job_keys.get("uses", ""))
         steps, cur = [], None
         for ln in body:
             if re.match(r"      - ", ln):
@@ -101,12 +111,13 @@ def ci_commands(ci):
                         k += 1
                     val = "\n".join(b for b in block if not b.strip().startswith("#"))
                 keys[key] = val
-            if "run" not in keys:
-                continue
             cond = keys.get("if", "").strip().strip("'\"")
             if keys.get("continue-on-error", "").strip("'\" ").lower() == "true":
                 continue
             if cond and "runner.os" not in cond:
+                continue
+            follow(keys.get("uses", ""))
+            if "run" not in keys:
                 continue
             kept = []
             for seg in keys["run"].split("\n"):
@@ -118,24 +129,45 @@ def ci_commands(ci):
     return "\n".join(cmds)
 
 
-def problems(makefile, ci, workspace=("seyal-protocol", "seyal-client", "seyal-browser", "seyal-core", "seyal-term")):
+def composite_jobs(action):
+    """Normalize composite steps to the same indentation as workflow job steps."""
+    runs = re.search(r"^runs:[ \t]*\n((?:[ \t]+[^\n]*\n?|\n)*)", action, re.M)
+    body = runs.group(1) if runs else ""
+    if not re.search(r"^  using: ['\"]?composite['\"]?[ \t]*$", body, re.M):
+        return ""
+    steps = re.search(r"^  steps:[ \t]*\n((?: {4}[^\n]*\n?|\n)*)", body, re.M)
+    if not steps:
+        return ""
+    return "jobs:\n  composite:\n    steps:\n" + "\n".join("  " + ln for ln in steps[1].splitlines()) + "\n"
+
+
+def extended_entry(text):
+    """Count an extended workflow only if it can start directly."""
+    triggers = re.search(r"^on:[ \t]*\n((?: {2}[^\n]*\n?|\n)*)", text, re.M)
+    if triggers and re.search(r"^  (schedule|workflow_dispatch):", triggers[1], re.M):
+        return text
+    return ""
+
+
+def problems(makefile, ci, workspace=("seyal-protocol", "seyal-client", "seyal-browser", "seyal-core", "seyal-term"), *, extended="", workflows=None):
     recipe = check_recipe(makefile)
     if not recipe:
         return ["Makefile: no `check` recipe found"]
-    runs = ci_commands(ci)
+    visited = set()
+    runs = "\n".join(ci_commands(entry, workflows, visited) for entry in (ci, extended))
     errs = []
     have = script_commands(runs)
     for env, script, args in sorted(script_commands(recipe), key=str):
         if script == "scripts/check-boundaries.py":
             continue  # runs inside check-independence.sh
         if not any(s == script and a == args and env <= e for e, s, a in have):
-            errs.append(f"ci.yml does not run `{' '.join([*sorted(env), script, *args])}`, which `make check` runs")
-    errs += [f"ci.yml does not run `{f}`, which `make check` runs" for f in FRAGMENTS if f in recipe and f not in runs]
+            errs.append(f"CI does not run `{' '.join([*sorted(env), script, *args])}`, which `make check` runs")
+    errs += [f"CI does not run `{f}`, which `make check` runs" for f in FRAGMENTS if f in recipe and f not in runs]
     ci_clippy = clippy_runs(runs, workspace)
     for (shape, lints), pkgs in sorted(clippy_runs(recipe, workspace).items(), key=str):
         covered = ci_clippy.get((shape, lints), set())
         if not pkgs <= covered:
-            errs.append(f"ci.yml misses `cargo clippy` {sorted(shape)} {sorted(lints)} for {sorted(pkgs - covered)}, which `make check` runs")
+            errs.append(f"CI misses `cargo clippy` {sorted(shape)} {sorted(lints)} for {sorted(pkgs - covered)}, which `make check` runs")
     return errs
 
 
@@ -157,6 +189,21 @@ def self_test():
     )
     f = lambda text: problems(mk, text, W)
     assert f(ok) == [], f(ok)
+    caller = "jobs:\n  checks:\n    uses: ./.github/workflows/checks.yml\n"
+    reusable = {"./.github/workflows/checks.yml": "on:\n  workflow_call:\n" + ok}
+    assert problems(mk, "jobs:", W, extended=caller, workflows=reusable) == []
+    assert problems(mk, "jobs:", W, workflows=reusable), "an uncalled workflow provides no coverage"
+    assert problems(mk, caller.replace("    uses:", "    if: false\n    uses:"), W, workflows=reusable)
+
+    action = composite_jobs("runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: sh scripts/a.sh\n")
+    via_action = ok.replace("      - run: sh scripts/a.sh", "      - uses: ./.github/actions/hygiene")
+    composites = {"./.github/actions/hygiene": action}
+    assert problems(mk, via_action, W, workflows=composites) == []
+    disabled = via_action.replace("      - uses: ./.github/actions/hygiene",
+        "      - if: false\n        uses: ./.github/actions/hygiene")
+    assert problems(mk, disabled, W, workflows=composites)
+    assert extended_entry("on:\n  schedule:\n    - cron: '15 2 * * 3'\n" + caller)
+    assert not extended_entry("on:\n  workflow_call:\n" + caller)
     bad = {
         "removed": ok.replace("      - run: sh scripts/a.sh\n", ""),
         "commented out": ok.replace("      - run: sh scripts/a.sh", "      # - run: sh scripts/a.sh"),
@@ -192,11 +239,28 @@ def main():
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     members = re.search(r"members\s*=\s*\[([^\]]*)\]", (root / "Cargo.toml").read_text())
     workspace = re.findall(r'"([^"]+)"', members.group(1)) if members else []
-    errs = problems((root / "Makefile").read_text(), (root / ".github/workflows/ci.yml").read_text(), workspace)
+    directory = root / ".github/workflows"
+    extended = directory / "ci-extended.yml"
+    workflows = {}
+    for path in directory.glob("*.y*ml"):
+        content = path.read_text()
+        if re.search(r"^  workflow_call:\s*$", content, re.M):
+            workflows[f"./.github/workflows/{path.name}"] = content
+    for path in (root / ".github/actions").rglob("action.y*ml"):
+        content = composite_jobs(path.read_text())
+        if content:
+            workflows[f"./{path.parent.relative_to(root).as_posix()}"] = content
+    errs = problems(
+        (root / "Makefile").read_text(),
+        (directory / "ci.yml").read_text(),
+        workspace,
+        extended=extended_entry(extended.read_text()) if extended.is_file() else "",
+        workflows=workflows,
+    )
     for e in errs:
         print(e, file=sys.stderr)
     if not errs:
-        print("ci parity: ci.yml runs every script and flag set of `make check`")
+        print("ci parity: CI runs every script and flag set of `make check`")
     return 1 if errs else 0
 
 

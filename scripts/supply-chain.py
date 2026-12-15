@@ -103,8 +103,11 @@ def check_workflow(name, text):
 def static_workflows():
     files = sorted((ROOT / ".github/workflows").glob("*.y*ml"))
     bad = [] if files else ["no workflow files found"]
+    actions = sorted((ROOT / ".github/actions").rglob("action.y*ml"))
     for f in files:
         bad += check_workflow(f.name, f.read_text())
+    for f in actions:
+        bad += check_workflow(str(f.relative_to(ROOT)), f.read_text())
     return bad
 
 
