@@ -49,10 +49,10 @@ fn draw_workspace(
             },
         );
     }
-    let [x, y, w, _] = rect;
+    let [x, y, w, h] = rect;
     label(
         scene,
-        [x + 8.0, y + 2.0, w - 28.0, 19.0],
+        [x + 8.0, y, w - 84.0, h],
         &workspace.name,
         13.0,
         colors.text,
@@ -61,14 +61,19 @@ fn draw_workspace(
     let suffix = if workspace.tabs == 1 { "tab" } else { "tabs" };
     label(
         scene,
-        [x + 8.0, y + 21.0, w - 28.0, 15.0],
+        [x + w - 68.0, y, 48.0, h],
         &format!("{} {suffix}", workspace.tabs),
         10.5,
         colors.muted,
         false,
     );
     if let Some(dot) = state.workspace_attention(&workspace.id) {
-        draw_dot(scene, [x + w - 16.0, y + 8.0, 8.0, 8.0], dot, colors);
+        draw_dot(
+            scene,
+            [x + w - 16.0, y + (h - 8.0) * 0.5, 8.0, 8.0],
+            dot,
+            colors,
+        );
     }
 }
 

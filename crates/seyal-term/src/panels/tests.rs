@@ -154,7 +154,7 @@ fn workspace_navigator_nests_panes_and_shows_a_scroll_range() {
 fn screen_readers_get_named_rows_with_evidence() {
     let mut state = PanelsState::new();
     state.rows = pane_rows(
-        &json!({"rows":[{"pane":"p1","folder":"seyal","branch":"main","focused":true,
+        &json!({"rows":[{"pane":"p1","title":"Integration shell","folder":"seyal","branch":"main","focused":true,
         "agent":{"agent":"claude","state":"blocked","source":"claimed"}}]}),
     );
     state.changes.files = vec![ChangedFile {
@@ -162,13 +162,13 @@ fn screen_readers_get_named_rows_with_evidence() {
         status: 'M',
     }];
     let panels = accessible_panels(&state, true, true);
-    assert_eq!(panels[1].label, "Panes");
+    assert_eq!(panels[0].label, "Panes");
     assert_eq!(
-        panels[1].rows[0].1,
-        "seyal, branch main, agent claude needs input, claimed, focused"
+        panels[0].rows[0].1,
+        "Integration shell, seyal, branch main, agent claude needs input, claimed, focused"
     );
-    assert_eq!(sidebar_row_of(panels[1].rows[0].0), Some(0));
-    assert_eq!(panels[2].rows[0].1, "Modified a.rs");
+    assert_eq!(sidebar_row_of(panels[0].rows[0].0), Some(0));
+    assert_eq!(panels[1].rows[0].1, "Modified a.rs");
     assert!(accessible_panels(&state, false, false).is_empty());
 }
 
@@ -390,7 +390,7 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
 #[test]
 fn a_block_without_height_has_no_hit_lines_so_quick_actions_stay_clickable() {
     // So short that the activity block gets no room at all.
-    let rect = [0.0, 0.0, 240.0, 230.0];
+    let rect = [0.0, 0.0, 240.0, 210.0];
     let state = busy(3, 3);
     let (layout, lines) = state.activity_view(rect);
     assert_eq!(layout.activity[3], 0.0);
@@ -509,7 +509,7 @@ fn activity_rows_have_spoken_names() {
     assert_eq!(spoken_duration(120), "2 minutes");
     assert_eq!(spoken_duration(60), "1 minute");
     let panels = accessible_panels(&state, true, false);
-    assert_eq!(panels[2].label, "Activity");
-    assert_eq!(activity_row_of(panels[2].rows[1].0), Some(1));
-    assert_eq!(sidebar_row_of(panels[2].rows[0].0), None);
+    assert_eq!(panels[1].label, "Activity");
+    assert_eq!(activity_row_of(panels[1].rows[1].0), Some(1));
+    assert_eq!(sidebar_row_of(panels[1].rows[0].0), None);
 }

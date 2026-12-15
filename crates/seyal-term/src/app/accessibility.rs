@@ -30,6 +30,17 @@ pub(super) struct AccessibleTab {
 const A11Y_TABS: u64 = 0x7000_C000;
 const MAX_TABS: usize = 0x3fff;
 
+// The navigation list has its own range below the pane IDs (which start at 1 << 32).
+const A11Y_NAVIGATION: u64 = 0x7100_0000;
+pub(super) const A11Y_NEW_WORKSPACE: NodeId = NodeId(A11Y_NAVIGATION + 1);
+const A11Y_NAVIGATION_LIMIT: u64 = 1 << 32;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum NavigationTarget {
+    Workspace(String),
+    Tab(String),
+}
+
 /// Text from a terminal, a program or a remote host, made safe for a screen reader: control,
 /// bidirectional, zero-width and other format characters become their code point `<U+XXXX>` (the
 /// convention of the approval popover), and the length is bounded.
@@ -66,6 +77,8 @@ pub(super) struct AccessibilityIds {
     /// Tab id to its slot in the tab id range (the next free one in turn: ids of live tabs never move).
     pub(super) tabs: HashMap<String, u64>,
     next_tab: u64,
+    navigation: HashMap<NavigationTarget, u64>,
+    next_navigation: u64,
     pub(super) next: u64,
 }
 pub(super) enum AccessibleOverlay<'a> {
@@ -380,6 +393,56 @@ pub(super) fn text_index_at_cell(row: &[Cell], cell_index: usize) -> usize {
 pub(super) const PANE_CONTROL_ID_OFFSET: u64 = 1 << 31;
 
 impl AccessibilityIds {
+    pub(super) fn navigation_panel(
+        &mut self,
+        state: &panels::PanelsState,
+    ) -> panels::AccessiblePanel {
+        let mut previous = std::mem::take(&mut self.navigation);
+        let mut rows = vec![(A11Y_NEW_WORKSPACE.0, "New workspace".into(), false)];
+        for row in &state.navigator {
+            let (target, text, active) = match row {
+                panels::NavigatorRow::Workspace(w) => {
+                    let mut name = format!("Workspace {}", w.name);
+                    if let Some(dot) = state.workspace_attention(&w.id) {
+                        name.push_str(&format!(", agent {}", dot.word()));
+                    }
+                    (NavigationTarget::Workspace(w.id.clone()), name, w.active)
+                }
+                panels::NavigatorRow::Tab(t) => (
+                    NavigationTarget::Tab(t.id.clone()),
+                    format!("Tab {}", t.name),
+                    t.active,
+                ),
+                panels::NavigatorRow::Pane(_) => continue,
+            };
+            let id = previous.remove(&target).unwrap_or_else(|| {
+                let id = A11Y_NAVIGATION + 2 + self.next_navigation;
+                self.next_navigation += 1;
+                id
+            });
+            if id >= A11Y_NAVIGATION_LIMIT {
+                continue;
+            }
+            rows.push((id, text, active));
+            self.navigation.insert(target, id);
+        }
+        panels::AccessiblePanel {
+            id: A11Y_NAVIGATION,
+            label: "Workspaces".into(),
+            rows,
+        }
+    }
+
+    pub(super) fn navigation_target(&self, node: NodeId) -> Option<NavigationTarget> {
+        self.navigation
+            .iter()
+            .find_map(|(target, &id)| (id == node.0).then(|| target.clone()))
+    }
+
+    pub(super) fn clear_navigation(&mut self) {
+        self.navigation.clear();
+    }
+
     /// The node slot of a tab: stable while the tab lives, the next free one when it appears.
     fn tab_slot(&mut self, tab: &str) -> u64 {
         if let Some(slot) = self.tabs.get(tab) {

@@ -629,11 +629,16 @@ impl App {
                     .as_ref()
                     .is_some_and(|(d, _)| d == request["id"].as_str().unwrap_or(""))
         });
-        let panel_nodes = panels::accessible_panels(
+        let mut panel_nodes = panels::accessible_panels(
             &self.panels,
             geometry.left_panel.is_some(),
             geometry.right_panel.is_some(),
         );
+        if geometry.left_panel.is_some() {
+            panel_nodes.insert(0, ids.navigation_panel(&self.panels));
+        } else {
+            ids.clear_navigation();
+        }
         let layout_panes = self.last_layout["model"]["panes"]
             .as_array()
             .map_or(&[][..], Vec::as_slice);

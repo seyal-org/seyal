@@ -1,6 +1,7 @@
 //! Workspace navigation is a projection of Core's layout and pane metadata.
 
-use super::{PaneRow, opt};
+use super::{PaneRow, opt, plain};
+use crate::app::tabstrip::tab_title;
 use serde_json::Value;
 
 #[derive(Debug, PartialEq)]
@@ -28,6 +29,7 @@ pub(in crate::app) enum NavigatorRow {
 
 pub(in crate::app) fn navigator_rows(layout: &Value, panes: &[PaneRow]) -> Vec<NavigatorRow> {
     let model = &layout["model"];
+    let layout_panes = model["panes"].as_array().map_or(&[][..], Vec::as_slice);
     let active_workspace = model["active_workspace"].as_u64().unwrap_or(0);
     let mut out = Vec::new();
     for (index, workspace) in model["workspaces"]
@@ -58,7 +60,7 @@ pub(in crate::app) fn navigator_rows(layout: &Value, panes: &[PaneRow]) -> Vec<N
             let active = index as u64 == active_tab;
             out.push(NavigatorRow::Tab(TabRow {
                 id: id.to_owned(),
-                name: opt(&tab["name"], 120).unwrap_or_else(|| "Terminal".into()),
+                name: plain(&tab_title(tab, layout_panes, tab["focus"].as_str()), 120),
                 active,
             }));
             if active {

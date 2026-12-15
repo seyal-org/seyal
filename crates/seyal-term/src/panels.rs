@@ -27,8 +27,8 @@ pub(super) const SIDEBAR_MIN_WINDOW: f32 = 700.0;
 pub(super) const RIGHT_MIN_WINDOW: f32 = 980.0;
 const NONE: UiColor = [0; 4];
 
-const SIDEBAR_ROW: f32 = 40.0;
-const SIDEBAR_PITCH: f32 = 43.0;
+const SIDEBAR_ROW: f32 = 36.0;
+const SIDEBAR_PITCH: f32 = 38.0;
 const LIST_ROW: f32 = 22.0;
 const DIFF_LINE: f32 = 15.0;
 const MAX_DIFF_LINES: usize = 4000;
@@ -724,11 +724,11 @@ pub(super) fn sidebar_layout_with(
     let inner = (w - 2.0 * pad).max(0.0);
     let header = [x + pad, y + 6.0, (inner - 30.0).max(0.0), 32.0];
     let add = [x + w - pad - 28.0, y + 6.0, 28.0, 32.0];
-    let label = [x + pad, y + 46.0, inner, 16.0];
+    let label = [x + pad, y + 43.0, inner, 13.0];
     let button_h = 24.0;
     let actions_h = 2.0 * button_h + 4.0 + 2.0 * 6.0;
     let actions_top = y + h - actions_h;
-    let rows_top = y + 64.0;
+    let rows_top = y + 57.0;
     let room = (actions_top - rows_top - 2.0 * SIDEBAR_PITCH).max(0.0);
     let act_h = (activity_lines as f32 * ACT_LINE).min((room / ACT_LINE).floor() * ACT_LINE);
     let act_top = actions_top - act_h;
@@ -1029,7 +1029,7 @@ impl PanelsState {
             .unwrap_or(0)
     }
 
-    fn workspace_attention(&self, workspace: &str) -> Option<Dot> {
+    pub(super) fn workspace_attention(&self, workspace: &str) -> Option<Dot> {
         let mut attention = None;
         for agent in &self.activity.agents {
             let Some(place) = agent.place.as_ref().filter(|p| p.workspace == workspace) else {
@@ -1225,14 +1225,6 @@ fn age_text(secs: u64) -> String {
 const A11Y_SIDEBAR: u64 = 0x7000_0000;
 const A11Y_ACTIVITY: u64 = 0x7000_4000;
 const A11Y_RIGHT: u64 = 0x7000_8000;
-const A11Y_WORKSPACES: u64 = 0x7000_c000;
-pub(super) const A11Y_NEW_WORKSPACE: u64 = 0x7000_ffff;
-
-pub(super) fn navigator_row_of(id: u64) -> Option<usize> {
-    id.checked_sub(A11Y_WORKSPACES + 1)
-        .filter(|n| *n < 0x3ffe)
-        .map(|n| n as usize)
-}
 
 /// A panel as a screen reader sees it: a named list of rows, one of them selected.
 pub(super) struct AccessiblePanel {
@@ -1332,38 +1324,15 @@ pub(super) fn accessible_panels(
 ) -> Vec<AccessiblePanel> {
     let mut out = Vec::new();
     if left {
-        let mut workspaces: Vec<_> = state
-            .navigator
-            .iter()
-            .enumerate()
-            .take(0x3ffe)
-            .filter_map(|(i, row)| {
-                let (name, active) = match row {
-                    NavigatorRow::Workspace(w) => {
-                        let mut name = format!("Workspace {}", w.name);
-                        if let Some(dot) = state.workspace_attention(&w.id) {
-                            name.push_str(&format!(", agent {}", dot.word()));
-                        }
-                        (name, w.active)
-                    }
-                    NavigatorRow::Tab(t) => (format!("Tab {}", t.name), t.active),
-                    NavigatorRow::Pane(_) => return None,
-                };
-                Some((A11Y_WORKSPACES + 1 + i as u64, name, active))
-            })
-            .collect();
-        workspaces.push((A11Y_NEW_WORKSPACE, "New workspace".into(), false));
-        out.push(AccessiblePanel {
-            id: A11Y_WORKSPACES,
-            label: "Workspaces".into(),
-            rows: workspaces,
-        });
         let rows = state
             .rows
             .iter()
             .enumerate()
             .map(|(i, r)| {
-                let mut text = r.folder.clone();
+                let mut text = r.title.clone();
+                if r.title != r.folder {
+                    text.push_str(&format!(", {}", r.folder));
+                }
                 if let Some(branch) = &r.branch {
                     text.push_str(&format!(", branch {branch}"));
                 }

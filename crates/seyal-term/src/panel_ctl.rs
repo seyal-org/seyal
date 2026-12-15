@@ -4,6 +4,7 @@
 
 use super::{
     App, Overlay, UserEvent,
+    accessibility::NavigationTarget,
     panels::{
         ACT_LINE, ActClick, NavigatorRow, PanelFocus, PanelPlan, Place, QuickAction, RightHit,
         RightMode, RightPref, SidebarHit, accessible_activity, activity_hit, goto_actions,
@@ -311,6 +312,21 @@ impl App {
                 tab: row.tab.clone(),
                 pane: row.pane.clone(),
             });
+        }
+    }
+
+    pub(super) fn activate_accessible_navigation(&mut self, target: NavigationTarget) {
+        let index = self
+            .panels
+            .navigator
+            .iter()
+            .position(|row| match (row, &target) {
+                (NavigatorRow::Workspace(row), NavigationTarget::Workspace(id)) => &row.id == id,
+                (NavigatorRow::Tab(row), NavigationTarget::Tab(id)) => &row.id == id,
+                _ => false,
+            });
+        if let Some(index) = index {
+            self.activate_sidebar_row(index);
         }
     }
 
