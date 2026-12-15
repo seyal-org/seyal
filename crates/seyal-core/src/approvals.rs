@@ -15,7 +15,7 @@
 
 use crate::sync::LockExt;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -112,6 +112,25 @@ fn pane_approval_owner() -> Option<String> {
 }
 
 impl Runtime {
+    /// Pending approvals bound to a pane and its current session. A similarly named request
+    /// from an unbound client cannot set a pane's approval indicator.
+    pub(crate) fn panes_awaiting_approval(&self) -> HashSet<(String, String)> {
+        let now = Instant::now();
+        let approvals = self.approvals.locked();
+        let requests = self.requests.locked();
+        approvals
+            .items
+            .values()
+            .filter(|a| !a.used && a.expires > now)
+            .filter_map(|a| {
+                let (pane, session) = crate::access::spawn_source(&a.requester)?;
+                let request = requests.items.get(&a.request)?;
+                (request.status == Status::Pending && request.expires > now)
+                    .then(|| (pane.to_owned(), session.to_owned()))
+            })
+            .collect()
+    }
+
     fn approval_state(&self, a: &Approval, now: Instant) -> &'static str {
         if a.used {
             return "used";

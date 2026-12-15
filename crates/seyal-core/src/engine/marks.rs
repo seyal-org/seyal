@@ -15,11 +15,21 @@ pub(crate) enum Event {
     /// `OSC 133;C`: the command's output begins.
     OutputStart,
     /// `OSC 133;D;code`: the command finished.
-    CommandEnd(i32),
+    CommandEnd(Option<i32>),
     /// `OSC 7`: the shell's directory, as the host and the decoded path.
     Cwd { host: String, path: String },
     /// `OSC 7501;<json>`: a program's own status report (validated by the runtime, never trusted here).
     Status(String),
+}
+
+/// The latest command lifecycle report, independent of the visible scrollback.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ShellPhase {
+    #[default]
+    Unknown,
+    Prompt,
+    Running,
+    Completed(Option<i32>),
 }
 
 #[derive(Default)]
@@ -73,11 +83,7 @@ fn parse(body: &[u8]) -> Option<Event> {
             "A" => Some(Event::PromptStart),
             "B" => Some(Event::InputStart),
             "C" => Some(Event::OutputStart),
-            "D" => {
-                // No status means success; so does one that is not a number.
-                let code = parts.next().and_then(|c| c.parse().ok()).unwrap_or(0);
-                Some(Event::CommandEnd(code))
-            }
+            "D" => Some(Event::CommandEnd(parts.next().and_then(|c| c.parse().ok()))),
             _ => None,
         };
     }
@@ -162,9 +168,9 @@ mod tests {
             [
                 Event::PromptStart,
                 Event::OutputStart,
-                Event::CommandEnd(2),
-                Event::CommandEnd(0),
-                Event::CommandEnd(0),
+                Event::CommandEnd(Some(2)),
+                Event::CommandEnd(None),
+                Event::CommandEnd(None),
             ]
         );
     }

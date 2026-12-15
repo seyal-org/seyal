@@ -194,7 +194,7 @@ fn is_unsafe_char(c: char) -> bool {
 }
 
 /// Printable, bounded text.
-fn plain(s: &str, max: usize) -> String {
+pub(crate) fn plain(s: &str, max: usize) -> String {
     s.chars()
         .map(|c| if is_unsafe_char(c) { ' ' } else { c })
         .take(max)
@@ -530,6 +530,16 @@ impl Runtime {
     /// The activity read over an already listed set of agents (`agent.list` output). Never
     /// changes agent state.
     pub(crate) fn activity_view(self: &Arc<Self>, agents: &[Value], processes: bool) -> Value {
+        let snapshot = processes.then(process_snapshot);
+        self.activity_view_with_table(agents, snapshot.as_ref().map(|s| s.as_deref().map(Vec::as_slice)))
+    }
+
+    /// The existing activity view may share one table with foreground pane inspection.
+    pub(crate) fn activity_view_with_table(
+        self: &Arc<Self>,
+        agents: &[Value],
+        table: Option<Option<&[Row]>>,
+    ) -> Value {
         let max = self.setting_u64("activity.max_items", DEFAULT_MAX_ITEMS) as usize;
         let (active_ws, active_tab) = {
             let m = self.model.locked();
@@ -596,18 +606,13 @@ impl Runtime {
                 "label": plain(&redact(j["command"].as_str().unwrap_or("")), MAX_LABEL),
                 "secs": j["elapsed_ms"].as_u64().unwrap_or(0) / 1000, "started_by": j["started_by"]}));
         }
-        let mut available = None;
-        if processes {
-            let snapshot = process_snapshot();
-            available = Some(snapshot.is_some());
-            if let Some(table) = snapshot {
-                self.background_processes(agents, &table, &mut bg);
-            }
+        if let Some(Some(table)) = table {
+            self.background_processes(agents, table, &mut bg);
         }
         let bg_total = bg.len();
         bg.truncate(max);
         json!({"agents": items, "background": bg,
-            "processes_available": available,
+            "processes_available": table.map(|table| table.is_some()),
             "active": {"workspace": active_ws, "tab": active_tab},
             "counts": {"agents": agent_total, "subagents": subagent_total, "background": bg_total,
                 "blocked": blocked, "unseen": unseen},
