@@ -2,7 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::engine::{api::{Rgb, Theme}, vt};
+use crate::engine::{
+    api::{Rgb, Theme},
+    vt,
+};
 
 pub(crate) fn hex(v: &str) -> Option<Rgb> {
     let v = v.trim().trim_matches(['"', '\'']);
@@ -144,4 +147,3 @@ pub(crate) fn follow_config(base: Theme, config: &str, named: Option<&str>) -> O
     equals_conf(config, &mut raw);
     raw.has_colours().then(|| raw.overlay(base))
 }
-
