@@ -56,10 +56,13 @@ impl Runtime {
             }
             "workspace.collapse" => {
                 let a: WsCollapse = params(p)?;
-                self.model
-                    .locked()
-                    .toggle_workspace(&a.workspace, a.collapsed)
-                    .map_err(le)?;
+                let mut model = self.model.locked();
+                if let Some(tab) = a.tab {
+                    model.collapse_tab(&a.workspace, &tab, a.collapsed)
+                } else {
+                    model.toggle_workspace(&a.workspace, a.collapsed)
+                }
+                .map_err(le)?;
                 Value::Null
             }
             "workspace.slot" => {

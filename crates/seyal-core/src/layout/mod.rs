@@ -73,6 +73,7 @@ impl Tab {
             id,
             name: name.into(),
             name_is_custom: false,
+            collapsed: None,
             root: None,
             focus: None,
             zoomed: None,
@@ -97,6 +98,9 @@ pub struct Tab {
     pub name: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub name_is_custom: bool,
+    /// The sidebar disclosure override. Unset follows the active tab.
+    #[serde(default)]
+    pub collapsed: Option<bool>,
     pub root: Option<Node>,
     pub focus: Option<String>,
     /// A pane expanded to fill the tab.

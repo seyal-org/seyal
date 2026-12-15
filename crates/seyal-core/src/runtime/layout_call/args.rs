@@ -139,6 +139,7 @@ pub(super) struct PaneRetile {
 #[derive(Deserialize)]
 pub(super) struct WsCollapse {
     pub(super) workspace: String,
+    pub(super) tab: Option<String>,
     pub(super) collapsed: bool,
 }
 #[derive(Deserialize)]

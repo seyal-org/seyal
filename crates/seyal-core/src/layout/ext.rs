@@ -61,6 +61,17 @@ impl Model {
             .ok_or_else(|| LayoutError::NotFound(format!("no tab {tab}")))
     }
 
+    pub fn collapse_tab(&mut self, workspace: &str, tab: &str, collapsed: bool) -> R<()> {
+        let t = self
+            .ws_mut(workspace)?
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == tab)
+            .ok_or_else(|| LayoutError::NotFound(format!("no tab {tab} in workspace {workspace}")))?;
+        t.collapsed = Some(collapsed);
+        Ok(())
+    }
+
     /// Overrides the `layout.autobalance` setting for one tab (`None` goes back to the setting).
     pub fn set_autobalance(&mut self, tab: &str, on: Option<bool>) -> R<()> {
         self.tab_mut(tab)?.autobalance = on;
@@ -314,7 +325,7 @@ impl Model {
                     }
                     serde_json::json!({"tab": t.id, "name": t.name, "workspace": w.id, "index": i,
                         "active": w.tabs.get(w.active_tab).is_some_and(|a| a.id == t.id),
-                        "focus": t.focus, "zoomed": t.zoomed, "panes": panes})
+                        "focus": t.focus, "zoomed": t.zoomed, "panes": panes, "collapsed": t.collapsed})
                 })
             })
             .collect())
