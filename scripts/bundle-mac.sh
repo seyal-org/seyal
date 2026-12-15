@@ -6,7 +6,7 @@ set -eu
 cd "$(dirname "$0")/.."
 [ "$(uname -s)" = Darwin ] || { echo "bundle is macOS only" >&2; exit 1; }
 app=${1:-target/Seyal.app}
-ver=$(sed -n 's/^version = "\(.*\)"/\1/p' seyal-term/Cargo.toml | head -1)
+ver=${SEYAL_BUNDLE_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' seyal-term/Cargo.toml | head -1)}
 cargo build --release --locked -p seyal-term
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
