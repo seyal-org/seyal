@@ -632,7 +632,7 @@ impl App {
             geometry.right_panel.is_some(),
         );
         if geometry.left_panel.is_some() {
-            panel_nodes.insert(0, ids.navigation_panel(&self.panels));
+            panel_nodes.insert(0, ids.navigation_panel(&self.panels, self.appearance));
         } else {
             ids.clear_navigation();
         }

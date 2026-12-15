@@ -38,7 +38,7 @@ pub(in crate::app) enum TreeDepth {
 }
 
 impl TreeDepth {
-    pub fn parse(value: &str) -> Self {
+    pub(in crate::app) fn parse(value: &str) -> Self {
         match value {
             "workspaces" => Self::Workspaces,
             "tabs" => Self::Tabs,

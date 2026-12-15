@@ -835,10 +835,17 @@ impl App {
                         .map(|(row, _)| *row);
                     let offset = row.map_or(f32::INFINITY, |row| point[0] - row[0]);
                     match self.panels.navigator.get(i) {
-                        Some(NavigatorRow::Workspace(_))
+                        Some(NavigatorRow::Workspace(workspace))
                             if self.panels.tree_depth != TreeDepth::Workspaces
                                 && row.is_some_and(|row| {
-                                    contains(super::panels::workspace_disclosure_rect(row), point)
+                                    let disclosure = super::panels::workspace_row_layout(
+                                        row,
+                                        workspace.tab_count,
+                                        self.panels.sidebar_metrics.text,
+                                        true,
+                                    )
+                                    .disclosure;
+                                    disclosure[2] >= 10.0 && contains(disclosure, point)
                                 }) =>
                         {
                             self.toggle_workspace_disclosure(i);

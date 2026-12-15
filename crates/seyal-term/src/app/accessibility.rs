@@ -468,6 +468,7 @@ impl AccessibilityIds {
     pub(super) fn navigation_panel(
         &mut self,
         state: &panels::PanelsState,
+        appearance: Appearance,
     ) -> panels::AccessiblePanel {
         let mut previous = std::mem::take(&mut self.navigation);
         let mut rows = vec![(A11Y_NEW_WORKSPACE.0, "New workspace".into(), false)];
@@ -496,7 +497,9 @@ impl AccessibilityIds {
                 panels::NavigatorRow::Pane(pane) => {
                     let mut name = format!("{}, workspace {}", pane.title, pane.workspace);
                     if let Some(row) = state.rows.iter().find(|row| row.pane == pane.id) {
-                        if let Some(process) = row.process_description(true, true) {
+                        if let Some(process) =
+                            row.process_description(appearance.show_process, appearance.show_status)
+                        {
                             name.push_str(&format!(", {process}"));
                         }
                         if row.folder != pane.title {

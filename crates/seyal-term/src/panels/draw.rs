@@ -65,7 +65,7 @@ fn draw_workspace(
     pointer: Point,
     colors: ChromeColors,
 ) {
-    let [x, y, w, h] = rect;
+    let [x, y, _, h] = rect;
     highlight(
         scene,
         rect,
@@ -92,10 +92,16 @@ fn draw_workspace(
         swatch,
         NONE,
     );
-    if depth != TreeDepth::Workspaces {
+    let layout = workspace_row_layout(
+        rect,
+        workspace.tab_count,
+        colors.metrics.text_size,
+        depth != TreeDepth::Workspaces,
+    );
+    if layout.disclosure[2] >= 10.0 {
         disclosure(
             scene,
-            workspace_disclosure_rect(rect)[0] + 10.0,
+            layout.disclosure[0] + layout.disclosure[2] * 0.5,
             y + h * 0.5,
             workspace.expanded,
             colors.sidebar_muted,
@@ -103,13 +109,20 @@ fn draw_workspace(
     }
     label(
         scene,
-        [x + 32.0, y, w - 75.0, h],
+        layout.title,
         &workspace.name,
         colors.metrics.text_size,
         colors.sidebar_text,
         true,
     );
-    trailing_count(scene, rect, &workspace.tab_count.to_string(), colors, 7.0);
+    label(
+        scene,
+        layout.count,
+        &workspace.tab_count.to_string(),
+        colors.metrics.text_size - 2.0,
+        colors.sidebar_muted,
+        false,
+    );
 }
 
 fn trailing_count(

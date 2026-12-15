@@ -2,6 +2,20 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn workspace_count_and_disclosure_have_separate_space_at_supported_sizes() {
+    let rect = [7.0, 40.0, 160.0, 32.0];
+    for (count, size) in [(100, 12.0), (10, 32.0)] {
+        let compact = workspace_row_layout(rect, count, size, false);
+        let expanded = workspace_row_layout(rect, count, size, true);
+        assert_eq!(compact.title[0], expanded.title[0]);
+        assert_eq!(compact.count, expanded.count);
+        assert!(expanded.disclosure[2] >= 20.0);
+        assert!(expanded.title[0] + expanded.title[2] < expanded.disclosure[0]);
+        assert!(expanded.disclosure[0] + expanded.disclosure[2] <= expanded.count[0]);
+    }
+}
+
+#[test]
 fn narrow_windows_have_no_sidebar_and_wide_ones_both_panels() {
     assert_eq!(plan(600.0, true, true, 174.0), PanelPlan::default());
     let p = plan(1200.0, true, true, 174.0);

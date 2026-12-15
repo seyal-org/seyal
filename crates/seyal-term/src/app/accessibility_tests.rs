@@ -409,7 +409,7 @@ fn workspace_navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
         &mut Default::default(),
     );
     let mut ids = AccessibilityIds::default();
-    let nav = ids.navigation_panel(&state);
+    let nav = ids.navigation_panel(&state, Appearance::default());
     let workspace_node = NodeId(
         nav.rows
             .iter()
@@ -465,7 +465,7 @@ fn workspace_navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
         panels::TreeDepth::Panes,
         &mut Default::default(),
     );
-    let nav = ids.navigation_panel(&state);
+    let nav = ids.navigation_panel(&state, Appearance::default());
     assert!(
         nav.rows
             .iter()

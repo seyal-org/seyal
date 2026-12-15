@@ -32,7 +32,6 @@ const SIDEBAR_HEADING_HEIGHT: f32 = 28.0;
 const SIDEBAR_TOP_PAD: f32 = 3.0;
 const SIDEBAR_DEPTH_INSET: f32 = 12.0;
 const SIDEBAR_CHEVRON: f32 = 10.0;
-const WORKSPACE_DISCLOSURE_INSET: f32 = 32.0;
 pub(super) const TAB_DISCLOSURE_END: f32 = 21.0 + SIDEBAR_DEPTH_INSET;
 const LIST_ROW: f32 = 22.0;
 const DIFF_LINE: f32 = 15.0;
@@ -811,13 +810,35 @@ pub(super) fn sidebar_layout_with(
     }
 }
 
-pub(super) fn workspace_disclosure_rect([x, y, width, height]: Rect) -> Rect {
-    [
-        x + width - WORKSPACE_DISCLOSURE_INSET - 10.0,
-        y,
-        20.0,
-        height,
-    ]
+pub(super) struct WorkspaceRowLayout {
+    pub(super) title: Rect,
+    pub(super) count: Rect,
+    pub(super) disclosure: Rect,
+}
+
+pub(super) fn workspace_row_layout(
+    [x, y, width, height]: Rect,
+    tabs: usize,
+    text_size: f32,
+    expandable: bool,
+) -> WorkspaceRowLayout {
+    let title_x = x + 32.0;
+    let right = (x + width - 7.0).max(title_x);
+    let disclosure_width = if expandable { 20.0 } else { 0.0 };
+    let digits = tabs.checked_ilog10().unwrap_or(0) + 1;
+    let count_width = digits as f32 * (text_size - 2.0) * 0.66;
+    let count_width = if right - title_x >= count_width + disclosure_width + 12.0 {
+        count_width
+    } else {
+        0.0
+    };
+    let count_x = right - count_width;
+    let disclosure_x = (count_x - disclosure_width).max(title_x);
+    WorkspaceRowLayout {
+        title: [title_x, y, (disclosure_x - title_x - 3.0).max(0.0), height],
+        count: [count_x, y, count_width, height],
+        disclosure: [disclosure_x, y, count_x - disclosure_x, height],
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
