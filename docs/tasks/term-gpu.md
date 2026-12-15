@@ -18,5 +18,5 @@ Build a native terminal window:
    while running `yes | head -c 200000000`. No fabricated numbers.
 5. Targeted tests for key mapping and atlas/damage logic. Keep deps minimal; list each new dependency
    and its license in your final note.
-Commit on branch term-gpu in small commits. Run: `cd seyal-term && cargo build --release` (core needs
-`sh ../crates/seyal-core/scripts/with-zig.sh`). Final note: <=20 lines: what works, what doesn't, bench output.
+Commit on branch term-gpu in small commits. Run: `cd crates/seyal-term && cargo build --release` (core needs
+`sh ../seyal-core/scripts/with-zig.sh`). Final note: <=20 lines: what works, what doesn't, bench output.

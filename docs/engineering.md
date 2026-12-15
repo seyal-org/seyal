@@ -43,7 +43,7 @@ mkdir /s && cd /w && tar --exclude=./target --exclude=./worktrees --exclude=./.t
 cd /s && export CARGO_TARGET_DIR=/tmp/t
 cargo fmt --check -p seyal-core
 sh scripts/check-file-size.sh
-python3 -I scripts/licenses.py crates/seyal-protocol seyal-client seyal-browser seyal-core seyal-term
+python3 -I scripts/licenses.py crates/seyal-protocol crates/seyal-client crates/seyal-browser crates/seyal-core crates/seyal-term
 sh crates/seyal-core/scripts/with-zig.sh sh -c "cd /s && cargo clippy --release --locked -p seyal-core --all-targets -- -D warnings"
 sh crates/seyal-core/scripts/with-zig.sh sh -c "cd /s && scripts/test.sh --release --locked -p seyal-core --test agents_ext --test agents_ext_ship"
 '

@@ -13,4 +13,4 @@ queued replies while busy (delivered when idle, never into a human draft); AGT-0
 AGT-045/046 fan-out attempts in separate worktrees + comparison summary (observed diff stats, never agent claims); AGT-047 review line comments
 stored per checkpoint; AGT-050/051 ship preview (commit/push/PR as separate confirmed steps bound to exact commit; conflict recovery report only).
 Distinguish claims from observed facts in every result (`source` field). No auto-approval, no invented progress.
-Run cd seyal-core && sh scripts/with-zig.sh cargo test --release, cargo clippy --release -- -D warnings, cargo fmt. Commit small. Final note <= 12 lines.
+Run cd crates/seyal-core && sh scripts/with-zig.sh cargo test --release, cargo clippy --release -- -D warnings, cargo fmt. Commit small. Final note <= 12 lines.
