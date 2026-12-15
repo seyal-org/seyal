@@ -196,6 +196,17 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
+                        && self.renaming_workspace()
+                        && matches!(
+                            request.target_node,
+                            A11Y_RENAME_CANCEL | A11Y_RENAME_ACCEPT
+                        ) =>
+                {
+                    self.finish_workspace_rename(request.target_node == A11Y_RENAME_ACCEPT);
+                }
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
                         && request.action == Action::ShowContextMenu
                         && let Some(accessibility::NavigationTarget::Workspace(id)) = self
                             .accessibility_ids

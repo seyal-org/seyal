@@ -967,14 +967,31 @@ fn workspace_palette_dismisses_before_closing_without_a_confirmation() {
 }
 
 #[test]
-fn rename_starts_from_the_current_name() {
+fn rename_dialog_buttons_cancel_or_commit_the_current_name() {
     let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (800, 550);
+    let layout = super::popover::WorkspaceRenameLayout::new(800.0, 550.0);
+    let click = |app: &mut App, rect: Rect| {
+        app.pointer = (f64::from(rect[0] + 5.0), f64::from(rect[1] + 5.0));
+        app.left_press();
+    };
     app.rename_workspace_prompt();
-    assert_eq!(app.pending_action.as_deref(), Some("workspace.rename"));
+    assert!(app.renaming_workspace());
     assert_eq!(app.query, "W");
-    app.query = "Renamed".into();
-    app.accept_param_field();
+    app.workspace_rename_text("Draft");
+    assert_eq!(app.query, "Draft", "typing replaces the selected name");
+    click(&mut app, layout.buttons[0]);
     app.refresh_layout();
+    assert_eq!(app.active_workspace_name(), "W");
+
+    app.rename_workspace_prompt();
+    app.workspace_rename_key(&WinitKey::Named(NamedKey::Backspace));
+    click(&mut app, layout.buttons[1]);
+    assert!(app.renaming_workspace(), "blank names cannot be submitted");
+    app.workspace_rename_text("Renamed");
+    click(&mut app, layout.buttons[1]);
+    app.refresh_layout();
+    assert!(!app.renaming_workspace());
     assert_eq!(app.active_workspace_name(), "Renamed");
 }
 

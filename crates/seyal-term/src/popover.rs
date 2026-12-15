@@ -341,6 +341,108 @@ fn draw_palette(app: &App, scene: &mut UiScene, width: f32, height: f32, colors:
     );
 }
 
+pub(super) struct WorkspaceRenameLayout {
+    panel: Panel,
+    pub(super) field: UiRect,
+    pub(super) buttons: [UiRect; 2],
+}
+
+impl WorkspaceRenameLayout {
+    pub(super) fn new(width: f32, height: f32) -> Self {
+        let panel = Panel::centered(width, height, 380.0, 151.0);
+        let footer = panel.band(116.0, 34.0);
+        let gap = GUTTER.min(footer[2] * 0.15);
+        let button_width = ((footer[2] - gap) * 0.5).min(94.0);
+        let start = footer[2] - button_width * 2.0 - gap;
+        Self {
+            panel,
+            field: panel.band(56.0, 36.0),
+            buttons: [
+                column(footer, start, button_width),
+                column(footer, start + button_width + gap, button_width),
+            ],
+        }
+    }
+}
+
+fn draw_workspace_rename(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
+    let layout = WorkspaceRenameLayout::new(width, height);
+    layout.panel.draw(scene, colors);
+    heading(
+        scene,
+        layout.panel.band(0.0, 25.0),
+        "Rename Workspace",
+        colors,
+    );
+    text(
+        scene,
+        layout.panel.band(32.0, 20.0),
+        "Workspace name",
+        colors.muted,
+        12.0,
+        true,
+    );
+    let field_border = if app.selected == 0 {
+        colors.blue
+    } else {
+        colors.border
+    };
+    shape(scene, layout.field, colors.inset, field_border, 7.0, 0.0);
+    let caption = inset(layout.field, 10.0, 0.0);
+    let name = format!("{}{}", app.query, app.preedit);
+    if app.workspace_name_selected && app.selected == 0 && app.preedit.is_empty() {
+        // Color the edit field to signal that typing replaces the prefilled name.
+        shape(
+            scene,
+            inset(layout.field, 3.0, 3.0),
+            colors.blue_tint,
+            CLEAR,
+            4.0,
+            0.0,
+        );
+    }
+    paint_text(
+        scene,
+        UiText {
+            rect: caption,
+            text: name,
+            color: colors.primary,
+            size: 14.0,
+            caret: app.selected == 0 && !app.workspace_name_selected,
+            ..Default::default()
+        },
+    );
+    let enabled = !app.query.trim().is_empty();
+    for (index, (rect, title)) in layout
+        .buttons
+        .into_iter()
+        .zip(["Cancel", "Rename"])
+        .enumerate()
+    {
+        let primary = index == 1 && enabled;
+        let fill = if primary { colors.blue } else { colors.inset };
+        let ink = if primary {
+            colors.on_blue
+        } else if index == 1 {
+            colors.muted
+        } else {
+            colors.primary
+        };
+        shape(
+            scene,
+            rect,
+            fill,
+            if primary { fill } else { colors.border },
+            7.0,
+            0.0,
+        );
+        if app.selected == index + 1 {
+            shape(scene, inset(rect, -2.0, -2.0), CLEAR, colors.blue, 9.0, 0.0);
+        }
+        text(scene, inset(rect, 13.0, 0.0), title, ink, 13.0, true);
+    }
+}
+
 fn draw_parameters(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
     let current = app.param_fields.get(app.param_index);
     let action = app.pending_action.as_deref().unwrap_or("Parameters");
@@ -1032,6 +1134,9 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
     );
     scene.start_popover();
     match app.overlay {
+        Overlay::Palette if app.renaming_workspace() => {
+            draw_workspace_rename(app, scene, width, height, &colors)
+        }
         Overlay::Palette if app.pending_action.is_some() => {
             draw_parameters(app, scene, width, height, &colors)
         }

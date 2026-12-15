@@ -32,6 +32,8 @@ const MAX_TABS: usize = 0x3fff;
 
 // The navigation list has its own range below the pane IDs (which start at 1 << 32).
 const A11Y_NAVIGATION: u64 = 0x7100_0000;
+pub(super) const A11Y_RENAME_CANCEL: NodeId = NodeId(13);
+pub(super) const A11Y_RENAME_ACCEPT: NodeId = NodeId(14);
 pub(super) const A11Y_NEW_WORKSPACE: NodeId = NodeId(A11Y_NAVIGATION + 1);
 const A11Y_NAVIGATION_LIMIT: u64 = 1 << 32;
 
@@ -96,6 +98,10 @@ pub(super) enum AccessibleOverlay<'a> {
     },
     Confirm(&'a confirm::Confirm),
     WorkspaceMenu(usize),
+    WorkspaceRename {
+        name: &'a str,
+        selected: usize,
+    },
 }
 pub(super) fn accessibility_tree(
     ids: &mut AccessibilityIds,
@@ -263,6 +269,35 @@ pub(super) fn accessibility_tree(
             if focused {
                 focus = label_id;
             }
+        }
+        AccessibleOverlay::WorkspaceRename { name, selected } => {
+            let dialog_id = NodeId(11);
+            let input_id = NodeId(12);
+            let fields = [input_id, A11Y_RENAME_CANCEL, A11Y_RENAME_ACCEPT];
+            let mut dialog = Node::new(Role::Dialog);
+            dialog.set_label("Rename Workspace");
+            dialog.set_children(fields);
+            let mut input = Node::new(Role::TextInput);
+            input.set_label("Workspace name");
+            input.set_value(safe_text(name, 200));
+            let mut cancel = Node::new(Role::Button);
+            cancel.set_label("Cancel");
+            cancel.add_action(Action::Click);
+            let mut rename = Node::new(Role::Button);
+            rename.set_label("Rename");
+            if name.trim().is_empty() {
+                rename.set_disabled();
+            } else {
+                rename.add_action(Action::Click);
+            }
+            nodes.extend([
+                (dialog_id, dialog),
+                (input_id, input),
+                (A11Y_RENAME_CANCEL, cancel),
+                (A11Y_RENAME_ACCEPT, rename),
+            ]);
+            children.push(dialog_id);
+            focus = fields[selected.min(2)];
         }
         AccessibleOverlay::WorkspaceMenu(selected) => {
             let menu_id = NodeId(8);

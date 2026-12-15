@@ -664,6 +664,12 @@ impl App {
             &self.focused,
             self.scale,
             match self.overlay {
+                Overlay::Palette if self.renaming_workspace() => {
+                    AccessibleOverlay::WorkspaceRename {
+                        name: &self.query,
+                        selected: self.selected,
+                    }
+                }
                 Overlay::Palette => AccessibleOverlay::Palette {
                     query: &self.query,
                     actions: &self.filtered,

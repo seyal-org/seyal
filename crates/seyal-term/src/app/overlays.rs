@@ -63,6 +63,9 @@ impl App {
             return;
         };
         self.ask_workspace_name("workspace.rename", json!({"workspace":id}), name);
+        self.workspace_name_selected = true;
+        // This small dialog has immediate pointer targets.
+        self.popover_transition = None;
     }
     #[cfg(test)]
     pub(super) fn active_workspace_name(&self) -> String {
@@ -83,6 +86,102 @@ impl App {
         self.selected = 0;
         self.force_dirty = true;
     }
+    pub(super) fn renaming_workspace(&self) -> bool {
+        self.overlay == Overlay::Palette
+            && self.pending_action.as_deref() == Some("workspace.rename")
+    }
+
+    pub(super) fn workspace_rename_click(&mut self) {
+        let [_, _, w, h] = self.geometry().viewport;
+        let layout = super::popover::WorkspaceRenameLayout::new(w, h);
+        let point = self.logical_pointer();
+        if let Some(index) = layout.buttons.iter().position(|r| contains(*r, point)) {
+            self.finish_workspace_rename(index == 1);
+        } else if contains(layout.field, point) {
+            self.selected = 0;
+            self.workspace_name_selected = false;
+            self.force_dirty = true;
+            self.sync();
+        }
+    }
+
+    pub(super) fn finish_workspace_rename(&mut self, accept: bool) {
+        if accept {
+            if self.query.trim().is_empty() {
+                self.selected = 0;
+                self.force_dirty = true;
+                self.sync();
+                return;
+            }
+            self.accept_param_field();
+        } else {
+            self.pending_action = None;
+            self.param_fields.clear();
+            self.param_values.clear();
+            self.query.clear();
+            self.set_overlay(Overlay::None);
+        }
+        self.workspace_name_selected = false;
+        self.overlay = Overlay::None;
+        self.popover_transition = None;
+        self.sync();
+    }
+
+    pub(super) fn workspace_rename_key(&mut self, key: &WinitKey) {
+        let command = self.modifiers.super_key() || self.modifiers.control_key();
+        match key {
+            WinitKey::Named(NamedKey::Escape) => return self.finish_workspace_rename(false),
+            WinitKey::Named(NamedKey::Enter) => {
+                return self.finish_workspace_rename(self.selected != 1);
+            }
+            WinitKey::Named(NamedKey::Space) if self.selected != 0 => {
+                return self.finish_workspace_rename(self.selected == 2);
+            }
+            WinitKey::Named(NamedKey::Tab) => {
+                self.selected =
+                    (self.selected + if self.modifiers.shift_key() { 2 } else { 1 }) % 3;
+            }
+            WinitKey::Named(NamedKey::Backspace | NamedKey::Delete) if self.selected == 0 => {
+                if std::mem::take(&mut self.workspace_name_selected) {
+                    self.query.clear();
+                } else {
+                    self.query.pop();
+                }
+            }
+            WinitKey::Named(
+                NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::End | NamedKey::Home,
+            ) if self.selected == 0 => self.workspace_name_selected = false,
+            WinitKey::Character(c) if command && c.eq_ignore_ascii_case("a") => {
+                self.selected = 0;
+                self.workspace_name_selected = true;
+            }
+            WinitKey::Character(c) if command && c.eq_ignore_ascii_case("v") => {
+                use crate::clipboard::Clipboard;
+                if let Ok(text) = crate::clipboard::RealClipboard.get_text() {
+                    self.workspace_rename_text(&text);
+                }
+            }
+            WinitKey::Character(c) if !command && self.selected == 0 => {
+                self.workspace_rename_text(c);
+            }
+            WinitKey::Named(NamedKey::Space) if !command && self.selected == 0 => {
+                self.workspace_rename_text(" ");
+            }
+            _ => {}
+        }
+        self.force_dirty = true;
+        self.sync();
+    }
+
+    pub(super) fn workspace_rename_text(&mut self, text: &str) {
+        if self.selected == 0 {
+            if std::mem::take(&mut self.workspace_name_selected) {
+                self.query.clear();
+            }
+            self.query.extend(text.chars().filter(|c| !c.is_control()));
+        }
+    }
+
     pub(super) fn start_palette_action(&mut self, name: String, spec: &str) {
         match name.as_str() {
             "workspace.create" => return self.new_workspace(),

@@ -324,6 +324,7 @@ struct App {
     query: String,
     preedit: String,
     pending_action: Option<String>,
+    workspace_name_selected: bool,
     actions: Vec<Value>,
     /// The registry's actions alone; `actions` adds the tabs and agents of the moment.
     base_actions: Vec<Value>,
@@ -464,6 +465,7 @@ impl App {
             query: String::new(),
             preedit: String::new(),
             pending_action: None,
+            workspace_name_selected: false,
             base_actions: actions.clone(),
             panels: panels::PanelsState::new(),
             actions,

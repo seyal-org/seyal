@@ -284,6 +284,10 @@ impl App {
         }
         let base =
             commands::base_key(&event.key_without_modifiers()).or_else(|| commands::base_key(&key));
+        if self.renaming_workspace() {
+            self.workspace_rename_key(&key);
+            return;
+        }
         if self.overlay == Overlay::Confirm {
             self.confirm_key(&key);
             return;
@@ -1128,6 +1132,10 @@ impl App {
                 .is_some_and(|r| r["kind"] == "prompt")
         {
             self.attention_query.push_str(&t);
+            self.force_dirty = true;
+            self.sync();
+        } else if self.renaming_workspace() {
+            self.workspace_rename_text(&t);
             self.force_dirty = true;
             self.sync();
         } else if self.overlay == Overlay::Palette {

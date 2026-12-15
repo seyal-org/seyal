@@ -423,6 +423,10 @@ pub(super) fn drop_edge(x: f32, y: f32) -> &'static str {
 
 impl App {
     pub(super) fn left_press(&mut self) {
+        if self.renaming_workspace() {
+            self.workspace_rename_click();
+            return;
+        }
         if self.overlay == Overlay::WorkspaceMenu {
             self.workspace_menu_click();
             return;
