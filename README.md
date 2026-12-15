@@ -40,6 +40,10 @@ One product alone: `cd seyal-core && sh scripts/with-zig.sh cargo build --releas
 `sh scripts/check-file-size.sh` fails a Rust file over 1,500 lines unless
 `scripts/file-size-allowlist.txt` caps it higher with a reason.
 
+## Homebrew alpha
+
+[Apple Silicon release and Homebrew tap instructions](docs/homebrew-alpha.md).
+
 ## Use Seyal Terminal
 
 Unpack the `seyal-term` archive (or `Seyal.app`; see [`docs/term-product-README.md`](docs/term-product-README.md))
