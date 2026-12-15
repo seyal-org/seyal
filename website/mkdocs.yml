@@ -10,6 +10,7 @@ nav:
   - Get started: getting-started.md
   - Use the terminal: terminal.md
   - Run coding agents: agents.md
+  - Workflows: workflows.md
   - Configure Seyal: configuration.md
   - CLI and headless runtime: cli.md
   - Connect an agent with MCP: mcp.md

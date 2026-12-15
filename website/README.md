@@ -4,9 +4,10 @@ From the repository root, run:
 
 ```sh
 uvx --from mkdocs==1.6.1 mkdocs build --strict --config-file website/mkdocs.yml
-cp website/docs/agent-guide.md website/site/agent-guide.md
+mkdir -p website/site/raw
+cp website/docs/*.md website/site/raw/
 ```
 
-Publish the contents of `website/site/` to a static host. The second command provides a raw Markdown copy at `agent-guide.md` alongside the rendered guide at `agent-guide/`.
+Publish the contents of `website/site/` to a static host. The `raw/` directory provides Markdown versions with working relative links between the pages. The rendered agent guide is at `agent-guide/`, and its Markdown version is at `raw/agent-guide.md`.
 
-Preview locally with `uvx --from mkdocs==1.6.1 mkdocs serve --config-file website/mkdocs.yml`. Only `website/docs/` is included in the customer site.
+Preview locally with `uvx --from mkdocs==1.6.1 mkdocs serve --config-file website/mkdocs.yml`. To preview the raw links too, serve the built `website/site/` directory after copying the Markdown files.
