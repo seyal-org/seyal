@@ -3,7 +3,7 @@
 //! like every other layout action.
 
 use crate::sync::LockExt;
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -496,40 +496,39 @@ impl Runtime {
                 t
             }
         };
-        let (panes, names): (Vec<_>, std::collections::HashMap<String, String>) = {
+        let panes: Vec<_> = {
             let m = self.model.locked();
-            let wanted: Option<Vec<String>> = match tab {
-                Some(t) => {
-                    let tab = m.tab_ref(t).map_err(le)?;
-                    let mut ids = Vec::new();
-                    if let Some(r) = &tab.root {
-                        r.panes(&mut ids);
+            if let Some(id) = tab {
+                m.tab_ref(id).map_err(le)?;
+            }
+            let mut names = HashMap::new();
+            let mut ids = Vec::new();
+            for w in &m.workspaces {
+                for t in w.tabs.iter().filter(|t| tab.is_none_or(|id| t.id == id)) {
+                    if let Some(root) = &t.root {
+                        root.panes(&mut ids);
+                        names.extend(
+                            ids.drain(..)
+                                .map(|id| (id, (w.name.as_str(), t.name.as_str()))),
+                        );
                     }
-                    Some(ids)
                 }
-                None => None,
-            };
-            let names = m
-                .workspaces
+            }
+            m.panes
                 .iter()
-                .flat_map(|w| {
-                    w.tabs
-                        .iter()
-                        .map(move |t| (t.id.clone(), format!("{}\u{1f}{}", w.name, t.name)))
+                .filter_map(|p| {
+                    let location = names.get(&p.id).copied();
+                    if tab.is_some() && location.is_none() {
+                        return None;
+                    }
+                    let (workspace, tab) = location.unwrap_or_default();
+                    Some((p.clone(), workspace.to_owned(), tab.to_owned()))
                 })
-                .collect();
-            (
-                m.panes
-                    .iter()
-                    .filter(|p| wanted.as_ref().is_none_or(|w| w.contains(&p.id)))
-                    .map(|p| (p.clone(), m.tab_id_of_pane(&p.id)))
-                    .collect(),
-                names,
-            )
+                .collect()
         };
         let meta = self.st.meta.locked().clone();
         let mut out = Vec::new();
-        for (p, tab_id) in panes {
+        for (p, ws, tb) in panes {
             let screen = self.session(&p.session).map(|s| s.snapshot().screen);
             let title = screen.as_ref().map(|s| s.title.clone()).unwrap_or_default();
             let cwd = screen
@@ -537,12 +536,6 @@ impl Runtime {
                 .and_then(|s| s.cwd.clone())
                 .unwrap_or_default();
             let cwd_base = cwd.rsplit('/').next().unwrap_or("").to_string();
-            let (ws, tb) = tab_id
-                .as_ref()
-                .and_then(|t| names.get(t))
-                .and_then(|n| n.split_once('\u{1f}'))
-                .map(|(a, b)| (a.to_string(), b.to_string()))
-                .unwrap_or_default();
             let host = meta
                 .get(&p.session)
                 .and_then(|m| m.host.clone())
