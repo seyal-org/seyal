@@ -97,15 +97,10 @@ impl App {
         };
         self.drops.last = Some((session.clone(), Instant::now()));
         if let Some(path) = path.to_str() {
-            if let Err(error) = self.rt.call(
+            self.terminal_input(
                 "session.insert_path",
                 json!({"session":session,"path":path}),
-            ) {
-                self.result = Some((
-                    format!("Could not insert path: {}", error.message),
-                    Instant::now(),
-                ));
-            }
+            );
         } else {
             self.result = Some(("Dropped path is not valid UTF-8".into(), Instant::now()));
         }

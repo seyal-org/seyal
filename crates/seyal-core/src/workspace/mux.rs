@@ -79,6 +79,7 @@ impl Runtime {
                     client: Option<String>,
                     #[serde(default)]
                     takeover: bool,
+                    expected_owner: Option<String>,
                 }
                 let mut a: A = params(p)?;
                 self.get(&a.session)?;
@@ -89,6 +90,12 @@ impl Runtime {
                 let mut meta = self.st.meta.locked();
                 let md = meta.entry(a.session.clone()).or_default();
                 let previous = md.resize_owner.clone();
+                if a.expected_owner
+                    .as_ref()
+                    .is_some_and(|owner| previous.as_ref() != Some(owner))
+                {
+                    return Err(err("resize_denied", "the resize owner changed"));
+                }
                 if let Some(c) = &a.client {
                     if c.is_empty() || c.len() > 64 {
                         return Err(err("invalid_params", "client must be 1..64 characters"));
@@ -251,6 +258,33 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::is_stale;
+
+    #[test]
+    fn a_resize_takeover_cannot_replace_a_new_owner() {
+        use super::*;
+        let rt = Runtime::new();
+        let session = rt
+            .call("session.create", json!({"argv":["/bin/cat"]}))
+            .unwrap();
+        let sid = &session["session"];
+        rt.call(
+            "session.resize_owner",
+            json!({"session":sid,"client":"window-incumbent"}),
+        )
+        .unwrap();
+        let stale = rt
+            .call(
+                "session.resize_owner",
+                json!({
+                    "session":sid,"client":"window-joining","takeover":true,"expected_owner":"agent"
+                }),
+            )
+            .unwrap_err();
+        assert_eq!(stale.code, "resize_denied");
+        let current = rt.call("session.list", json!({})).unwrap();
+        assert_eq!(current[0]["resize_owner"], "window-incumbent");
+        assert_eq!(current[0]["guarded_resize_owner"], true);
+    }
 
     #[test]
     fn staleness_needs_a_recent_sighting() {

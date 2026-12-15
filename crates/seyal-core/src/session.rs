@@ -65,7 +65,7 @@ enum Msg {
     Wheel(WheelEvent),
     Scroll(Scroll),
     Select(Select),
-    Resize(u16, u16),
+    Resize(u16, u16, Option<(u32, u32)>),
     CellSize(u32, u32),
     Image(u32, mpsc::Sender<Option<crate::engine::api::Image>>),
     Theme(Option<Theme>),
@@ -454,8 +454,17 @@ impl Session {
 
     /// Resizes the engine and the PTY together.
     pub fn resize(&self, cols: u16, rows: u16) -> Result<()> {
-        self.pty.locked().resize(cols, rows)?;
-        self.send(Msg::Resize(cols, rows));
+        self.resize_with_cell_size(cols, rows, None)
+    }
+
+    pub(crate) fn resize_with_cell_size(
+        &self,
+        cols: u16,
+        rows: u16,
+        cell: Option<(u32, u32)>,
+    ) -> Result<()> {
+        self.pty.locked().resize_with_cell_size(cols, rows, cell)?;
+        self.send(Msg::Resize(cols, rows, cell));
         Ok(())
     }
 
@@ -796,7 +805,12 @@ fn run(
                     let _ = engine.select(s);
                     dirty = true;
                 }
-                Msg::Resize(c, r) => {
+                Msg::Resize(c, r, cell) => {
+                    if let Some((w, h)) = cell
+                        && engine.cell_size() != (w, h)
+                    {
+                        let _ = engine.set_cell_size(w, h);
+                    }
                     let _ = engine.resize(c, r);
                     dirty = true;
                 }

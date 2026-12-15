@@ -55,9 +55,7 @@ impl App {
         };
         // What a Mac's Option composed is typed as it is (never behind ESC, ASCII or not).
         if let Some(t) = input::composed_option_text(press, cfg!(target_os = "macos")) {
-            let _ = self
-                .rt
-                .call("session.type_text", json!({"session":session,"text":t}));
+            self.terminal_input("session.type_text", json!({"session":session,"text":t}));
             return;
         }
         if let Some(t) = &text
@@ -65,12 +63,10 @@ impl App {
             && !press.mods.alt
             && !press.mods.logo
         {
-            let _ = self
-                .rt
-                .call("session.type_text", json!({"session":session,"text":t}));
+            self.terminal_input("session.type_text", json!({"session":session,"text":t}));
             return;
         }
-        let _ = self.rt.call(
+        self.terminal_input(
             "session.send_key",
             json!({"session":session,"key":name,"ctrl":self.modifiers.control_key(),"alt":self.modifiers.alt_key(),"shift":self.modifiers.shift_key(),"logo":self.modifiers.super_key(),
             // With Alt the program is told what the keyboard typed (a Mac's Option composes).
@@ -90,72 +86,105 @@ impl App {
         })
     }
     fn handle_paste(&mut self) {
-        let Some(session) = self.active_session() else {
+        let Some(session) = self.active_session().map(str::to_owned) else {
             return;
         };
-        let mut clipboard = crate::clipboard::RealClipboard;
-
-        // Try image paste first if setting allows it
-        let image_paste_setting = self.call("settings.get", json!({"key": "terminal.image_paste"}))
-            ["value"]
-            .as_str()
-            .unwrap_or("auto")
-            .to_string();
-
-        if image_paste_setting != "ctrl_v"
-            && let Ok(image) = clipboard.get_image()
-        {
-            // Save to local temp dir
-            if let Ok(local_path) = crate::clipboard::save_image(&image) {
-                let mut paste_params = json!({"session": session, "path": local_path.clone()});
-
-                // Check if this is a remote pane and upload if needed
-                if let Some((remote_host, remote_path)) =
-                    self.upload_image_to_remote(&image, &local_path)
-                {
-                    paste_params["remote_host"] = json!(remote_host);
-                    paste_params["remote_path"] = json!(remote_path);
-                }
-
-                let _ = self.rt.call("session.paste_image", paste_params);
-                self.force_dirty = true;
-                self.sync();
-                return;
+        if let (Some(worker), Some(proxy)) = (&self.input_dispatch, self.proxy.clone()) {
+            if worker.submit(move |worker| {
+                let (text, result) =
+                    read_paste(&session, |method, params| worker.call(method, params));
+                let _ = proxy.send_event(UserEvent::PasteReady(session, text, result));
+            }) {
+                self.input_transition.pending = true;
+            } else {
+                self.toast("Terminal input queue is full");
             }
+        } else {
+            let (text, result) =
+                read_paste(&session, |method, params| self.rt.call(method, params));
+            self.finish_paste(session, text, result);
+            self.sync();
         }
+    }
 
-        // Fall back to text paste
-        if let Ok(text) = clipboard.get_text() {
-            match seyal_client::bulk::paste(
+    fn confirm_paste(&mut self, session: String, text: String) {
+        if let (Some(worker), Some(proxy)) = (&self.input_dispatch, self.proxy.clone()) {
+            if worker.submit(move |worker| {
+                let result = seyal_client::bulk::paste(
+                    &mut |method, params| worker.call(method, params),
+                    &session,
+                    &text,
+                    true,
+                );
+                let _ = proxy.send_event(UserEvent::PasteReady(session, None, result));
+            }) {
+                self.input_transition.pending = true;
+            } else {
+                self.toast("Terminal input queue is full");
+            }
+        } else {
+            let result = seyal_client::bulk::paste(
                 &mut |method, params| self.rt.call(method, params),
-                session,
+                &session,
                 &text,
-                false,
-            ) {
-                Ok(v) if v["needs_confirm"] == true => {
-                    self.pending_paste = Some((session.to_owned(), text));
-                    self.result = Some((
-                        "Paste contains control characters or multiple lines. Y to paste, Esc to cancel.".into(),
-                        Instant::now(),
-                    ));
-                }
-                Err(e) => {
-                    self.result = Some((format!("{}: {}", e.code, e.message), Instant::now()))
-                }
-                _ => {}
-            }
+                true,
+            );
+            self.finish_paste(session, None, result);
         }
     }
 
-    fn upload_image_to_remote(
-        &self,
-        _image: &crate::clipboard::ImageData,
-        _local_path: &str,
-    ) -> Option<(String, String)> {
-        // For now, return None - remote upload will be implemented based on
-        // how to detect if a session is remote through the layout
-        None
+    pub(super) fn finish_paste(
+        &mut self,
+        session: String,
+        text: Option<String>,
+        result: backend::CallResult,
+    ) -> bool {
+        if self.active_session() != Some(session.as_str()) {
+            self.toast("Terminal focus changed while pasting");
+            return false;
+        }
+        match result {
+            Ok(value) if value["needs_confirm"] == true => {
+                if let Some(text) = text {
+                    self.pending_paste = Some((session, text));
+                    self.toast("Paste contains control characters or multiple lines. Y to paste, Esc to cancel.");
+                }
+                // Only accept an answer typed after the confirmation is visible.
+                false
+            }
+            Ok(_) => true,
+            Err(error) => {
+                self.toast(format!("Could not paste: {}", error.message));
+                false
+            }
+        }
     }
+}
+
+fn read_paste(
+    session: &str,
+    mut call: impl FnMut(&str, Value) -> backend::CallResult,
+) -> (Option<String>, backend::CallResult) {
+    let mut clipboard = crate::clipboard::RealClipboard;
+    let image_paste =
+        call("settings.get", json!({"key":"terminal.image_paste"})).unwrap_or_default();
+    if image_paste["value"] != "ctrl_v"
+        && let Ok(image) = clipboard.get_image()
+        && let Ok(path) = crate::clipboard::save_image(&image)
+    {
+        return (
+            None,
+            call(
+                "session.paste_image",
+                json!({"session":session,"path":path}),
+            ),
+        );
+    }
+    let Ok(text) = clipboard.get_text() else {
+        return (None, Ok(Value::Null));
+    };
+    let result = seyal_client::bulk::paste(&mut call, session, &text, false);
+    (Some(text), result)
 }
 
 /// Command+Left / Command+Right on macOS belong to the program (start / end of the line), so
@@ -394,12 +423,7 @@ impl App {
         if let Some((session, text)) = self.pending_paste.take() {
             let accept = matches!(&key,WinitKey::Character(c) if c.eq_ignore_ascii_case("y"));
             if accept {
-                let _ = seyal_client::bulk::paste(
-                    &mut |method, params| self.rt.call(method, params),
-                    &session,
-                    &text,
-                    true,
-                );
+                self.confirm_paste(session, text);
             }
             self.force_dirty = true;
             self.sync();
@@ -905,13 +929,7 @@ impl App {
                     "s" => self.action("pane.split", json!({"pane":self.focused,"dir":"down"})),
                     "w" => self.confirm_focused_pane_close(),
                     "z" => self.toggle_zoom(),
-                    "t" => {
-                        let _ = self.call(
-                            "tab.create",
-                            json!({"workspace":self.workspace,"name":"tab"}),
-                        );
-                        self.refresh_layout()
-                    }
+                    "t" => self.create_tab(json!({"workspace":self.workspace,"name":"tab"})),
                     "[" | "{" => {
                         self.switch_relative(0, -1);
                     }
@@ -925,16 +943,12 @@ impl App {
                         self.switch_relative(1, 0);
                     }
                     "n" => {
-                        self.workspace = self.call("workspace.create", json!({"name":"Workspace"}))
-                            ["workspace"]
-                            .as_str()
-                            .unwrap_or("")
-                            .into();
-                        let _ = self.call(
-                            "tab.create",
-                            json!({"workspace":self.workspace,"name":"Terminal"}),
-                        );
-                        self.refresh_layout()
+                        let params = json!({"name":"Workspace","focus":true});
+                        if self.proxy.is_some() {
+                            self.launch_action("workspace.create".into(), params);
+                        } else {
+                            self.action("workspace.create", params);
+                        }
                     }
                     "b" => self.action("pane.balance", json!({"tab":self.tab})),
                     "r" => self.action("pane.rotate_split", json!({"pane":self.focused})),
@@ -1161,9 +1175,7 @@ impl App {
             && (self.overlay == Overlay::None || self.overlay == Overlay::Attention)
         {
             for session in self.input_sessions() {
-                let _ = self
-                    .rt
-                    .call("session.type_text", json!({"session":session,"text":t}));
+                self.terminal_input("session.type_text", json!({"session":session,"text":t}));
             }
         }
     }
