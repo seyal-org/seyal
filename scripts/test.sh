@@ -2,6 +2,7 @@
 # Hermetic test entry point.
 #   scripts/test.sh fast         unit tests + light integration tests of both products (~1-2 min once built)
 #   scripts/test.sh full         everything (also the slow binaries in scripts/test-slow.txt)
+#   scripts/test.sh hosted       full functional coverage without the machine timing benchmark
 #   scripts/test.sh <cargo args> any other `cargo test` arguments, e.g. --release --locked -p seyal-core
 # Every test binary runs through scripts/test-runner.sh: private HOME, state directory and socket,
 # so nothing here reads or disturbs a running app or the user's real state.
@@ -47,6 +48,12 @@ fast)
 full)
     # shellcheck disable=SC2086
     cargo test $common --workspace
+    ;;
+hosted)
+    # Timing budgets calibrated on reference machines are sensitive to shared runner load.
+    echo "Hosted suite omits the reference-machine performance budget test."
+    # shellcheck disable=SC2086
+    cargo test $common --workspace -- --skip the_daemon_meets_its_startup_latency_idle_flood_and_many_session_budgets
     ;;
 *)
     cargo test "$@"

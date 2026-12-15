@@ -1,0 +1,84 @@
+name: ci extended
+on:
+  schedule:
+    - cron: '23 3 * * 1'
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: Build and upload packages after the checks pass
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-extended-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  repository-hygiene:
+    name: Extended hygiene
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: ./.github/actions/check-hygiene
+
+  native:
+    uses: ./.github/workflows/ci-native-tests.yml
+    permissions:
+      contents: read
+
+  security:
+    uses: ./.github/workflows/ci-security.yml
+    with:
+      direct-audit: true
+    permissions:
+      contents: read
+
+  soak-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup-native
+      - run: scripts/soak.sh --smoke
+
+  package:
+    if: github.event_name == 'workflow_dispatch' && inputs.packages
+    needs: [repository-hygiene, native, security, soak-smoke]
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup-native
+      - run: sh scripts/package.sh
+      - name: Verify package checksums
+        working-directory: dist
+        run: |
+          for checksum in *.sha256; do
+            shasum -a 256 -c "$checksum" || exit 1
+          done
+      - name: Upload verified packages
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: seyal-packages-${{ matrix.os }}-${{ runner.arch }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 3
