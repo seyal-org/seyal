@@ -3,22 +3,26 @@ title: Seyal documentation
 description: Install Seyal and learn its terminal, agent workflows, and local automation.
 ---
 
-Seyal is a terminal workspace whose background service keeps shells running when you close the window. Organize projects into workspaces, watch coding agents across panes, and use the same runtime from scripts or an MCP client.
+Seyal is a terminal workspace for shells, coding agents, and the commands you run alongside them. Its background service keeps your shells running when you close the window.
 
-## Start here
+## Get started
 
-- [Install Seyal](/start/install/) and [create your first split](/start/quick-start/).
-- Learn how [workspaces, tabs, panes, and sessions](/start/concepts/) fit together.
-- See what stays running when you [close a window or restart the service](/terminal/session-state/).
+<ul class="docs-jump-grid">
+  <li><a href="/start/install/">Install Seyal<span>Install from Homebrew and open your first window.</span></a></li>
+  <li><a href="/start/quick-start/">Quick start<span>Open a project, split a terminal, and run a command.</span></a></li>
+  <li><a href="/start/concepts/">Concepts<span>See how workspaces, tabs, panes, and sessions fit together.</span></a></li>
+  <li><a href="/agents/">Coding agents<span>Run agents in panes and see which ones need your input.</span></a></li>
+</ul>
 
-## Work with coding agents
+## Everyday tasks
 
-- [Run agents in panes](/agents/) and find the ones waiting for input.
-- [Configure integrations](/agents/integrations/) for state reporting or [connect via MCP](/reference/mcp/).
-- Give an assistant the [agent guide](/agents/agent-guide/) or the [plain Markdown version](/raw/agents/agent-guide.md).
+- [Arrange, resize, and move panes](/terminal/layout/)
+- [Connect to another machine over SSH](/terminal/connecting-machines/)
+- [Understand what keeps running when you close the window](/terminal/session-state/)
+- [Configure Seyal](/configure/configuration/) or [look up keyboard shortcuts](/start/keyboard/)
 
-## Look up a feature
+## Automation and support
 
-- [Layouts and panes](/terminal/layout/) · [Notifications](/terminal/notifications/) · [SSH hosts](/terminal/connecting-machines/)
-- [Configuration](/configure/configuration/) · [Plugins](/configure/plugins/) · [CLI](/reference/cli/)
-- [Troubleshooting](/help/troubleshooting/) · [Platform support](/help/platforms/) · [Support and privacy](/help/support/)
+- [CLI](/reference/cli/) · [Socket API](/reference/socket-api/) · [MCP](/reference/mcp/)
+- [Agent guide](/agents/agent-guide/) and [plain Markdown version](/raw/agents/agent-guide.md)
+- [Troubleshooting](/help/troubleshooting/) · [Platform support](/help/platforms/)

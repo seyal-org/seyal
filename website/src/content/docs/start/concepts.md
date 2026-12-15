@@ -1,24 +1,39 @@
 ---
 title: Concepts
-description: Understand the relationship between a window, workspace, pane, and terminal session.
+description: Learn how workspaces, tabs, and panes organize your terminals, and what keeps running after you close the window.
 ---
 
-| Term | What it holds |
-| --- | --- |
-| Workspace | Tabs grouped around a project or task. |
-| Tab | One arrangement of panes. |
-| Pane | A view of a terminal session. |
-| Terminal session | A shell or program with its own input and output. |
-| Service session | A background runtime with its own layout and terminal sessions. It can have a name such as `work`. |
+A Seyal window shows your workspaces and terminals. The background service owns the running shells, so you can close the window and pick up where you left off.
 
-## Window and service
+## How terminals are organized
 
-The window displays the service's terminals and sends it input. Closing the window allows the service to continue running. Closing a pane can end its shell. See [session state and restore](/terminal/session-state/) for the behavior after a service restart.
+<div class="docs-hierarchy">
+  <strong>Workspace</strong> · Project or task
+  <ol>
+    <li>
+      <strong>Tab</strong> · One layout of panes
+      <ol>
+        <li>
+          <strong>Pane</strong> · A view of a terminal
+          <ol>
+            <li><strong>Terminal session</strong> · The running shell or program</li>
+          </ol>
+        </li>
+      </ol>
+    </li>
+  </ol>
+</div>
 
-## Agent and job
+For example, a workspace called **API** could have a **Development** tab split between a coding agent and a shell for tests, plus a **Logs** tab for the running server. You can [move a terminal to another tab](/terminal/layout/#move-a-running-terminal) while its program keeps running.
 
-A coding agent usually runs as a program inside a pane. Seyal can surface its state when it recognizes or receives a report from the agent. A job is a command started through the runtime's job actions, with its own output and exit status. See [agents](/agents/) and [everyday workflows](/terminal/workflows/).
+## What stays running
 
-## Where actions come from
+Closing the window leaves your shells running in the background service. Closing a pane and confirming ends its shell. After a service restart, Seyal can restore the layout and working directories with fresh shells. [See what happens when you close, quit, or restart Seyal](/terminal/session-state/).
 
-The palette, CLI, socket API, and MCP expose actions from the runtime. Each surface has its own permissions and prerequisites. For example, a screenshot needs a window, while session listings also work headless.
+A **service session** has its own layout and terminal sessions. To keep a separate environment for work, open a named session with `seyal --session work`. [List and target named sessions from the CLI](/reference/cli/).
+
+## Agents, jobs, and actions
+
+A [coding agent](/agents/) runs as a program in a terminal. Seyal can show its status when it recognizes the agent or receives a status report. A **job** is a command started through the runtime's job actions, with its own output and exit status.
+
+The action palette, CLI, socket API, and MCP all expose runtime actions. Requirements depend on the action. Taking a screenshot needs a window, while listing sessions works [from a headless runtime](/reference/headless/).

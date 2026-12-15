@@ -5,6 +5,7 @@ export default defineConfig({
   integrations: [
     starlight({
       title: 'Seyal Docs',
+      customCss: ['./src/styles/docs.css'],
       description: 'Install, use, and automate the Seyal terminal and execution workspace.',
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/seyal-org/seyal' }],
       sidebar: [
