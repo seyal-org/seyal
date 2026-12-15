@@ -12,7 +12,7 @@ umask 022
 base=${TMPDIR:-/tmp}
 root=$(mktemp -d "${base%/}/st.XXXXXX")
 trap 'rm -rf "$root"' EXIT INT TERM
-mkdir -p "$root/h" "$root/run" "$root/data" "$root/state" "$root/cfg"
+mkdir -p "$root/h" "$root/run" "$root/data" "$root/state" "$root/cfg" "$root/cache"
 chmod 700 "$root" "$root/run"
 : > "$root/.seyal-test-root" # the marker tests/common requires before it adopts or deletes inside a root
 # Sessions a test started (shells writing their history on SIGHUP, helpers) can outlive the test
@@ -49,7 +49,7 @@ stop_ours() {
 trap 'stop_ours; exit 130' INT TERM # the EXIT trap above then removes the root
 rc=0
 HOME="$root/h" TMPDIR="$root" SEYAL_TEST_ROOT="$root" XDG_RUNTIME_DIR="$root/run" XDG_DATA_HOME="$root/data" \
-XDG_STATE_HOME="$root/state" XDG_CONFIG_HOME="$root/cfg" \
+XDG_STATE_HOME="$root/state" XDG_CONFIG_HOME="$root/cfg" XDG_CACHE_HOME="$root/cache" \
 SEYAL_STATE_DIR="$root/state" SEYAL_SOCKET="$root/run/core.sock" \
     "$@" || rc=$?
 stop_ours

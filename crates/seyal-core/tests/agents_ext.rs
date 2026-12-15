@@ -839,12 +839,14 @@ fn discovery_never_trusts_names_and_keeps_identity_when_suspended() {
     let r = rt();
     let d = tmp("bins");
     for n in ["claude", "docker"] {
-        std::os::unix::fs::symlink("/bin/sleep", d.join(n)).unwrap();
+        // A named shell can wait on its PTY using a builtin, even on systems
+        // whose coreutils binary chooses its command from argv[0].
+        std::fs::copy("/bin/sh", d.join(n)).unwrap();
     }
     ok(
         &r,
         "agent.start",
-        json!({"name": "nm", "kind": "claude", "argv": [d.join("claude"), "60"]}),
+        json!({"name": "nm", "kind": "claude", "argv": [d.join("claude"), "-c", "read -r line"]}),
     );
     let v = until("process visible", 10, || {
         let v = ok(&r, "agent.discover", json!({"agent": "nm"}));
@@ -855,7 +857,7 @@ fn discovery_never_trusts_names_and_keeps_identity_when_suspended() {
     ok(
         &r,
         "agent.start",
-        json!({"name": "wr", "kind": "fake", "argv": [d.join("docker"), "60"]}),
+        json!({"name": "wr", "kind": "fake", "argv": [d.join("docker"), "-c", "read -r line"]}),
     );
     let v = until("wrapper visible", 10, || {
         let v = ok(&r, "agent.discover", json!({"agent": "wr"}));

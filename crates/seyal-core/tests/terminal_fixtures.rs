@@ -431,7 +431,7 @@ fn a_real_pty_runs_a_login_shell_with_job_control_resize_signals_and_terminal_mo
     send(
         &r,
         &sid,
-        "printf 'ARG0=%s PROFILE=%s TTY=%s\\n' \"$0\" \"$SEYAL_LOGIN_PROFILE\" \"$(tty)\"\n",
+        "printf '%s=%s PROFILE=%s TTY=%s\\n' ARG0 \"$0\" \"$SEYAL_LOGIN_PROFILE\" \"$(tty)\"\n",
     );
     wait_text(&r, &sid, "TTY=/dev/");
     let text = ok(&r, "session.read", json!({"session": sid}))["text"]
@@ -1175,17 +1175,18 @@ fn find_steps_through_matches_wraps_reveals_on_request_and_handles_none() {
 #[test]
 fn a_flood_of_output_stays_bounded_keeps_input_responsive_and_snapshots_recover() {
     let r = rt();
-    let flood = s(&ok(
-        &r,
-        "session.create",
-        json!({"argv": ["/bin/sh", "-c", "yes 'flood-line-0123456789' | head -c 300000000; echo FLOOD-DONE; cat"], "cols": 100, "rows": 30}),
-    )["session"]);
     let other = s(&ok(
         &r,
         "session.create",
         json!({"argv": ["/bin/sh", "-c", "stty raw -echo; echo up; exec cat"], "cols": 40, "rows": 6}),
     )["session"]);
     wait_text(&r, &other, "up");
+    let flood = s(&ok(
+        &r,
+        "session.create",
+        json!({"argv": ["/bin/sh", "-c", "yes 'flood-line-0123456789' | head -c 300000000; echo FLOOD-DONE; cat"], "cols": 100, "rows": 30}),
+    )["session"]);
+    wait_text(&r, &flood, "flood-line");
     // While the flood runs, another session answers promptly and reads stay fast.
     let mut worst = Duration::ZERO;
     for i in 0..5 {

@@ -2,7 +2,7 @@
 //! program is not installed, so the gate never silently passes on a missing tool.
 mod common;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use seyal_core::runtime::Runtime;
@@ -34,6 +34,21 @@ fn send(rt: &std::sync::Arc<Runtime>, text: &str) {
         .unwrap();
 }
 
+fn wait_alt_screen(rt: &std::sync::Arc<Runtime>, expected: bool) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let screen = rt.call("session.screen", json!({"session":"s1"})).unwrap();
+        if screen["alt_screen"] == expected {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "expected alternate screen to be {expected}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 #[test]
 fn vim_uses_the_alternate_screen_and_restores_the_shell() {
     let vim = if have("nvim") {
@@ -47,23 +62,12 @@ fn vim_uses_the_alternate_screen_and_restores_the_shell() {
     let rt = run(&["/bin/sh"]);
     wait(&rt, "$");
     send(&rt, &format!("echo before-edit; {vim} -u NONE -N -n\n"));
-    std::thread::sleep(Duration::from_millis(800));
-    let s = rt.call("session.screen", json!({"session":"s1"})).unwrap();
-    assert_eq!(
-        s["alt_screen"], true,
-        "editor must be on the alternate screen"
-    );
+    wait_alt_screen(&rt, true);
     send(&rt, "ihello vim 世界 é\x1b");
     assert_eq!(wait(&rt, "hello vim 世界 é")["matched"], true);
     std::thread::sleep(Duration::from_millis(400)); // an immediate ":" after Esc would read as Alt-:
     send(&rt, ":q!\n");
-    for _ in 0..100 {
-        if rt.call("session.screen", json!({"session":"s1"})).unwrap()["alt_screen"] == false {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    std::thread::sleep(Duration::from_millis(200));
+    wait_alt_screen(&rt, false);
     send(&rt, "echo after-edit\n");
     let w = wait(&rt, "after-edit");
     assert_eq!(
