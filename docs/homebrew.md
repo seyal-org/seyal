@@ -11,18 +11,6 @@ in `vYYYY.MM.DD` format. The workflow uses the date for the app bundle, GitHub
 release assets, and cask version. Cargo package versions follow their own
 release schedule.
 
-Configure the `macos-release` GitHub Actions environment for the default
-branch. Set these environment credentials and variables.
-
-| Kind | Name | Value |
-| --- | --- | --- |
-| Secret | `APPLE_CERTIFICATE_P12` | Base64-encoded Developer ID Application certificate and private key exported as a PKCS#12 file |
-| Secret | `APPLE_CERTIFICATE_PASSWORD` | PKCS#12 export password |
-| Secret | `APPLE_ID` | Apple account used for notarization |
-| Secret | `APPLE_APP_PASSWORD` | App-specific password for that account |
-| Variable | `APPLE_SIGNING_IDENTITY` | Full Developer ID Application identity name |
-| Variable | `APPLE_TEAM_ID` | Apple Developer Team ID |
-
 After merging the workflow, a maintainer tags the intended commit on the
 default branch and dispatches the workflow from that branch.
 
@@ -32,7 +20,7 @@ git push origin refs/tags/v2026.12.15
 gh workflow run release.yml --ref main -f tag=v2026.12.15
 ```
 
-The workflow builds the tagged commit, signs and notarizes the app, and verifies
+The workflow builds the tagged commit with an ad-hoc signature and verifies
 the extracted release archive before publishing. The GitHub release contains
 `Seyal-2026.12.15-darwin-arm64.app.zip` and `seyal.rb`, which pins the archive
 by tag and SHA-256. Keep tags and published archives fixed after release.
@@ -49,6 +37,11 @@ brew install --cask seyal-org/tap/seyal
 # With seyal-org/tap already tapped:
 brew install --cask seyal
 ```
+
+This release uses an ad-hoc signature and ships without Apple notarization.
+Homebrew verifies the archive checksum. If macOS blocks the first launch,
+open **System Settings → Privacy & Security** and choose **Open Anyway** for
+Seyal after verifying that the cask points to the intended release.
 
 Open the app with `open -a Seyal`, open a terminal pane, and verify that a
 shell command prints its output. Run `seyal --ctl actions.list` and verify the

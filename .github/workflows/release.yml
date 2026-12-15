@@ -18,7 +18,6 @@ jobs:
     timeout-minutes: 90
     outputs:
       tag_sha: ${{ steps.tag.outputs.sha }}
-    environment: macos-release
     permissions:
       contents: read
     env:
@@ -61,41 +60,15 @@ jobs:
           SEYAL_BUNDLE_VERSION="${RELEASE_TAG#v}" make bundle
           test "$(lipo -archs target/Seyal.app/Contents/MacOS/seyal-term)" = arm64
 
-      - name: Sign, notarize, and package
-        env:
-          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+      - name: Package and verify the app
         run: |
-          : "${APPLE_CERTIFICATE_P12:?}" "${APPLE_CERTIFICATE_PASSWORD:?}" "${APPLE_SIGNING_IDENTITY:?}"
-          : "${APPLE_ID:?}" "${APPLE_APP_PASSWORD:?}" "${APPLE_TEAM_ID:?}"
           work=$(mktemp -d)
-          keychain="$work/signing.keychain-db"
-          trap 'security delete-keychain "$keychain" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
-          password=$(openssl rand -hex 32)
-          security create-keychain -p "$password" "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          printf '%s' "$APPLE_CERTIFICATE_P12" | base64 -D > "$work/signing.p12"
-          security import "$work/signing.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
-
-          app=target/Seyal.app
-          codesign --force --options runtime --timestamp --keychain "$keychain" --sign "$APPLE_SIGNING_IDENTITY" "$app"
-          codesign --verify --strict "$app"
-          ditto -c -k --keepParent "$app" "$work/submission.zip"
-          xcrun notarytool submit "$work/submission.zip" --apple-id "$APPLE_ID" \
-            --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
-          xcrun stapler staple "$app"
+          trap 'rm -rf "$work"' EXIT
           mkdir -p dist
           archive="dist/Seyal-${RELEASE_TAG#v}-darwin-arm64.app.zip"
-          ditto -c -k --keepParent "$app" "$archive"
-          ditto -x -k "$archive" "$work/verify"
-          codesign --verify --strict "$work/verify/Seyal.app"
-          xcrun stapler validate "$work/verify/Seyal.app"
-          spctl --assess --type execute --verbose "$work/verify/Seyal.app"
+          ditto -c -k --keepParent target/Seyal.app "$archive"
+          ditto -x -k "$archive" "$work"
+          codesign --verify --strict "$work/Seyal.app"
           python3 -I scripts/homebrew-cask.py "$archive" > dist/seyal.rb
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
