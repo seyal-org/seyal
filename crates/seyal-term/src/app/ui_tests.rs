@@ -812,29 +812,17 @@ fn pane_of_tab(app: &App, tab: &str) -> Option<String> {
 }
 
 #[test]
-fn a_new_workspace_asks_for_a_name_then_activates_with_a_terminal() {
+fn new_workspaces_get_available_default_names_and_start_with_a_terminal() {
     let (mut app, _) = app_with_real_tabs(1);
-    app.new_workspace_prompt();
-    assert!(app.overlay == Overlay::Palette);
-    assert_eq!(app.pending_action.as_deref(), Some("workspace.create"));
-    assert_eq!(app.param_fields.len(), 1);
-    assert_eq!(app.param_fields[0].name, "name");
-    // An empty name is refused; the prompt stays.
-    app.accept_param_field();
-    assert_eq!(app.pending_action.as_deref(), Some("workspace.create"));
-    // The palette entry opens the same prompt instead of four parameter boxes.
-    app.set_overlay(Overlay::None);
-    app.start_palette_action(
-        "workspace.create".into(),
-        "{name, cwd?, env?:object, focus?}",
-    );
-    assert_eq!(app.param_fields.len(), 1);
-    // Once created, the workspace is active and holds one terminal.
-    let made = app.call("workspace.create", json!({"name":"Docs","focus":true}));
-    app.note_action_result("workspace.create", &made);
-    assert_eq!(app.active_workspace_name(), "Docs");
-    assert!(!commands::layout_is_empty(&app.last_layout));
+    app.snapshot_mode = true;
+    app.new_workspace();
+    assert!(app.overlay == Overlay::None);
+    assert_eq!(app.active_workspace_name(), "Workspace");
     assert_eq!(active_workspace_tabs(&app.last_layout).len(), 1);
+    app.start_palette_action("workspace.create".into(), "{}");
+    assert_eq!(app.active_workspace_name(), "Workspace 2");
+    assert_eq!(active_workspace_tabs(&app.last_layout).len(), 1);
+    assert!(app.pending_action.is_none());
 }
 
 #[test]
@@ -899,7 +887,8 @@ fn sidebar_expands_independent_workspaces_and_reveals_a_pane_directly() {
     let add = app.panels.activity_view(rect).0.add;
     app.pointer = (f64::from(add[0] + 4.0), f64::from(add[1] + 4.0));
     assert!(app.panel_click_at_pointer());
-    assert_eq!(app.pending_action.as_deref(), Some("workspace.create"));
+    assert_eq!(app.active_workspace_name(), "Workspace");
+    assert!(app.pending_action.is_none());
 }
 
 #[test]
@@ -970,7 +959,7 @@ fn workspace_palette_dismisses_before_closing_without_a_confirmation() {
         "settings.set",
         json!({"key":"confirm.workspace","value":false}),
     );
-    app.open_workspace_menu();
+    app.set_overlay(Overlay::Palette);
     app.start_palette_action("workspace.close".into(), "{}");
     assert!(app.overlay == Overlay::None);
     app.refresh_layout();

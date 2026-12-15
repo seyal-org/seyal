@@ -219,7 +219,7 @@ impl ApplicationHandler<UserEvent> for App {
                     if request.target_node == accessibility::A11Y_NEW_WORKSPACE
                         && self.geometry().left_panel.is_some()
                     {
-                        self.new_workspace_prompt();
+                        self.new_workspace();
                         self.sync();
                     } else if let Some(target) = self
                         .accessibility_ids

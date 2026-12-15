@@ -199,6 +199,8 @@ enum Overlay {
     Bell,
     WorkspaceMenu,
 }
+const DEFAULT_WORKSPACE_NAME: &str = "Workspace";
+
 enum UserEvent {
     ActionComplete(String, Value),
     /// The changes of a repository, read off the UI thread.
@@ -533,11 +535,11 @@ impl App {
             .as_array()
             .is_none_or(|a| a.is_empty())
         {
-            self.workspace =
-                self.call("workspace.create", json!({"name":"Workspace"}))["workspace"]
-                    .as_str()
-                    .unwrap_or("")
-                    .into();
+            self.workspace = self.call("workspace.create", json!({"name":DEFAULT_WORKSPACE_NAME}))
+                ["workspace"]
+                .as_str()
+                .unwrap_or("")
+                .into();
             let _ = self.call(
                 "tab.create",
                 json!({"workspace":self.workspace,"name":"Terminal"}),

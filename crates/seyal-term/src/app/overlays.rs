@@ -34,10 +34,32 @@ impl App {
         self.result = Some((super::links::activate(url), Instant::now()));
         self.force_dirty = true;
     }
-    /// Asks for a workspace name; the new workspace takes focus and starts with one terminal.
-    pub(super) fn new_workspace_prompt(&mut self) {
-        self.ask_workspace_name("workspace.create", json!({"focus":true}), String::new());
+    /// Creates and focuses a workspace with the first available default name.
+    pub(super) fn new_workspace(&mut self) {
+        let layout = self.call("layout.get", json!({}));
+        let Some(workspaces) = layout["model"]["workspaces"].as_array() else {
+            self.toast("Could not read workspace names");
+            return;
+        };
+        let names: HashSet<_> = workspaces
+            .iter()
+            .filter_map(|w| w["name"].as_str())
+            .collect();
+        let base = DEFAULT_WORKSPACE_NAME;
+        let mut name = base.to_owned();
+        for suffix in 2..=names.len() + 1 {
+            if !names.contains(name.as_str()) {
+                break;
+            }
+            name = format!("{base} {suffix}");
+        }
+        self.set_overlay(Overlay::None);
+        self.overlay = Overlay::None;
+        self.popover_transition = None;
+        self.action("workspace.create", json!({"name":name,"focus":true}));
+        self.sync();
     }
+
     /// Asks for the active workspace's new name, starting from the current one.
     pub(super) fn rename_workspace_prompt(&mut self) {
         self.rename_workspace_at(&self.workspace.clone());
@@ -75,21 +97,9 @@ impl App {
         self.selected = 0;
         self.force_dirty = true;
     }
-    /// The workspace menu behind the sidebar's workspace card: the workspace actions, in the palette.
-    pub(super) fn open_workspace_menu(&mut self) {
-        self.pending_action = None;
-        self.param_fields.clear();
-        self.reset_palette_items();
-        self.query = "workspace".into();
-        self.filtered
-            .retain(|action| action_matches(action, &self.query));
-        self.selected = 0;
-        self.set_overlay(Overlay::Palette);
-        self.force_dirty = true;
-    }
     pub(super) fn start_palette_action(&mut self, name: String, spec: &str) {
         match name.as_str() {
-            "workspace.create" => return self.new_workspace_prompt(),
+            "workspace.create" => return self.new_workspace(),
             "workspace.rename" => return self.rename_workspace_prompt(),
             "workspace.close" => {
                 return self.confirm_action(

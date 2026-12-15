@@ -617,8 +617,7 @@ impl App {
             }
             match sidebar_hit(&layout, point) {
                 Some(SidebarHit::Row(i)) => self.activate_sidebar_row(i),
-                Some(SidebarHit::NewWorkspace) => self.new_workspace_prompt(),
-                Some(SidebarHit::Header) => self.open_workspace_menu(),
+                Some(SidebarHit::NewWorkspace) => self.new_workspace(),
                 _ => self.panels.focus = Some(PanelFocus::Sidebar),
             }
             self.force_dirty = true;

@@ -272,7 +272,7 @@ pub(super) fn accessibility_tree(
             menu.set_children(options);
             for (id, title) in options
                 .into_iter()
-                .zip(["Rename workspace", "Delete workspace"])
+                .zip(["Rename Workspace", "Close Workspace"])
             {
                 let mut item = Node::new(Role::MenuItem);
                 item.set_label(title);

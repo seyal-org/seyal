@@ -700,28 +700,28 @@ pub(super) fn sidebar_layout_with(
     activity_lines: usize,
 ) -> SidebarLayout {
     let [x, y, w, h] = rect;
-    let pad = 8.0;
+    let pad = 11.0;
     let inner = (w - 2.0 * pad).max(0.0);
-    let header = [x + pad, y + 6.0, (inner - 30.0).max(0.0), 32.0];
-    let add = [x + w - pad - 28.0, y + 6.0, 28.0, 32.0];
+    let header = [x + pad, y + 8.0, (inner - 34.0).max(0.0), 32.0];
+    let add = [x + w - pad - 30.0, y + 8.0, 30.0, 32.0];
     let label = [x + pad, y + 43.0, inner, 13.0];
     let bottom = y + h - 8.0;
     let capacity = |top: f32| {
-        let room = (bottom - top - 2.0 * SIDEBAR_PITCH - 8.0).max(0.0);
+        let room = (bottom - top - 2.0 * SIDEBAR_PITCH - 14.0).max(0.0);
         let activity = activity_lines.min((room / ACT_LINE).floor() as usize);
-        let visible = ((bottom - top - 8.0 - activity as f32 * ACT_LINE) / SIDEBAR_PITCH)
+        let visible = ((bottom - top - 14.0 - activity as f32 * ACT_LINE) / SIDEBAR_PITCH)
             .floor()
             .max(0.0) as usize;
         (visible, activity)
     };
-    let compact_top = y + 40.0;
+    let compact_top = y + 46.0;
     let rows_top = if row_count > capacity(compact_top).0 || row_count == 0 {
         y + 57.0
     } else {
         compact_top
     };
     let (visible, activity) = capacity(rows_top);
-    let act_top = rows_top + row_count.min(visible) as f32 * SIDEBAR_PITCH + 8.0;
+    let act_top = rows_top + row_count.min(visible) as f32 * SIDEBAR_PITCH + 14.0;
     let act_h = activity as f32 * ACT_LINE;
     let first = first.min(row_count.saturating_sub(visible));
     let rows = (first..row_count)
@@ -753,7 +753,6 @@ pub(super) fn sidebar_layout_with(
 pub(super) enum SidebarHit {
     Row(usize),
     NewWorkspace,
-    Header,
 }
 
 pub(super) fn sidebar_hit(layout: &SidebarLayout, point: Point) -> Option<SidebarHit> {
@@ -763,19 +762,18 @@ pub(super) fn sidebar_hit(layout: &SidebarLayout, point: Point) -> Option<Sideba
         .find(|(r, _)| contains(*r, point))
         .map(|(_, i)| SidebarHit::Row(*i))
         .or_else(|| contains(layout.add, point).then_some(SidebarHit::NewWorkspace))
-        .or_else(|| contains(layout.header, point).then_some(SidebarHit::Header))
 }
 
 pub(super) fn workspace_menu_layout(anchor: Point, width: f32, height: f32) -> (Rect, [Rect; 2]) {
-    let w = 184.0_f32.min(width);
-    let h = 62.0;
+    let w = 200.0_f32.min(width);
+    let h = 78.0;
     let x = anchor[0].clamp(0.0, (width - w).max(0.0));
     let y = anchor[1].clamp(0.0, (height - h).max(0.0));
     (
         [x, y, w, h],
         [
-            [x + 4.0, y + 4.0, w - 8.0, 26.0],
-            [x + 4.0, y + 31.0, w - 8.0, 26.0],
+            [x + 5.0, y + 5.0, w - 10.0, 30.0],
+            [x + 5.0, y + 43.0, w - 10.0, 30.0],
         ],
     )
 }

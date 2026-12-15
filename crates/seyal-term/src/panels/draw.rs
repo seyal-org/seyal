@@ -117,36 +117,23 @@ pub(in crate::app) fn draw_sidebar(
     shape(scene, [x + w - 1.0, y, 1.0, h], 0.0, colors.border, NONE);
     let (layout, lines) = state.activity_view(rect);
     let [hx, hy, hw, hh] = layout.header;
-    if contains(layout.header, pointer) {
-        shape(scene, layout.header, 7.0, colors.surface, NONE);
-    }
     label(
         scene,
-        [hx + 6.0, hy, hw - 28.0, hh],
-        "WORKSPACES",
-        11.0,
+        [hx + 5.0, hy, hw - 5.0, hh],
+        "Workspaces",
+        14.0,
         colors.text,
         true,
-    );
-    label(
-        scene,
-        [hx + hw - 18.0, hy, 14.0, hh],
-        "⌄",
-        13.0,
-        colors.muted,
-        false,
     );
     if contains(layout.add, pointer) {
         shape(scene, layout.add, 7.0, colors.surface, NONE);
     }
     let [ax, ay, aw, ah] = layout.add;
-    label(
+    icon(
         scene,
-        [ax + 8.0, ay, aw - 8.0, ah],
-        "+",
-        16.0,
-        colors.accent,
-        true,
+        [ax + aw * 0.5, ay + ah * 0.5],
+        Icon::Add,
+        colors.text,
     );
     let count = state.navigator_len();
     if count == 0 {
@@ -221,7 +208,7 @@ pub(in crate::app) fn draw_sidebar(
     let [ax, ay, aw, ah] = layout.activity;
     // A thin rule separates the pane list from the activity block.
     if ah > 0.0 {
-        shape(scene, [ax, ay - 4.0, aw, 1.0], 0.0, colors.border, NONE);
+        shape(scene, [ax, ay - 8.0, aw, 1.0], 0.0, colors.border, NONE);
     }
     for (i, r) in visible_act_lines(&layout, lines.len()) {
         let line = &lines[i];
@@ -259,27 +246,30 @@ pub(in crate::app) fn draw_sidebar(
                 alert,
             } => {
                 let name = if *agents { "Agents" } else { "Background" };
-                let mark = if *open { "⌄" } else { "›" };
                 label(
                     scene,
-                    [x + 4.0, y, 14.0, h],
-                    mark,
-                    12.0,
-                    colors.muted,
-                    false,
-                );
-                label(
-                    scene,
-                    [x + 18.0, y, w - 60.0, h],
+                    [x + 5.0, y, w - 63.0, h],
                     name,
-                    12.0,
+                    14.0,
                     colors.text,
                     true,
                 );
+                if *count > 0 {
+                    icon(
+                        scene,
+                        [x + w - 14.0, y + h * 0.5],
+                        if *open {
+                            Icon::ChevronDown
+                        } else {
+                            Icon::ChevronRight
+                        },
+                        colors.muted,
+                    );
+                }
                 if *alert > 0 {
                     label(
                         scene,
-                        [x + 18.0 + 62.0, y, w - 62.0 - 18.0 - 34.0, h],
+                        [x + 81.0, y, w - 138.0, h],
                         &format!("{alert} need you"),
                         11.0,
                         colors.danger,
@@ -289,14 +279,14 @@ pub(in crate::app) fn draw_sidebar(
                 if *count > 0 {
                     shape(
                         scene,
-                        [x + w - 28.0, y + 3.0, 24.0, h - 6.0],
+                        [x + w - 52.0, y + 4.0, 24.0, h - 8.0],
                         8.0,
                         colors.canvas,
                         NONE,
                     );
                     label(
                         scene,
-                        [x + w - 24.0, y, 20.0, h],
+                        [x + w - 48.0, y, 20.0, h],
                         &count.to_string(),
                         11.0,
                         colors.text,
@@ -401,9 +391,16 @@ pub(in crate::app) fn draw_workspace_menu(
 ) {
     let (frame, rows) = workspace_menu_layout(anchor, width, height);
     shape(scene, frame, 8.0, colors.bar, colors.border);
+    shape(
+        scene,
+        [frame[0] + 10.0, frame[1] + 39.0, frame[2] - 20.0, 1.0],
+        0.0,
+        colors.border,
+        NONE,
+    );
     for (index, (rect, title)) in rows
         .into_iter()
-        .zip(["Rename workspace…", "Delete workspace…"])
+        .zip(["Rename Workspace…", "Close Workspace…"])
         .enumerate()
     {
         if selected == index {
