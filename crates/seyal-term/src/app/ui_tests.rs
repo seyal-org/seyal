@@ -871,6 +871,15 @@ fn sidebar_expands_independent_workspaces_and_reveals_a_pane_directly() {
         "both workspaces can be expanded"
     );
 
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
+    let pane = app.last_layout["model"]["workspaces"][0]["tabs"][1]["root"]["pane"].clone();
+    app.action("pane.title", json!({"pane":pane,"title":"Build log"}));
+    assert!(matches!(
+        &app.panels.navigator[app.panels.sidebar_sel],
+        panels::NavigatorRow::Pane(row) if row.title == "Build log"
+    ));
+
     let rect = app.geometry().left_panel.unwrap();
     let target = app
         .panels

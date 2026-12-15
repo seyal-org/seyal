@@ -28,6 +28,16 @@ pub(in crate::app) enum NavigatorRow {
     Pane(TerminalRow),
 }
 
+impl NavigatorRow {
+    pub(in crate::app) fn same_target(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Workspace(a), Self::Workspace(b)) => a.id == b.id,
+            (Self::Pane(a), Self::Pane(b)) => a.id == b.id,
+            _ => false,
+        }
+    }
+}
+
 pub(in crate::app) fn navigator_rows(layout: &Value, panes: &[PaneRow]) -> Vec<NavigatorRow> {
     let model = &layout["model"];
     let layout_panes: HashMap<_, _> = model["panes"]
@@ -77,22 +87,27 @@ pub(in crate::app) fn navigator_rows(layout: &Value, panes: &[PaneRow]) -> Vec<N
                 let Some(pane) = layout_panes.get(id.as_str()) else {
                     continue;
                 };
+                let live = live.get(id.as_str());
+                let cwd = live
+                    .and_then(|row| row.cwd.as_deref())
+                    .or_else(|| pane["cwd"].as_str())
+                    .map(tabstrip::cwd_name);
                 let title = opt(&pane["title_override"], 120)
                     .or_else(|| {
-                        live.get(id.as_str())
-                            .map(|row| row.title.clone())
+                        live.map(|row| &row.title)
                             .filter(|s| !tabstrip::is_generic(s))
+                            .cloned()
                     })
                     .or_else(|| {
                         opt(&pane["title"], 120).filter(|s| *s != id && !tabstrip::is_generic(s))
                     })
-                    .or_else(|| opt(&tab["name"], 120).filter(|s| !tabstrip::is_generic(s)))
                     .or_else(|| {
-                        pane["cwd"]
-                            .as_str()
-                            .map(tabstrip::cwd_name)
-                            .map(|s| plain(&s, 120))
+                        cwd.as_deref()
+                            .filter(|cwd| *cwd != "~")
+                            .map(|s| plain(s, 120))
                     })
+                    .or_else(|| opt(&tab["name"], 120).filter(|s| !tabstrip::is_generic(s)))
+                    .or_else(|| cwd.map(|s| plain(&s, 120)))
                     .unwrap_or_else(|| "Terminal".into());
                 let focused = selected && tab["focus"] == id;
                 out.push(NavigatorRow::Pane(TerminalRow {

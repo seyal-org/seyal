@@ -83,13 +83,26 @@ impl App {
         let navigator = navigator_rows(&self.last_layout, &self.panels.rows);
         let changed = navigator != self.panels.navigator;
         if changed {
+            let selection = if self.panels.focus == Some(PanelFocus::Sidebar) {
+                let index = self.panels.sidebar_sel;
+                if let Some(row) = self.panels.navigator.get(index) {
+                    navigator.iter().position(|next| next.same_target(row))
+                } else {
+                    Some(navigator.len() + index - self.panels.navigator.len())
+                }
+            } else {
+                None
+            };
             self.panels.navigator = navigator;
+            self.panels.sidebar_sel = selection.unwrap_or_else(|| self.panels.navigator_focus());
             self.force_dirty = true;
-        }
-        if changed || self.panels.focus != Some(PanelFocus::Sidebar) {
+        } else if self.panels.focus != Some(PanelFocus::Sidebar) {
             self.panels.sidebar_sel = self.panels.navigator_focus();
         }
-        if changed && let Some(rect) = self.geometry().left_panel {
+        if changed
+            && self.panels.sidebar_sel < self.panels.navigator_len()
+            && let Some(rect) = self.geometry().left_panel
+        {
             let visible = self.panels.activity_view(rect).0.visible;
             self.panels.sidebar_first = keep_visible(
                 self.panels.sidebar_first,
