@@ -1,15 +1,31 @@
-# Publish the Seyal documentation
+# Seyal customer documentation
 
-From the repository root, run:
+The customer site uses Astro and Starlight. Its Markdown sources live in
+`src/content/docs/`. The repository's separate `docs/` directory contains
+development material.
+
+## Preview and build
+
+Use Node.js 22.23.4 or newer. From the repository root:
 
 ```sh
-uvx --from mkdocs==1.6.1 mkdocs build --strict --config-file website/mkdocs.yml
-mkdir -p website/site/raw
-cp website/docs/*.md website/site/raw/
-sed 's|href="raw/agent-guide.md"|href="agent-guide.md"|' \
-  website/docs/index.md > website/site/raw/index.md
+cd website
+npm install
+npm run dev -- --host 127.0.0.1 --port 8765
 ```
 
-Publish the contents of `website/site/` to a static host. The `raw/` directory provides Markdown versions with working relative links between the pages. The rendered agent guide is at `agent-guide/`, and its Markdown version is at `raw/agent-guide.md`.
+Open <http://127.0.0.1:8765/>. To build and preview the production output with
+its search index:
 
-Preview locally with `uvx --from mkdocs==1.6.1 mkdocs serve --config-file website/mkdocs.yml`. To preview the raw links too, serve the built `website/site/` directory after copying the Markdown files.
+```sh
+npm run build
+npm run preview -- --host 127.0.0.1 --port 8765
+```
+
+## Publish
+
+Deploy the contents of `website/dist/` to the root of a static site. Astro
+generates the HTML and Markdown routes from the same sources. The rendered
+agent guide is at `/agents/agent-guide/` and the plain Markdown version is
+at `/raw/agents/agent-guide.md`. Keep trailing-slash HTML routes and
+`.md` assets available on your host.

@@ -1,0 +1,23 @@
+---
+title: "Everyday workflows"
+description: "Use panes, Git worktrees, jobs, and requests together."
+---
+
+## Set up a project workspace
+
+Put your main shell or coding agent in one pane. Split right for tests or logs, and open a new tab when you want a separate layout for the same project. Use **Cmd+Shift+G** to inspect changed files while keeping the terminal visible.
+
+## Isolate a Git task
+
+Use a separate Git worktree when two tasks need independent checkouts of the same repository. Check existing worktrees with `worktree.list`, create one with `worktree.create`, and use its path as the working directory for your shell or agent. Review pending changes before using `worktree.remove`.
+
+## Check jobs and requests
+
+- **Jobs** run commands in the runtime. Inspect jobs with `job.list`, read output with `job.output`, and use `job.wait` when your next step depends on completion.
+- **Requests** are questions and decisions that need an answer. Use `request.list` to see them and read the specific question before answering it.
+- **Approvals** authorize an action. Open pending approvals with **Cmd+Shift+A**. Review the requested action and target, then press **Y** to approve or **N** to reject. A question from an agent and an authorization to act are separate.
+
+
+## Pick up work later
+
+Close the window to leave shells running. Reopen Seyal to return to the same runtime. Read [session state and restore](/terminal/session-state/) before ending the service or rebooting.

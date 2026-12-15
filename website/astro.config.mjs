@@ -1,0 +1,47 @@
+import starlight from '@astrojs/starlight';
+import { defineConfig } from 'astro/config';
+
+export default defineConfig({
+  integrations: [
+    starlight({
+      title: 'Seyal Docs',
+      description: 'Install, use, and automate the Seyal terminal and execution workspace.',
+      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/seyal-org/seyal' }],
+      sidebar: [
+        { label: 'Overview', link: '/' },
+        {
+          label: 'Start here',
+          items: ['start/install', 'start/quick-start', 'start/concepts', 'start/keyboard'],
+        },
+        {
+          label: 'Use Seyal',
+          items: [
+            'terminal/workflows',
+            'terminal/layout',
+            'terminal/notifications',
+            'terminal/session-state',
+            'terminal/connecting-machines',
+            'terminal/browser',
+          ],
+        },
+        {
+          label: 'Agents',
+          items: ['agents', 'agents/automation', 'agents/integrations', 'agents/agent-guide'],
+        },
+        {
+          label: 'Configure',
+          items: ['configure/configuration', 'configure/config-reference', 'configure/plugins'],
+        },
+        {
+          label: 'Reference',
+          items: ['reference/cli', 'reference/socket-api', 'reference/mcp', 'reference/headless'],
+        },
+        { label: 'Build for Seyal', items: ['build/agent-reporting'] },
+        {
+          label: 'Help',
+          items: ['help/troubleshooting', 'help/platforms', 'help/updates', 'help/support'],
+        },
+      ],
+    }),
+  ],
+});

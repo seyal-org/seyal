@@ -1,6 +1,6 @@
 # Seyal
 
-[Customer documentation](website/docs/index.md) covers installation, daily use, agents, and troubleshooting.
+[Customer documentation](website/src/content/docs/index.md) covers installation, daily use, agents, and troubleshooting.
 
 Headless-first, agent-native execution workspace with a native GPU terminal. Rust monorepo
 (wgpu, winit, libghostty-vt; no GPUI). Project rules: `AGENTS.md`; decisions: `docs/adr/`; what is
