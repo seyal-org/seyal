@@ -146,7 +146,19 @@ impl Runtime {
                 // A new workspace does not take the person's focus unless asked, or it is the first.
                 let was = model.active_workspace;
                 let first = model.workspaces.is_empty();
-                let id = model.create_workspace(&a.name);
+                let mut name = a.name.clone();
+                if a.unique_name {
+                    let names: std::collections::HashSet<_> =
+                        model.workspaces.iter().map(|w| w.name.as_str()).collect();
+                    for suffix in 2..=names.len() + 1 {
+                        if !names.contains(name.as_str()) {
+                            break;
+                        }
+                        name = format!("{} {suffix}", a.name);
+                    }
+                    crate::layout::check_name(&name).map_err(le)?;
+                }
+                let id = model.create_workspace(&name);
                 if !a.focus && !first {
                     model.active_workspace = was;
                 }

@@ -213,6 +213,7 @@ fn pixel_scene_composites_with_positioned_terminal_on_gpu() {
         align_right: true,
         caret: true,
         must_fit: false,
+        ..Default::default()
     });
     painter.set_ui(&ui, 2.0);
     let rgba = painter.render_rgba(size, &screen).unwrap();

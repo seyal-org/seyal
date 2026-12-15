@@ -225,6 +225,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                     };
                     app.wheel(delta);
                 }
+                "right" => app.open_workspace_row_menu(),
                 "down" if app.link_modifier_held() => app.press_with_modifier(),
                 "down" => {
                     if !app.activate_toolbar_at_pointer() && !app.begin_divider_drag() {

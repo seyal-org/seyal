@@ -120,62 +120,72 @@ fn bell_rows_sit_inside_the_dropdown() {
 }
 
 #[test]
-fn sidebar_heading_and_count_never_overlap() {
-    let colors = ChromeColors::new(seyal_protocol::screen::Rgb(10, 10, 12), false);
-    for count in [0usize, 3, 40] {
-        let mut state = PanelsState::new();
-        state.rows = pane_rows(&json!({"rows": (0..count)
-            .map(|i| json!({"pane": format!("p{i}"), "folder": "seyal"}))
-            .collect::<Vec<_>>()}));
-        let mut scene = UiScene::default();
-        draw_sidebar(
-            &mut scene,
-            [8.0, 52.0, 220.0, 400.0],
-            &state,
-            [0.0, 0.0],
-            colors,
-        );
-        let texts = scene.texts();
-        let labels: Vec<_> = texts
-            .iter()
-            .filter(|t| t.text.starts_with("PANES") || t.text.contains(" of "))
-            .collect();
-        assert_eq!(
-            labels
-                .iter()
-                .filter(|t| t.text.starts_with("PANES"))
-                .count(),
-            1,
-            "the heading is drawn once"
-        );
-        if count == 40 {
-            let heading = labels.iter().find(|t| t.text == "PANES").unwrap();
-            let range = labels.iter().find(|t| t.text.contains(" of ")).unwrap();
-            // "PANES" at 10.5px is about 40px wide; the range starts clear of it.
-            assert!(range.rect[0] >= heading.rect[0] + 44.0);
-        }
-    }
+fn home_rows_use_a_readable_label_and_keep_custom_pane_names() {
+    let mut layout = json!({"model":{"panes":[{"id":"p1","title":"~","cwd":"~"}],
+        "workspaces":[{"id":"w1","name":"Personal","cwd":"~/","tabs":[{"root":{"pane":"p1"}}]}]
+    }});
+    let state = PanelsState::new();
+    let rows = navigator_rows(&layout, &[]);
+    assert!(
+        matches!(&rows[0], NavigatorRow::Workspace(w) if state.workspace_detail(w).as_deref() == Some("Home"))
+    );
+    assert!(matches!(&rows[1], NavigatorRow::Pane(p) if p.title == "Home"));
+    layout["model"]["panes"][0]["title_override"] = json!("Notes");
+    assert!(
+        matches!(&navigator_rows(&layout, &[])[1], NavigatorRow::Pane(p) if p.title == "Notes")
+    );
+    layout["model"]["panes"][0]["title_override"] = Value::Null;
+    layout["model"]["panes"][0]["cwd"] = json!("/tmp/~");
+    layout["model"]["workspaces"][0]["cwd"] = json!("/tmp/~");
+    let rows = navigator_rows(&layout, &[]);
+    assert!(
+        matches!(&rows[0], NavigatorRow::Workspace(w) if state.workspace_detail(w).as_deref() == Some("/tmp/~"))
+    );
+    assert!(matches!(&rows[1], NavigatorRow::Pane(p) if p.title == "~"));
 }
 
 #[test]
-fn screen_readers_get_named_rows_with_evidence() {
+fn workspace_navigator_nests_panes_and_shows_a_scroll_range() {
+    let colors = ChromeColors::new(seyal_protocol::screen::Rgb(10, 10, 12), false);
     let mut state = PanelsState::new();
-    state.rows = pane_rows(
-        &json!({"rows":[{"pane":"p1","folder":"seyal","branch":"main","focused":true,
-        "agent":{"agent":"claude","state":"blocked","source":"claimed"}}]}),
+    let mut root = json!({"type":"pane", "pane":"p0"});
+    for i in 1..40 {
+        root = json!({"type":"split", "a":root, "b":{"type":"pane", "pane":format!("p{i}")}});
+    }
+    let model_panes: Vec<_> = (0..41).map(|i| json!({"id":format!("p{i}")})).collect();
+    let layout_model = json!({"model": {"active_workspace": 1, "panes":model_panes,"workspaces": [
+        {"id": "w1", "name": "Production", "tabs":[{"id":"t0","root":{"pane":"p40"}}]},
+        {"id": "w2", "name": "Development", "tabs": [{"id":"t1","root":root,"focus":"p0","zoomed":"p0"}]},
+    ]}});
+    state.navigator = navigator_rows(&layout_model, &[]);
+    assert!(matches!(&state.navigator[0], NavigatorRow::Workspace(w) if w.id == "w1"));
+    assert!(matches!(&state.navigator[1], NavigatorRow::Pane(p) if p.id == "p40" && !p.focused));
+    assert!(matches!(&state.navigator[2], NavigatorRow::Workspace(w) if w.active));
+    assert!(matches!(&state.navigator[3], NavigatorRow::Pane(p) if p.id == "p0" && p.focused));
+    assert!(matches!(&state.navigator[42], NavigatorRow::Pane(p) if p.id == "p39"));
+    assert_eq!(state.navigator_focus(), 3);
+    state.sidebar_first = usize::MAX;
+    let rect = [8.0, 52.0, 220.0, 400.0];
+    let layout = state.activity_view(rect).0;
+    assert_eq!(layout.rows.last().unwrap().1, 42);
+    let mut scene = UiScene::default();
+    draw_sidebar(&mut scene, rect, &state, [0.0, 0.0], colors);
+    assert!(scene.texts().iter().any(|t| t.text.ends_with("43 of 43")));
+    assert_eq!(
+        sidebar_hit(&layout, [layout.add[0] + 2.0, layout.add[1] + 2.0]),
+        Some(SidebarHit::NewWorkspace),
     );
+}
+
+#[test]
+fn screen_readers_get_changed_file_names() {
+    let mut state = PanelsState::new();
     state.changes.files = vec![ChangedFile {
         path: "a.rs".into(),
         status: 'M',
     }];
     let panels = accessible_panels(&state, true, true);
-    assert_eq!(panels[0].label, "Panes");
-    assert_eq!(
-        panels[0].rows[0].1,
-        "seyal, branch main, agent claude needs input, claimed, focused"
-    );
-    assert_eq!(sidebar_row_of(panels[0].rows[0].0), Some(0));
-    assert_eq!(panels[1].rows[0].1, "Modified a.rs");
+    assert_eq!(panels[0].rows[0].1, "Modified a.rs");
     assert!(accessible_panels(&state, false, false).is_empty());
 }
 
@@ -197,19 +207,14 @@ fn sidebar_rows_fit_and_hit_test() {
     for (r, _) in &layout.rows {
         assert!(r[0] >= rect[0] && r[0] + r[2] <= rect[0] + rect[2]);
         assert!(
-            r[1] + r[3] <= layout.actions[0].0[1],
-            "rows end above the actions"
+            r[1] + r[3] <= rect[1] + rect[3],
+            "rows end inside the sidebar"
         );
     }
     let (second, _) = layout.rows[1];
     assert_eq!(
         sidebar_hit(&layout, [second[0] + 4.0, second[1] + 4.0]),
-        Some(SidebarHit::Pane(1))
-    );
-    let (button, action) = layout.actions[2];
-    assert_eq!(
-        sidebar_hit(&layout, [button[0] + 2.0, button[1] + 2.0]),
-        Some(SidebarHit::Action(action))
+        Some(SidebarHit::Row(1))
     );
     assert_eq!(sidebar_hit(&layout, [0.0, 0.0]), None);
     let scrolled = sidebar_layout(rect, 30, 10);
@@ -286,8 +291,13 @@ fn activity_nests_children_and_subagents_and_cuts_with_a_tail() {
         matches!(lines[0], ActLine::Header { alert: 1, .. }),
         "the header counts who needs you"
     );
-    let cut = activity_window(&act, true, true, 4, [0, 0]).0;
-    assert_eq!(cut.len(), 4);
+    let (compact, max) = activity_window(&act, true, true, 4, [0, 0]);
+    assert_eq!(compact.len(), 4);
+    assert!(matches!(&compact[1], ActLine::Agent { name, .. } if name == "lead"));
+    let scrolled = activity_window(&act, true, true, 4, [max[0], 0]).0;
+    assert!(matches!(&scrolled[1], ActLine::Agent { name, .. } if name == "solo"));
+    let cut = activity_window(&act, true, true, 5, [0, 0]).0;
+    assert_eq!(cut.len(), 5);
     assert!(
         cut.iter()
             .filter(|l| matches!(l, ActLine::Header { .. }))
@@ -352,12 +362,38 @@ fn dots_say_what_state_means() {
 }
 
 #[test]
-fn activity_room_shrinks_the_pane_list_but_keeps_two_rows() {
-    let plain = sidebar_layout([0.0, 0.0, 240.0, 600.0], 20, 0);
-    let with = sidebar_layout_with([0.0, 0.0, 240.0, 600.0], 20, 0, 8);
-    assert!(with.visible < plain.visible && with.visible >= 2);
-    let huge = sidebar_layout_with([0.0, 0.0, 240.0, 600.0], 20, 0, 500);
-    assert!(huge.visible >= 2);
+fn workspace_and_activity_viewports_share_height_independently_of_content() {
+    let rect = [0.0, 0.0, 240.0, 600.0];
+    let sparse = sidebar_layout_with(rect, 1, 0, true);
+    let crowded = sidebar_layout_with(rect, 500, 499, true);
+    assert_eq!(sparse.activity, crowded.activity);
+    assert!(crowded.visible >= 2);
+    assert_eq!(crowded.rows.last().unwrap().1, 499);
+    assert!(
+        crowded
+            .rows
+            .iter()
+            .all(|(row, _)| row[1] + row[3] < crowded.activity[1])
+    );
+
+    let mut state = busy(30, 0);
+    let (_, start, max) = state.activity_view_full(rect);
+    assert!(max[0] > 0);
+    state.act_first[0] = max[0];
+    let (layout, end, _) = state.activity_view_full(rect);
+    assert_eq!(layout.activity, sparse.activity);
+    assert!(matches!(
+        start.first(),
+        Some(ActLine::Header { agents: true, .. })
+    ));
+    assert!(matches!(
+        end.first(),
+        Some(ActLine::Header { agents: true, .. })
+    ));
+    assert!(
+        end.iter()
+            .any(|line| matches!(line, ActLine::Agent { name, .. } if name == "a29"))
+    );
 }
 
 fn busy(agents: usize, bg: usize) -> PanelsState {
@@ -395,17 +431,16 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
 }
 
 #[test]
-fn a_block_without_height_has_no_hit_lines_so_quick_actions_stay_clickable() {
+fn a_block_without_height_has_no_hit_lines() {
     // So short that the activity block gets no room at all.
-    let rect = [0.0, 0.0, 240.0, 230.0];
-    let state = busy(3, 3);
+    let rect = [0.0, 0.0, 240.0, 115.0];
+    let state = busy(3, 0);
     let (layout, lines) = state.activity_view(rect);
     assert_eq!(layout.activity[3], 0.0);
     assert!(lines.is_empty());
-    let (button, action) = layout.actions[0];
-    let at = [button[0] + 2.0, button[1] + 2.0];
+    let at = [layout.add[0] + 2.0, layout.add[1] + 2.0];
     assert_eq!(activity_hit(&layout, &lines, at), None);
-    assert_eq!(sidebar_hit(&layout, at), Some(SidebarHit::Action(action)));
+    assert_eq!(sidebar_hit(&layout, at), Some(SidebarHit::NewWorkspace));
     // Whatever lines are passed, none can be hit outside the block.
     let many = activity_window(&state.activity, true, true, 50, [0, 0]).0;
     assert_eq!(activity_hit(&layout, &many, at), None);
@@ -516,7 +551,6 @@ fn activity_rows_have_spoken_names() {
     assert_eq!(spoken_duration(120), "2 minutes");
     assert_eq!(spoken_duration(60), "1 minute");
     let panels = accessible_panels(&state, true, false);
-    assert_eq!(panels[1].label, "Activity");
-    assert_eq!(activity_row_of(panels[1].rows[1].0), Some(1));
-    assert_eq!(sidebar_row_of(panels[1].rows[0].0), None);
+    assert_eq!(panels[0].label, "Activity");
+    assert_eq!(activity_row_of(panels[0].rows[1].0), Some(1));
 }

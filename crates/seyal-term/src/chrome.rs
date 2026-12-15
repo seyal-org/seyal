@@ -128,6 +128,9 @@ pub(super) fn tab_agent_dot(app: &App, tab: &Value) -> Option<Dot> {
 pub(super) enum Icon {
     Sidebar,
     Terminal,
+    Folder,
+    ChevronRight,
+    ChevronDown,
     Attention,
     Palette,
     PanelRight,
@@ -140,7 +143,7 @@ pub(super) enum Icon {
     Close,
 }
 
-fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColor) {
+pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColor) {
     let [x, y] = center;
     let frame = |scene: &mut UiScene, w: f32, h: f32| {
         shape(scene, [x - w / 2.0, y - h / 2.0, w, h], 2.5, NONE, color);
@@ -173,6 +176,18 @@ fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColor) {
                 Icon::SplitRight => bar(scene, [-0.6, -5.0, 1.25, 10.0]),
                 _ => bar(scene, [-6.0, -0.6, 12.0, 1.25]),
             }
+        }
+        Icon::ChevronRight => {
+            diagonal(scene, -2.0, -4.0, 2.0, 0.0);
+            diagonal(scene, 2.0, 0.0, -2.0, 4.0);
+        }
+        Icon::ChevronDown => {
+            diagonal(scene, -4.0, -2.0, 0.0, 2.0);
+            diagonal(scene, 0.0, 2.0, 4.0, -2.0);
+        }
+        Icon::Folder => {
+            shape(scene, [x - 7.0, y - 5.5, 7.0, 5.0], 1.5, NONE, color);
+            shape(scene, [x - 7.0, y - 3.5, 14.0, 9.0], 2.0, NONE, color);
         }
         Icon::Terminal => {
             frame(scene, 14.0, 12.0);

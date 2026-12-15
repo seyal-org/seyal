@@ -341,6 +341,134 @@ fn draw_palette(app: &App, scene: &mut UiScene, width: f32, height: f32, colors:
     );
 }
 
+pub(super) struct WorkspaceRenameLayout {
+    panel: Panel,
+    pub(super) field: UiRect,
+    scale: f32,
+    pub(super) buttons: [UiRect; 2],
+}
+
+impl WorkspaceRenameLayout {
+    pub(super) fn new(width: f32, height: f32) -> Self {
+        let panel = Panel::centered(width, height, 380.0, 151.0);
+        let scale = panel.content[3] / 151.0;
+        let footer = panel.band(116.0 * scale, 34.0 * scale);
+        let gap = GUTTER.min(footer[2] * 0.15);
+        let button_width = ((footer[2] - gap) * 0.5).min(94.0);
+        let start = footer[2] - button_width * 2.0 - gap;
+        Self {
+            panel,
+            field: panel.band(56.0 * scale, 36.0 * scale),
+            scale,
+            buttons: [
+                column(footer, start, button_width),
+                column(footer, start + button_width + gap, button_width),
+            ],
+        }
+    }
+}
+
+fn draw_workspace_rename(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
+    let layout = WorkspaceRenameLayout::new(width, height);
+    layout.panel.draw(scene, colors);
+    let (title, field) = app.sidebar_rename_labels();
+    heading(
+        scene,
+        layout.panel.band(0.0, 25.0 * layout.scale),
+        title,
+        colors,
+    );
+    text(
+        scene,
+        layout.panel.band(32.0 * layout.scale, 20.0 * layout.scale),
+        field,
+        colors.muted,
+        12.0,
+        true,
+    );
+    let field_border = if app.selected == 0 {
+        colors.blue
+    } else {
+        colors.border
+    };
+    shape(scene, layout.field, colors.inset, field_border, 7.0, 0.0);
+    let caption = inset(layout.field, 10.0, 0.0);
+    let mut name = app.query.clone();
+    let mut caret = app.workspace_name_caret;
+    if !app.preedit.is_empty() {
+        if app.workspace_name_selected {
+            name.clone_from(&app.preedit);
+            caret = name.len();
+        } else {
+            name.insert_str(caret, &app.preedit);
+            caret += app.preedit.len();
+        }
+    }
+    if app.workspace_name_selected && app.selected == 0 && app.preedit.is_empty() {
+        // Color the edit field to signal that typing replaces the prefilled name.
+        shape(
+            scene,
+            inset(layout.field, 3.0, 3.0),
+            colors.blue_tint,
+            CLEAR,
+            4.0,
+            0.0,
+        );
+    }
+    paint_text(
+        scene,
+        UiText {
+            rect: caption,
+            text: name,
+            color: colors.primary,
+            size: 14.0,
+            caret: app.selected == 0 && (!app.workspace_name_selected || !app.preedit.is_empty()),
+            caret_index: Some(caret),
+            ..Default::default()
+        },
+    );
+    let enabled = !app.query.trim().is_empty();
+    for (index, (rect, title)) in layout
+        .buttons
+        .into_iter()
+        .zip(["Cancel", "Rename"])
+        .enumerate()
+    {
+        let primary = index == 1 && enabled;
+        let fill = if primary { colors.blue } else { colors.inset };
+        let ink = if primary {
+            colors.on_blue
+        } else if index == 1 {
+            colors.muted
+        } else {
+            colors.primary
+        };
+        shape(
+            scene,
+            rect,
+            fill,
+            if primary { fill } else { colors.border },
+            7.0,
+            0.0,
+        );
+        if app.selected == index + 1 {
+            shape(scene, inset(rect, -2.0, -2.0), CLEAR, colors.blue, 9.0, 0.0);
+        }
+        paint_text(
+            scene,
+            UiText {
+                rect: inset(rect, 4.0, 0.0),
+                text: title.into(),
+                color: ink,
+                size: 13.0,
+                weight: true,
+                align_center: true,
+                ..Default::default()
+            },
+        );
+    }
+}
+
 fn draw_parameters(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
     let current = app.param_fields.get(app.param_index);
     let action = app.pending_action.as_deref().unwrap_or("Parameters");
@@ -997,6 +1125,15 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
     {
         return;
     }
+    if app.overlay == Overlay::WorkspaceMenu {
+        if let Some(menu) = &app.panels.workspace_menu {
+            scene.start_overlay();
+            scene.start_popover();
+            let colors = ChromeColors::new(app.current_theme.background, app.os_high_contrast);
+            super::panels::draw_workspace_menu(scene, menu, width, height, app.selected, colors);
+        }
+        return;
+    }
     if app.overlay == Overlay::Bell {
         scene.start_overlay();
         scene.start_popover();
@@ -1023,6 +1160,9 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
     );
     scene.start_popover();
     match app.overlay {
+        Overlay::Palette if app.renaming_sidebar_item() => {
+            draw_workspace_rename(app, scene, width, height, &colors)
+        }
         Overlay::Palette if app.pending_action.is_some() => {
             draw_parameters(app, scene, width, height, &colors)
         }

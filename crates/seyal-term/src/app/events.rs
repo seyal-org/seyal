@@ -197,10 +197,52 @@ impl ApplicationHandler<UserEvent> for App {
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
+                        && self.renaming_sidebar_item()
+                        && matches!(
+                            request.target_node,
+                            A11Y_RENAME_CANCEL | A11Y_RENAME_ACCEPT
+                        ) =>
+                {
+                    self.finish_workspace_rename(request.target_node == A11Y_RENAME_ACCEPT);
+                }
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
+                        && request.action == Action::ShowContextMenu
+                        && let Some(target) = self
+                            .accessibility_ids
+                            .navigation_target(request.target_node) =>
+                {
+                    self.sidebar_menu_for_target(target);
+                }
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
+                        && self.overlay == Overlay::WorkspaceMenu
+                        && let Some(index) =
+                            request.target_node.0.checked_sub(A11Y_SIDEBAR_MENU_FIRST)
+                        && self
+                            .panels
+                            .workspace_menu
+                            .as_ref()
+                            .is_some_and(|menu| index < menu.actions.len() as u64) =>
+                {
+                    self.finish_workspace_menu(Some(index as usize));
+                }
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
                         && matches!(self.overlay, Overlay::None | Overlay::Work) =>
                 {
-                    if let Some(index) = panels::sidebar_row_of(request.target_node.0) {
-                        self.focus_row(index);
+                    if request.target_node == accessibility::A11Y_NEW_WORKSPACE
+                        && self.geometry().left_panel.is_some()
+                    {
+                        self.new_workspace();
+                        self.sync();
+                    } else if let Some(target) = self
+                        .accessibility_ids
+                        .navigation_target(request.target_node)
+                    {
+                        self.activate_accessible_navigation(target);
                     } else if let Some(index) = panels::activity_row_of(request.target_node.0) {
                         self.accessible_activity_click(index);
                     } else if let Some(id) = self
@@ -339,8 +381,8 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 self.sync();
             }
-            UserEvent::FocusReady(tab, pane, result, layout) => {
-                let keep = self.apply_focus(tab, pane, result, layout);
+            UserEvent::FocusReady(target, result, layout) => {
+                let keep = self.apply_focus(target, result, layout);
                 self.complete_input_transition(keep);
                 self.sync();
             }
@@ -440,6 +482,11 @@ impl ApplicationHandler<UserEvent> for App {
             } => {
                 self.left_press();
             }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } => self.open_workspace_row_menu(),
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Middle,

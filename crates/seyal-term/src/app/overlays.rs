@@ -10,7 +10,9 @@ impl App {
             self.attention_focused = false;
             self.attention_query.clear();
             self.attention_shown_at = None;
-            if self.motion_allowed() && self.overlay != Overlay::None {
+            if self.motion_allowed()
+                && !matches!(self.overlay, Overlay::None | Overlay::WorkspaceMenu)
+            {
                 self.popover_transition = Some((Instant::now(), false));
             } else {
                 self.overlay = Overlay::None;
@@ -21,7 +23,8 @@ impl App {
             if next == Overlay::Attention {
                 self.attention_shown_at = Some(Instant::now());
             }
-            self.popover_transition = self.motion_allowed().then_some((Instant::now(), true));
+            self.popover_transition = (self.motion_allowed() && next != Overlay::WorkspaceMenu)
+                .then_some((Instant::now(), true));
         }
         self.force_dirty = true;
     }
@@ -31,19 +34,57 @@ impl App {
         self.result = Some((super::links::activate(url), Instant::now()));
         self.force_dirty = true;
     }
-    /// Asks for a workspace name; the new workspace takes focus and starts with one terminal.
-    pub(super) fn new_workspace_prompt(&mut self) {
-        self.ask_workspace_name("workspace.create", json!({"focus":true}), String::new());
+    /// Creates and focuses a workspace with the first available default name.
+    pub(super) fn new_workspace(&mut self) {
+        self.set_overlay(Overlay::None);
+        self.overlay = Overlay::None;
+        self.popover_transition = None;
+        let mut tab = json!({"name":"Terminal"});
+        if self.snapshot_mode {
+            tab["argv"] = json!(["/bin/sh", "-i"]);
+        }
+        let workspace = json!({"name":DEFAULT_WORKSPACE_NAME,"focus":true,"unique_name":true});
+        self.open_terminal(tab, Some(workspace));
+        self.sync();
     }
+
     /// Asks for the active workspace's new name, starting from the current one.
     pub(super) fn rename_workspace_prompt(&mut self) {
-        let current = self.active_workspace_name();
-        self.ask_workspace_name(
-            "workspace.rename",
-            json!({"workspace":self.workspace}),
-            current,
-        );
+        self.rename_workspace_at(&self.workspace.clone());
     }
+
+    pub(super) fn rename_workspace_at(&mut self, id: &str) {
+        let Some(name) = self.last_layout["model"]["workspaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|workspace| workspace["id"] == id)
+            .and_then(|workspace| workspace["name"].as_str())
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        self.ask_sidebar_name("workspace.rename", "name", json!({"workspace":id}), name);
+    }
+
+    pub(super) fn rename_pane_at(&mut self, id: &str) {
+        let Some(title) = self.panels.navigator.iter().find_map(|row| match row {
+            panels::NavigatorRow::Pane(pane) if pane.id == id => Some(pane.title.clone()),
+            _ => None,
+        }) else {
+            return;
+        };
+        let title = self.last_layout["model"]["panes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|pane| pane["id"] == id)
+            .and_then(|pane| pane["title_override"].as_str())
+            .map_or(title, str::to_owned);
+        self.ask_sidebar_name("pane.title", "title", json!({"pane":id}), title);
+    }
+
+    #[cfg(test)]
     pub(super) fn active_workspace_name(&self) -> String {
         self.last_layout["model"]["workspaces"]
             .as_array()
@@ -52,30 +93,196 @@ impl App {
             .unwrap_or("")
             .to_owned()
     }
-    fn ask_workspace_name(&mut self, action: &str, preset: Value, initial: String) {
+    fn ask_sidebar_name(&mut self, action: &str, field: &str, preset: Value, initial: String) {
         self.set_overlay(Overlay::Palette);
-        self.param_fields = parse_param_fields("{name}");
+        self.param_fields = parse_param_fields(&format!("{{{field}:string}}"));
         self.param_index = 0;
         self.param_values = preset.as_object().cloned().unwrap_or_default();
         self.pending_action = Some(action.to_owned());
         self.query = initial;
         self.selected = 0;
+        self.workspace_name_selected = true;
+        self.workspace_name_caret = self.query.len();
+        self.popover_transition = None;
         self.force_dirty = true;
     }
-    /// The workspace menu behind the sidebar's workspace card: the workspace actions, in the palette.
-    pub(super) fn open_workspace_menu(&mut self) {
-        self.pending_action = None;
-        self.param_fields.clear();
-        self.reset_palette_items();
-        self.query = "workspace".into();
-        self.selected = 0;
-        self.set_overlay(Overlay::Palette);
-        self.force_dirty = true;
+    pub(super) fn renaming_sidebar_item(&self) -> bool {
+        self.overlay == Overlay::Palette
+            && (self.pending_action.as_deref() == Some("workspace.rename")
+                || self.pending_action.as_deref() == Some("pane.title")
+                    && self.param_values.contains_key("pane")
+                    && self.param_fields.len() == 1)
     }
+
+    pub(super) fn sidebar_rename_labels(&self) -> (&'static str, &'static str) {
+        if self.pending_action.as_deref() == Some("pane.title") {
+            ("Rename Pane", "Pane name")
+        } else {
+            ("Rename Workspace", "Workspace name")
+        }
+    }
+
+    pub(super) fn workspace_rename_click(&mut self) {
+        let [_, _, w, h] = self.geometry().viewport;
+        let layout = super::popover::WorkspaceRenameLayout::new(w, h);
+        let point = self.logical_pointer();
+        if let Some(index) = layout.buttons.iter().position(|r| contains(*r, point)) {
+            self.finish_workspace_rename(index == 1);
+        } else if contains(layout.field, point) {
+            self.selected = 0;
+            self.workspace_name_selected = false;
+            self.workspace_name_caret = self.query.len();
+            self.force_dirty = true;
+            self.sync();
+        }
+    }
+
+    pub(super) fn finish_workspace_rename(&mut self, accept: bool) {
+        if accept {
+            if self.query.trim().is_empty() {
+                self.selected = 0;
+                self.force_dirty = true;
+                self.sync();
+                return;
+            }
+            self.accept_param_field();
+        } else {
+            self.pending_action = None;
+            self.param_fields.clear();
+            self.param_values.clear();
+            self.query.clear();
+            self.set_overlay(Overlay::None);
+        }
+        self.workspace_name_selected = false;
+        self.overlay = Overlay::None;
+        self.popover_transition = None;
+        self.sync();
+    }
+
+    pub(super) fn workspace_rename_key(&mut self, key: &WinitKey) {
+        let command = self.modifiers.super_key() || self.modifiers.control_key();
+        match key {
+            WinitKey::Named(NamedKey::Escape) => return self.finish_workspace_rename(false),
+            WinitKey::Named(NamedKey::Enter) => {
+                return self.finish_workspace_rename(self.selected != 1);
+            }
+            WinitKey::Named(NamedKey::Space) if self.selected != 0 => {
+                return self.finish_workspace_rename(self.selected == 2);
+            }
+            WinitKey::Named(NamedKey::Tab) => {
+                self.selected =
+                    (self.selected + if self.modifiers.shift_key() { 2 } else { 1 }) % 3;
+            }
+            WinitKey::Named(NamedKey::Backspace | NamedKey::Delete) if self.selected == 0 => {
+                if std::mem::take(&mut self.workspace_name_selected) {
+                    self.query.clear();
+                    self.workspace_name_caret = 0;
+                } else {
+                    let caret = self.workspace_name_caret;
+                    if *key == WinitKey::Named(NamedKey::Backspace) {
+                        let previous = self.workspace_name_previous();
+                        self.query.drain(previous..caret);
+                        self.workspace_name_caret = previous;
+                    } else {
+                        self.query.drain(caret..self.workspace_name_next());
+                    }
+                }
+            }
+            WinitKey::Named(
+                named @ (NamedKey::ArrowLeft
+                | NamedKey::ArrowRight
+                | NamedKey::End
+                | NamedKey::Home),
+            ) if self.selected == 0 => {
+                let selected = std::mem::take(&mut self.workspace_name_selected);
+                self.workspace_name_caret = match named {
+                    NamedKey::Home => 0,
+                    NamedKey::End => self.query.len(),
+                    NamedKey::ArrowLeft if selected => 0,
+                    NamedKey::ArrowLeft => self.workspace_name_previous(),
+                    NamedKey::ArrowRight if selected => self.query.len(),
+                    _ => self.workspace_name_next(),
+                };
+            }
+            WinitKey::Character(c) if command && c.eq_ignore_ascii_case("a") => {
+                self.selected = 0;
+                self.workspace_name_selected = true;
+            }
+            WinitKey::Character(c) if command && c.eq_ignore_ascii_case("v") => {
+                use crate::clipboard::Clipboard;
+                if let Ok(text) = crate::clipboard::RealClipboard.get_text() {
+                    self.workspace_rename_text(&text);
+                }
+            }
+            WinitKey::Character(c) if !command && self.selected == 0 => {
+                self.workspace_rename_text(c);
+            }
+            WinitKey::Named(NamedKey::Space) if !command && self.selected == 0 => {
+                self.workspace_rename_text(" ");
+            }
+            _ => {}
+        }
+        self.force_dirty = true;
+        self.sync();
+    }
+
+    fn workspace_name_previous(&self) -> usize {
+        self.query[..self.workspace_name_caret]
+            .char_indices()
+            .next_back()
+            .map_or(0, |(i, _)| i)
+    }
+
+    fn workspace_name_next(&self) -> usize {
+        let caret = self.workspace_name_caret;
+        self.query[caret..]
+            .chars()
+            .next()
+            .map_or(caret, |c| caret + c.len_utf8())
+    }
+
+    pub(super) fn workspace_rename_text(&mut self, text: &str) {
+        if self.selected != 0 {
+            return;
+        }
+        if std::mem::take(&mut self.workspace_name_selected) {
+            self.query.clear();
+            self.workspace_name_caret = 0;
+        }
+        // These byte bounds mirror Core's workspace name and pane title limits.
+        let limit: usize = if self.pending_action.as_deref() == Some("pane.title") {
+            256
+        } else {
+            128
+        };
+        let mut remaining = limit.saturating_sub(self.query.len());
+        let insertion: String = text
+            .chars()
+            .filter(|c| !c.is_control())
+            .take_while(|c| {
+                if let Some(next) = remaining.checked_sub(c.len_utf8()) {
+                    remaining = next;
+                    true
+                } else {
+                    false
+                }
+            })
+            .collect();
+        self.query.insert_str(self.workspace_name_caret, &insertion);
+        self.workspace_name_caret += insertion.len();
+    }
+
     pub(super) fn start_palette_action(&mut self, name: String, spec: &str) {
         match name.as_str() {
-            "workspace.create" => return self.new_workspace_prompt(),
+            "workspace.create" => return self.new_workspace(),
             "workspace.rename" => return self.rename_workspace_prompt(),
+            "workspace.close" => {
+                return self.confirm_action(
+                    "workspace.close",
+                    "workspace",
+                    &self.workspace.clone(),
+                );
+            }
             _ => {}
         }
         // A tab or agent entry runs its own action at once.
@@ -147,6 +354,9 @@ impl App {
         if let Some(kind) = card.remember
             && self.call("settings.get", json!({"key":format!("confirm.{kind}")}))["value"] == false
         {
+            self.set_overlay(Overlay::None);
+            self.overlay = Overlay::None;
+            self.popover_transition = None;
             self.launch_action(card.action.clone(), card.accepted_params());
             self.force_dirty = true;
             return;
@@ -491,6 +701,9 @@ pub(super) fn parse_param_value(input: &str, hint: Option<&str>) -> Value {
     let text = input.trim();
     if let Some(hint) = hint {
         let hint = hint.trim();
+        if hint == "string" {
+            return json!(text);
+        }
         if hint == "bool" {
             return Value::Bool(matches!(
                 text.to_ascii_lowercase().as_str(),

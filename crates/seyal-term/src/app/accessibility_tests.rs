@@ -392,3 +392,78 @@ fn safe_text_returns_plain_text_unchanged_and_bounds_the_work_for_huge_input() {
     assert_eq!(out.chars().count(), 10 * "<U+202E>".len() + 1);
     assert!(out.capacity() < 1 << 10);
 }
+
+#[test]
+fn workspace_navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
+    let mut state = panels::PanelsState::new();
+    let mut layout = json!({"model":{"active_workspace":0,"panes":[{"id":"p1"}],"workspaces":[
+        {"id":"w1","name":"Build","tabs":[{"id":"t1","name":"Build jobs","root":{"pane":"p1"}}]},
+        {"id":"w2","name":"Deploy","tabs":[{"id":"t2","name":"Deployment"}]}
+    ]}});
+    state.navigator = panels::navigator_rows(&layout, &[]);
+    let mut ids = AccessibilityIds::default();
+    let nav = ids.navigation_panel(&state);
+    let workspace_node = NodeId(
+        nav.rows
+            .iter()
+            .find(|(_, text, _)| text == "Workspace Deploy, expanded")
+            .unwrap()
+            .0,
+    );
+    let nav_pane_node = NodeId(
+        nav.rows
+            .iter()
+            .find(|(_, text, _)| text == "Build jobs, workspace Build")
+            .unwrap()
+            .0,
+    );
+    let tabs = [AccessibleTab {
+        key: "t1".into(),
+        label: "Build jobs".into(),
+        selected: true,
+        agent: None,
+    }];
+    let tree = accessibility_tree(
+        &mut ids,
+        &[],
+        "",
+        1.0,
+        AccessibleOverlay::None,
+        "",
+        AccessibleLists {
+            panels: &[nav],
+            tabs: &tabs,
+        },
+    );
+    let unique_ids: HashSet<_> = tree.nodes.iter().map(|(id, _)| *id).collect();
+    assert_eq!(unique_ids.len(), tree.nodes.len());
+    let strip_tab = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.role() == Role::Tab)
+        .unwrap()
+        .0;
+    assert_eq!(ids.tab_of_node(strip_tab), Some("t1"));
+    assert_eq!(ids.navigation_target(strip_tab), None);
+    assert_eq!(
+        ids.navigation_target(nav_pane_node),
+        Some(NavigationTarget::Pane("p1".into()))
+    );
+
+    layout["model"]["active_workspace"] = json!(1);
+    layout["model"]["workspaces"][0]["collapsed"] = json!(true);
+    state.navigator = panels::navigator_rows(&layout, &[]);
+    let nav = ids.navigation_panel(&state);
+    assert!(
+        nav.rows
+            .iter()
+            .any(|(id, text, selected)| *id == workspace_node.0
+                && text == "Workspace Deploy, expanded"
+                && *selected)
+    );
+    assert_eq!(
+        ids.navigation_target(workspace_node),
+        Some(NavigationTarget::Workspace("w2".into()))
+    );
+    assert_eq!(ids.navigation_target(nav_pane_node), None);
+}
