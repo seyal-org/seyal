@@ -176,7 +176,9 @@ stats() { # name key
     echo; sed 's/^/    /' "$out/env.txt"; echo
     echo "| metric | n | mean | min | max | stdev | samples |"; echo "|---|---|---|---|---|---|---|"
     for k in marker_visible_ms drain_exit_ms throughput_mib_s; do stats pty $k; done
-    for k in startup_ms frame_cpu_ms_mean frame_row_build_upload_ms_mean frame_encode_submit_ms_mean gpu_submit_to_completion_ms_mean ui_cpu_overhead_ms ui_completed_overhead_ms pty_throughput_mib_s idle_cpu_percent rss_peak_mib; do stats gpu $k; done
+    for k in startup_ms startup_gpu_device_ms startup_renderer_ms startup_pty_probe_ms startup_initial_render_ms \
+        frame_cpu_ms_mean frame_row_build_upload_ms_mean frame_encode_submit_ms_mean gpu_submit_to_completion_ms_mean \
+        ui_cpu_overhead_ms ui_completed_overhead_ms pty_throughput_mib_s idle_cpu_percent rss_peak_mib; do stats gpu $k; done
     for k in rss_ready_kib rss_idle_5s_kib; do stats rss $k; done
     echo; echo "status/stage per run:"; grep -H "^status=\|^last_stage=\|^rc=\|^load:\|^adapter_\|^hardware_gpu" "$out"/*-[0-9]*.txt | sed "s|$out/||"
 } >"$out/summary.md"

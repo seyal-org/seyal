@@ -12,6 +12,10 @@ Use a clean test account or isolated test environment. Record both SHAs, toolcha
 
 Start with `make build`, `make test-full`, `make soak` and `./target/release/seyal-term --bench` in the isolated environment. The current headless benchmark requires a hardware adapter. It covers only part of this matrix. Use the F15 harness or documented measurements for the remaining rows. Record missing measurements explicitly.
 
+The headless `startup_ms` spans GPU context creation through the first full benchmark grid upload. The benchmark and `scripts/perf-baseline.sh --no-build --runs 3 gpu` also report device setup (including instance and adapter selection), renderer construction and grid sizing, the PTY smoke probe (including polling), and initial rendering (including submission, completion, and the benchmark grid upload).
+
+For phase comparisons against the M1 revisions, apply the same timing boundaries to each checkout's benchmark and headless GPU creation code. The historical terminal sources are under `seyal-term/src/` instead of `crates/seyal-term/src/`. Build each with its locked dependencies and run the current script with `--tree` and `--no-build` on the same quiet host and adapter.
+
 | Workload | Evidence |
 | --- | --- |
 | Cold and warm launch, idle and hidden windows | Time to usable shell, CPU, redraws, wakeups, RSS, power or labeled proxy. Separate active animation from quiet idle. |

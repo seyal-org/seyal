@@ -2,7 +2,11 @@ use super::*;
 
 pub(super) fn run_bench() -> Result<(), String> {
     let startup = Instant::now();
-    let (mut painter, info, hardware) = pollster::block_on(create_headless())?;
+    let mut device_ready = startup;
+    let (mut painter, info, hardware) =
+        pollster::block_on(gpu::create_headless_with_device_ready(|| {
+            device_ready = Instant::now();
+        }))?;
     if !hardware {
         return Err(format!(
             "adapter {:?} is not a hardware GPU",
@@ -11,6 +15,7 @@ pub(super) fn run_bench() -> Result<(), String> {
     }
     let (cols, rows) = (200, 60);
     let (width, height) = painter.resize_to_grid(cols, rows, 1.0);
+    let renderer_ready = Instant::now();
     let probe_args = vec![
         "/bin/sh".to_owned(),
         "-c".to_owned(),
@@ -37,6 +42,7 @@ pub(super) fn run_bench() -> Result<(), String> {
         return Err("renderer smoke shell failed".into());
     }
     let probe_screen = probe.snapshot().screen;
+    let pty_ready = Instant::now();
     let probe_rows = (0..probe_screen.rows.len()).collect::<Vec<_>>();
     painter.upload_rows(&probe_screen, &probe_rows);
     let target = painter.device().create_texture(&wgpu::TextureDescriptor {
@@ -65,7 +71,7 @@ pub(super) fn run_bench() -> Result<(), String> {
     let mut screen = bench_screen(cols, rows);
     let all_rows = (0..rows as usize).collect::<Vec<_>>();
     painter.upload_rows(&screen, &all_rows);
-    let startup_ms = startup.elapsed().as_secs_f64() * 1000.0;
+    let startup_ready = Instant::now();
     let mut cpu_ms = Vec::new();
     let mut completion_ms = Vec::new();
     let mut upload_ms = Vec::new();
@@ -152,7 +158,15 @@ pub(super) fn run_bench() -> Result<(), String> {
     println!("adapter_backend={:?}", info.backend);
     println!("adapter_device_type={:?}", info.device_type);
     println!("hardware_gpu=true");
-    println!("startup_ms={startup_ms:.3}");
+    for (key, start, end) in [
+        ("startup_ms", startup, startup_ready),
+        ("startup_gpu_device_ms", startup, device_ready),
+        ("startup_renderer_ms", device_ready, renderer_ready),
+        ("startup_pty_probe_ms", renderer_ready, pty_ready),
+        ("startup_initial_render_ms", pty_ready, startup_ready),
+    ] {
+        println!("{key}={:.3}", (end - start).as_secs_f64() * 1000.0);
+    }
     println!("session_snapshot_rendered=true");
     println!("full_redraw_cells={}", cols as u32 * rows as u32);
     println!("full_redraw_target={width}x{height}");
