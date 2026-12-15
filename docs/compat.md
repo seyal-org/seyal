@@ -32,9 +32,16 @@ Results: [macOS arm64](compat-results-macos.md) (7 programs pass, 3 not-availabl
 | Malformed input | 12 hostile streams (bad UTF-8, truncated CSI, 3000-parameter CSI, 1 MiB OSC, unterminated OSC/DCS, 2 MiB APC, huge link, C1/NUL, repeated save, region storms, absurd cursor positions): session alive, text after renders, title bounded, no recorded fault | `compat_screen` |
 | Policy | OSC 52: off by default (denied event), only valid base64 written (exact list asserted: valid payload and marker; invalid base64, empty, primary selection and the over-limit payload write nothing); a tmux-style passthrough OSC 52 is an ordinary OSC 52 under the same policy, never above 1 MiB, read (`?`) never answered; OSC 8: http, https, file valid, javascript/data/vbscript flagged invalid, control bytes removed; OSC 7: local and `localhost` accepted, other hosts and control or non-file URLs ignored | `compat_screen`, `finish_core` |
 | Unsupported, safe fallback | sixel, OSC 1337 inline image, XTGETTCAP, OSC 9/777, window-size reports: ignored, no reply to the program, no clipboard write, text continues (a tmux passthrough is not unwrapped; see the Policy row) | `compat_screen`, `compat_pty` |
-| Images | kitty graphics (engine tests); absurd claimed dimensions refused, session unaffected | `compat_screen`, `engine::vt::tests` |
+| Images | Kitty graphics and PTY pixel dimensions for inline graphics; absurd claimed image dimensions refused, session unaffected | `compat_pty`, `compat_screen`, `engine::vt::tests` |
 | Programs | nvim and vim: bracketed paste exact, resize, mouse click to cell, exit 0. less: search, resize redraw, quit. git: colour in a diff. top, tmux, htop: launch, resize, exit. bash, zsh, fish: prompt, command, `stty size` after resize, Ctrl-C, Ctrl-D | `compat_apps` |
 | Accessibility | every control in the tree has a role and a text name, pointer controls have a shortcut, zoom state and agent state are text, selection is a flag, announcements are a polite live region; tabs are a tab list (selected flag, agent state, click action to activate); a pane states its title, tab, focus, zoom and agent in words; text from programs and hosts reaches the tree with control, bidirectional and zero-width characters shown as `<U+XXXX>` | `seyal-term` `compat_tests`, `accessibility_tests` |
+
+### Codex attachment thumbnails
+
+Codex CLI 0.177.4 checks the terminal identity before enabling its image renderer.
+It does not currently recognize Seyal. In a direct, local Seyal pane, use
+`TERM_PROGRAM=ghostty codex` to enable Codex's image renderer for that invocation.
+Seyal reports PTY pixel dimensions for applications that use them to size images.
 
 ## Not verified or known gaps
 

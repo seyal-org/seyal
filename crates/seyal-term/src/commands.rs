@@ -166,8 +166,7 @@ impl App {
             if self.snapshot_mode {
                 params["argv"] = json!(["/bin/sh", "-i"]);
             }
-            self.call("tab.create", params);
-            self.refresh_layout();
+            self.create_tab(params);
             return;
         }
         if self.snapshot_mode

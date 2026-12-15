@@ -208,7 +208,7 @@ impl ApplicationHandler<UserEvent> for App {
                         .tab_of_node(request.target_node)
                         .map(str::to_owned)
                     {
-                        let _ = self.rt.call("tab.activate", json!({"tab": id}));
+                        self.activate_tab(&id);
                         self.sync();
                     } else if let Some((pane, control)) =
                         self.accessibility_ids.pane_control(request.target_node)
@@ -263,8 +263,17 @@ impl ApplicationHandler<UserEvent> for App {
                     self.pending_announcement = None;
                     self.last_announcement_at = Instant::now();
                 }
+                let requests_changed = events.as_array().is_some_and(|items| {
+                    items.iter().any(|event| {
+                        event["kind"].as_str().is_some_and(|kind| {
+                            kind == backend::GAP_KIND || kind.starts_with("request.")
+                        })
+                    })
+                });
                 self.apply_events(events);
-                self.reload_pending(false);
+                if requests_changed {
+                    self.reload_pending(false);
+                }
                 if self.eligible_request().is_some() && self.overlay == Overlay::None {
                     self.set_overlay(Overlay::Attention);
                 }
@@ -276,6 +285,84 @@ impl ApplicationHandler<UserEvent> for App {
                 self.apply_changes(repo, value);
                 self.sync();
             }
+            UserEvent::InputError(epoch, message) => {
+                self.input_seen_epoch = self.input_seen_epoch.max(epoch);
+                self.toast(message);
+            }
+            UserEvent::ThemeFailed(session) => {
+                self.themed_sessions.remove(&session);
+            }
+            UserEvent::ResizeReady(pane, session, size, cell, applied) => {
+                self.resizes_pending.remove(&session);
+                if applied
+                    && self
+                        .views
+                        .iter()
+                        .any(|view| view.pane == pane && view.session == session)
+                {
+                    if cell == (self.cell.0.round() as u32, self.cell.1.round() as u32) {
+                        self.pane_sizes.insert(pane, size);
+                    }
+                    self.force_dirty = true;
+                    self.sync();
+                }
+            }
+            UserEvent::SizingTaken => {
+                self.pane_sizes.clear();
+                self.force_dirty = true;
+                self.sync();
+            }
+            UserEvent::AgentsReady(handovers, agents) => {
+                self.agents_pending = false;
+                self.apply_agents(handovers, agents);
+                if std::mem::take(&mut self.agents_dirty) {
+                    self.refresh_agent_status();
+                }
+                self.force_dirty = true;
+                self.sync();
+            }
+            UserEvent::FilesReady(dir, result) => {
+                self.finish_files(dir, result);
+                self.sync();
+            }
+            UserEvent::LayoutReady(serial, layout) => {
+                self.layout_pending = false;
+                if self.input_transition.pending {
+                    self.layout_dirty = true;
+                } else if serial == self.layout_serial
+                    && let Some(layout) = layout
+                {
+                    self.apply_layout(layout);
+                }
+                if self.layout_dirty && !self.input_transition.pending {
+                    self.request_layout();
+                }
+                self.sync();
+            }
+            UserEvent::FocusReady(tab, pane, result, layout) => {
+                let keep = self.apply_focus(tab, pane, result, layout);
+                self.complete_input_transition(keep);
+                self.sync();
+            }
+            UserEvent::TabReady(serial, result, layout) => {
+                self.finish_tab(serial, result, layout);
+                self.sync();
+            }
+            UserEvent::PasteReady(session, text, result) => {
+                let keep_input = self.finish_paste(session, text, result);
+                self.complete_input_transition(keep_input);
+                self.sync();
+            }
+            UserEvent::Health(health) => {
+                self.health_pending = false;
+                if self.health.update(Instant::now(), health.as_ref()) {
+                    self.force_dirty = true;
+                }
+            }
+            UserEvent::PanelState(state) => {
+                self.panel_state_finished(state);
+                self.sync();
+            }
             UserEvent::ActionComplete(name, value) => {
                 if name == "app.quit_all" && value.get("error").is_none() {
                     el.exit();
@@ -285,10 +372,9 @@ impl ApplicationHandler<UserEvent> for App {
                 if name.starts_with("pane.")
                     || name.starts_with("tab.")
                     || name.starts_with("workspace.")
+                    || name == "diff.view"
                 {
-                    self.refresh_layout();
-                    self.generation.clear();
-                    self.pane_sizes.clear();
+                    self.request_layout();
                 }
                 self.force_dirty = true;
             }
@@ -321,10 +407,19 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                self.key_pressed(event);
+                if self.input_transition.holds_input() {
+                    self.input_transition
+                        .push(DeferredInput::Key(event, self.modifiers));
+                } else {
+                    self.key_pressed(event);
+                }
             }
             WindowEvent::Ime(Ime::Commit(t)) => {
-                self.ime_commit(t);
+                if self.input_transition.holds_input() {
+                    self.input_transition.push(DeferredInput::Text(t));
+                } else {
+                    self.ime_commit(t);
+                }
             }
             WindowEvent::Ime(Ime::Preedit(text, _)) => {
                 self.preedit = text;
@@ -413,11 +508,16 @@ impl ApplicationHandler<UserEvent> for App {
             self.result = None;
             self.force_dirty = true;
         }
-        if self.health.due(Instant::now()) {
-            let health = self.rt.call("core.health", json!({})).ok();
-            if self.health.update(Instant::now(), health.as_ref()) {
-                self.force_dirty = true;
-            }
+        if !self.health_pending
+            && self.health.due(Instant::now())
+            && let Some(proxy) = self.proxy.clone()
+        {
+            self.health_pending = true;
+            let rt = self.rt.clone();
+            std::thread::spawn(move || {
+                let health = rt.call_background("core.health", json!({})).ok();
+                let _ = proxy.send_event(UserEvent::Health(health));
+            });
         }
         if self.last_announcement_at.elapsed() >= Duration::from_millis(500)
             && let Some(announcement) = self.pending_announcement.take()
@@ -516,17 +616,19 @@ impl ApplicationHandler<UserEvent> for App {
             let next = match self.panel_refresh_due() {
                 Some(due) if due <= now => {
                     self.refresh_panels();
-                    self.sync();
-                    next.min(now + Duration::from_secs(3))
+                    next
                 }
                 Some(due) => next.min(due),
                 None => next,
             };
             // The health poll must wake an idle window too (nothing else would for up to an hour).
-            let next = self
-                .health
-                .next_due()
-                .map_or(next, |due| next.min(due.max(now)));
+            let next = if self.health_pending {
+                next
+            } else {
+                self.health
+                    .next_due()
+                    .map_or(next, |due| next.min(due.max(now)))
+            };
             el.set_control_flow(ControlFlow::WaitUntil(next))
         }
     }

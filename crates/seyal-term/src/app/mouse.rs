@@ -444,7 +444,12 @@ impl App {
             .pane_at(point)
             .map(|(view, pane, point)| (view.clone(), pane, point))
         {
-            let _ = self.rt.call("pane.focus", json!({"pane":v.pane}));
+            if self.input_transition.pending {
+                self.focus_tab(self.tab.clone(), Some(v.pane));
+                return;
+            }
+            self.terminal_input("pane.focus", json!({"pane":v.pane}));
+            self.layout_serial = self.layout_serial.wrapping_add(1);
             self.focused = v.pane.clone();
             self.force_dirty = true;
             if !contains(pane.content, point) {
@@ -452,14 +457,13 @@ impl App {
                 return;
             }
             let (cx, cy) = self.geometry().terminal_cell(&pane, point);
-            let mouse_mode = self.call("session.screen", json!({"session":v.session}))["mouse"]
-                .as_bool()
-                .unwrap_or(false);
+            let mouse_mode = self
+                .rt
+                .screen(&v.session)
+                .is_some_and(|(screen, _)| screen.mouse);
             if commands::mouse_goes_to_program(mouse_mode, self.modifiers.shift_key()) {
                 let event = json!({"action":"Press","button":"Left","x":cx,"y":cy,"mods":self.mouse_mods()});
-                let _ = self
-                    .rt
-                    .call("session.mouse", json!({"session":v.session,"event":event}));
+                self.terminal_input("session.mouse", json!({"session":v.session,"event":event}));
                 self.mouse_drag = Some((v.session, CoreMouseButton::Left));
             } else {
                 if self.modifiers.shift_key() && !mouse_mode {
@@ -525,7 +529,11 @@ impl App {
             && view.pane != self.focused
         {
             let pane = view.pane.clone();
-            let _ = self.rt.call("pane.focus", json!({"pane":pane}));
+            if self.input_transition.pending {
+                return;
+            }
+            self.terminal_input("pane.focus", json!({"pane":pane}));
+            self.layout_serial = self.layout_serial.wrapping_add(1);
             self.focused = pane;
             self.force_dirty = true;
         }
@@ -540,7 +548,7 @@ impl App {
         } else if let Some((session, button)) = &self.mouse_drag
             && let Some((x, y)) = self.pointer_cell_for_session(session)
         {
-            let _ = self.rt.call("session.mouse", json!({"session":session,"event":{"action":"Motion","button":button,"x":x,"y":y,"mods":self.mouse_mods()}}));
+            self.terminal_input("session.mouse", json!({"session":session,"event":{"action":"Motion","button":button,"x":x,"y":y,"mods":self.mouse_mods()}}));
         }
     }
 }
@@ -656,7 +664,7 @@ impl App {
             return;
         }
         if let WheelDestination::Terminal(session) = target {
-            let _ = self.rt.call(
+            self.terminal_input(
                 "session.wheel",
                 json!({"session":session,"lines":lines,"x":x,"y":y,"mods":self.mouse_mods()}),
             );
@@ -682,7 +690,7 @@ impl App {
         if let Some((session, x, y)) = self.click_to_move.take()
             && self.pointer_cell_for_session(&session) == Some((x, y))
         {
-            let _ = self.rt.call(
+            self.terminal_input(
                 "session.click_cursor",
                 json!({"session":session,"x":x,"y":y}),
             );
@@ -694,7 +702,7 @@ impl App {
         if let Some((session, button)) = self.mouse_drag.take()
             && let Some((x, y)) = self.pointer_cell_for_session(&session)
         {
-            let _ = self.rt.call("session.mouse", json!({"session":session,"event":{"action":"Release","button":button,"x":x,"y":y,"mods":self.mouse_mods()}}));
+            self.terminal_input("session.mouse", json!({"session":session,"event":{"action":"Release","button":button,"x":x,"y":y,"mods":self.mouse_mods()}}));
         }
     }
 }

@@ -77,9 +77,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "session.resize_owner",
-        "Who may resize a session, and takeover: {session, client, takeover?}",
+        "Who may resize a session. When expected_owner is supplied, transfer only from that owner",
         "control",
-        "{session, client?, takeover?}",
+        "{session, client?, takeover?, expected_owner?}",
     ),
     spec(
         "keys.list",
@@ -452,6 +452,7 @@ impl Runtime {
                     item["origin"] = json!(md.origin.unwrap_or("created"));
                     item["note"] = json!(md.note);
                     item["resize_owner"] = json!(md.resize_owner);
+                    item["guarded_resize_owner"] = json!(true);
                 }
                 v
             })),
