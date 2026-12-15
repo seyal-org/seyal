@@ -1,0 +1,257 @@
+//! Shared test support: every test binary that declares `mod common;` runs in a private
+//! environment, so no test reads, disturbs or depends on the user's running app, default
+//! socket, real HOME or state directory.
+//!
+//! A constructor runs before `main` (single-threaded, before the test harness spawns any
+//! thread), points HOME, XDG_*, SEYAL_STATE_DIR and SEYAL_SOCKET at a fresh per-process
+//! directory (unique per run, named by pid, time and counter) and removes exactly that directory again at exit. Child processes inherit the same environment.
+#![allow(dead_code, reason = "each test binary uses a subset of these helpers")]
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Records that the calling test returned early without checking anything (a tool, GPU adapter
+/// or service it needs is missing). cargo hides the output of a passing test, so the line also
+/// goes to `<root>/skipped.log`, which `scripts/test-runner.sh` prints and `scripts/test.sh` counts.
+pub fn skipped(reason: &str) {
+    use std::io::Write;
+    let name = std::thread::current().name().unwrap_or("?").to_string();
+    let reason = reason.trim().replace('\n', " | "); // one line per skip: the runner counts lines
+    eprintln!("SEYAL-TEST-SKIPPED: {name}: {reason}");
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(root().join("skipped.log"))
+    {
+        let _ = writeln!(f, "{name}: {reason}");
+    }
+}
+
+/// Whether a `seyal-term --snapshot` run failed only because there is no GPU adapter: the harness
+/// reports that one condition (the failure of creating the headless device) as
+/// `snapshot failed: no GPU: ...`. It also prints `snapshot GPU adapter: <name>` once an adapter
+/// is up, so any other failure (a failed assertion, a timeout) never matches and stays a failure.
+pub fn no_gpu(stderr: &str) -> bool {
+    stderr.contains("snapshot failed: no GPU: ")
+}
+
+/// The per-process private root (HOME is `<root>/h`).
+pub fn root() -> PathBuf {
+    let root =
+        PathBuf::from(std::env::var_os("SEYAL_TEST_ROOT").expect("tests/common constructor ran"));
+    assert!(
+        is_root(&root),
+        "{} is not a test root (no {MARKER} marker)",
+        root.display()
+    );
+    root
+}
+
+/// The file that makes a directory a test root. The runner and `create_root` write it; a root
+/// is adopted from the environment, and deleted inside of, only when it is there, so an exported
+/// `SEYAL_TEST_ROOT` pointing at any other directory (a home, a temporary directory) is ignored.
+const MARKER: &str = ".seyal-test-root";
+
+/// An absolute path to a real directory (not a symlink to one) holding a marker that is itself
+/// a plain file. A relative name or a link is never a root. (A same-user process that can plant
+/// a marker can also write anywhere this user can; the marker stops mistakes, not an attacker.)
+fn is_root(dir: &Path) -> bool {
+    let plain = |p: &Path, dir_wanted: bool| {
+        std::fs::symlink_metadata(p)
+            .is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir() == dir_wanted)
+    };
+    dir.is_absolute() && plain(dir, true) && plain(&dir.join(MARKER), false)
+}
+
+/// A process-unique counter value for naming directories and sockets (clock-derived names
+/// collide when parallel tests start within one clock tick).
+pub fn unique_id() -> u64 {
+    static N: AtomicU64 = AtomicU64::new(0);
+    N.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Waits (up to 30 s) until a client can connect to the socket at `path`; panics otherwise.
+/// Stronger than waiting for the file: a path can exist before the server accepts.
+pub fn wait_ready(path: &Path) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < end {
+        if std::os::unix::net::UnixStream::connect(path).is_ok() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!(
+        "nothing accepted connections on {} within 30 s",
+        path.display()
+    );
+}
+
+/// A fresh directory (mode 0700) unique to this call; sockets inside stay short enough for
+/// `sun_path`.
+pub fn unique_dir(name: &str) -> PathBuf {
+    static N: AtomicU64 = AtomicU64::new(0);
+    let d = root().join(format!("{}-{name}", N.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(&d).unwrap();
+    restrict(&d);
+    d
+}
+
+/// A unique private socket path (inside a fresh 0700 directory).
+pub fn unique_socket(name: &str) -> PathBuf {
+    unique_dir(name).join("core.sock")
+}
+
+fn restrict(d: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+/// Set only in the process that created the root; a re-executed child of a test inherits the
+/// root through the environment and must neither replace nor delete it.
+static OWNER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The exact directory this process created (never re-derived from the environment).
+static CREATED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Removes `path` (a file, symlink or directory tree) and nothing else, and only when it lies
+/// inside this run's private root. A path outside the root (or the root itself) is a bug in the
+/// test and panics instead of deleting. Removing a symlink removes the link, never its target.
+/// This and `cleanup` are the only recursive deletions a test may perform
+/// (`scripts/check-test-hygiene.py` fails the build on any other).
+pub fn remove_own(path: impl AsRef<Path>) -> std::io::Result<()> {
+    let p = path.as_ref();
+    let name = p
+        .file_name()
+        .filter(|_| p.is_absolute() && p.parent().is_some());
+    let (Some(name), Some(parent)) = (name, p.parent()) else {
+        panic!(
+            "remove_own: {} is not an absolute path to an entry",
+            p.display()
+        );
+    };
+    let root = std::fs::canonicalize(root()).expect("the private root exists"); // asserts the marker
+    // Resolve the parent only: the entry itself may be a symlink that must not be followed.
+    let parent = match std::fs::canonicalize(parent) {
+        Ok(d) => d,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let target = parent.join(name);
+    assert!(
+        target.starts_with(&root) && target != root,
+        "remove_own: {} is outside the test root {}",
+        p.display(),
+        root.display()
+    );
+    match std::fs::symlink_metadata(&target) {
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(&target),
+        Ok(_) => std::fs::remove_file(&target),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+extern "C" fn cleanup() {
+    if !OWNER.load(Ordering::Relaxed) {
+        return;
+    }
+    // Exactly the directory `init` created, and only if it still has its marker.
+    if let Some(r) = CREATED
+        .get()
+        .filter(|r| r.join(".seyal-test-root").is_file())
+    {
+        let _ = std::fs::remove_dir_all(r);
+    }
+}
+
+/// A new private root next to nothing else: `create_dir` (never `create_dir_all`) fails if the
+/// name exists, so a run can neither reuse nor delete another run's directory. The name carries
+/// the pid, the start time and a counter.
+fn create_root() -> PathBuf {
+    let base = std::env::temp_dir();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    // Short on purpose: scratch paths under the root must stay inside one terminal row and a
+    // socket path limit. A collision moves to the next name.
+    for attempt in 0..4096u128 {
+        let root = base.join(format!(
+            "s{}-{:x}",
+            std::process::id(),
+            (nanos + attempt) & 0xfff
+        ));
+        match std::fs::create_dir(&root) {
+            Ok(()) => return root,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("cannot create the test root {}: {e}", root.display()),
+        }
+    }
+    panic!("no free test root name in {}", base.display());
+}
+
+/// Points the process environment at `root`: every variable that decides where a test reads or
+/// writes is set from it, whether the root was just created or supplied by the runner.
+///
+/// With `adopted` (the runner's root, or a test's re-executed child) a variable that already
+/// points below the root is kept, so a test can pass its child a different socket or home inside
+/// the root; any other value (a forged root named next to the user's real HOME) is replaced.
+fn isolate(root: &Path, adopted: bool) {
+    for sub in ["h", "state", "run", "data", "cfg"] {
+        let d = root.join(sub);
+        std::fs::create_dir_all(&d).unwrap();
+        restrict(&d);
+    }
+    restrict(root);
+    let set = |k: &str, v: PathBuf| {
+        if adopted
+            && std::env::var_os(k)
+                .is_some_and(|cur| Path::new(&cur).starts_with(root) && Path::new(&cur) != root)
+        {
+            return;
+        }
+        // SAFETY: runs from a pre-main constructor, before any other thread exists.
+        unsafe { std::env::set_var(k, v) }
+    };
+    set("HOME", root.join("h"));
+    // Scratch directories a test makes with `std::env::temp_dir()` land inside the root and go
+    // with it: nothing is left in the shared temporary directory.
+    set("TMPDIR", root.to_path_buf());
+    set("XDG_RUNTIME_DIR", root.join("run"));
+    set("XDG_DATA_HOME", root.join("data"));
+    set("XDG_STATE_HOME", root.join("state"));
+    set("XDG_CONFIG_HOME", root.join("cfg"));
+    set("SEYAL_STATE_DIR", root.join("state"));
+    set("SEYAL_SOCKET", root.join("run").join("core.sock"));
+    // Every test runs under the runtime's lock-order checker (the core crate's lock-rank module).
+    // SAFETY: runs from a pre-main constructor, before any other thread exists.
+    unsafe { std::env::set_var("SEYAL_LOCK_RANK", "1") };
+    set("SEYAL_TEST_ROOT", root.to_path_buf());
+}
+
+fn init() {
+    // A child process started by a test, or the test runner script, supplies the root; it is
+    // neither replaced nor removed here (its creator removes it), but the environment is set
+    // from it all the same, so a root with a forged marker cannot leave HOME or TMPDIR elsewhere.
+    if let Some(r) = std::env::var_os("SEYAL_TEST_ROOT").map(PathBuf::from)
+        && is_root(&r)
+    {
+        isolate(&r, true);
+        return;
+    }
+    OWNER.store(true, Ordering::Relaxed);
+    let root = create_root();
+    let _ = CREATED.set(root.clone());
+    std::fs::write(root.join(MARKER), b"").unwrap();
+    isolate(&root, false);
+    // SAFETY: registers a plain C function that only removes the private directory.
+    unsafe { libc::atexit(cleanup) };
+}
+
+#[used]
+#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+#[cfg_attr(not(target_os = "macos"), unsafe(link_section = ".init_array"))]
+static INIT: extern "C" fn() = {
+    extern "C" fn ctor() {
+        init();
+    }
+    ctor
+};

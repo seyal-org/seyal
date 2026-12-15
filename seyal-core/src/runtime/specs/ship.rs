@@ -1,0 +1,102 @@
+//! Action specs: review, ship, events, settings.
+
+use super::super::ActionSpec;
+
+pub(super) const SPECS: &[ActionSpec] = &[
+    ActionSpec {
+        name: "review.comment",
+        description: "Comment on an exact file line of a checkpoint",
+        scope: "control",
+        params: "{path, checkpoint, file, line, text, hunk?, author?, agent?}",
+    },
+    ActionSpec {
+        name: "review.list",
+        description: "Review comments for a checkpoint with outdated anchors flagged",
+        scope: "read",
+        params: "{path, checkpoint}",
+    },
+    ActionSpec {
+        name: "review.send",
+        description: "Send current (not outdated) comments to an agent",
+        scope: "input",
+        params: "{path, checkpoint, agent, ids?}",
+    },
+    ActionSpec {
+        name: "ship.preview",
+        description: "Preview shipping: branch, head, remote (credentials in a URL are never shown), changes, hooks; returns a plan. Each call records a plan (the 64 newest are kept), so it is a control action, not an observation",
+        scope: "control",
+        params: "{path, remote?}",
+    },
+    ActionSpec {
+        name: "ship.commit",
+        description: "Commit all changes; confirm must equal the previewed digest",
+        scope: "approve",
+        params: "{plan, confirm, message}",
+    },
+    ActionSpec {
+        name: "ship.push",
+        description: "Push the exact commit (no force); confirm must equal the commit",
+        scope: "approve",
+        params: "{plan, confirm}",
+    },
+    ActionSpec {
+        name: "ship.pr",
+        description: "Open a PR for the pushed commit (no auto-merge)",
+        scope: "approve",
+        params: "{plan, confirm, title, body?, dry_run?}",
+    },
+    ActionSpec {
+        name: "ship.merge_check",
+        description: "Report conflicts and fast-forward for a branch; changes nothing",
+        scope: "read",
+        params: "{repo, branch, base?}",
+    },
+    ActionSpec {
+        name: "ship.merge",
+        description: "Merge a branch into the clean base checkout (ff|squash|merge); needs the digest ship.merge_check showed for these exact commits; never pushes, deletes the branch or skips hooks; restores the base on failure",
+        scope: "approve",
+        params: "{repo, branch, confirm, strategy?:ff|squash|merge, message?, base?}",
+    },
+    ActionSpec {
+        name: "events.poll",
+        description: "Events after a sequence number (long poll)",
+        scope: "read",
+        params: "{after?:int, timeout_ms?:int, limit?:int, boot?:string}",
+    },
+    ActionSpec {
+        name: "settings.list",
+        description: "Settings with value, default, type, section, scope (client or shared) and whether changed; search by text, filter by section, scope or changed",
+        scope: "read",
+        params: "{query?, section?, scope?:client|shared, changed?, client?}",
+    },
+    ActionSpec {
+        name: "settings.get",
+        description: "One setting, with where its value comes from (default, shared or this client)",
+        scope: "read",
+        params: "{key, client?}",
+    },
+    ActionSpec {
+        name: "settings.set",
+        description: "Set a validated setting for everyone, or for one client when the setting is client-scoped",
+        scope: "control",
+        params: "{key, value, client?}",
+    },
+    ActionSpec {
+        name: "font.resolve",
+        description: "Which fonts and size the terminal uses: your setting, else your terminal config (Ghostty), else defaults; with where each came from",
+        scope: "read",
+        params: "{}",
+    },
+    ActionSpec {
+        name: "settings.reset",
+        description: "Reset one setting, a whole section, or everything (needs confirm) to defaults",
+        scope: "control",
+        params: "{key?, section?, all?, client?, confirm?}",
+    },
+    ActionSpec {
+        name: "session.wait",
+        description: "Wait until the screen contains text, or changes after a generation",
+        scope: "read",
+        params: "{session, contains?, after?, until_exit?, timeout_ms?}",
+    },
+];

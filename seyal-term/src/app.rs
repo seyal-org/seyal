@@ -1,0 +1,964 @@
+#[path = "app/accessibility.rs"]
+mod accessibility;
+#[cfg(test)]
+#[path = "app/accessibility_tests.rs"]
+mod accessibility_tests;
+#[path = "agent_ui.rs"]
+mod agent_ui;
+#[path = "approval.rs"]
+mod approval;
+#[path = "backend.rs"]
+mod backend;
+#[cfg(feature = "embedded")]
+#[path = "bench.rs"]
+mod bench;
+#[path = "chrome.rs"]
+mod chrome;
+#[path = "commands.rs"]
+mod commands;
+#[cfg(test)]
+#[path = "app/compat_tests.rs"]
+mod compat_tests;
+#[path = "app/compose.rs"]
+mod compose;
+#[path = "confirm.rs"]
+mod confirm;
+#[path = "damage.rs"]
+mod damage;
+#[cfg(feature = "embedded")]
+#[path = "diagnostics.rs"]
+mod diagnostics;
+#[path = "dragpos.rs"]
+mod dragpos;
+#[path = "dropfiles.rs"]
+mod dropfiles;
+#[path = "app/events.rs"]
+mod events;
+#[path = "failed_marks.rs"]
+mod failed_marks;
+#[path = "gpu.rs"]
+mod gpu;
+#[path = "health_banner.rs"]
+mod health_banner;
+#[path = "input.rs"]
+mod input;
+#[path = "app/keyboard.rs"]
+mod keyboard;
+#[path = "keys.rs"]
+mod keys;
+#[path = "app/launch.rs"]
+mod launch;
+#[path = "links.rs"]
+mod links;
+#[path = "app/mouse.rs"]
+mod mouse;
+#[cfg(feature = "embedded")]
+#[path = "notify.rs"]
+mod notify;
+#[path = "app/overlays.rs"]
+mod overlays;
+#[path = "palette.rs"]
+mod palette;
+#[path = "panel_ctl.rs"]
+mod panel_ctl;
+#[path = "panels.rs"]
+mod panels;
+#[path = "popover.rs"]
+mod popover;
+#[path = "requests.rs"]
+mod requests;
+#[path = "scene.rs"]
+mod scene;
+#[path = "service.rs"]
+mod service;
+#[path = "app/settings.rs"]
+mod settings;
+#[path = "snapshot.rs"]
+mod snapshot;
+#[cfg(feature = "embedded")]
+#[path = "app/snapshot_cli.rs"]
+mod snapshot_cli;
+#[path = "tabstrip.rs"]
+mod tabstrip;
+#[cfg(test)]
+#[path = "app/ui_tests.rs"]
+mod ui_tests;
+#[path = "wake.rs"]
+mod wake;
+#[cfg(feature = "embedded")]
+#[path = "windows.rs"]
+mod windows;
+use self::accessibility::*;
+use self::backend::Backend;
+#[cfg(feature = "embedded")]
+use self::bench::{run_bench, screen_contains};
+use self::chrome::{ChromeColors, PaneControl, Tool, Toolbar};
+use self::commands::{FindState, HoverLink, TabDrag};
+use self::keyboard::*;
+pub(crate) use self::launch::run;
+use self::mouse::*;
+use self::overlays::*;
+#[cfg(test)]
+use self::palette::palette_window;
+use self::palette::{action_matches, rank_actions};
+use self::popover::{
+    SessionTarget, draw_activity_sidebar, draw_overlay, filtered_session_tabs,
+    session_switcher_hits,
+};
+#[cfg(test)]
+use self::requests::approval_key_enabled;
+use self::requests::{answer_enabled, approval_answer, shown_at_after_refresh};
+use self::scene::{Geometry, PaneGeometry, Point, Rect, TITLE_HEIGHT, contains};
+use self::settings::*;
+use self::snapshot::{ScreenshotRequest, window_metadata};
+#[cfg(feature = "embedded")]
+use self::snapshot::{SnapshotSocket, register_screenshot, write_snapshot};
+#[cfg(feature = "embedded")]
+use self::snapshot_cli::*;
+use crate::perf;
+use accesskit::{
+    Action, Live, Node, NodeId, Role, TextPosition, TextSelection, TreeId, TreeInfo, TreeUpdate,
+};
+#[cfg(feature = "embedded")]
+use gpu::create_headless;
+use gpu::{
+    FrameAnimation, FrameTexture, GpuPainter, ImageDraw, POPOVER_TRAVEL, UiScene, WindowGpu,
+};
+use input::key_press;
+use serde_json::{Value, json};
+#[cfg(feature = "embedded")]
+use seyal_client::Client;
+use seyal_client::screen_client::ImageFetch;
+#[cfg(feature = "embedded")]
+use seyal_core::{runtime::Runtime, session::Session};
+use seyal_protocol::screen::{
+    Cell, CursorStyle, Key, KeyPress, MouseButton as CoreMouseButton, Screen, Theme,
+};
+#[cfg(feature = "embedded")]
+use std::sync::Mutex;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+use winit::{
+    application::ApplicationHandler,
+    event::{ElementState, Ime, MouseButton, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
+    keyboard::{Key as WinitKey, ModifiersState, NamedKey},
+    window::{Window, WindowId},
+};
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ParamField {
+    name: String,
+    optional: bool,
+    hint: Option<String>,
+}
+
+#[derive(Clone)]
+struct PaneView {
+    pane: String,
+    session: String,
+    rect: [f32; 4],
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DividerAxis {
+    Vertical,
+    Horizontal,
+}
+#[derive(Clone)]
+struct DividerHit {
+    pane: String,
+    axis: DividerAxis,
+    percent: u8,
+    available_cells: u16,
+    position: f32,
+}
+struct DividerDrag {
+    hit: DividerHit,
+    origin: f32,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Overlay {
+    None,
+    Palette,
+    Attention,
+    Keymap,
+    Search,
+    Hints,
+    Work,
+    Sessions,
+    Find,
+    /// The confirmation card for a destructive action (`App::confirm`).
+    Confirm,
+    /// The bell's list: agents that need a person or finished.
+    Bell,
+}
+enum UserEvent {
+    ActionComplete(String, Value),
+    /// The changes of a repository, read off the UI thread.
+    PanelChanges(String, Value),
+    /// The service was stopped on purpose; there is nothing left to show.
+    ServiceStopped,
+    RuntimeEvents(Value),
+    SessionOutput,
+    Screenshot(ScreenshotRequest),
+    #[cfg(feature = "embedded")]
+    ServerNotice(String),
+    #[cfg(feature = "embedded")]
+    IntegrationFinished {
+        newly_registered: bool,
+        status: String,
+    },
+    Accessibility(accesskit_winit::Event),
+}
+impl From<accesskit_winit::Event> for UserEvent {
+    fn from(event: accesskit_winit::Event) -> Self {
+        Self::Accessibility(event)
+    }
+}
+struct App {
+    proxy: Option<EventLoopProxy<UserEvent>>,
+    event_worker_running: Arc<AtomicBool>,
+    window: Option<Arc<Window>>,
+    gpu: Option<WindowGpu>,
+    accessibility: Option<accesskit_winit::Adapter>,
+    accessibility_ids: AccessibilityIds,
+    rt: Backend,
+    /// The window's link to a service: what it tells it, and what it can be asked to render.
+    #[cfg(feature = "embedded")]
+    link: Option<WindowLink>,
+    seen_restarts: u64,
+    modifiers: ModifiersState,
+    wheel_remainder: mouse::WheelRemainder,
+    cell: (f32, f32),
+    views: Vec<PaneView>,
+    focused: String,
+    tab: String,
+    workspace: String,
+    screen: Option<Screen>,
+    generation: Vec<(String, u64)>,
+    pane_sizes: HashMap<String, (u16, u16)>,
+    force_dirty: bool,
+    /// Inline images in view, and whether some still wait for their pixels.
+    images: Vec<ImageDraw>,
+    images_pending: bool,
+    pending_requests: Vec<Value>,
+    /// How many requests wait for a person in all (`pending_requests` holds the ones read).
+    pending_total: usize,
+    event_seq: u64,
+    selecting: Option<String>,
+    mouse_drag: Option<(String, CoreMouseButton)>,
+    pane_drag: Option<String>,
+    /// The pane drag started from the pane's content (modifier drag), not its header.
+    content_drag: bool,
+    /// A link under the press that opens when the press turns out to be a click.
+    pending_link: Option<String>,
+    find: Option<FindState>,
+    hover_link: Option<HoverLink>,
+    link_probe: Option<(String, u16, u16)>,
+    tab_drag: Option<TabDrag>,
+    pane_drag_start: Option<Point>,
+    pane_drag_moved: bool,
+    resize_drag: Option<DividerDrag>,
+    resize_preview: Option<(DividerAxis, f32)>,
+    last_divider_click: Option<(String, Instant)>,
+    drop_preview: Option<(String, String)>,
+    last_mouse_click: Option<(String, u16, u16, Instant, u8)>,
+    /// A plain single click that may move the shell's text cursor when released in place.
+    click_to_move: Option<(String, u16, u16)>,
+    /// Files being dragged over the window, and where the last dropped one went.
+    drops: dropfiles::DropState,
+    /// The question the confirmation card asks.
+    confirm: Option<confirm::Confirm>,
+    copy_sessions: Vec<String>,
+    agent_status: HashMap<String, (String, String, String)>,
+    /// Handovers between agents, for the cards in the workspace corner.
+    handovers: Value,
+    current_theme: Theme,
+    /// `term.theme = shell`: sessions get no palette of ours (the chrome still needs colours).
+    shell_palette: bool,
+    themed_sessions: HashSet<String>,
+    font_size: f32,
+    font_family: String,
+    font_fallback: String,
+    font_italic: bool,
+    font_ligatures: bool,
+    line_height: f32,
+    cursor_style: CursorStyle,
+    cursor_blink_setting: bool,
+    last_cursor_blink: Instant,
+    os_reduced_motion: bool,
+    os_high_contrast: bool,
+    cursor_visible: bool,
+    window_focused: bool,
+    window_occluded: bool,
+    viewport_size: (u32, u32),
+    snapshot_mode: bool,
+    scale: f32,
+    dismissed_approvals: HashSet<String>,
+    pointer: (f64, f64),
+    overlay: Overlay,
+    attention_focused: bool,
+    attention_query: String,
+    focus_follows_pointer: bool,
+    window_mode: bool,
+    last_header_click: Option<(String, Instant)>,
+    attention_shown_at: Option<Instant>,
+    /// The approval the last frame drew in full (id), set by the draw path: Y answers only that.
+    drawn_approval: std::cell::RefCell<Option<(String, Instant)>>,
+    last_announcement: String,
+    last_announcement_at: Instant,
+    /// What `core.health` says is wrong (frozen stores, failing saves), shown on the banner line.
+    health: health_banner::Watch,
+    /// The layout could not be read: shown on the banner line until a read works.
+    layout_notice: Option<String>,
+    pending_announcement: Option<String>,
+    query: String,
+    preedit: String,
+    pending_action: Option<String>,
+    actions: Vec<Value>,
+    /// The registry's actions alone; `actions` adds the tabs and agents of the moment.
+    base_actions: Vec<Value>,
+    panels: panels::PanelsState,
+    filtered: Vec<Value>,
+    key_bindings: Vec<Value>,
+    key_conflicts: Vec<Value>,
+    user_bindings: Vec<Value>,
+    pending_key_sequence: Option<(String, Instant)>,
+    search_results: Vec<Value>,
+    hint_results: Vec<Value>,
+    work_page: usize,
+    work_rows: Vec<String>,
+    work_title: String,
+    selected: usize,
+    result: Option<(String, Instant)>,
+    animations: bool,
+    reduced_motion: bool,
+    transition: Option<(Instant, HashMap<String, [f32; 4]>)>,
+    popover_transition: Option<(Instant, bool)>,
+    cell_transforms: Vec<[f32; 5]>,
+    cell_offsets: Vec<Option<Point>>,
+    underlay: UiScene,
+    chrome: UiScene,
+    cursor_transform: [f32; 5],
+    param_fields: Vec<ParamField>,
+    param_index: usize,
+    param_values: serde_json::Map<String, Value>,
+    last_layout: Value,
+    copy_mode: bool,
+    pending_paste: Option<(String, String)>,
+    bell_until: Option<Instant>,
+    /// Set when the last pane or tab closed: the window closes, the service keeps running.
+    close_window: bool,
+    profiler: perf::FrameProfiler,
+}
+impl App {
+    #[cfg(feature = "embedded")]
+    fn with_runtime(proxy: Option<EventLoopProxy<UserEvent>>, rt: Arc<Runtime>) -> Self {
+        Self::with_backend(proxy, Backend::Local(rt))
+    }
+    fn with_backend(proxy: Option<EventLoopProxy<UserEvent>>, rt: Backend) -> Self {
+        let key_bindings = rt
+            .call("keys.list", json!({}))
+            .ok()
+            .and_then(|v| v["bindings"].as_array().cloned())
+            .unwrap_or_default();
+        let mut actions = rt
+            .call("actions.list", json!({}))
+            .ok()
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
+        actions.extend(agent_ui::palette_entries());
+        Self {
+            proxy,
+            event_worker_running: Arc::new(AtomicBool::new(true)),
+            window: None,
+            gpu: None,
+            accessibility: None,
+            accessibility_ids: AccessibilityIds::default(),
+            rt,
+            #[cfg(feature = "embedded")]
+            link: None,
+            seen_restarts: 0,
+            modifiers: ModifiersState::empty(),
+            wheel_remainder: mouse::WheelRemainder::default(),
+            cell: (1.0, 1.0),
+            views: vec![],
+            focused: String::new(),
+            tab: String::new(),
+            workspace: String::new(),
+            screen: None,
+            generation: vec![],
+            pane_sizes: HashMap::new(),
+            force_dirty: true,
+            images: Vec::new(),
+            images_pending: false,
+            pending_requests: vec![],
+            pending_total: 0,
+            event_seq: 0,
+            selecting: None,
+            mouse_drag: None,
+            pane_drag: None,
+            content_drag: false,
+            pending_link: None,
+            find: None,
+            hover_link: None,
+            link_probe: None,
+            tab_drag: None,
+            pane_drag_start: None,
+            pane_drag_moved: false,
+            resize_drag: None,
+            resize_preview: None,
+            last_divider_click: None,
+            drop_preview: None,
+            last_mouse_click: None,
+            click_to_move: None,
+            drops: Default::default(),
+            confirm: None,
+            copy_sessions: Vec::new(),
+            agent_status: HashMap::new(),
+            handovers: Value::Null,
+            current_theme: Theme::seyal_dark(),
+            shell_palette: false,
+            themed_sessions: HashSet::new(),
+            font_size: 14.0,
+            font_family: "monospace".into(),
+            font_fallback: String::new(),
+            font_italic: false,
+            font_ligatures: false,
+            line_height: 1.0,
+            cursor_style: CursorStyle::Block,
+            cursor_blink_setting: true,
+            last_cursor_blink: Instant::now(),
+            os_reduced_motion: os_reduce_motion(),
+            os_high_contrast: os_increase_contrast(),
+            cursor_visible: true,
+            window_focused: true,
+            window_occluded: false,
+            viewport_size: (1280, 800),
+            snapshot_mode: false,
+            scale: 1.0,
+            dismissed_approvals: HashSet::new(),
+            pointer: (-1., -1.),
+            overlay: Overlay::None,
+            attention_focused: false,
+            attention_query: String::new(),
+            focus_follows_pointer: false,
+            window_mode: false,
+            last_header_click: None,
+            attention_shown_at: None,
+            drawn_approval: std::cell::RefCell::new(None),
+            last_announcement: String::new(),
+            last_announcement_at: Instant::now(),
+            health: Default::default(),
+            layout_notice: None,
+            pending_announcement: None,
+            query: String::new(),
+            preedit: String::new(),
+            pending_action: None,
+            base_actions: actions.clone(),
+            panels: panels::PanelsState::new(),
+            actions,
+            filtered: vec![],
+            key_bindings: vec![],
+            key_conflicts: vec![],
+            user_bindings: key_bindings,
+            pending_key_sequence: None,
+            search_results: vec![],
+            hint_results: vec![],
+            work_page: 0,
+            work_rows: vec![],
+            work_title: String::new(),
+            selected: 0,
+            result: None,
+            animations: true,
+            reduced_motion: false,
+            transition: None,
+            popover_transition: None,
+            cell_transforms: Vec::new(),
+            cell_offsets: Vec::new(),
+            underlay: UiScene::default(),
+            chrome: UiScene::default(),
+            cursor_transform: [0.0, 0.0, 1.0, 1.0, 1.0],
+            param_fields: Vec::new(),
+            param_index: 0,
+            param_values: serde_json::Map::new(),
+            last_layout: Value::Null,
+            copy_mode: false,
+            pending_paste: None,
+            bell_until: None,
+            close_window: false,
+            profiler: perf::FrameProfiler::new(std::env::var_os("SEYAL_PERF").is_some()),
+        }
+    }
+    fn launch_action(&self, name: String, params: Value) {
+        let Some(proxy) = self.proxy.clone() else {
+            let _ = self.rt.call(&name, params);
+            return;
+        };
+        let rt = self.rt.clone();
+        std::thread::spawn(move || {
+            let result = rt
+                .call(&name, params)
+                .unwrap_or_else(|e| json!({"error":{"code":e.code,"message":e.message}}));
+            let _ = proxy.send_event(UserEvent::ActionComplete(name, result));
+        });
+    }
+    fn call(&self, n: &str, p: Value) -> Value {
+        self.rt.call(n, p).unwrap_or_else(|e| {
+            eprintln!("seyal-term: action {n} failed: {}: {}", e.code, e.message);
+            json!({"error":e.message})
+        })
+    }
+    fn setup_layout(&mut self) {
+        let l = self.call("layout.get", json!({}));
+        // A layout that could not be read is not an empty one: nothing is created over it.
+        if let Some(e) = l.get("error") {
+            // Stays on the banner line (a toast would be gone in two seconds, before the first
+            // frame) and names what to do.
+            self.layout_notice = Some(format!(
+                "Could not read the layout ({}) · restart Seyal; if it persists, move layout.json aside in the state directory",
+                e.as_str().unwrap_or("error")
+            ));
+            return;
+        }
+        self.layout_notice = None;
+        if l["model"]["workspaces"]
+            .as_array()
+            .is_none_or(|a| a.is_empty())
+        {
+            self.workspace =
+                self.call("workspace.create", json!({"name":"Workspace"}))["workspace"]
+                    .as_str()
+                    .unwrap_or("")
+                    .into();
+            let _ = self.call(
+                "tab.create",
+                json!({"workspace":self.workspace,"name":"Terminal"}),
+            );
+        } else {
+            // A service restored its shells itself; only panes without a live one get a fresh shell.
+            let live: HashSet<String> = if self.rt.is_remote() {
+                self.call("session.list", json!({}))
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|s| s["session"].as_str().map(str::to_owned))
+                    .collect()
+            } else {
+                HashSet::new()
+            };
+            if let Some(panes) = l["model"]["panes"].as_array() {
+                for pane in panes {
+                    if let Some(id) = pane["id"].as_str()
+                        && !pane["session"].as_str().is_some_and(|s| live.contains(s))
+                    {
+                        let _ = self.call("pane.restore", json!({"pane":id,"cols":80,"rows":24}));
+                    }
+                }
+            }
+        }
+        self.refresh_layout();
+    }
+    fn clear_layout(&mut self, layout: Value) {
+        self.views.clear();
+        self.focused.clear();
+        self.tab.clear();
+        self.workspace.clear();
+        self.last_layout = layout;
+        self.transition = None;
+        self.pane_sizes.clear();
+        self.generation.clear();
+        self.force_dirty = true;
+    }
+    fn refresh_layout(&mut self) {
+        let old: HashMap<_, _> = self
+            .views
+            .iter()
+            .map(|v| (v.pane.clone(), v.rect))
+            .collect();
+        let l = self.call("layout.get", json!({}));
+        let Some(workspaces) = l["model"]["workspaces"].as_array() else {
+            return;
+        };
+        if workspaces.is_empty() {
+            self.clear_layout(l);
+            return;
+        }
+        let wi = l["model"]["active_workspace"].as_u64().unwrap_or(0) as usize;
+        let Some(w) = workspaces.get(wi.min(workspaces.len() - 1)) else {
+            return;
+        };
+        let Some(tabs) = w["tabs"].as_array() else {
+            return;
+        };
+        if tabs.is_empty() {
+            self.workspace = w["id"].as_str().unwrap_or("").to_owned();
+            self.clear_layout(l);
+            return;
+        }
+        let ti = w["active_tab"].as_u64().unwrap_or(0) as usize;
+        let t = &tabs[ti.min(tabs.len() - 1)];
+        self.workspace = w["id"].as_str().unwrap_or("").to_owned();
+        self.tab = t["id"].as_str().unwrap_or("").to_owned();
+        self.focused = t["focus"].as_str().unwrap_or("").to_owned();
+        let mut vs = vec![];
+        if let Some(rs) = l["rects"][&self.tab].as_array() {
+            for r in rs {
+                let id = r["pane"].as_str().unwrap_or("");
+                let a = &r["rect"];
+                if let Some(p) = l["model"]["panes"]
+                    .as_array()
+                    .and_then(|panes| panes.iter().find(|p| p["id"] == id))
+                {
+                    vs.push(PaneView {
+                        pane: id.to_owned(),
+                        session: p["session"].as_str().unwrap_or("").to_owned(),
+                        rect: [
+                            a[0].as_f64().unwrap_or(0.) as f32,
+                            a[1].as_f64().unwrap_or(0.) as f32,
+                            a[2].as_f64().unwrap_or(1.) as f32,
+                            a[3].as_f64().unwrap_or(1.) as f32,
+                        ],
+                    });
+                }
+            }
+        }
+        self.views = vs;
+        self.last_layout = l;
+        self.force_dirty = true;
+        self.refresh_panels();
+        // An entering tile has no previous bounds. Show the settled layout immediately
+        // so it never overlaps a neighboring tile that is still shrinking.
+        let same_panes = old.len() == self.views.len()
+            && self.views.iter().all(|view| old.contains_key(&view.pane));
+        if !same_panes {
+            self.transition = None;
+        } else if self.motion_allowed()
+            && self.resize_drag.is_none()
+            && self
+                .views
+                .iter()
+                .any(|v| old.get(&v.pane).is_some_and(|r| *r != v.rect))
+        {
+            self.transition = Some((Instant::now(), old));
+        }
+    }
+    fn apply_events(&mut self, events: Value) {
+        let Some(items) = events.as_array() else {
+            return;
+        };
+        for e in items {
+            self.event_seq = self.event_seq.max(e["seq"].as_u64().unwrap_or(0));
+            if e["kind"] == backend::GAP_KIND {
+                // Events were missed (the window stalled, or the service dropped them): reload
+                // everything events would have told it.
+                self.settings();
+                self.user_bindings = self.call("keys.list", json!({}))["bindings"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                self.refresh_agent_status();
+                self.refresh_layout();
+            }
+            if e["kind"] == "settings.changed" {
+                self.settings();
+            }
+            if e["kind"] == "config.reloaded" {
+                self.config_note();
+            }
+            if e["kind"] == "keys.changed" {
+                self.user_bindings = self.call("keys.list", json!({}))["bindings"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+            }
+            if e["kind"] == "agent.state" {
+                let name = e["agent"].as_str().unwrap_or("agent").to_owned();
+                let previous = self
+                    .agent_status
+                    .values()
+                    .find(|(agent, _, _)| agent == &name)
+                    .map(|(_, state, _)| state.clone());
+                let agent = self.call("agent.get", json!({"agent":name}));
+                let state = agent["state"]
+                    .as_str()
+                    .unwrap_or(e["state"].as_str().unwrap_or("unknown"))
+                    .to_owned();
+                let source = agent["source"].as_str().unwrap_or("unknown").to_owned();
+                // With a service, the service notifies (also while no window is open).
+                if !self.rt.is_remote()
+                    && should_notify_agent_transition(
+                        previous.as_deref(),
+                        &state,
+                        self.window_focused,
+                    )
+                {
+                    let title = format!("Agent {name}");
+                    let body = format!("State: {state} ({source})");
+                    std::thread::spawn(move || {
+                        let _ = notify_rust::Notification::new()
+                            .summary(&title)
+                            .body(&body)
+                            .show();
+                    });
+                }
+                self.refresh_agent_status();
+            }
+            if e["kind"] == "session.bell" {
+                self.bell_until = Some(Instant::now() + Duration::from_millis(900));
+                if let Some(window) = &self.window {
+                    window.set_title("● Seyal Terminal");
+                }
+            }
+            if e["kind"].as_str().is_some_and(|k| {
+                k.starts_with("layout.")
+                    || k.starts_with("pane.")
+                    || k.starts_with("tab.")
+                    || k.starts_with("workspace.")
+            }) {
+                self.refresh_layout();
+            }
+        }
+    }
+    fn active_session(&self) -> Option<&str> {
+        self.views
+            .iter()
+            .find(|v| v.pane == self.focused)
+            .map(|v| v.session.as_str())
+    }
+    /// The one place the pending requests or the dismissed set change. When a different request
+    /// ends up first in line it starts its own half-second wait, and what was typed or selected
+    /// for the old one (the highlighted option, the prompt text) is dropped: nothing meant for
+    /// the old request can answer one that was never drawn. (Answering also needs
+    /// `answer_enabled` at the key.)
+    fn replace_pending(&mut self, change: impl FnOnce(&mut Self)) {
+        let id_of = |app: &Self| {
+            app.eligible_request()
+                .map(|r| r["id"].as_str().unwrap_or("").to_owned())
+        };
+        let before = id_of(self);
+        change(self);
+        let after = id_of(self);
+        if before != after {
+            self.selected = 0;
+            self.attention_query.clear();
+        }
+        self.attention_shown_at = shown_at_after_refresh(
+            before.as_deref(),
+            after.as_deref(),
+            self.attention_shown_at,
+            Instant::now(),
+        );
+    }
+    /// Whether a frame has shown approval `id` in full for at least the half second.
+    fn drawn_long_enough(&self, id: &str, now: Instant) -> bool {
+        self.drawn_approval
+            .borrow()
+            .as_ref()
+            .is_some_and(|(d, at)| {
+                d == id
+                    && now.saturating_duration_since(*at) >= std::time::Duration::from_millis(500)
+            })
+    }
+    /// Removes an answered request from the list.
+    fn drop_request(&mut self, id: &str) {
+        self.replace_pending(|app| {
+            let had = app.pending_requests.len();
+            app.pending_requests.retain(|other| other["id"] != id);
+            // The badge counts what waits in all: an answered request is one fewer until the
+            // next read says otherwise.
+            if app.pending_requests.len() < had {
+                app.pending_total = app.pending_total.saturating_sub(1);
+            }
+            app.dismissed_approvals.remove(id);
+        });
+    }
+    /// Reloads the pending requests from the runtime (`clear_dismissed`: also forgets which
+    /// approvals were dismissed with Escape).
+    fn reload_pending(&mut self, clear_dismissed: bool) {
+        // Cleared before the refresh: paging looks past dismissed approvals.
+        self.replace_pending(|app| {
+            if clear_dismissed {
+                app.dismissed_approvals.clear();
+            }
+            app.refresh_pending();
+        });
+    }
+    fn eligible_request(&self) -> Option<&Value> {
+        self.pending_requests.iter().find(|request| {
+            !self
+                .dismissed_approvals
+                .contains(request["id"].as_str().unwrap_or(""))
+        })
+    }
+    fn publish_window_state(&mut self) {
+        #[cfg(feature = "embedded")]
+        self.report_window_state();
+    }
+    #[cfg(feature = "embedded")]
+    fn report_window_state(&mut self) {
+        let state = windows::WindowState {
+            focused: self.window_focused,
+            session: self
+                .views
+                .iter()
+                .find(|view| view.pane == self.focused)
+                .map(|view| view.session.clone()),
+            gpu: self
+                .gpu
+                .as_ref()
+                .map(|g| diagnostics::gpu_json(&g.adapter_info, g.hardware_adapter)),
+        };
+        if let Some(link) = &mut self.link
+            && link.last != state
+        {
+            link.reporter.set(state.clone());
+            link.last = state;
+        }
+    }
+    /// This window sizes the terminals it shows (one window at a time does), for a service.
+    fn take_over_sizing(&mut self) {
+        if !self.rt.is_remote() {
+            return;
+        }
+        let client = self.rt.client_name();
+        for view in &self.views {
+            let _ = self.rt.call(
+                "session.resize_owner",
+                json!({"session":view.session,"client":client,"takeover":true}),
+            );
+        }
+        self.pane_sizes.clear();
+        self.force_dirty = true;
+    }
+    fn refresh_agent_status(&mut self) {
+        self.agent_status.clear();
+        self.panels.live.clear();
+        self.handovers = self.call("agent.handovers", json!({}));
+        let agents = self.call("agent.list", json!({}));
+        for agent in agents.as_array().into_iter().flatten() {
+            if let Some(pane) = agent["pane"].as_str() {
+                self.panels.live.insert(
+                    pane.to_owned(),
+                    agent["state"].as_str().unwrap_or("unknown").to_owned(),
+                );
+                self.agent_status.insert(
+                    pane.to_owned(),
+                    (
+                        agent["agent"].as_str().unwrap_or("agent").to_owned(),
+                        agent["state"].as_str().unwrap_or("unknown").to_owned(),
+                        agent["source"].as_str().unwrap_or("unknown").to_owned(),
+                    ),
+                );
+            }
+        }
+    }
+    fn action(&mut self, n: &str, p: Value) {
+        match self.rt.call(n, p) {
+            Ok(v) => {
+                self.result = None;
+                self.after_action(n, &v);
+            }
+            Err(e) => {
+                // The window keeps running: the failure is logged and shown as a notice.
+                eprintln!("seyal-term: action {n} failed: {}: {}", e.code, e.message);
+                self.result = Some((format!("{}: {}", e.code, e.message), Instant::now()));
+            }
+        }
+        self.refresh_layout();
+        self.force_dirty = true;
+        if let Some(w) = &self.window {
+            w.request_redraw();
+        }
+    }
+    fn geometry(&self) -> Geometry {
+        Geometry::new(
+            self.viewport_size,
+            self.scale,
+            self.cell,
+            self.overlay == Overlay::Work,
+        )
+        .with_panels(self.panel_plan())
+    }
+
+    fn activate_tab(&mut self, id: &str) {
+        self.action("tab.activate", json!({"tab":id}));
+        self.set_overlay(Overlay::None);
+    }
+
+    fn new_tab(&mut self) {
+        let mut params = json!({"workspace":self.workspace, "name":"Terminal"});
+        if self.snapshot_mode {
+            params["argv"] = json!(["/bin/sh", "-i"]);
+        }
+        self.action("tab.create", params);
+        self.set_overlay(Overlay::None);
+    }
+
+    fn zoomed(&self, pane: &str) -> bool {
+        active_workspace_tabs(&self.last_layout)
+            .iter()
+            .any(|tab| tab["zoomed"] == pane)
+    }
+
+    fn toggle_zoom(&mut self) {
+        self.action("pane.zoom_toggle", json!({"pane":self.focused}));
+        self.sync();
+    }
+}
+
+fn should_notify_agent_transition(previous: Option<&str>, next: &str, focused: bool) -> bool {
+    !focused && previous != Some(next) && matches!(next, "blocked" | "done")
+}
+
+fn display_cwd(path: &str) -> String {
+    if let Ok(home) = std::env::var("HOME")
+        && let Ok(relative) = std::path::Path::new(path).strip_prefix(&home)
+    {
+        return if relative.as_os_str().is_empty() {
+            "~".into()
+        } else {
+            format!("~/{}", relative.display())
+        };
+    }
+    path.to_owned()
+}
+
+/// Where a pane's terminal text sits, in physical pixels of the window.
+struct PaneArea {
+    origin: [f32; 2],
+    size: [f32; 2],
+    cell: (f32, f32),
+}
+
+/// A pane's screen as the window sees it: the latest the runtime or service has sent.
+struct ScreenSnap {
+    screen: Arc<Screen>,
+    generation: u64,
+}
+
+/// A window's two-way link with its service: it reports focus and the pane shown, and serves
+/// `ui.screenshot` on a private socket the service forwards to.
+#[cfg(feature = "embedded")]
+struct WindowLink {
+    reporter: windows::Reporter,
+    last: windows::WindowState,
+    _bridge: SnapshotSocket,
+}
+
+fn active_workspace_tabs(layout: &Value) -> Vec<Value> {
+    layout["model"]["workspaces"]
+        .as_array()
+        .and_then(|workspaces| {
+            workspaces.get(layout["model"]["active_workspace"].as_u64().unwrap_or(0) as usize)
+        })
+        .and_then(|workspace| workspace["tabs"].as_array())
+        .cloned()
+        .unwrap_or_default()
+}

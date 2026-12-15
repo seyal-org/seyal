@@ -1,0 +1,447 @@
+//! The user's config file: one documented TOML file (`$SEYAL_CONFIG`, else
+//! `~/.config/seyal/config.toml`) that is just another source for the settings registry.
+//! `settings::DEFS` stays the single list of settings; this module only finds the file, parses it
+//! with line and field errors, and maps `[keys]` onto key bindings. Applying it is
+//! `config.reload` (runtime::scripting), so precedence is defaults < config file < runtime `settings.set`.
+//! A mistake never stops startup: each bad entry becomes an issue and its default stays.
+
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
+
+use serde_json::{Value, json};
+use toml::de::{DeTable, DeValue};
+
+use crate::{
+    settings::{DEFS, Kind, validate},
+    workspace::config::{FileKey, MAX_BYTES, Parsed, Problem, VERSION},
+    workspace::keys::normalize_in,
+};
+
+/// The config file location: `$SEYAL_CONFIG`, else `$XDG_CONFIG_HOME` or `~/.config` + `seyal/config.toml`.
+pub fn path() -> Option<PathBuf> {
+    path_from(
+        std::env::var_os("SEYAL_CONFIG"),
+        std::env::var_os("XDG_CONFIG_HOME"),
+        std::env::var_os("HOME"),
+    )
+}
+
+fn path_from(
+    explicit: Option<std::ffi::OsString>,
+    xdg: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let abs = |v: Option<std::ffi::OsString>| v.map(PathBuf::from).filter(|p| p.is_absolute());
+    if let Some(p) = abs(explicit) {
+        return Some(p);
+    }
+    let base = abs(xdg).or_else(|| abs(home).map(|h| h.join(".config")))?;
+    Some(base.join("seyal").join("config.toml"))
+}
+
+pub fn is_toml(p: &Path) -> bool {
+    p.extension().and_then(|e| e.to_str()) == Some("toml")
+}
+
+/// Short names for the bindings people change most. Any registered action id also works.
+pub const KEY_NAMES: &[(&str, &str, &str)] = &[
+    ("new_tab", "tab.create", "{}"),
+    ("next_tab", "tab.navigate", r#"{"direction":"next"}"#),
+    (
+        "previous_tab",
+        "tab.navigate",
+        r#"{"direction":"previous"}"#,
+    ),
+    ("split_right", "pane.split", r#"{"dir":"right"}"#),
+    ("split_down", "pane.split", r#"{"dir":"down"}"#),
+    ("close_pane", "pane.close", "{}"),
+    ("zoom_pane", "pane.zoom", "{}"),
+    ("balance_panes", "pane.balance", "{}"),
+    ("next_pane", "pane.cycle", r#"{"direction":"next"}"#),
+    (
+        "focus_left",
+        "pane.focus_directional",
+        r#"{"direction":"left"}"#,
+    ),
+    (
+        "focus_right",
+        "pane.focus_directional",
+        r#"{"direction":"right"}"#,
+    ),
+    (
+        "focus_up",
+        "pane.focus_directional",
+        r#"{"direction":"up"}"#,
+    ),
+    (
+        "focus_down",
+        "pane.focus_directional",
+        r#"{"direction":"down"}"#,
+    ),
+];
+
+fn line_of(text: &str, offset: usize) -> usize {
+    text[..offset.min(text.len())]
+        .bytes()
+        .filter(|b| *b == b'\n')
+        .count()
+        + 1
+}
+
+fn problem(line: usize, field: impl Into<String>, message: impl Into<String>) -> Problem {
+    Problem {
+        line,
+        field: field.into(),
+        message: message.into(),
+    }
+}
+
+fn to_json(v: &DeValue<'_>) -> Result<Value, &'static str> {
+    Ok(match v {
+        DeValue::String(s) => Value::String(s.as_ref().to_string()),
+        DeValue::Integer(i) => {
+            json!(i64::from_str_radix(i.as_str(), i.radix()).map_err(|_| "integer out of range")?)
+        }
+        DeValue::Boolean(b) => json!(b),
+        _ => return Err("expected a string, integer or true/false"),
+    })
+}
+
+/// Flattens `[section]` and `[section.sub]` tables into `(dotted key, value, line)`.
+fn flatten<'a>(
+    text: &str,
+    prefix: &str,
+    table: &'a DeTable<'a>,
+    out: &mut Vec<(String, &'a DeValue<'a>, usize)>,
+    depth: usize,
+) {
+    for (k, v) in table.iter() {
+        let key = if prefix.is_empty() {
+            k.get_ref().as_ref().to_string()
+        } else {
+            format!("{prefix}.{}", k.get_ref().as_ref())
+        };
+        match v.get_ref() {
+            DeValue::Table(t) if depth < 3 => flatten(text, &key, t, out, depth + 1),
+            other => out.push((key, other, line_of(text, k.span().start))),
+        }
+    }
+}
+
+fn key_binding(
+    name: &str,
+    value: &str,
+    line: usize,
+    seen: &mut BTreeMap<String, usize>,
+    out: &mut Parsed,
+) {
+    let field = format!("keys.{name}");
+    let (action, params) = match KEY_NAMES.iter().find(|(n, _, _)| *n == name) {
+        Some((_, a, p)) => (a.to_string(), serde_json::from_str(p).unwrap_or(json!({}))),
+        None if crate::runtime::ACTIONS.iter().any(|a| a.name == name) => {
+            (name.to_string(), json!({}))
+        }
+        None => {
+            let names: Vec<&str> = KEY_NAMES.iter().map(|(n, _, _)| *n).collect();
+            out.problems.push(problem(
+                line,
+                field,
+                format!("unknown key name (use an action id or one of {names:?})"),
+            ));
+            return;
+        }
+    };
+    if value.trim().eq_ignore_ascii_case("none") {
+        out.keys.push(FileKey {
+            name: name.into(),
+            chord: None,
+            action,
+            params,
+            line,
+        });
+        return;
+    }
+    match normalize_in("global", value) {
+        Err(e) => out.problems.push(problem(line, field, e)),
+        Ok(chord) => {
+            if let Some(first) = seen.get(&chord) {
+                out.problems.push(problem(
+                    line,
+                    field,
+                    format!("{chord} is already used on line {first}"),
+                ));
+                return;
+            }
+            seen.insert(chord.clone(), line);
+            out.keys.push(FileKey {
+                name: name.into(),
+                chord: Some(chord),
+                action,
+                params,
+                line,
+            });
+        }
+    }
+}
+
+/// Parses config text. Syntax errors apply nothing (`problems` only); a bad setting is reported
+/// and skipped while the rest stand.
+pub fn parse(text: &str) -> Parsed {
+    let mut out = Parsed {
+        values: BTreeMap::new(),
+        keys: vec![],
+        problems: vec![],
+        fatal: false,
+    };
+    if text.len() > MAX_BYTES {
+        out.fatal = true;
+        out.problems.push(problem(
+            0,
+            "",
+            format!("config larger than {MAX_BYTES} bytes"),
+        ));
+        return out;
+    }
+    let (doc, errors) = DeTable::parse_recoverable(text);
+    if !errors.is_empty() {
+        out.fatal = true;
+        for e in errors {
+            let line = e.span().map_or(0, |s| line_of(text, s.start));
+            out.problems
+                .push(problem(line, "", e.message().to_string()));
+        }
+        return out;
+    }
+    let mut entries = vec![];
+    flatten(text, "", doc.get_ref(), &mut entries, 0);
+    // The table iterates by key; the file's own order decides which duplicate chord loses.
+    entries.sort_by_key(|e| e.2);
+    let mut seen_chords = BTreeMap::new();
+    for (key, value, line) in entries {
+        if key == "version" {
+            match to_json(value) {
+                Ok(v) if v.as_i64() == Some(VERSION) => {}
+                _ => {
+                    out.fatal = true;
+                    out.problems.push(problem(
+                        line,
+                        "version",
+                        format!("unsupported config version; this build reads version {VERSION}"),
+                    ));
+                }
+            }
+            continue;
+        }
+        let known = DEFS.iter().find(|d| d.key == key);
+        if known.is_none()
+            && let Some(name) = key.strip_prefix("keys.")
+        {
+            match value {
+                DeValue::String(s) => {
+                    key_binding(name, s.as_ref(), line, &mut seen_chords, &mut out)
+                }
+                _ => out.problems.push(problem(
+                    line,
+                    key,
+                    "a key binding is a chord string such as \"cmd+d\", or \"none\"",
+                )),
+            }
+            continue;
+        }
+        let Some(def) = known else {
+            let section = key.split('.').next().unwrap_or("");
+            let near: Vec<&str> = DEFS
+                .iter()
+                .map(|d| d.key)
+                .filter(|d| d.split('.').next() == Some(section))
+                .take(4)
+                .collect();
+            out.problems.push(problem(
+                line,
+                key,
+                format!("unknown setting (similar: {near:?})"),
+            ));
+            continue;
+        };
+        let v = match to_json(value) {
+            Ok(v) => v,
+            Err(m) => {
+                out.problems.push(problem(line, key, m));
+                continue;
+            }
+        };
+        match validate(def, &v) {
+            Ok(()) => {
+                out.values.insert(key, (v, line));
+            }
+            Err(m) => out.problems.push(problem(line, key, m)),
+        }
+    }
+    out.problems.sort_by_key(|p| p.line);
+    out
+}
+
+fn kind_hint(k: &Kind) -> String {
+    match k {
+        Kind::Bool => "true or false".into(),
+        Kind::Int(a, b) => format!("whole number {a} to {b}"),
+        Kind::Text => "text".into(),
+        Kind::Choice(c) => format!("one of {}", c.join(", ")),
+    }
+}
+
+fn toml_literal(v: &Value) -> String {
+    match v {
+        Value::String(s) => format!("{s:?}"),
+        other => other.to_string(),
+    }
+}
+
+/// The documented starter file: every setting commented out at its default. `docs/config.example.toml`
+/// is this text (a test keeps them equal).
+pub fn starter_text() -> String {
+    let mut s = String::from(
+        "# Seyal configuration (TOML).\n\
+         # Uncomment a line to change it. A mistake never stops Seyal: the entry is reported\n\
+         # (`seyal-term --ctl config check` lists every problem) and its default is used.\n\
+         # Precedence: built-in default < this file < a setting changed at runtime (settings.set).\n\
+         # Reload without restarting: run \"Reload configuration\" from the action palette.\n\n",
+    );
+    s.push_str(&format!("version = {VERSION}\n"));
+    let mut sections: Vec<&str> = vec![];
+    for d in DEFS {
+        let sec = d.key.split('.').next().unwrap_or("");
+        if !sections.contains(&sec) {
+            sections.push(sec);
+        }
+    }
+    for sec in sections {
+        s.push_str(&format!("\n[{sec}]\n"));
+        for d in DEFS
+            .iter()
+            .filter(|d| d.key.split('.').next() == Some(sec) && !d.key.ends_with("_status"))
+        {
+            let name = d.key.split_once('.').map_or(d.key, |(_, n)| n);
+            s.push_str(&format!(
+                "# {} ({})\n# {name} = {}\n",
+                d.description,
+                kind_hint(&d.kind),
+                toml_literal(&(d.default)())
+            ));
+        }
+        if sec == "keys" {
+            s.push_str(
+                "#\n# Key bindings share this table: name = \"chord\" (ctrl, alt, shift, cmd + a key; a space\n\
+                 # separates the steps of a sequence), or \"none\" to switch the name's default off.\n\
+                 # A name is an action id (for example \"pane.zoom\") or one of:\n",
+            );
+            for (n, a, _) in KEY_NAMES {
+                s.push_str(&format!("#   {n} -> {a}\n"));
+            }
+            s.push_str(
+                "# split_right = \"cmd+d\"\n# split_down = \"cmd+shift+d\"\n# zoom_pane = \"none\"\n",
+            );
+        }
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_prefers_explicit_then_xdg_then_home() {
+        let o = |s: &str| Some(std::ffi::OsString::from(s));
+        assert_eq!(
+            path_from(o("/x/c.toml"), o("/xdg"), o("/h")),
+            Some("/x/c.toml".into())
+        );
+        assert_eq!(
+            path_from(None, o("/xdg"), o("/h")),
+            Some("/xdg/seyal/config.toml".into())
+        );
+        assert_eq!(
+            path_from(None, None, o("/h")),
+            Some("/h/.config/seyal/config.toml".into())
+        );
+        assert_eq!(path_from(o("rel"), None, None), None);
+    }
+
+    #[test]
+    fn starter_is_valid_sets_nothing_and_matches_the_documented_file() {
+        let p = parse(&starter_text());
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        assert!(p.values.is_empty() && p.keys.is_empty());
+        let doc = include_str!("../../docs/config.example.toml");
+        assert_eq!(doc, starter_text(), "regenerate docs/config.example.toml");
+        let every: String = starter_text()
+            .lines()
+            .map(|l| {
+                let body = l.strip_prefix("# ").unwrap_or("");
+                let ident = body.split(" = ").next().unwrap_or("");
+                let is_setting = body.contains(" = ")
+                    && !ident.is_empty()
+                    && ident.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+                if is_setting { body } else { l }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        // Uncommenting every default is also a valid file (no unknown or out-of-range default).
+        let q = parse(&every);
+        assert!(q.problems.is_empty(), "{:?}", q.problems);
+    }
+
+    #[test]
+    fn bad_entries_are_reported_with_lines_and_the_rest_stand() {
+        let p = parse(
+            "version = 1\n[term]\nfont_size = 99999\nnope = 1\ncursor_style = \"bar\"\nfont_family = 3\n[keys]\nsplit_right = \"cmd+d\"\nzoom_pane = \"none\"\nnew_tab = \"cmd+d\"\nbogus = \"cmd+x\"\nclose_pane = \"q\"\n",
+        );
+        let at: Vec<(usize, &str)> = p
+            .problems
+            .iter()
+            .map(|x| (x.line, x.field.as_str()))
+            .collect();
+        assert_eq!(
+            at,
+            [
+                (3, "term.font_size"),
+                (4, "term.nope"),
+                (6, "term.font_family"),
+                (10, "keys.new_tab"),
+                (11, "keys.bogus"),
+                (12, "keys.close_pane"),
+            ]
+        );
+        assert_eq!(p.values["term.cursor_style"].0, json!("bar"));
+        assert_eq!(p.keys.len(), 2);
+        assert_eq!(p.keys[0].chord.as_deref(), Some("cmd+d"));
+        assert_eq!(p.keys[0].params, json!({"dir": "right"}));
+        assert_eq!(p.keys[1].chord, None);
+    }
+
+    #[test]
+    fn syntax_errors_apply_nothing_and_version_is_checked() {
+        let p = parse("[term\nfont_size = 12\n");
+        assert!(!p.problems.is_empty() && p.values.is_empty());
+        assert_eq!(p.problems[0].line, 1);
+        assert!(
+            parse("version = 2\n").problems[0]
+                .message
+                .contains("unsupported")
+        );
+        assert!(parse("").problems.is_empty());
+        let dup = parse("[term]\nfont_size = 12\nfont_size = 13\n");
+        assert_eq!(dup.problems.len(), 1);
+    }
+
+    #[test]
+    fn keys_table_also_carries_the_keys_settings_and_action_ids() {
+        let p = parse("[keys]\nprefix = \"ctrl+a\"\n\"pane.zoom_toggle\" = \"ctrl+alt+z\"\n");
+        assert_eq!(p.values["keys.prefix"].0, json!("ctrl+a"));
+        assert_eq!(p.keys[0].action, "pane.zoom_toggle");
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+    }
+}

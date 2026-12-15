@@ -1,0 +1,13 @@
+load: cpu_busy_pct=4 loadavg=2.68 3.12 3.39 waited_s=0 quiet=1
+workload_bytes=200000000
+workload_mib=190.7
+cols=80
+rows=24
+timeout_s=120
+marker_visible_ms=2026.1
+drain_exit_ms=2026.1
+exit_status=0
+throughput_mib_s=94.14
+status=ok
+last_stage=complete
+rc=0

@@ -1,0 +1,1484 @@
+//! State, recovery and process-supervision completion (STATE-001..025 slice fr-c).
+//! Each test names the requirement IDs it is evidence for.
+mod common;
+
+use std::{
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use seyal_core::client::Client;
+
+fn tmp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!(
+        "sfc{}-{name}-{:x}",
+        std::process::id(),
+        common::unique_id()
+    ));
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::set_permissions(&d, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    d
+}
+
+fn wait_for(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < end {
+        if f() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn start_daemon(sock: &Path) -> common::Daemon {
+    let c = Command::new(env!("CARGO_BIN_EXE_seyald"))
+        .arg(sock)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let c = common::Daemon {
+        child: c,
+        extra: vec![],
+    };
+    wait_for("daemon", 20, || Client::connect(sock).is_ok());
+    c
+}
+
+fn alive(pid: i64) -> bool {
+    // SAFETY: signal 0 only checks existence.
+    unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+/// A tab running a shell loop that reports its own pid and echoes what it reads.
+fn echo_tab(c: &mut Client) -> String {
+    let ws = c.call("workspace.create", json!({"name":"w"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let t = c
+        .call(
+            "tab.create",
+            json!({"workspace": ws, "argv": ["/bin/sh","-c","echo UP-$$; while read l; do echo GOT:$l; done"]}),
+        )
+        .unwrap();
+    let pane = t["pane"].as_str().unwrap().to_string();
+    let layout = c.call("layout.get", json!({})).unwrap();
+    layout["model"]["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == pane.as_str())
+        .unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn read(c: &mut Client, s: &str) -> String {
+    c.call("session.read", json!({"session": s})).unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn wait_text(sock: &Path, s: &str, needle: &str) {
+    wait_for(needle, 20, || {
+        Client::connect(sock)
+            .ok()
+            .and_then(|mut c| c.call("session.read", json!({"session": s})).ok())
+            .is_some_and(|v| v["text"].as_str().unwrap_or("").contains(needle))
+    });
+}
+
+fn session_pid(c: &mut Client, s: &str) -> i64 {
+    let snap = c.call("handoff.snapshot", json!({})).unwrap();
+    snap["snapshot"]["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["session"] == s)
+        .unwrap()["pid"]
+        .as_i64()
+        .unwrap()
+}
+
+// ---- STATE-009, STATE-025: live daemon handoff over SCM_RIGHTS ---------------------------
+
+#[test]
+fn live_handoff_keeps_the_same_pid_and_screen_and_the_new_daemon_serves_input() {
+    let dir = tmp("live");
+    let sock = dir.join("core.sock");
+    let mut old = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let s = echo_tab(&mut c);
+    wait_text(&sock, &s, "UP-");
+    let before = read(&mut c, &s);
+    let pid = session_pid(&mut c, &s);
+    assert!(before.contains(&format!("UP-{pid}")), "{before}");
+    let snap = c.call("handoff.snapshot", json!({})).unwrap()["snapshot"].clone();
+    let old_pid = snap["daemon"]["pid"].as_i64().unwrap();
+
+    let r = c.call("handoff.live", json!({})).unwrap();
+    assert_eq!(r["handed_off"][0]["pid"].as_i64(), Some(pid), "{r}");
+    assert_ne!(r["successor_pid"].as_i64(), Some(old_pid));
+    // The successor is not our child: the guard kills it (and the shell) if the test panics.
+    let successor = r["successor_pid"].as_i64().unwrap();
+    old.extra.extend([successor, pid]);
+    drop(c);
+    let _ = old.wait();
+    assert!(!alive(old_pid), "predecessor exited");
+
+    // The successor answers on the same socket with the same child, screen and generation.
+    wait_for("successor", 20, || Client::connect(&sock).is_ok());
+    let mut c = Client::connect(&sock).unwrap();
+    let v = c.call("handoff.verify", json!({"snapshot": snap})).unwrap();
+    assert_eq!(v["verdict"], "continuous", "{v}");
+    assert_eq!(v["daemon_pid_changed"], true);
+    assert!(alive(pid), "the shell survived the upgrade");
+    assert_eq!(session_pid(&mut c, &s), pid);
+    assert!(read(&mut c, &s).contains(&format!("UP-{pid}")));
+    let list = c.call("session.list", json!({})).unwrap();
+    assert_eq!(list[0]["origin"], "handed_off", "{list}");
+
+    // And the adopted terminal is live: input goes in, output comes back.
+    c.call(
+        "session.send_text",
+        json!({"session": s, "text": "after-handoff\n"}),
+    )
+    .unwrap();
+    wait_text(&sock, &s, "GOT:after-handoff");
+    // The process is the same one: it still reports the original pid on the same screen.
+    assert!(read(&mut c, &s).contains(&format!("UP-{pid}")));
+    // Stopping the successor ends the daemon; clean up the shell.
+    let _ = c.call("core.stop", json!({}));
+    wait_for("successor stop", 10, || Client::connect(&sock).is_err());
+    // SAFETY: kill a process this test started.
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    // Nothing of this test is left running: the successor has ended too.
+    wait_for("the successor to be gone", 10, || !alive(successor));
+}
+
+#[test]
+fn live_handoff_failure_leaves_the_old_daemon_serving_and_jobs_block_it() {
+    let dir = tmp("livefail");
+    let sock = dir.join("core.sock");
+    let mut old = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let s = echo_tab(&mut c);
+    wait_text(&sock, &s, "UP-");
+    let pid = session_pid(&mut c, &s);
+    // A successor that is not a seyald (exits at once) fails the handoff; nothing is touched.
+    let e = c
+        .call("handoff.live", json!({"exe": "/usr/bin/true"}))
+        .unwrap_err();
+    assert!(e.to_string().contains("handoff_failed"), "{e}");
+    // Relative and missing executables are refused before anything starts.
+    assert!(c.call("handoff.live", json!({"exe": "seyald"})).is_err());
+    assert!(
+        c.call("handoff.live", json!({"exe": "/nonexistent/x"}))
+            .is_err()
+    );
+    assert!(alive(pid));
+    c.call(
+        "session.send_text",
+        json!({"session": s, "text": "still-here\n"}),
+    )
+    .unwrap();
+    wait_text(&sock, &s, "GOT:still-here");
+    // Running jobs are not handed off, so the action refuses.
+    let j = c
+        .call("job.start", json!({"argv": ["/bin/sh","-c","sleep 30"]}))
+        .unwrap()["job"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let e = c.call("handoff.live", json!({})).unwrap_err();
+    assert!(e.to_string().contains("busy"), "{e}");
+    c.call("job.cancel", json!({"job": j, "grace_ms": 200}))
+        .unwrap();
+    let _ = c.call("core.stop", json!({}));
+    let _ = old.wait();
+    // SAFETY: kill a process this test started.
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+}
+
+#[test]
+fn live_handoff_refuses_a_protocol_or_schema_mismatch_so_cold_restart_is_the_fallback() {
+    use seyal_core::persistence::live::check_compat;
+    let ok = json!({"schema": "seyal.handoff.live/1", "daemon": {"protocol": seyal_core::proto::VERSION}});
+    assert!(check_compat(&ok).is_ok());
+    let old = json!({"schema": "seyal.handoff.live/1", "daemon": {"protocol": 0}});
+    assert!(
+        check_compat(&old)
+            .unwrap_err()
+            .contains("protocol mismatch")
+    );
+    let future = json!({"schema": "seyal.handoff.live/2", "daemon": {"protocol": seyal_core::proto::VERSION}});
+    assert!(check_compat(&future).unwrap_err().contains("schema"));
+    // handoff.plan now says live handoff is supported and still describes the cold restart.
+}
+
+// ---- STATE-014: descendants reparented to init are still found and ended ------------------
+
+fn ppid_of(pid: i64) -> Option<i64> {
+    let o = Command::new("ps")
+        .args(["-o", "ppid=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&o.stdout).trim().parse().ok()
+}
+
+#[test]
+fn cancel_finds_descendants_reparented_to_init_by_session_and_environment_marker() {
+    if !Command::new("python3")
+        .arg("-c")
+        .arg("pass")
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        common::skipped("no python3");
+        return;
+    }
+    let dir = tmp("orphan");
+    let sock = dir.join("core.sock");
+    let mut d = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    // Double fork: the middle process exits, so the grandchild is adopted by init, in its own
+    // session and group. It ignores TERM, so only escalation ends it.
+    let code = "import os,sys,time,signal\n\
+if os.fork()==0:\n os.setsid()\n if os.fork()==0:\n  signal.signal(signal.SIGTERM,signal.SIG_IGN)\n  print('orphan=%d'%os.getpid()); sys.stdout.flush(); time.sleep(120)\n os._exit(0)\n\
+time.sleep(120)";
+    let j = c
+        .call("job.start", json!({"argv":["python3","-c",code]}))
+        .unwrap()["job"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    c.call(
+        "job.wait",
+        json!({"job": j, "contains": "orphan=", "timeout_ms": 15000}),
+    )
+    .unwrap();
+    let out = c.call("job.output", json!({"job": j})).unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let orphan: i64 = out.trim().strip_prefix("orphan=").unwrap().parse().unwrap();
+    wait_for("reparented to init", 10, || ppid_of(orphan) == Some(1));
+    assert!(alive(orphan));
+    c.call("job.cancel", json!({"job": j, "grace_ms": 400}))
+        .unwrap();
+    wait_for("cancel report", 15, || {
+        c.call("job.get", json!({"job": j})).unwrap()["cancel"]["phase"] == "done"
+    });
+    wait_for("orphan gone", 10, || !alive(orphan));
+    let g = c.call("job.get", json!({"job": j})).unwrap();
+    assert_eq!(g["cancel"]["survivors"], json!([]), "{g}");
+    let _ = c.call("core.stop", json!({}));
+    let _ = d.wait();
+}
+
+// ---- STATE-015: job logs survive a daemon restart, bounded, with retention ----------------
+
+#[test]
+fn job_logs_survive_a_daemon_restart_are_bounded_and_expire() {
+    let dir = tmp("spool");
+    let sock = dir.join("core.sock");
+    let mut d = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let start = |c: &mut Client, v: Value| {
+        c.call("job.start", v).unwrap()["job"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let done = start(
+        &mut c,
+        json!({"argv":["/bin/sh","-c","echo one; echo two >&2; exit 3"],"retain_secs":3600}),
+    );
+    let short = start(
+        &mut c,
+        json!({"argv":["/bin/sh","-c","echo brief"],"retain_secs":2}),
+    );
+    // A 3 MB flood stays within the in-memory and on-disk bounds.
+    let flood = start(
+        &mut c,
+        json!({"argv":["/bin/sh","-c","head -c 3000000 /dev/zero | tr '\\0' x"],"retain_secs":3600}),
+    );
+    // One that is still running when the daemon is killed hard.
+    let live = start(
+        &mut c,
+        json!({"argv":["/bin/sh","-c","echo started; sleep 6012"],"retain_secs":3600}),
+    );
+    for j in [&done, &short, &flood] {
+        c.call("job.wait", json!({"job": j, "timeout_ms": 20000}))
+            .unwrap();
+    }
+    c.call(
+        "job.wait",
+        json!({"job": live, "contains": "started", "timeout_ms": 20000}),
+    )
+    .unwrap();
+    let live_pid = {
+        let g = c.call("job.get", json!({"job": live})).unwrap();
+        assert_eq!(g["state"], "running");
+        g
+    };
+    let _ = live_pid;
+    let before = c.call("job.log", json!({"job": done})).unwrap();
+    let jobs_dir = dir.join("jobs");
+    for f in std::fs::read_dir(&jobs_dir).unwrap().flatten() {
+        assert!(
+            f.metadata().unwrap().len() <= seyal_core::job_spool::MAX_FILE + 64 * 1024,
+            "{:?} bounded",
+            f.path()
+        );
+    }
+    drop(c);
+    // SAFETY: SIGKILL the daemon we started: no clean shutdown, no final flush.
+    unsafe { libc::kill(d.id() as i32, libc::SIGKILL) };
+    let _ = d.wait();
+    let _ = std::fs::remove_file(&sock);
+    let mut d2 = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let after = c.call("job.log", json!({"job": done})).unwrap();
+    assert_eq!(
+        after["chunks"], before["chunks"],
+        "same text, streams and timestamps"
+    );
+    let g = c.call("job.get", json!({"job": done})).unwrap();
+    assert_eq!(
+        (
+            g["state"].as_str(),
+            g["exit"].as_i64(),
+            g["restored"].as_bool()
+        ),
+        (Some("failed"), Some(3), Some(true)),
+        "{g}"
+    );
+    // The flood kept its bounded tail and says what was dropped.
+    let g = c.call("job.get", json!({"job": flood})).unwrap();
+    assert!(
+        g["output_bytes"].as_u64().unwrap() <= 1024 * 1024
+            && g["output_dropped"].as_u64().unwrap() > 1_000_000,
+        "{g}"
+    );
+    // The job that was running is reported honestly as interrupted, with the log it had.
+    let g = c.call("job.get", json!({"job": live})).unwrap();
+    assert_eq!(g["state"], "interrupted", "{g}");
+    let l = c.call("job.log", json!({"job": live})).unwrap();
+    assert!(l["chunks"][0]["text"].as_str().unwrap().contains("started"));
+    // New ids do not collide with restored ones.
+    let nj = start(&mut c, json!({"argv":["/bin/sh","-c","true"]}));
+    assert!(![&done, &short, &flood, &live].contains(&&nj), "{nj}");
+    // Retention is explicit and also applies on disk: purge deletes the file now, and the short
+    // job expires.
+    c.call("job.purge", json!({"job": done})).unwrap();
+    assert!(!jobs_dir.join(format!("{done}.jsonl")).exists());
+    wait_for("short retention", 10, || {
+        c.call("job.get", json!({"job": short})).is_err()
+    });
+    assert!(!jobs_dir.join(format!("{short}.jsonl")).exists());
+    // A torn final line (crash mid-write) and a corrupt file never block start-up.
+    drop(c);
+    let _ = d2.kill();
+    let _ = d2.wait();
+    let _ = std::fs::remove_file(&sock);
+    let torn = std::fs::read_to_string(jobs_dir.join(format!("{live}.jsonl"))).unwrap();
+    std::fs::write(
+        jobs_dir.join(format!("{live}.jsonl")),
+        format!("{torn}{{\"seq\":9,\"ts_"),
+    )
+    .unwrap();
+    std::fs::write(jobs_dir.join("j999.jsonl"), "garbage").unwrap();
+    let mut d3 = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    assert_eq!(
+        c.call("job.get", json!({"job": live})).unwrap()["state"],
+        "interrupted"
+    );
+    assert!(c.call("job.get", json!({"job": "j999"})).is_err());
+    assert!(jobs_dir.join("j999.corrupt").exists());
+    let _ = c.call("core.stop", json!({}));
+    let _ = d3.wait();
+    // SAFETY: the sleeping job outlived its killed daemon; clean it up by process group.
+    let _ = Command::new("pkill").args(["-f", "sleep 6012"]).status();
+}
+
+// ---- STATE-019: schema versioning, migration, backup and rollback for the other stores ----
+
+use seyal_core::runtime::Runtime;
+use std::sync::Arc;
+
+fn rt_in(dir: &Path) -> Arc<Runtime> {
+    Runtime::with_state(Some(dir.join("layout.json")))
+}
+
+fn stores(rt: &Arc<Runtime>) -> Value {
+    rt.call("state.info", json!({})).unwrap()["stores"].clone()
+}
+
+/// Rewrites a versioned file as the bare payload an older build wrote.
+fn make_legacy(file: &Path) -> Vec<u8> {
+    let v: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(v["store_schema"], 1, "{file:?} is versioned");
+    let bare = serde_json::to_vec(&v["data"]).unwrap();
+    std::fs::write(file, &bare).unwrap();
+    bare
+}
+
+#[test]
+fn other_stores_are_versioned_migrate_from_old_files_with_backup_and_roll_back() {
+    let dir = tmp("stores");
+    let files = [
+        ("settings", dir.join("settings.json")),
+        ("tokens", dir.join("ext/tokens.json")),
+        ("work", dir.join("work/work.json")),
+        ("more", dir.join("more/more.json")),
+    ];
+    {
+        let rt = rt_in(&dir);
+        rt.call(
+            "settings.set",
+            json!({"key": "core.restore", "value": "off"}),
+        )
+        .unwrap();
+        rt.call(
+            "token.issue",
+            json!({"label":"d","kind":"device","subject":"pixel","scopes":["read"],"ttl_secs":600}),
+        )
+        .unwrap();
+        rt.call(
+            "work.create",
+            json!({"objective": "ship it", "owner": "me"}),
+        )
+        .unwrap();
+        rt.call("resume.rules", json!({"enabled": true, "rules": [{"command": "echo", "keep_flags": ["--keep"], "value_flags": [], "drop_flags": []}]})).unwrap();
+        for (name, f) in &files {
+            let v: Value = serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap();
+            assert_eq!(v["store_schema"], 1, "{name} is written versioned");
+        }
+    }
+    // What an older build left on disk: the bare payloads.
+    let legacy: Vec<(&str, PathBuf, Vec<u8>)> = files
+        .iter()
+        .map(|(n, f)| (*n, f.clone(), make_legacy(f)))
+        .collect();
+
+    // The new build reads every one of them, keeps a backup and rewrites versioned on next save.
+    let rt = rt_in(&dir);
+    let info = stores(&rt);
+    for (name, f, bytes) in &legacy {
+        assert_eq!(info[*name]["migrated_from"], 0, "{name}: {info}");
+        let bak = PathBuf::from(info[*name]["backup"].as_str().unwrap());
+        assert_eq!(
+            &std::fs::read(&bak).unwrap(),
+            bytes,
+            "{name} backup is the old file"
+        );
+        assert!(bak.to_string_lossy().ends_with(".v0.bak") && f.exists());
+    }
+    assert_eq!(
+        rt.call("settings.get", json!({"key": "core.restore"}))
+            .unwrap()["value"],
+        "off"
+    );
+    assert_eq!(
+        rt.call("token.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        rt.call("work.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        rt.call(
+            "resume.plan",
+            json!({"argv": ["/bin/echo", "--keep"], "cwd": "/tmp"})
+        )
+        .is_ok()
+    );
+    rt.call(
+        "settings.set",
+        json!({"key": "core.restore", "value": "on"}),
+    )
+    .unwrap();
+    let v: Value = serde_json::from_slice(&std::fs::read(&legacy[0].1).unwrap()).unwrap();
+    assert_eq!(v["store_schema"], 1);
+
+    // Rolling back puts the old bytes back, and saving stays frozen so nothing overwrites them.
+    for (name, f, bytes) in &legacy {
+        let r = rt.call("state.rollback", json!({"store": name})).unwrap();
+        assert_eq!(r["restart_required"], true);
+        assert_eq!(&std::fs::read(f).unwrap(), bytes, "{name} rolled back");
+    }
+    rt.call(
+        "settings.set",
+        json!({"key": "core.restore", "value": "off"}),
+    )
+    .unwrap();
+    assert_eq!(std::fs::read(&legacy[0].1).unwrap(), legacy[0].2);
+    assert!(rt.call("state.rollback", json!({"store": "nope"})).is_err());
+    drop(rt);
+
+    // A file from a newer build is never read or overwritten; a corrupt one is set aside.
+    let newer = br#"{"store_schema":9,"data":{"core.restore":"off"}}"#.to_vec();
+    std::fs::write(&files[0].1, &newer).unwrap();
+    std::fs::write(&files[2].1, b"{not json").unwrap();
+    let rt = rt_in(&dir);
+    let info = stores(&rt);
+    assert!(
+        info["settings"]["frozen"]
+            .as_str()
+            .unwrap()
+            .contains("newer"),
+        "{info}"
+    );
+    assert_eq!(info["settings"]["found"], 9);
+    assert!(info["work"]["quarantined"].is_string(), "{info}");
+    rt.call(
+        "settings.set",
+        json!({"key": "core.restore", "value": "on"}),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read(&files[0].1).unwrap(),
+        newer,
+        "newer file untouched"
+    );
+    assert_eq!(
+        rt.call("work.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+}
+
+// ---- STATE-020: standalone runtime mode ----------------------------------------------------
+
+fn ctl(home: &Path, args: &[&str]) -> (i32, String, String) {
+    let o = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+        .args(args)
+        .env("HOME", home)
+        .env_remove("SEYAL_SOCKET")
+        .env_remove("XDG_RUNTIME_DIR")
+        .env_remove("SEYAL_STANDALONE")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    (
+        o.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&o.stdout).to_string(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    )
+}
+
+#[test]
+fn standalone_mode_runs_without_a_daemon_explains_lost_detach_and_never_starts_one() {
+    let home = tmp("standalone");
+    // No daemon: the action runs in this process, the cost is stated, and nothing is created.
+    let (code, out, err) = ctl(&home, &["--json", "--standalone", "core.status"]);
+    assert_eq!(code, 0, "{err}");
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["mode"], "standalone");
+    assert_eq!(v["live_detach"], false);
+    assert!(
+        err.contains("no persistent daemon") && err.contains("detaching"),
+        "{err}"
+    );
+    assert_eq!(
+        std::fs::read_dir(&home).unwrap().count(),
+        0,
+        "no socket, state or daemon files created"
+    );
+    // The environment switch is the same thing; commands that need a daemon say so and fail.
+    let o = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+        .args(["--json", "core.status"])
+        .env("HOME", &home)
+        .env("SEYAL_STANDALONE", "1")
+        .env_remove("SEYAL_SOCKET")
+        .env_remove("XDG_RUNTIME_DIR")
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&o.stdout).contains("\"standalone\""));
+    let (code, _, err) = ctl(&home, &["--standalone", "run", "--", "true"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("needs a running daemon"), "{err}");
+    // Without the flag and without a daemon, seyalctl does not silently fall back or start one.
+    let (code, _, err) = ctl(&home, &["core.status"]);
+    assert_eq!(code, 3, "{err}");
+    assert_eq!(std::fs::read_dir(&home).unwrap().count(), 0);
+
+    // With a daemon already running for this user, standalone leaves it alone and says so.
+    let sock = home.join("sock/core.sock");
+    let mut d = Command::new(env!("CARGO_BIN_EXE_seyald"))
+        .arg(&sock)
+        .env("HOME", &home)
+        .env("SEYAL_SOCKET", &sock)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for("daemon", 20, || Client::connect(&sock).is_ok());
+    let o = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+        .args([
+            "--json",
+            "--standalone",
+            "workspace.create",
+            r#"{"name":"local-only"}"#,
+        ])
+        .env("HOME", &home)
+        .env("SEYAL_SOCKET", &sock)
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.contains("A daemon is running") && err.contains("separate"),
+        "{err}"
+    );
+    let mut c = Client::connect(&sock).unwrap();
+    let layout = c.call("layout.get", json!({})).unwrap();
+    assert_eq!(
+        layout["model"]["workspaces"].as_array().unwrap().len(),
+        0,
+        "the daemon never saw it"
+    );
+    assert_eq!(c.call("core.status", json!({})).unwrap()["mode"], "daemon");
+    assert_eq!(
+        c.call("core.status", json!({})).unwrap()["live_detach"],
+        true
+    );
+    let _ = c.call("core.stop", json!({}));
+    let _ = d.wait();
+}
+
+// ---- STATE-021: discovery logic with an injected environment (Linux paths, SSH vs desktop) --
+
+#[test]
+fn desktop_and_ssh_environments_resolve_to_the_same_per_user_socket() {
+    use seyal_core::server::{Env, candidates_in, discover_in};
+    let run_user = tmp("runuser");
+    let uid = 1000u32;
+    std::fs::create_dir_all(run_user.join(uid.to_string())).unwrap();
+    let home = tmp("home");
+    let mk = |vars: Vec<(&'static str, String)>, macos: bool, root: PathBuf| {
+        let vars: std::collections::HashMap<&str, String> = vars.into_iter().collect();
+        move |f: &dyn Fn(&Env) -> Vec<PathBuf>| {
+            let var = |k: &str| vars.get(k).map(std::ffi::OsString::from);
+            f(&Env {
+                var: &var,
+                uid,
+                macos,
+                run_user_root: root.clone(),
+                is_dir: &|p| p.is_dir(),
+            })
+        }
+    };
+    let want = run_user.join(uid.to_string()).join("seyal/core.sock");
+    let home_s = home.display().to_string();
+    // Desktop: the session exports XDG_RUNTIME_DIR. SSH: a bare login, only HOME.
+    let desktop = mk(
+        vec![
+            ("HOME", home_s.clone()),
+            (
+                "XDG_RUNTIME_DIR",
+                run_user.join("1000").display().to_string(),
+            ),
+        ],
+        false,
+        run_user.clone(),
+    )(&|e| candidates_in(e));
+    let ssh = mk(vec![("HOME", home_s.clone())], false, run_user.clone())(&|e| candidates_in(e));
+    assert_eq!(desktop[0], want);
+    assert_eq!(
+        ssh[0], want,
+        "an SSH login finds the same runtime socket without XDG_RUNTIME_DIR"
+    );
+    // Both fall back to the same data-dir path.
+    let data = home.join(".local/share/seyal/core.sock");
+    assert!(desktop.contains(&data) && ssh.contains(&data));
+    // No per-user runtime directory (no logind): both agree on the data dir.
+    let none =
+        mk(vec![("HOME", home_s.clone())], false, home.join("absent"))(&|e| candidates_in(e));
+    assert_eq!(none[0], data);
+    // XDG_DATA_HOME is honoured; an explicit SEYAL_SOCKET wins; macOS prefers Application Support.
+    let xdg = mk(
+        vec![
+            ("HOME", home_s.clone()),
+            ("XDG_DATA_HOME", "/x/data".into()),
+            ("SEYAL_SOCKET", "/x/s.sock".into()),
+        ],
+        false,
+        home.join("absent"),
+    )(&|e| candidates_in(e));
+    assert_eq!(xdg[0], PathBuf::from("/x/s.sock"));
+    assert_eq!(xdg[1], PathBuf::from("/x/data/seyal/core.sock"));
+    let mac = mk(vec![("HOME", home_s.clone())], true, run_user.clone())(&|e| candidates_in(e));
+    assert_eq!(
+        mac[0],
+        home.join("Library/Application Support/seyal/core.sock")
+    );
+    // A real daemon bound where the desktop list says is found through the SSH list.
+    std::fs::create_dir_all(want.parent().unwrap()).unwrap();
+    std::fs::set_permissions(
+        want.parent().unwrap(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let mut d = start_daemon(&want);
+    let found = discover_in(&ssh);
+    assert!(found.live && found.socket == want, "{found:?}");
+    // The same candidate in a group-writable directory is refused even though it answers.
+    std::fs::set_permissions(
+        want.parent().unwrap(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o770),
+    )
+    .unwrap();
+    assert!(
+        !discover_in(&ssh).live,
+        "insecure directory is never trusted"
+    );
+    std::fs::set_permissions(
+        want.parent().unwrap(),
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )
+    .unwrap();
+    let _ = Client::connect(&want).unwrap().call("core.stop", json!({}));
+    let _ = d.wait();
+}
+
+// ---- STATE-001: kill the client or the connection, reattach, same PID and terminal state ----
+
+#[test]
+fn killed_clients_and_broken_connections_leave_the_session_running_and_reattachable() {
+    use std::io::Write;
+    let dir = tmp("detach");
+    let sock = dir.join("core.sock");
+    let mut d = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let s = echo_tab(&mut c);
+    wait_text(&sock, &s, "UP-");
+    c.call(
+        "session.send_text",
+        json!({"session": s, "text": "typed-before\n"}),
+    )
+    .unwrap();
+    wait_text(&sock, &s, "GOT:typed-before");
+    let pid = session_pid(&mut c, &s);
+    let screen_before = c.call("session.screen", json!({"session": s})).unwrap();
+    drop(c);
+
+    // 1. A real client process blocked on the session is killed hard.
+    let mut ctl = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+        .args([
+            "session.wait",
+            &json!({"session": s, "contains": "never-appears", "timeout_ms": 60000}).to_string(),
+        ])
+        .env("SEYAL_SOCKET", &sock)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    thread::sleep(Duration::from_millis(300));
+    ctl.kill().unwrap();
+    let _ = ctl.wait();
+
+    // 2. A connection that dies mid-frame (network drop) and one that sends garbage.
+    {
+        let mut raw = std::os::unix::net::UnixStream::connect(&sock).unwrap();
+        raw.write_all(&[0, 0, 1, 0, b'{', b'"', b'i']).unwrap();
+    }
+    {
+        let mut raw = std::os::unix::net::UnixStream::connect(&sock).unwrap();
+        raw.write_all(&[0xff; 64]).unwrap();
+    }
+    thread::sleep(Duration::from_millis(200));
+
+    // Reattach: same process, same screen and cursor, and the program still takes input.
+    let mut c = Client::connect(&sock).unwrap();
+    assert!(alive(pid));
+    assert_eq!(session_pid(&mut c, &s), pid, "same PID");
+    let screen_after = c.call("session.screen", json!({"session": s})).unwrap();
+    assert_eq!(
+        screen_after["rows"], screen_before["rows"],
+        "same terminal state"
+    );
+    assert_eq!(screen_after["cursor"], screen_before["cursor"]);
+    assert_eq!(c.call("core.health", json!({})).unwrap()["status"], "ok");
+    c.call(
+        "session.send_text",
+        json!({"session": s, "text": "typed-after\n"}),
+    )
+    .unwrap();
+    wait_text(&sock, &s, "GOT:typed-after");
+    let text = read(&mut c, &s);
+    assert!(
+        text.contains("typed-before") && text.contains(&format!("UP-{pid}")),
+        "{text}"
+    );
+    let _ = c.call("core.stop", json!({}));
+    let _ = d.wait();
+    // SAFETY: kill a process this test started.
+    unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+}
+
+// ---- STATE-002: snapshot content, atomicity, corrupt recovery, crash during write ----------
+
+#[test]
+fn snapshot_stores_ids_names_layout_cwd_and_metadata_and_recovers_from_corruption_and_crashes() {
+    let dir = tmp("snap");
+    let work = tmp("snapcwd");
+    let state = dir.join("layout.json");
+    let (ws, pane, session) = {
+        let rt = Runtime::with_state(Some(state.clone()));
+        let ws = rt
+            .call("workspace.create", json!({"name": "proj"}))
+            .unwrap()["workspace"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        // The shell reports its directory with OSC 7 and then sits idle.
+        let script = format!(
+            "cd '{d}' && printf '\\033]7;file://localhost{d}\\033\\\\'; echo ready; sleep 30",
+            d = work.display()
+        );
+        let t = rt
+            .call(
+                "tab.create",
+                json!({"workspace": ws, "name": "main", "argv": ["/bin/sh","-c", script]}),
+            )
+            .unwrap();
+        let pane = t["pane"].as_str().unwrap().to_string();
+        let model = rt.call("layout.get", json!({})).unwrap()["model"].clone();
+        let session = model["panes"][0]["session"].as_str().unwrap().to_string();
+        wait_for("ready", 20, || {
+            rt.call("session.read", json!({"session": session}))
+                .unwrap()["text"]
+                .as_str()
+                .unwrap()
+                .contains("ready")
+        });
+        rt.call(
+            "pane.split",
+            json!({"pane": pane, "dir": "right", "argv": ["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+        rt.call("pane.rename", json!({"pane": pane, "title": "editor"}))
+            .ok();
+        (ws, pane, session)
+    };
+    let snap: Value = serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
+    let m = &snap["model"];
+    assert_eq!(m["workspaces"][0]["id"], json!(ws));
+    assert_eq!(m["workspaces"][0]["name"], "proj");
+    assert_eq!(m["workspaces"][0]["tabs"][0]["name"], "main");
+    assert_eq!(m["panes"].as_array().unwrap().len(), 2, "split layout kept");
+    assert!(
+        m["workspaces"][0]["tabs"][0]["root"]["a"].is_object(),
+        "tree layout kept: {m}"
+    );
+    let p = m["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == json!(pane))
+        .unwrap();
+    assert_eq!(p["session"], json!(session), "stable ids");
+    // The directory is stored only once it was reported; a save after the report has it.
+    let rt = Runtime::with_state(Some(state.clone()));
+    drop(rt);
+    // Atomic write: no temp file left, file is owner-only, and the previous good copy exists.
+    assert!(!state.with_extension("tmp").exists());
+    let mode =
+        std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&state).unwrap().permissions());
+    assert_eq!(mode & 0o777, 0o600);
+
+    // Crash during write: a torn temp file next to a good snapshot is ignored and removed.
+    std::fs::write(
+        state.with_extension("tmp"),
+        b"{\"schema\":2,\"model\":{\"work",
+    )
+    .unwrap();
+    let rt = Runtime::with_state(Some(state.clone()));
+    assert_eq!(
+        rt.call("layout.get", json!({})).unwrap()["model"]["workspaces"][0]["name"],
+        "proj"
+    );
+    assert!(!state.with_extension("tmp").exists());
+    // Another save makes the first one the last good snapshot.
+    rt.call("workspace.create", json!({"name": "second"}))
+        .unwrap();
+    assert!(state.with_extension("json.prev").exists());
+    drop(rt);
+
+    // Corruption of the main file (torn by the disk, not by us): set aside, last good recovered.
+    let good = std::fs::read(&state).unwrap();
+    std::fs::write(&state, &good[..good.len() / 2]).unwrap();
+    let rt = Runtime::with_state(Some(state.clone()));
+    let info = rt.call("state.info", json!({})).unwrap();
+    assert!(
+        info["quarantined"].is_string() && info["recovered_from"].is_string(),
+        "{info}"
+    );
+    let aside = PathBuf::from(info["quarantined"].as_str().unwrap());
+    assert_eq!(
+        std::fs::read(aside).unwrap(),
+        &good[..good.len() / 2],
+        "evidence kept"
+    );
+    let ws_names: Vec<String> = rt.call("layout.get", json!({})).unwrap()["model"]["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["name"].as_str().unwrap().to_string())
+        .collect();
+    assert!(ws_names.contains(&"proj".to_string()), "{ws_names:?}");
+    // And the recovered snapshot was written back as the main file.
+    assert!(serde_json::from_slice::<Value>(&std::fs::read(&state).unwrap()).is_ok());
+    drop(rt);
+
+    // With no recoverable copy a corrupt file still yields an empty, working runtime.
+    let _ = std::fs::remove_file(state.with_extension("json.prev"));
+    std::fs::write(&state, b"\0\0garbage").unwrap();
+    let rt = Runtime::with_state(Some(state.clone()));
+    assert!(rt.call("state.info", json!({})).unwrap()["quarantined"].is_string());
+    assert!(
+        rt.call("workspace.create", json!({"name": "again"}))
+            .is_ok()
+    );
+}
+
+#[test]
+fn cold_restore_starts_the_new_shell_in_the_last_known_directory() {
+    let dir = tmp("cwdrestore");
+    let work = tmp("cwdtarget");
+    let work = std::fs::canonicalize(&work).unwrap();
+    let state = dir.join("layout.json");
+    let session = {
+        let rt = Runtime::with_state(Some(state.clone()));
+        let ws = rt.call("workspace.create", json!({"name": "w"})).unwrap()["workspace"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let script = format!(
+            "cd '{d}' && printf '\\033]7;file://localhost{d}\\033\\\\'; echo ready; sleep 30",
+            d = work.display()
+        );
+        rt.call(
+            "tab.create",
+            json!({"workspace": ws, "argv": ["/bin/sh","-c", script]}),
+        )
+        .unwrap();
+        let session = rt.call("layout.get", json!({})).unwrap()["model"]["panes"][0]["session"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        wait_for("cwd reported", 20, || {
+            rt.call("session.screen", json!({"session": session}))
+                .is_ok_and(|v| v["title"].is_string())
+                && rt
+                    .call("session.read", json!({"session": session}))
+                    .unwrap()["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("ready")
+        });
+        // Any layout change saves; the save records the reported directory.
+        rt.call("workspace.create", json!({"name": "x"})).unwrap();
+        session
+    };
+    let snap: Value = serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
+    assert_eq!(
+        snap["model"]["panes"][0]["cwd"],
+        json!(work.display().to_string()),
+        "{snap}"
+    );
+    // Restart: the restored pane gets a new login shell started in that directory.
+    let rt = Runtime::with_state(Some(state.clone()));
+    rt.cold_restore();
+    rt.call("session.send_text", json!({"session": session, "text": format!("[ \"$(pwd -P)\" = '{}' ] && echo SAME-DIR || echo OTHER-DIR\n", work.display())})).unwrap();
+    wait_for("pwd", 20, || {
+        rt.call("session.read", json!({"session": session}))
+            .unwrap()["text"]
+            .as_str()
+            .unwrap()
+            .contains("SAME-DIR\n")
+    });
+    // A directory that has disappeared is not used (the shell starts in the default instead).
+    let _ = common::remove_own(&work);
+    drop(rt);
+    let rt = Runtime::with_state(Some(state));
+    assert!(rt.cold_restore()["failed"].as_array().unwrap().is_empty());
+}
+
+// ---- STATE-023: serialized topology edits; copy cursors are per client -------------------
+
+#[test]
+fn topology_edits_from_many_clients_are_ordered_and_copy_cursors_stay_per_client() {
+    let dir = tmp("order");
+    let sock = dir.join("core.sock");
+    let mut d = start_daemon(&sock);
+    let mut a = Client::connect(&sock).unwrap();
+    let mut b = Client::connect(&sock).unwrap();
+    let s = echo_tab(&mut a);
+    wait_text(&sock, &s, "UP-");
+    for i in 0..4 {
+        a.call(
+            "session.send_text",
+            json!({"session": s, "text": format!("line{i}\n")}),
+        )
+        .unwrap();
+    }
+    wait_text(&sock, &s, "GOT:line3");
+
+    // Both clients enter copy mode on the same session and move independently.
+    let ea = a.call("copymode.enter", json!({"session": s})).unwrap();
+    let eb = b.call("copymode.enter", json!({"session": s})).unwrap();
+    assert_eq!(ea["row"], eb["row"]);
+    a.call(
+        "copymode.move",
+        json!({"session": s, "motion": "up", "count": 3}),
+    )
+    .unwrap();
+    a.call("copymode.select", json!({"session": s, "mode": "char"}))
+        .unwrap();
+    let (sa, sb) = (
+        a.call("copymode.state", json!({"session": s})).unwrap(),
+        b.call("copymode.state", json!({"session": s})).unwrap(),
+    );
+    assert_ne!(sa["row"], sb["row"], "A moved, B did not: {sa} {sb}");
+    assert_eq!(sb["selection"], "none", "A's selection is not B's");
+
+    // Eight clients edit the topology at once from the same revision: exactly one wins, every
+    // revision is unique and gap-free, and nobody's copy cursor moved.
+    let rev = a.call("layout.get", json!({})).unwrap()["revision"]
+        .as_u64()
+        .unwrap();
+    let barrier = Arc::new(std::sync::Barrier::new(8));
+    let hs: Vec<_> = (0..8)
+        .map(|i| {
+            let (sock, bar) = (sock.clone(), barrier.clone());
+            thread::spawn(move || {
+                let mut c = Client::connect(&sock).unwrap();
+                bar.wait();
+                c.call(
+                    "workspace.create",
+                    json!({"name": format!("w{i}"), "expected_revision": rev}),
+                )
+                .is_ok()
+            })
+        })
+        .collect();
+    let won = hs
+        .into_iter()
+        .map(|h| h.join().unwrap())
+        .filter(|x| *x)
+        .count();
+    assert_eq!(won, 1);
+    assert_eq!(
+        a.call("layout.get", json!({})).unwrap()["revision"],
+        rev + 1
+    );
+    // Unconditional edits all land, each bumping the revision once, in some serial order.
+    let hs: Vec<_> = (0..8)
+        .map(|i| {
+            let sock = sock.clone();
+            thread::spawn(move || {
+                Client::connect(&sock)
+                    .unwrap()
+                    .call("workspace.create", json!({"name": format!("u{i}")}))
+                    .is_ok()
+            })
+        })
+        .collect();
+    assert!(hs.into_iter().all(|h| h.join().unwrap()));
+    assert_eq!(
+        a.call("layout.get", json!({})).unwrap()["revision"],
+        rev + 9
+    );
+    assert_eq!(a.call("copymode.state", json!({"session": s})).unwrap(), sa);
+    assert_eq!(b.call("copymode.state", json!({"session": s})).unwrap(), sb);
+    // Leaving copy mode is also per client.
+    a.call("copymode.cancel", json!({"session": s})).unwrap();
+    assert!(a.call("copymode.state", json!({"session": s})).is_err());
+    assert!(b.call("copymode.state", json!({"session": s})).is_ok());
+    let _ = a.call("core.stop", json!({}));
+    let _ = d.wait();
+    let pid = 0;
+    let _ = pid;
+}
+
+// ---- STATE-003, STATE-024: scrollback history, bounded, restored before the new shell ------
+
+#[test]
+fn history_includes_scrollback_is_bounded_and_is_shown_before_the_new_shell_after_a_restart() {
+    let dir = tmp("hist");
+    let sock = dir.join("core.sock");
+    let marker = PathBuf::from(format!("/tmp/sfc{}-pwned", std::process::id()));
+    let _ = std::fs::remove_file(&marker);
+    let mut d = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    c.call("history.policy", json!({"enabled": true, "max_lines": 60}))
+        .unwrap();
+    let ws = c.call("workspace.create", json!({"name":"w"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let script = format!(
+        "i=0; while [ $i -lt 100 ]; do echo row-$i; i=$((i+1)); done; echo 'touch {}'; sleep 6011",
+        marker.display()
+    );
+    c.call(
+        "tab.create",
+        json!({"workspace": ws, "argv": ["/bin/sh","-c", script]}),
+    )
+    .unwrap();
+    let s = c.call("layout.get", json!({})).unwrap()["model"]["panes"][0]["session"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    wait_text(&sock, &s, "touch ");
+    // Far more than the 24 visible rows is saved (scrollback), cut to the newest 60 lines.
+    let saved = c.call("history.save", json!({"session": s})).unwrap();
+    assert_eq!(saved["lines"], 60, "{saved}");
+    let h = c.call("history.get", json!({"session": s})).unwrap();
+    let lines: Vec<&str> = h["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l.as_str().unwrap())
+        .collect();
+    assert!(
+        lines.contains(&"row-60") && !lines.contains(&"row-10"),
+        "newest kept, oldest dropped: {lines:?}"
+    );
+    assert!(lines.last().unwrap().starts_with("touch "));
+    drop(c);
+
+    // Stop and start again (a cold restart): history is shown by itself, between boundaries,
+    // before anything the new shell prints, and never typed.
+    let (code, out) = {
+        let o = Command::new(env!("CARGO_BIN_EXE_seyald"))
+            .args(["--stop", "--restart"])
+            .arg(&sock)
+            .output()
+            .unwrap();
+        (
+            o.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&o.stderr).to_string(),
+        )
+    };
+    assert_eq!(code, 0, "{out}");
+    let _ = d.wait();
+    wait_for("restarted", 20, || {
+        Client::connect(&sock).is_ok_and(|mut c| {
+            c.call("session.list", json!({}))
+                .is_ok_and(|l| l[0]["origin"] == "restored")
+        })
+    });
+    wait_text(&sock, &s, "end of restored history");
+    let mut c = Client::connect(&sock).unwrap();
+    c.call("history.policy", json!({"enabled": true, "max_lines": 300}))
+        .unwrap();
+    c.call("history.save", json!({"session": s})).unwrap();
+    let h = c.call("history.get", json!({"session": s})).unwrap();
+    let text = h["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l.as_str().unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let begin = text.find("restored history: ").expect("start boundary");
+    let end = text.find("end of restored history").expect("end boundary");
+    let row = text.find("row-99").expect("old output shown");
+    assert!(
+        begin < row && row < end,
+        "history sits between the boundaries"
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!marker.exists(), "restored text is never run");
+    // The clear policy: confirmation needed; then it is gone.
+    assert!(c.call("history.clear", json!({"session": s})).is_err());
+    c.call("history.clear", json!({"session": s, "confirm": "clear"}))
+        .unwrap();
+    assert!(c.call("history.get", json!({"session": s})).is_err());
+    let _ = c.call("core.stop", json!({"discard": false, "restore": false}));
+    let _ = d.wait();
+    let _ = Command::new("pkill").args(["-f", "sleep 6011"]).status();
+}
+
+// ---- STATE-005: native agent resume against a stand-in harness on PATH --------------------
+
+#[test]
+fn native_resume_launches_the_known_form_with_the_users_environment_and_reports_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tmp("resume");
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let record = dir.join("argv.txt");
+    // A stand-in `claude` that records how it was started, then behaves like a harness: it
+    // prints a ready banner and waits. A `codex` that fails at once stands for a bad session.
+    std::fs::write(
+        bin.join("claude"),
+        format!(
+            "#!/bin/sh\necho \"$*\" > {}\necho HARNESS-READY-$1\nsleep 6021\n",
+            record.display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        bin.join("codex"),
+        "#!/bin/sh\necho 'no such session' >&2\nexit 7\n",
+    )
+    .unwrap();
+    for n in ["claude", "codex"] {
+        std::fs::set_permissions(bin.join(n), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let sock = dir.join("core.sock");
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let mut d = Command::new(env!("CARGO_BIN_EXE_seyald"))
+        .arg(&sock)
+        .env("PATH", path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for("daemon", 20, || Client::connect(&sock).is_ok());
+    let mut c = Client::connect(&sock).unwrap();
+    // Trust is explicit; unknown kinds and hostile ids are refused before anything starts.
+    let e = c
+        .call(
+            "resume.agent",
+            json!({"name": "a", "kind": "claude", "id": "abc123"}),
+        )
+        .unwrap_err();
+    assert!(e.to_string().contains("confirm_required"), "{e}");
+    for (kind, id) in [
+        ("claude", "x; rm -rf /"),
+        ("claude", "--dangerously"),
+        ("other", "abc"),
+    ] {
+        let e = c
+            .call(
+                "resume.agent",
+                json!({"name": "a", "kind": kind, "id": id, "trust": true}),
+            )
+            .unwrap_err();
+        assert!(e.to_string().contains("unsupported"), "{e}");
+    }
+    assert!(!record.exists(), "nothing was started by a refused request");
+    // The supported form starts exactly `claude --resume <id>`.
+    let r = c
+        .call(
+            "resume.agent",
+            json!({"name": "a1", "kind": "claude", "id": "abc-123", "trust": true}),
+        )
+        .unwrap();
+    assert_eq!(r["resumed"], true, "{r}");
+    wait_for("record", 20, || {
+        record.exists()
+            && std::fs::read_to_string(&record)
+                .unwrap()
+                .contains("abc-123")
+    });
+    assert_eq!(
+        std::fs::read_to_string(&record).unwrap().trim(),
+        "--resume abc-123"
+    );
+    assert!(r["note"].as_str().unwrap().contains("not verified"));
+    // A harness that fails is shown as failed: the session ends with its exit code, nothing is
+    // re-launched or guessed.
+    let r = c
+        .call(
+            "resume.agent",
+            json!({"name": "a2", "kind": "codex", "id": "gone", "trust": true}),
+        )
+        .unwrap();
+    let sid = r["agent"]["session"].as_str().unwrap().to_string();
+    let w = c
+        .call(
+            "session.wait",
+            json!({"session": sid, "until_exit": true, "timeout_ms": 20000}),
+        )
+        .unwrap();
+    assert_eq!(w["exit_code"], 7, "{w}");
+    assert!(read(&mut c, &sid).contains("no such session"));
+    let _ = c.call("core.stop", json!({}));
+    let _ = d.wait();
+    let _ = Command::new("pkill").args(["-f", "sleep 6021"]).status();
+}
+
+// ---- STATE-006, STATE-007: resume protocol and detection rules end to end across a restart --
+
+#[test]
+fn reported_and_detected_resume_run_only_in_restored_panes_with_identity_and_expiry_checked() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tmp("resume2");
+    let work = std::fs::canonicalize(tmp("resumecwd")).unwrap();
+    let prog = dir.join("prog");
+    let record = dir.join("ran.txt");
+    std::fs::write(
+        &prog,
+        format!(
+            "#!/bin/sh\necho \"ARGS:$* CWD:$(pwd -P)\" >> {}\nsleep 6031\n",
+            record.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let prog = prog.display().to_string();
+    let cwd = work.display().to_string();
+    let sock = dir.join("core.sock");
+    let mut d = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let sess = echo_tab(&mut c);
+    // Only an allowlisted absolute executable with allowed flags may report.
+    let rep = json!({"session": sess, "exe": prog, "cwd": cwd, "args": ["--ok"], "id": "conv-1"});
+    assert!(
+        c.call("resume.report", rep.clone())
+            .unwrap_err()
+            .to_string()
+            .contains("denied")
+    );
+    c.call(
+        "resume.allow",
+        json!({"set": [{"exe": prog, "flags": ["--ok"]}]}),
+    )
+    .unwrap();
+    let r = c.call("resume.report", rep).unwrap();
+    let rec = r["record"].as_str().unwrap().to_string();
+    // Detection rule for a command that reports nothing: the plan replaces the executable.
+    c.call("resume.rules", json!({"enabled": true, "rules": [{"command": "tool", "keep_flags": ["--keep"], "value_flags": ["--model"], "drop_flags": ["--yolo"], "replace_exe": prog}]})).unwrap();
+    let plan = c
+        .call(
+            "resume.plan",
+            json!({"argv": ["tool", "--keep", "--yolo", "--model", "m1"], "cwd": cwd}),
+        )
+        .unwrap();
+    assert_eq!(plan["argv"], json!([prog, "--keep", "--model", "m1"]));
+    let det = plan["record"].as_str().unwrap().to_string();
+    // A live (not restored) pane is never resumed over.
+    let e = c
+        .call(
+            "resume.run",
+            json!({"record": rec, "session": sess, "confirm": true}),
+        )
+        .unwrap_err();
+    assert!(e.to_string().contains("not_resumable"), "{e}");
+    drop(c);
+
+    // Cold restart: the pane comes back as a new shell; records persisted.
+    let o = Command::new(env!("CARGO_BIN_EXE_seyald"))
+        .args(["--stop", "--restart"])
+        .arg(&sock)
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+    let _ = d.wait();
+    wait_for("restarted", 20, || {
+        Client::connect(&sock).is_ok_and(|mut c| {
+            c.call("session.list", json!({}))
+                .is_ok_and(|l| l[0]["origin"] == "restored")
+        })
+    });
+    let mut c = Client::connect(&sock).unwrap();
+    assert_eq!(
+        c.call("resume.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    // Identity: a record reported for one session is refused for another.
+    let e = c
+        .call(
+            "resume.run",
+            json!({"record": rec, "session": "s999", "confirm": true}),
+        )
+        .unwrap_err();
+    assert!(
+        e.to_string().contains("denied") || e.to_string().contains("not_found"),
+        "{e}"
+    );
+    // Running needs explicit confirmation, then starts the exact argv in the validated cwd.
+    assert!(
+        c.call("resume.run", json!({"record": rec, "session": sess}))
+            .unwrap_err()
+            .to_string()
+            .contains("confirm_required")
+    );
+    c.call(
+        "resume.run",
+        json!({"record": rec, "session": sess, "confirm": true}),
+    )
+    .unwrap();
+    wait_for("program ran", 20, || {
+        std::fs::read_to_string(&record).is_ok_and(|t| t.contains("ARGS:--ok"))
+    });
+    let ran = std::fs::read_to_string(&record).unwrap();
+    assert!(ran.contains(&format!("CWD:{cwd}")), "{ran}");
+    // Resumed once: the pane is no longer "restored", so it cannot be resumed again.
+    let e = c
+        .call(
+            "resume.run",
+            json!({"record": det, "session": sess, "confirm": true}),
+        )
+        .unwrap_err();
+    assert!(e.to_string().contains("not_resumable"), "{e}");
+    // Expiry: a record with a short life is refused once it has passed.
+    let soon = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+        + 1000;
+    let short = c
+        .call(
+            "resume.report",
+            json!({"session": sess, "exe": prog, "cwd": cwd, "args": [], "expires_ms": soon}),
+        )
+        .unwrap();
+    thread::sleep(Duration::from_millis(1300));
+    let e = c
+        .call(
+            "resume.run",
+            json!({"record": short["record"], "session": sess, "confirm": true}),
+        )
+        .unwrap_err();
+    assert!(e.to_string().contains("expired"), "{e}");
+    assert!(
+        c.call(
+            "resume.report",
+            json!({"session": sess, "exe": prog, "cwd": cwd, "expires_ms": 1})
+        )
+        .is_err()
+    );
+    let _ = c.call("core.stop", json!({"restore": false}));
+    let _ = d.wait();
+    let _ = Command::new("pkill").args(["-f", "sleep 6031"]).status();
+}

@@ -1,0 +1,15 @@
+{
+  "comment": "Valid frames. `frame` is the JSON body; `kind` is what it must decode to. `unknown_fields_ignored` bodies carry fields a newer peer may add; they must decode and re-encode without them.",
+  "cases": [
+    {"name": "request_with_params", "kind": "request", "frame": {"id": 1, "method": "session.send_key", "params": {"session": "s1", "key": "enter"}}},
+    {"name": "request_without_params", "kind": "request", "frame": {"id": 2, "method": "core.info"}, "reencoded": {"id": 2, "method": "core.info", "params": null}},
+    {"name": "response_ok", "kind": "response", "frame": {"id": 1, "ok": true, "result": {"sent": true}}},
+    {"name": "response_ok_empty_result", "kind": "response", "frame": {"id": 3, "ok": true}},
+    {"name": "response_error", "kind": "response", "frame": {"id": 4, "ok": false, "error": {"code": "not_found", "message": "no session s9"}}},
+    {"name": "event", "kind": "event", "frame": {"seq": 41, "kind": "session.created", "data": {"session": "s2"}}},
+    {"name": "event_without_data", "kind": "event", "frame": {"seq": 42, "kind": "tick"}, "reencoded": {"seq": 42, "kind": "tick", "data": null}},
+    {"name": "request_unknown_fields_ignored", "kind": "request", "frame": {"id": 5, "method": "core.info", "params": {}, "trace": "abc", "future": {"a": 1}}, "reencoded": {"id": 5, "method": "core.info", "params": {}}},
+    {"name": "response_unknown_fields_ignored", "kind": "response", "frame": {"id": 6, "ok": true, "result": {"x": 1}, "elapsed_us": 7}, "reencoded": {"id": 6, "ok": true, "result": {"x": 1}}},
+    {"name": "event_unknown_fields_ignored", "kind": "event", "frame": {"seq": 7, "kind": "k", "data": {}, "origin": "x"}, "reencoded": {"seq": 7, "kind": "k", "data": {}}}
+  ]
+}

@@ -1,0 +1,10 @@
+[
+  {"action":"agent.start","params":{"name":"deploy","kind":"custom","argv":["/bin/sh","-c","sleep 30"]}},
+  {"action":"agent.report","params":{"agent":"deploy","state":"blocked","message":"Allow deploy to eu-west-2?","seq":1}},
+  {"action":"agent.start","params":{"name":"editor","kind":"custom","argv":["/bin/sh","-c","sleep 30"]}},
+  {"action":"agent.report","params":{"agent":"editor","state":"working","message":"Editing Pricing.svelte","seq":1}},
+  {"action":"agent.start","params":{"name":"tests","kind":"custom","argv":["/bin/sh","-c","printf 'Suite completed\\n'"]}},
+  {"wait_ms":200},
+  {"key":"Activity"},
+  {"snapshot":"docs/screens/26-activity-sidebar.png"}
+]

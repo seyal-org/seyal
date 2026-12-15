@@ -1,36 +1,17 @@
+# Development convenience only. seyal-core and seyal-term are independent packages
+# (own manifests/lockfiles; both depend on the shared seyal-protocol contract crate); this file may be deleted when they move to separate repos.
 [workspace]
-members = [
-    "crates/seyal-core",
-    "crates/seyal-terminal",
-    "crates/seyal-exec",
-    "crates/seyal-protocol",
-    "crates/seyal-runtime",
-    "crates/seyal-render",
-    "crates/seyal-client",
-    "crates/seyal-agent-core",
-    "crates/seyal-agent-protocol",
-    "crates/seyal-agent-store",
-    "crates/seyal-agent-context",
-    "crates/seyal-agent-backend",
-    "crates/seyal-agent-client",
-    "benches/m005_spec013_terminal_isolation",
-]
 resolver = "3"
+members = ["seyal-protocol", "seyal-client", "seyal-browser", "seyal-core", "seyal-term"]
 
-[workspace.package]
-version = "0.0.0"
-edition = "2024"
-rust-version = "1.98"
-license = "Apache-2.0"
-repository = "https://github.com/mahboobmonnamd/seyal"
+# Mirrors the per-product profile (cargo only reads profiles at the workspace root).
+[profile.dev.package."*"]
+opt-level = 2
 
+# Lint policy (docs/rust-standards.md). Each crate adopts it with `[lints] workspace = true`;
+# scripts/check-independence.sh inlines it so a crate copied out of the monorepo still builds.
 [workspace.lints.rust]
-unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
 
-# C ABI linked into Swift must never unwind across the boundary. Abort is the
-# enforced panic policy for every bridge entry point (see seyal-client::ffi).
-[profile.dev]
-panic = "abort"
-
-[profile.release]
-panic = "abort"
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"

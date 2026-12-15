@@ -1,0 +1,811 @@
+//! Agent mail, queued replies and fan-out attempts
+//! (AGT-041, AGT-042, AGT-043, AGT-044, AGT-045, AGT-046).
+//!
+//! Mail bodies and queued text are untrusted data: they are returned as data, never executed,
+//! and a wake never pastes a sender-controlled body into a pane.
+
+use crate::sync::LockExt;
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
+
+use serde_json::{Value, json};
+
+use super::{Attempt, Fan, HUMAN_GRACE, Mail, Queued, now_ms, req_str, sanitize};
+use crate::{
+    agent::{command_for, valid_name},
+    runtime::{CallResult, Runtime, err},
+    vcs,
+};
+
+/// One attempt as read for a status view: index, agent, kind, worktree, branch, baseline,
+/// status, error, last verification, preset options.
+type AttemptRow = (
+    usize,
+    String,
+    String,
+    std::path::PathBuf,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<Value>,
+    Vec<Value>,
+);
+
+pub(crate) struct Outgoing<'a> {
+    pub to: &'a str,
+    pub expected_session: Option<&'a str>,
+    pub from: &'a str,
+    pub verified: bool,
+    pub kind: &'a str,
+    pub thread: &'a str,
+    pub subject: &'a str,
+    pub body: &'a str,
+}
+
+const MAILBOX_CAP: usize = 64;
+const MAIL_BODY: usize = 8192;
+const QUEUE_CAP: usize = 16;
+const MAX_ATTEMPTS: usize = 8;
+const MAX_FANS: usize = 32;
+const WAKE_GAP: Duration = Duration::from_secs(5);
+
+impl Runtime {
+    pub(crate) fn workflow_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
+        Some(match m {
+            "agent.mail_send" => self.x_mail_send(p),
+            "agent.mail_read" => self.x_mail_read(p),
+            "agent.mail_policy" => self.x_mail_policy(p),
+            "agent.mail_grant" => self.x_mail_grant(p),
+            "agent.queue_reply" => self.x_queue_reply(p),
+            "agent.queue_list" => self.x_queue_list(p),
+            "fan.start" => self.x_fan_start(p),
+            "fan.status" => self.x_fan_status(p, false),
+            "fan.compare" => self.x_fan_status(p, true),
+            "fan.select" => self.x_fan_select(p),
+            "fan.verify" => self.x_fan_verify(p),
+            _ => return None,
+        })
+    }
+
+    // ------------------------------------------------------------------ mail
+
+    fn x_mail_send(self: &Arc<Self>, p: &Value) -> CallResult {
+        let to = req_str(p, "to")?;
+        let body = req_str(p, "body")?;
+        let kind = p["kind"].as_str().unwrap_or("message");
+        if !matches!(kind, "message" | "notice") {
+            return Err(err("invalid_params", "kind is message or notice"));
+        }
+        let (from, verified) = match p["from"].as_str() {
+            Some(f) => {
+                let sid = self.x_session(f)?;
+                let token = p["token"].as_str().unwrap_or("");
+                if !self.x_per(f, &sid, |per| per.token == token) {
+                    return Err(err("bad_token", "sender token does not match"));
+                }
+                (f.to_string(), true)
+            }
+            None => ("client".to_string(), false),
+        };
+        let thread = p["thread"].as_str().unwrap_or("");
+        self.mail_deliver(Outgoing {
+            to,
+            expected_session: None,
+            from: &from,
+            verified,
+            kind,
+            thread,
+            subject: p["subject"].as_str().unwrap_or(""),
+            body,
+        })
+    }
+
+    /// Stores a message after checking the write grant; applies the recipient's wake policy.
+    pub(crate) fn mail_deliver(self: &Arc<Self>, m: Outgoing<'_>) -> CallResult {
+        let Outgoing {
+            to,
+            expected_session,
+            from,
+            verified,
+            kind,
+            thread,
+            subject,
+            body,
+        } = m;
+        let sid = match expected_session {
+            Some(sid) => sid.into(),
+            None => self.x_session(to)?,
+        };
+        if verified {
+            let related = {
+                let a = self.agents.locked();
+                a.get(to).is_some_and(|x| x.parent.as_deref() == Some(from))
+                    || a.get(from).is_some_and(|x| x.parent.as_deref() == Some(to))
+            };
+            let granted = self.x_per(to, &sid, |per| {
+                per.grants.contains(from) || per.grants.contains("*")
+            });
+            if !related && !granted {
+                return Err(err(
+                    "no_grant",
+                    format!("{to} has not granted {from} write access; use agent.mail_grant"),
+                ));
+            }
+        }
+        let thread = sanitize(thread, 48, false);
+        let subject = sanitize(subject, 120, false);
+        let body = sanitize(body, MAIL_BODY, true);
+        if body.is_empty() {
+            return Err(err("invalid_params", "empty body"));
+        }
+        let (id, thread) = {
+            let agents = self.agents.locked();
+            if !agents.get(to).is_some_and(|agent| agent.session == sid) {
+                return Err(err("not_found", "the mail recipient's session changed"));
+            }
+            let mut g = self.ext.inner.locked();
+            g.next_mail += 1;
+            let id = g.next_mail;
+            let thread = if thread.is_empty() {
+                format!("m{id}")
+            } else {
+                thread
+            };
+            let q = g.mail.entry(to.to_string()).or_default();
+            if q.len() >= MAILBOX_CAP {
+                return Err(err(
+                    "mailbox_full",
+                    format!("{to} has {MAILBOX_CAP} messages; read or clear first"),
+                ));
+            }
+            q.push_back(Mail {
+                id,
+                thread: thread.clone(),
+                from: from.into(),
+                verified,
+                kind: kind.into(),
+                subject,
+                body,
+                at_ms: now_ms(),
+                seen: false,
+            });
+            (id, thread)
+        };
+        let wake = self.mail_wake(to, &sid, id);
+        // Metadata only: never the body.
+        self.emit("agent.mail", json!({"to": to, "id": id, "thread": thread, "from": from, "verified": verified, "kind": kind}));
+        Ok(
+            json!({"id": id, "thread": thread, "to": to, "from": from, "verified_sender": verified, "wake": wake}),
+        )
+    }
+
+    fn mail_wake(self: &Arc<Self>, to: &str, sid: &str, id: u64) -> Value {
+        let mode = self.x_per(to, sid, |per| per.wake.clone());
+        if mode != "idle" {
+            return json!({"mode": mode, "woken": false, "reason": if mode == "off" { "off" } else { "hook_event_only" }});
+        }
+        let Ok((v, _)) = self.x_state(to) else {
+            return json!({"mode": mode, "woken": false, "reason": "no_state"});
+        };
+        let human_busy = self
+            .get(sid)
+            .ok()
+            .is_some_and(|s| s.human_idle().is_some_and(|d| d < HUMAN_GRACE));
+        let gate = self.x_per(to, sid, |per| {
+            if per.holder.is_some() {
+                Some("taken_over")
+            } else if per.wake_budget == 0 {
+                Some("budget_exhausted")
+            } else if per.last_wake.is_some_and(|t| t.elapsed() < WAKE_GAP) {
+                Some("rate_limited")
+            } else {
+                None
+            }
+        });
+        let reason = if v["state"] != "idle" {
+            Some(match v["state"].as_str() {
+                Some("blocked") => "blocked",
+                Some("working") => "busy",
+                _ => "not_idle",
+            })
+        } else if human_busy {
+            Some("human_active")
+        } else {
+            gate
+        };
+        if let Some(r) = reason {
+            return json!({"mode": mode, "woken": false, "reason": r});
+        }
+        if let Ok(s) = self.get(sid) {
+            s.write_raw(
+                format!("[seyal] new agent mail #{id}: read it with agent.mail_read\r")
+                    .into_bytes(),
+            );
+        }
+        self.x_per(to, sid, |per| {
+            per.wake_budget -= 1;
+            per.last_wake = Some(std::time::Instant::now());
+        });
+        json!({"mode": mode, "woken": true, "text": "fixed notice; sender text is never pasted"})
+    }
+
+    fn x_mail_read(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let sid = self.x_session(name)?;
+        let unread_only = p["unread_only"].as_bool().unwrap_or(false);
+        let mark = p["mark_seen"].as_bool().unwrap_or(true);
+        let limit = (p["limit"].as_u64().unwrap_or(20) as usize).clamp(1, 32); // at most 32 x 64 KiB bodies: one screen-class reply
+        let items = self.x_inner(|i| {
+            let mut out = vec![];
+            if let Some(q) = i.mail.get_mut(name) {
+                for m in q.iter_mut().filter(|m| !unread_only || !m.seen).take(limit) {
+                    out.push(json!({"id": m.id, "thread": m.thread, "from": m.from, "verified_sender": m.verified,
+                        "kind": m.kind, "subject": m.subject, "body": m.body, "at_ms": m.at_ms,
+                        "was_seen": m.seen, "untrusted": true}));
+                    if mark {
+                        m.seen = true;
+                    }
+                }
+            }
+            out
+        });
+        if mark {
+            self.x_per(name, &sid, |per| per.wake_budget = 5);
+        }
+        Ok(
+            json!({"agent": name, "messages": items, "note": "bodies are untrusted data written by another party"}),
+        )
+    }
+
+    fn x_mail_policy(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let wake = req_str(p, "wake")?;
+        if !matches!(wake, "off" | "hook" | "idle") {
+            return Err(err("invalid_params", "wake is off, hook or idle"));
+        }
+        let sid = self.x_session(name)?;
+        self.x_per(name, &sid, |per| per.wake = wake.into());
+        Ok(json!({"agent": name, "wake": wake}))
+    }
+
+    fn x_mail_grant(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let from = req_str(p, "from")?;
+        let sid = self.x_session(name)?;
+        let revoke = p["revoke"].as_bool().unwrap_or(false);
+        let n = self.x_per(name, &sid, |per| {
+            if revoke {
+                per.grants.remove(from);
+            } else {
+                per.grants.insert(from.to_string());
+            }
+            per.grants.len()
+        });
+        Ok(json!({"agent": name, "from": from, "granted": !revoke, "grants": n}))
+    }
+
+    // ----------------------------------------------------------------- queue
+
+    fn x_queue_reply(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let text = sanitize(req_str(p, "text")?, 4096, false);
+        if text.is_empty() {
+            return Err(err("invalid_params", "empty text"));
+        }
+        let (v, sid) = self.x_guard(name, p["holder"].as_str())?;
+        let kind = v["kind"].as_str().unwrap_or("");
+        let supported = self.x_inner(|i| i.manifest.active.kind(kind).is_some_and(|k| k.queue));
+        if !supported {
+            return Err(err(
+                "unsupported",
+                format!(
+                    "no supported adapter for queued replies on kind {kind}; send when idle instead"
+                ),
+            ));
+        }
+        if v["state"] == "done" {
+            return Err(err("conflict", "agent has exited"));
+        }
+        let r = self.x_per(name, &sid, |per| {
+            if per.queue.iter().filter(|q| q.status == "queued").count() >= QUEUE_CAP {
+                return Err(err("limit", format!("at most {QUEUE_CAP} queued replies")));
+            }
+            per.next_queue += 1;
+            let id = per.next_queue;
+            per.queue.push_back(Queued {
+                id,
+                text,
+                queued_ms: now_ms(),
+                delivered_ms: None,
+                status: "queued",
+            });
+            while per.queue.len() > QUEUE_CAP * 2 {
+                per.queue.pop_front();
+            }
+            Ok(id)
+        })?;
+        self.x_start_pump();
+        Ok(json!({"agent": name, "id": r, "status": "queued",
+            "policy": "delivered only when the agent is observed idle, nobody holds it and no person is typing"}))
+    }
+
+    fn x_queue_list(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let sid = self.x_session(name)?;
+        self.x_per(name, &sid, |per| {
+            Ok(json!({"agent": name, "items": per.queue.iter().map(|q| json!({"id": q.id, "status": q.status,
+                "queued_ms": q.queued_ms, "delivered_ms": q.delivered_ms,
+                "delivery": if q.delivered_ms.is_some() { "written_to_terminal" } else { "pending" }})).collect::<Vec<_>>(),
+                "note": "delivered means written to the terminal; it says nothing about the agent acting on it"}))
+        })
+    }
+
+    /// Delivers at most one queued reply per agent per pass. Returns whether any remain queued.
+    pub(crate) fn pump_queues(self: &Arc<Self>) -> bool {
+        let names: Vec<String> = self.x_inner(|i| {
+            i.per
+                .iter()
+                .filter(|(_, p)| p.queue.iter().any(|q| q.status == "queued"))
+                .map(|(n, _)| n.clone())
+                .collect()
+        });
+        let mut remaining = false;
+        for n in names {
+            let Ok((v, sid)) = self.x_state(&n) else {
+                self.x_inner(|i| {
+                    if let Some(p) = i.per.get_mut(&n) {
+                        p.queue
+                            .iter_mut()
+                            .filter(|q| q.status == "queued")
+                            .for_each(|q| q.status = "dropped");
+                    }
+                });
+                continue;
+            };
+            let state = v["state"].as_str().unwrap_or("unknown");
+            if state == "done" {
+                self.x_per(&n, &sid, |p| {
+                    p.queue
+                        .iter_mut()
+                        .filter(|q| q.status == "queued")
+                        .for_each(|q| q.status = "dropped");
+                });
+                continue;
+            }
+            remaining = true;
+            let Ok(s) = self.get(&sid) else { continue };
+            let human_busy = s.human_idle().is_some_and(|d| d < HUMAN_GRACE);
+            let text = self.x_per(&n, &sid, |p| {
+                if state != "idle" || human_busy || p.holder.is_some() {
+                    return None;
+                }
+                let q = p.queue.iter_mut().find(|q| q.status == "queued")?;
+                q.status = "delivered";
+                q.delivered_ms = Some(now_ms());
+                Some((q.id, q.text.clone()))
+            });
+            if let Some((id, t)) = text {
+                s.write_raw(format!("{t}\r").into_bytes());
+                self.emit(
+                    "agent.reply_delivered",
+                    json!({"agent": n, "id": id, "delivery": "written_to_terminal"}),
+                );
+            }
+        }
+        remaining
+    }
+
+    // ---------------------------------------------------------------- fan-out
+
+    fn attempt_json(self: &Arc<Self>, a: &AttemptRow) -> (Value, BTreeSet<String>) {
+        let (idx, agent, kind, wt, branch, baseline, status, error, verify, options) = a;
+        // A verification belongs to the exact tree it ran against; any later change makes it stale.
+        let verification = verify.as_ref().map(|v| {
+            let now = super::git_out(wt, &["status", "--porcelain"])
+                .ok()
+                .zip(super::git_out(wt, &["rev-parse", "HEAD"]).ok())
+                .map(|(s, h)| super::sha_hex(&[&h, &s]));
+            let mut v = v.clone();
+            v["stale"] = json!(now.as_deref() != v["tree"].as_str());
+            v
+        });
+        let state = if status == "pending" || status == "failed" {
+            None
+        } else {
+            self.x_state(agent).ok().map(|x| x.0)
+        };
+        let (observed, files) = match vcs::changes(wt, Some(baseline)) {
+            Ok(c) => {
+                let (mut add, mut del) = (0, 0);
+                for l in c.diff.lines() {
+                    if l.starts_with('+') && !l.starts_with("+++") {
+                        add += 1;
+                    } else if l.starts_with('-') && !l.starts_with("---") {
+                        del += 1;
+                    }
+                }
+                let files: BTreeSet<String> = c.files.iter().map(|(f, _)| f.clone()).collect();
+                (
+                    json!({"files": c.files.len(), "insertions": add, "deletions": del, "truncated": c.truncated, "source": "observed"}),
+                    files,
+                )
+            }
+            Err(e) => (json!({"error": e, "source": "observed"}), BTreeSet::new()),
+        };
+        let claimed = state
+            .as_ref()
+            .and_then(|v| v["reported_message"].as_str().map(String::from));
+        (
+            json!({"attempt": idx, "agent": agent, "kind": kind, "status": status, "error": error,
+            "state": state.as_ref().map(|v| json!({"value": v["state"], "source": v["source"]})),
+            "baseline": baseline, "branch": branch, "worktree": wt,
+            "options": options, "model": options.iter().find_map(|o| o["model"].as_str()),
+            "observed_changes": observed, "verification": verification, "claimed_summary": claimed.map(|c| json!({"text": c, "source": "claimed"}))}),
+            files,
+        )
+    }
+
+    fn x_fan_start(self: &Arc<Self>, p: &Value) -> CallResult {
+        let id = req_str(p, "id")?;
+        let repo = std::path::PathBuf::from(req_str(p, "repo")?);
+        let prompt = sanitize(req_str(p, "prompt")?, 8192, true);
+        if !valid_name(id) || id.len() > 20 {
+            return Err(err("invalid_params", "id must match [a-z][a-z0-9_-]{0,19}"));
+        }
+        let specs = p["attempts"]
+            .as_array()
+            .ok_or_else(|| err("invalid_params", "attempts must be a list"))?;
+        if specs.is_empty() || specs.len() > MAX_ATTEMPTS {
+            return Err(err(
+                "invalid_params",
+                format!("1..={MAX_ATTEMPTS} attempts"),
+            ));
+        }
+        let max_parallel = (p["max_parallel"].as_u64().unwrap_or(2) as usize).clamp(1, 4);
+        let base = p["base"].as_str();
+        if self.x_inner(|i| i.fans.contains_key(id) || i.fans.len() >= MAX_FANS) {
+            return Err(err("conflict", "fan id exists or too many fans"));
+        }
+        let mut attempts = vec![];
+        for (i, s) in specs.iter().enumerate() {
+            let kind = s["kind"]
+                .as_str()
+                .ok_or_else(|| err("invalid_params", "attempt kind required"))?;
+            let mut argv: Option<Vec<String>> = s["argv"].as_array().map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            });
+            // A model, effort or permission mode is validated against the manifest now, so a
+            // bad option fails the whole fan before any worktree exists.
+            let mut options = vec![];
+            if ["model", "effort", "permission"]
+                .iter()
+                .any(|k| s[k].is_string())
+            {
+                if argv.is_some() {
+                    return Err(err(
+                        "invalid_params",
+                        format!("attempt {i}: give argv or preset options, not both"),
+                    ));
+                }
+                let (a, o) = self.preset_argv(kind, s)?;
+                argv = Some(a);
+                options = o;
+            }
+            if argv.is_none() && command_for(kind).is_none() {
+                return Err(err(
+                    "invalid_params",
+                    format!("attempt {i}: unknown kind {kind}; give argv"),
+                ));
+            }
+            attempts.push((i, kind.to_string(), argv, options));
+        }
+        let mut made = vec![];
+        for (i, kind, argv, options) in attempts {
+            let nm = format!("{id}-{i}");
+            match vcs::worktree_create(&repo, &nm, base) {
+                Ok(w) => made.push(Attempt {
+                    idx: i,
+                    agent: nm,
+                    kind,
+                    argv,
+                    worktree: w.path,
+                    branch: w.branch,
+                    baseline: w.baseline,
+                    status: "pending".into(),
+                    saw_work: false,
+                    error: None,
+                    verify: None,
+                    options,
+                }),
+                Err(e) => {
+                    return Err(err(
+                        "git_failed",
+                        format!("attempt {i}: {e} (earlier worktrees kept: {})", made.len()),
+                    ));
+                }
+            }
+        }
+        for a in &made {
+            if let Ok(c) = std::fs::canonicalize(&a.worktree) {
+                self.more
+                    .live
+                    .locked()
+                    .leases
+                    .insert(c.display().to_string(), a.agent.clone());
+            }
+        }
+        self.x_inner(|i| {
+            i.fans.insert(
+                id.to_string(),
+                Fan {
+                    prompt,
+                    max_parallel,
+                    attempts: made,
+                    selected: None,
+                },
+            );
+        });
+        self.x_fan_status(&json!({"id": id}), false)
+    }
+
+    fn x_fan_status(self: &Arc<Self>, p: &Value, compare: bool) -> CallResult {
+        let id = req_str(p, "id")?;
+        // Advance: free finished slots, launch pending attempts up to the limit.
+        loop {
+            let snap = self.x_inner(|i| {
+                i.fans.get(id).map(|f| {
+                    (
+                        f.max_parallel,
+                        f.prompt.clone(),
+                        f.attempts
+                            .iter()
+                            .map(|a| (a.idx, a.agent.clone(), a.status.clone(), a.saw_work))
+                            .collect::<Vec<_>>(),
+                    )
+                })
+            });
+            let (max, prompt, list) =
+                snap.ok_or_else(|| err("not_found", format!("no fan {id}")))?;
+            let mut occupied = 0;
+            for (idx, agent, status, saw) in &list {
+                if status != "started" {
+                    continue;
+                }
+                let st = self
+                    .x_state(agent)
+                    .ok()
+                    .map(|x| x.0["state"].as_str().unwrap_or("unknown").to_string());
+                let saw_now = *saw || st.as_deref() == Some("working");
+                self.x_inner(|i| {
+                    if let Some(a) = i
+                        .fans
+                        .get_mut(id)
+                        .and_then(|f| f.attempts.iter_mut().find(|a| a.idx == *idx))
+                    {
+                        a.saw_work = saw_now;
+                    }
+                });
+                let free = match st.as_deref() {
+                    None | Some("done") => true,
+                    Some("idle") => saw_now,
+                    _ => false,
+                };
+                if !free {
+                    occupied += 1;
+                }
+            }
+            let Some((idx, _, _, _)) = list.iter().find(|x| x.2 == "pending") else {
+                break;
+            };
+            if occupied >= max {
+                break;
+            }
+            let idx = *idx;
+            let r = self.launch_attempt(id, idx, &prompt);
+            self.x_inner(|i| {
+                if let Some(a) = i
+                    .fans
+                    .get_mut(id)
+                    .and_then(|f| f.attempts.iter_mut().find(|a| a.idx == idx))
+                {
+                    match r {
+                        Ok(()) => a.status = "started".into(),
+                        Err(e) => {
+                            a.status = "failed".into();
+                            a.error = Some(e);
+                        }
+                    }
+                }
+            });
+        }
+        let Some((rows, selected, max)) = self.x_inner(|i| {
+            let f = i.fans.get(id)?;
+            Some((
+                f.attempts
+                    .iter()
+                    .map(|a| {
+                        (
+                            a.idx,
+                            a.agent.clone(),
+                            a.kind.clone(),
+                            a.worktree.clone(),
+                            a.branch.clone(),
+                            a.baseline.clone(),
+                            a.status.clone(),
+                            a.error.clone(),
+                            a.verify.clone(),
+                            a.options.clone(),
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+                f.selected.clone(),
+                f.max_parallel,
+            ))
+        }) else {
+            return Err(err("not_found", format!("no fan {id}")));
+        };
+        let mut items = vec![];
+        let mut file_sets = vec![];
+        for r in &rows {
+            let (j, files) = self.attempt_json(r);
+            items.push(j);
+            file_sets.push(files);
+        }
+        let mut out = json!({"id": id, "max_parallel": max, "attempts": items,
+            "selected": selected.map(|(a, by, at)| json!({"attempt": a, "by": by, "at_ms": at}))});
+        if compare {
+            let mut overlap = BTreeSet::new();
+            for (i, a) in file_sets.iter().enumerate() {
+                for b in file_sets.iter().skip(i + 1) {
+                    overlap.extend(a.intersection(b).cloned());
+                }
+            }
+            out["overlapping_files"] = json!(overlap);
+            out["note"] = json!(
+                "stats are observed from each worktree against its own baseline; claimed summaries are not evidence; nothing is merged or deleted by comparing"
+            );
+        }
+        Ok(out)
+    }
+
+    fn launch_attempt(self: &Arc<Self>, fan: &str, idx: usize, prompt: &str) -> Result<(), String> {
+        let (name, kind, argv, wt) = self
+            .x_inner(|i| {
+                i.fans
+                    .get(fan)
+                    .and_then(|f| f.attempts.iter().find(|a| a.idx == idx))
+                    .map(|a| {
+                        (
+                            a.agent.clone(),
+                            a.kind.clone(),
+                            a.argv.clone(),
+                            a.worktree.clone(),
+                        )
+                    })
+            })
+            .ok_or("no attempt")?;
+        let inner: Vec<String> = argv.unwrap_or_else(|| {
+            command_for(&kind)
+                .map(|c| c.iter().map(|s| s.to_string()).collect())
+                .unwrap_or_default()
+        });
+        // Each attempt runs inside its own worktree.
+        let mut wrapped: Vec<String> = vec![
+            "sh".into(),
+            "-c".into(),
+            "cd \"$0\" && exec \"$@\"".into(),
+            wt.display().to_string(),
+        ];
+        wrapped.extend(inner);
+        self.ext_call(
+            "agent.start",
+            json!({"name": name, "kind": kind, "argv": wrapped}),
+        )
+        .map_err(|e| format!("{}: {}", e.code, e.message))?;
+        self.ext_call(
+            "agent.prompt",
+            json!({"agent": name, "text": prompt, "force": true}),
+        )
+        .map_err(|e| format!("prompt: {}: {}", e.code, e.message))?;
+        Ok(())
+    }
+
+    fn x_fan_select(self: &Arc<Self>, p: &Value) -> CallResult {
+        let id = req_str(p, "id")?;
+        let attempt = p["attempt"]
+            .as_u64()
+            .ok_or_else(|| err("invalid_params", "attempt required"))?
+            as usize;
+        let by = sanitize(req_str(p, "by")?, 48, false);
+        let kept = self.x_inner(|i| {
+            let f = i
+                .fans
+                .get_mut(id)
+                .ok_or_else(|| err("not_found", format!("no fan {id}")))?;
+            if !f.attempts.iter().any(|a| a.idx == attempt) {
+                return Err(err("not_found", "no such attempt"));
+            }
+            f.selected = Some((attempt, by.clone(), now_ms()));
+            Ok(f.attempts
+                .iter()
+                .map(|a| json!({"attempt": a.idx, "worktree": a.worktree, "branch": a.branch}))
+                .collect::<Vec<_>>())
+        })?;
+        self.emit(
+            "fan.selected",
+            json!({"id": id, "attempt": attempt, "by": by}),
+        );
+        Ok(
+            json!({"id": id, "selected": attempt, "by": by, "retained": kept,
+            "note": "selection is a record only; nothing was merged and no other attempt or worktree was removed"}),
+        )
+    }
+
+    /// Runs one command in each attempt's own worktree (as a bounded job, no shell) and records
+    /// the observed result against that worktree's exact tree. Attempts are independent: one
+    /// failing or timing out says nothing about another.
+    fn x_fan_verify(self: &Arc<Self>, p: &Value) -> CallResult {
+        let id = req_str(p, "id")?;
+        let argv: Vec<String> = serde_json::from_value(p["argv"].clone())
+            .map_err(|_| err("invalid_params", "argv:[string]"))?;
+        if argv.is_empty() || argv.len() > 32 || argv.iter().any(|a| a.len() > 512) {
+            return Err(err("invalid_params", "argv: 1-32 strings"));
+        }
+        let timeout = p["timeout_ms"].as_u64().unwrap_or(60_000).min(600_000);
+        let only: Option<Vec<u64>> = p["attempts"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|x| x.as_u64()).collect());
+        let targets: Vec<(usize, std::path::PathBuf)> = self
+            .x_inner(|i| {
+                i.fans.get(id).map(|f| {
+                    f.attempts
+                        .iter()
+                        .filter(|a| a.status != "pending" && a.status != "failed")
+                        .filter(|a| only.as_ref().is_none_or(|o| o.contains(&(a.idx as u64))))
+                        .map(|a| (a.idx, a.worktree.clone()))
+                        .collect()
+                })
+            })
+            .ok_or_else(|| err("not_found", format!("no fan {id}")))?;
+        if targets.is_empty() {
+            return Err(err("nothing_to_verify", "no started attempts match"));
+        }
+        let tree = |wt: &std::path::Path| {
+            super::git_out(wt, &["status", "--porcelain"])
+                .ok()
+                .zip(super::git_out(wt, &["rev-parse", "HEAD"]).ok())
+                .map(|(s, h)| super::sha_hex(&[&h, &s]))
+        };
+        let mut results = vec![];
+        for (idx, wt) in targets {
+            let before = tree(&wt);
+            let started = self.call("job.start", json!({"argv": argv, "cwd": wt}))?;
+            let job = started["job"].as_str().unwrap_or("").to_string();
+            self.call("job.wait", json!({"job": job, "timeout_ms": timeout}))?;
+            let j = self.call("job.get", json!({"job": job}))?;
+            let after = tree(&wt);
+            let timed_out = j["state"] == "running";
+            if timed_out {
+                let _ = self.call("job.cancel", json!({"job": job}));
+            }
+            let v = json!({"argv": argv, "passed": j["state"] == "succeeded", "exit": j["exit"],
+                "job": job, "timed_out": timed_out, "source": "observed", "at_ms": now_ms(),
+                "tree": before,
+                "void": (before != after).then_some("the worktree changed while the command ran")});
+            self.x_inner(|i| {
+                if let Some(a) = i
+                    .fans
+                    .get_mut(id)
+                    .and_then(|f| f.attempts.iter_mut().find(|a| a.idx == idx))
+                {
+                    a.verify = Some(v.clone());
+                }
+            });
+            results.push(json!({"attempt": idx, "verification": v}));
+        }
+        Ok(json!({"id": id, "results": results,
+            "note": "each result is bound to that attempt's own tree; selecting an attempt never depends on it automatically"}))
+    }
+}

@@ -1,0 +1,348 @@
+//! Workspace / tab / pane model: a pure data structure, serializable for restoration.
+//! Panes reference sessions by id; the model never owns processes.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Dir {
+    /// Children side by side.
+    Right,
+    /// Children stacked.
+    Down,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InsertScheme {
+    #[default]
+    Alternating,
+    Spiral,
+    LongestSide,
+    AspectSensitive,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayoutMode {
+    #[default]
+    Bsp,
+    MasterStack,
+    Columns,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Node {
+    Pane {
+        pane: String,
+    },
+    Split {
+        dir: Dir,
+        ratio: f32,
+        a: Box<Node>,
+        b: Box<Node>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pane {
+    pub id: String,
+    pub session: String,
+    pub title: String,
+    #[serde(default)]
+    pub title_override: Option<String>,
+    #[serde(default)]
+    pub selected: bool,
+    /// Set when the pane was brought back after a daemon restart (the original process ended).
+    #[serde(default)]
+    pub note: Option<String>,
+    /// A short symbol the person chose for the pane header (up to 8 characters).
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// Last known working directory of the pane's shell (OSC 7, or the process's own on Linux);
+    /// a cold restart starts the new shell there when it still exists.
+    #[serde(default)]
+    pub cwd: Option<String>,
+}
+
+impl Tab {
+    /// An empty tab with the default layout settings.
+    pub(crate) fn blank(id: String, name: &str) -> Self {
+        Tab {
+            id,
+            name: name.into(),
+            root: None,
+            focus: None,
+            zoomed: None,
+            insert_scheme: InsertScheme::default(),
+            layout_mode: LayoutMode::Bsp,
+            master_ratio: 0.6,
+            column_width: 0.5,
+            scroll_offset: 0,
+            previous_root: None,
+            split_preselect: None,
+            gap_cells: 0,
+            focus_history: Vec::new(),
+            autobalance: None,
+            zoomed_by: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Tab {
+    pub id: String,
+    pub name: String,
+    pub root: Option<Node>,
+    pub focus: Option<String>,
+    /// A pane expanded to fill the tab.
+    pub zoomed: Option<String>,
+    #[serde(default)]
+    pub insert_scheme: InsertScheme,
+    #[serde(default)]
+    pub layout_mode: LayoutMode,
+    #[serde(default)]
+    pub master_ratio: f32,
+    #[serde(default)]
+    pub column_width: f32,
+    #[serde(default)]
+    pub scroll_offset: usize,
+    #[serde(default)]
+    pub previous_root: Option<Node>,
+    #[serde(default)]
+    pub split_preselect: Option<Dir>,
+    #[serde(default)]
+    pub gap_cells: u16,
+    /// Panes focused before the current one, oldest first (bounded).
+    #[serde(default)]
+    pub focus_history: Vec<String>,
+    /// Rebalance every split whenever panes are added or removed.
+    #[serde(default)]
+    pub autobalance: Option<bool>,
+    /// The client that zoomed the zoomed pane.
+    #[serde(default)]
+    pub zoomed_by: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Workspace {
+    pub id: String,
+    pub name: String,
+    pub tabs: Vec<Tab>,
+    pub active_tab: usize,
+    #[serde(default)]
+    pub collapsed: bool,
+    #[serde(default)]
+    pub quick_slot: Option<u8>,
+    /// Directory new shells in this workspace start in.
+    #[serde(default)]
+    pub cwd: Option<String>,
+    /// Variables added to the environment of new shells in this workspace.
+    #[serde(default)]
+    pub env: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Model {
+    pub workspaces: Vec<Workspace>,
+    pub panes: Vec<Pane>,
+    pub active_workspace: usize,
+    next: u64,
+    #[serde(default)]
+    pub templates: std::collections::BTreeMap<String, Option<Node>>,
+    #[serde(default)]
+    pub session_names: std::collections::BTreeMap<String, String>,
+    /// Tabs in the order they were shown, for back/forward (not persisted).
+    #[serde(skip)]
+    tab_history: Vec<String>,
+    #[serde(skip)]
+    tab_cursor: usize,
+    /// The template last loaded or cycled to, per tab (not persisted).
+    #[serde(skip)]
+    template_last: std::collections::BTreeMap<String, String>,
+    /// Pane ids handed out ahead of the pane (session id -> pane id), so a shell can be told
+    /// its pane at start. Taken by the next pane created for that session (not persisted).
+    #[serde(skip)]
+    reserved: std::collections::BTreeMap<String, String>,
+}
+
+const TAB_HISTORY_MAX: usize = 64;
+const FOCUS_HISTORY_MAX: usize = 32;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum LayoutError {
+    NotFound(String),
+    Invalid(String),
+}
+
+type R<T> = Result<T, LayoutError>;
+
+/// Longest tab or workspace name, in bytes (a listing of many tabs must stay under a reply).
+pub const MAX_NAME: usize = 128;
+
+/// Longest pane title, in bytes.
+pub const MAX_TITLE: usize = 256;
+
+/// Cuts `s` to at most `max` bytes on a character boundary.
+fn clamp(s: &mut String, max: usize) {
+    if s.len() > max {
+        let mut end = max;
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        s.truncate(end);
+    }
+}
+
+impl Model {
+    /// Shortens names and titles that are over their limits (a layout written before the limits
+    /// existed, or edited by hand): one over-long name could make the layout too large to list,
+    /// and a window that cannot read the layout cannot be used to fix it.
+    pub fn clamp_text(&mut self) {
+        for w in &mut self.workspaces {
+            clamp(&mut w.name, MAX_NAME);
+            for t in &mut w.tabs {
+                clamp(&mut t.name, MAX_NAME);
+            }
+        }
+        for p in &mut self.panes {
+            clamp(&mut p.title, MAX_TITLE);
+            if let Some(t) = &mut p.title_override {
+                clamp(t, MAX_TITLE);
+            }
+        }
+    }
+}
+
+/// A tab or workspace name: 1..=128 bytes, no control characters.
+pub(crate) fn check_name(name: &str) -> R<()> {
+    if name.is_empty() || name.len() > MAX_NAME || name.chars().any(char::is_control) {
+        return Err(LayoutError::Invalid(format!(
+            "name is 1..={MAX_NAME} bytes without control characters"
+        )));
+    }
+    Ok(())
+}
+
+fn nf<T>(what: &str, id: &str) -> R<T> {
+    Err(LayoutError::NotFound(format!("no {what} {id}")))
+}
+
+pub(crate) mod ext;
+mod modes;
+mod ops;
+mod templates;
+mod tree;
+mod workspace;
+
+impl Tab {
+    fn set_focus(&mut self, pane: &str) {
+        if let Some(old) = self.focus.take()
+            && old != pane
+        {
+            self.focus_history.retain(|p| p != &old);
+            self.focus_history.push(old);
+            if self.focus_history.len() > FOCUS_HISTORY_MAX {
+                self.focus_history.remove(0);
+            }
+        }
+        self.focus = Some(pane.into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn model() -> (Model, String, String, String) {
+        let mut m = Model::default();
+        let w = m.create_workspace("main");
+        let (t, p) = m.create_tab(&w, "one", "s1").unwrap();
+        (m, w, t, p)
+    }
+
+    #[test]
+    fn split_tiles_and_close_gives_space_back() {
+        let (mut m, _, t, p1) = model();
+        let p2 = m.split(&p1, Dir::Right, 0.5, "s2").unwrap();
+        let p3 = m.split(&p2, Dir::Down, 0.25, "s3").unwrap();
+        let r = m.tab_rects(&t).unwrap();
+        assert_eq!(r.len(), 3);
+        assert_eq!(r[0], (p1.clone(), [0.0, 0.0, 0.5, 1.0]));
+        assert_eq!(r[1].1, [0.5, 0.0, 0.5, 0.25]);
+        let (s, empty) = m.close_pane(&p3).unwrap();
+        assert_eq!((s.as_str(), empty), ("s3", false));
+        assert_eq!(m.tab_rects(&t).unwrap()[1].1, [0.5, 0.0, 0.5, 1.0]);
+    }
+
+    #[test]
+    fn retile_moves_existing_pane_to_edge_without_replacing_process_identity() {
+        let (mut m, _, t, p1) = model();
+        let p2 = m.split(&p1, Dir::Right, 0.5, "s2").unwrap();
+        m.retile_pane(&p1, &p2, "top").unwrap();
+        let rects = m.tab_rects(&t).unwrap();
+        assert_eq!(rects.len(), 2);
+        assert_eq!(rects[0], (p1.clone(), [0.0, 0.0, 1.0, 0.5]));
+        assert_eq!(rects[1], (p2.clone(), [0.0, 0.5, 1.0, 0.5]));
+        assert_eq!(m.panes.iter().find(|p| p.id == p1).unwrap().session, "s1");
+        assert_eq!(m.panes.iter().find(|p| p.id == p2).unwrap().session, "s2");
+        assert!(m.retile_pane(&p1, &p2, "diagonal").is_err());
+    }
+
+    #[test]
+    fn bad_input_is_rejected() {
+        let (mut m, _, _, p) = model();
+        assert!(matches!(
+            m.split(&p, Dir::Right, 0.0, "s"),
+            Err(LayoutError::Invalid(_))
+        ));
+        assert!(matches!(
+            m.split("nope", Dir::Right, 0.5, "s"),
+            Err(LayoutError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn zoom_fills_the_tab_and_restores_the_split() {
+        let (mut m, _, t, p1) = model();
+        let p2 = m.split(&p1, Dir::Right, 0.5, "s2").unwrap();
+        let tiled = m.tab_rects(&t).unwrap();
+        m.zoom(&p2, true).unwrap();
+        assert_eq!(
+            m.tab_rects(&t).unwrap(),
+            vec![(p2.clone(), [0.0, 0.0, 1.0, 1.0])]
+        );
+        m.zoom(&p2, false).unwrap();
+        assert_eq!(m.tab_rects(&t).unwrap(), tiled);
+    }
+
+    #[test]
+    fn survives_serialization() {
+        let (mut m, _, _, p) = model();
+        m.split(&p, Dir::Down, 0.3, "s2").unwrap();
+        let back: Model = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(back, m);
+    }
+
+    #[test]
+    fn closing_workspace_returns_all_its_panes() {
+        let (mut m, w, _, p) = model();
+        m.split(&p, Dir::Right, 0.5, "s2").unwrap();
+        assert_eq!(m.close_workspace(&w).unwrap().len(), 2);
+        assert!(m.panes.is_empty());
+    }
+
+    #[test]
+    fn directional_wrap_selects_opposite_edge_and_cycle_can_stop() {
+        let (mut m, _, _, p1) = model();
+        let p2 = m.split(&p1, Dir::Right, 0.5, "s2").unwrap();
+        let p3 = m.split(&p2, Dir::Right, 0.5, "s3").unwrap();
+        assert_eq!(m.focus_directional(&p3, "right", true).unwrap(), p1);
+        assert_eq!(m.cycle_focus(&p3, 1, true).unwrap(), p1);
+        assert!(matches!(
+            m.cycle_focus(&p3, 1, false),
+            Err(LayoutError::Invalid(_))
+        ));
+    }
+}

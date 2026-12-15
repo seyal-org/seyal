@@ -1,0 +1,1231 @@
+use super::compose::animation_progress;
+use super::*;
+
+#[test]
+fn agent_notifications_only_fire_for_new_blocked_or_done_states_when_unfocused() {
+    assert!(should_notify_agent_transition(
+        Some("working"),
+        "blocked",
+        false
+    ));
+    assert!(!should_notify_agent_transition(
+        Some("blocked"),
+        "blocked",
+        false
+    ));
+    assert!(!should_notify_agent_transition(
+        Some("working"),
+        "done",
+        true
+    ));
+    assert!(!should_notify_agent_transition(
+        Some("idle"),
+        "working",
+        false
+    ));
+}
+
+#[test]
+fn work_popover_labels_managed_jobs_and_observed_changes() {
+    assert_eq!(
+        work_inbox_line(&json!({"group":"blocked","kind":"agent","title":"review"})),
+        "Inbox blocked · review [agent]"
+    );
+    assert_eq!(
+        work_job_line(&json!({"job":"j1","state":"failed","exit":2})),
+        "Managed job failed · j1 · exit 2"
+    );
+    assert_eq!(
+        work_change_line(&json!(["src/main.rs", "M"])),
+        "M src/main.rs"
+    );
+}
+
+#[test]
+fn multifocus_copy_targets_only_selected_visible_panes() {
+    let views = vec![
+        PaneView {
+            pane: "p1".into(),
+            session: "s1".into(),
+            rect: [0.0, 0.0, 0.5, 1.0],
+        },
+        PaneView {
+            pane: "p2".into(),
+            session: "s2".into(),
+            rect: [0.5, 0.0, 0.5, 1.0],
+        },
+    ];
+    let layout = json!({"model":{"panes":[{"id":"p2","selected":true}]}});
+    assert_eq!(multifocus_copy_sessions(&layout, &views, "p1"), vec!["s2"]);
+    assert_eq!(
+        multifocus_copy_sessions(&json!({}), &views, "p1"),
+        vec!["s1"]
+    );
+}
+
+#[test]
+fn click_selection_supports_word_line_and_shift_extend() {
+    assert_eq!(selection_unit(1), "Cell");
+    assert_eq!(selection_unit(2), "Word");
+    assert_eq!(selection_unit(3), "Line");
+}
+
+#[test]
+fn search_preview_keeps_pane_identity_and_filters_non_panes() {
+    let results = pane_search_results(
+        json!({"results":[{"kind":"pane","title":"build","pane":"p1","tab_name":"dev","workspace_name":"repo"},{"kind":"agent","agent":"builder"}]}),
+    );
+    assert_eq!(results.len(), 1);
+    assert_eq!(search_preview(&results[0], true), "> build · dev · repo");
+}
+
+#[test]
+fn window_mode_consumes_management_keys_and_pointer_focus_respects_overlays() {
+    assert_eq!(
+        window_mode_action(&WinitKey::Character("h".into())),
+        Some("focus.left")
+    );
+    assert_eq!(
+        window_mode_action(&WinitKey::Named(NamedKey::Escape)),
+        Some("exit")
+    );
+    assert_eq!(window_mode_action(&WinitKey::Character("x".into())), None);
+    assert!(should_focus_follows_pointer(
+        true,
+        Overlay::None,
+        false,
+        false
+    ));
+    assert!(!should_focus_follows_pointer(
+        true,
+        Overlay::Palette,
+        false,
+        false
+    ));
+    assert!(!should_focus_follows_pointer(
+        true,
+        Overlay::None,
+        true,
+        false
+    ));
+    assert!(!should_focus_follows_pointer(
+        false,
+        Overlay::None,
+        false,
+        false
+    ));
+}
+
+#[test]
+fn custom_key_sequence_timeout_is_bounded() {
+    let now = Instant::now();
+    assert!(!key_sequence_expired(now, now + Duration::from_millis(899)));
+    assert!(key_sequence_expired(now, now + Duration::from_millis(900)));
+}
+
+#[test]
+fn custom_key_sequences_have_prefix_exact_and_cancelable_states() {
+    let bindings =
+        vec![json!({"default":false,"chord":"ctrl+k ctrl+c","action":"pane.balance","params":{}})];
+    assert!(matches!(
+        key_sequence_step(&bindings, "ctrl+k"),
+        KeySequenceStep::Prefix(_)
+    ));
+    assert!(matches!(
+        key_sequence_step(&bindings, "ctrl+k ctrl+c"),
+        KeySequenceStep::Exact(_)
+    ));
+    assert!(matches!(
+        key_sequence_step(&bindings, "ctrl+k ctrl+x"),
+        KeySequenceStep::None
+    ));
+}
+
+#[test]
+fn custom_key_chords_match_core_normalization_order() {
+    assert_eq!(
+        key_chord(
+            &WinitKey::Character("T".into()),
+            ModifiersState::CONTROL | ModifiersState::SHIFT
+        )
+        .as_deref(),
+        Some("ctrl+shift+t")
+    );
+    assert_eq!(
+        key_chord(
+            &WinitKey::Named(NamedKey::ArrowLeft),
+            ModifiersState::empty()
+        )
+        .as_deref(),
+        Some("left")
+    );
+}
+
+#[test]
+fn keymap_inspection_exposes_effective_bindings_and_conflicts() {
+    let rt = Runtime::new();
+    let bindings = rt.call("keys.list", json!({})).unwrap();
+    let conflicts = rt.call("keys.conflicts", json!({})).unwrap();
+    assert!(
+        bindings["bindings"]
+            .as_array()
+            .is_some_and(|v| !v.is_empty())
+    );
+    assert!(conflicts["conflicts"].as_array().is_some());
+}
+
+fn serve_for_window_tests(rt: Arc<Runtime>) -> std::path::PathBuf {
+    static SERVICES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let dir = crate::test_support::root().join(format!(
+        "win{}-{}",
+        std::process::id(),
+        SERVICES.fetch_add(1, Ordering::Relaxed)
+    ));
+    let sock = dir.join("s.sock");
+    let s = sock.clone();
+    std::thread::spawn(move || seyal_core::server::serve_with(rt, &s, &[]).unwrap());
+    for _ in 0..300 {
+        if sock.exists() {
+            return sock;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("service did not start");
+}
+
+fn screen_text_of(app: &App) -> String {
+    app.screen
+        .as_ref()
+        .map(|screen| {
+            screen
+                .rows
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|cell| cell.text.as_str())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default()
+}
+
+fn window_on(sock: &std::path::Path) -> App {
+    static WINDOWS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = WINDOWS.fetch_add(1, Ordering::Relaxed);
+    let remote =
+        backend::Remote::connect(sock.to_owned(), || {}, || {}).named(format!("window-test-{n}"));
+    let mut app = App::with_backend(None, Backend::Remote(Arc::new(remote)));
+    app.viewport_size = (800, 480);
+    app.cell = (8.0, 16.0);
+    app.setup_layout();
+    app
+}
+
+fn render_until(app: &mut App, marker: &str) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end {
+        app.force_dirty = true;
+        app.sync();
+        if screen_text_of(app).contains(marker) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    panic!("window never showed {marker}:\n{}", screen_text_of(app));
+}
+
+#[test]
+fn window_renders_a_remote_screen_and_a_new_window_sees_the_same_shells() {
+    let service = Runtime::new();
+    let sock = serve_for_window_tests(service.clone());
+    // First window: creates the layout in the service and shows a shell's output.
+    let mut first = window_on(&sock);
+    let session = first
+        .views
+        .first()
+        .map(|view| view.session.clone())
+        .expect("the window made a first pane");
+    first
+        .rt
+        .call(
+            "session.type_text",
+            json!({"session":session,"text":"echo remote-$((6*7))\n"}),
+        )
+        .unwrap();
+    render_until(&mut first, "remote-42");
+    // The window is only a client: dropping it leaves the shell running in the service.
+    drop(first);
+    assert!(service.session(&session).is_some());
+    service
+        .call(
+            "session.type_text",
+            json!({"session":session,"text":"echo while-away\n"}),
+        )
+        .unwrap();
+    // A second window finds the same pane (no new shell), with the scrollback.
+    let mut second = window_on(&sock);
+    assert_eq!(second.views.len(), 1);
+    assert_eq!(second.views[0].session, session);
+    render_until(&mut second, "while-away");
+    assert!(screen_text_of(&second).contains("remote-42"));
+    assert_eq!(
+        service
+            .call("session.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn window_sizes_the_terminal_through_the_service_and_one_window_owns_it() {
+    let service = Runtime::new();
+    let sock = serve_for_window_tests(service.clone());
+    // The size of the service's terminal, once it has settled on `want`.
+    let settles_at = |session: &str, want: (u16, u16)| {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let screen = service.session(session).unwrap().snapshot().screen;
+            let size = (screen.cols, screen.rows.len() as u16);
+            if size == want || Instant::now() > end {
+                return size;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let mut first = window_on(&sock);
+    let session = first.views[0].session.clone();
+    render_until(&mut first, "");
+    let owned = first
+        .pane_sizes
+        .values()
+        .next()
+        .copied()
+        .expect("pane sized");
+    assert_eq!(settles_at(&session, owned), owned);
+    // A second window does not fight over the size: the owner keeps it.
+    let mut second = window_on(&sock);
+    second.viewport_size = (400, 240);
+    render_until(&mut second, "");
+    let smaller = second
+        .pane_sizes
+        .values()
+        .next()
+        .copied()
+        .expect("pane sized");
+    assert_ne!(smaller, owned);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        settles_at(&session, owned),
+        owned,
+        "the owner's size stands"
+    );
+    // It can take over, as it does when it gains focus.
+    second.take_over_sizing();
+    render_until(&mut second, "");
+    assert_eq!(settles_at(&session, smaller), smaller);
+}
+
+#[test]
+fn logical_hit_testing_matches_padded_card_at_two_scales() {
+    let rect = [0.5, 0.0, 0.5, 1.0];
+    for scale in [1.0, 1.5, 2.0] {
+        let cell = ((8.5_f32 * scale).ceil(), (17.0_f32 * scale).ceil());
+        let geometry = Geometry::new(
+            ((1080.0 * scale) as u32, (675.0 * scale) as u32),
+            scale,
+            cell,
+            false,
+        );
+        let pane = geometry.pane(rect);
+        assert!(contains(pane.card, [544.0, 52.0]));
+        assert!(!contains(pane.card, [543.0, 52.0]));
+        assert_eq!(
+            geometry.terminal_cell(
+                &pane,
+                [
+                    pane.content[0] + cell.0 / scale + 1.0,
+                    pane.content[1] + 1.0
+                ]
+            ),
+            (1, 0)
+        );
+        assert_eq!((pane.content[0] * scale).fract(), 0.0);
+        assert_eq!((pane.content[1] * scale).fract(), 0.0);
+    }
+}
+
+#[test]
+fn divider_hit_testing_detects_vertical_and_horizontal_seams() {
+    let geometry = Geometry::new((1080, 675), 1.0, (8.0, 18.0), false);
+    let mut views = vec![
+        PaneView {
+            pane: "one".into(),
+            session: "s1".into(),
+            rect: [0.0, 0.0, 0.5, 1.0],
+        },
+        PaneView {
+            pane: "two".into(),
+            session: "s2".into(),
+            rect: [0.5, 0.0, 0.5, 1.0],
+        },
+    ];
+    assert_eq!(
+        geometry.divider_at(&views, [540.0, 300.0]).unwrap().axis,
+        DividerAxis::Vertical
+    );
+    assert!(geometry.divider_at(&views, [548.0, 300.0]).is_none());
+    views[0].rect = [0.0, 0.0, 1.0, 0.5];
+    views[1].rect = [0.0, 0.5, 1.0, 0.5];
+    let [_, top, _, height] = geometry.workspace;
+    assert_eq!(
+        geometry
+            .divider_at(&views, [540.0, top + height / 2.0 - 0.5])
+            .unwrap()
+            .axis,
+        DividerAxis::Horizontal
+    );
+}
+
+#[test]
+fn approvals_require_explicit_focus_and_half_second_visibility() {
+    let now = Instant::now();
+    assert!(!approval_key_enabled(
+        false,
+        Some(now - Duration::from_secs(2)),
+        now
+    ));
+    assert!(!approval_key_enabled(
+        true,
+        Some(now - Duration::from_millis(499)),
+        now
+    ));
+    assert!(approval_key_enabled(
+        true,
+        Some(now - Duration::from_millis(500)),
+        now
+    ));
+    assert!(!approval_key_enabled(true, None, now));
+}
+
+#[test]
+fn palette_filters_action_name_and_description_case_insensitively() {
+    let item = json!({"name":"pane.split","description":"Create a new pane"});
+    assert!(action_matches(&item, "new pane"));
+    assert!(action_matches(&item, "PANE.SPLIT"));
+    assert!(!action_matches(&item, "workspace"));
+}
+
+#[test]
+fn palette_selection_scrolls_into_visible_window() {
+    assert_eq!(palette_window(20, 0, 5), (0, 5));
+    assert_eq!(palette_window(20, 10, 5), (6, 5));
+    assert_eq!(palette_window(3, 10, 5), (0, 3));
+}
+
+#[test]
+fn animation_timeline_is_eased_and_bounded() {
+    let start = Instant::now();
+    assert_eq!(
+        animation_progress(start, start, Duration::from_millis(150)),
+        0.0
+    );
+    let halfway = animation_progress(
+        start,
+        start + Duration::from_millis(75),
+        Duration::from_millis(150),
+    );
+    assert!((halfway - 0.5).abs() < 0.001);
+    assert_eq!(
+        animation_progress(
+            start,
+            start + Duration::from_millis(200),
+            Duration::from_millis(150)
+        ),
+        1.0
+    );
+}
+
+#[test]
+fn param_fields_parse_optional_hints_and_values() {
+    let fields = parse_param_fields("{pane, dir:right|down, argv?:[string]}");
+    assert_eq!(fields.len(), 3);
+    assert_eq!(fields[1].hint.as_deref(), Some("right|down"));
+    assert!(fields[2].optional);
+    let nested = parse_param_fields("{manifest:{name,version,hooks:[{event,argv}]}}");
+    assert_eq!(nested.len(), 1);
+    assert_eq!(nested[0].name, "manifest");
+    assert_eq!(parse_param_value("12", Some("u16")), json!(12));
+    assert_eq!(
+        parse_param_value("a b", Some("[string]")),
+        json!(["a", "b"])
+    );
+}
+
+#[test]
+fn runtime_palette_split_smoke_asserts_layout() {
+    let rt = Runtime::new();
+    let listed = rt.call("actions.list", json!({})).unwrap();
+    assert!(
+        listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["name"] == "pane.split")
+    );
+    let ws = rt
+        .call("workspace.create", json!({"name":"Smoke"}))
+        .unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let _ = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"name":"Shell","argv":["/bin/sh","-c","exit 0"]}),
+        )
+        .unwrap();
+    let layout = rt.call("layout.get", json!({})).unwrap();
+    let pane = layout["model"]["panes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    rt.call(
+        "pane.split",
+        json!({"pane":pane,"dir":"right","argv":["/bin/sh","-c","exit 0"]}),
+    )
+    .unwrap();
+    let layout = rt.call("layout.get", json!({})).unwrap();
+    let model = &layout["model"];
+    assert_eq!(model["panes"].as_array().unwrap().len(), 2);
+    let ws = model["workspaces"][model["active_workspace"].as_u64().unwrap() as usize].clone();
+    let active = &ws["tabs"][ws["active_tab"].as_u64().unwrap() as usize];
+    assert_eq!(
+        layout["rects"][active["id"].as_str().unwrap()]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let previous = model["panes"][0]["session"].as_str().unwrap().to_owned();
+    rt.call(
+        "pane.restore",
+        json!({"pane":model["panes"][0]["id"],"argv":["/bin/sh","-c","exit 0"]}),
+    )
+    .unwrap();
+    let sessions = rt.call("session.list", json!({})).unwrap();
+    assert!(
+        !sessions
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["session"] == previous)
+    );
+}
+
+#[test]
+fn restoring_persisted_panes_allocates_fresh_distinct_sessions() {
+    let seed = Runtime::new();
+    let workspace = seed
+        .call("workspace.create", json!({"name":"Restore"}))
+        .unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    seed.call(
+        "tab.create",
+        json!({"workspace":workspace,"argv":["/bin/sh","-c","exit 0"]}),
+    )
+    .unwrap();
+    let first = seed.call("layout.get", json!({})).unwrap();
+    let pane = first["model"]["panes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    seed.call(
+        "pane.split",
+        json!({"pane":pane,"dir":"right","argv":["/bin/sh","-c","exit 0"]}),
+    )
+    .unwrap();
+    let layout = seed.call("layout.get", json!({})).unwrap();
+    let model = layout["model"].clone();
+    let path =
+        crate::test_support::root().join(format!("seyal-term-restore-{}.json", std::process::id()));
+    std::fs::write(&path, serde_json::to_vec(&model).unwrap()).unwrap();
+    drop(seed);
+    let restored = Runtime::with_state(Some(path.clone()));
+    for pane in model["panes"].as_array().unwrap().iter().rev() {
+        restored
+            .call(
+                "pane.restore",
+                json!({"pane":pane["id"],"argv":["/bin/sh","-c","exit 0"]}),
+            )
+            .unwrap();
+    }
+    let current = restored.call("layout.get", json!({})).unwrap()["model"].clone();
+    assert_ne!(current["panes"][0]["session"], model["panes"][0]["session"]);
+    assert_ne!(current["panes"][1]["session"], model["panes"][1]["session"]);
+    assert_ne!(
+        current["panes"][0]["session"],
+        current["panes"][1]["session"]
+    );
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn leader_shortcut_keys_are_stable() {
+    assert_eq!(shortcut_action("d"), Some(("pane.split", "right")));
+    assert_eq!(shortcut_action("s"), Some(("pane.split", "down")));
+    assert_eq!(shortcut_action("w"), Some(("pane.close", "")));
+    assert_eq!(
+        shortcut_action("h"),
+        Some(("pane.focus_directional", "left"))
+    );
+    assert_eq!(shortcut_action("b"), Some(("pane.balance", "")));
+    assert_eq!(shortcut_action("r"), Some(("pane.rotate_split", "")));
+    assert_eq!(shortcut_action("p"), Some(("pane.reopen", "")));
+    assert_eq!(shortcut_action("x"), Some(("pane.swap", "")));
+    assert_eq!(shortcut_action("m"), Some(("layout.master_stack", "")));
+    assert_eq!(shortcut_action("v"), Some(("pane.multifocus", "")));
+    assert_eq!(shortcut_action("u"), Some(("pane.close_others", "")));
+    assert_eq!(shortcut_action("="), Some(("pane.resize", "")));
+    assert_eq!(shortcut_action("q"), Some(("pane.reorder", "")));
+    assert_eq!(shortcut_action("?"), None);
+}
+
+#[test]
+fn links_are_scheme_limited() {
+    use super::links::{Link, classify};
+    assert_eq!(classify("https://example.invalid/a"), Link::Web);
+    assert_eq!(classify("file:///tmp/output"), Link::File);
+    assert_eq!(classify("javascript:alert(1)"), Link::Refused);
+    assert_eq!(classify("https://example.invalid/\nopen"), Link::Refused);
+}
+
+#[test]
+fn hint_opening_requires_a_web_url_hint() {
+    assert!(hint_can_open(
+        &json!({"kind":"url","text":"https://example.invalid"})
+    ));
+    assert!(!hint_can_open(&json!({"kind":"path","text":"/tmp/file"})));
+    assert!(!hint_can_open(
+        &json!({"kind":"url","text":"file:///tmp/file"})
+    ));
+    assert!(!hint_can_open(
+        &json!({"kind":"url","text":"javascript:alert(1)"})
+    ));
+}
+
+#[test]
+fn pane_drop_preview_distinguishes_center_and_edges() {
+    assert_eq!(drop_edge(0.5, 0.5), "center");
+    assert_eq!(drop_edge(0.05, 0.5), "left");
+    assert_eq!(drop_edge(0.95, 0.5), "right");
+    assert_eq!(drop_edge(0.5, 0.05), "top");
+    assert_eq!(drop_edge(0.5, 0.95), "bottom");
+}
+
+#[test]
+fn a_failed_action_call_becomes_a_notice_instead_of_a_crash() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.action("no.such.action", json!({}));
+    let (notice, _) = app.result.clone().expect("a notice is shown");
+    assert!(
+        notice.contains("no.such.action") || notice.contains(':'),
+        "{notice}"
+    );
+    // `call` degrades to an error value and the window carries on.
+    assert!(app.call("no.such.action", json!({}))["error"].is_string());
+    assert!(app.call("layout.get", json!({}))["model"].is_object());
+}
+
+#[test]
+fn routine_action_success_shows_no_toast_but_failure_does() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.note_action_result("pane.close", &json!({"closed": true}));
+    assert!(app.result.is_none());
+    app.note_action_result(
+        "pane.close",
+        &json!({"error":{"code":"x","message":"nope"}}),
+    );
+    let (notice, _) = app.result.clone().expect("failure is shown");
+    assert!(notice.contains("nope"), "{notice}");
+}
+
+#[test]
+fn popovers_do_not_print_escape_hints() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    for overlay in [Overlay::Palette, Overlay::Sessions] {
+        app.overlay = overlay;
+        let mut scene = UiScene::default();
+        popover::draw_overlay(&app, &mut scene, 900.0, 600.0);
+        for text in scene.texts() {
+            assert!(
+                !text.text.contains("Esc"),
+                "literal Esc hint in popover: {}",
+                text.text
+            );
+        }
+    }
+}
+
+fn app_with_tabs(count: usize) -> App {
+    let mut app = App::with_runtime(None, Runtime::new());
+    let tabs: Vec<Value> = (0..count)
+        .map(|i| json!({"id":format!("t{i}"),"name":"Terminal","root":{"pane":format!("p{i}")}}))
+        .collect();
+    app.last_layout = json!({"model":{"active_workspace":0,"workspaces":[{"id":"w1","name":"Work","tabs":tabs}],"panes":[]}});
+    app.tab = "t0".into();
+    app
+}
+
+#[test]
+fn the_top_bar_is_slim_and_has_no_workspace_dropdown() {
+    const { assert!(scene::TITLE_HEIGHT <= 36.0) };
+    let app = app_with_tabs(2);
+    let toolbar = Toolbar::new(&app, 1200.0);
+    // Controls live in the bar: nothing opens a workspace list from it.
+    assert!(
+        !(0..1200).any(|x| matches!(toolbar.hit([x as f32, 17.0]), Some(Tool::Sessions))),
+        "the workspace dropdown is gone"
+    );
+    for (rect, _) in toolbar.tab_slots() {
+        assert!(rect[1] + rect[3] <= scene::TITLE_HEIGHT);
+    }
+}
+
+#[test]
+fn the_active_tab_has_a_close_button_and_inactive_ones_only_on_hover() {
+    let app = app_with_tabs(3);
+    let toolbar = Toolbar::new(&app, 1200.0);
+    let slots = toolbar.tab_slots();
+    assert_eq!(slots.len(), 3);
+    let right_edge = |rect: Rect| [rect[0] + rect[2] - 15.0, rect[1] + rect[3] / 2.0];
+    assert!(matches!(
+        toolbar.hit(right_edge(slots[0].0)),
+        Some(Tool::TabClose(id)) if id == "t0"
+    ));
+    assert!(matches!(
+        toolbar.hit(right_edge(slots[1].0)),
+        Some(Tool::Tab(id)) if id == "t1"
+    ));
+    // The new-tab button follows the last tab.
+    let last = slots[2].0;
+    assert!(matches!(
+        toolbar.hit([last[0] + last[2] + 16.0, 17.0]),
+        Some(Tool::NewTab)
+    ));
+}
+
+#[test]
+fn many_tabs_keep_a_minimum_width_and_overflow_into_a_list() {
+    let app = app_with_tabs(40);
+    let toolbar = Toolbar::new(&app, 900.0);
+    let slots = toolbar.tab_slots();
+    assert!(slots.len() < 40 && !slots.is_empty());
+    assert!(slots.iter().all(|(r, _)| r[2] >= tabstrip::TAB_MIN_WIDTH));
+    let last = slots[slots.len() - 1].0;
+    assert!(matches!(
+        toolbar.hit([last[0] + last[2] + 15.0, 17.0]),
+        Some(Tool::Sessions)
+    ));
+}
+
+#[test]
+fn a_remembered_choice_skips_the_close_card_for_an_idle_pane() {
+    let (mut app, tabs) = app_with_real_tabs(2);
+    let pane = pane_of_tab(&app, &tabs[1]).expect("a pane");
+    // Asked by default.
+    app.open_confirm("pane.close", json!({"pane":pane}));
+    assert!(app.confirm.is_some());
+    app.close_confirm(false);
+    // After "Don't ask again" the same close runs without a card.
+    app.call("settings.set", json!({"key":"confirm.pane","value":false}));
+    app.open_confirm("pane.close", json!({"pane":pane}));
+    assert!(app.confirm.is_none());
+    app.refresh_layout();
+    assert!(
+        pane_of_tab(&app, &tabs[1]).is_none(),
+        "the pane was not closed"
+    );
+}
+
+#[test]
+fn closing_the_last_pane_closes_the_tab_and_the_last_tab_closes_the_window() {
+    let (mut app, tabs) = app_with_real_tabs(2);
+    let first = pane_of_tab(&app, &tabs[0]).expect("a pane");
+    app.action("pane.close", json!({"pane":first,"confirm":true}));
+    assert!(!app.close_window, "another tab remains");
+    let ids: Vec<_> = active_workspace_tabs(&app.last_layout)
+        .iter()
+        .map(|t| t["id"].clone())
+        .collect();
+    assert!(!ids.contains(&json!(tabs[0])), "the emptied tab is gone");
+    let last = pane_of_tab(&app, &tabs[1]).expect("a pane");
+    app.action("pane.close", json!({"pane":last,"confirm":true}));
+    assert!(app.close_window, "the last tab closes the window");
+}
+
+#[test]
+fn empty_tabs_are_only_reaped_when_another_tab_remains() {
+    let layout = json!({"model":{"workspaces":[
+        {"tabs":[{"id":"t1","root":null},{"id":"t2","root":{"pane":"p"}}]},
+        {"tabs":[{"id":"t3","root":null}]}
+    ]}});
+    assert_eq!(commands::empty_tabs_with_siblings(&layout), vec!["t1"]);
+    assert!(!commands::layout_is_empty(&layout));
+    let empty = json!({"model":{"workspaces":[{"tabs":[{"id":"t3","root":null}]}]}});
+    assert!(commands::layout_is_empty(&empty));
+}
+
+/// A runtime with one workspace and `count` tabs, each with one idle pane.
+fn app_with_real_tabs(count: usize) -> (App, Vec<String>) {
+    let mut app = App::with_runtime(None, Runtime::new());
+    let ws = app.call("workspace.create", json!({"name":"W"}))["workspace"]
+        .as_str()
+        .expect("workspace id")
+        .to_owned();
+    let tabs = (0..count)
+        .map(|i| {
+            app.call(
+                "tab.create",
+                json!({"workspace":ws,"name":format!("t{i}"),"argv":["/bin/sh","-c","sleep 30"]}),
+            )["tab"]
+                .as_str()
+                .expect("tab id")
+                .to_owned()
+        })
+        .collect();
+    app.refresh_layout();
+    (app, tabs)
+}
+
+fn pane_of_tab(app: &App, tab: &str) -> Option<String> {
+    active_workspace_tabs(&app.last_layout)
+        .into_iter()
+        .find(|t| t["id"] == tab)
+        .and_then(|t| t["root"]["pane"].as_str().map(str::to_owned))
+}
+
+#[test]
+fn a_new_workspace_asks_for_a_name_then_activates_with_a_terminal() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.new_workspace_prompt();
+    assert!(app.overlay == Overlay::Palette);
+    assert_eq!(app.pending_action.as_deref(), Some("workspace.create"));
+    assert_eq!(app.param_fields.len(), 1);
+    assert_eq!(app.param_fields[0].name, "name");
+    // An empty name is refused; the prompt stays.
+    app.accept_param_field();
+    assert_eq!(app.pending_action.as_deref(), Some("workspace.create"));
+    // The palette entry opens the same prompt instead of four parameter boxes.
+    app.set_overlay(Overlay::None);
+    app.start_palette_action(
+        "workspace.create".into(),
+        "{name, cwd?, env?:object, focus?}",
+    );
+    assert_eq!(app.param_fields.len(), 1);
+    // Once created, the workspace is active and holds one terminal.
+    let made = app.call("workspace.create", json!({"name":"Docs","focus":true}));
+    app.note_action_result("workspace.create", &made);
+    assert_eq!(app.active_workspace_name(), "Docs");
+    assert!(!commands::layout_is_empty(&app.last_layout));
+    assert_eq!(active_workspace_tabs(&app.last_layout).len(), 1);
+}
+
+#[test]
+fn rename_starts_from_the_current_name() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.rename_workspace_prompt();
+    assert_eq!(app.pending_action.as_deref(), Some("workspace.rename"));
+    assert_eq!(app.query, "W");
+    app.query = "Renamed".into();
+    app.accept_param_field();
+    app.refresh_layout();
+    assert_eq!(app.active_workspace_name(), "Renamed");
+}
+
+#[test]
+fn a_plugin_approval_shows_every_line_or_is_not_approvable_in_the_window() {
+    use super::popover::approval_review;
+    let detail = (0..6)
+        .map(|i| format!("hook {i}: pre-commit --arg \"{i}\""))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let request = json!({"kind":"approve","title":"Install plugin","detail":detail});
+    let tall = approval_review(&request, 1200.0, 900.0);
+    assert!(tall.reviewable);
+    assert_eq!(tall.rows.len(), 6);
+    assert_eq!(tall.rows[5], "hook 5: pre-commit --arg \"5\"");
+    // The same request in a short window: approving there is refused, not shown cut.
+    let short = approval_review(&request, 1200.0, 260.0);
+    assert!(!short.reviewable);
+    assert_eq!(short.rows.len(), 6);
+}
+
+use seyal_core::runtime::Runtime;
+
+fn app_with_requests(list: serde_json::Value) -> App {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    app.pending_requests = list.as_array().cloned().unwrap_or_default();
+    app.attention_focused = true;
+    app.attention_shown_at = Some(Instant::now() - Duration::from_secs(60));
+    app
+}
+
+/// A key that answers the request first in line, at `at`: what the key handler asks.
+fn y_at(app: &App, at: Instant) -> Option<bool> {
+    approval_answer("y", true, app.attention_focused, app.attention_shown_at, at)
+}
+
+#[test]
+fn answering_a_prompt_or_a_pick_restarts_the_wait_for_the_approval_behind_it() {
+    // Type ahead: `y` right after the Enter that answered a prompt must not approve the next one.
+    for kind in ["prompt", "pick"] {
+        let mut app = app_with_requests(json!([
+            {"id":"q1","kind":kind,"status":"pending"},
+            {"id":"a1","kind":"approve","status":"pending"}
+        ]));
+        app.drop_request("q1");
+        assert_eq!(app.eligible_request().unwrap()["id"], "a1");
+        assert_eq!(y_at(&app, Instant::now()), None, "{kind}: an immediate y");
+        assert_eq!(
+            y_at(&app, Instant::now() + Duration::from_millis(600)),
+            Some(true)
+        );
+    }
+}
+
+#[test]
+fn reloading_the_list_restarts_the_wait_when_another_request_comes_to_the_front() {
+    // Leader+A and the attention button clear the dismissed set and reload the list.
+    let mut app = app_with_requests(json!([{"id":"a1","kind":"approve","status":"pending"}]));
+    app.dismissed_approvals.insert("a1".into());
+    app.pending_requests = vec![
+        json!({"id":"a1","kind":"approve","status":"pending"}),
+        json!({"id":"a2","kind":"approve","status":"pending"}),
+    ];
+    // a2 is first in line while a1 stays dismissed; clearing the dismissal brings a1 forward.
+    assert_eq!(app.eligible_request().unwrap()["id"], "a2");
+    app.attention_shown_at = Some(Instant::now() - Duration::from_secs(60));
+    app.replace_pending(|a| a.dismissed_approvals.clear());
+    assert_eq!(app.eligible_request().unwrap()["id"], "a1");
+    assert_eq!(y_at(&app, Instant::now()), None);
+    // The same request staying in front keeps its time.
+    app.attention_shown_at = Some(Instant::now() - Duration::from_secs(60));
+    app.replace_pending(|a| {
+        a.pending_requests
+            .push(json!({"id":"a3","kind":"approve","status":"pending"}))
+    });
+    assert_eq!(y_at(&app, Instant::now()), Some(true));
+}
+
+#[test]
+fn what_was_selected_or_typed_for_one_request_never_reaches_the_next() {
+    // (a) pick A answered with Enter, then Enter again (a second press or a key repeat): B is in
+    // front with A's highlighted option, and must neither keep it nor answer at once.
+    let mut app = app_with_requests(json!([
+        {"id":"p1","kind":"pick","options":["x","y","z"],"status":"pending"},
+        {"id":"p2","kind":"pick","options":["x","y","z"],"status":"pending"}
+    ]));
+    app.selected = 2;
+    app.drop_request("p1");
+    assert_eq!(app.eligible_request().unwrap()["id"], "p2");
+    assert_eq!(
+        app.selected, 0,
+        "A's highlighted option does not carry over"
+    );
+    let now = Instant::now();
+    assert!(
+        !answer_enabled(false, true, app.attention_shown_at, now),
+        "the first Enter on B"
+    );
+    assert!(
+        !answer_enabled(true, true, Some(now - Duration::from_secs(60)), now),
+        "a key repeat"
+    );
+    assert!(answer_enabled(
+        false,
+        true,
+        app.attention_shown_at,
+        now + Duration::from_millis(600)
+    ));
+    // (b) text typed into prompt A, then A is answered elsewhere and a refresh brings prompt B
+    // to the front: the text is dropped, not submitted to B.
+    let mut app = app_with_requests(json!([
+        {"id":"q1","kind":"prompt","status":"pending"},
+        {"id":"q2","kind":"prompt","status":"pending"}
+    ]));
+    app.attention_query = "typed for q1".into();
+    app.replace_pending(|a| a.pending_requests.retain(|r| r["id"] != "q1"));
+    assert_eq!(app.eligible_request().unwrap()["id"], "q2");
+    assert!(app.attention_query.is_empty());
+    assert!(!answer_enabled(
+        false,
+        true,
+        app.attention_shown_at,
+        Instant::now()
+    ));
+    // The same request staying in front keeps what was typed.
+    app.attention_query = "typed for q2".into();
+    app.replace_pending(|a| {
+        a.pending_requests
+            .push(json!({"id":"q3","kind":"prompt","status":"pending"}))
+    });
+    assert_eq!(app.attention_query, "typed for q2");
+}
+
+#[test]
+fn escape_and_a_script_refresh_go_through_the_same_mutation_point() {
+    let mut app = app_with_requests(json!([
+        {"id":"a1","kind":"approve","status":"pending"},
+        {"id":"a2","kind":"approve","status":"pending"}
+    ]));
+    // Escape dismisses a1: a2 comes to the front and starts its own wait.
+    app.replace_pending(|a| {
+        a.dismissed_approvals.insert("a1".into());
+    });
+    assert_eq!(app.eligible_request().unwrap()["id"], "a2");
+    assert_eq!(y_at(&app, Instant::now()), None);
+}
+
+#[test]
+fn an_approval_can_be_answered_only_after_a_frame_showed_it_for_the_wait_and_closing_forgets_it() {
+    let mut app = app_with_requests(json!([{"id":"a1","kind":"approve","status":"pending"}]));
+    let now = Instant::now();
+    // Never drawn: not answerable, whatever the timers say.
+    assert!(!app.drawn_long_enough("a1", now + Duration::from_secs(60)));
+    *app.drawn_approval.borrow_mut() = Some(("a1".into(), now));
+    assert!(
+        !app.drawn_long_enough("a1", now + Duration::from_millis(100)),
+        "the wait runs from the first frame"
+    );
+    assert!(app.drawn_long_enough("a1", now + Duration::from_millis(600)));
+    assert!(
+        !app.drawn_long_enough("a2", now + Duration::from_secs(60)),
+        "another request was not drawn"
+    );
+    // Closing the popover forgets what was drawn: a reopened one must be drawn again.
+    app.set_overlay(Overlay::Attention);
+    app.set_overlay(Overlay::None);
+    assert!(app.drawn_approval.borrow().is_none());
+}
+
+#[test]
+fn a_frame_whose_approval_text_was_cut_by_the_renderer_cannot_be_answered() {
+    let app = app_with_requests(json!([{"id":"a1","kind":"approve","status":"pending"}]));
+    let now = Instant::now();
+    *app.drawn_approval.borrow_mut() = Some(("a1".into(), now));
+    app.note_frame_clipped(false);
+    assert!(app.drawn_long_enough("a1", now + Duration::from_secs(60)));
+    app.note_frame_clipped(true);
+    assert!(!app.drawn_long_enough("a1", now + Duration::from_secs(60)));
+}
+
+// ---- listings through the window's local backend (F19) ------------------------------------
+
+fn app_with_pending_requests(n: usize) -> (App, Arc<Runtime>) {
+    let rt = Runtime::new();
+    let detail = "d".repeat(16_000);
+    for i in 0..n {
+        rt.call(
+            "request.create",
+            json!({"kind": "approve", "title": format!("r{i}"), "detail": detail}),
+        )
+        .unwrap();
+    }
+    (App::with_runtime(None, rt.clone()), rt)
+}
+
+/// 100 pending requests with the largest detail are 1.6 MB: the window still reads them (a page at
+/// a time), shows one with its detail whole, and counts them all on the badge.
+#[test]
+fn the_window_reads_many_large_pending_requests_and_counts_them_all() {
+    let (mut app, _rt) = app_with_pending_requests(100);
+    app.refresh_pending();
+    assert!(!app.pending_requests.is_empty(), "no request was read");
+    assert_eq!(app.pending_total, 100);
+    assert!(app.attention_count() >= 100);
+    let shown = app.eligible_request().expect("one to show");
+    assert_eq!(shown["detail"].as_str().unwrap().len(), 16_000);
+}
+
+/// Dismissing every request on the first page must not hide the ones behind it.
+#[test]
+fn dismissed_requests_do_not_hide_the_pages_behind_them() {
+    let (mut app, _rt) = app_with_pending_requests(100);
+    app.refresh_pending();
+    let first_page: Vec<String> = app
+        .pending_requests
+        .iter()
+        .map(|r| r["id"].as_str().unwrap().to_string())
+        .collect();
+    assert!(first_page.len() < 100);
+    app.dismissed_approvals.extend(first_page.iter().cloned());
+    app.refresh_pending();
+    let next = app
+        .eligible_request()
+        .expect("a request behind the dismissed page");
+    assert!(!first_page.contains(&next["id"].as_str().unwrap().to_string()));
+}
+
+/// The work overlay asks for the 30 inbox rows it shows; with a full store the unpaged call would
+/// be `too_large` and the overlay would claim there is nothing.
+#[test]
+fn the_work_overlay_shows_its_rows_with_a_full_task_store() {
+    let rt = Runtime::new();
+    for i in 0..4096 {
+        let t = rt
+            .call(
+                "task.create",
+                json!({"title": format!("t{i}"), "prompt": "p".repeat(200)}),
+            )
+            .unwrap();
+        rt.call(
+            "task.block",
+            json!({"id": t["id"], "reason": "waiting", "actor": "me"}),
+        )
+        .unwrap();
+    }
+    let mut app = App::with_runtime(None, rt);
+    app.work_page = 0;
+    app.refresh_work_page();
+    let inbox = app
+        .work_rows
+        .iter()
+        .filter(|r| !r.contains("No recent inbox"))
+        .count();
+    assert_eq!(inbox, 30, "{:?}", app.work_rows);
+}
+
+/// The local backend answers like the socket: an oversized reply is the typed `too_large` (the
+/// window's `call` shows it as an error value), not an unbounded in-process answer.
+#[test]
+fn the_local_backend_applies_the_reply_class() {
+    let rt = Runtime::new();
+    for i in 0..2000 {
+        rt.call(
+            "task.create",
+            json!({"title": format!("t{i}"), "prompt": "p".repeat(200)}),
+        )
+        .unwrap();
+    }
+    let app = App::with_runtime(None, rt);
+    let e = app.rt.call("task.list", json!({})).unwrap_err();
+    assert_eq!(e.code, "too_large");
+}
+
+/// A layout that cannot be read is not an empty one: no workspace is created over it.
+#[test]
+fn an_unreadable_layout_creates_nothing_and_says_so() {
+    let rt = Runtime::new();
+    let mut app = App::with_runtime(None, rt.clone());
+    rt.shutdown(Duration::from_secs(2));
+    app.workspace = "keep".into();
+    app.setup_layout();
+    assert_eq!(app.workspace, "keep");
+    // The notice stays (it is not a two-second toast) and names the remedy.
+    let notice = app.layout_notice.clone().expect("a notice");
+    assert!(notice.contains("Could not read the layout"), "{notice}");
+    assert!(
+        notice.contains("restart") && notice.contains("layout.json"),
+        "{notice}"
+    );
+}
+
+/// The snapshot driver fills in the focused pane for `pane.*` steps that declare one and leaves
+/// `pane.reopen` (which takes none) alone.
+#[test]
+fn the_snapshot_driver_adds_the_pane_only_where_an_action_takes_one() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.focused = "p9".into();
+    let mut reopen = json!({});
+    snapshot_cli::default_pane(&app, "pane.reopen", &mut reopen);
+    assert!(reopen.get("pane").is_none(), "{reopen}");
+    let mut focus = json!({});
+    snapshot_cli::default_pane(&app, "pane.focus", &mut focus);
+    assert_eq!(focus["pane"], "p9");
+    let mut given = json!({"pane": "p1"});
+    snapshot_cli::default_pane(&app, "pane.focus", &mut given);
+    assert_eq!(given["pane"], "p1", "a pane the script names is kept");
+    let mut other = json!({});
+    snapshot_cli::default_pane(&app, "session.list", &mut other);
+    assert!(other.get("pane").is_none());
+}
+
+/// 120 approvals whose details are the largest allowed and four bytes a character: a page holds
+/// only a few of them, so the first 110 dismissed ones span far more pages than any fixed page
+/// count would cover. The window must still find the first one it can show, and count them all.
+#[test]
+fn dismissing_many_large_approvals_never_hides_the_rest() {
+    let rt = Runtime::new();
+    let detail = "\u{1D11E}".repeat(16_000);
+    let mut ids = vec![];
+    for i in 0..120 {
+        let r = rt
+            .call(
+                "request.create",
+                json!({"kind": "approve", "title": format!("r{i}"), "detail": detail}),
+            )
+            .unwrap();
+        ids.push(r["id"].as_str().unwrap().to_string());
+    }
+    let mut app = App::with_runtime(None, rt);
+    app.dismissed_approvals.extend(ids[..110].iter().cloned());
+    app.refresh_pending();
+    let shown = app.eligible_request().expect("one of the last ten");
+    assert!(ids[110..].contains(&shown["id"].as_str().unwrap().to_string()));
+    assert_eq!(app.pending_total, 120);
+    assert!(app.attention_count() >= 120);
+}
+
+/// Answering a request here lowers the badge at once (the next read confirms it).
+#[test]
+fn answering_a_request_lowers_the_badge_count() {
+    let (mut app, _rt) = app_with_pending_requests(30);
+    app.refresh_pending();
+    assert_eq!(app.pending_total, 30);
+    let id = app.pending_requests[0]["id"].as_str().unwrap().to_string();
+    app.drop_request(&id);
+    assert_eq!(app.pending_total, 29);
+    // A request that was not in the list changes nothing.
+    app.drop_request("nope");
+    assert_eq!(app.pending_total, 29);
+}
+
+/// The window's reload paths (Leader+A, the attention button, answering) read through the same
+/// paging: 100 large requests still show approvals, none of them fails as `too_large`.
+#[test]
+fn reloading_and_replacing_the_pending_list_still_shows_approvals_when_the_store_is_large() {
+    let (mut app, _rt) = app_with_pending_requests(100);
+    app.reload_pending(true);
+    assert!(
+        !app.pending_requests.is_empty(),
+        "nothing to approve: the list read failed"
+    );
+    assert_eq!(app.pending_total, 100);
+    let first = app.eligible_request().expect("one to show")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // Answer it through the same helper the key handler uses: the next one comes up, with its
+    // own wait, and the reload that follows keeps working.
+    app.attention_shown_at = Some(Instant::now() - Duration::from_secs(60));
+    app.drop_request(&first);
+    assert_ne!(app.eligible_request().unwrap()["id"], first.as_str());
+    assert!(!answer_enabled(
+        false,
+        true,
+        app.attention_shown_at,
+        Instant::now()
+    ));
+    app.replace_pending(|a| a.refresh_pending());
+    assert!(!app.pending_requests.is_empty());
+    app.reload_pending(false);
+    assert!(app.eligible_request().is_some());
+}

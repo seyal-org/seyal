@@ -1,0 +1,244 @@
+//! Keys and mouse parity: the actions behind font zoom, tab broadcast, scrolling and the jump.
+mod common;
+
+use serde_json::json;
+use seyal_core::runtime::Runtime;
+
+fn two_panes(rt: &std::sync::Arc<Runtime>) -> (String, String, String) {
+    let ws = rt.call("workspace.create", json!({"name":"keys"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let first = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    let a = first["pane"].as_str().unwrap().to_owned();
+    let b = rt
+        .call(
+            "pane.split",
+            json!({"pane":a,"dir":"right","argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap()["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (first["tab"].as_str().unwrap().to_owned(), a, b)
+}
+
+fn selected(rt: &std::sync::Arc<Runtime>) -> Vec<String> {
+    rt.call("layout.get", json!({})).unwrap()["model"]["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["selected"] == true)
+        .map(|p| p["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn font_zoom_changes_and_persists_the_font_size_within_bounds() {
+    let rt = Runtime::new();
+    let size = |r: &std::sync::Arc<Runtime>| {
+        r.call("settings.get", json!({"key":"term.font_size"}))
+            .unwrap()["value"]
+            .as_i64()
+            .unwrap()
+    };
+    let start = size(&rt);
+    assert_eq!(
+        rt.call("font.adjust", json!({"step":"in"})).unwrap()["size"],
+        start + 1
+    );
+    assert_eq!(size(&rt), start + 1);
+    rt.call("font.adjust", json!({"step":"out"})).unwrap();
+    rt.call("font.adjust", json!({"step":"out"})).unwrap();
+    assert_eq!(size(&rt), start - 1);
+    assert_eq!(
+        rt.call("font.adjust", json!({"step":"reset"})).unwrap()["size"],
+        14
+    );
+    for _ in 0..80 {
+        rt.call("font.adjust", json!({"step":"in"})).unwrap();
+    }
+    assert_eq!(size(&rt), 72);
+    assert_eq!(
+        rt.call("font.adjust", json!({"step":"in"})).unwrap()["changed"],
+        false
+    );
+    assert!(rt.call("font.adjust", json!({"step":"huge"})).is_err());
+}
+
+#[test]
+fn tab_broadcast_selects_every_pane_and_toggles_back() {
+    let rt = Runtime::new();
+    let (tab, a, b) = two_panes(&rt);
+    assert!(selected(&rt).is_empty());
+    let on = rt.call("tab.broadcast", json!({})).unwrap();
+    assert_eq!(on["broadcast"], true);
+    assert_eq!(on["tab"], tab);
+    let mut got = selected(&rt);
+    got.sort();
+    let mut want = vec![a.clone(), b.clone()];
+    want.sort();
+    assert_eq!(got, want);
+    let off = rt.call("tab.broadcast", json!({})).unwrap();
+    assert_eq!(off["broadcast"], false);
+    assert!(selected(&rt).is_empty());
+    rt.call("tab.broadcast", json!({"on":true})).unwrap();
+    assert_eq!(selected(&rt).len(), 2);
+    assert!(rt.call("tab.broadcast", json!({"tab":"nope"})).is_err());
+}
+
+#[test]
+fn session_scroll_validates_its_motion_and_attention_jump_reports_none() {
+    let rt = Runtime::new();
+    let (_, a, _) = two_panes(&rt);
+    let session = rt.call("layout.get", json!({})).unwrap()["model"]["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == a)
+        .unwrap()["session"]
+        .clone();
+    for ok in [
+        json!({"session":session,"lines":-3}),
+        json!({"session":session,"pages":1}),
+        json!({"session":session,"to":"top"}),
+        json!({"session":session,"to":"bottom"}),
+    ] {
+        rt.call("session.scroll", ok).unwrap();
+    }
+    assert!(
+        rt.call("session.scroll", json!({"session":session}))
+            .is_err()
+    );
+    assert!(
+        rt.call(
+            "session.scroll",
+            json!({"session":session,"lines":1,"to":"top"})
+        )
+        .is_err()
+    );
+    assert_eq!(
+        rt.call("attention.jump", json!({})).unwrap()["jumped"],
+        false
+    );
+}
+
+#[test]
+fn link_at_finds_urls_osc8_and_existing_files_and_refuses_other_schemes() {
+    let rt = Runtime::new();
+    let script = "printf 'see https://example.test/a, and /tmp ok\\n'; \
+        printf '\\033]8;;https://osc.test/x\\033\\\\label\\033]8;;\\033\\\\ \\033]8;;javascript:alert(1)\\033\\\\bad\\033]8;;\\033\\\\\\n'; \
+        printf 'none /no/such/path\\n'; sleep 20";
+    let s = rt
+        .call("session.create", json!({"argv":["/bin/sh","-c",script]}))
+        .unwrap()["session"]
+        .clone();
+    rt.call(
+        "session.wait",
+        json!({"session":s,"contains":"/no/such/path","timeout_ms":10000}),
+    )
+    .unwrap();
+    let at = |x: u16, y: u16| {
+        rt.call("session.link_at", json!({"session":s,"x":x,"y":y}))
+            .unwrap()
+    };
+    let url = at(8, 0);
+    assert_eq!(url["url"], "https://example.test/a");
+    assert_eq!(url["valid"], true);
+    assert_eq!(url["spans"][0]["x"], 4);
+    assert_eq!(url["spans"][0]["len"], 22);
+    let file = at(33, 0);
+    assert_eq!(file["url"], "file:///tmp");
+    assert_eq!(file["kind"], "file");
+    let osc = at(2, 1);
+    assert_eq!(osc["url"], "https://osc.test/x");
+    assert_eq!(osc["kind"], "osc8");
+    assert_eq!(osc["spans"][0]["x"], 0);
+    assert_eq!(osc["spans"][0]["len"], 5);
+    let bad = at(7, 1);
+    assert_eq!(bad["valid"], false, "{bad}");
+    assert!(at(7, 2)["url"].is_null());
+    assert!(at(0, 0)["url"].is_null());
+}
+
+#[test]
+fn break_out_moves_a_pane_to_its_own_tab_and_keeps_the_session() {
+    let rt = Runtime::new();
+    let (tab, a, b) = two_panes(&rt);
+    let session_of = |pane: &str| {
+        rt.call("layout.get", json!({})).unwrap()["model"]["panes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == pane)
+            .unwrap()["session"]
+            .clone()
+    };
+    let before = session_of(&b);
+    let out = rt.call("pane.break_out", json!({"pane":b})).unwrap();
+    let new_tab = out["tab"].as_str().unwrap();
+    assert_ne!(new_tab, tab);
+    assert_eq!(session_of(&b), before);
+    let layout = rt.call("layout.get", json!({})).unwrap();
+    assert_eq!(layout["rects"][new_tab].as_array().unwrap().len(), 1);
+    assert_eq!(layout["rects"][tab.as_str()].as_array().unwrap().len(), 1);
+    assert_eq!(layout["rects"][tab.as_str()][0]["pane"], a);
+    // The new tab is the shown one, and a lone pane cannot be broken out again.
+    let err = rt.call("pane.break_out", json!({"pane":b})).unwrap_err();
+    assert_eq!(err.code, "invalid_params");
+}
+
+#[test]
+fn foreground_names_the_program_in_front_of_the_shell() {
+    let rt = Runtime::new();
+    let ws = rt.call("workspace.create", json!({"name":"fg"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-i"]}),
+        )
+        .unwrap();
+    let session = rt.call("layout.get", json!({})).unwrap()["model"]["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == tab["pane"])
+        .unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let fg = || {
+        rt.call("session.foreground", json!({"session":session}))
+            .unwrap()
+    };
+    assert_eq!(fg()["running"], false, "a shell at its prompt");
+    rt.call(
+        "session.type_text",
+        json!({"session":session,"text":"sleep 30\n"}),
+    )
+    .unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while fg()["running"] != true {
+        assert!(std::time::Instant::now() < end, "sleep never showed up");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(fg()["name"], "sleep");
+    rt.call(
+        "session.send_key",
+        json!({"session":session,"key":"c","ctrl":true}),
+    )
+    .unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while fg()["running"] != false {
+        assert!(std::time::Instant::now() < end, "sleep never ended");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}

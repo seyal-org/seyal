@@ -1,0 +1,394 @@
+use super::*;
+
+fn accessible_test_pane(screen: Screen) -> AccessiblePane {
+    AccessiblePane {
+        id: "pane-1".into(),
+        screen: Arc::new(screen),
+        header: [10.0, 20.0, 350.0, 29.0],
+        zoomed: false,
+        title: "Shell".into(),
+        tab: "Terminal".into(),
+        agent: None,
+    }
+}
+
+#[test]
+fn accessibility_tree_has_window_pane_controls_and_visible_rows() {
+    let screen = Screen {
+        cols: 4,
+        rows: vec![vec![Cell {
+            text: "test".into(),
+            ..Default::default()
+        }]],
+        ..Default::default()
+    };
+    let mut ids = AccessibilityIds::default();
+    let update = accessibility_tree(
+        &mut ids,
+        &[accessible_test_pane(screen)],
+        "pane-1",
+        2.0,
+        AccessibleOverlay::None,
+        "",
+        AccessibleLists {
+            panels: &[],
+            tabs: &[],
+        },
+    );
+    assert_eq!(update.nodes[0].1.role(), Role::Window);
+    assert_eq!(update.nodes[1].1.role(), Role::Pane);
+    for (i, control) in PaneControl::ALL.into_iter().enumerate() {
+        let (id, button) = &update.nodes[2 + i];
+        assert_eq!(button.role(), Role::Button);
+        assert_eq!(button.label(), Some(control.label(false)));
+        assert!(button.supports_action(Action::Click));
+        let bounds = button.bounds().unwrap();
+        assert_eq!((bounds.width(), bounds.height()), (48.0, 48.0));
+        assert_eq!(ids.pane_control(*id), Some(("pane-1", control)));
+    }
+    assert_eq!(update.nodes[6].1.role(), Role::TextRun);
+    let taller = Screen {
+        cols: 4,
+        rows: vec![vec![Cell::default(); 4]; 80],
+        ..Default::default()
+    };
+    let next = accessibility_tree(
+        &mut ids,
+        &[accessible_test_pane(taller)],
+        "pane-1",
+        2.0,
+        AccessibleOverlay::None,
+        "",
+        AccessibleLists {
+            panels: &[],
+            tabs: &[],
+        },
+    );
+    assert_eq!(next.nodes[1].0, update.nodes[1].0);
+    assert_eq!(next.nodes.last().unwrap().0, update.nodes.last().unwrap().0);
+    assert!(
+        next.nodes[..next.nodes.len() - 1]
+            .iter()
+            .all(|node| node.0 != NodeId::from(1u64))
+    );
+}
+
+#[test]
+fn announcements_skip_trailing_blank_terminal_rows() {
+    let screen = Screen {
+        cols: 5,
+        rows: vec![
+            vec![Cell {
+                text: "hello".into(),
+                ..Default::default()
+            }],
+            vec![Cell::default()],
+        ],
+        ..Default::default()
+    };
+    assert_eq!(latest_nonempty_line(&screen).as_deref(), Some("hello"));
+}
+
+#[test]
+fn pending_announcement_has_a_deadline_wake() {
+    let last = Instant::now();
+    assert_eq!(
+        announcement_flush_deadline(last, true),
+        Some(last + Duration::from_millis(500))
+    );
+    assert_eq!(announcement_flush_deadline(last, false), None);
+}
+
+#[test]
+fn throttled_output_is_queued_until_deadline_then_published() {
+    let last = Instant::now();
+    let delayed = last + Duration::from_millis(100);
+    let (current, pending, timestamp) =
+        throttle_announcement("old", None, last, "new".into(), delayed);
+    assert_eq!(current, "old");
+    assert_eq!(pending.as_deref(), Some("new"));
+    assert_eq!(timestamp, last);
+
+    let ready = last + Duration::from_millis(500);
+    let (current, pending, timestamp) =
+        throttle_announcement(&current, pending, timestamp, "new".into(), ready);
+    assert_eq!(current, "new");
+    assert!(pending.is_none());
+    assert_eq!(timestamp, ready);
+}
+
+#[test]
+fn cursor_index_is_bounded_by_trimmed_text_and_skips_wide_spacer_cells() {
+    let row = vec![
+        Cell {
+            text: "界".into(),
+            ..Default::default()
+        },
+        Cell::default(),
+        Cell {
+            text: " ".into(),
+            ..Default::default()
+        },
+        Cell {
+            text: " ".into(),
+            ..Default::default()
+        },
+    ];
+    let visible = "界";
+    assert_eq!(text_index_at_cell(&row, 4).min(visible.chars().count()), 1);
+}
+
+fn screen_with(text: &str) -> Screen {
+    Screen {
+        cols: 8,
+        rows: vec![vec![Cell {
+            text: text.into(),
+            ..Default::default()
+        }]],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn tabs_are_a_tab_list_with_selection_and_the_pane_states_its_place_focus_zoom_and_agent() {
+    let mut pane = accessible_test_pane(screen_with("x"));
+    pane.zoomed = true;
+    pane.title = "build".into();
+    pane.tab = "work".into();
+    pane.agent = Some("claude needs you".into());
+    let tabs = [
+        AccessibleTab {
+            key: "t1".into(),
+            label: "work".into(),
+            selected: true,
+            agent: Some("needs you"),
+        },
+        AccessibleTab {
+            key: "t2".into(),
+            label: "notes".into(),
+            selected: false,
+            agent: None,
+        },
+    ];
+    let mut ids = AccessibilityIds::default();
+    let update = accessibility_tree(
+        &mut ids,
+        &[pane],
+        "pane-1",
+        1.0,
+        AccessibleOverlay::None,
+        "",
+        AccessibleLists {
+            panels: &[],
+            tabs: &tabs,
+        },
+    );
+    let root = &update.nodes[0].1;
+    let list_id = root.children()[0];
+    let list = &update
+        .nodes
+        .iter()
+        .find(|(id, _)| *id == list_id)
+        .unwrap()
+        .1;
+    assert_eq!((list.role(), list.label()), (Role::TabList, Some("Tabs")));
+    let found: Vec<_> = list
+        .children()
+        .iter()
+        .map(|id| &update.nodes.iter().find(|(n, _)| n == id).unwrap().1)
+        .map(|n| {
+            (
+                n.role(),
+                n.label().unwrap(),
+                n.is_selected(),
+                n.description(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (Role::Tab, "work", Some(true), Some("Agent needs you")),
+            (Role::Tab, "notes", Some(false), None)
+        ]
+    );
+    assert!(list.children().iter().all(|id| {
+        let n = &update.nodes.iter().find(|(x, _)| x == id).unwrap().1;
+        n.supports_action(Action::Click) && ids.tab_of_node(*id).is_some()
+    }));
+    let pane = &update.nodes[1].1;
+    assert_eq!(pane.role(), Role::Pane);
+    assert_eq!(
+        pane.description(),
+        Some("Title build. In tab work. Focused. Zoomed. Agent claude needs you")
+    );
+    assert_eq!(update.focus, update.nodes[1].0);
+}
+
+#[test]
+fn text_from_programs_reaches_the_reader_with_no_raw_bidi_zero_width_or_control_characters() {
+    let hostile = "a\u{202e}b\u{200b}c\u{1b}d\u{2066}e\u{feff}f";
+    let mut pane = accessible_test_pane(screen_with(hostile));
+    pane.title = hostile.into();
+    pane.tab = hostile.into();
+    pane.agent = Some(hostile.into());
+    let tab = AccessibleTab {
+        key: "t1".into(),
+        label: hostile.into(),
+        selected: true,
+        agent: None,
+    };
+    let panel = panels::AccessiblePanel {
+        id: 900,
+        label: hostile.into(),
+        rows: vec![(901, hostile.into(), false)],
+    };
+    let mut ids = AccessibilityIds::default();
+    let update = accessibility_tree(
+        &mut ids,
+        &[pane],
+        "pane-1",
+        1.0,
+        AccessibleOverlay::Attention {
+            approval_text: hostile,
+            approvable: true,
+            focused: false,
+        },
+        hostile,
+        AccessibleLists {
+            panels: &[panel],
+            tabs: &[tab],
+        },
+    );
+    // A confirm card about a pane a program titled.
+    let layout = json!({"model": {"panes": [
+        {"id": "p1", "session": "s1", "title": "terminal", "title_override": hostile}],
+        "workspaces": [{"id": "w1", "name": "W", "tabs": [
+        {"id": "t1", "name": "main", "root": {"type": "pane", "pane": "p1"}}]}]}});
+    let running = |_: &str| Some(hostile.to_owned());
+    let card = confirm::describe(
+        "pane.close",
+        &json!({"pane": "p1"}),
+        &layout,
+        &running,
+        &|_: &Value| None,
+    );
+    let confirm_update = accessibility_tree(
+        &mut AccessibilityIds::default(),
+        &[],
+        "",
+        1.0,
+        AccessibleOverlay::Confirm(&card),
+        "",
+        AccessibleLists {
+            panels: &[],
+            tabs: &[],
+        },
+    );
+    let bad = |s: &str| {
+        s.chars().any(|c| {
+            c.is_control() || matches!(c, '\u{200b}' | '\u{202e}' | '\u{2066}' | '\u{feff}')
+        })
+    };
+    let mut checked = 0;
+    for (_, node) in update.nodes.iter().chain(&confirm_update.nodes) {
+        for text in [node.label(), node.value(), node.description()]
+            .into_iter()
+            .flatten()
+        {
+            assert!(!bad(text), "raw character in {:?}: {text:?}", node.role());
+            checked += usize::from(text.contains("<U+202E>"));
+        }
+    }
+    // Pane description, tab, panel label, panel row, status, approval and the text row.
+    assert!(checked >= 7, "only {checked} escaped strings found");
+    assert_eq!(
+        safe_text("plain \u{65e5}\u{672c} text", 64),
+        "plain \u{65e5}\u{672c} text"
+    );
+    assert_eq!(safe_text("abcdef", 3), "abc\u{2026}");
+}
+
+#[test]
+fn the_cursor_stays_on_its_character_when_an_earlier_one_is_escaped() {
+    let mut screen = screen_with("\u{202e}");
+    screen.rows[0].push(Cell {
+        text: "z".into(),
+        ..Default::default()
+    });
+    screen.cursor = Some(seyal_protocol::screen::Cursor { x: 1, y: 0 });
+    let mut ids = AccessibilityIds::default();
+    let update = accessibility_tree(
+        &mut ids,
+        &[accessible_test_pane(screen)],
+        "pane-1",
+        1.0,
+        AccessibleOverlay::None,
+        "",
+        AccessibleLists {
+            panels: &[],
+            tabs: &[],
+        },
+    );
+    let run = update
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == Role::TextRun)
+        .unwrap();
+    assert_eq!(run.1.value(), Some("<U+202E>z"));
+    assert_eq!(run.1.text_selection().unwrap().focus.character_index, 8);
+}
+
+#[test]
+fn a_tab_keeps_its_node_when_an_earlier_tab_closes_and_a_click_names_the_tab_by_id() {
+    let tab = |key: &str| AccessibleTab {
+        key: key.into(),
+        label: key.into(),
+        selected: false,
+        agent: None,
+    };
+    let build = |ids: &mut AccessibilityIds, keys: &[&str]| {
+        let tabs: Vec<_> = keys.iter().map(|k| tab(k)).collect();
+        let update = accessibility_tree(
+            ids,
+            &[],
+            "",
+            1.0,
+            AccessibleOverlay::None,
+            "",
+            AccessibleLists {
+                panels: &[],
+                tabs: &tabs,
+            },
+        );
+        keys.iter()
+            .map(|k| {
+                update
+                    .nodes
+                    .iter()
+                    .find(|(_, n)| n.role() == Role::Tab && n.label() == Some(*k))
+                    .unwrap()
+                    .0
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut ids = AccessibilityIds::default();
+    let before = build(&mut ids, &["a", "b", "c"]);
+    let after = build(&mut ids, &["b", "c"]);
+    assert_eq!(after, before[1..]);
+    // A later tab does not take the closed tab's node; the others do not move.
+    let again = build(&mut ids, &["b", "c", "d"]);
+    assert_eq!(again[..2], before[1..]);
+    assert_eq!(ids.tab_of_node(again[2]), Some("d"));
+    assert_eq!(ids.tab_of_node(before[0]), None);
+    assert_ne!(again[2], before[0]);
+}
+
+#[test]
+fn safe_text_returns_plain_text_unchanged_and_bounds_the_work_for_huge_input() {
+    assert_eq!(safe_text("plain \u{65e5}", 64), "plain \u{65e5}");
+    let huge = "\u{202e}".repeat(1 << 20);
+    let out = safe_text(&huge, 10);
+    assert_eq!(out.chars().count(), 10 * "<U+202E>".len() + 1);
+    assert!(out.capacity() < 1 << 10);
+}

@@ -1,0 +1,590 @@
+//! Host check and the remote API bridge.
+
+use super::profile::Profile;
+use crate::proto::ErrorBody;
+use crate::remote::Output;
+use crate::remote::hosts::Op;
+use crate::remote::hosts::dur;
+use crate::remote::quote;
+use crate::remote::version;
+use crate::runtime::CallResult;
+use crate::runtime::Runtime;
+use crate::runtime::err;
+use crate::runtime::need;
+use crate::sync::LockExt;
+use serde_json::Value;
+use serde_json::json;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Most operation records kept (the oldest completed ones are evicted first; when every record is
+/// unresolved the next state-changing request is refused as `busy`). Not persisted: a restart
+/// forgets uncertain keys, so a caller that reconnects after a restart must check state itself.
+const MAX_OPS: usize = 256;
+/// Most records one caller may hold; its own completed ones are evicted first, then it is `busy`.
+/// Nobody can fill the store for anybody else, and nobody's churn evicts another caller's key.
+const MAX_OPS_PER_OWNER: usize = 64;
+/// A completed record this old is forgotten (a retry after a day is a new request).
+const COMPLETED_TTL_MS: u64 = 24 * 3600 * 1000;
+
+pub(crate) fn op_digest(kind: &str, cmd: &str) -> String {
+    crate::work::sha256_hex(format!("{kind}\0{cmd}").as_bytes())
+}
+
+/// How a failed keyed request settles its key.
+pub(crate) enum KeyedErr {
+    /// Nothing ran (refused, or never sent): the key is forgotten and the caller may try again.
+    Forget(ErrorBody),
+    /// It may have run (timeout, dropped link): the key is uncertain until the caller reconciles.
+    Uncertain(ErrorBody),
+}
+
+/// ssh failures that happen before the request is sent.
+fn nothing_sent(code: &str) -> bool {
+    matches!(code, "auth_failed" | "host_key" | "network")
+}
+
+/// A remote daemon's typed refusal that ran nothing (so a retry is not a repeat).
+pub(crate) fn refusal_ran_nothing(code: &str) -> bool {
+    matches!(
+        code,
+        "too_large"
+            | "busy"
+            | "shutting_down"
+            | "denied"
+            | "invalid_params"
+            | "unknown_method"
+            | "unsupported"
+            | "missing_feature"
+    )
+}
+
+/// What an ssh run of a state-changing request tells about its key. A spawn failure sent nothing;
+/// a timeout or a cancelled run may have run it; ssh's own exit 255 is classified (authentication,
+/// host key and unreachable host sent nothing; anything else may have). A remote command that
+/// itself exits 255 is told apart by its output: ssh's own failure prints nothing to stdout.
+pub(crate) fn settle_ssh(res: Result<Output, String>) -> Result<Output, KeyedErr> {
+    let o = match res {
+        Ok(o) => o,
+        Err(e) if e.starts_with("ssh: ") => {
+            return Err(KeyedErr::Forget(err("remote_failed", e)));
+        }
+        Err(e) => return Err(KeyedErr::Uncertain(err("remote_failed", e))),
+    };
+    match o.status {
+        None => Err(KeyedErr::Uncertain(err(
+            "timeout",
+            "the command timed out or was killed; it may still be running remotely",
+        ))),
+        Some(255) if o.stdout.is_empty() => {
+            let f = super::ssh::classify(&o.stderr);
+            let e = super::hosts::fail_err(f, &o.stderr);
+            Err(if nothing_sent(&e.code) {
+                KeyedErr::Forget(e)
+            } else {
+                KeyedErr::Uncertain(e)
+            })
+        }
+        Some(_) => Ok(o),
+    }
+}
+
+impl Runtime {
+    /// Refuses a host that is not a valid ssh destination before any key is recorded for it.
+    pub(crate) fn check_remote_host(&self, host: &str) -> Result<(), ErrorBody> {
+        if crate::remote::valid_host(host) {
+            Ok(())
+        } else {
+            Err(err("invalid_params", "invalid host"))
+        }
+    }
+
+    /// Runs a state-changing remote request once per idempotency key (F09). Keys belong to the
+    /// caller (its token, or the person) and one host, and to one command: the same key with
+    /// another command is a `conflict`. A request whose link dropped or timed out may or may not
+    /// have taken effect: it is recorded `uncertain`, reported as such with its key, and never
+    /// repeated by Seyal. The caller looks at the remote state (a read action) and only then
+    /// repeats it with `retry_uncertain:true`. A key still in flight is `in_progress` whatever
+    /// the caller says; a key that completed is `already_done`. A request that failed in a way
+    /// that may have run something stays uncertain; only auth, host-key and unreachable-host
+    /// failures (nothing was sent) forget the key.
+    pub(crate) fn run_op(
+        &self,
+        prof: &Profile,
+        p: &Value,
+        cmd: &str,
+        to: Duration,
+    ) -> Result<(Output, String), ErrorBody> {
+        self.run_keyed(&prof.id, p, op_digest("exec", cmd), || {
+            self.host_run(prof, cmd, None, to).map_err(|e| {
+                if nothing_sent(&e.code) {
+                    KeyedErr::Forget(e)
+                } else {
+                    KeyedErr::Uncertain(e)
+                }
+            })
+        })
+    }
+
+    /// The same once-per-key rule for any state-changing remote request: `host` scopes the key,
+    /// `digest` is the exact request (a key reused for another request is a `conflict`) and `run`
+    /// sends it. `run` says with [`KeyedErr`] whether a failure left the outcome unknown.
+    pub(crate) fn run_keyed<T>(
+        &self,
+        host: &str,
+        p: &Value,
+        digest: String,
+        run: impl FnOnce() -> Result<T, KeyedErr>,
+    ) -> Result<(T, String), ErrorBody> {
+        let key = match p["idempotency_key"].as_str() {
+            Some(k) if !k.is_empty() && k.len() <= 64 => k.to_string(),
+            Some(_) => return Err(err("invalid_params", "idempotency_key is 1..64 characters")),
+            // Unguessable, so another caller's key can never collide with or squat on it.
+            None => format!(
+                "op-{}",
+                crate::security::token::random_hex(12).map_err(|e| err(
+                    "internal",
+                    format!("no randomness for an operation key: {e}")
+                ))?
+            ),
+        };
+        let owner = crate::access::ambient()
+            .and_then(|c| c.token)
+            .unwrap_or_else(|| "local".into());
+        let id = (owner, host.to_string(), key.clone());
+        let retry = p["retry_uncertain"].as_bool().unwrap_or(false);
+        {
+            let mut ops = self.rx.ops.locked();
+            let now = crate::agents::now_ms();
+            if ops.get(&id).is_some_and(|o| {
+                matches!(o.state, "completed" | "uncertain")
+                    && now.saturating_sub(o.at_ms) >= COMPLETED_TTL_MS
+            }) {
+                ops.remove(&id);
+            }
+            match ops.get(&id).map(|o| (o.state, o.digest.clone())) {
+                Some((_, d)) if d != digest => {
+                    return Err(err(
+                        "conflict",
+                        format!("operation {key} was made for a different command"),
+                    ));
+                }
+                Some(("completed", _)) => {
+                    return Err(err(
+                        "already_done",
+                        format!("operation {key} already completed; it was not run again"),
+                    ));
+                }
+                Some(("started", _)) => {
+                    return Err(err(
+                        "in_progress",
+                        format!("operation {key} is still running; not starting it again"),
+                    ));
+                }
+                Some((_, _)) if !retry => {
+                    return Err(err(
+                        "outcome_uncertain",
+                        format!(
+                            "operation {key} may already have run; not repeating it. Check the remote state, then repeat with retry_uncertain:true"
+                        ),
+                    ));
+                }
+                _ => {}
+            }
+            if !ops.contains_key(&id) {
+                let now = crate::agents::now_ms();
+                // Completed and uncertain records expire: an uncertain one the caller never
+                // reconciled would otherwise hold the owner's quota until a restart.
+                ops.retain(|_, o| {
+                    !matches!(o.state, "completed" | "uncertain")
+                        || now.saturating_sub(o.at_ms) < COMPLETED_TTL_MS
+                });
+                let mine = |ops: &std::collections::HashMap<(String, String, String), Op>| {
+                    ops.keys().filter(|k| k.0 == id.0).count()
+                };
+                let oldest_completed =
+                    |ops: &std::collections::HashMap<(String, String, String), Op>, owner: &str| {
+                        ops.iter()
+                            .filter(|(k, o)| k.0 == owner && o.state == "completed")
+                            .min_by_key(|(_, o)| o.at_ms)
+                            .map(|(k, _)| k.clone())
+                    };
+                // This caller's own quota: only its own completed records are ever evicted for it.
+                if mine(&ops) >= MAX_OPS_PER_OWNER {
+                    match oldest_completed(&ops, &id.0) {
+                        Some(k) => {
+                            ops.remove(&k);
+                        }
+                        None => {
+                            return Err(err(
+                                "busy",
+                                format!(
+                                    "this caller already has {MAX_OPS_PER_OWNER} unresolved remote operations"
+                                ),
+                            ));
+                        }
+                    }
+                }
+                // The global backstop never evicts anyone's unresolved record, and a caller that is
+                // not the heaviest is never turned away because of another's records.
+                if ops.len() >= MAX_OPS {
+                    let mut counts: std::collections::HashMap<&str, usize> = Default::default();
+                    for k in ops.keys() {
+                        *counts.entry(k.0.as_str()).or_default() += 1;
+                    }
+                    let heaviest = counts
+                        .iter()
+                        .max_by_key(|(_, n)| **n)
+                        .map(|(o, _)| o.to_string())
+                        .unwrap_or_default();
+                    match (heaviest != id.0)
+                        .then(|| oldest_completed(&ops, &heaviest))
+                        .flatten()
+                    {
+                        Some(k) => {
+                            ops.remove(&k);
+                        }
+                        None => return Err(err("busy", "too many unresolved remote operations")),
+                    }
+                }
+            }
+            ops.insert(
+                id.clone(),
+                Op {
+                    state: "started",
+                    at_ms: crate::agents::now_ms(),
+                    digest,
+                },
+            );
+        }
+        let set = |state: &'static str| {
+            if let Some(o) = self.rx.ops.locked().get_mut(&id) {
+                o.state = state;
+                o.at_ms = crate::agents::now_ms();
+            }
+        };
+        match run() {
+            Ok(o) => {
+                set("completed");
+                Ok((o, key))
+            }
+            // Refused or never sent: forget it, the caller may simply try again.
+            Err(KeyedErr::Forget(e)) => {
+                self.rx.ops.locked().remove(&id);
+                Err(e)
+            }
+            Err(KeyedErr::Uncertain(e)) => {
+                set("uncertain");
+                let why = if e.message.trim().is_empty() {
+                    "the link failed and ssh gave no message"
+                } else {
+                    e.message.as_str()
+                };
+                Err(err(
+                    "outcome_uncertain",
+                    format!(
+                        "{why} (operation {key}; not retried). Check the remote state, then repeat with {{idempotency_key:\"{key}\", retry_uncertain:true}}"
+                    ),
+                ))
+            }
+        }
+    }
+
+    pub(crate) fn host_check(self: &Arc<Self>, p: &Value) -> CallResult {
+        let prof = self.host(need(p, "host_id")?)?;
+        self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
+        let to = dur(p, 20_000);
+        let mut checks = vec![];
+        let mut push = |name: &str, ok: bool, detail: Value| {
+            checks.push(json!({"check": name, "ok": ok, "detail": detail}))
+        };
+        let probe = "uname -sm 2>/dev/null; echo @; command -v seyalctl 2>/dev/null; echo @; command -v seyald 2>/dev/null";
+        let o = match self.host_run(&prof, probe, None, to) {
+            Ok(o) => o,
+            Err(e) => {
+                let blocked = matches!(e.code.as_str(), "auth_failed" | "host_key");
+                push("link", false, json!(e.message));
+                push(
+                    "host_trust",
+                    !(e.code == "host_key"),
+                    json!(if e.code == "host_key" {
+                        e.message.clone()
+                    } else {
+                        "no host key problem reported".into()
+                    }),
+                );
+                push(
+                    "authentication",
+                    !(e.code == "auth_failed"),
+                    json!(if blocked {
+                        e.message.clone()
+                    } else {
+                        "not reached".into()
+                    }),
+                );
+                return Ok(json!({"host_id": prof.id, "ok": false, "checks": checks}));
+            }
+        };
+        push("link", true, json!("ssh command ran"));
+        push(
+            "host_trust",
+            true,
+            json!("ssh accepted the host key under your known_hosts policy"),
+        );
+        push(
+            "authentication",
+            true,
+            json!("key/agent authentication worked without prompting"),
+        );
+        let text = String::from_utf8_lossy(&o.stdout).to_string();
+        let parts: Vec<&str> = text.split("@\n").collect();
+        let platform = parts
+            .first()
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        let ctl_path = parts
+            .get(1)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        let daemon = parts
+            .get(2)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        push("platform", !platform.is_empty(), json!(platform));
+        push(
+            "seyald_installed",
+            !daemon.is_empty() && !ctl_path.is_empty(),
+            json!(if daemon.is_empty() || ctl_path.is_empty() {
+                "seyald/seyalctl not found on the remote PATH. Nothing was installed; install it yourself if you want remote control".to_string()
+            } else {
+                format!("{daemon}, {ctl_path}")
+            }),
+        );
+        let mut proto = json!({"checked": false});
+        if !daemon.is_empty() && !ctl_path.is_empty() {
+            match self.remote_info(&prof, to) {
+                Ok(info) => {
+                    let peer = version::Peer {
+                        max: info["protocol"].as_u64().unwrap_or(0) as u32,
+                        min: info["min_protocol"]
+                            .as_u64()
+                            .unwrap_or(info["protocol"].as_u64().unwrap_or(0))
+                            as u32,
+                        require: vec![],
+                    };
+                    // Is the remote's range compatible with ours?
+                    let local = version::negotiate(&peer);
+                    let ok = local.is_ok();
+                    proto = json!({"checked": true, "remote": info, "negotiated": local.as_ref().ok(), "error": local.err().map(|e| e.1)});
+                    push("protocol", ok, proto.clone());
+                }
+                Err(e) => push("protocol", false, json!(e)),
+            }
+        }
+        let all = checks.iter().all(|c| c["ok"] == true);
+        Ok(json!({"host_id": prof.id, "ok": all, "checks": checks, "protocol": proto}))
+    }
+
+    pub(crate) fn remote_info(&self, prof: &Profile, to: Duration) -> Result<Value, String> {
+        let o = self
+            .host_run(prof, "seyalctl core.info '{}'", None, to)
+            .map_err(|e| e.message)?;
+        if o.status != Some(0) {
+            return Err(if o.stderr.is_empty() {
+                "seyalctl core.info failed (is seyald running there?)".into()
+            } else {
+                o.stderr
+            });
+        }
+        serde_json::from_slice(&o.stdout).map_err(|e| format!("unreadable core.info: {e}"))
+    }
+
+    /// Actions that may not be bridged: they are local to this machine or would recurse.
+    pub(crate) fn bridgeable(method: &str) -> bool {
+        const DENY_PREFIX: &[&str] = &["host.", "forward.", "token.", "remote.", "port."];
+        const DENY: &[&str] = &[
+            "core.restrict",
+            "core.auth",
+            "core.shutdown",
+            "core.stop",
+            "events.poll",
+            "state.rollback",
+            "privacy.delete",
+        ];
+        crate::runtime::ACTIONS.iter().any(|a| a.name == method)
+            && !DENY.contains(&method)
+            && !DENY_PREFIX.iter().any(|p| method.starts_with(p))
+    }
+
+    pub(crate) fn host_api(self: &Arc<Self>, p: &Value) -> CallResult {
+        let prof = self.host(need(p, "host_id")?)?;
+        self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
+        let method = need(p, "method")?;
+        if !Self::bridgeable(method) {
+            return Err(err(
+                "unsupported",
+                format!("{method} cannot be sent to a remote host"),
+            ));
+        }
+        let params = if p["params"].is_null() {
+            json!({})
+        } else {
+            p["params"].clone()
+        };
+        // The bridged action must be one this caller could run here: a bridge never widens scope
+        // or target limits (it is not a way to reach `approve` actions on another host).
+        self.gate(&crate::access::current(), method, &params)?;
+        if let Some(fid) = p["forward_id"].as_str() {
+            let sock = {
+                let f = self.rx.fwd.locked();
+                let x = f
+                    .items
+                    .iter()
+                    .find(|x| x.id == fid && x.host_id == prof.id)
+                    .ok_or_else(|| err("not_found", format!("no forward {fid} for {}", prof.id)))?;
+                x.socket
+                    .clone()
+                    .ok_or_else(|| err("invalid_params", "forward is not a socket forward"))?
+            };
+            // A state-changing call over the socket is once per key like the ssh path: a link that
+            // drops after the request was written leaves the outcome unknown (`outcome_uncertain`).
+            // The outer error is the link (nothing known about the outcome); the inner one is the
+            // remote daemon's own typed answer, which settles the key like any reply.
+            let caller = crate::access::current();
+            let send = || -> Result<Result<Value, ErrorBody>, KeyedErr> {
+                let mut c = crate::client::Client::connect(&sock).map_err(|e| {
+                    KeyedErr::Forget(err("remote_failed", format!("forwarded socket: {e}")))
+                })?;
+                // The forwarded socket is the remote daemon's own: a fresh connection there holds
+                // every scope. Narrow it to what this caller holds here (scopes) and to this one
+                // method before anything is sent; if the remote will not narrow, nothing is called.
+                // Target lists are this daemon's ids and mean nothing there: a caller limited to
+                // some sessions or panes gets none on the remote.
+                let mut restrict = json!({"scopes": caller.scopes, "actions": [method]});
+                if caller.sessions.is_some() || caller.panes.is_some() {
+                    restrict["target"] = json!({"sessions": [], "panes": []});
+                }
+                let narrowed = c.call("core.restrict", restrict).map_err(|e| {
+                    KeyedErr::Forget(err(
+                        "remote_failed",
+                        format!("remote would not narrow the connection: {e}"),
+                    ))
+                })?;
+                // Believe the answer, not the request.
+                let within = narrowed["scopes"].as_array().is_some_and(|l| {
+                    l.iter().all(|s| {
+                        s.as_str()
+                            .is_some_and(|s| caller.scopes.iter().any(|c| c == s))
+                    })
+                }) && narrowed["actions"] == json!([method]);
+                if !within {
+                    return Err(KeyedErr::Forget(err(
+                        "remote_failed",
+                        "remote did not narrow the connection to this caller's scopes and this action; nothing was called",
+                    )));
+                }
+                match c.call_checked(method, params.clone()) {
+                    // A refusal that ran nothing (the client's own size check before anything is
+                    // sent, the remote's busy or shutting down) is not a completed operation.
+                    Ok(Err(e)) if refusal_ran_nothing(&e.code) => Err(KeyedErr::Forget(e)),
+                    Ok(reply) => Ok(reply),
+                    Err(e) => Err(KeyedErr::Uncertain(err("remote_failed", e.to_string()))),
+                }
+            };
+            let changing = self
+                .policy_of(method)
+                .is_some_and(|po| po.idempotency != crate::policy::Idempotency::Safe);
+            let reply = if changing {
+                let cmd = format!("seyalctl {} {}", quote(method), quote(&params.to_string()));
+                self.run_keyed(&prof.id, p, op_digest("exec", &cmd), send)?
+                    .0
+            } else {
+                match send() {
+                    Ok(r) => r,
+                    Err(KeyedErr::Forget(e) | KeyedErr::Uncertain(e)) => return Err(e),
+                }
+            };
+            return reply;
+        }
+        // No shell interpolation of untrusted text: every argument is single-quoted.
+        let cmd = format!("seyalctl {} {}", quote(method), quote(&params.to_string()));
+        let changing = self
+            .policy_of(method)
+            .is_some_and(|po| po.idempotency != crate::policy::Idempotency::Safe);
+        let o = if changing {
+            self.run_op(&prof, p, &cmd, dur(p, 30_000))?.0
+        } else {
+            self.host_run(&prof, &cmd, None, dur(p, 30_000))?
+        };
+        if o.status != Some(0) {
+            let msg = o.stderr;
+            // seyalctl prints `code: message` for typed errors.
+            return Err(remote_error(&if msg.is_empty() {
+                "remote seyalctl failed".to_string()
+            } else {
+                msg
+            }));
+        }
+        serde_json::from_slice(&o.stdout)
+            .map_err(|e| err("remote_failed", format!("unreadable reply: {e}")))
+    }
+}
+
+/// A remote `code: message` line as a typed error. Only a registered code (api_schema) is passed
+/// through: any other `word: ` prefix of remote text (`sh: seyalctl: not found`) is part of the
+/// message of a generic `remote_failed`, never a made-up code.
+fn remote_error(text: &str) -> ErrorBody {
+    match text.split_once(": ") {
+        Some((code, msg)) if crate::api_schema::ERROR_CODES.contains(&code) => err(code, msg),
+        _ => err("remote_failed", text),
+    }
+}
+
+#[cfg(test)]
+mod remote_error_tests {
+    use super::remote_error;
+
+    #[test]
+    fn only_a_registered_code_is_passed_through() {
+        let e = remote_error("not_found: no such session");
+        assert_eq!(
+            (e.code.as_str(), e.message.as_str()),
+            ("not_found", "no such session")
+        );
+        let e = remote_error("sh: seyalctl: not found");
+        assert_eq!(e.code, "remote_failed");
+        assert_eq!(e.message, "sh: seyalctl: not found");
+        assert_eq!(remote_error("plain text").code, "remote_failed");
+    }
+}
+
+#[cfg(test)]
+mod keyed_tests {
+    use super::*;
+
+    /// An uncertain record nobody reconciled expires (24 h) instead of holding the owner's quota.
+    #[test]
+    fn an_uncertain_record_expires() {
+        let rt = Runtime::new();
+        let id = ("local".to_string(), "h".to_string(), "k".to_string());
+        rt.rx.ops.locked().insert(
+            id.clone(),
+            Op {
+                state: "uncertain",
+                at_ms: crate::agents::now_ms() - COMPLETED_TTL_MS - 1,
+                digest: op_digest("exec", "c"),
+            },
+        );
+        let p = json!({"idempotency_key": "k"});
+        let (v, key) = rt
+            .run_keyed("h", &p, op_digest("exec", "c"), || Ok(7))
+            .unwrap();
+        assert_eq!((v, key.as_str()), (7, "k"));
+        // A recent one still blocks.
+        rt.rx.ops.locked().get_mut(&id).unwrap().state = "uncertain";
+        let e = rt
+            .run_keyed("h", &p, op_digest("exec", "c"), || Ok(8))
+            .unwrap_err();
+        assert_eq!(e.code, "outcome_uncertain");
+    }
+}

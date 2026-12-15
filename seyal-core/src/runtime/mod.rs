@@ -1,0 +1,1033 @@
+//! The runtime: owns sessions and exposes every capability as a typed action (ADR-0002).
+//! CLI, protocol, MCP and UI are derived from the action registry and `Runtime::call`.
+
+use crate::sync::LockExt;
+use std::{
+    collections::{HashMap, VecDeque},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, atomic::Ordering},
+    time::{Duration, Instant},
+};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    engine::api::{Key, KeyPress, Mods, MouseEvent, Screen, Select},
+    layout::{Dir, InsertScheme, LayoutError, Model, Pane, Tab},
+    pane_env::PaneRef,
+    proto::{ErrorBody, Event},
+    session::Session,
+};
+
+mod actions;
+mod call;
+#[cfg(test)]
+mod call_path_tests;
+pub mod capability;
+pub(crate) mod embedder;
+#[cfg(test)]
+mod f19_state_tests;
+pub mod families;
+pub mod help;
+mod hints;
+mod layout_call;
+pub(crate) mod lifecycle;
+pub mod scripting;
+mod scripting_specs;
+mod sessions;
+mod shutdown;
+mod specs;
+pub mod state;
+pub(crate) use call::call_low;
+
+pub use actions::{ACTIONS, ActionSpec, spec_of};
+pub(crate) use hints::screen_hints_in;
+pub use lifecycle::{SHUTDOWN_BOUND, ShutdownReport};
+
+#[derive(Default)]
+struct Log {
+    seq: u64,
+    events: std::collections::VecDeque<Event>,
+}
+
+/// Reads an id mark file: a few digits, so anything over 64 bytes is not one.
+fn read_mark(path: &std::path::Path) -> std::io::Result<String> {
+    let b = crate::private::read_bounded(path, 64)?;
+    String::from_utf8(b).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidData))
+}
+
+/// File (in the state directory) holding the highest session number that may have been issued:
+/// ids are reserved in blocks, so it is the end of the current block, written before any id in it
+/// is used. A restart resumes above it, so an id is never issued twice.
+const SESSION_HWM: &str = "session-hwm";
+/// Session ids reserved by one write of the mark (so a creation pays a synced write once per
+/// block, and a full disk stops creation only when the block is used up).
+const SESSION_ID_BLOCK: u64 = 16;
+
+/// The session id counter and how far the mark on disk lets it go.
+pub(crate) struct SessionIds {
+    next: u64,
+    reserved: u64,
+    block: u64,
+}
+/// File (in the state directory) holding the highest pane, tab or workspace number ever saved.
+/// It survives a lost or damaged layout file, so such ids are not issued twice either.
+const LAYOUT_ID_MARK: &str = "layout-id-hwm";
+
+/// The reason recorded when a poisoned lock freezes a store (see `repair_poisoned_locks`).
+pub(crate) const POISONED: &str =
+    "poisoned lock: a failed operation may have half-changed this store";
+
+/// Live sessions allowed at once.
+const MAX_SESSIONS: usize = 256;
+/// Bounded event history for resume.
+/// Freeze reason of the stores of a runtime that gave the state directory to a successor.
+pub(crate) const HANDED_OFF: &str = "handed off to a successor";
+
+/// The reply to a change of a store whose files now belong to a successor: it is refused, never
+/// acknowledged (an acknowledgement would be a lie: the change could not reach the disk).
+pub(crate) fn refuse_if_handed_off(frozen: &Option<String>) -> Result<(), ErrorBody> {
+    if frozen.as_deref() == Some(HANDED_OFF) {
+        return Err(err(
+            "unavailable",
+            "this daemon has handed its state to a successor; retry against the new one",
+        ));
+    }
+    Ok(())
+}
+const EVENT_HISTORY: usize = 4096;
+
+pub struct Runtime {
+    /// Admission, owned threads and shutdown (`lifecycle.rs`).
+    pub(crate) life: Arc<lifecycle::Lifecycle>,
+    pub(crate) extension_actions: Mutex<crate::runtime::embedder::ExtensionActions>,
+    pub(crate) sessions: crate::lockrank::Ranked<HashMap<String, Arc<Session>>>,
+    pub(crate) requests: Mutex<crate::requests::Requests>,
+    pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
+    pub(crate) pane_spawn_serial: Mutex<()>,
+    pub(crate) approvals: Mutex<crate::approvals::Approvals>,
+    pub(crate) request_cv: std::sync::Condvar,
+    pub(crate) plugins: Mutex<crate::plugins::Plugins>,
+    pub(crate) jobs: Mutex<crate::jobs::Jobs>,
+    pub(crate) work: crate::lockrank::Hooked<crate::work::Store>,
+    pub(crate) settings: crate::lockrank::Ranked<crate::settings::Settings>,
+    /// Off-lock writers of the two whole-file stores (`store_writer`; order: before the
+    /// store's own lock).
+    pub(crate) work_w: crate::store_writer::Writer,
+    pub(crate) settings_w: crate::store_writer::Writer,
+    pub(crate) agents: Mutex<HashMap<String, crate::agent::Agent>>,
+    pub(crate) alerts: crate::lockrank::Ranked<crate::events::alerts::Store>,
+    pub(crate) ext: crate::agents::Ext,
+    pub(crate) rx: crate::remote::hosts::State,
+    pub(crate) sx: crate::runtime::scripting::State,
+    pub(crate) more: Arc<crate::runtime::families::State>,
+    next: Mutex<SessionIds>,
+    /// Set when the persisted session-id mark is unreadable: no session is created (fail closed).
+    ids_blocked: Option<String>,
+    /// Keeps the state directory ours (see `statelock`); released when the runtime is dropped.
+    /// None: not claimed (`with_state`, or no state directory).
+    state_lock: Mutex<Option<crate::statelock::Claim>>,
+    /// The layout id mark already on disk (written before the layout that uses it).
+    layout_mark: std::sync::atomic::AtomicU64,
+    pub(crate) model: crate::lockrank::Ranked<Model>,
+    undo_closed: Mutex<VecDeque<ClosedPane>>,
+    pub(crate) state_file: Option<std::path::PathBuf>,
+    pub(crate) st: crate::runtime::state::State,
+    log: Mutex<Log>,
+    log_cv: std::sync::Condvar,
+    /// Orders layout snapshots (taken under `model`) so a stale one never overwrites a newer one.
+    save_ticket: std::sync::atomic::AtomicU64,
+    /// Highest ticket written; held only around the file write (a leaf lock).
+    pub(crate) save_written: crate::lockrank::Ranked<u64>,
+    /// Test hook: while set, a layout write that has reached the disk step waits (no timing:
+    /// the test releases it), and `save_entered` tells the test it got there.
+    #[cfg(test)]
+    save_hold: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    save_entered: std::sync::atomic::AtomicBool,
+    pub(crate) session_wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    pub(crate) screens: crate::screen_sync::ScreenSync,
+    pub(crate) browsers: crate::browser::Browsers,
+    last_auto_detect: Mutex<Instant>,
+    observed_agents: Mutex<std::collections::HashMap<String, String>>,
+}
+
+#[derive(Clone)]
+struct ClosedPane {
+    pane: Pane,
+    tab: String,
+    before: Tab,
+    after: Tab,
+    expires: Instant,
+}
+const MAX_UNDO_CLOSED: usize = 16;
+
+thread_local! {
+    /// Events this thread emitted while dispatch was deferred (`Runtime::defer_dispatch`).
+    static DEFERRED: std::cell::RefCell<Option<Vec<Event>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Holds back the dispatch of this thread's events until dropped.
+pub(crate) struct DispatchDeferral<'a> {
+    rt: &'a Runtime,
+    outer: bool,
+}
+
+impl Drop for DispatchDeferral<'_> {
+    fn drop(&mut self) {
+        if !self.outer {
+            return;
+        }
+        let held = DEFERRED.with(|d| d.borrow_mut().take()).unwrap_or_default();
+        for ev in &held {
+            self.rt.dispatch_event(ev);
+        }
+    }
+}
+
+pub type CallResult = Result<Value, ErrorBody>;
+
+pub(crate) fn err(code: &str, message: impl Into<String>) -> ErrorBody {
+    ErrorBody {
+        code: code.into(),
+        message: message.into(),
+    }
+}
+
+/// The string parameter `k` of an action's params, or an `invalid_params` error naming it.
+pub(crate) fn need<'a>(p: &'a Value, k: &str) -> Result<&'a str, ErrorBody> {
+    p[k].as_str()
+        .ok_or_else(|| err("invalid_params", format!("missing {k}")))
+}
+
+pub(crate) fn params<T: for<'de> Deserialize<'de>>(v: Value) -> Result<T, ErrorBody> {
+    serde_json::from_value(v).map_err(|e| err("invalid_params", e.to_string()))
+}
+
+pub fn screen_text(s: &Screen) -> String {
+    use crate::engine::api::WIDE;
+    let mut out = String::new();
+    for row in &s.rows {
+        let mut line = String::new();
+        let mut skip_spacer = false;
+        for c in row {
+            // The cell after a wide glyph is its spacer: it carries no text of its own.
+            if std::mem::take(&mut skip_spacer) && c.text.is_empty() {
+                continue;
+            }
+            skip_spacer = c.flags & WIDE != 0;
+            line.push_str(if c.text.is_empty() { " " } else { &c.text });
+        }
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+impl Runtime {
+    /// Installs a cheap notification called by sessions after publishing output.
+    pub fn set_session_wake(&self, wake: impl Fn() + Send + Sync + 'static) {
+        *self.session_wake.locked() = Some(Arc::new(wake));
+    }
+    /// `state_file`: where the layout is saved after every change and restored from at start.
+    /// Restoring brings back structure only; processes are never restarted silently.
+    pub fn new() -> Arc<Runtime> {
+        crate::policy::assert_registry_valid();
+        Self::with_state(None)
+    }
+
+    /// Where the standard runtime keeps its layout (settings and other state sit beside it).
+    pub fn default_state_file() -> std::path::PathBuf {
+        // SEYAL_STATE_DIR points tests and tools at a private directory; the user's real state is
+        // never touched by them.
+        if let Some(dir) = std::env::var_os("SEYAL_STATE_DIR") {
+            let dir = std::path::PathBuf::from(dir);
+            let _ = std::fs::create_dir_all(&dir);
+            return dir.join("terminal-runtime.json");
+        }
+        let base = std::env::var_os("XDG_STATE_HOME")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(|home| std::path::PathBuf::from(home).join(".local/state"))
+            })
+            .unwrap_or_else(std::env::temp_dir);
+        let dir = base.join("seyal-next");
+        let _ = crate::private::create_dir(&dir);
+        let _ = crate::private::tighten_dir(&dir);
+        dir.join("terminal-runtime.json")
+    }
+
+    /// Use the runtime's standard state directory for layout and settings persistence. Takes no
+    /// lock on it (see [`Runtime::with_state`]); a program that can meet another owner of the
+    /// default state must use [`Runtime::try_with_default_state`].
+    pub fn with_default_state() -> Arc<Runtime> {
+        Self::with_state(Some(Self::default_state_file()))
+    }
+
+    /// Like `with_default_state`, refused with a typed `busy` error when another live Seyal
+    /// process (a service, another window) already owns the state directory.
+    pub fn try_with_default_state() -> Result<Arc<Runtime>, ErrorBody> {
+        Self::try_with_state(Some(Self::default_state_file()))
+    }
+
+    /// A runtime on `state_file`'s directory with NO claim on it: embedders and tests that open
+    /// the same files twice (to model a restart) keep working. The daemon, the term service and
+    /// `--local` use [`Runtime::try_with_state`], which is what keeps two processes off one
+    /// directory.
+    pub fn with_state(state_file: Option<std::path::PathBuf>) -> Arc<Runtime> {
+        Self::build_with_state(state_file, None)
+    }
+
+    /// A runtime on `state_file`'s directory. One writer per directory: if another live Seyal
+    /// process holds `state.lock` there, the result is a typed `busy` error and nothing is read
+    /// or written. The OS drops the lock when its owner exits, so a crash leaves nothing stale.
+    pub fn try_with_state(
+        state_file: Option<std::path::PathBuf>,
+    ) -> Result<Arc<Runtime>, ErrorBody> {
+        let claim = match state_file.as_ref().and_then(|f| f.parent()) {
+            Some(dir) => Some(crate::statelock::acquire(dir)?),
+            None => None,
+        };
+        Ok(Self::build_with_state(state_file, claim))
+    }
+
+    fn build_with_state(
+        state_file: Option<std::path::PathBuf>,
+        claim: Option<crate::statelock::Claim>,
+    ) -> Arc<Runtime> {
+        let work_dir = state_file
+            .as_ref()
+            .and_then(|f| f.parent())
+            .map(|d| d.join("work"));
+        let state_dir: Option<std::path::PathBuf> =
+            state_file.as_ref().and_then(|f| f.parent()).map(Into::into);
+        let data_dir = state_file
+            .as_ref()
+            .and_then(|f| f.parent())
+            .map(|d| d.join("ext"));
+        let settings_file = state_file
+            .as_ref()
+            .map(|f| f.with_file_name("settings.json"));
+        let loaded = crate::persistence::persist::load(state_file.as_deref());
+        let (mut model, revision, status) = (loaded.model, loaded.revision, loaded.status);
+        // Ids of panes, tabs and workspaces are never issued twice, even when the layout file was
+        // lost, damaged or newer than this build: a token or rule limited to p5 must not reach a
+        // later, different p5. A mark that exists but cannot be read stops id issue (as for sessions).
+        let (layout_mark, mark_blocked) = match state_dir
+            .as_ref()
+            .map(|d| read_mark(&d.join(LAYOUT_ID_MARK)))
+        {
+            None => (0, None),
+            Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => (0, None),
+            Some(Ok(t)) => match t.trim().parse::<u64>() {
+                Ok(n) => (n, None),
+                Err(_) => (0, Some(format!("{LAYOUT_ID_MARK} is corrupt"))),
+            },
+            Some(Err(e)) => (0, Some(format!("{LAYOUT_ID_MARK} is unreadable: {e}"))),
+        };
+        model.raise_id_mark(layout_mark);
+        // A missing mark is a state directory from before the mark existed (the layout's highest id
+        // stands in); one that exists but cannot be read or parsed blocks id issue entirely.
+        let (hwm, ids_blocked) = match state_dir.as_ref().map(|d| read_mark(&d.join(SESSION_HWM))) {
+            None => (0, None),
+            Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => (0, None),
+            Some(Ok(t)) => match t.trim().parse::<u64>() {
+                Ok(n) => (n, None),
+                Err(_) => (0, Some(format!("{SESSION_HWM} is corrupt"))),
+            },
+            Some(Err(e)) => (0, Some(format!("{SESSION_HWM} is unreadable: {e}"))),
+        };
+        let ids_blocked = ids_blocked.or(mark_blocked);
+        let next_session_id = model
+            .panes
+            .iter()
+            .filter_map(|pane| pane.session.strip_prefix('s')?.parse::<u64>().ok())
+            .chain(
+                model
+                    .session_names
+                    .keys()
+                    .filter_map(|id| id.strip_prefix('s')?.parse::<u64>().ok()),
+            )
+            .max()
+            .unwrap_or(0)
+            // A session id is never issued twice, across restarts too: a token or stored creator
+            // limited to s5 must not reach a later, different s5.
+            .max(hwm);
+        let work = crate::work::Store::load(work_dir);
+        let settings = crate::settings::Settings::load(settings_file);
+        let rt = Arc::new(Runtime {
+            life: lifecycle::Lifecycle::new(),
+            extension_actions: Mutex::new(Default::default()),
+            model: crate::lockrank::Ranked::new(crate::lockrank::rank::MODEL, "model", model),
+            undo_closed: Mutex::new(VecDeque::new()),
+            st: crate::runtime::state::State::new(
+                state_file.as_ref().and_then(|f| f.parent()).map(Into::into),
+                revision,
+                status,
+            ),
+            state_file,
+            sessions: crate::lockrank::Ranked::new(
+                crate::lockrank::rank::SESSIONS,
+                "sessions",
+                HashMap::new(),
+            ),
+            requests: Mutex::new(Default::default()),
+            pane_tree: crate::lockrank::Ranked::with_default(
+                crate::lockrank::rank::PANE_TREE,
+                "pane_tree",
+            ),
+            pane_spawn_serial: Mutex::default(),
+            approvals: Mutex::new(Default::default()),
+            request_cv: std::sync::Condvar::new(),
+            plugins: Mutex::new(Default::default()),
+            jobs: Mutex::new(Default::default()),
+            work_w: crate::store_writer::Writer::new(work.dirty.clone()),
+            settings_w: crate::store_writer::Writer::new(settings.dirty.clone()),
+            work: crate::lockrank::Hooked::new(work, |s| {
+                s.store.frozen.get_or_insert_with(|| POISONED.into());
+            }),
+            settings: crate::lockrank::Ranked::new(
+                crate::lockrank::rank::SETTINGS,
+                "settings",
+                settings,
+            )
+            .on_poison(|s| {
+                s.store.frozen.get_or_insert_with(|| POISONED.into());
+            }),
+            agents: Mutex::new(HashMap::new()),
+            alerts: crate::lockrank::Ranked::with_default(crate::lockrank::rank::ALERTS, "alerts"),
+            ext: Default::default(),
+            rx: crate::remote::hosts::State::new(data_dir.clone()),
+            sx: crate::runtime::scripting::State::new(data_dir),
+            more: Arc::new(crate::runtime::families::State::new(state_dir)),
+            next: Mutex::new(SessionIds {
+                next: next_session_id,
+                reserved: hwm,
+                block: SESSION_ID_BLOCK,
+            }),
+            ids_blocked,
+            state_lock: Mutex::new(claim),
+            layout_mark: std::sync::atomic::AtomicU64::new(layout_mark),
+            log: Mutex::new(Log::default()),
+            log_cv: std::sync::Condvar::new(),
+            save_ticket: std::sync::atomic::AtomicU64::new(0),
+            save_written: crate::lockrank::Ranked::new(
+                crate::lockrank::rank::SAVE_WRITTEN,
+                "save_written",
+                0,
+            ),
+            #[cfg(test)]
+            save_hold: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            save_entered: std::sync::atomic::AtomicBool::new(false),
+            session_wake: Mutex::new(None),
+            screens: Default::default(),
+            browsers: Default::default(),
+            last_auto_detect: Mutex::new(Instant::now()),
+            observed_agents: Mutex::new(HashMap::new()),
+        });
+        {
+            let st = rt.st.persist.locked();
+            if st.migrated_from.is_some() || st.recovered_from.is_some() {
+                drop(st);
+                rt.save_layout();
+            }
+        }
+        if let Some(d) = &rt.st.dir {
+            rt.restore_jobs(d.join("jobs"));
+        }
+        rt.drop_stale_pane_tokens();
+        let _ = crate::system_theme::system_is_dark(); // probes once, outside any lock
+        crate::runtime::scripting::start_watchers(&rt);
+        crate::events::sched::start(&rt);
+        let weak = Arc::downgrade(&rt);
+        rt.life.spawn("seyal-supervisor", move |life| {
+            let mut tick = 0u32;
+            while life.sleep(Duration::from_millis(100)) {
+                let Some(runtime) = weak.upgrade() else { break };
+                tick = tick.wrapping_add(1);
+                if tick.is_multiple_of(5) {
+                    runtime.track_agent_states();
+                }
+                // Probed here, with no lock held, so session creation never starts the process.
+                if tick.is_multiple_of(100) {
+                    crate::system_theme::refresh_system_is_dark();
+                }
+                runtime.expire_closed();
+                runtime.sweep_jobs();
+                runtime.sweep_requests();
+                runtime.sweep_auto_detect();
+                if tick.is_multiple_of(50) {
+                    runtime.retry_failed_saves();
+                }
+            }
+        });
+        rt
+    }
+
+    pub fn emit(&self, kind: &str, data: Value) {
+        // Events are a log other clients and plugins read: secrets never enter it.
+        let data = crate::runtime::state::stamp(self.redact_value(&data));
+        // One event never passes its budget, so a poll batch always fits a frame.
+        let data = match serde_json::to_vec(&data).map(|b| b.len()) {
+            Ok(n) if n > seyal_protocol::limits::EVENT_DATA_BYTES => {
+                // Keep what identifies the event's target, so a restricted caller's view of it
+                // (`visible_to`) does not change because it was big.
+                let mut marker = serde_json::Map::new();
+                marker.insert("truncated".into(), json!(true));
+                marker.insert("bytes".into(), json!(n));
+                for k in ["session", "agent", "pane", "host_id", "host", "ctx"] {
+                    if let Some(v) = data.get(k).filter(|v| v.is_string() || k == "ctx") {
+                        marker.insert(k.into(), v.clone());
+                    }
+                }
+                Value::Object(marker)
+            }
+            _ => data,
+        };
+        let mut l = self.log.locked();
+        l.seq += 1;
+        let ev = Event {
+            seq: l.seq,
+            kind: kind.into(),
+            data,
+        };
+        l.events.push_back(ev.clone());
+        if l.events.len() > EVENT_HISTORY {
+            l.events.pop_front();
+        }
+        self.log_cv.notify_all();
+        drop(l);
+        // A thread inside a layout edit holds `st.gate`: its events are in the log already (order
+        // and replay are unaffected) but reach plugins, notifications and alerts only after the
+        // gate is released, so no lock is held while those outside parties are reached.
+        let deferred = DEFERRED.with(|d| match d.borrow_mut().as_mut() {
+            Some(list) => {
+                list.push(ev.clone());
+                true
+            }
+            None => false,
+        });
+        if !deferred {
+            self.dispatch_event(&ev);
+        }
+    }
+
+    /// Reaches plugin hooks, notification providers and alert policy with an event.
+    fn dispatch_event(&self, ev: &Event) {
+        crate::lockrank::assert_none_held("event dispatch");
+        crate::runtime::state::contain(self, "plugin dispatch", || {
+            crate::plugins::dispatch(self, ev)
+        });
+        crate::runtime::state::contain(self, "notify dispatch", || {
+            crate::events::notify::on_event(self, ev)
+        });
+        crate::runtime::state::contain(self, "alert policy", || {
+            crate::events::alerts::on_event(self, ev)
+        });
+    }
+
+    /// Until the returned guard drops, this thread's events are dispatched late (see `emit`).
+    /// Declare it before taking the lock it covers, so the lock is released first.
+    pub(crate) fn defer_dispatch(&self) -> DispatchDeferral<'_> {
+        let outer = DEFERRED.with(|d| {
+            let mut d = d.borrow_mut();
+            if d.is_none() {
+                *d = Some(Vec::new());
+                true
+            } else {
+                false
+            }
+        });
+        DispatchDeferral { rt: self, outer }
+    }
+
+    /// The token table, validated first if a panic poisoned its lock (see `Tokens::revalidate`).
+    /// Every use that decides access goes through here, so a poisoned table is never served as is.
+    pub(crate) fn tokens(&self) -> std::sync::MutexGuard<'_, crate::security::token::Tokens> {
+        let mut g = self
+            .rx
+            .tokens
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.rx.tokens.is_poisoned() {
+            g.revalidate();
+            self.rx.tokens.clear_poison();
+        }
+        g
+    }
+
+    /// Layout changes (and the session ids they issue) are refused, like settings and work
+    /// changes, once the state directory has been handed to a successor.
+    pub(crate) fn refuse_layout_if_handed_off(&self) -> Result<(), ErrorBody> {
+        refuse_if_handed_off(&self.st.persist.locked().frozen)
+    }
+
+    /// Lets go of the state directory so a successor (live handoff) can open it. Pair with
+    /// `retake_state_lock` if the handoff does not happen.
+    pub(crate) fn release_state_lock(&self) {
+        // What a failed save left unwritten goes to disk first: the successor reads the files.
+        self.flush_stores();
+        // From here the successor owns the files: a change this runtime still accepts is kept in
+        // memory (and shown as dropped), never written over the successor's. `retake_state_lock`
+        // lifts it if the handoff does not happen.
+        let w = self.work_w.hold();
+        let s = self.settings_w.hold();
+        for frozen in [
+            &mut self.work.locked().store.frozen,
+            &mut self.settings.locked().store.frozen,
+        ] {
+            frozen.get_or_insert_with(|| HANDED_OFF.into());
+        }
+        drop((w, s));
+        {
+            // The layout file and its id marks are the successor's too (a layout change is still
+            // acknowledged, in memory only, until this process exits).
+            let _writes = self.save_written.locked();
+            self.st
+                .persist
+                .locked()
+                .frozen
+                .get_or_insert_with(|| HANDED_OFF.into());
+        }
+        *self.state_lock.locked() = None;
+    }
+
+    /// For `core.health`: whether this runtime holds its state directory.
+    pub(crate) fn state_lock_status(&self) -> String {
+        match &*self.state_lock.locked() {
+            Some(crate::statelock::Claim::Held(_)) => "held".into(),
+            Some(crate::statelock::Claim::Unavailable(why)) => why.clone(),
+            None => "not claimed".into(),
+        }
+    }
+
+    /// Takes the state directory back after a handoff that did not happen. If another process
+    /// has meanwhile taken it, this runtime keeps running as before without the lock, and its
+    /// stores stay frozen (`handed off`): it must not write files it does not own.
+    pub(crate) fn retake_state_lock(&self) {
+        let Some(dir) = &self.st.dir else { return };
+        match crate::statelock::acquire(dir) {
+            Ok(c) => {
+                *self.state_lock.locked() = Some(c);
+                // Ours again: lift the freeze and write what memory holds (a change that was
+                // refused or dropped while handed off may have reached memory first).
+                {
+                    let w = self.work_w.hold();
+                    let s = self.settings_w.hold();
+                    for (frozen, dirty) in [
+                        (&mut self.work.locked().store.frozen, &self.work_w),
+                        (&mut self.settings.locked().store.frozen, &self.settings_w),
+                    ] {
+                        if frozen.as_deref() == Some(HANDED_OFF) {
+                            *frozen = None;
+                            dirty.mark();
+                        }
+                    }
+                    drop((w, s));
+                }
+                {
+                    let _writes = self.save_written.locked();
+                    let mut p = self.st.persist.locked();
+                    if p.frozen.as_deref() == Some(HANDED_OFF) {
+                        p.frozen = None;
+                    }
+                }
+                self.save_layout();
+                self.flush_stores();
+            }
+            Err(e) => {
+                eprintln!("seyal: {}", e.message);
+                *self.state_lock.locked() = Some(crate::statelock::Claim::Unavailable(
+                    "lost: another process took the state directory during a handoff".into(),
+                ));
+            }
+        }
+    }
+
+    /// Writes again what an earlier failed save left only in memory (a revocation the disk
+    /// refused would otherwise come back after a restart). Called on a timer and at shutdown.
+    pub(crate) fn retry_failed_saves(&self) {
+        self.tokens().retry_save();
+        // A failed settings or work save left newer state in memory than on disk; write it again
+        // (a frozen store never writes, so it is left alone).
+        self.flush_stores();
+        self.report_dropped_changes();
+    }
+
+    /// Writes the settings and work files if they are behind memory (a failed earlier write), with
+    /// no data lock held across the I/O (`store_writer`).
+    pub(crate) fn flush_stores(&self) {
+        self.flush_work(self.work_w.upto_now());
+        self.flush_settings(self.settings_w.upto_now());
+    }
+
+    /// Whether a change may be acknowledged after its write was asked for: it is on disk, or the
+    /// disk refused it with the store still live (`write_error` says so; memory is the truth). A
+    /// change a freeze dropped (a poisoned lock, a rollback, a handoff that landed while it waited)
+    /// is not on disk and is never acknowledged. A freeze lifted meanwhile (a failed handoff taken
+    /// back) is written before the reply.
+    pub(crate) fn acknowledge(
+        &self,
+        seq: u64,
+        flush: impl Fn(u64),
+        covered: impl Fn() -> u64,
+        now: impl Fn() -> u64,
+        frozen: impl Fn() -> bool,
+    ) -> Result<(), ErrorBody> {
+        flush(seq);
+        if seq == 0 || covered() >= seq {
+            return Ok(());
+        }
+        if !frozen() {
+            flush(now());
+            if covered() >= seq || !frozen() {
+                return Ok(());
+            }
+        }
+        Err(err(
+            "outcome_uncertain",
+            "the change was not written; it may or may not be applied if the daemon continues: check before retrying",
+        ))
+    }
+
+    /// [`Runtime::acknowledge`] for the settings file.
+    pub(crate) fn acknowledge_settings(&self, seq: u64) -> Result<(), ErrorBody> {
+        self.acknowledge(
+            seq,
+            |upto| self.flush_settings(upto),
+            || self.settings_w.covered(),
+            || self.settings_w.upto_now(),
+            || self.settings.locked().store.frozen.is_some(),
+        )
+    }
+
+    /// Returns when the work file covers change `upto` (see `store_writer`); then removes the
+    /// blobs of records that write removed (never before: a blob is deleted only once the
+    /// record that named it is gone from disk).
+    pub(crate) fn flush_work(&self, upto: u64) {
+        self.work_w.flush(
+            upto,
+            || self.work.locked().snapshot(),
+            |r| self.work.locked().commit_write(r),
+        );
+        let covered = self.work_w.covered();
+        self.work.locked().reap_blobs(covered);
+    }
+
+    pub(crate) fn flush_settings(&self, upto: u64) {
+        self.settings_w.flush(
+            upto,
+            || self.settings.locked().snapshot(),
+            |r| self.settings.locked().store.note_write(r),
+        );
+    }
+
+    /// Makes every poisoned lock usable again and names them. Called after a contained panic.
+    /// Grants and approvals are not simply un-poisoned: grants are validated against their file
+    /// and approvals are dropped (a person approves again), so interrupted state never grants.
+    pub(crate) fn repair_poisoned_locks(&self) -> Vec<&'static str> {
+        let mut out = vec![];
+        if self.rx.tokens.is_poisoned() {
+            drop(self.tokens());
+            out.push("tokens");
+        }
+        if self.approvals.is_poisoned() {
+            *self
+                .approvals
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Default::default();
+            self.approvals.clear_poison();
+            out.push("approvals");
+        }
+        // The persisted stores (model/layout, settings, work, `more`, hosts, keys) are NOT
+        // un-poisoned here: a lock a panic poisoned may guard a half-made change, and the poison
+        // flag is what keeps that store frozen (every write path checks it, see `POISONED`), so
+        // what the failed operation half-did is never written. Only a restart clears it.
+        crate::unpoison!(out,
+            "sessions" => self.sessions, "requests" => self.requests,
+            "plugins" => self.plugins, "jobs" => self.jobs,
+            "agents" => self.agents, "next" => self.next,
+            "undo_closed" => self.undo_closed, "log" => self.log, "session_wake" => self.session_wake,
+            "ext" => self.ext.inner,
+            "gate" => self.st.gate, "persist" => self.st.persist, "meta" => self.st.meta,
+            "faults" => self.st.faults, "redact" => self.st.redact,
+            "host_seen" => self.st.host_seen, "clipboard" => self.st.clipboard,
+            "more_live" => self.more.live, "more_plive" => self.more.plive,
+            "more_rlive" => self.more.rlive, "more_inflight" => self.more.inflight,
+            "more_observed" => self.more.observed,
+        );
+        out.extend(self.rx.repair());
+        out.extend(self.sx.repair());
+        out
+    }
+
+    /// Events with `seq > after`, waiting up to `timeout` for the first one. If `after` is older
+    /// than the retained history the caller must re-snapshot (first returned seq will be higher
+    /// than after+1).
+    pub fn events_after(&self, after: u64, timeout: Duration) -> Vec<Event> {
+        // (In-process callers get a bare list with no gap flag, so a cursor ahead of the service
+        // still waits here: answering at once would let a polling loop spin.)
+        let l = lifecycle::wait_timeout_while(&self.log, &self.log_cv, timeout, |l| {
+            l.seq <= after && !self.life.stopping()
+        });
+        l.events.iter().filter(|e| e.seq > after).cloned().collect()
+    }
+
+    /// Like `events_after`, plus the oldest retained seq and the newest, read together.
+    pub(crate) fn event_window(&self, after: u64, timeout: Duration) -> (Vec<Event>, u64, u64) {
+        // A cursor ahead of the service (`seq < after`) has nothing to wait for: the gap is
+        // reported at once instead of after the whole timeout.
+        let l = lifecycle::wait_timeout_while(&self.log, &self.log_cv, timeout, |l| {
+            l.seq == after && !self.life.stopping()
+        });
+        let oldest = l.events.front().map_or(l.seq + 1, |e| e.seq);
+        (
+            l.events.iter().filter(|e| e.seq > after).cloned().collect(),
+            oldest,
+            l.seq,
+        )
+    }
+
+    pub fn last_seq(&self) -> u64 {
+        self.log.locked().seq
+    }
+
+    /// Saves the layout when a shell has moved to another directory since it was last saved, so
+    /// a restart brings shells back where they were (directories are not layout changes).
+    pub(crate) fn save_if_cwd_changed(&self) {
+        if self.state_file.is_none() {
+            return;
+        }
+        let mut model = self.model.locked();
+        let mut snap = model.clone();
+        self.note_cwds(&mut snap);
+        let moved = snap
+            .panes
+            .iter()
+            .zip(&model.panes)
+            .any(|(new, old)| new.cwd != old.cwd);
+        if moved {
+            for (pane, new) in model.panes.iter_mut().zip(&snap.panes) {
+                pane.cwd.clone_from(&new.cwd);
+            }
+            let ticket = self.save_ticket.fetch_add(1, Ordering::SeqCst) + 1;
+            drop(model);
+            self.write_layout(snap, ticket);
+        }
+    }
+
+    /// Saves the layout. The model is copied under its lock and the lock is released before any
+    /// file I/O, so a slow disk never blocks layout readers or writers. A ticket taken under the
+    /// model lock orders the writes: a snapshot older than the one already on disk is dropped.
+    pub(crate) fn save_layout(&self) {
+        if self.state_file.is_none() {
+            return;
+        }
+        let (snap, ticket) = {
+            let m = self.model.locked();
+            (
+                m.clone(),
+                self.save_ticket.fetch_add(1, Ordering::SeqCst) + 1,
+            )
+        };
+        self.write_layout(snap, ticket);
+    }
+
+    fn write_layout(&self, mut snap: Model, ticket: u64) {
+        let Some(f) = &self.state_file else { return };
+        self.note_cwds(&mut snap);
+        // Leaf lock: serialises the disk writes and nothing else.
+        let mut written = self.save_written.locked();
+        if ticket <= *written {
+            return;
+        }
+        // A layout handed to a successor is not written, nor are its id marks: they are the
+        // successor's files now.
+        {
+            let mut p = self.st.persist.locked();
+            if p.frozen.as_deref() == Some(HANDED_OFF) {
+                p.note_dropped();
+                return;
+            }
+        }
+        // The id mark is durable before the layout that uses those ids is written, and whether or not
+        // the layout may be written: a frozen layout still issues ids that a restart must not reuse.
+        let mark = snap.id_mark();
+        let mut mark_err = None;
+        if let Some(d) = self
+            .st
+            .dir
+            .as_ref()
+            .filter(|_| mark > self.layout_mark.load(Ordering::SeqCst))
+        {
+            let r =
+                crate::private::write_durable(&d.join(LAYOUT_ID_MARK), mark.to_string().as_bytes());
+            if r.is_ok() {
+                self.layout_mark.store(mark, Ordering::SeqCst);
+            }
+            mark_err = r.err().map(|e| format!("{:?}", e.kind()));
+        }
+        if self.model.is_poisoned() {
+            // A panic left the layout half-changed: it is never written (until a restart).
+            self.st
+                .persist
+                .locked()
+                .frozen
+                .get_or_insert_with(|| POISONED.into());
+        }
+        // Fail closed like session ids: a layout is never written with ids its mark does not
+        // cover (a restart that lost the layout could reissue them). The next save retries.
+        if mark_err.is_some() {
+            let mut p = self.st.persist.locked();
+            p.write_error = mark_err;
+            p.note_dropped();
+            return;
+        }
+        // A newer-format or rolled-back file is never overwritten (checked under the write lock,
+        // so a freeze that lands while this snapshot waits still wins).
+        {
+            let mut p = self.st.persist.locked();
+            if p.frozen.is_some() {
+                p.note_dropped();
+                return;
+            }
+        }
+        *written = ticket;
+        #[cfg(test)]
+        if self.save_hold.load(Ordering::SeqCst) {
+            self.save_entered.store(true, Ordering::SeqCst);
+            while self.save_hold.load(Ordering::SeqCst) {
+                std::thread::yield_now();
+            }
+        }
+        let r = crate::persistence::persist::write(f, &snap, self.layout_revision());
+        self.st.persist.locked().write_error = r.err().map(|e| format!("{:?}", e.kind()));
+    }
+
+    /// Records each pane's current working directory in the snapshot being saved. Never waits on
+    /// the session table (callers hold the model lock): a busy table keeps the previous value.
+    fn note_cwds(&self, snap: &mut Model) {
+        let Ok(sessions) = self.sessions.try_lock() else {
+            return;
+        };
+        for p in &mut snap.panes {
+            if let Some(s) = sessions.get(&p.session)
+                && let Some(c) = crate::runtime::state::verified_cwd(s)
+            {
+                p.cwd = Some(c);
+            }
+        }
+    }
+
+    /// Supervisor tick: auto-detect agents from foreground processes and create records.
+    pub(crate) fn sweep_auto_detect(&self) {
+        let enabled = self
+            .settings
+            .locked()
+            .get("agents.autodetect")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        if !enabled {
+            return;
+        }
+        let interval_ms = self.setting_u64("agents.detect_interval_ms", 1000);
+        if interval_ms == 0 {
+            return;
+        }
+        let mut last = self.last_auto_detect.locked();
+        if last.elapsed() < Duration::from_millis(interval_ms) {
+            return;
+        }
+        *last = Instant::now();
+        drop(last);
+
+        let manifest = self.x_inner(|i| i.manifest.active.clone());
+        let sessions: Vec<String> = self.sessions.locked().keys().cloned().collect();
+        let table = crate::agents::discover::process_table();
+        let mut detected: HashMap<String, String> = HashMap::new();
+
+        for sid in sessions {
+            if let Ok(s) = self.get(&sid) {
+                let (_, fg_pid) = s.pids();
+                if let Some(fg) = fg_pid
+                    && let Some(proc) = table.iter().find(|p| p.pid == fg)
+                {
+                    let proc_name = crate::agents::discover::base(&proc.comm);
+                    for (kind, km) in &manifest.manifest.kinds {
+                        if km.process_names.contains(&proc_name) {
+                            let agent_name = format!("{}-{:x}", kind, fg as u32);
+                            detected.insert(sid.clone(), agent_name.clone());
+
+                            let mut agents = self.agents.locked();
+                            if !agents.contains_key(&agent_name) {
+                                let now = Instant::now();
+                                let pane = self
+                                    .model
+                                    .locked()
+                                    .panes
+                                    .iter()
+                                    .find(|p| p.session == sid)
+                                    .map(|p| p.id.clone());
+                                agents.insert(
+                                    agent_name.clone(),
+                                    crate::agent::Agent {
+                                        name: agent_name.clone(),
+                                        kind: kind.clone(),
+                                        pane,
+                                        session: sid.clone(),
+                                        parent: None,
+                                        role: None,
+                                        lifetime: crate::agent::Lifetime::Persistent,
+                                        report: None,
+                                        provider_session: None,
+                                        created: now,
+                                        state_since: now,
+                                        last_state: crate::agent::State::Unknown,
+                                    },
+                                );
+                                drop(agents);
+                                self.emit(
+                                    "agent.detected",
+                                    json!({
+                                        "agent": agent_name,
+                                        "kind": kind,
+                                        "session": sid,
+                                        "source": "observed",
+                                    }),
+                                );
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut observed = self.observed_agents.locked();
+        let prev: Vec<String> = observed.values().cloned().collect();
+        let curr: Vec<&String> = detected.values().collect();
+        for agent_name in prev {
+            if !curr.contains(&&agent_name) {
+                self.agents.locked().remove(&agent_name);
+                observed.remove(&agent_name);
+                self.emit(
+                    "agent.removed",
+                    json!({
+                        "agent": agent_name,
+                        "source": "observed",
+                    }),
+                );
+            }
+        }
+        *observed = detected;
+    }
+}
+
+pub fn str_arg<'a>(p: &'a Value, k: &str) -> Result<&'a str, ErrorBody> {
+    p[k].as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| err("invalid_params", format!("{k} (string) is required")))
+}

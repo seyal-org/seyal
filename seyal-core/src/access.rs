@@ -1,0 +1,558 @@
+//! Who is calling and what that caller may reach (SEC: target restrictions, composed calls).
+//!
+//! A [`Caller`] is a connection's scopes plus optional target lists. Two rules live here so every
+//! path uses the same one:
+//! - the *gate* (`Caller::authorize`): scope check, then, for a target-restricted caller, a check
+//!   against a declared per-action target schema. An action with no declared schema is denied to a
+//!   target-restricted caller (default deny); undeclared parameters are never consulted.
+//! - the *ambient caller*: the thread-local caller of the request being served, which composed
+//!   calls (`call_low`, schedules, flows) run under instead of a fixed ceiling.
+//!
+//! In-process calls with no ambient caller are the embedding application and keep every scope.
+
+use std::cell::RefCell;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::{
+    proto::ErrorBody,
+    runtime::{Runtime, err},
+};
+
+/// Scopes: read, input, task (jobs), control (layout/sessions; implies task), admin (state and
+/// privacy), approve (stop, tokens). A connection starts with all and can only narrow.
+pub const ALL_SCOPES: &[&str] = &["read", "input", "task", "control", "admin", "approve"];
+
+/// Granted only by a token that lists it (a pane token does); never part of a fresh connection,
+/// so narrowing a connection to a pane does not by itself let it start agents.
+pub const SPAWN_SCOPE: &str = "spawn";
+
+/// An action-allowlist entry that admits every action registered at run time (application
+/// extensions and approved plugins), which no list made in advance can name.
+pub const DYNAMIC: &str = "@dynamic";
+
+/// Actions a target-restricted connection may always call: they name and reveal no target.
+pub const OPEN: &[&str] = &[
+    "core.info",
+    "core.hello",
+    "core.auth",
+    "core.restrict",
+    "core.health",
+    "actions.list",
+    "actions.search",
+    "actions.describe",
+    "api.schema",
+    "events.poll",
+    "help",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Session,
+    Pane,
+    Host,
+}
+
+use Kind::{Host, Pane, Session};
+
+/// Per action: the parameters that name a target, each required and checked against the
+/// caller's list of that kind. Anything not listed here is not a target for that action.
+fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
+    const S: &[(&str, Kind)] = &[("session", Session)];
+    const P: &[(&str, Kind)] = &[("pane", Pane)];
+    const PP: &[(&str, Kind)] = &[("a", Pane), ("b", Pane)];
+    const SP: &[(&str, Kind)] = &[("session", Session), ("pane", Pane)];
+    const PT: &[(&str, Kind)] = &[("pane", Pane), ("target", Pane)];
+    const H: &[(&str, Kind)] = &[("host_id", Host)];
+    const HH: &[(&str, Kind)] = &[("host", Host)];
+    Some(match method {
+        "session.close"
+        | "session.rename"
+        | "session.send_text"
+        | "session.type_text"
+        | "session.paste"
+        | "session.paste_image"
+        | "session.send_key"
+        | "session.select"
+        | "session.mouse"
+        | "session.wheel"
+        | "session.selection"
+        | "session.find"
+        | "session.prompts"
+        | "session.prompt_jump"
+        | "session.scroll"
+        | "session.link_at"
+        | "session.click_cursor"
+        | "session.foreground"
+        | "session.select_drag"
+        | "session.select_end"
+        | "session.hyperlink_at"
+        | "session.resize"
+        | "session.theme"
+        | "screen.image"
+        | "session.read"
+        | "session.screen"
+        | "session.wait"
+        | "session.run"
+        | "session.clear"
+        | "session.reset"
+        | "session.resume"
+        | "session.resize_owner"
+        | "pane.capture"
+        | "tape.run"
+        | "tape.record_start"
+        | "tape.record_pause"
+        | "tape.record_stop"
+        | "copymode.enter"
+        | "copymode.move"
+        | "copymode.select"
+        | "copymode.swap_ends"
+        | "copymode.search"
+        | "copymode.yank"
+        | "copymode.cancel"
+        | "copymode.state"
+        | "history.get"
+        | "history.save"
+        | "history.restore"
+        | "history.clear"
+        | "buffer.paste"
+        | "session.insert_path"
+        | "session.hints"
+        | "capture.start"
+        | "capture.stop"
+        | "resume.run"
+        | "resume.report" => S,
+        "pane.restore"
+        | "pane.split"
+        | "pane.close"
+        | "pane.terminate"
+        | "pane.focus"
+        | "pane.detach"
+        | "pane.nudge"
+        | "pane.break_out"
+        | "pane.split_preview"
+        | "pane.neighbors"
+        | "pane.reveal"
+        | "pane.icon"
+        | "pane.resize_edge"
+        | "pane.zoom"
+        | "pane.resize"
+        | "pane.resize_cells"
+        | "pane.resize_percent"
+        | "pane.reorder"
+        | "pane.title"
+        | "pane.report"
+        | "pane.subagent"
+        | "activity.seen"
+        | "pane.multifocus"
+        | "pane.split_auto"
+        | "pane.rotate_split"
+        | "pane.cycle"
+        | "pane.focus_directional"
+        | "pane.move"
+        | "pane.close_others"
+        | "plugin.pane" => P,
+        "pane.swap" => PP,
+        "pane.attach" => SP,
+        "pane.retile" => PT,
+        "host.status" | "host.check" | "host.ports" | "host.connect" | "host.disconnect"
+        | "host.exec" | "host.api" | "forward.list" | "forward.open" | "host.edit"
+        | "host.remove" | "host.copy_to" | "host.copy_from" | "forward.socket"
+        | "remote.fetch_open" | "remote.open_url" => H,
+        "remote.exec" | "remote.read_file" | "remote.write_file" | "remote.session"
+        | "compose.attach" => HH,
+        _ => return None,
+    })
+}
+
+/// True when `method` declares which parameters name its targets.
+pub fn has_target_schema(method: &str) -> bool {
+    schema(method).is_some()
+}
+
+/// True when `method` is explicitly classified: open, declared, or listed as untargeted.
+pub fn is_classified(method: &str) -> bool {
+    OPEN.contains(&method)
+        || has_target_schema(method)
+        || crate::untargeted::UNTARGETED.contains(&method)
+}
+
+/// Parameters that widen an action beyond the declared target when true.
+fn widening(method: &str) -> &'static [&'static str] {
+    match method {
+        "history.save" | "history.clear" => &["all"],
+        _ => &[],
+    }
+}
+
+/// What stands behind a caller's identity (F08). Scopes and targets say what a caller may ask for;
+/// the trust class says how far that claim can be believed.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Trust {
+    /// The application that embeds the runtime, in process. Not a boundary: it can read memory.
+    Embedded,
+    /// A connection, token, plugin or agent of the same OS user: scopes and targets constrain
+    /// what it is allowed to ask, but any process of that user that can open the socket can ask as
+    /// a fresh connection. NOT isolation, and the default for anything not proven otherwise.
+    #[default]
+    Managed,
+    /// A peer whose identity the operating system vouches for and that is a different principal.
+    /// Never produced today: the service accepts only its own user (`peercred`), so there is no
+    /// cross-UID caller to classify. Reserved so the model has a place for it.
+    OsIsolated,
+}
+
+/// The one pane and session a pane-scoped caller with the spawn scope acts from; `None` for any
+/// other caller (pane spawning requires a pane token).
+pub(crate) fn spawn_source(caller: &Caller) -> Option<(&str, &str)> {
+    match (caller.panes.as_deref(), caller.sessions.as_deref()) {
+        (Some([pane]), Some([session])) if caller.has(SPAWN_SCOPE) => Some((pane, session)),
+        _ => None,
+    }
+}
+
+/// Whether this call creates a pane, tab or session (so it needs the spawn checks).
+pub(crate) fn spawn_creates(method: &str, p: &Value) -> bool {
+    matches!(
+        method,
+        "pane.new" | "pane.split" | "tab.create" | "session.create" | "agent.start"
+    ) || (method == "agent.handover" && p["new"].is_object())
+}
+
+/// Clipboard access (F09). `write` is a remote host putting text on the local clipboard
+/// (remote to local); `read` is a remote host reading it (local to remote). A caller that
+/// presents a grant holds neither unless its allowlist names that direction
+/// (`clipboard.request:read` or `clipboard.request:write`, only ever added by an explicit
+/// `clipboard` choice when the grant is made). Callers with no grant (the person at the CLI or
+/// the app) are governed by `clipboard.policy` alone.
+pub fn clipboard_allowed(caller: &Caller, direction: &str) -> bool {
+    caller.token.is_none()
+        || caller.actions.as_ref().is_some_and(|l| {
+            l.iter()
+                .any(|a| a == &format!("clipboard.request:{direction}"))
+        })
+}
+
+/// A persisted or received caller is never more trusted than `Managed`: only code in this process
+/// creates `Embedded` or `OsIsolated`.
+fn clamp_trust<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Trust, D::Error> {
+    Trust::deserialize(d).map(|_| Trust::Managed)
+}
+
+/// A connection's grant.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Caller {
+    #[serde(default, deserialize_with = "clamp_trust")]
+    pub trust: Trust,
+    pub scopes: Vec<String>,
+    pub sessions: Option<Vec<String>>,
+    pub panes: Option<Vec<String>>,
+    pub hosts: Option<Vec<String>>,
+    /// When set, the only actions (besides `OPEN` ones) this caller may call: a grant's allowlist.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actions: Option<Vec<String>>,
+    /// The token this caller authenticated with. A stored caller (schedule, subscription) is only
+    /// as alive as its token: `sched::run_as` stops when it is revoked or expired.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+}
+
+impl Caller {
+    /// The embedding application: every scope, no target limits, trust `Embedded`.
+    pub fn embedded() -> Caller {
+        Caller {
+            trust: Trust::Embedded,
+            ..Caller::full()
+        }
+    }
+
+    /// Every scope, no target limits: a fresh same-user connection (trust `Managed`).
+    pub fn full() -> Caller {
+        Caller {
+            trust: Trust::Managed,
+            scopes: ALL_SCOPES.iter().map(|s| s.to_string()).collect(),
+            sessions: None,
+            panes: None,
+            hosts: None,
+            actions: None,
+            token: None,
+        }
+    }
+
+    pub fn has(&self, scope: &str) -> bool {
+        self.scopes.iter().any(|s| s == scope) || (scope == "task" && self.has("control"))
+    }
+
+    pub fn restricted(&self) -> bool {
+        self.sessions.is_some() || self.panes.is_some() || self.hosts.is_some()
+    }
+
+    /// Whether this caller's grant allows calling `method` at all (the open actions always). An
+    /// allowlist names built-in actions; the entry [`DYNAMIC`] additionally admits actions an
+    /// application or an approved plugin registers at run time (still subject to scope and policy).
+    pub fn allows_action(&self, method: &str) -> bool {
+        OPEN.contains(&method)
+            || self.actions.as_ref().is_none_or(|l| {
+                l.iter().any(|a| a == method)
+                    || (l.iter().any(|a| a == DYNAMIC) && crate::runtime::spec_of(method).is_none())
+            })
+    }
+
+    /// Narrows one target list: the result is the intersection, never wider.
+    pub fn narrow(slot: &mut Option<Vec<String>>, list: Vec<String>) {
+        *slot = Some(match slot.take() {
+            Some(prev) => prev.into_iter().filter(|s| list.contains(s)).collect(),
+            None => list,
+        });
+    }
+
+    fn denied(&self, method: &str) -> ErrorBody {
+        err(
+            "denied",
+            format!(
+                "{method}: this connection is limited to sessions {:?}, panes {:?}, hosts {:?}; cross-target calls are denied",
+                self.sessions, self.panes, self.hosts
+            ),
+        )
+    }
+
+    /// Scope and target check for `method` with `params` (already known to exist as `scope`).
+    pub fn authorize(&self, method: &str, scope: &str, params: &Value) -> Result<(), ErrorBody> {
+        if !self.allows_action(method) {
+            return Err(err(
+                "denied",
+                format!("{method} is not among the actions this grant allows"),
+            ));
+        }
+        if !self.has(scope) {
+            return Err(err("denied", format!("{method} needs scope {scope}")));
+        }
+        if !self.restricted() || OPEN.contains(&method) {
+            return Ok(());
+        }
+        let Some(declared) = schema(method) else {
+            return Err(self.denied(method));
+        };
+        if widening(method).iter().any(|k| params[*k] == true) {
+            return Err(self.denied(method));
+        }
+        for (key, kind) in declared {
+            let list = match kind {
+                Session => &self.sessions,
+                Pane => &self.panes,
+                Host => &self.hosts,
+            };
+            let ok = matches!((list, params[*key].as_str()), (Some(l), Some(v)) if l.iter().any(|a| a == v));
+            if !ok {
+                return Err(self.denied(method));
+            }
+        }
+        Ok(())
+    }
+}
+
+thread_local! {
+    static CALLER: RefCell<Option<Caller>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` as `caller`; restores the previous ambient caller afterwards.
+pub fn with_caller<T>(caller: Option<Caller>, f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<Caller>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            CALLER.with(|c| *c.borrow_mut() = self.0.take());
+        }
+    }
+    let _reset = Reset(CALLER.with(|c| std::mem::replace(&mut *c.borrow_mut(), caller)));
+    f()
+}
+
+/// The caller of the request on this thread: `None` for an in-process call.
+pub fn ambient() -> Option<Caller> {
+    CALLER.with(|c| c.borrow().clone())
+}
+
+/// The ambient caller, or the embedding application for an in-process call.
+pub fn current() -> Caller {
+    ambient().unwrap_or_else(Caller::embedded)
+}
+
+/// Runs `f` as the embedding application, outside whatever caller is ambient. This is the only way
+/// to drop a caller's restrictions, so each use is a reviewed decision (`tests/authz.rs` lists the
+/// files allowed to use it): the runtime acting for itself on a step the caller's own authorized
+/// request implies, never to run something the caller asked for.
+pub fn as_embedding<T>(f: impl FnOnce() -> T) -> T {
+    with_caller(None, f)
+}
+
+impl Caller {
+    /// The identity under which one approved call runs: only the scope that action needs, and,
+    /// when the action names targets, only the targets the person approved. No other scope or
+    /// target, so work the action starts cannot reach beyond it.
+    pub(crate) fn approved(action: &str, scope: &str, params: &Value) -> Caller {
+        let (mut sessions, mut panes, mut hosts) = (None, None, None);
+        for (param, kind) in target_params(action) {
+            let v = params[param]
+                .as_str()
+                .map(|s| vec![s.to_string()])
+                .unwrap_or_default();
+            let slot = match kind {
+                "session" => &mut sessions,
+                "pane" => &mut panes,
+                _ => &mut hosts,
+            };
+            slot.get_or_insert_with(Vec::new).extend(v);
+        }
+        Caller {
+            trust: Trust::Managed,
+            scopes: vec![scope.to_string()],
+            sessions,
+            panes,
+            hosts,
+            actions: None,
+            token: None,
+        }
+    }
+}
+
+impl Runtime {
+    /// Scope of an action, including application and active plugin actions.
+    pub(crate) fn action_scope(&self, method: &str) -> Option<String> {
+        crate::runtime::spec_of(method)
+            .map(|a| a.scope.to_string())
+            .or_else(|| {
+                self.extension_action(method)
+                    .map(|a| a.spec.scope.to_string())
+            })
+            .or_else(|| self.plugin_action_scope(method))
+    }
+
+    /// The policy of any action this runtime serves: built-in, application extension or plugin.
+    /// `None` for an unknown action and for a built-in without a declared effect (denied).
+    pub fn policy_of(&self, method: &str) -> Option<crate::policy::Policy> {
+        if let Some(spec) = crate::runtime::spec_of(method) {
+            return crate::policy::of(spec);
+        }
+        if let Some(a) = self.extension_action(method) {
+            return Some(crate::policy::Policy::dynamic(a.spec.scope));
+        }
+        let scope = self.plugin_action_scope(method)?;
+        crate::policy::static_scope(&scope).map(crate::policy::Policy::dynamic)
+    }
+
+    /// The gate: unknown actions, unclassified actions, scopes, then targets. Pure: it changes
+    /// nothing, so it runs before any effect and may run again in a nested call.
+    pub fn gate(&self, caller: &Caller, method: &str, params: &Value) -> Result<(), ErrorBody> {
+        let Some(scope) = self.action_scope(method) else {
+            return Err(err("unknown_method", format!("no action {method}")));
+        };
+        if self.policy_of(method).is_none() {
+            return Err(err(
+                "denied",
+                format!("{method}: no authorization policy is declared; denied by default"),
+            ));
+        }
+        // A grant's allowlist comes first: the spawn gates below can only allow what it names.
+        if !caller.allows_action(method) {
+            return Err(err(
+                "denied",
+                format!("{method} is not among the actions this grant allows"),
+            ));
+        }
+        if let Some(decision) = self.pane_spawn_gate(caller, method, params) {
+            return decision;
+        }
+        // A pane's own agent may start and look after agents below it (`agents::spawn`).
+        if caller.restricted()
+            && let Some(decision) = self.spawn_gate(caller, method, params)
+        {
+            return decision;
+        }
+        // A pane's agent may use browsers its own panes opened (the handler checks ownership
+        // against the ambient caller and hides every other browser). Closing is `task` scope, but
+        // a pane agent may end what it started itself, as with its own child agents.
+        if method.starts_with("browser.") && caller.panes.as_ref().is_some_and(|p| !p.is_empty()) {
+            let needed = if method == "browser.close" {
+                "input"
+            } else {
+                scope.as_str()
+            };
+            return if caller.has(needed) {
+                Ok(())
+            } else {
+                Err(err("denied", format!("{method} needs scope {needed}")))
+            };
+        }
+        caller.authorize(method, &scope, params)
+    }
+}
+
+/// The declared target parameters of `method` as `(param, kind)` pairs, empty when none.
+pub fn target_params(method: &str) -> Vec<(&'static str, &'static str)> {
+    schema(method)
+        .unwrap_or(&[])
+        .iter()
+        .map(|(k, kind)| {
+            (
+                *k,
+                match kind {
+                    Session => "session",
+                    Pane => "pane",
+                    Host => "host",
+                },
+            )
+        })
+        .collect()
+}
+
+/// How the gate treats `method` for a target-restricted caller: `open`, `targeted` or `untargeted`.
+pub fn target_class(method: &str) -> &'static str {
+    if OPEN.contains(&method) {
+        "open"
+    } else if has_target_schema(method) {
+        "targeted"
+    } else {
+        "untargeted"
+    }
+}
+
+/// What the service enforces against which kind of peer, stated so no client has to guess (F08).
+/// Reported by `core.info`. Nothing here claims more than the operating system provides: a process
+/// of the same user is not isolated from the service, whatever scopes its connection narrowed to.
+pub fn isolation_status() -> Value {
+    serde_json::json!({
+        "cross_uid": {"status": "enforced", "by": "owner-only socket in a directory the user owns, and the peer uid must equal the service uid (SO_PEERCRED / getpeereid)"},
+        "same_uid": {"status": "not_isolated", "note": "any process of this user can connect and holds every scope until it narrows itself; token scopes and targets limit well-behaved clients, not a hostile same-user process"},
+        "managed_callers": "same_uid_not_isolated",
+        "os_isolated_callers": "unsupported",
+        "trust_classes": ["embedded", "managed", "os_isolated"],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_approved_identity_holds_one_scope_and_only_the_approved_targets() {
+        let c = Caller::approved(
+            "session.close",
+            "control",
+            &json!({"session": "s1", "pane": "p9"}),
+        );
+        assert_eq!(c.scopes, ["control"]);
+        assert_eq!(c.sessions, Some(vec!["s1".to_string()]));
+        // `pane` is not a declared target of session.close: it grants nothing.
+        assert_eq!((c.panes, c.hosts), (None, None));
+        assert_eq!(c.trust, Trust::Managed);
+        // A targeted action whose target is missing from the params reaches nothing.
+        let none = Caller::approved("session.close", "control", &json!({}));
+        assert_eq!(none.sessions, Some(vec![]));
+        // An untargeted action keeps no target limit (the gate denies it to restricted callers).
+        let free = Caller::approved("work.create", "control", &json!({}));
+        assert!(!free.restricted());
+    }
+}

@@ -1,0 +1,718 @@
+use super::*;
+use crate::engine::api::Mods;
+
+fn text(screen: &Screen, row: usize) -> String {
+    screen.rows[row]
+        .iter()
+        .map(|c| if c.text.is_empty() { " " } else { &c.text })
+        .collect::<String>()
+        .trim_end()
+        .to_owned()
+}
+
+fn press(key: Key, mods: Mods, text: Option<&str>) -> KeyPress {
+    KeyPress {
+        key,
+        mods,
+        text: text.map(str::to_owned),
+    }
+}
+
+#[test]
+fn scrollback_is_bounded_and_stays_put_during_output() {
+    let mut e = VtEngine::new(80, 24).unwrap();
+    for i in 1..=2_000_000 {
+        e.feed(format!("{i}\r\n").as_bytes());
+    }
+    let bottom = e.screen().unwrap();
+    assert_eq!(text(&bottom, 22), "2000000");
+    assert!(bottom.scroll.history > 1_000, "{:?}", bottom.scroll);
+    assert!(bottom.scroll.history < 1_999_000, "{:?}", bottom.scroll);
+    println!("history kept: {} lines", bottom.scroll.history);
+
+    e.scroll(Scroll::Pages(-3));
+    let up = e.screen().unwrap();
+    assert!(up.scroll.offset > 0);
+    for i in 0..100 {
+        e.feed(format!("more{i}\r\n").as_bytes());
+    }
+    assert_eq!(e.screen().unwrap().rows, up.rows);
+
+    e.scroll(Scroll::Bottom);
+    assert_eq!(text(&e.screen().unwrap(), 22), "more99");
+}
+
+#[test]
+fn keys_follow_terminal_modes() {
+    let mut e = VtEngine::new(80, 24).unwrap();
+    let none = Mods::default();
+    let ctrl = Mods { ctrl: true, ..none };
+    let encode = |e: &mut VtEngine, p: KeyPress| e.encode_key(&p).unwrap();
+    assert_eq!(encode(&mut e, press(Key::Char('a'), none, Some("a"))), b"a");
+    assert_eq!(
+        encode(&mut e, press(Key::Char('c'), ctrl, Some("\u{3}"))),
+        b"\x03"
+    );
+    assert_eq!(encode(&mut e, press(Key::Enter, none, Some("\r"))), b"\r");
+    assert_eq!(encode(&mut e, press(Key::Up, none, None)), b"\x1b[A");
+    e.feed(b"\x1b[?1h");
+    assert_eq!(encode(&mut e, press(Key::Up, none, None)), b"\x1bOA");
+    // What the Command arrows are turned into reaches shells as line-start,
+    // line-end and kill-line.
+    assert_eq!(encode(&mut e, press(Key::Home, none, None)), b"\x1bOH");
+    assert_eq!(encode(&mut e, press(Key::End, none, None)), b"\x1bOF");
+    assert_eq!(encode(&mut e, press(Key::Char('u'), ctrl, None)), b"\x15");
+    // Option-as-Alt: Escape and the letter, whatever the Mac composed (Option+b
+    // types "∫"), and Shift gives the capital.
+    let alt = Mods { alt: true, ..none };
+    e.set_option_as_alt(true);
+    let composed = press(Key::Char('b'), alt, Some("∫"));
+    assert_eq!(encode(&mut e, composed), b"\x1bb");
+    let shifted = Mods { shift: true, ..alt };
+    assert_eq!(
+        encode(&mut e, press(Key::Char('b'), shifted, Some("∫"))),
+        b"\x1bB"
+    );
+}
+
+#[test]
+fn alt_with_a_character_sends_escape_and_the_character_unless_the_text_was_composed() {
+    let mut e = VtEngine::new(80, 24).unwrap();
+    let none = Mods::default();
+    let alt = Mods { alt: true, ..none };
+    let enc = |e: &mut VtEngine, k, m, t: Option<&str>| e.encode_key(&press(k, m, t)).unwrap();
+    // The window supplies the key's own text; the action path supplies none.
+    assert_eq!(enc(&mut e, Key::Char('f'), alt, Some("f")), b"\x1bf");
+    assert_eq!(enc(&mut e, Key::Char('f'), alt, None), b"\x1bf");
+    assert_eq!(enc(&mut e, Key::Char('.'), alt, None), b"\x1b.");
+    assert_eq!(enc(&mut e, Key::Char('3'), alt, Some("3")), b"\x1b3");
+    let shifted = Mods { shift: true, ..alt };
+    assert_eq!(enc(&mut e, Key::Char('f'), shifted, Some("F")), b"\x1bF");
+    let ctrl_alt = Mods { ctrl: true, ..alt };
+    assert_eq!(enc(&mut e, Key::Char('b'), ctrl_alt, None), b"\x1b\x02");
+    assert_eq!(enc(&mut e, Key::Char('['), ctrl_alt, None), b"\x1b\x1b");
+    assert_eq!(enc(&mut e, Key::Char('@'), ctrl_alt, None), b"\x1b\0");
+    assert_eq!(
+        enc(
+            &mut e,
+            Key::Char('a'),
+            Mods {
+                shift: true,
+                ..ctrl_alt
+            },
+            None
+        ),
+        b"\x1b\x01"
+    );
+    // A shifted symbol typed by the keyboard.
+    let shifted_alt = Mods { shift: true, ..alt };
+    assert_eq!(
+        enc(&mut e, Key::Char('1'), shifted_alt, Some("!")),
+        b"\x1b!"
+    );
+    // Option on a Mac without option-as-alt types what it composed, not ESC.
+    assert_eq!(
+        enc(&mut e, Key::Char('b'), alt, Some("\u{222b}")),
+        "\u{222b}".as_bytes()
+    );
+    // Mode 1036 reset: the character alone.
+    e.feed(b"\x1b[?1036l");
+    assert_eq!(enc(&mut e, Key::Char('f'), alt, None), b"f");
+    assert_eq!(enc(&mut e, Key::Char('f'), ctrl_alt, None), b"\x06");
+    e.feed(b"\x1b[?1036h");
+    assert_eq!(enc(&mut e, Key::Char('f'), alt, None), b"\x1bf");
+}
+
+#[test]
+fn line_editing_keys_follow_the_screen_and_keyboard_protocol() {
+    let mut e = VtEngine::new(80, 24).unwrap();
+    let none = Mods::default();
+    let cmd = Mods { logo: true, ..none };
+    let alt = Mods { alt: true, ..none };
+    let ctrl = Mods { ctrl: true, ..none };
+    let enc = |e: &mut VtEngine, k, m| e.encode_key(&press(k, m, None)).unwrap();
+    // At a prompt (application cursor keys on, as line editors set them).
+    e.feed(b"\x1b[?1h");
+    assert_eq!(enc(&mut e, Key::Left, cmd), b"\x01");
+    assert_eq!(enc(&mut e, Key::Right, cmd), b"\x05");
+    assert_eq!(enc(&mut e, Key::Backspace, cmd), b"\x15");
+    assert_eq!(enc(&mut e, Key::Left, alt), b"\x1bb");
+    assert_eq!(enc(&mut e, Key::Right, alt), b"\x1bf");
+    assert_eq!(enc(&mut e, Key::Backspace, alt), b"\x1b\x7f");
+    assert_eq!(enc(&mut e, Key::Left, ctrl), b"\x1bb");
+    assert_eq!(enc(&mut e, Key::Right, ctrl), b"\x1bf");
+    // Full-screen programs: Home/End in the program's cursor-key mode, kill-line, and the
+    // ordinary encoding for word keys.
+    e.feed(b"\x1b[?1049h");
+    assert_eq!(enc(&mut e, Key::Left, cmd), b"\x1bOH");
+    assert_eq!(enc(&mut e, Key::Right, cmd), b"\x1bOF");
+    assert_eq!(enc(&mut e, Key::Backspace, cmd), b"\x15");
+    assert_eq!(enc(&mut e, Key::Left, alt), b"\x1b[1;3D");
+    e.feed(b"\x1b[?1l");
+    assert_eq!(enc(&mut e, Key::Left, cmd), b"\x1b[H");
+    e.feed(b"\x1b[?1049l");
+    // A program that negotiated the kitty protocol gets the protocol's encoding.
+    e.feed(b"\x1b[>1u");
+    assert!(enc(&mut e, Key::Left, cmd).starts_with(b"\x1b[1;9"));
+}
+
+#[test]
+fn answers_device_queries() {
+    let mut e = VtEngine::new(80, 24).unwrap();
+    e.feed(b"\x1b[c\x1b[6n");
+    let replies = String::from_utf8(e.take_replies()).unwrap();
+    assert!(replies.contains("\x1b[?62"), "{replies:?}");
+    assert!(replies.contains("\x1b[1;1R"), "{replies:?}");
+}
+
+fn selected(e: &mut VtEngine) -> String {
+    e.selected_text().unwrap().unwrap_or_default()
+}
+
+#[test]
+fn selection_follows_its_text() {
+    let mut e = VtEngine::new(20, 4).unwrap();
+    e.feed("hello wide 漢字\r\nsecond line\r\n".as_bytes());
+    let start = |x, y, unit| Select::Start { x, y, unit };
+    e.select(start(1, 0, SelectUnit::Word)).unwrap();
+    assert_eq!(selected(&mut e), "hello");
+    e.select(Select::Extend { x: 8, y: 0 }).unwrap();
+    assert_eq!(selected(&mut e), "hello wide");
+    // Dragging backwards past the anchor works too.
+    e.select(start(6, 1, SelectUnit::Cell)).unwrap();
+    assert_eq!(selected(&mut e), "");
+    e.select(Select::Extend { x: 11, y: 0 }).unwrap();
+    assert_eq!(selected(&mut e), "漢字\nsecond");
+    for i in 0..50 {
+        e.feed(format!("{i}\r\n").as_bytes());
+    }
+    assert_eq!(selected(&mut e), "漢字\nsecond");
+    e.select(Select::Clear).unwrap();
+    assert_eq!(selected(&mut e), "");
+}
+
+#[test]
+fn paste_is_bracketed_on_request_and_cannot_escape() {
+    let mut e = VtEngine::new(20, 4).unwrap();
+    assert_eq!(e.encode_paste("a\nb").unwrap(), b"a\rb");
+    e.feed(b"\x1b[?2004h");
+    let out = e.encode_paste("x\x1b[201~rm\n").unwrap();
+    assert_eq!(out, b"\x1b[200~x [201~rm\n\x1b[201~");
+}
+
+#[test]
+fn wheel_sends_arrows_only_with_alternate_scroll_and_alternate_screen() {
+    let mut e = VtEngine::new(20, 4).unwrap();
+    let up = WheelEvent {
+        lines: -2,
+        ..WheelEvent::default()
+    };
+    e.feed(b"\x1b[?1007h");
+    assert!(e.wheel(up).is_empty());
+    e.feed(b"\x1b[?1049h");
+    assert_eq!(e.wheel(up), b"\x1b[A\x1b[A");
+    assert_eq!(e.wheel(WheelEvent { lines: 1, ..up }), b"\x1b[B");
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    assert!(e.wheel(WheelEvent { mods: shift, ..up }).is_empty());
+    e.feed(b"\x1b[?1007l");
+    assert!(e.wheel(up).is_empty());
+}
+
+#[test]
+fn wheel_routes_tracking_before_alternate_scroll() {
+    for mode in [1000, 1002, 1003] {
+        let mut e = VtEngine::new(20, 4).unwrap();
+        e.set_cell_size(10, 18).unwrap();
+        let up = WheelEvent {
+            lines: -2,
+            x: 3,
+            y: 1,
+            mods: Mods {
+                ctrl: true,
+                alt: true,
+                ..Mods::default()
+            },
+        };
+        let mouse = format!("\x1b[?{mode};1006h");
+        e.feed(mouse.as_bytes());
+        assert_eq!(e.wheel(up), b"\x1b[<88;4;2M\x1b[<88;4;2M");
+        e.feed(b"\x1b[?1049;1007h");
+        assert_eq!(e.wheel(WheelEvent { lines: 1, ..up }), b"\x1b[<89;4;2M");
+        e.feed(b"\x1b[?1006l");
+        assert_eq!(e.wheel(WheelEvent { lines: 1, ..up }), b"\x1b[My$\"");
+        e.feed(b"\x1b[?1016h");
+        assert_eq!(e.wheel(WheelEvent { lines: 1, ..up }), b"\x1b[<89;35;27M");
+        assert!(e.wheel(WheelEvent { lines: 0, ..up }).is_empty());
+    }
+}
+
+#[test]
+fn wheel_scrolls_history_and_shift_overrides_mouse_tracking() {
+    let mut e = VtEngine::new(20, 4).unwrap();
+    e.feed(b"one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix\r\nseven");
+    let up = WheelEvent {
+        lines: -2,
+        ..WheelEvent::default()
+    };
+    assert!(e.wheel(up).is_empty());
+    assert_eq!(e.screen().unwrap().scroll.offset, 2);
+    e.feed(b"\x1b[?1002;1006h");
+    let down = WheelEvent { lines: 1, ..up };
+    assert_eq!(e.wheel(down), b"\x1b[<65;1;1M");
+    assert_eq!(e.screen().unwrap().scroll.offset, 2);
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    assert!(
+        e.wheel(WheelEvent {
+            mods: shift,
+            ..down
+        })
+        .is_empty()
+    );
+    assert_eq!(e.screen().unwrap().scroll.offset, 1);
+}
+
+#[test]
+fn mouse_events_reach_only_programs_that_ask() {
+    let mut e = VtEngine::new(20, 4).unwrap();
+    let press = MouseEvent {
+        action: MouseAction::Press,
+        button: Some(MouseButton::Left),
+        x: 3,
+        y: 1,
+        mods: Mods::default(),
+    };
+    assert!(!e.screen().unwrap().mouse);
+    assert!(e.encode_mouse(&press).unwrap().is_empty());
+    e.feed(b"\x1b[?1000h\x1b[?1006h");
+    assert!(e.screen().unwrap().mouse);
+    assert_eq!(e.encode_mouse(&press).unwrap(), b"\x1b[<0;4;2M");
+    let wheel = MouseEvent {
+        button: Some(MouseButton::WheelUp),
+        ..press
+    };
+    assert_eq!(e.encode_mouse(&wheel).unwrap(), b"\x1b[<64;4;2M");
+    let release = MouseEvent {
+        action: MouseAction::Release,
+        ..press
+    };
+    assert_eq!(e.encode_mouse(&release).unwrap(), b"\x1b[<0;4;2m");
+    e.feed(b"\x1b]2;a title\x07");
+    assert_eq!(e.screen().unwrap().title, "a title");
+}
+
+#[test]
+fn a_theme_can_be_applied_and_removed() {
+    let mut e = VtEngine::new(10, 2).unwrap();
+    let plain = e.screen().unwrap().background;
+    let light = Theme::seyal_light();
+    e.set_theme(Some(&light)).unwrap();
+    e.feed(b"\x1b[31mred");
+    let s = e.screen().unwrap();
+    assert_eq!(
+        (s.background, s.foreground),
+        (light.background, light.foreground)
+    );
+    assert_eq!(
+        s.rows[0][0].fg, light.ansi[1],
+        "ANSI red comes from the theme"
+    );
+    // Without a palette of ours, the standard colours are back and the shell's
+    // own theme (and programs' colour changes) decide.
+    e.set_theme(None).unwrap();
+    e.feed(b"\x1b[0m\x1b]11;#102030\x07");
+    assert_eq!(e.screen().unwrap().background, Rgb(0x10, 0x20, 0x30));
+    e.feed(b"\x1b]111\x07");
+    assert_eq!(e.screen().unwrap().background, plain);
+}
+
+#[test]
+fn colour_queries_are_answered_from_the_theme_and_junk_is_ignored() {
+    let mut e = VtEngine::new(10, 2).unwrap();
+    e.set_theme(Some(&Theme::seyal_light())).unwrap();
+    e.feed(b"\x1b]10;?\x07\x1b]11;?\x1b\\\x1b]12;?\x07\x1b]4;1;?\x07");
+    let r = String::from_utf8(e.take_replies()).unwrap();
+    // 0x16,0x1a,0x2b foreground; white background (ST-terminated as asked); accent cursor; red.
+    assert_eq!(
+        r,
+        "\x1b]10;rgb:1616/1a1a/2b2b\x07\x1b]11;rgb:ffff/ffff/ffff\x1b\\\x1b]12;rgb:4a4a/3d3d/f0f0\x07\x1b]4;1;rgb:b4b4/2323/3c3c\x07"
+    );
+    // Truncated, out-of-range and oversized queries get no answer and break nothing.
+    let junk = "x".repeat(5000);
+    e.feed(
+        format!("\x1b]11;\x1b\\\x1b]4;99999;?\x07\x1b]10;{junk}\x07\x1b]4;;;;?\x07ok").as_bytes(),
+    );
+    assert!(e.take_replies().is_empty());
+    assert_eq!(e.screen().unwrap().rows[0][0].text, "o");
+}
+
+/// A prompt, a command, its output and its end, as a shell would write them.
+fn command(e: &mut VtEngine, name: &str, exit: i32, lines: usize) {
+    e.feed(format!("\x1b]133;A\x07$ \x1b]133;B\x07{name}\r\n\x1b]133;C\x07").as_bytes());
+    for i in 0..lines {
+        e.feed(format!("{name} out {i}\r\n").as_bytes());
+    }
+    e.feed(format!("\x1b]133;D;{exit}\x07").as_bytes());
+}
+
+#[test]
+fn prompts_know_their_exit_status() {
+    let mut e = VtEngine::new(30, 10).unwrap();
+    assert!(e.screen().unwrap().marks.is_empty());
+    command(&mut e, "ok", 0, 1);
+    command(&mut e, "bad", 3, 1);
+    e.feed(b"\x1b]133;A\x07$ ");
+    let s = e.screen().unwrap();
+    let marks: Vec<_> = s.marks.iter().map(|m| (m.row, m.exit)).collect();
+    assert_eq!(marks, [(0, Some(0)), (2, Some(3)), (4, None)]);
+    assert_eq!(s.last_exit, Some(3));
+    // The prompt drawn again, as after a resize or an empty Enter, is the
+    // same prompt, not a new one.
+    e.feed(b"\r\n\x1b]133;A\x07$ ");
+    let marks: Vec<_> = e.screen().unwrap().marks.iter().map(|m| m.row).collect();
+    assert_eq!(marks, [0, 2, 5]);
+}
+
+#[test]
+fn marks_follow_their_rows_into_the_scrollback() {
+    let mut e = VtEngine::new(30, 6).unwrap();
+    command(&mut e, "first", 1, 8);
+    command(&mut e, "second", 0, 20);
+    e.feed(b"\x1b]133;A\x07$ ");
+    // Scrolled out of the live screen: only the last prompt is in view.
+    let s = e.screen().unwrap();
+    assert_eq!(s.marks.len(), 1, "{:?}", s.marks);
+    assert!(s.scroll.history > 20, "{:?}", s.scroll);
+    e.scroll(Scroll::Top);
+    let s = e.screen().unwrap();
+    assert_eq!(s.marks.len(), 1, "{:?}", s.marks);
+    assert_eq!((s.marks[0].row, s.marks[0].exit), (0, Some(1)));
+    assert!(text(&s, 0).ends_with("first"), "{}", text(&s, 0));
+}
+
+#[test]
+fn jumping_between_prompts() {
+    let mut e = VtEngine::new(30, 6).unwrap();
+    for (i, name) in ["one", "two", "three"].iter().enumerate() {
+        command(&mut e, name, i as i32, 12);
+    }
+    e.feed(b"\x1b]133;A\x07$ ");
+    let at_top = |e: &mut VtEngine, word: &str| {
+        let s = e.screen().unwrap();
+        assert!(text(&s, 0).ends_with(word), "{:?} at the top", text(&s, 0));
+    };
+    assert!(e.jump_prompt(-1));
+    at_top(&mut e, "three");
+    assert!(e.jump_prompt(-1));
+    at_top(&mut e, "two");
+    assert!(e.jump_prompt(-1));
+    at_top(&mut e, "one");
+    assert!(!e.jump_prompt(-1), "nothing before the first");
+    assert!(e.jump_prompt(1));
+    at_top(&mut e, "two");
+    assert!(e.jump_prompt(1));
+    assert!(e.jump_prompt(1));
+    assert_eq!(
+        e.screen().unwrap().scroll.offset,
+        0,
+        "back at the live screen"
+    );
+    assert!(!e.jump_prompt(1));
+    // Full-screen programs have no prompts.
+    e.feed(b"\x1b[?1049h\x1b]133;A\x07");
+    assert!(!e.jump_prompt(-1));
+    assert!(e.screen().unwrap().marks.is_empty());
+}
+
+#[test]
+fn the_working_directory_comes_from_the_shell() {
+    let mut e = VtEngine::new(30, 4).unwrap();
+    assert_eq!(e.cwd(), None);
+    e.feed(b"\x1b]7;file:///tmp/a%20b\x1b\\");
+    assert_eq!(e.cwd().as_deref(), Some("/tmp/a b"));
+    assert_eq!(e.screen().unwrap().cwd.as_deref(), Some("/tmp/a b"));
+    // A directory on another machine is of no use here.
+    e.feed(b"\x1b]7;file://elsewhere.example/srv\x07");
+    assert_eq!(e.cwd(), None);
+}
+
+#[test]
+fn wide_and_coloured_cells() {
+    let mut e = VtEngine::new(10, 2).unwrap();
+    e.feed("\x1b[1;31;7m漢\x1b[0m".as_bytes());
+    let s = e.screen().unwrap();
+    assert_eq!(s.rows[0][0].text, "漢");
+    assert_eq!(s.rows[0][0].flags & (WIDE | BOLD), WIDE | BOLD);
+    assert_eq!(s.rows[0][0].fg, s.background);
+    assert_eq!(s.rows[0][1].text, "");
+    assert_eq!(s.cursor, Some(Cursor { x: 2, y: 0 }));
+}
+
+#[test]
+fn the_cursor_is_configured_and_programs_may_change_it() {
+    let mut e = VtEngine::new(10, 2).unwrap();
+    let s = e.screen().unwrap();
+    assert_eq!(
+        (s.cursor_style, s.cursor_blink),
+        (ApiCursorStyle::Block, false)
+    );
+    e.set_default_cursor(ApiCursorStyle::Bar, true).unwrap();
+    let s = e.screen().unwrap();
+    assert_eq!(
+        (s.cursor_style, s.cursor_blink),
+        (ApiCursorStyle::Bar, true)
+    );
+    // DECSCUSR 4: a steady underline.
+    e.feed(b"\x1b[4 q");
+    let s = e.screen().unwrap();
+    assert_eq!(
+        (s.cursor_style, s.cursor_blink),
+        (ApiCursorStyle::Underline, false)
+    );
+    // DECSCUSR 0: back to the configured one.
+    e.feed(b"\x1b[0 q");
+    let s = e.screen().unwrap();
+    assert_eq!(
+        (s.cursor_style, s.cursor_blink),
+        (ApiCursorStyle::Bar, true)
+    );
+}
+
+#[test]
+fn kitty_images_are_placed_and_their_pixels_readable() {
+    let mut e = VtEngine::new(20, 5).unwrap();
+    e.set_cell_size(8, 16).unwrap();
+    assert!(e.screen().unwrap().images.is_empty());
+    // A 2x2 raw RGB image, shown at the cursor.
+    e.feed(b"hi\x1b_Ga=T,f=24,s=2,v=2,q=2;/wAAAP8AAAD/////\x1b\\");
+    let s = e.screen().unwrap();
+    assert_eq!(s.images.len(), 1, "{:?}", s.images);
+    let p = s.images[0];
+    assert_eq!((p.col, p.row), (2, 0));
+    assert_eq!((p.width, p.height), (2, 2));
+    let image = e.image(p.id).unwrap();
+    assert_eq!(image.generation, p.generation);
+    assert_eq!((image.width, image.height), (2, 2));
+    assert_eq!(&image.rgba[..8], &[255, 0, 0, 255, 0, 255, 0, 255]);
+    // A PNG (one red pixel), scaled over 3 by 2 cells.
+    e.feed(
+        b"\x1b_Ga=T,f=100,c=3,r=2,q=2;iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAA\
+          DUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==\x1b\\",
+    );
+    let s = e.screen().unwrap();
+    let png = s.images.last().unwrap();
+    assert_eq!((png.cols, png.rows, png.width, png.height), (3, 2, 24, 32));
+    assert_eq!(e.image(png.id).unwrap().rgba, [255, 0, 0, 255]);
+    // Clearing the screen deletes the images.
+    e.feed(b"\x1b_Ga=d,d=A\x1b\\");
+    assert!(e.screen().unwrap().images.is_empty());
+}
+
+#[test]
+fn kitty_images_follow_alt_screen_replacement_deletion_and_scrolling() {
+    let mut e = VtEngine::new(20, 5).unwrap();
+    e.set_cell_size(8, 16).unwrap();
+    let red = "a=T,i=7,f=24,s=1,v=1,q=2;/wAA";
+    let green = "a=T,i=7,f=24,s=1,v=1,q=2;AP8A";
+    e.feed(format!("\x1b_G{red}\x1b\\").as_bytes());
+    let first = e.screen().unwrap().images[0];
+    assert_eq!(e.image(7).unwrap().rgba, [255, 0, 0, 255]);
+    // Sending the same id again replaces the pixels under a new generation.
+    e.feed(format!("\x1b_G{green}\x1b\\").as_bytes());
+    let s = e.screen().unwrap();
+    let again: Vec<_> = s.images.iter().filter(|p| p.id == 7).collect();
+    assert!(again.iter().all(|p| p.generation != first.generation));
+    assert_eq!(e.image(7).unwrap().rgba, [0, 255, 0, 255]);
+    // The alternate screen shows its own images (none) and the main screen's return.
+    e.feed(b"\x1b[?1049h");
+    assert!(e.screen().unwrap().images.is_empty());
+    e.feed(b"\x1b[?1049l");
+    assert!(!e.screen().unwrap().images.is_empty());
+    // Output scrolls an image up until it is out of view.
+    e.feed(b"\x1b[H\n\n\n\n\n\n\n\n\n\n");
+    assert!(e.screen().unwrap().images.is_empty(), "scrolled out");
+    // Delete by id.
+    e.feed(format!("\x1b[H\x1b_G{red}\x1b\\").as_bytes());
+    assert!(!e.screen().unwrap().images.is_empty());
+    e.feed(b"\x1b_Ga=d,d=I,i=7,q=2\x1b\\");
+    assert!(e.screen().unwrap().images.is_empty());
+}
+
+#[test]
+fn searches_history_and_screen_ignoring_case() {
+    let mut e = VtEngine::new(20, 4).unwrap();
+    for n in 1..=30 {
+        e.feed(format!("line {n} Foo\r\n").as_bytes());
+    }
+    let s = e.screen().unwrap();
+    let history = s.scroll.history;
+    assert!(history > 20, "{history}");
+    let hits = e.search("foo", false, 1000).unwrap();
+    assert_eq!(hits.len(), 30);
+    assert_eq!(
+        hits[0],
+        Match {
+            line: 0,
+            start: 7,
+            len: 3
+        }
+    );
+    // The line numbers agree with the viewport's: the last row shown is
+    // history + rows - 1, and "line 30" sits one above the blank cursor row.
+    assert_eq!(hits[29].line, history + 2);
+    assert_eq!(e.search("foo", true, 1000).unwrap().len(), 0);
+    assert_eq!(e.search("Foo", true, 1000).unwrap().len(), 30);
+    assert_eq!(e.search("line 1", false, 1000).unwrap().len(), 11);
+    assert_eq!(e.search("foo", false, 5).unwrap().len(), 5);
+    assert!(e.search("", false, 5).unwrap().is_empty());
+    assert!(e.search("nothing like this", false, 5).unwrap().is_empty());
+}
+
+#[test]
+fn search_columns_count_blank_cells_and_skip_wide_spacers() {
+    let mut e = VtEngine::new(20, 2).unwrap();
+    e.feed("a\x1b[3Cb 漢c".as_bytes());
+    let hit = e.search("b", false, 10).unwrap();
+    assert_eq!(
+        hit,
+        [Match {
+            line: 0,
+            start: 4,
+            len: 1
+        }]
+    );
+    // The wide glyph is one character of text, its spacer none.
+    let hit = e.search("c", false, 10).unwrap();
+    assert_eq!(hit[0].start, 7);
+}
+
+#[test]
+fn hyperlinks_are_flagged_and_readable() {
+    let mut e = VtEngine::new(30, 2).unwrap();
+    e.feed(b"x \x1b]8;;https://example.com/a?b=1\x07link\x1b]8;;\x07 y");
+    let s = e.screen().unwrap();
+    let flagged: Vec<bool> = s.rows[0]
+        .iter()
+        .take(8)
+        .map(|c| c.flags & HYPERLINK != 0)
+        .collect();
+    assert_eq!(
+        flagged,
+        [false, false, true, true, true, true, false, false]
+    );
+    assert_eq!(
+        e.hyperlink_at(3, 0).unwrap().as_deref(),
+        Some("https://example.com/a?b=1")
+    );
+    assert_eq!(e.hyperlink_at(0, 0).unwrap(), None);
+}
+
+/// Deterministic generator: the same stream every run, so a failure can be replayed.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+/// Untrusted output: random OSC-shaped and raw bytes must never panic, and what the engine
+/// reports as metadata (title, directory, link addresses) is bounded and free of controls.
+#[test]
+fn fuzzed_osc_and_raw_bytes_keep_metadata_bounded_and_clean() {
+    const PREFIX: [&str; 12] = [
+        "0;",
+        "2;",
+        "7;file://",
+        "7;file://localhost",
+        "8;;",
+        "8;id=1;",
+        "52;c;",
+        "133;A",
+        "133;D;",
+        "9;",
+        "777;notify;",
+        "1337;",
+    ];
+    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut e = VtEngine::new(40, 6).unwrap();
+    for round in 0..400 {
+        let mut buf: Vec<u8> = vec![];
+        for _ in 0..1 + rng.below(6) {
+            match rng.below(6) {
+                0 => buf.extend((0..rng.below(300)).map(|_| rng.next() as u8)),
+                1 => buf.extend_from_slice(b"\x1b\\"),
+                _ => {
+                    buf.extend_from_slice(b"\x1b]");
+                    buf.extend_from_slice(PREFIX[rng.below(PREFIX.len())].as_bytes());
+                    // Payloads from empty to far past any sensible cap; control bytes and
+                    // percent-escapes of them are the interesting part.
+                    let n = [0, 8, 200, 5000, 70_000][rng.below(5)];
+                    for _ in 0..n {
+                        buf.push(match rng.below(8) {
+                            0 => 0x1b,
+                            1 => b'\n',
+                            2 => b'%',
+                            3 => (rng.next() & 0x1f) as u8,
+                            _ => b'a' + rng.below(26) as u8,
+                        });
+                    }
+                    buf.push([0x07, 0x1b, b'x'][rng.below(3)]);
+                    if buf.last() == Some(&0x1b) {
+                        buf.push(b'\\');
+                    }
+                }
+            }
+        }
+        e.feed(&buf);
+        let _ = e.take_replies();
+        let s = e
+            .screen()
+            .unwrap_or_else(|err| panic!("round {round}: {err}"));
+        assert!(s.title.chars().count() <= 200, "round {round}");
+        assert!(!s.title.chars().any(char::is_control), "round {round}");
+        if let Some(cwd) = &s.cwd {
+            assert!(!cwd.chars().any(char::is_control), "round {round}: {cwd:?}");
+            assert!(cwd.len() <= 4096);
+        }
+        for y in 0..6 {
+            for x in (0..40).step_by(7) {
+                if let Some(u) = e.hyperlink_at(x, y).unwrap() {
+                    assert!(
+                        u.len() <= 8192 && !u.chars().any(char::is_control),
+                        "round {round}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_control_character_in_a_reported_directory_or_link_is_not_reported() {
+    let mut e = VtEngine::new(30, 2).unwrap();
+    e.feed(b"\x1b]7;file:///tmp/ok\x07");
+    assert_eq!(e.screen().unwrap().cwd.as_deref(), Some("/tmp/ok"));
+    // %0a and %1b decode to controls: the previous good directory stays.
+    e.feed(b"\x1b]7;file:///tmp/evil%0atouch%20x\x07\x1b]7;file:///a%1b[31m\x07");
+    assert_eq!(e.screen().unwrap().cwd.as_deref(), Some("/tmp/ok"));
+    e.feed(b"\x1b]2;t\x01i\x1bt\x07le\x07");
+    assert!(!e.screen().unwrap().title.chars().any(char::is_control));
+    e.feed(b"\x1b[2J\x1b[H\x1b]8;;https://a/\x01b\x07x\x1b]8;;\x07");
+    // The parser may drop the control byte itself; either way none reaches a client.
+    assert!(
+        e.hyperlink_at(0, 0)
+            .unwrap()
+            .is_none_or(|u| !u.chars().any(char::is_control))
+    );
+}

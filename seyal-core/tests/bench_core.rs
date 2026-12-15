@@ -1,0 +1,250 @@
+//! Core performance measurements with budgets (SEC-012). The daemon is the real `seyald`
+//! binary; clients use the real socket. Budgets are deliberately loose multiples of what this
+//! machine measures, so a loaded or slower host passes while a regression of an order of
+//! magnitude fails. Every run prints the measured figures (`--nocapture`) and the host, and
+//! `docs/perf-core.md` records the reference run.
+mod common;
+
+use std::{
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use seyal_core::client::Client;
+
+/// Budgets: (name, limit). Latencies in ms, sizes in KiB, rates in MiB/s.
+const STARTUP_MS: f64 = 3000.0;
+const RPC_P50_MS: f64 = 2.0;
+const RPC_P99_MS: f64 = 50.0;
+const ECHO_P50_MS: f64 = 20.0;
+const ECHO_P99_MS: f64 = 250.0;
+const IDLE_RSS_KIB: u64 = 64 * 1024;
+const IDLE_CPU_PCT: f64 = 2.0;
+const FLOOD_MIB_S: f64 = 2.0;
+const FLOOD_RPC_P99_MS: f64 = 200.0;
+const PER_SESSION_RSS_KIB: u64 = 3 * 1024;
+const SESSION_CREATE_MS: f64 = 100.0;
+
+fn tmp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("sybench-{}-{name}", std::process::id()));
+    let _ = common::remove_own(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::set_permissions(&d, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    d
+}
+
+fn pct(v: &mut [f64], p: f64) -> f64 {
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v[((v.len() as f64 - 1.0) * p).round() as usize]
+}
+
+fn ps(pid: u32, field: &str) -> String {
+    let o = Command::new("ps")
+        .args(["-o", &format!("{field}="), "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+
+fn cpu_secs(pid: u32) -> f64 {
+    let t = ps(pid, "cputime");
+    t.split(':').fold(0.0, |a, p| {
+        a * 60.0 + p.replace(',', ".").parse::<f64>().unwrap_or(0.0)
+    })
+}
+
+struct Daemon {
+    child: Child,
+    sock: PathBuf,
+}
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn start(name: &str) -> (Daemon, f64) {
+    let d = tmp(name);
+    let sock = d.join("core.sock");
+    let t = Instant::now();
+    let child = Command::new(env!("CARGO_BIN_EXE_seyald"))
+        .arg(&sock)
+        .env("XDG_STATE_HOME", &d)
+        .env("HOME", &d)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    loop {
+        if let Ok(mut c) = Client::connect(&sock)
+            && c.call("core.info", json!({})).is_ok()
+        {
+            break;
+        }
+        assert!(
+            t.elapsed() < Duration::from_secs(30),
+            "daemon did not start"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    (Daemon { child, sock }, t.elapsed().as_secs_f64() * 1000.0)
+}
+
+fn rpc_latencies(c: &mut Client, n: usize) -> Vec<f64> {
+    (0..n)
+        .map(|_| {
+            let t = Instant::now();
+            c.call("core.info", json!({})).unwrap();
+            t.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect()
+}
+
+#[test]
+fn the_daemon_meets_its_startup_latency_idle_flood_and_many_session_budgets() {
+    let (d, startup) = start("main");
+    let pid = d.child.id();
+    let mut c = Client::connect(&d.sock).unwrap();
+    println!("host: {} {}", std::env::consts::OS, std::env::consts::ARCH);
+    println!("startup_ms {startup:.1}");
+    assert!(startup < STARTUP_MS, "startup {startup} ms");
+
+    // Idle: RSS and CPU over a quiet window.
+    let rss0: u64 = ps(pid, "rss").parse().unwrap();
+    let (cpu_a, t_a) = (cpu_secs(pid), Instant::now());
+    std::thread::sleep(Duration::from_secs(4));
+    let idle_pct = (cpu_secs(pid) - cpu_a) / t_a.elapsed().as_secs_f64() * 100.0;
+    println!("idle_rss_kib {rss0}  idle_cpu_pct {idle_pct:.2}");
+    assert!(rss0 < IDLE_RSS_KIB, "idle rss {rss0} KiB");
+    assert!(idle_pct < IDLE_CPU_PCT, "idle cpu {idle_pct}%");
+
+    // Request round trip.
+    let mut l = rpc_latencies(&mut c, 2000);
+    let (p50, p99) = (pct(&mut l, 0.5), pct(&mut l, 0.99));
+    println!("rpc_p50_ms {p50:.3}  rpc_p99_ms {p99:.3}");
+    assert!(p50 < RPC_P50_MS && p99 < RPC_P99_MS, "rpc {p50} / {p99}");
+
+    // Input latency: a key typed into `cat` comes back on the screen.
+    let s = c
+        .call("session.create", json!({"argv":["/bin/cat"]}))
+        .unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    std::thread::sleep(Duration::from_millis(300));
+    let mut echo = vec![];
+    for i in 0..60 {
+        let tag = format!("k{i:03}");
+        let gen_ = c.call("session.read", json!({"session": s})).unwrap()["generation"]
+            .as_u64()
+            .unwrap();
+        let t = Instant::now();
+        c.call("session.send_text", json!({"session": s, "text": tag}))
+            .unwrap();
+        let r = c
+            .call(
+                "session.wait",
+                json!({"session": s, "contains": tag, "after": gen_, "timeout_ms": 5000}),
+            )
+            .unwrap();
+        assert!(r["timed_out"] != true, "{tag} never showed");
+        echo.push(t.elapsed().as_secs_f64() * 1000.0);
+    }
+    let (e50, e99) = (pct(&mut echo, 0.5), pct(&mut echo, 0.99));
+    println!("input_echo_p50_ms {e50:.2}  input_echo_p99_ms {e99:.2}");
+    assert!(e50 < ECHO_P50_MS && e99 < ECHO_P99_MS, "echo {e50} / {e99}");
+    c.call("session.close", json!({"session": s})).unwrap();
+
+    // Heavy output: 64 MiB through a PTY while the API stays responsive.
+    let flood = c
+        .call(
+            "session.create",
+            json!({"argv":["/bin/sh","-c","head -c 67108864 /dev/zero | tr '\\0' 'x'"]}),
+        )
+        .unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let t = Instant::now();
+    let mut during = vec![];
+    let mut c2 = Client::connect(&d.sock).unwrap();
+    loop {
+        during.extend(rpc_latencies(&mut c2, 20));
+        let r = c
+            .call(
+                "session.wait",
+                json!({"session": flood, "until_exit": true, "timeout_ms": 50}),
+            )
+            .unwrap();
+        if r["timed_out"] != true {
+            break;
+        }
+        assert!(
+            t.elapsed() < Duration::from_secs(120),
+            "flood did not finish"
+        );
+    }
+    let secs = t.elapsed().as_secs_f64();
+    let rate = 64.0 / secs;
+    let f99 = pct(&mut during, 0.99);
+    println!(
+        "flood_mib_s {rate:.1}  rpc_during_flood_p99_ms {f99:.2}  samples {}",
+        during.len()
+    );
+    assert!(rate > FLOOD_MIB_S, "flood {rate} MiB/s");
+    assert!(f99 < FLOOD_RPC_P99_MS, "rpc during flood p99 {f99}");
+    c.call("session.close", json!({"session": flood})).unwrap();
+
+    // Many sessions: creation time and memory per session.
+    std::thread::sleep(Duration::from_millis(500));
+    let before: u64 = ps(pid, "rss").parse().unwrap();
+    let mut create = vec![];
+    for _ in 0..64 {
+        let t = Instant::now();
+        c.call(
+            "session.create",
+            json!({"argv":["/bin/sh","-c","sleep 60"]}),
+        )
+        .unwrap();
+        create.push(t.elapsed().as_secs_f64() * 1000.0);
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let after: u64 = ps(pid, "rss").parse().unwrap();
+    let per = (after.saturating_sub(before)) / 64;
+    let c99 = pct(&mut create, 0.99);
+    let list_t = Instant::now();
+    let n = c
+        .call("session.list", json!({}))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .len();
+    println!(
+        "sessions {n}  per_session_rss_kib {per}  create_p99_ms {c99:.1}  list_ms {:.2}",
+        list_t.elapsed().as_secs_f64() * 1000.0
+    );
+    assert!(n >= 64);
+    assert!(per < PER_SESSION_RSS_KIB, "per session {per} KiB");
+    assert!(c99 < SESSION_CREATE_MS, "create p99 {c99}");
+    // Background load: 64 idle sessions, 16 idle connections and one client sleeping in a
+    // long poll cost (almost) nothing: the daemon wakes only for its own sweepers.
+    let idle: Vec<Client> = (0..16).map(|_| Client::connect(&d.sock).unwrap()).collect();
+    let sock = d.sock.clone();
+    let poller = std::thread::spawn(move || {
+        let mut c = Client::connect(&sock).unwrap();
+        let _ = c.poll_events(u64::MAX / 2, 4000);
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let (cpu_a, t_a) = (cpu_secs(pid), Instant::now());
+    std::thread::sleep(Duration::from_secs(4));
+    let busy_idle = (cpu_secs(pid) - cpu_a) / t_a.elapsed().as_secs_f64() * 100.0;
+    println!("idle_cpu_pct_with_64_sessions_16_clients_1_long_poll {busy_idle:.2}");
+    assert!(busy_idle < IDLE_CPU_PCT, "background idle cpu {busy_idle}%");
+    let _ = poller.join();
+    drop(idle);
+    let _: Value = c.call("core.health", json!({})).unwrap();
+}

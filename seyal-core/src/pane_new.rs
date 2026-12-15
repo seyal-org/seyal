@@ -1,0 +1,90 @@
+//! `pane.new`: the one-call way for an agent or script to open a pane in the user's live
+//! workspace — "new pane running X, then type Y". Built only from existing actions.
+
+use std::sync::Arc;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::runtime::{CallResult, Runtime, err, params};
+
+#[derive(Deserialize)]
+struct New {
+    /// Program and arguments; empty means the login shell.
+    #[serde(default)]
+    argv: Vec<String>,
+    /// Typed into the new pane after it starts (a trailing newline runs it).
+    text: Option<String>,
+    title: Option<String>,
+    /// Split direction relative to the focused pane: right (default) or down.
+    dir: Option<String>,
+    /// Open a new tab instead of splitting.
+    #[serde(default)]
+    tab: bool,
+}
+
+impl Runtime {
+    pub(crate) fn pane_new(self: &Arc<Self>, p: Value) -> CallResult {
+        let a: New = params(p)?;
+        // Where the user is looking: the active workspace's active tab and its focused pane.
+        let source = crate::pane_spawn::origin();
+        let (workspace, focus) = if let Some(source) = source {
+            let (workspace, _, _, _) = self
+                .tab_of_pane_id(&source.pane)
+                .ok_or_else(|| err("not_found", "the source pane is no longer attached"))?;
+            (Some(workspace), Some(source.pane))
+        } else {
+            let m = self.model.locked();
+            let ws = m.workspaces.get(m.active_workspace);
+            let focus = ws
+                .and_then(|w| w.tabs.get(w.active_tab))
+                .and_then(|t| t.focus.clone());
+            (ws.map(|w| w.id.clone()), focus)
+        };
+        let workspace = match workspace {
+            Some(w) => w,
+            None => self.call("workspace.create", json!({"name": "main"}))?["workspace"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
+        };
+        let made = match (&focus, a.tab) {
+            (Some(pane), false) => {
+                let dir = match a.dir.as_deref() {
+                    None | Some("right") => "right",
+                    Some("down") => "down",
+                    Some(_) => return Err(err("invalid_params", "dir must be right or down")),
+                };
+                self.call(
+                    "pane.split",
+                    json!({"pane": pane, "dir": dir, "argv": a.argv}),
+                )?
+            }
+            _ => self.call(
+                "tab.create",
+                json!({"workspace": workspace, "argv": a.argv}),
+            )?,
+        };
+        let pane = made["pane"].as_str().unwrap_or_default().to_string();
+        let session = made["session"].as_str().unwrap_or_default().to_string();
+        if let Some(t) = &a.title {
+            // A step of the authorized pane.new, on the pane it just made (a pane token may not
+            // otherwise address a pane by title or focus): the creator's request implies both.
+            crate::access::as_embedding(|| {
+                self.call("pane.title", json!({"pane": pane, "title": t}))
+            })?;
+        }
+        if let Some(text) = a.text {
+            // Text over one message is typed as consecutive messages (after the pane exists, so
+            // none of it can fail the creation).
+            for part in seyal_protocol::limits::split_input(&text) {
+                self.call(
+                    "session.type_text",
+                    json!({"session": session, "text": part}),
+                )?;
+            }
+        }
+        crate::access::as_embedding(|| self.call("pane.focus", json!({"pane": pane})))?;
+        Ok(json!({"pane": pane, "session": session}))
+    }
+}

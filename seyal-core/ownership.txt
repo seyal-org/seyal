@@ -1,0 +1,155 @@
+# Who owns what in seyal-core/src (F07). One line per path prefix: `<path> <domain>`.
+# The longest matching prefix wins. tests/architecture.rs fails for a source file with no owner,
+# for an owner that is not a domain below, and for an import that docs/runtime.md does not allow.
+# Domains: platform execution terminal workspace agents work security persistence plugins events
+#          remote kernel adapters
+
+# platform: OS and process plumbing, no runtime knowledge
+childenv.rs platform
+private.rs platform
+paging.rs platform
+statelock.rs platform
+lockrank.rs platform
+platform.rs platform
+sync.rs platform
+limits.rs platform
+bulk.rs platform
+proto.rs platform
+peer.rs platform
+redact.rs platform
+store_schema.rs platform
+store_writer.rs platform
+socket.rs platform
+client.rs platform
+screen_client.rs platform
+lru.rs platform
+# execution: child processes, PTYs, bounded work
+pty.rs execution
+pool.rs execution
+jobs.rs execution
+job_spool.rs execution
+remote.rs execution
+runtime/lifecycle.rs execution
+runtime/shutdown.rs execution
+# terminal: VT engine, session threads, screens
+terminal terminal
+engine terminal
+session.rs terminal
+shell_integ.rs terminal
+termnav.rs terminal
+system_theme.rs terminal
+screen_sync.rs terminal
+# workspace: layout, panes, sessions table, settings, themes, keys
+workspace workspace
+layout workspace
+layout_api.rs workspace
+pane_env.rs workspace
+pane_new.rs workspace
+pane_spawn.rs workspace
+panel_api.rs workspace
+keyactions.rs workspace
+settings.rs workspace
+themes.rs workspace
+userconfig.rs workspace
+runtime/layout_call workspace
+runtime/sessions.rs workspace
+runtime/hints.rs workspace
+# agents: agent lifecycle, activity, orchestration, dispatch
+agent.rs agents
+agents_api.rs agents
+agents agents
+activity.rs agents
+hooks.rs agents
+# work: work items, repositories
+work work
+work_api.rs work
+work_review.rs work
+vcs.rs work
+vcs work
+vcs_api.rs work
+gitsafe.rs work
+gitsafe_tests.rs work
+# security: callers, scopes, approvals, secrets
+security security
+access.rs security
+profiles.rs security
+grant_work.rs security
+policy.rs security
+policy_table.rs security
+untargeted.rs security
+approvals.rs security
+requests.rs security
+roots.rs security
+# persistence: state files, recovery, history
+persistence persistence
+# plugins: manifests, hooks, marketplace
+plugins.rs plugins
+plugins plugins
+# events: log, subscriptions, schedules, alerts, notifications
+events events
+# remote: hosts, ssh, forwards, remote sessions, the agent browser actions (it reaches web hosts)
+remote remote
+browser.rs remote
+# kernel: action registry, dispatch, contract
+runtime/mod.rs kernel
+runtime/call.rs kernel
+runtime/actions.rs kernel
+runtime/families.rs kernel
+runtime/scripting.rs kernel
+runtime/scripting_specs.rs kernel
+runtime/help.rs kernel
+runtime/state.rs kernel
+runtime/capability.rs kernel
+runtime/embedder.rs kernel
+runtime/specs kernel
+runtime/f19_state_tests.rs kernel
+runtime/call_path_tests.rs kernel
+schema.rs kernel
+api_schema.rs kernel
+# adapters: transports and clients of the runtime
+server.rs adapters
+daemon.rs adapters
+seyalctl.rs adapters
+agent_cli.rs adapters
+work_cli.rs adapters
+mcp.rs adapters
+mcp_tools.rs adapters
+embedded.rs adapters
+standalone.rs adapters
+service.rs adapters
+integrations.rs adapters
+completion.rs adapters
+ctl_cfg.rs adapters
+bin adapters
+lib.rs kernel
+
+# Layer order, lowest first. A domain may import only domains below it (the kernel, which is the
+# action router every domain registers with, and adapters excepted: see tests/architecture.rs).
+layers platform work execution security agents events terminal remote plugins persistence workspace adapters
+
+# Upward imports that exist today (F07: 13 domain pairs at the baseline; F19: tracked per file), one line per
+# importing file and imported top-level module: `debt <file> <target>`. Each is a call that should go
+# through the owner's action or entry point instead. The list may only shrink: a line whose import is
+# gone fails the test until it is removed, and an upward import from any other file (even one whose
+# domain pair appears below) fails until it is justified in the PR.
+debt activity.rs session
+debt agents/lifecycle.rs pane_spawn
+debt agents/meta.rs engine
+debt agents/meta.rs terminal
+debt agents/ops.rs engine
+debt agents_api.rs engine
+debt persistence/lifecycle.rs pane_env
+debt persistence/persist.rs layout
+debt pool.rs access
+debt vcs_api.rs agents
+debt work/flow.rs agents
+debt work/flow.rs pool
+debt work/flow.rs roots
+debt work/tools.rs access
+debt work/tools.rs runtime/lifecycle.rs
+
+# Catch-all directories are frozen: no file may be added to them. None exist any more; the line
+# stays so the rule (and its mutation test) keeps working if one is ever listed.
+frozen-dirs
+
+# Kernel files that import an adapter (the kernel routes to domains, never to adapters): none.

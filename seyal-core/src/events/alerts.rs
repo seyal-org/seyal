@@ -1,0 +1,388 @@
+//! Alerts for a person at a client (ACT-026, ACT-027, ACT-028): when an agent finishes or asks
+//! for approval, core decides whether anyone should be told and how, and emits one `alert.new`
+//! event with everything a client needs to draw it, sound it and focus its target. Policy lives
+//! here so every client agrees: muted agents and sub-agents are quiet, an agent in a tab a client
+//! is looking at is quiet, a repeat of the same news is dropped, and what was not seen stays
+//! unread until acknowledged. (Outbound notices to other devices are `notify.*`.)
+
+use crate::sync::LockExt;
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::platform::clip;
+use crate::work::now_ms;
+use crate::{
+    proto::Event,
+    runtime::{ActionSpec, CallResult, Runtime, err, params},
+};
+
+const MAX_ALERTS: usize = 100;
+const MAX_MUTED: usize = 64;
+const MAX_CLIENTS: usize = 32;
+
+pub const SPECS: &[ActionSpec] = &[
+    ActionSpec {
+        name: "alert.list",
+        description: "Recent alerts for people (an agent finished or needs approval), unread first-class; each names the pane, tab, session and agent to focus on click",
+        scope: "read",
+        params: "{unread?, limit?}",
+    },
+    ActionSpec {
+        name: "alert.ack",
+        description: "Mark alerts as seen: one id, every alert of an agent or tab, or all",
+        scope: "control",
+        params: "{id?, agent?, tab?, all?}",
+    },
+    ActionSpec {
+        name: "alert.mute",
+        description: "Silence (or un-silence) alerts from one agent; they still appear in alert.list as muted",
+        scope: "control",
+        params: "{agent, muted}",
+    },
+    ActionSpec {
+        name: "alert.focus",
+        description: "A client reports the tab it is showing (or null when it is not looking); alerts for agents in that tab are not raised",
+        scope: "control",
+        params: "{client, tab?}",
+    },
+    ActionSpec {
+        name: "alert.tabs",
+        description: "Per tab, the agents in it and their combined state (blocked beats working beats done beats idle), each with a text and shape indicator, never colour alone",
+        scope: "read",
+        params: "{}",
+    },
+    ActionSpec {
+        name: "alert.config",
+        description: "The alert policy in force (channel, delay, position, sounds, sub-agent rule), the muted agents and how many alerts each rule has held back",
+        scope: "read",
+        params: "{}",
+    },
+];
+
+#[derive(Default)]
+pub struct Store {
+    list: VecDeque<Value>,
+    next: u64,
+    muted: Vec<String>,
+    focus: HashMap<String, String>,
+    /// The kind last raised per agent, until it moves to another state.
+    last: HashMap<String, String>,
+    held: HashMap<&'static str, u64>,
+}
+
+impl Store {
+    pub fn is_muted(&self, agent: &str) -> bool {
+        self.muted.iter().any(|m| m == agent)
+    }
+}
+
+pub(crate) fn handles(m: &str) -> bool {
+    SPECS.iter().any(|s| s.name == m)
+}
+
+pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
+    handles(m).then(|| dispatch(rt, m, p))
+}
+
+#[derive(Deserialize, Default)]
+struct A {
+    id: Option<String>,
+    agent: Option<String>,
+    tab: Option<String>,
+    #[serde(default)]
+    all: bool,
+    #[serde(default)]
+    unread: bool,
+    limit: Option<usize>,
+    muted: Option<bool>,
+    client: Option<String>,
+}
+
+fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
+    let a: A = params(p)?;
+    let mut st = rt.alerts.locked();
+    match m {
+        "alert.list" => {
+            let n = a.limit.unwrap_or(50).min(MAX_ALERTS);
+            let items: Vec<&Value> = st
+                .list
+                .iter()
+                .rev()
+                .filter(|x| !a.unread || x["unread"] == true)
+                .take(n)
+                .collect();
+            let unread = st.list.iter().filter(|x| x["unread"] == true).count();
+            Ok(json!({"alerts": items, "unread": unread}))
+        }
+        "alert.ack" => {
+            if [a.id.is_some(), a.agent.is_some(), a.tab.is_some(), a.all]
+                .iter()
+                .filter(|x| **x)
+                .count()
+                != 1
+            {
+                return Err(err(
+                    "invalid_params",
+                    "give exactly one of id, agent, tab or all",
+                ));
+            }
+            let mut n = 0;
+            let mut cleared = Vec::new();
+            for x in st.list.iter_mut().filter(|x| x["unread"] == true) {
+                let hit = a.all
+                    || a.id.as_deref().is_some_and(|i| x["id"] == i)
+                    || a.agent.as_deref().is_some_and(|i| x["agent"] == i)
+                    || a.tab.as_deref().is_some_and(|i| x["tab"] == i);
+                if hit {
+                    x["unread"] = json!(false);
+                    cleared.push(x["id"].clone());
+                    n += 1;
+                }
+            }
+            if a.id.is_some()
+                && n == 0
+                && !st
+                    .list
+                    .iter()
+                    .any(|x| Some(x["id"].as_str()) == Some(a.id.as_deref()))
+            {
+                return Err(err("not_found", "no such alert"));
+            }
+            drop(st);
+            if n > 0 {
+                rt.emit("alert.cleared", json!({"ids": cleared}));
+            }
+            Ok(json!({"acked": n}))
+        }
+        "alert.mute" => {
+            let agent = a
+                .agent
+                .ok_or_else(|| err("invalid_params", "missing agent"))?;
+            if !crate::agent::valid_name(&agent) {
+                return Err(err("invalid_params", "not an agent name"));
+            }
+            if a.muted.unwrap_or(true) {
+                if !st.muted.contains(&agent) {
+                    if st.muted.len() >= MAX_MUTED {
+                        return Err(err("busy", format!("at most {MAX_MUTED} muted agents")));
+                    }
+                    st.muted.push(agent.clone());
+                }
+            } else {
+                st.muted.retain(|x| x != &agent);
+            }
+            Ok(json!({"agent": agent, "muted": st.muted.contains(&agent)}))
+        }
+        "alert.focus" => {
+            let client = a
+                .client
+                .ok_or_else(|| err("invalid_params", "missing client"))?;
+            if client.is_empty() || client.len() > 64 || client.chars().any(char::is_control) {
+                return Err(err(
+                    "invalid_params",
+                    "client is 1..64 characters without controls",
+                ));
+            }
+            match a.tab {
+                Some(tab) => {
+                    if !st.focus.contains_key(&client) && st.focus.len() >= MAX_CLIENTS {
+                        return Err(err("busy", "too many focused clients"));
+                    }
+                    st.focus.insert(client, tab.clone());
+                    // Looking at a tab is seeing what it raised.
+                    drop(st);
+                    dispatch(rt, "alert.ack", json!({"tab": tab})).map(|_| json!({"focused": true}))
+                }
+                None => {
+                    st.focus.remove(&client);
+                    Ok(json!({"focused": false}))
+                }
+            }
+        }
+        "alert.tabs" => {
+            drop(st);
+            let rank = |s: &str| match s {
+                "blocked" => 4,
+                "working" => 3,
+                "done" => 2,
+                "idle" => 1,
+                _ => 0,
+            };
+            let agents: Vec<(String, Option<String>, String)> = rt
+                .agents
+                .locked()
+                .values()
+                .map(|a| {
+                    (
+                        a.name.clone(),
+                        a.pane.clone(),
+                        a.last_state.to_string_lower().to_string(),
+                    )
+                })
+                .collect();
+            let model = rt.model.locked();
+            let mut tabs: std::collections::BTreeMap<String, Vec<(String, String)>> =
+                Default::default();
+            for (name, pane, state) in agents {
+                if let Some(t) = pane.and_then(|p| model.tab_id_of_pane(&p)) {
+                    tabs.entry(t).or_default().push((name, state));
+                }
+            }
+            drop(model);
+            let muted = rt.alerts.locked().muted.clone();
+            let out: Vec<Value> = tabs
+                .into_iter()
+                .map(|(tab, mut list)| {
+                    list.sort();
+                    let state = list.iter().map(|x| x.1.as_str()).max_by_key(|s| rank(s)).unwrap_or("unknown").to_string();
+                    json!({"tab": tab, "state": state, "indicator": crate::activity::indicator(rt, &state),
+                        "agents": list.iter().map(|(n, s)| json!({"agent": n, "state": s, "muted": muted.contains(n)})).collect::<Vec<_>>(),
+                        "blocked": list.iter().filter(|x| x.1 == "blocked").count()})
+                })
+                .collect();
+            Ok(json!(out))
+        }
+        _ => {
+            // alert.config
+            let held = &st.held;
+            let held = json!({"channel_off": held.get("channel_off"), "muted": held.get("muted"),
+                "subagent": held.get("subagent"), "focused": held.get("focused"), "duplicate": held.get("duplicate")});
+            let muted = st.muted.clone();
+            drop(st);
+            let setting = |k: &str| rt.settings.locked().get(k);
+            Ok(
+                json!({"channel": setting("notify.channel"), "delay_ms": setting("notify.delay_ms"),
+                "position": setting("notify.position"), "sound_done": setting("notify.sound_done"),
+                "sound_request": setting("notify.sound_request"), "subagents": setting("notify.subagents"),
+                "muted": muted, "held_back": held}),
+            )
+        }
+    }
+}
+
+/// Called for every event: raises an alert when the policy says someone should hear of it.
+pub(crate) fn on_event(rt: &Runtime, ev: &Event) {
+    let (kind, agent, line, request) = match ev.kind.as_str() {
+        "agent.state" => {
+            let Some(agent) = ev.data["agent"].as_str() else {
+                return;
+            };
+            let kind = match ev.data["state"].as_str() {
+                Some("blocked") => "request",
+                Some("done") => "done",
+                _ => {
+                    // Any other state ends the previous news, so the next blocked/done is new.
+                    rt.alerts.locked().last.remove(agent);
+                    return;
+                }
+            };
+            (
+                kind,
+                Some(agent.to_string()),
+                format!(
+                    "{agent} {}",
+                    if kind == "done" {
+                        "finished"
+                    } else {
+                        "needs you"
+                    }
+                ),
+                None,
+            )
+        }
+        "request.created" => {
+            let Some(id) = ev.data["id"].as_str() else {
+                return;
+            };
+            let rq = rt.requests.locked();
+            let Some(r) = rq.items.get(id) else { return };
+            if r.kind != "approve" {
+                return;
+            }
+            (
+                "request",
+                r.agent.clone(),
+                r.title.clone(),
+                Some(id.to_string()),
+            )
+        }
+        _ => return,
+    };
+    let setting = |k: &str| rt.settings.locked().get(k);
+    let channel = setting("notify.channel")
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_default();
+    let (pane, session, parent) = match &agent {
+        Some(n) => rt
+            .agents
+            .locked()
+            .get(n)
+            .map(|a| (a.pane.clone(), Some(a.session.clone()), a.parent.clone()))
+            .unwrap_or_default(),
+        None => (None, None, None),
+    };
+    let tab = pane
+        .as_deref()
+        .and_then(|p| rt.model.locked().tab_id_of_pane(p));
+    let subagents = setting("notify.subagents")
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_default();
+    let mut st = rt.alerts.locked();
+    // News about an agent repeats by agent; each approval request is its own news.
+    let key = match (&request, &agent) {
+        (Some(r), _) => r.clone(),
+        (None, Some(a)) => a.clone(),
+        (None, None) => String::new(),
+    };
+    let hold = if channel == "off" {
+        Some("channel_off")
+    } else if agent.as_ref().is_some_and(|a| st.muted.contains(a)) {
+        Some("muted")
+    } else if parent.is_some() && subagents != "show" {
+        Some("subagent")
+    } else if tab
+        .as_ref()
+        .is_some_and(|t| st.focus.values().any(|f| f == t))
+    {
+        Some("focused")
+    } else if st.last.get(&key).is_some_and(|k| k == kind) {
+        Some("duplicate")
+    } else {
+        None
+    };
+    if let Some(h) = hold {
+        *st.held.entry(h).or_default() += 1;
+        // A muted or quiet item still counts as news already seen, so it does not re-raise.
+        if h != "duplicate" {
+            st.last.insert(key, kind.to_string());
+        }
+        return;
+    }
+    st.last.insert(key, kind.to_string());
+    st.next += 1;
+    let sound = setting(if kind == "done" {
+        "notify.sound_done"
+    } else {
+        "notify.sound_request"
+    })
+    .and_then(|v| v.as_str().map(String::from))
+    .unwrap_or_default();
+    let alert = json!({"id": format!("n{}", st.next), "kind": kind, "agent": agent,
+        "title": if kind == "done" { "An agent finished" } else { "Needs your decision" },
+        "line": clip(&rt.redact_text(&line.replace(|c: char| c.is_control(), " ")), 160),
+        "request": request, "channel": channel, "sound": sound,
+        "delay_ms": setting("notify.delay_ms"), "position": setting("notify.position"),
+        "target": {"agent": agent, "pane": pane, "tab": tab, "session": session},
+        "tab": tab, "unread": true, "at_ms": now_ms()});
+    st.list.push_back(alert.clone());
+    while st.list.len() > MAX_ALERTS {
+        st.list.pop_front();
+    }
+    drop(st);
+    rt.emit("alert.new", alert);
+}

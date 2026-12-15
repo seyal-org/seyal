@@ -1,0 +1,529 @@
+use super::*;
+use crate::lock::LockExt;
+
+/// Adds the focused pane to a `pane.*` step that left it out, when the action declares a `pane`
+/// (the argumentless ones, `pane.reopen`, refuse it).
+pub(super) fn default_pane(app: &App, action: &str, params: &mut Value) {
+    if action.starts_with("pane.")
+        && params.get("pane").is_none()
+        && app.call("actions.describe", json!({"action": action}))["params"]
+            .as_str()
+            .is_none_or(|p| p.contains("pane"))
+    {
+        params["pane"] = json!(app.focused);
+    }
+}
+
+pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
+    let mut output = None;
+    let mut logical_size = (1280u32, 800u32);
+    let mut scale = 1.0f32;
+    let mut script_path = None;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--size" => {
+                index += 1;
+                let value = args.get(index).ok_or("--size needs WIDTHxHEIGHT")?;
+                let (w, h) = value.split_once('x').ok_or("--size needs WIDTHxHEIGHT")?;
+                logical_size = (
+                    w.parse().map_err(|_| "invalid width")?,
+                    h.parse().map_err(|_| "invalid height")?,
+                );
+            }
+            "--scale" => {
+                index += 1;
+                scale = args
+                    .get(index)
+                    .ok_or("--scale needs a number")?
+                    .parse()
+                    .map_err(|_| "invalid scale")?;
+                if !scale.is_finite() || !(0.5..=4.0).contains(&scale) {
+                    return Err("scale must be between 0.5 and 4".into());
+                }
+            }
+            "--script" => {
+                index += 1;
+                script_path = Some(args.get(index).ok_or("--script needs a path")?.clone());
+            }
+            value if value.starts_with('-') => {
+                return Err(format!("unknown snapshot option: {value}"));
+            }
+            value if output.is_none() => output = Some(value.to_owned()),
+            value => return Err(format!("unexpected argument: {value}")),
+        }
+        index += 1;
+    }
+    let output = output.ok_or("usage: seyal-term --snapshot <out.png> [--size 1280x800] [--scale 2] [--script steps.json]")?;
+    let width = (logical_size.0 as f32 * scale).round() as u32;
+    let height = (logical_size.1 as f32 * scale).round() as u32;
+    if width == 0 || height == 0 || width > 4096 || height > 4096 {
+        return Err("snapshot dimensions must be 1..4096 pixels".into());
+    }
+    let script: Vec<Value> = if let Some(path) = script_path {
+        serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
+            .map_err(|e| format!("invalid script: {e}"))?
+    } else {
+        Vec::new()
+    };
+    let mut app = App::with_runtime(None, Runtime::new());
+    // Screenshots must not depend on the machine's terminal config or appearance.
+    app.call("settings.set", json!({"key":"term.theme","value":"dark"}));
+    app.viewport_size = (width, height);
+    app.snapshot_mode = true;
+    app.scale = scale;
+    app.animations = false;
+    app.reduced_motion = true;
+    app.os_reduced_motion = true;
+    app.setup_layout();
+    let pane = app.focused.clone();
+    app.rt
+        .call(
+            "pane.restore",
+            json!({"pane":pane,"argv":["/bin/sh","-i"],"cols":80,"rows":24}),
+        )
+        .map_err(|e| e.message)?;
+    app.refresh_layout();
+    // Same font resolution as the live window (setting, else terminal config, else defaults), so
+    // snapshots show what users see. `SEYAL_SNAPSHOT_FONT` pins a family for deterministic tests.
+    app.settings();
+    if let Ok(family) = std::env::var("SEYAL_SNAPSHOT_FONT") {
+        app.font_size = 14.0;
+        app.font_family = family;
+        app.font_fallback.clear();
+    }
+    app.font_italic = false;
+    app.font_ligatures = false;
+    app.line_height = 1.0;
+    app.current_theme = Theme::seyal_dark();
+    app.themed_sessions.clear();
+    app.cursor_style = CursorStyle::Block;
+    app.cursor_blink_setting = false;
+    app.force_dirty = true;
+    let (mut painter, info, _) =
+        pollster::block_on(create_headless()).map_err(|error| format!("no GPU: {error}"))?;
+    painter.set_font_size(app.font_size);
+    painter.set_font_options(
+        app.font_family.clone(),
+        app.font_fallback.clone(),
+        app.font_italic,
+        false,
+        app.line_height,
+    );
+    app.cell = painter.resize_viewport(width, height, scale);
+    eprintln!(
+        "snapshot GPU adapter: {} ({:?})",
+        info.name, info.device_type
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        app.force_dirty = true;
+        app.sync();
+        let prompt_visible = app
+            .views
+            .iter()
+            .find(|view| view.pane == app.focused)
+            .and_then(|view| app.rt.screen(&view.session))
+            .is_some_and(|(screen, _)| {
+                screen
+                    .rows
+                    .iter()
+                    .any(|row| row.iter().any(|cell| !cell.text.trim().is_empty()))
+            });
+        if prompt_visible {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err("shell prompt did not appear within 10 seconds".into());
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    if let Some(session) = app
+        .views
+        .iter()
+        .find(|view| view.pane == app.focused)
+        .map(|view| view.session.clone())
+    {
+        let _ = app.rt.call(
+            "session.type_text",
+            json!({"session":session,"text":"export PS1='seyal$ '; clear\n"}),
+        );
+        let prompt_deadline = Instant::now() + Duration::from_secs(5);
+        let stable_prompt = loop {
+            let stable_prompt = app
+                .views
+                .iter()
+                .find(|view| view.pane == app.focused)
+                .and_then(|view| app.rt.screen(&view.session))
+                .is_some_and(|(screen, _)| screen_contains(&screen, "seyal$"));
+            if stable_prompt {
+                break true;
+            }
+            if Instant::now() >= prompt_deadline {
+                break false;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        };
+        if !stable_prompt {
+            return Err("normalized shell prompt did not appear within 5 seconds".into());
+        }
+        app.force_dirty = true;
+        app.sync();
+    }
+    let last_frame = Arc::new(Mutex::new(app.render_snapshot(&mut painter)?));
+    let capture_frame = last_frame.clone();
+    let capture_device = painter.device().clone();
+    let capture_queue = painter.queue().clone();
+    let runtime = app
+        .rt
+        .local()
+        .ok_or("snapshot mode needs its own runtime")?
+        .clone();
+    register_screenshot(&runtime, move |request| {
+        let frame = capture_frame
+            .locked()
+            .readback(&capture_device, &capture_queue);
+        let window = json!({
+            "display": null, "position": null, "size": {"width": width, "height": height},
+            "scale": scale, "focused": false, "occluded": false,
+        });
+        request.complete(frame, window, "offscreen");
+        Ok(())
+    })
+    .map_err(|failure| failure.message)?;
+    let snapshot_socket = SnapshotSocket::start(runtime)?;
+    for (step_index, step) in script.iter().enumerate() {
+        if let Some(kind) = step["mouse"].as_str() {
+            let x = step["x"].as_f64().ok_or("mouse step needs x")? * scale as f64;
+            let y = step["y"].as_f64().ok_or("mouse step needs y")? * scale as f64;
+            let mut held = ModifiersState::empty();
+            for name in step["mods"].as_array().into_iter().flatten() {
+                match name.as_str().unwrap_or("") {
+                    "cmd" => held |= ModifiersState::SUPER,
+                    "ctrl" => held |= ModifiersState::CONTROL,
+                    "shift" => held |= ModifiersState::SHIFT,
+                    "alt" => held |= ModifiersState::ALT,
+                    other => return Err(format!("unknown modifier {other}")),
+                }
+            }
+            app.modifiers = held;
+            app.move_pointer((x, y));
+            match kind {
+                "wheel" => {
+                    use winit::event::MouseScrollDelta;
+                    let delta = if let Some(lines) = step["lines"].as_f64() {
+                        MouseScrollDelta::LineDelta(0.0, lines as f32)
+                    } else {
+                        let pixels = step["pixels"]
+                            .as_f64()
+                            .ok_or("wheel needs lines or pixels")?;
+                        MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(
+                            0.0,
+                            pixels * f64::from(scale),
+                        ))
+                    };
+                    app.wheel(delta);
+                }
+                "down" if app.link_modifier_held() => app.press_with_modifier(),
+                "down" => {
+                    if !app.activate_toolbar_at_pointer() && !app.begin_divider_drag() {
+                        app.begin_pane_drag_at_pointer();
+                    }
+                }
+                "move" if app.tab_drag.is_some() => app.update_tab_drag(),
+                "move" if app.resize_drag.is_some() => app.update_divider_drag(),
+                "move" if app.pane_drag.is_some() => app.update_pane_drag_at_pointer(),
+                "move" => app.update_hover_link(),
+                "up" if app.tab_drag.is_some() => app.finish_tab_drag(),
+                "up" if app.resize_drag.is_some() => app.end_divider_drag(),
+                "up" => app.finish_pane_drag_at_pointer(),
+                _ => return Err(format!("unknown mouse event {kind}")),
+            }
+            if step["mods_after"].as_bool() != Some(true) {
+                app.modifiers = ModifiersState::empty();
+            }
+        } else if let Some(path) = step["drop"].as_str() {
+            // Files dragged over and dropped at a point of the window.
+            let x = step["x"].as_f64().ok_or("drop step needs x")? * scale as f64;
+            let y = step["y"].as_f64().ok_or("drop step needs y")? * scale as f64;
+            app.move_pointer((x, y));
+            if step["hover_only"].as_bool() == Some(true) {
+                app.drop_hover();
+            } else {
+                app.drop_hover();
+                app.dropped_file(std::path::Path::new(path));
+            }
+        } else if let Some(check) = step.get("assert_pane_text") {
+            // The text of the pane at this position in the tab: it has or lacks a string.
+            app.refresh_layout();
+            let index = check["pane"]
+                .as_u64()
+                .ok_or("assert_pane_text needs pane")? as usize;
+            let session = app
+                .views
+                .get(index)
+                .map(|view| view.session.clone())
+                .ok_or_else(|| format!("no pane {index}"))?;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                let screen = app.rt.screen(&session).map(|(screen, _)| screen);
+                let has = |key: &str| {
+                    check[key].as_str().map(|needle| {
+                        screen
+                            .as_ref()
+                            .is_some_and(|screen| screen_contains(screen, needle))
+                    })
+                };
+                let ok = has("contains").unwrap_or(true) && !has("absent").unwrap_or(false);
+                if ok {
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    return Err(format!("pane {index} text does not match {check}"));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        } else if let Some(button) = step["confirm_click"].as_str() {
+            // A mouse click on the middle of a button of the confirmation card.
+            let layout = app.confirm_layout().ok_or("no confirmation card is open")?;
+            let [x, y, w, h] = if button == "cancel" {
+                layout.cancel
+            } else {
+                layout.accept
+            };
+            app.move_pointer((
+                f64::from(x + w / 2.0) * f64::from(scale),
+                f64::from(y + h / 2.0) * f64::from(scale),
+            ));
+            app.confirm_hover();
+            app.confirm_click();
+        } else if let Some(wait) = step["wait_ms"].as_u64() {
+            std::thread::sleep(Duration::from_millis(wait.min(30_000)));
+        } else if step["type"].as_str() == Some("text") {
+            if app.overlay == Overlay::Find {
+                if let Some(find) = &mut app.find {
+                    find.query.push_str(step["text"].as_str().unwrap_or(""));
+                }
+                app.find_run(None);
+                app.force_dirty = true;
+                app.sync();
+                continue;
+            }
+            if app.overlay == Overlay::Palette {
+                app.query.push_str(step["text"].as_str().unwrap_or(""));
+                let query = app.query.to_lowercase();
+                app.filtered = app
+                    .actions
+                    .iter()
+                    .filter(|action| action_matches(action, &query))
+                    .cloned()
+                    .collect();
+                rank_actions(&mut app.filtered, &query);
+                app.selected = 0;
+                app.force_dirty = true;
+                app.sync();
+                continue;
+            }
+            // "focused" types like the keyboard does: into every pane while broadcasting.
+            let sessions = if step["session"] == "focused" {
+                app.input_sessions()
+            } else {
+                step["session"]
+                    .as_str()
+                    .map(str::to_owned)
+                    .into_iter()
+                    .collect()
+            };
+            if sessions.is_empty() {
+                return Err("script text step has no matching session".into());
+            }
+            for session in sessions {
+                app.rt
+                    .call(
+                        "session.type_text",
+                        json!({"session":session,"text":step["text"].as_str().unwrap_or("")}),
+                    )
+                    .map_err(|e| e.message)?;
+            }
+        } else if let Some(key) = step["key"].as_str() {
+            let named = match key {
+                "Down" => Some(NamedKey::ArrowDown),
+                "Up" => Some(NamedKey::ArrowUp),
+                "Left" => Some(NamedKey::ArrowLeft),
+                "Right" => Some(NamedKey::ArrowRight),
+                "Enter" => Some(NamedKey::Enter),
+                "Tab" => Some(NamedKey::Tab),
+                "Backspace" => Some(NamedKey::Backspace),
+                "Escape" => Some(NamedKey::Escape),
+                "PageDown" => Some(NamedKey::PageDown),
+                _ => None,
+            };
+            if let Some(named) = named
+                && app.overlay == Overlay::Bell
+            {
+                app.bell_key(&WinitKey::Named(named));
+                continue;
+            }
+            if let Some(named) = named
+                && app.overlay == Overlay::None
+                && app.panels.focus.is_some()
+                && app.panel_key(&WinitKey::Named(named))
+            {
+                continue;
+            }
+            if key.eq_ignore_ascii_case("Bell") {
+                app.open_bell();
+            } else if key.eq_ignore_ascii_case("Cmd+Shift+P")
+                || key.eq_ignore_ascii_case("Ctrl+Shift+P")
+            {
+                app.query.clear();
+                app.reset_palette_items();
+                app.selected = 0;
+                app.set_overlay(Overlay::Palette);
+            } else if key.eq_ignore_ascii_case("Approval") {
+                app.set_overlay(Overlay::Attention);
+            } else if key.eq_ignore_ascii_case("Enter") && app.overlay == Overlay::Palette {
+                if let Some(action) = app.filtered.get(app.selected) {
+                    let name = action["name"].as_str().unwrap_or("").to_owned();
+                    let spec = action["params"].as_str().unwrap_or("{}").to_owned();
+                    app.start_palette_action(name, &spec);
+                }
+            } else if key.eq_ignore_ascii_case("CopyMode") {
+                app.copy_mode = true;
+                app.force_dirty = true;
+            } else if key.eq_ignore_ascii_case("Cmd+Z") {
+                app.toggle_zoom();
+            } else if key.eq_ignore_ascii_case("Cmd+R") {
+                let _ = app
+                    .rt
+                    .call("pane.rotate_split", json!({"pane":app.focused}));
+                app.refresh_layout();
+                app.force_dirty = true;
+            } else if key.eq_ignore_ascii_case("Activity") {
+                app.refresh_work_page();
+                app.set_overlay(Overlay::Work);
+            } else if app.overlay == Overlay::Confirm
+                && matches!(key, "Escape" | "Enter" | "Tab" | "Left" | "Right")
+            {
+                let named = match key {
+                    "Escape" => NamedKey::Escape,
+                    "Enter" => NamedKey::Enter,
+                    "Tab" => NamedKey::Tab,
+                    "Left" => NamedKey::ArrowLeft,
+                    _ => NamedKey::ArrowRight,
+                };
+                app.confirm_key(&WinitKey::Named(named));
+            } else if key == "Escape" && app.overlay == Overlay::Find {
+                app.close_find();
+            } else if key == "Escape" {
+                app.set_overlay(Overlay::None);
+            } else if app.overlay == Overlay::Find && key == "Enter" {
+                app.find_run(Some("next"));
+            } else if app.overlay == Overlay::Find && key == "Shift+Enter" {
+                app.find_run(Some("previous"));
+            } else if app.overlay == Overlay::Find && key == "Alt+C" {
+                if let Some(find) = &mut app.find {
+                    find.case_sensitive = !find.case_sensitive;
+                }
+                app.find_run(None);
+            } else if let Some((mods, base)) = commands::parse_chord(key) {
+                let Some(command) = keys::command(cfg!(target_os = "macos"), mods, base) else {
+                    return Err(format!("{key} is not a default key on this platform"));
+                };
+                app.run_command(command);
+            } else {
+                return Err(format!("unknown key step {key}"));
+            }
+        } else if let Some(action) = step["client_action"].as_str() {
+            let mut client =
+                Client::connect(&snapshot_socket.path).map_err(|error| error.to_string())?;
+            let params = step.get("params").cloned().unwrap_or_else(|| json!({}));
+            client
+                .call(action, params)
+                .map_err(|error| error.to_string())?;
+            app.refresh_layout();
+        } else if let Some(expected) = step["assert_panes"].as_u64() {
+            app.refresh_layout();
+            let actual = app.last_layout["model"]["panes"]
+                .as_array()
+                .map_or(0, Vec::len) as u64;
+            if actual != expected {
+                return Err(format!(
+                    "snapshot step {step_index} expected {expected} panes, found {actual}"
+                ));
+            }
+        } else if let Some(expected) = step["assert_views"].as_u64() {
+            app.refresh_layout();
+            if app.views.len() as u64 != expected {
+                return Err(format!(
+                    "snapshot step {step_index} expected {expected} visible panes, found {}",
+                    app.views.len()
+                ));
+            }
+        } else if let Some(action) = step["action"].as_str() {
+            let mut params = step.get("params").cloned().unwrap_or_else(|| json!({}));
+            if action.starts_with("session.") && params["session"] == "focused" {
+                params["session"] = json!(app.active_session().ok_or("no focused session")?);
+            }
+            default_pane(&app, action, &mut params);
+            if action == "tab.create" && params.get("workspace").is_none() {
+                params["workspace"] = json!(app.workspace);
+            }
+            if action == "agent.start" && params.get("workspace").is_none() {
+                params["workspace"] = json!(app.workspace);
+            }
+            if app.snapshot_mode
+                && matches!(action, "pane.split" | "tab.create")
+                && params.get("argv").is_none()
+            {
+                params["argv"] = json!(["/bin/sh", "-i"]);
+            }
+            app.action(action, params.clone());
+            if matches!(action, "agent.start" | "agent.report") {
+                app.refresh_agent_status();
+            }
+            if action == "settings.set" {
+                app.settings();
+                if params["key"] == "term.theme" && params["value"] == "light" {
+                    for view in &app.views {
+                        let _ = app.rt.call(
+                            "session.type_text",
+                            json!({"session":view.session,"text":"clear\n"}),
+                        );
+                    }
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+            }
+            if let Some((message, _)) = &app.result {
+                return Err(format!("script action {action} failed: {message}"));
+            }
+            if action == "request.create" {
+                app.replace_pending(|a| a.refresh_pending());
+            }
+        } else if let Some(path) = step["snapshot"].as_str() {
+            app.refresh_agent_status();
+            // A window looks again every few seconds; a capture looks right now.
+            app.panels.changes_at = None;
+            app.refresh_panels();
+            app.force_dirty = true;
+            app.sync();
+            let frame = app.render_snapshot(&mut painter)?;
+            let readback = frame.readback(painter.device(), painter.queue())?;
+            *last_frame.locked() = frame;
+            write_snapshot(path, readback)?;
+        }
+        app.force_dirty = true;
+        app.sync();
+    }
+    let output_was_captured = script
+        .iter()
+        .any(|step| step["snapshot"].as_str() == Some(output.as_str()));
+    if !output_was_captured {
+        let frame = app.render_snapshot(&mut painter)?;
+        let readback = frame.readback(painter.device(), painter.queue())?;
+        *last_frame.locked() = frame;
+        write_snapshot(&output, readback)?;
+    }
+    Ok(())
+}

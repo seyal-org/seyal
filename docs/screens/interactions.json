@@ -1,0 +1,275 @@
+[
+  {
+    "action": "pane.split",
+    "params": {
+      "dir": "right",
+      "argv": [
+        "/bin/sh",
+        "-i"
+      ]
+    }
+  },
+  {
+    "wait_ms": 300
+  },
+  {
+    "snapshot": "docs/screens/13-divider-before.png"
+  },
+  {
+    "mouse": "down",
+    "x": 540,
+    "y": 360
+  },
+  {
+    "mouse": "move",
+    "x": 650,
+    "y": 360
+  },
+  {
+    "snapshot": "docs/screens/14-divider-preview.png"
+  },
+  {
+    "mouse": "up",
+    "x": 650,
+    "y": 360
+  },
+  {
+    "wait_ms": 200
+  },
+  {
+    "snapshot": "docs/screens/14-divider-resized.png"
+  },
+  {
+    "wait_ms": 500
+  },
+  {
+    "mouse": "down",
+    "x": 650,
+    "y": 360
+  },
+  {
+    "mouse": "up",
+    "x": 650,
+    "y": 360
+  },
+  {
+    "mouse": "down",
+    "x": 650,
+    "y": 360
+  },
+  {
+    "mouse": "up",
+    "x": 650,
+    "y": 360
+  },
+  {
+    "wait_ms": 200
+  },
+  {
+    "snapshot": "docs/screens/14-divider-balanced.png"
+  },
+  {
+    "wait_ms": 500
+  },
+  {
+    "snapshot": "docs/screens/15-edge-before.png"
+  },
+  {
+    "mouse": "down",
+    "x": 60,
+    "y": 66
+  },
+  {
+    "mouse": "move",
+    "x": 900,
+    "y": 62
+  },
+  {
+    "snapshot": "docs/screens/16-edge-preview.png"
+  },
+  {
+    "mouse": "up",
+    "x": 900,
+    "y": 62
+  },
+  {
+    "wait_ms": 200
+  },
+  {
+    "snapshot": "docs/screens/17-edge-retiled.png"
+  },
+  {
+    "action": "pane.split",
+    "params": {
+      "dir": "right",
+      "argv": [
+        "/bin/sh",
+        "-i"
+      ]
+    }
+  },
+  {
+    "wait_ms": 200
+  },
+  {
+    "snapshot": "docs/screens/18-center-before.png"
+  },
+  {
+    "mouse": "down",
+    "x": 80,
+    "y": 66
+  },
+  {
+    "mouse": "move",
+    "x": 850,
+    "y": 180
+  },
+  {
+    "mouse": "up",
+    "x": 850,
+    "y": 180
+  },
+  {
+    "wait_ms": 200
+  },
+  {
+    "snapshot": "docs/screens/19-center-swapped.png"
+  },
+  {
+    "assert_panes": 3
+  },
+  {
+    "assert_views": 3
+  },
+  {
+    "snapshot": "docs/screens/20-zoom-before.png"
+  },
+  {
+    "mouse": "down",
+    "x": 80,
+    "y": 66
+  },
+  {
+    "mouse": "up",
+    "x": 80,
+    "y": 66
+  },
+  {
+    "mouse": "down",
+    "x": 80,
+    "y": 66
+  },
+  {
+    "mouse": "up",
+    "x": 80,
+    "y": 66
+  },
+  {
+    "assert_panes": 3
+  },
+  {
+    "assert_views": 1
+  },
+  {
+    "snapshot": "docs/screens/21-zoomed.png"
+  },
+  {
+    "mouse": "down",
+    "x": 80,
+    "y": 66
+  },
+  {
+    "mouse": "up",
+    "x": 80,
+    "y": 66
+  },
+  {
+    "mouse": "down",
+    "x": 80,
+    "y": 66
+  },
+  {
+    "mouse": "up",
+    "x": 80,
+    "y": 66
+  },
+  {
+    "assert_panes": 3
+  },
+  {
+    "assert_views": 3
+  },
+  {
+    "snapshot": "docs/screens/22-zoom-restored-doubleclick.png"
+  },
+  {
+    "key": "Cmd+Z"
+  },
+  {
+    "assert_views": 1
+  },
+  {
+    "snapshot": "docs/screens/23-zoom-key.png"
+  },
+  {
+    "key": "Cmd+Z"
+  },
+  {
+    "wait_ms": 200
+  },
+  {
+    "assert_panes": 3
+  },
+  {
+    "assert_views": 3
+  },
+  {
+    "snapshot": "docs/screens/24-zoom-restored-key.png"
+  },
+  {
+    "key": "Cmd+R"
+  },
+  {
+    "wait_ms": 200
+  },
+  {
+    "mouse": "down",
+    "x": 1030,
+    "y": 66
+  },
+  {
+    "mouse": "up",
+    "x": 1030,
+    "y": 66
+  },
+  {
+    "wait_ms": 200
+  },
+  {
+    "assert_panes": 3
+  },
+  {
+    "assert_views": 1
+  },
+  {
+    "snapshot": "docs/screens/32-pane-zoom-button.png"
+  },
+  {
+    "key": "Cmd+Z"
+  },
+  {
+    "wait_ms": 600
+  },
+  {
+    "assert_panes": 3
+  },
+  {
+    "assert_views": 3
+  },
+  {
+    "snapshot": "docs/screens/33-pane-zoom-button-restored.png"
+  },
+  {
+    "snapshot": "docs/screens/27-rotated-split.png"
+  }
+]

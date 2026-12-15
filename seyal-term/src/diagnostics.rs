@@ -1,0 +1,230 @@
+//! Local diagnostics for bug reports, in place of telemetry (docs/design/diagnostics.md).
+//!
+//! Nothing here leaves the machine: panics are kept in a small owner-only file in the state
+//! directory, and `app.diagnostics` returns Core's redacted bundle with the client's view (build,
+//! the GPU adapter each window rendered with, recent panics) for the user to read and attach.
+
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use serde_json::{Value, json};
+use seyal_core::runtime::{ActionSpec, Runtime};
+use seyal_protocol::ErrorBody;
+
+use super::windows::Windows;
+
+/// Panics kept; older ones are dropped.
+const MAX_RECORDS: usize = 20;
+/// Longest panic message kept, in characters.
+const MAX_MESSAGE: usize = 200;
+const FILE: &str = "crashes.jsonl";
+
+/// Where panics are recorded: beside the default runtime state (`SEYAL_STATE_DIR` redirects it,
+/// as tests do). Named sessions share this one file, which is also where the user looks.
+fn crash_file() -> PathBuf {
+    Runtime::default_state_file()
+        .parent()
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+        .join(FILE)
+}
+
+/// Records every panic of this process (`role`: window, service, ctl...) before the previous
+/// hook runs. Resolve the path only on a panic, since doing so creates the state directory.
+pub(super) fn record_panics(role: &'static str) {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let message = info
+            .payload()
+            .downcast_ref::<&str>()
+            .map(|s| (*s).to_owned())
+            .or_else(|| info.payload().downcast_ref::<String>().cloned())
+            .unwrap_or_default();
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}", l.file(), l.line()));
+        let thread = std::thread::current().name().map(str::to_owned);
+        let entry = record(role, location.as_deref(), thread.as_deref(), &message);
+        let _ = append(&crash_file(), &entry, MAX_RECORDS);
+        previous(info);
+    }));
+}
+
+/// One panic as a record: masked secrets, home shortened to `~`, message bounded.
+fn record(role: &str, location: Option<&str>, thread: Option<&str>, message: &str) -> Value {
+    let clean = |s: &str| shorten_home(&seyal_core::redact::scrub(s, &[]));
+    let message: String = clean(message).chars().take(MAX_MESSAGE).collect();
+    let at_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    json!({
+        "at_ms": at_ms,
+        "version": env!("CARGO_PKG_VERSION"),
+        "role": role,
+        "thread": thread,
+        "location": location.map(clean),
+        "message": message,
+    })
+}
+
+fn shorten_home(text: &str) -> String {
+    match std::env::var("HOME") {
+        Ok(home) if home.len() > 1 => text.replace(&home, "~"),
+        _ => text.to_owned(),
+    }
+}
+
+/// Appends `entry`, keeping the newest `max` lines. Write-then-rename, owner-only, so a crash
+/// while writing leaves the old file or the new one.
+fn append(path: &Path, entry: &Value, max: usize) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let old = std::fs::read_to_string(path).unwrap_or_default();
+    let mut lines: Vec<&str> = old.lines().filter(|l| !l.trim().is_empty()).collect();
+    let new = entry.to_string();
+    lines.push(&new);
+    let keep = &lines[lines.len().saturating_sub(max)..];
+    let tmp = path.with_extension("jsonl.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    for line in keep {
+        writeln!(f, "{line}")?;
+    }
+    f.sync_all()?;
+    std::fs::rename(&tmp, path)
+}
+
+/// The recorded panics, oldest first; unreadable lines are skipped.
+fn read_records(path: &Path) -> Vec<Value> {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+/// The adapter a window renders with, as the window reports it to the service.
+pub(super) fn gpu_json(info: &wgpu::AdapterInfo, hardware: bool) -> Value {
+    json!({
+        "name": info.name,
+        "backend": format!("{:?}", info.backend),
+        "device_type": format!("{:?}", info.device_type),
+        "driver": info.driver,
+        "driver_info": info.driver_info,
+        "hardware": hardware,
+    })
+}
+
+/// Keeps only the known adapter fields, as bounded strings: a report is untrusted input.
+pub(super) fn sanitize_gpu(gpu: &Value) -> Option<Value> {
+    let o = gpu.as_object()?;
+    let mut out = serde_json::Map::new();
+    for key in ["name", "backend", "device_type", "driver", "driver_info"] {
+        if let Some(s) = o.get(key).and_then(Value::as_str) {
+            out.insert(key.into(), json!(s.chars().take(128).collect::<String>()));
+        }
+    }
+    if let Some(h) = o.get("hardware").and_then(Value::as_bool) {
+        out.insert("hardware".into(), json!(h));
+    }
+    (!out.is_empty()).then_some(Value::Object(out))
+}
+
+/// Registers `app.diagnostics` on the service's runtime.
+pub(super) fn install(rt: &Arc<Runtime>, windows: Arc<Windows>) -> Result<(), ErrorBody> {
+    let weak = Arc::downgrade(rt);
+    rt.register_untargeted_action(
+        ActionSpec {
+            name: "app.diagnostics",
+            description: "Diagnostics for a bug report, never sent anywhere: Core's redacted diagnostics.bundle plus this build, each attached window's GPU adapter and recently recorded panics. Read it before sharing",
+            scope: "admin",
+            params: "{}",
+        },
+        move |_| {
+            let rt = weak.upgrade().ok_or_else(|| ErrorBody {
+                code: "unavailable".into(),
+                message: "service is stopping".into(),
+            })?;
+            let core = rt.call("diagnostics.bundle", json!({}))?;
+            let gpus = windows.gpus();
+            Ok(json!({
+                "schema": "seyal.app-diagnostics/1",
+                "client": {
+                    "version": env!("CARGO_PKG_VERSION"),
+                    "platform": std::env::consts::OS,
+                    "arch": std::env::consts::ARCH,
+                    "windows": gpus,
+                    "gpu_note": if gpus.is_empty() { "no window is attached: open one for its GPU adapter" } else { "the adapter each attached window renders with" },
+                },
+                "crashes": read_records(&crash_file()),
+                "core": core,
+                "privacy": "local only; secrets masked and home shortened best effort; review before sharing",
+            }))
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = crate::test_support::root().join(format!("diag-{}-{name}", std::process::id()));
+        let _ = crate::test_support::remove_own(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(FILE)
+    }
+
+    #[test]
+    fn records_mask_secrets_and_bound_the_message() {
+        let long = format!("token=abc123secret {}", "x".repeat(500));
+        let r = record("window", Some("src/a.rs:1"), Some("main"), &long);
+        let m = r["message"].as_str().unwrap();
+        assert!(!m.contains("abc123secret"), "{m}");
+        assert!(m.chars().count() <= MAX_MESSAGE);
+        assert_eq!(r["role"], "window");
+        assert_eq!(r["location"], "src/a.rs:1");
+    }
+
+    #[test]
+    fn only_the_newest_records_are_kept_in_a_private_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = temp("keep");
+        for i in 0..5 {
+            append(&path, &json!({"n": i}), 3).unwrap();
+        }
+        let kept: Vec<i64> = read_records(&path)
+            .iter()
+            .map(|r| r["n"].as_i64().unwrap())
+            .collect();
+        assert_eq!(kept, [2, 3, 4]);
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        let _ = crate::test_support::remove_own(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_torn_line_is_skipped() {
+        let path = temp("torn");
+        std::fs::write(&path, "{\"n\":1}\n{\"n\":").unwrap();
+        assert_eq!(read_records(&path).len(), 1);
+        let _ = crate::test_support::remove_own(path.parent().unwrap());
+    }
+
+    #[test]
+    fn reported_adapters_keep_only_known_bounded_fields() {
+        let g = sanitize_gpu(&json!({
+            "name": "n".repeat(300), "backend": "Metal", "hardware": true, "extra": "dropped",
+        }))
+        .unwrap();
+        assert_eq!(g["name"].as_str().unwrap().len(), 128);
+        assert_eq!(g["hardware"], true);
+        assert!(g.get("extra").is_none());
+        assert!(sanitize_gpu(&json!("not an object")).is_none());
+    }
+}

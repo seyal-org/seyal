@@ -1,0 +1,423 @@
+use super::*;
+
+pub(super) struct AccessiblePane {
+    pub(super) id: String,
+    pub(super) screen: Arc<Screen>,
+    pub(super) header: Rect,
+    pub(super) zoomed: bool,
+    /// What the pane is called to a reader (already plain text; escaped again on the way out).
+    pub(super) title: String,
+    /// The title of the tab holding the pane.
+    pub(super) tab: String,
+    /// The agent in the pane: its name and state words, if one runs there.
+    pub(super) agent: Option<String>,
+}
+/// The side panels and the tab strip, as a screen reader sees them.
+#[derive(Clone, Copy)]
+pub(super) struct AccessibleLists<'a> {
+    pub(super) panels: &'a [panels::AccessiblePanel],
+    pub(super) tabs: &'a [AccessibleTab],
+}
+/// A tab as a screen reader sees it.
+pub(super) struct AccessibleTab {
+    /// The tab's id: the node is keyed on it, so reordering or closing another tab keeps focus.
+    pub(super) key: String,
+    pub(super) label: String,
+    pub(super) selected: bool,
+    pub(super) agent: Option<&'static str>,
+}
+/// Node ids of the tab strip (below the pane id range, clear of the panels' ranges).
+const A11Y_TABS: u64 = 0x7000_C000;
+const MAX_TABS: usize = 0x3fff;
+
+/// Text from a terminal, a program or a remote host, made safe for a screen reader: control,
+/// bidirectional, zero-width and other format characters become their code point `<U+XXXX>` (the
+/// convention of the approval popover), and the length is bounded.
+pub(super) fn safe_text(text: &str, max_chars: usize) -> String {
+    fn risky(c: char) -> bool {
+        c.is_control()
+            || matches!(c,
+                '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
+                | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
+                | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
+    }
+    // Plain text of an allowed length (the usual case) is one scan and one copy.
+    if text.len() <= max_chars && !text.chars().any(risky) {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len().min(max_chars.saturating_mul(4)));
+    for (n, c) in text.chars().enumerate() {
+        if n >= max_chars {
+            out.push('…');
+            break;
+        }
+        if risky(c) {
+            out.push_str(&format!("<U+{:04X}>", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+#[derive(Default)]
+pub(super) struct AccessibilityIds {
+    pub(super) panes: HashMap<String, u64>,
+    /// Tab id to its slot in the tab id range (the next free one in turn: ids of live tabs never move).
+    pub(super) tabs: HashMap<String, u64>,
+    next_tab: u64,
+    pub(super) next: u64,
+}
+pub(super) enum AccessibleOverlay<'a> {
+    None,
+    Palette {
+        query: &'a str,
+        actions: &'a [Value],
+        selected: usize,
+    },
+    Attention {
+        approval_text: &'a str,
+        /// The whole request is on screen; if not, Approve is not offered.
+        approvable: bool,
+        focused: bool,
+    },
+    Confirm(&'a confirm::Confirm),
+}
+pub(super) fn accessibility_tree(
+    ids: &mut AccessibilityIds,
+    panes: &[AccessiblePane],
+    focused: &str,
+    scale: f32,
+    overlay: AccessibleOverlay<'_>,
+    announcement: &str,
+    lists: AccessibleLists<'_>,
+) -> TreeUpdate {
+    let AccessibleLists { panels, tabs } = lists;
+    let root = NodeId::from(0u64);
+    let mut nodes = Vec::new();
+    let mut children = Vec::new();
+    let mut focus = root;
+    // IDs cannot migrate between parents when resize adds terminal rows.
+    ids.panes
+        .retain(|id, _| panes.iter().any(|pane| &pane.id == id));
+    for AccessiblePane {
+        id: name,
+        screen,
+        header,
+        zoomed,
+        title,
+        tab,
+        agent,
+    } in panes
+    {
+        let base = ids.pane_base(name);
+        let pane_id = NodeId::from(base);
+        children.push(pane_id);
+        let mut pane = Node::new(Role::Pane);
+        pane.set_label(format!("Terminal pane {}", safe_text(name, 64)));
+        // Where it is and what state it is in, as words.
+        let mut state = vec![
+            format!("Title {}", safe_text(title, 120)),
+            format!("In tab {}", safe_text(tab, 120)),
+            if name == focused {
+                "Focused"
+            } else {
+                "Not focused"
+            }
+            .to_owned(),
+        ];
+        if *zoomed {
+            state.push("Zoomed".to_owned());
+        }
+        if let Some(agent) = agent {
+            state.push(format!("Agent {}", safe_text(agent, 120)));
+        }
+        pane.set_description(state.join(". "));
+        let row_ids: Vec<_> = (0..screen.rows.len())
+            .map(|row| NodeId::from(base + 1 + row as u64))
+            .collect();
+        let mut pane_children = Vec::new();
+        let mut controls = Vec::new();
+        for ([x, y, w, h], control) in chrome::header_buttons(*header) {
+            let id = NodeId(base + PANE_CONTROL_ID_OFFSET + control as u64);
+            let mut button = Node::new(Role::Button);
+            button.set_label(control.label(*zoomed));
+            button.set_keyboard_shortcut(control.shortcut());
+            button.add_action(Action::Click);
+            let px = |coord: f32| f64::from(coord * scale);
+            button.set_bounds(accesskit::Rect::new(px(x), px(y), px(x + w), px(y + h)));
+            pane_children.push(id);
+            controls.push((id, button));
+        }
+        pane_children.extend(row_ids.iter().copied());
+        pane.set_children(pane_children);
+        nodes.push((pane_id, pane));
+        nodes.extend(controls);
+        for (row_index, (row, row_id)) in screen.rows.iter().zip(row_ids).enumerate() {
+            let mut text = String::new();
+            for cell in row {
+                text.push_str(if cell.text.is_empty() {
+                    " "
+                } else {
+                    &cell.text
+                });
+            }
+            let visible_text = safe_text(text.trim_end(), usize::MAX);
+            let mut run = Node::new(Role::TextRun);
+            run.set_value(visible_text.clone());
+            if name == focused
+                && let Some(cursor) = screen.cursor
+                && cursor.y as usize == row_index
+            {
+                let position = TextPosition {
+                    node: row_id,
+                    // Counted in the text the reader gets, where an escaped character is longer.
+                    character_index: text_index_at_cell(row, cursor.x as usize)
+                        .min(visible_text.chars().count()),
+                };
+                run.set_text_selection(TextSelection {
+                    anchor: position,
+                    focus: position,
+                });
+            }
+            nodes.push((row_id, run));
+        }
+        if name == focused {
+            focus = pane_id;
+        }
+    }
+    let mut root_node = Node::new(Role::Window);
+    root_node.set_label("Seyal Terminal");
+    match overlay {
+        AccessibleOverlay::Palette {
+            query,
+            actions,
+            selected,
+        } => {
+            let input_id = NodeId::from(2u64);
+            let list_id = NodeId::from(3u64);
+            let mut input = Node::new(Role::TextInput);
+            input.set_label("Action search");
+            input.set_value(safe_text(query, 200));
+            nodes.push((input_id, input));
+            children.push(input_id);
+            let option_ids: Vec<_> = (0..actions.len())
+                .map(|index| NodeId::from(16 + index as u64))
+                .collect();
+            let mut list = Node::new(Role::ListBox);
+            list.set_label("Action results");
+            list.set_children(option_ids.clone());
+            nodes.push((list_id, list));
+            children.push(list_id);
+            for (i, (id, action)) in option_ids.into_iter().zip(actions).enumerate() {
+                let mut option = Node::new(Role::ListBoxOption);
+                option.set_label(safe_text(
+                    &format!(
+                        "{} {}",
+                        action["name"].as_str().unwrap_or(""),
+                        action["description"].as_str().unwrap_or("")
+                    ),
+                    400,
+                ));
+                option.set_selected(i == selected);
+                nodes.push((id, option));
+            }
+            focus = input_id;
+        }
+        AccessibleOverlay::Attention {
+            approval_text,
+            approvable,
+            focused,
+        } => {
+            let label_id = NodeId::from(4u64);
+            let yes_id = NodeId::from(5u64);
+            let no_id = NodeId::from(6u64);
+            let mut label = Node::new(Role::Label);
+            label.set_value(safe_text(approval_text, 2000));
+            let mut no = Node::new(Role::Button);
+            no.set_label("Reject (N)");
+            no.set_keyboard_shortcut("N");
+            nodes.extend([(label_id, label), (no_id, no)]);
+            children.extend([label_id, no_id]);
+            if approvable {
+                let mut yes = Node::new(Role::Button);
+                yes.set_label("Approve (Y)");
+                yes.set_keyboard_shortcut("Y");
+                nodes.push((yes_id, yes));
+                children.insert(1, yes_id);
+            }
+            if focused {
+                focus = label_id;
+            }
+        }
+        AccessibleOverlay::Confirm(card) => {
+            let dialog_id = NodeId::from(7u64);
+            let cancel_id = NodeId::from(8u64);
+            let accept_id = NodeId::from(9u64);
+            let mut dialog = Node::new(Role::AlertDialog);
+            dialog.set_label(safe_text(&card.title, 200));
+            dialog.set_description(safe_text(
+                &format!("{}. {}", card.subject, card.detail),
+                1000,
+            ));
+            dialog.set_children(vec![cancel_id, accept_id]);
+            let mut cancel = Node::new(Role::Button);
+            cancel.set_label("Cancel");
+            cancel.set_keyboard_shortcut("Escape");
+            let mut accept = Node::new(Role::Button);
+            accept.set_label(safe_text(&card.label, 100));
+            nodes.extend([
+                (dialog_id, dialog),
+                (cancel_id, cancel),
+                (accept_id, accept),
+            ]);
+            children.push(dialog_id);
+            focus = if card.focus == 0 {
+                cancel_id
+            } else {
+                accept_id
+            };
+        }
+        AccessibleOverlay::None => {}
+    }
+    let status_id = NodeId::from(1u64);
+    let mut status = Node::new(Role::Status);
+    status.set_live(Live::Polite);
+    status.set_value(safe_text(announcement, 400));
+    nodes.push((status_id, status));
+    children.push(status_id);
+    for panel in panels {
+        let id = NodeId::from(panel.id);
+        let mut group = Node::new(Role::List);
+        group.set_label(safe_text(&panel.label, 120));
+        let mut rows = Vec::new();
+        for (row_id, text, selected) in &panel.rows {
+            let row = NodeId::from(*row_id);
+            let mut node = Node::new(Role::ListItem);
+            node.set_label(safe_text(text, 600));
+            node.set_selected(*selected);
+            node.add_action(Action::Click);
+            nodes.push((row, node));
+            rows.push(row);
+        }
+        group.set_children(rows);
+        nodes.push((id, group));
+        children.push(id);
+    }
+    if !tabs.is_empty() {
+        let list_id = NodeId::from(A11Y_TABS);
+        let mut list = Node::new(Role::TabList);
+        list.set_label("Tabs");
+        let mut child_ids = Vec::with_capacity(tabs.len());
+        ids.tabs
+            .retain(|key, _| tabs.iter().any(|tab| &tab.key == key));
+        for tab in tabs.iter().take(MAX_TABS) {
+            let id = NodeId::from(A11Y_TABS + 1 + ids.tab_slot(&tab.key));
+            let mut node = Node::new(Role::Tab);
+            node.set_label(safe_text(&tab.label, 120));
+            node.set_selected(tab.selected);
+            if let Some(agent) = tab.agent {
+                node.set_description(format!("Agent {agent}"));
+            }
+            node.add_action(Action::Click);
+            nodes.push((id, node));
+            child_ids.push(id);
+        }
+        list.set_children(child_ids);
+        nodes.push((list_id, list));
+        children.insert(0, list_id);
+    }
+    root_node.set_children(children);
+    nodes.insert(0, (root, root_node));
+    TreeUpdate {
+        nodes,
+        tree: Some(TreeInfo::new(root)),
+        tree_id: TreeId::ROOT,
+        focus,
+    }
+}
+pub(super) fn latest_nonempty_line(screen: &Screen) -> Option<String> {
+    screen.rows.iter().rev().find_map(|row| {
+        let text = row
+            .iter()
+            .map(|cell| cell.text.as_str())
+            .collect::<String>();
+        let text = text.trim().to_owned();
+        (!text.is_empty()).then_some(text)
+    })
+}
+pub(super) fn announcement_flush_deadline(
+    last_announcement_at: Instant,
+    pending: bool,
+) -> Option<Instant> {
+    pending.then_some(last_announcement_at + Duration::from_millis(500))
+}
+pub(super) fn throttle_announcement(
+    current: &str,
+    pending: Option<String>,
+    last_at: Instant,
+    candidate: String,
+    now: Instant,
+) -> (String, Option<String>, Instant) {
+    if candidate == current {
+        return (current.to_owned(), pending, last_at);
+    }
+    if now.saturating_duration_since(last_at) >= Duration::from_millis(500) {
+        (candidate, None, now)
+    } else {
+        (current.to_owned(), Some(candidate), last_at)
+    }
+}
+pub(super) fn text_index_at_cell(row: &[Cell], cell_index: usize) -> usize {
+    row.iter()
+        .take(cell_index)
+        .map(|cell| safe_text(&cell.text, usize::MAX).chars().count())
+        .sum()
+}
+
+// Reserve the upper half of a pane's ID range for header controls so that their
+// identities stay fixed when the terminal resizes and the text rows change.
+pub(super) const PANE_CONTROL_ID_OFFSET: u64 = 1 << 31;
+
+impl AccessibilityIds {
+    /// The node slot of a tab: stable while the tab lives, the next free one when it appears.
+    fn tab_slot(&mut self, tab: &str) -> u64 {
+        if let Some(slot) = self.tabs.get(tab) {
+            return *slot;
+        }
+        let used: HashSet<u64> = self.tabs.values().copied().collect();
+        // Round robin, so a closed tab's slot is not handed to the next tab at once (a click
+        // aimed at the closed one must not land on a new tab).
+        let slot = (0..MAX_TABS as u64)
+            .map(|i| (self.next_tab + i) % MAX_TABS as u64)
+            .find(|s| !used.contains(s))
+            .unwrap_or(0);
+        self.next_tab = slot + 1;
+        self.tabs.insert(tab.to_owned(), slot);
+        slot
+    }
+
+    /// The id of the tab a node names, if it is a tab node of the last tree.
+    pub(super) fn tab_of_node(&self, node: NodeId) -> Option<&str> {
+        let slot = node.0.checked_sub(A11Y_TABS + 1)?;
+        self.tabs
+            .iter()
+            .find_map(|(tab, s)| (*s == slot).then_some(tab.as_str()))
+    }
+
+    pub(super) fn pane_base(&mut self, pane: &str) -> u64 {
+        *self.panes.entry(pane.to_owned()).or_insert_with(|| {
+            self.next += 1;
+            self.next << 32
+        })
+    }
+
+    pub(super) fn pane_control(&self, target: NodeId) -> Option<(&str, PaneControl)> {
+        let base = (target.0 >> 32) << 32;
+        let index = target.0.checked_sub(base + PANE_CONTROL_ID_OFFSET)?;
+        let control = *PaneControl::ALL.get(index as usize)?;
+        self.panes
+            .iter()
+            .find_map(|(pane, &id)| (id == base).then_some((pane.as_str(), control)))
+    }
+}

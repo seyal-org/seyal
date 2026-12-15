@@ -1,0 +1,315 @@
+use super::*;
+
+#[test]
+fn wide_lead_reserves_only_its_empty_next_cell() {
+    let lead = Cell {
+        text: "界".into(),
+        flags: WIDE,
+        ..Default::default()
+    };
+    let row = vec![lead, Cell::default(), Cell::default()];
+    assert!(!is_wide_continuation(&row, 0));
+    assert!(is_wide_continuation(&row, 1));
+    assert!(!is_wide_continuation(&row, 2));
+}
+
+#[test]
+fn old_wide_snapshot_is_clipped_after_horizontal_shrink() {
+    let row = vec![Cell::default(); 100];
+    assert_eq!(clipped_row(&row, 40).len(), 40);
+    assert!(clipped_row(&row, 0).is_empty());
+}
+
+#[test]
+fn font_family_uses_configured_fallback_when_primary_is_missing() {
+    let mut db = fontdb::Database::new();
+    assert_eq!(
+        choose_font_family("Missing Face", "missing", &db),
+        "monospace"
+    );
+    db.load_system_fonts();
+    let fallback = db
+        .faces()
+        .flat_map(|face| face.families.iter().map(|(name, _)| name.clone()))
+        .next()
+        .unwrap_or_else(|| "monospace".into());
+    assert_eq!(choose_font_family("Missing Face", &fallback, &db), fallback);
+}
+
+#[test]
+fn a_long_cell_run_stays_on_one_unwrapped_line() {
+    let mut fonts = FontSystem::new();
+    let mut buffer = Buffer::new(&mut fonts, Metrics::new(12.0, 14.0));
+    buffer.set_size(Some(8.0), Some(14.0));
+    buffer.set_wrap(Wrap::None);
+    buffer.set_text(
+        "MMMM",
+        &Attrs::new().family(Family::Monospace),
+        Shaping::Advanced,
+        None,
+    );
+    buffer.shape_until_scroll(&mut fonts, false);
+    let runs = buffer.layout_runs().collect::<Vec<_>>();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].glyphs.len(), 4);
+}
+
+#[test]
+fn shaped_wide_glyph_rasterizes_through_swash() {
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    remove_bitmap_only_faces(&mut db);
+    let mut fonts = FontSystem::new_with_locale_and_db("en-US".to_owned(), db);
+    let mut buffer = Buffer::new(&mut fonts, Metrics::new(14.04, 18.0));
+    buffer.set_size(Some(16.8), Some(18.0));
+    buffer.set_text(
+        "界",
+        &Attrs::new().family(Family::Monospace),
+        Shaping::Advanced,
+        None,
+    );
+    buffer.shape_until_scroll(&mut fonts, false);
+    let run = buffer.layout_runs().next().unwrap();
+    let glyph = run.glyphs[0].physical((0.0, run.line_y), 1.0);
+    assert!(
+        glyph.y > 0,
+        "glyph was not placed on the baseline: {glyph:?}"
+    );
+    let image = SwashCache::new()
+        .get_image(&mut fonts, glyph.cache_key)
+        .clone();
+    assert!(image.is_some(), "failed to rasterize {:?}", glyph.cache_key);
+}
+
+#[test]
+fn emoji_uses_color_glyph_image() {
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    remove_bitmap_only_faces(&mut db);
+    let mut fonts = FontSystem::new_with_locale_and_db("en-US".to_owned(), db);
+    let mut buffer = Buffer::new(&mut fonts, Metrics::new(14.04, 18.0));
+    buffer.set_size(Some(16.8), Some(18.0));
+    buffer.set_text(
+        "🦀",
+        &Attrs::new().family(Family::Monospace),
+        Shaping::Advanced,
+        None,
+    );
+    buffer.shape_until_scroll(&mut fonts, false);
+    let glyph = buffer.layout_runs().next().unwrap().glyphs[0].physical((0.0, 0.0), 1.0);
+    let image = SwashCache::new()
+        .get_image(&mut fonts, glyph.cache_key)
+        .clone();
+    assert!(
+        image.is_some(),
+        "failed to rasterize emoji {:?}",
+        glyph.cache_key
+    );
+    assert_eq!(image.unwrap().content, SwashContent::Color);
+}
+
+#[test]
+fn atlas_shelves_pack_rows_and_reject_overflow() {
+    let mut shelf = Shelf {
+        x: 1,
+        y: 1,
+        height: 0,
+    };
+    assert_eq!(GlyphAtlas::allocate(&mut shelf, 10, 5), Some((1, 1)));
+    assert_eq!(
+        GlyphAtlas::allocate(&mut shelf, GlyphAtlas::SIZE - 4, 5),
+        Some((1, 7))
+    );
+    assert_eq!(GlyphAtlas::allocate(&mut shelf, GlyphAtlas::SIZE, 1), None);
+}
+
+#[test]
+fn instance_builder_preserves_cell_geometry_and_selection_colors() {
+    let cell = Cell {
+        text: "界".into(),
+        fg: Rgb(1, 2, 3),
+        bg: Rgb(4, 5, 6),
+        flags: WIDE | SELECTED,
+    };
+    let instance = make_instance(3, 2, (8.0, 16.0), &cell, Rgb(0, 0, 0));
+    assert_eq!(instance.rect, [24.0, 32.0, 8.0, 16.0]);
+    assert_eq!(instance.background, rgba(Rgb(58, 73, 118), 1.0));
+    assert_eq!(instance.foreground, rgba(Rgb(248, 249, 255), 1.0));
+    assert_eq!(instance.flags, (WIDE | SELECTED) as u32);
+}
+
+#[test]
+fn pixel_scene_composites_with_positioned_terminal_on_gpu() {
+    let (mut painter, adapter, hardware) = match pollster::block_on(create_headless()) {
+        Ok(gpu) => gpu,
+        Err(error) => {
+            crate::test_support::skipped(&format!("pixel UI GPU test: {error}"));
+            return;
+        }
+    };
+    eprintln!(
+        "pixel UI adapter: {} ({:?}, hardware={hardware})",
+        adapter.name, adapter.backend
+    );
+    let size = (72, 60);
+    painter.resize(size.0, size.1, 2.0, 2, 1);
+    let high_dpi = painter.cell_px;
+    let normal = painter.measure_cells(1.0);
+    assert!(high_dpi.0 > normal.0 && high_dpi.1 > normal.1);
+    assert_eq!((high_dpi.0.fract(), high_dpi.1.fract()), (0.0, 0.0));
+    painter.measure_cells(2.0);
+
+    let red = Rgb(160, 32, 32);
+    let backdrop = [30, 95, 60, 255];
+    let blue = [40, 60, 180, 255];
+    let screen = Screen {
+        cols: 2,
+        rows: vec![vec![
+            Cell {
+                text: "X".into(),
+                fg: Rgb(255, 255, 255),
+                bg: red,
+                flags: seyal_protocol::screen::HYPERLINK,
+            },
+            Cell::default(),
+        ]],
+        cursor: Some(seyal_protocol::screen::Cursor { x: 0, y: 0 }),
+        cursor_style: CursorStyle::Bar,
+        ..Screen::default()
+    };
+    painter.upload_rows_positioned(&screen, &[0], &[Some([16.0, 4.0]), None]);
+
+    let mut underlay = UiScene::default();
+    underlay.shape(UiShape {
+        rect: [0.0, 0.0, 36.0, 30.0],
+        fill: backdrop,
+        ..UiShape::default()
+    });
+    painter.set_underlay(&underlay, 2.0);
+
+    let mut ui = UiScene::default();
+    ui.shape(UiShape {
+        rect: [3.0, 4.0, 10.0, 8.0],
+        fill: blue,
+        border: [230, 220, 40, 255],
+        radii: [3.0, 0.0, 0.0, 0.0],
+        ..UiShape::default()
+    });
+    ui.shape(UiShape {
+        rect: [20.0, 8.0, 10.0, 7.0],
+        radii: [2.0; 4],
+        shadow: 2.0,
+        ..UiShape::default()
+    });
+    ui.start_overlay();
+    ui.start_popover();
+    ui.set_pane_transform([0.0, 0.0, 1.0, 1.0]);
+    ui.text(UiText {
+        rect: [18.0, 20.0, 15.0, 7.0],
+        text: "Wide text needs ellipsis".into(),
+        color: [255; 4],
+        size: 9.0,
+        weight: true,
+        align_right: true,
+        caret: true,
+        must_fit: false,
+    });
+    painter.set_ui(&ui, 2.0);
+    let rgba = painter.render_rgba(size, &screen).unwrap();
+    let pixel = |x, y| {
+        let start = ((y * size.0 + x) * 4) as usize;
+        &rgba[start..start + 4]
+    };
+
+    // The cell starts at y = 4 and is `cell_px.1` tall (it depends on the font: taller on macOS
+    // than with DejaVu Sans Mono), so sample two rows above its bottom edge.
+    let row = 4 + high_dpi.1 as u32 - 2;
+    let col = 16 + high_dpi.0 as u32 - 4;
+    assert!(row < size.1);
+    assert_eq!(pixel(1, 35), backdrop);
+    assert_eq!(pixel(col, row), [red.0, red.1, red.2, 255]);
+    assert_ne!(pixel(17, row), [red.0, red.1, red.2, 255]);
+    assert!((8..32).any(|y| (21..30).any(|x| pixel(x, y)[1] > 60)));
+    assert_eq!(pixel(21, 20), blue);
+    assert_eq!(pixel(13, 8), [230, 220, 40, 255]);
+    assert_ne!(pixel(6, 8), [230, 220, 40, 255]);
+    assert_eq!(pixel(48, 22), backdrop);
+    assert!(pixel(38, 22)[1] < backdrop[1]);
+    assert!((40..54).any(|y| (36..66).any(|x| pixel(x, y)[0] > 120)));
+    assert!((36..66).all(|x| pixel(x, 54) == backdrop));
+    assert!((40..54).all(|y| pixel(66, y) == backdrop));
+
+    painter.set_ui(&ui.clone(), 2.0);
+    assert_eq!(rgba, painter.render_rgba(size, &screen).unwrap());
+    painter.rebuild_terminal_atlas(&screen);
+    assert_eq!(rgba, painter.render_rgba(size, &screen).unwrap());
+}
+
+#[test]
+fn blank_instance_uses_background_without_a_glyph() {
+    let instance = blank_instance(Rgb(7, 8, 9));
+    assert_eq!(instance.rect, [0.0; 4]);
+    assert_eq!(instance.background, rgba(Rgb(7, 8, 9), 1.0));
+    assert_eq!(instance.foreground, instance.background);
+    assert_eq!(instance.flags, 0);
+}
+
+fn approval_scene(rect: UiRect, text: &str) -> UiScene {
+    let mut ui = UiScene::default();
+    ui.start_popover();
+    ui.set_pane_transform([0.0, 0.0, 1.0, 1.0]);
+    ui.text(UiText {
+        rect,
+        text: text.into(),
+        color: [255; 4],
+        size: crate::app::approval::SIZE,
+        must_fit: true,
+        ..UiText::default()
+    });
+    ui
+}
+
+/// The approval layout is only as safe as its width assumption. The renderer measures the face
+/// it loaded (wiring checked here), and approval text it still has to cut is reported, so the
+/// request cannot be approved from that frame.
+#[test]
+fn approval_text_is_measured_at_start_up_and_a_cut_row_is_reported() {
+    let (mut painter, _adapter, _hardware) = match pollster::block_on(create_headless()) {
+        Ok(gpu) => gpu,
+        Err(error) => {
+            crate::test_support::skipped(&format!("approval GPU test: {error}"));
+            return;
+        }
+    };
+    // After construction the advance covers the widest glyph of the face the UI draws with.
+    let family = painter.ui.family().map(str::to_owned);
+    let widest = ui_gpu::widest_ascii_em(&mut painter.font_system, family.as_deref()).0;
+    assert!(
+        crate::app::approval::advance() >= crate::app::approval::SIZE * widest,
+        "advance {} for a face with a widest glyph of {widest} em",
+        crate::app::approval::advance()
+    );
+    painter.resize(400, 60, 1.0, 2, 1);
+    let screen = Screen {
+        cols: 2,
+        rows: vec![vec![Cell::default(), Cell::default()]],
+        ..Screen::default()
+    };
+    painter.upload_rows_positioned(&screen, &[0], &[None, None]);
+    let size = (400, 60);
+    painter.set_ui(&approval_scene([4.0, 4.0, 380.0, 20.0], "short row"), 1.0);
+    painter.render_rgba(size, &screen).unwrap();
+    assert!(
+        !painter.approval_clipped(),
+        "a row that fits is not reported"
+    );
+    painter.set_ui(
+        &approval_scene(
+            [4.0, 4.0, 40.0, 20.0],
+            "this approval row is far too wide for it",
+        ),
+        1.0,
+    );
+    painter.render_rgba(size, &screen).unwrap();
+    assert!(painter.approval_clipped(), "a cut approval row is reported");
+}

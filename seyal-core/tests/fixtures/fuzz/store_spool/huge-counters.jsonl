@@ -1,0 +1,3 @@
+{"v":1,"job":"j18446744073709551615","argv":["a"],"started_ms":1,"retain_secs":4000000000,"pid":0}
+{"seq":18446744073709551615,"ts_ms":1,"stream":"stdout","text":"xxxxxxxxxx"}
+{"end":true,"exit":0,"finished_ms":1,"dropped":18446744073709551615}

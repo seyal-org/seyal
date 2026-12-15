@@ -1,1 +1,0 @@
-Seyal fuzz seed: local-binary-protocol-decode

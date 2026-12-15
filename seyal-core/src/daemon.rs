@@ -1,0 +1,83 @@
+//! Running a runtime as a service: the lifecycle `seyald` and `seyal-term --service` share.
+
+use std::{path::PathBuf, sync::Arc};
+
+use anyhow::Result;
+
+use crate::{runtime::Runtime, server};
+
+/// Serves `rt` on `socket` until it is stopped. `restart_args` are what `core.stop` with
+/// `restart` runs `current_exe` with. With `adopt`, takes over the terminals of a predecessor
+/// that is handing off live (`handoff.live`). `others` are sockets of other daemons of the same
+/// user that must not be running (one daemon per user's state): a live one refuses the start.
+/// Does not return while serving.
+pub fn run(
+    rt: Arc<Runtime>,
+    socket: PathBuf,
+    restart_args: Vec<String>,
+    adopt: Option<PathBuf>,
+    others: &[PathBuf],
+) -> Result<()> {
+    crate::persistence::live::set_socket(&socket);
+    let weak = Arc::downgrade(&rt);
+    let sock = socket.clone();
+    rt.set_shutdown_hook(move || {
+        let (sock, args, weak) = (sock.clone(), restart_args.clone(), weak.clone());
+        // Let the reply reach the caller first.
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            // Ordered stop (admission, state flush, jobs, PTYs) before the socket goes away.
+            if let Some(rt) = weak.upgrade() {
+                let _ = rt.shutdown(crate::runtime::SHUTDOWN_BOUND);
+            }
+            let _ = std::fs::remove_file(&sock);
+            let _ = std::fs::remove_file(server::lock_path(&sock));
+            if weak.upgrade().is_some_and(|r| r.restart_requested())
+                && let Ok(exe) = std::env::current_exe()
+            {
+                // State is flushed: the successor opens the same directory, so let go of it.
+                if let Some(rt) = weak.upgrade() {
+                    rt.release_state_lock();
+                }
+                let _ = crate::childenv::command(exe)
+                    .args(&args)
+                    .stdin(std::process::Stdio::null())
+                    .spawn();
+            }
+            std::process::exit(0);
+        });
+    });
+    // A bad config file never stops startup: it is reported (config.issues) and defaults stay.
+    let _ = rt.call("config.reload_if_changed", serde_json::json!({}));
+    rt.start_config_watcher(std::time::Duration::from_secs(2));
+    let weak = Arc::downgrade(&rt);
+    rt.life.spawn("cwd-persist", move |life| {
+        while let Some(rt) = weak.upgrade() {
+            rt.save_if_cwd_changed();
+            drop(rt);
+            if !life.sleep(std::time::Duration::from_secs(3)) {
+                break;
+            }
+        }
+    });
+    if let Some(hs) = adopt {
+        let mut conn = match crate::persistence::live::adopt(&rt, &hs) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("handoff failed: {e}");
+                // Exit without dropping sessions: dropping one would signal its child.
+                std::process::exit(1)
+            }
+        };
+        let restored = rt.cold_restore();
+        eprintln!("handoff adopted; restore: {restored}");
+        return server::serve_takeover(rt, &socket, || {
+            crate::persistence::live::serving(&mut conn)
+        });
+    }
+    // Bind first: restoring starts shells, which must not happen in a second, losing service.
+    server::serve_after_bind(rt, &socket, others, |rt| {
+        let restored = rt.cold_restore();
+        eprintln!("restore: {restored}");
+    })
+}

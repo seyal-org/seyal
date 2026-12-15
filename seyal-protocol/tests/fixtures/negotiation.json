@@ -1,0 +1,14 @@
+{
+  "comment": "core.hello against a service that speaks majors 1..=1 with the features seyal-core advertises. `result_subset` must be contained in the result; `error` is the stable code.",
+  "cases": [
+    {"name": "current_version", "params": {"protocol": 1}, "result_subset": {"negotiated": 1, "protocol": 1}},
+    {"name": "newer_client_range_selects_the_service_maximum", "params": {"protocol": 7, "min_protocol": 1}, "result_subset": {"negotiated": 1}},
+    {"name": "unsupported_major_too_new", "params": {"protocol": 9, "min_protocol": 4}, "error": "incompatible_protocol"},
+    {"name": "required_feature_missing", "params": {"protocol": 1, "require": ["teleport"]}, "error": "missing_feature"},
+    {"name": "required_feature_present", "params": {"protocol": 1, "require": ["resume-events"]}, "result_subset": {"negotiated": 1}},
+    {"name": "inverted_range", "params": {"protocol": 1, "min_protocol": 2}, "error": "invalid_params"},
+    {"name": "missing_protocol", "params": {}, "error": "invalid_params"},
+    {"name": "protocol_wrong_type", "params": {"protocol": "1"}, "error": "invalid_params"},
+    {"name": "params_not_an_object", "params": "1", "error": "invalid_params"}
+  ]
+}

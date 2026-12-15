@@ -1,0 +1,31 @@
+# MCP Tool Permissions
+
+When Claude opens a Seyal pane and uses Seyal tools through the MCP server, it needs appropriate permissions.
+
+## Permission Rules
+
+The MCP adapter holds the `mcp` profile (`seyal-core/src/profiles.rs`, listed by `core.info.profiles`): scopes `read, input, task, control`, and exactly the registry actions they resolve to. It can observe settings, configuration, key bindings and plugins but never change them (so it cannot flip its own `mcp.grant`; that setting also needs scope `approve`), and it never reaches tokens, secrets, plugin lifecycle, the clipboard, `approval.*` or remote hosts. Consequence: it cannot ask for an approval (`approval.request` is an authority action); `request.create` still lets it put a question to the person. Actions that plugins or extensions register later are admitted by scope (`@dynamic`).
+
+**Same-user equivalence.** `session.run`, `session.send_text`, `agent.start` and similar let the adapter run anything the user can run in a terminal; `gate.require` (including `allow_claimed`), `gate.record` and `publish.confirm` let it weaken a gate or confirm its own push. That is the documented same-user limit, not a boundary; the profile limits Seyal's own surface, it is not a sandbox.
+
+**Remote hosts.** A token that names `hosts` extends the adapter to the host-targeted actions (`host.exec`, `host.status`, ...) for exactly those hosts; `host.add`, `host.edit`, `host.remove` and `host.api` are never included.
+
+**Opt-in.** Nothing is held until a person grants it. Either turn on `mcp.grant` (`seyalctl settings.set '{"key":"mcp.grant","value":true}'`), or issue a token: `token.issue {profile:"mcp", ttl_secs, ...}` shows the actions, scopes, targets and expiry and saves nothing; repeat with `confirm:true` to save, then give the secret to the adapter as `SEYAL_TOKEN` (the preview returns a `digest`; `confirm:true` must carry it, so you save exactly what you reviewed; `agent_hook` and `plugin` grants must name sessions or panes). A connection binds one token; a grant names a subject, and a presenter that names a different `subject` is refused (a presenter that names none is not checked). Inside a Seyal pane the pane's own token is the grant. Without either, every tool call returns the reason it is denied.
+
+**Opting out.** Turning `mcp.grant` off cuts off adapters already connected without a token at their next call (they get `auth_failed` and re-check on the call after).
+
+**Revoke.** `token.revoke {token_id}` or `token.revoke_subject {subject:"*"}`: the adapter's connection is closed at its next request, and anything it scheduled stops.
+
+**Isolation.** The adapter is the same OS user as Seyal: scopes and actions limit a well-behaved agent, they are not a sandbox (`isolation: same_uid_not_isolated`).
+
+### Environment Variables
+
+The adapter respects:
+- `SEYAL_SCOPES`: narrow the profile further (e.g. `SEYAL_SCOPES=read,input`); it cannot widen it
+- `SEYAL_TOKEN`: use a granted token; its scopes, actions and targets bind the adapter
+- `SEYAL_PANE_TOKEN`: inside a Seyal pane, the pane's own token
+- `SEYAL_MCP_PROFILE=full`: list every tool the grant can call (the grant is unchanged)
+
+## Reducing permission prompts
+
+Claude Code asks before each MCP tool. Seyal never writes your `~/.claude/settings.json` for you except hook entries through `hooks.install` (diff only until `confirm:true`; `seyalctl hook install claude --yes`). To pre-approve tools, edit the Claude Code permission settings yourself; the tool names are `mcp__seyal__<tool>`, where `<tool>` comes from `tools/list` (curated: `seyal_session_read`, `seyal_session_wait`, `seyal_layout_get`, `seyal_agent_list`, ... with `seyal_call` as the generic escape hatch). Each action's scope is shown by `seyalctl help <action>`; approve only read-scope tools unattended.

@@ -1,0 +1,249 @@
+//! The accessors behind the window's panels: the sidebar's pane rows and the diff pager pane.
+mod common;
+
+use serde_json::json;
+use seyal_core::runtime::Runtime;
+use std::process::Command;
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let status = Command::new("git")
+        .current_dir(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
+fn repo(name: &str) -> std::path::PathBuf {
+    let dir = std::fs::canonicalize(std::env::temp_dir())
+        .unwrap()
+        .join(format!("seyal-panels-{name}-{}", std::process::id()));
+    let _ = common::remove_own(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    git(&dir, &["init", "-q", "-b", "work"]);
+    std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+    git(&dir, &["add", "."]);
+    git(&dir, &["commit", "-q", "-m", "first"]);
+    std::fs::write(dir.join("a.txt"), "one\ntwo \x1b[2J\n").unwrap();
+    dir
+}
+
+#[test]
+fn panel_state_lists_a_row_per_pane_with_folder_branch_and_agent() {
+    let dir = repo("state");
+    let rt = Runtime::new();
+    let ws = rt.call("workspace.create", json!({"name":"w"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let script = format!(
+        "printf '\\033]7;file://localhost{}\\007'; sleep 30",
+        dir.display()
+    );
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"cwd":dir,"argv":["/bin/sh","-c",script]}),
+        )
+        .unwrap();
+    let pane = tab["pane"].as_str().unwrap().to_owned();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let state = loop {
+        let state = rt.call("panel.state", json!({})).unwrap();
+        if state["rows"][0]["branch"].is_string() || std::time::Instant::now() > deadline {
+            break state;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let rows = state["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["pane"], pane);
+    assert_eq!(rows[0]["focused"], true);
+    assert_eq!(state["focused"]["pane"], pane);
+    assert_eq!(rows[0]["branch"], "work");
+    assert_eq!(
+        rows[0]["folder"],
+        dir.file_name().unwrap().to_str().unwrap()
+    );
+    let _ = common::remove_own(dir);
+}
+
+#[test]
+fn diff_view_opens_a_pager_pane_with_clean_text() {
+    let dir = repo("diff");
+    let rt = Runtime::new();
+    let ws = rt.call("workspace.create", json!({"name":"w"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    rt.call(
+        "tab.create",
+        json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
+    )
+    .unwrap();
+    let opened = rt
+        .call("diff.view", json!({"path":dir,"file":"a.txt"}))
+        .unwrap();
+    let session = opened["session"].as_str().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let text = loop {
+        let text = rt
+            .call("session.read", json!({"session":session}))
+            .map(|v| v.to_string())
+            .unwrap_or_default();
+        if text.contains("two") || std::time::Instant::now() > deadline {
+            break text;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    assert!(text.contains("two"), "pager shows the added line: {text}");
+    let missing = rt.call("diff.view", json!({"path":dir,"file":"nope.txt"}));
+    assert_eq!(missing.unwrap_err().code, "not_found");
+    let _ = common::remove_own(dir);
+}
+
+#[test]
+fn panel_toggle_flips_the_view_settings() {
+    let rt = Runtime::new();
+    let value = |key: &str| {
+        rt.call("settings.get", json!({"key":key})).unwrap()["value"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(value("ui.sidebar"), "expanded");
+    let off = rt.call("panel.toggle", json!({"panel":"sidebar"})).unwrap();
+    assert_eq!(
+        (off["shown"] == false, value("ui.sidebar").as_str()),
+        (true, "hidden")
+    );
+    rt.call("panel.toggle", json!({"panel":"sidebar","on":true}))
+        .unwrap();
+    assert_eq!(value("ui.sidebar"), "expanded");
+    assert_eq!(value("ui.right_panel"), "auto");
+    rt.call("panel.toggle", json!({"panel":"changes"})).unwrap();
+    assert_eq!(value("ui.right_panel"), "changes");
+    rt.call("panel.toggle", json!({"panel":"files"})).unwrap();
+    assert_eq!(value("ui.right_panel"), "files");
+    rt.call("panel.toggle", json!({"panel":"files"})).unwrap();
+    assert_eq!(value("ui.right_panel"), "hidden");
+    assert!(rt.call("panel.toggle", json!({"panel":"nope"})).is_err());
+}
+
+#[test]
+fn panel_state_falls_back_to_the_process_directory_of_a_local_program() {
+    let dir = repo("proc");
+    let rt = Runtime::new();
+    let ws = rt.call("workspace.create", json!({"name":"w"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let script = format!("cd {} && sleep 30", dir.display());
+    rt.call(
+        "tab.create",
+        json!({"workspace":ws,"argv":["/bin/sh","-c",script]}),
+    )
+    .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let row = loop {
+        let state = rt.call("panel.state", json!({})).unwrap();
+        let row = state["rows"][0].clone();
+        if row["branch"].is_string() || std::time::Instant::now() > deadline {
+            break row;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    assert_eq!(row["branch"], "work", "row: {row}");
+    let _ = common::remove_own(dir);
+}
+
+/// Runs a pane whose process stays in `cwd` and claims `reported` via OSC 7; returns its sidebar
+/// row once the claim has reached the screen and the process directory is shown.
+fn row_claiming(cwd: &std::path::Path, reported: &std::path::Path) -> serde_json::Value {
+    let rt = Runtime::new();
+    let ws = rt.call("workspace.create", json!({"name":"w"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let script = format!(
+        "printf '\\033]7;file://localhost{}\\007'; sleep 30",
+        reported.display()
+    );
+    rt.call(
+        "tab.create",
+        json!({"workspace":ws,"cwd":cwd,"argv":["/bin/sh","-c",script]}),
+    )
+    .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let row = rt.call("panel.state", json!({})).unwrap()["rows"][0].clone();
+        let sid = row["session"].as_str().unwrap_or("").to_owned();
+        // The claim must have reached the screen, so ignoring it is not just being early.
+        let seen = !sid.is_empty()
+            && rt
+                .call("session.prompts", json!({"session": sid}))
+                .is_ok_and(|v| v["cwd"].as_str() == reported.to_str());
+        if seen {
+            return rt.call("panel.state", json!({})).unwrap()["rows"][0].clone();
+        }
+        if std::time::Instant::now() > deadline {
+            panic!("the claim never reached the screen: {row}");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+fn plain_dir(name: &str) -> std::path::PathBuf {
+    let d = std::fs::canonicalize(std::env::temp_dir())
+        .unwrap()
+        .join(format!("seyal-panels-{name}-{}", std::process::id()));
+    let _ = common::remove_own(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// SEC-F19-01: the directory a shell *reports* (OSC 7) is output a program controls. It must not
+/// choose which repository the sidebar (and so the changes panel) inspects: only the process's own
+/// directory does.
+#[test]
+fn a_reported_directory_that_is_not_the_process_directory_does_not_pick_the_repository() {
+    let victim = repo("osc7-victim");
+    let home = plain_dir("osc7-home");
+    let row = row_claiming(&home, &victim);
+    assert_eq!(row["folder"], home.file_name().unwrap().to_str().unwrap());
+    assert!(
+        row["repo"].is_null() && row["branch"].is_null(),
+        "the reported directory chose the repository: {row}"
+    );
+    let _ = common::remove_own(victim);
+    let _ = common::remove_own(home);
+}
+
+/// A link inside the process directory that points at another repository is not "inside" it.
+#[test]
+fn a_reported_symlink_out_of_the_process_directory_is_not_followed_to_a_repository() {
+    let victim = repo("osc7-link-victim");
+    let home = plain_dir("osc7-link-home");
+    std::os::unix::fs::symlink(&victim, home.join("link")).unwrap();
+    let row = row_claiming(&home, &home.join("link"));
+    assert!(row["repo"].is_null(), "followed a link out: {row}");
+    let _ = common::remove_own(victim);
+    let _ = common::remove_own(home);
+}
+
+/// Even a subdirectory of the process directory is not taken from the output: a shell sits in
+/// `$HOME`, where any clone below would otherwise be reachable by one line of output. The process
+/// directory itself is what the panel shows.
+#[test]
+fn a_reported_subdirectory_of_the_process_directory_is_not_accepted() {
+    let r = repo("osc7-sub");
+    let home = plain_dir("osc7-subhome");
+    let clone = home.join("downloads").join("clone");
+    std::fs::create_dir_all(clone.parent().unwrap()).unwrap();
+    std::fs::rename(&r, &clone).unwrap();
+    let row = row_claiming(&home, &clone);
+    assert!(row["repo"].is_null(), "a descendant was accepted: {row}");
+    assert_eq!(row["folder"], home.file_name().unwrap().to_str().unwrap());
+    let _ = common::remove_own(home);
+}

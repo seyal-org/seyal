@@ -1,0 +1,500 @@
+{
+ "meta": {
+  "schema": "seyal-perf/1",
+  "date": "2026-12-15T02:57:49Z",
+  "commit": "9ce9fe972b6d2f8f13ac45bfd8a759acaebc5090",
+  "tree_dirty_tracked": 0,
+  "os": "Darwin",
+  "os_version": "27.2.1",
+  "arch": "arm64",
+  "build_mode": "release (cargo build --release --locked)",
+  "mode": "standalone (embedded runtime) and headless service, measured separately by row",
+  "fixture": "pty_bytes=200000000;panes=1,4,16,50;samples=3",
+  "renderer_class": "hardware",
+  "python": "3.15.2",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+  "cargo_lock_sha256": "a18556c05dc2496a94e75465693dea635eacc0e1caae35b3208031e7d90a8dea",
+  "loadavg_at_start": [
+   2.984375,
+   3.11376953125,
+   3.3623046875
+  ],
+  "refresh_hz": null,
+  "gpu": {
+   "adapter": "Apple M5 Pro",
+   "backend": "Metal",
+   "driver": null,
+   "hardware": true
+  },
+  "cpu": "Apple M5 Pro",
+  "ncpu": 15,
+  "mem_bytes": 25769803776,
+  "power": "Now drawing from 'AC Power'",
+  "pty_fixture_bytes_full": 200000000,
+  "pane_scale_platform_limit": "50 shell panes created through seyalctl; documented limit = whatever session.create accepts"
+ },
+ "workloads": {
+  "pty_marker_visible": {
+   "status": "ok",
+   "unit": "ms",
+   "better": "lower",
+   "owner": "seyal-core Session (embedded PTY + VT engine)",
+   "warmup": [],
+   "samples": [
+    2012.2,
+    2018.3,
+    2029.5
+   ],
+   "n": 3,
+   "p50": 2018.3,
+   "p95": 2029.5,
+   "p99": 2029.5,
+   "min": 2012.2,
+   "max": 2029.5,
+   "mean": 2020.0,
+   "stdev": 8.774394566008514,
+   "cv_pct": 0.43437596861428285,
+   "note": "200000000 bytes (decimal) at 80x24; the marker is the last output, so marker and exit are close by construction"
+  },
+  "pty_child_exit": {
+   "status": "ok",
+   "unit": "ms",
+   "better": "lower",
+   "owner": "seyal-core Session (embedded PTY + VT engine)",
+   "warmup": [],
+   "samples": [
+    2014.8,
+    2020.8,
+    2032.1
+   ],
+   "n": 3,
+   "p50": 2020.8,
+   "p95": 2032.1,
+   "p99": 2032.1,
+   "min": 2014.8,
+   "max": 2032.1,
+   "mean": 2022.5666666666666,
+   "stdev": 8.784266237616714,
+   "cv_pct": 0.4343128156113543,
+   "note": "200000000 bytes (decimal) at 80x24; the marker is the last output, so marker and exit are close by construction"
+  },
+  "pty_throughput": {
+   "status": "ok",
+   "unit": "mib_s",
+   "better": "higher",
+   "owner": "seyal-core Session (embedded PTY + VT engine)",
+   "warmup": [],
+   "samples": [
+    94.67,
+    94.39,
+    93.86
+   ],
+   "n": 3,
+   "p50": 94.39,
+   "p95": 94.67,
+   "p99": 94.67,
+   "min": 93.86,
+   "max": 94.67,
+   "mean": 94.30666666666667,
+   "stdev": 0.4113797920818842,
+   "cv_pct": 0.43621496403423315,
+   "note": "200000000 bytes (decimal) at 80x24; the marker is the last output, so marker and exit are close by construction"
+  },
+  "service_startup": {
+   "status": "ok",
+   "unit": "ms",
+   "better": "lower",
+   "owner": "seyald (spawn to answering --status; includes the 10 ms poll)",
+   "warmup": [
+    538.2144590839744
+   ],
+   "samples": [
+    32.75775001384318,
+    33.80516602192074,
+    28.919040923938155
+   ],
+   "n": 3,
+   "p50": 32.75775001384318,
+   "p95": 33.80516602192074,
+   "p99": 33.80516602192074,
+   "min": 28.919040923938155,
+   "max": 33.80516602192074,
+   "mean": 31.82731898656736,
+   "stdev": 2.572514536532687,
+   "cv_pct": 8.082724585185483,
+   "note": "warmup field = cold first start (empty with --warmup 0)"
+  },
+  "ctl_roundtrip": {
+   "status": "ok",
+   "unit": "ms",
+   "better": "lower",
+   "owner": "seyalctl process + seyald (client spawn is included; not a pure IPC latency)",
+   "warmup": [],
+   "samples": [
+    5.204500048421323,
+    4.754666006192565,
+    5.235166987404227
+   ],
+   "n": 3,
+   "p50": 5.204500048421323,
+   "p95": 5.235166987404227,
+   "p99": 5.235166987404227,
+   "min": 4.754666006192565,
+   "max": 5.235166987404227,
+   "mean": 5.064777680672705,
+   "stdev": 0.26900195774994395,
+   "cv_pct": 5.311229331476106
+  },
+  "scale_1_panes_service_rss": {
+   "status": "ok",
+   "unit": "kib",
+   "better": "lower",
+   "owner": "seyald",
+   "warmup": [],
+   "samples": [
+    9584
+   ],
+   "n": 1,
+   "p50": 9584,
+   "p95": 9584,
+   "p99": 9584,
+   "min": 9584,
+   "max": 9584,
+   "mean": 9584.0,
+   "stdev": 0.0,
+   "cv_pct": 0.0,
+   "note": "1 panes; baseline with 0 panes 6688 KiB; per-pane increment 2896 KiB"
+  },
+  "scale_1_panes_children_rss": {
+   "status": "ok",
+   "unit": "kib",
+   "better": "lower",
+   "owner": "pane child processes (direct children of seyald)",
+   "warmup": [],
+   "samples": [
+    1136
+   ],
+   "n": 1,
+   "p50": 1136,
+   "p95": 1136,
+   "p99": 1136,
+   "min": 1136,
+   "max": 1136,
+   "mean": 1136.0,
+   "stdev": 0.0,
+   "cv_pct": 0.0,
+   "note": "1 children found"
+  },
+  "scale_4_panes_service_rss": {
+   "status": "ok",
+   "unit": "kib",
+   "better": "lower",
+   "owner": "seyald",
+   "warmup": [],
+   "samples": [
+    10480
+   ],
+   "n": 1,
+   "p50": 10480,
+   "p95": 10480,
+   "p99": 10480,
+   "min": 10480,
+   "max": 10480,
+   "mean": 10480.0,
+   "stdev": 0.0,
+   "cv_pct": 0.0,
+   "note": "4 panes; baseline with 0 panes 6688 KiB; per-pane increment 948 KiB"
+  },
+  "scale_4_panes_children_rss": {
+   "status": "ok",
+   "unit": "kib",
+   "better": "lower",
+   "owner": "pane child processes (direct children of seyald)",
+   "warmup": [],
+   "samples": [
+    4544
+   ],
+   "n": 1,
+   "p50": 4544,
+   "p95": 4544,
+   "p99": 4544,
+   "min": 4544,
+   "max": 4544,
+   "mean": 4544.0,
+   "stdev": 0.0,
+   "cv_pct": 0.0,
+   "note": "4 children found"
+  },
+  "scale_16_panes_service_rss": {
+   "status": "ok",
+   "unit": "kib",
+   "better": "lower",
+   "owner": "seyald",
+   "warmup": [],
+   "samples": [
+    13616
+   ],
+   "n": 1,
+   "p50": 13616,
+   "p95": 13616,
+   "p99": 13616,
+   "min": 13616,
+   "max": 13616,
+   "mean": 13616.0,
+   "stdev": 0.0,
+   "cv_pct": 0.0,
+   "note": "16 panes; baseline with 0 panes 6688 KiB; per-pane increment 433 KiB"
+  },
+  "scale_16_panes_children_rss": {
+   "status": "ok",
+   "unit": "kib",
+   "better": "lower",
+   "owner": "pane child processes (direct children of seyald)",
+   "warmup": [],
+   "samples": [
+    18176
+   ],
+   "n": 1,
+   "p50": 18176,
+   "p95": 18176,
+   "p99": 18176,
+   "min": 18176,
+   "max": 18176,
+   "mean": 18176.0,
+   "stdev": 0.0,
+   "cv_pct": 0.0,
+   "note": "16 children found"
+  },
+  "scale_50_panes_service_rss": {
+   "status": "ok",
+   "unit": "kib",
+   "better": "lower",
+   "owner": "seyald",
+   "warmup": [],
+   "samples": [
+    22192
+   ],
+   "n": 1,
+   "p50": 22192,
+   "p95": 22192,
+   "p99": 22192,
+   "min": 22192,
+   "max": 22192,
+   "mean": 22192.0,
+   "stdev": 0.0,
+   "cv_pct": 0.0,
+   "note": "50 panes; baseline with 0 panes 6688 KiB; per-pane increment 310 KiB"
+  },
+  "scale_50_panes_children_rss": {
+   "status": "ok",
+   "unit": "kib",
+   "better": "lower",
+   "owner": "pane child processes (direct children of seyald)",
+   "warmup": [],
+   "samples": [
+    56800
+   ],
+   "n": 1,
+   "p50": 56800,
+   "p95": 56800,
+   "p99": 56800,
+   "min": 56800,
+   "max": 56800,
+   "mean": 56800.0,
+   "stdev": 0.0,
+   "cv_pct": 0.0,
+   "note": "50 children found"
+  },
+  "gpu_frame_cpu": {
+   "status": "ok",
+   "unit": "ms",
+   "better": "lower",
+   "owner": "seyal-term headless bench (CPU build/submit and GPU completion; not visible latency)",
+   "warmup": [],
+   "samples": [
+    1.841,
+    1.801,
+    1.8
+   ],
+   "n": 3,
+   "p50": 1.801,
+   "p95": 1.841,
+   "p99": 1.841,
+   "min": 1.8,
+   "max": 1.841,
+   "mean": 1.814,
+   "stdev": 0.023388031127052986,
+   "cv_pct": 1.2893071183601426
+  },
+  "gpu_row_build_upload": {
+   "status": "ok",
+   "unit": "ms",
+   "better": "lower",
+   "owner": "seyal-term headless bench (CPU build/submit and GPU completion; not visible latency)",
+   "warmup": [],
+   "samples": [
+    1.801,
+    1.764,
+    1.75
+   ],
+   "n": 3,
+   "p50": 1.764,
+   "p95": 1.801,
+   "p99": 1.801,
+   "min": 1.75,
+   "max": 1.801,
+   "mean": 1.7716666666666665,
+   "stdev": 0.026350205565295527,
+   "cv_pct": 1.487311697006333
+  },
+  "gpu_encode_submit": {
+   "status": "ok",
+   "unit": "ms",
+   "better": "lower",
+   "owner": "seyal-term headless bench (CPU build/submit and GPU completion; not visible latency)",
+   "warmup": [],
+   "samples": [
+    0.039,
+    0.038,
+    0.05
+   ],
+   "n": 3,
+   "p50": 0.039,
+   "p95": 0.05,
+   "p99": 0.05,
+   "min": 0.038,
+   "max": 0.05,
+   "mean": 0.042333333333333334,
+   "stdev": 0.0066583281184793945,
+   "cv_pct": 15.728334138140301
+  },
+  "gpu_submit_to_completion": {
+   "status": "ok",
+   "unit": "ms",
+   "better": "lower",
+   "owner": "seyal-term headless bench (CPU build/submit and GPU completion; not visible latency)",
+   "warmup": [],
+   "samples": [
+    1.56,
+    1.629,
+    1.44
+   ],
+   "n": 3,
+   "p50": 1.56,
+   "p95": 1.629,
+   "p99": 1.629,
+   "min": 1.44,
+   "max": 1.629,
+   "mean": 1.543,
+   "stdev": 0.09563994981178109,
+   "cv_pct": 6.19831171819709
+  },
+  "term_startup_ready": {
+   "status": "ok",
+   "unit": "ms",
+   "better": "lower",
+   "owner": "seyal-term headless bench (CPU build/submit and GPU completion; not visible latency)",
+   "warmup": [],
+   "samples": [
+    92.183,
+    89.556,
+    93.386
+   ],
+   "n": 3,
+   "p50": 92.183,
+   "p95": 93.386,
+   "p99": 93.386,
+   "min": 89.556,
+   "max": 93.386,
+   "mean": 91.70833333333333,
+   "stdev": 1.9586235813277995,
+   "cv_pct": 2.135709493496919
+  },
+  "term_rss_peak": {
+   "status": "ok",
+   "unit": "mib",
+   "better": "lower",
+   "owner": "seyal-term headless bench (CPU build/submit and GPU completion; not visible latency)",
+   "warmup": [],
+   "samples": [
+    66.58,
+    66.66,
+    66.48
+   ],
+   "n": 3,
+   "p50": 66.58,
+   "p95": 66.66,
+   "p99": 66.66,
+   "min": 66.48,
+   "max": 66.66,
+   "mean": 66.57333333333334,
+   "stdev": 0.09018499505645412,
+   "cv_pct": 0.13546714658990705
+  },
+  "input_to_present_latency": {
+   "status": "unsupported",
+   "owner": "n/a",
+   "reason": "needs a visible-present timestamp hook in seyal-term (windowed client); headless --bench cannot prove it"
+  },
+  "gpu_default_vs_high_performance": {
+   "status": "unsupported",
+   "owner": "n/a",
+   "reason": "adapter choice is not selectable from outside gpu.rs; needs a benchmark switch"
+  },
+  "atlas_pressure_rebuild": {
+   "status": "unsupported",
+   "owner": "n/a",
+   "reason": "atlas occupancy/rebuild counters are not exported by seyal-term"
+  },
+  "row_upload_bytes": {
+   "status": "unsupported",
+   "owner": "n/a",
+   "reason": "upload bytes are not exported (only row build/upload time in --bench)"
+  },
+  "idle_redraw_wakeups": {
+   "status": "unsupported",
+   "owner": "n/a",
+   "reason": "needs a windowed run with a redraw/wakeup counter"
+  },
+  "resize_latency": {
+   "status": "unsupported",
+   "owner": "n/a",
+   "reason": "needs a windowed client"
+  },
+  "agent_update_load": {
+   "status": "unsupported",
+   "owner": "n/a",
+   "reason": "pending the F07 agent/service client contract"
+  },
+  "ssh_output": {
+   "status": "unsupported",
+   "owner": "n/a",
+   "reason": "needs an authorized synthetic SSH target and the F10 remote path"
+  },
+  "image_rendering": {
+   "status": "unsupported",
+   "owner": "n/a",
+   "reason": "needs a deterministic image fixture in the renderer bench"
+  },
+  "software_renderer": {
+   "status": "unsupported",
+   "owner": "n/a",
+   "reason": "no software adapter run is wired; --bench requires a hardware adapter"
+  },
+  "service_backed_terminal": {
+   "status": "unsupported",
+   "owner": "n/a",
+   "reason": "needs F07 (service client split); only the headless runtime is compared today"
+  },
+  "leak_detection": {
+   "status": "unsupported",
+   "owner": "n/a",
+   "reason": "no leak detector in the harness; use make soak"
+  },
+  "battery_proxy": {
+   "status": "unsupported",
+   "owner": "n/a",
+   "reason": "needs on-battery runs with powermetrics/energy counters"
+  }
+ }
+}

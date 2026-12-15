@@ -1,0 +1,14 @@
+[
+  {"type":"text","session":"focused","text":"echo font zoom\n"},
+  {"wait_ms":300},
+  {"snapshot":"docs/screens/keys/font-0.png"},
+  {"key":"Cmd+="},
+  {"key":"Cmd+="},
+  {"key":"Cmd+="},
+  {"wait_ms":200},
+  {"snapshot":"docs/screens/keys/font-larger.png"},
+  {"key":"Cmd+0"},
+  {"key":"Cmd+-"},
+  {"wait_ms":200},
+  {"snapshot":"docs/screens/keys/font-smaller.png"}
+]

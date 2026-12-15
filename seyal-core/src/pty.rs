@@ -1,0 +1,292 @@
+//! A child process on a pseudo-terminal.
+
+use std::{
+    ffi::OsStr,
+    io::{Read, Write},
+    path::Path,
+};
+
+use anyhow::Result;
+use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
+
+pub use portable_pty::Child;
+
+pub struct Pty {
+    master: Box<dyn MasterPty + Send>,
+}
+
+pub struct Spawned {
+    pub pty: Pty,
+    pub reader: Box<dyn Read + Send>,
+    pub writer: Box<dyn Write + Send>,
+    pub child: Box<dyn Child + Send + Sync>,
+}
+
+fn size(cols: u16, rows: u16) -> PtySize {
+    PtySize {
+        cols: cols.max(1),
+        rows: rows.max(1),
+        pixel_width: 0,
+        pixel_height: 0,
+    }
+}
+
+/// Allocates a PTY pair. The system pool is shared by every process and can be momentarily
+/// exhausted or contended on a busy machine, so a failure is retried briefly (bounded) before it
+/// is reported.
+fn open_pty(cols: u16, rows: u16) -> Result<portable_pty::PtyPair> {
+    let mut attempt = 0u32;
+    loop {
+        match native_pty_system().openpty(size(cols, rows)) {
+            Ok(pair) => return Ok(pair),
+            Err(_) if attempt < 5 => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(100 * u64::from(attempt)));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Starts `argv`, or the user's login shell when it is empty, with `env` added.
+/// `cwd` defaults to the home directory.
+pub fn spawn(
+    argv: &[String],
+    cols: u16,
+    rows: u16,
+    cwd: Option<&Path>,
+    env: &[(&str, &OsStr)],
+) -> Result<Spawned> {
+    let pair = open_pty(cols, rows)?;
+    let mut command = match argv.split_first() {
+        None => CommandBuilder::new_default_prog(),
+        Some((program, args)) => {
+            let mut command = CommandBuilder::new(program);
+            command.args(args);
+            command
+        }
+    };
+    if let Some(cwd) = cwd {
+        command.cwd(cwd);
+    }
+    if env.iter().any(|(name, _)| *name == "SEYAL_PANE_TOKEN") {
+        // The runtime supplies this PTY's identity. A daemon launched inside another
+        // terminal could otherwise pass down its own token or pane id.
+        command.env_remove("SEYAL_TOKEN");
+        command.env_remove("SEYAL_PANE");
+    }
+    for (name, value) in env {
+        command.env(name, value);
+    }
+    // Remote hosts rarely have a modern terminfo, so claim xterm.
+    command.env("TERM", "xterm-256color");
+    command.env("COLORTERM", "truecolor");
+    // Apps started from the Finder have no locale, and programs then assume
+    // ASCII.
+    if ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .all(|v| std::env::var_os(v).is_none())
+    {
+        let utf8 = if cfg!(target_os = "macos") {
+            "en_US.UTF-8"
+        } else {
+            "C.UTF-8"
+        };
+        command.env("LANG", utf8);
+    }
+    crate::childenv::clean_pty(&mut command);
+    let child = pair.slave.spawn_command(command)?;
+    // Keeping the slave open would stop the reader ever seeing end of file.
+    drop(pair.slave);
+    let reader = pair.master.try_clone_reader()?;
+    let writer = pair.master.take_writer()?;
+    Ok(Spawned {
+        pty: Pty {
+            master: pair.master,
+        },
+        reader,
+        writer,
+        child,
+    })
+}
+
+impl Pty {
+    /// The master descriptor, for handing the terminal to a successor daemon.
+    pub fn raw_fd(&self) -> Option<std::os::fd::RawFd> {
+        self.master.as_raw_fd()
+    }
+
+    /// The kernel's idea of the terminal size.
+    pub fn size(&self) -> Option<(u16, u16)> {
+        self.master.get_size().ok().map(|s| (s.cols, s.rows))
+    }
+
+    /// The process group currently in front, if the system can say.
+    pub fn foreground(&self) -> Option<i32> {
+        self.master.process_group_leader()
+    }
+
+    pub fn resize(&self, cols: u16, rows: u16) -> Result<()> {
+        self.master.resize(size(cols, rows))
+    }
+}
+
+/// The shell `spawn` starts when given no program: `$SHELL`, else the one in
+/// the password database, else `/bin/sh`.
+pub fn login_shell() -> String {
+    CommandBuilder::new_default_prog().get_shell()
+}
+
+/// The login shell as a child with `env` added would pick it (`SHELL` in `env` wins).
+pub fn login_shell_with(env: &[(&str, &OsStr)]) -> String {
+    let mut c = CommandBuilder::new_default_prog();
+    for (k, v) in env {
+        c.env(k, v);
+    }
+    c.get_shell()
+}
+
+/// A terminal master received from a predecessor daemon (live handoff, STATE-009). The child is
+/// not ours to wait on, so exit is detected by the process disappearing and its status is unknown.
+mod adopted {
+    use std::{
+        fs::File,
+        io::{Error, Result as IoResult},
+        os::fd::{AsRawFd, OwnedFd, RawFd},
+        sync::Arc,
+        time::Duration,
+    };
+
+    use portable_pty::{ChildKiller, ExitStatus, MasterPty, PtySize};
+
+    #[derive(Debug)]
+    pub(crate) struct Master(pub Arc<OwnedFd>);
+
+    fn io(e: Error) -> anyhow::Error {
+        anyhow::anyhow!(e)
+    }
+
+    impl Master {
+        fn dup(&self) -> IoResult<File> {
+            Ok(File::from(self.0.try_clone()?))
+        }
+    }
+
+    impl MasterPty for Master {
+        fn resize(&self, size: PtySize) -> Result<(), anyhow::Error> {
+            let ws = libc::winsize {
+                ws_row: size.rows,
+                ws_col: size.cols,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            };
+            // SAFETY: valid descriptor owned by `self`; `ws` is a live winsize for the call.
+            let rc = unsafe { libc::ioctl(self.0.as_raw_fd(), libc::TIOCSWINSZ as _, &ws) };
+            if rc == 0 {
+                Ok(())
+            } else {
+                Err(io(Error::last_os_error()))
+            }
+        }
+
+        fn get_size(&self) -> Result<PtySize, anyhow::Error> {
+            let mut ws = libc::winsize {
+                ws_row: 0,
+                ws_col: 0,
+                ws_xpixel: 0,
+                ws_ypixel: 0,
+            };
+            // SAFETY: valid descriptor; `ws` is writable for the call.
+            let rc = unsafe { libc::ioctl(self.0.as_raw_fd(), libc::TIOCGWINSZ as _, &mut ws) };
+            if rc != 0 {
+                return Err(io(Error::last_os_error()));
+            }
+            Ok(PtySize {
+                rows: ws.ws_row,
+                cols: ws.ws_col,
+                pixel_width: ws.ws_xpixel,
+                pixel_height: ws.ws_ypixel,
+            })
+        }
+
+        fn try_clone_reader(&self) -> Result<Box<dyn std::io::Read + Send>, anyhow::Error> {
+            Ok(Box::new(self.dup().map_err(io)?))
+        }
+
+        fn take_writer(&self) -> Result<Box<dyn std::io::Write + Send>, anyhow::Error> {
+            Ok(Box::new(self.dup().map_err(io)?))
+        }
+
+        fn process_group_leader(&self) -> Option<libc::pid_t> {
+            // SAFETY: tcgetpgrp only reads from a valid descriptor.
+            let g = unsafe { libc::tcgetpgrp(self.0.as_raw_fd()) };
+            (g > 0).then_some(g)
+        }
+
+        fn as_raw_fd(&self) -> Option<RawFd> {
+            Some(self.0.as_raw_fd())
+        }
+
+        fn tty_name(&self) -> Option<std::path::PathBuf> {
+            None
+        }
+    }
+
+    #[derive(Debug, Clone)]
+    pub(crate) struct Adopted(pub i32);
+
+    fn exists(pid: i32) -> bool {
+        // SAFETY: signal 0 only checks existence.
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    impl ChildKiller for Adopted {
+        fn kill(&mut self) -> IoResult<()> {
+            // SAFETY: signalling a pid we were handed; a stale pid fails with ESRCH.
+            if unsafe { libc::kill(self.0, libc::SIGHUP) } == 0 {
+                Ok(())
+            } else {
+                Err(Error::last_os_error())
+            }
+        }
+
+        fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+            Box::new(self.clone())
+        }
+    }
+
+    impl portable_pty::Child for Adopted {
+        fn try_wait(&mut self) -> IoResult<Option<ExitStatus>> {
+            Ok((!exists(self.0))
+                .then(|| ExitStatus::with_signal("exit status unavailable after live handoff")))
+        }
+
+        fn wait(&mut self) -> IoResult<ExitStatus> {
+            loop {
+                if let Some(s) = self.try_wait()? {
+                    return Ok(s);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+
+        fn process_id(&self) -> Option<u32> {
+            u32::try_from(self.0).ok()
+        }
+    }
+}
+
+/// Takes over a terminal master whose child `pid` keeps running (live handoff).
+pub fn adopt(fd: std::os::fd::OwnedFd, pid: i32, cols: u16, rows: u16) -> Result<Spawned> {
+    let master = adopted::Master(std::sync::Arc::new(fd));
+    let _ = master.resize(size(cols, rows));
+    let master: Box<dyn MasterPty + Send> = Box::new(master);
+    let reader = master.try_clone_reader()?;
+    let writer = master.take_writer()?;
+    Ok(Spawned {
+        pty: Pty { master },
+        reader,
+        writer,
+        child: Box::new(adopted::Adopted(pid)),
+    })
+}

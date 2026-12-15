@@ -1,0 +1,428 @@
+//! Typed argument schemas for the action registry (ACT-001, ACT-002, ACT-004). Every action
+//! declares its parameters once, in `ActionSpec::params`; this module reads that summary into
+//! names, types, required-ness and choices, so the CLI, MCP, the palette and every client
+//! validate and describe an action the same way.
+
+use std::{collections::HashMap, sync::LazyLock};
+
+use serde_json::{Value, json};
+
+use crate::runtime::ActionSpec;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ty {
+    Str,
+    Int,
+    Num,
+    Bool,
+    Array,
+    Object,
+    Any,
+}
+
+impl Ty {
+    pub fn name(self) -> &'static str {
+        match self {
+            Ty::Str => "string",
+            Ty::Int => "integer",
+            Ty::Num => "number",
+            Ty::Bool => "boolean",
+            Ty::Array => "array",
+            Ty::Object => "object",
+            Ty::Any => "any",
+        }
+    }
+    fn accepts(self, v: &Value) -> bool {
+        match self {
+            Ty::Str => v.is_string(),
+            Ty::Int => v.is_i64() || v.is_u64(),
+            Ty::Num => v.is_number(),
+            Ty::Bool => v.is_boolean(),
+            Ty::Array => v.is_array(),
+            Ty::Object => v.is_object(),
+            Ty::Any => true,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Arg {
+    pub name: String,
+    pub required: bool,
+    pub ty: Ty,
+    pub choices: Vec<String>,
+}
+
+/// Keys every action accepts: transport and caller context, not action arguments.
+const AMBIENT: &[&str] = &[
+    "client",
+    "token",
+    "origin",
+    "confirm",
+    "expected_revision",
+    "event",
+    // Reaching an action on another host through the bridge.
+    "forward_id",
+    "host_id",
+    "force",
+    // How a client looks is its own business; the headless core ignores it.
+    "dark",
+    "theme",
+    "appearance",
+    "font_size",
+    "scale",
+];
+
+/// What an argument is, by its name, when the summary gives no type.
+fn infer(name: &str) -> Ty {
+    match name {
+        "ratio" | "x" | "y" | "w" | "h" | "width" => Ty::Num,
+        "index" | "cols" | "rows" | "slot" | "percent" | "cells" | "available_cells"
+        | "min_cells" | "limit" | "offset" | "gap_cells" | "timeout_ms" | "window_ms"
+        | "now_ms" | "lines" | "count" | "min" | "max" | "version" | "versions" | "port"
+        | "pid" | "n" => Ty::Int,
+        "on" | "selected" | "collapsed" | "replace" | "repeat" | "wrap" | "dry_run" | "last"
+        | "unavailable" | "cancel" | "approve" | "write" | "all" | "takeover" | "deliver"
+        | "case_sensitive" | "regex" => Ty::Bool,
+        "argv" | "options" | "values" | "steps" | "files" | "scopes" | "tags" | "names" | "ids" => {
+            Ty::Array
+        }
+        "params" | "schema" | "env" => Ty::Object,
+        "pane" | "session" | "workspace" | "id" | "name" | "text" | "key" | "path" | "agent"
+        | "job" | "task" | "title" | "host" | "action" | "chord" | "direction" | "dir" | "edge"
+        | "scheme" | "mode" | "format" | "query" | "sha256" | "url" | "kind" | "reason"
+        | "body" | "to" | "from" => Ty::Str,
+        // Not known: the handler's own parsing decides.
+        _ => Ty::Any,
+    }
+}
+
+/// Splits `a, b:[x, y], c?` at top-level commas.
+fn split_top(s: &str) -> Vec<&str> {
+    let (mut depth, mut start, mut quote) = (0i32, 0usize, None::<char>);
+    let mut out = Vec::new();
+    for (i, c) in s.char_indices() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '[' | '{' | '(') => depth += 1,
+            (None, ']' | '}' | ')') => depth -= 1,
+            (None, ',') if depth == 0 => {
+                out.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&s[start..]);
+    out
+}
+
+/// Reads a summary such as `{pane, dir:right|down, ratio?, argv?:[string]}`.
+pub fn parse(summary: &str) -> Vec<Arg> {
+    let inner = summary.trim().trim_start_matches('{').trim_end_matches('}');
+    let mut out = Vec::new();
+    for part in split_top(inner) {
+        let part = part.trim();
+        let name_end = part
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(part.len());
+        let name = &part[..name_end];
+        if name.is_empty() {
+            continue; // `...` and prose
+        }
+        let rest = &part[name_end..];
+        // `path|json` or `text?|path?`: alternatives, any of which may be given.
+        let head = part.split([':', '=']).next().unwrap_or("");
+        if head.contains('|')
+            && head.split('|').all(|a| {
+                a.trim()
+                    .trim_end_matches('?')
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            })
+        {
+            // `path|json`: alternatives, any of which may be given.
+            for alt in part.split('|') {
+                let alt = alt.trim().trim_end_matches('?');
+                if !alt.is_empty() && alt.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    out.push(Arg {
+                        name: alt.into(),
+                        required: false,
+                        ty: infer(alt),
+                        choices: Vec::new(),
+                    });
+                }
+            }
+            continue;
+        }
+        let required = !rest.starts_with('?');
+        let after = rest.trim_start_matches('?');
+        // `name:hint` states a type or choices; `name?='a'|'b'` a default and its choices.
+        let hint = after.strip_prefix(':').map(str::trim).or_else(|| {
+            after
+                .strip_prefix('=')
+                .map(str::trim)
+                .filter(|v| v.contains('\''))
+        });
+        let (mut ty, mut choices) = (infer(name), Vec::new());
+        if let Some(h) = hint {
+            if h.starts_with('[') {
+                ty = Ty::Array;
+            } else if h.starts_with('{') {
+                ty = Ty::Object;
+            } else if h == "true" || h == "false" {
+                ty = Ty::Bool;
+            } else if h.contains('|') {
+                choices = h
+                    .split('|')
+                    .map(|c| c.trim().trim_matches(['\'', '"']).to_string())
+                    .collect();
+                // `a|b` of plain words is a choice list; `string|number` style hints are types.
+                if choices.iter().all(|c| {
+                    matches!(
+                        c.as_str(),
+                        "string" | "number" | "integer" | "boolean" | "object" | "array"
+                    )
+                }) {
+                    choices.clear();
+                    ty = Ty::Any;
+                } else {
+                    ty = Ty::Str;
+                }
+            } else {
+                ty = match h {
+                    "string" | "text" | "path" => Ty::Str,
+                    "number" => Ty::Num,
+                    "integer" | "int" => Ty::Int,
+                    "boolean" | "bool" => Ty::Bool,
+                    "object" => Ty::Object,
+                    _ => ty,
+                };
+            }
+        }
+        // `confirm:true` is documented as a flag; a literal needs no choices.
+        out.push(Arg {
+            name: name.into(),
+            required: required && hint != Some("true") && name != "confirm",
+            ty,
+            choices,
+        });
+    }
+    out
+}
+
+/// Checks `params` against an action's summary: object, known names, required ones present,
+/// right types and choices. Returns the first problem in words a person can act on.
+static PARSED: LazyLock<HashMap<&'static str, Vec<Arg>>> = LazyLock::new(|| {
+    crate::runtime::ACTIONS
+        .iter()
+        .map(|a| (a.name, parse(a.params)))
+        .collect()
+});
+
+fn args_of(spec: &ActionSpec) -> std::borrow::Cow<'static, [Arg]> {
+    match PARSED.get(spec.name) {
+        Some(v) => std::borrow::Cow::Borrowed(v.as_slice()),
+        None => std::borrow::Cow::Owned(parse(spec.params)),
+    }
+}
+
+/// Validates a call by action name; unregistered names (plugins, shims) are not checked here.
+pub fn validate_call(name: &str, params: &Value) -> Result<(), String> {
+    match crate::runtime::spec_of(name) {
+        Some(spec) => validate(spec, params),
+        None => Ok(()),
+    }
+}
+
+pub fn validate(spec: &ActionSpec, params: &Value) -> Result<(), String> {
+    let map = match params {
+        Value::Null => return check_required(spec, &serde_json::Map::new()),
+        Value::Object(m) => m,
+        _ => return Err("parameters must be an object".into()),
+    };
+    let args = args_of(spec);
+    for (k, v) in map {
+        if AMBIENT.contains(&k.as_str()) {
+            continue;
+        }
+        let Some(a) = args.iter().find(|a| &a.name == k) else {
+            // Version negotiation is the one call that must work across versions: a newer
+            // client may add fields, and an older service still answers with what it speaks.
+            if spec.name == "core.hello" {
+                continue;
+            }
+            let names: Vec<&str> = args.iter().map(|a| a.name.as_str()).collect();
+            return Err(format!(
+                "{} has no parameter {k:?}; it takes {}",
+                spec.name,
+                if names.is_empty() {
+                    "none".into()
+                } else {
+                    names.join(", ")
+                }
+            ));
+        };
+        // null stands for "not given" in JSON clients.
+        if v.is_null() && !a.required {
+            continue;
+        }
+        if !a.ty.accepts(v) {
+            return Err(format!("{k} must be {}", a.ty.name()));
+        }
+        // Choices are checked by the action itself, which names its own error.
+    }
+    check_required(spec, map)
+}
+
+fn check_required(spec: &ActionSpec, map: &serde_json::Map<String, Value>) -> Result<(), String> {
+    for a in args_of(spec).iter() {
+        if a.required && map.get(&a.name).is_none_or(Value::is_null) {
+            return Err(format!("{} needs {}", spec.name, a.name));
+        }
+    }
+    Ok(())
+}
+
+/// A title for a palette row: `pane.split_auto` becomes "Pane: split auto".
+pub fn title(name: &str) -> String {
+    let (cat, rest) = name.split_once('.').unwrap_or(("", name));
+    let rest = rest.replace(['_', '.'], " ");
+    let mut c = cat.chars();
+    let cat = c
+        .next()
+        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+        .unwrap_or_default();
+    if cat.is_empty() {
+        rest
+    } else {
+        format!("{cat}: {rest}")
+    }
+}
+
+/// Words a person might type for an action: its name parts and the description's words.
+pub fn keywords(spec: &ActionSpec) -> Vec<String> {
+    let mut k: Vec<String> = spec.name.split(['.', '_']).map(str::to_lowercase).collect();
+    for w in spec.description.split(|c: char| !c.is_alphanumeric()) {
+        let w = w.to_lowercase();
+        if w.len() > 3 && !k.contains(&w) && k.len() < 24 {
+            k.push(w);
+        }
+    }
+    k
+}
+
+/// The full description of an action (what `actions.list` and the palette return).
+pub fn describe(spec: &ActionSpec, origin: &str) -> Value {
+    json!({"name": spec.name, "id": spec.name, "title": title(spec.name),
+        "category": spec.name.split('.').next().unwrap_or(""),
+        "keywords": keywords(spec), "description": spec.description,
+        "scope": spec.scope, "permissions": [spec.scope], "origin": origin,
+        "params": spec.params,
+        "args": parse(spec.params).iter().map(|a| json!({"name": a.name, "required": a.required,
+            "type": a.ty.name(), "choices": a.choices})).collect::<Vec<_>>()})
+}
+
+/// Ranks `query` against `text`: prefix, word start, substring, then in-order letters.
+/// Lower is better; None when it does not match.
+pub fn rank(text: &str, query: &str) -> Option<usize> {
+    let (t, q) = (text.to_lowercase(), query.to_lowercase());
+    if q.is_empty() {
+        return Some(0);
+    }
+    if t.starts_with(&q) {
+        return Some(1);
+    }
+    if let Some(i) = t.find(&q) {
+        let at_word = i == 0 || !t[..i].chars().last().is_some_and(char::is_alphanumeric);
+        return Some(if at_word { 2 } else { 10 + i });
+    }
+    let mut it = t.chars();
+    q.chars()
+        .all(|c| it.any(|x| x == c))
+        .then_some(1000 + t.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(params: &'static str) -> ActionSpec {
+        ActionSpec {
+            name: "x.y",
+            description: "d",
+            scope: "read",
+            params,
+        }
+    }
+
+    #[test]
+    fn summaries_become_typed_arguments() {
+        let a = parse("{pane, dir:right|down, ratio?, argv?:[string], confirm:true}");
+        let by = |n: &str| a.iter().find(|x| x.name == n).unwrap();
+        assert!(by("pane").required && by("pane").ty == Ty::Str);
+        assert_eq!(by("dir").choices, ["right", "down"]);
+        assert!(!by("ratio").required && by("ratio").ty == Ty::Num);
+        assert!(by("argv").ty == Ty::Array && !by("argv").required);
+        assert!(!by("confirm").required && by("confirm").ty == Ty::Bool);
+    }
+
+    #[test]
+    fn validation_rejects_unknown_missing_and_mistyped_inputs() {
+        let s = spec("{pane, dir:right|down, ratio?, argv?:[string]}");
+        assert!(validate(&s, &json!({"pane": "p1", "dir": "right", "ratio": 0.5})).is_ok());
+        assert!(validate(&s, &json!({"pane": "p1", "dir": "right", "argv": null})).is_ok());
+        // Choices are the action's own to check.
+        assert!(validate(&s, &json!({"pane": "p1", "dir": "up"})).is_ok());
+        assert!(
+            validate(&s, &json!({"pane": 1, "dir": "right"}))
+                .unwrap_err()
+                .contains("string")
+        );
+        assert!(
+            validate(&s, &json!({"dir": "right"}))
+                .unwrap_err()
+                .contains("needs pane")
+        );
+        assert!(
+            validate(&s, &json!({"pane": "p", "dir": "down", "zzz": 1}))
+                .unwrap_err()
+                .contains("no parameter")
+        );
+        assert!(
+            validate(&s, &json!({"pane": "p", "dir": "down", "argv": "ls"}))
+                .unwrap_err()
+                .contains("array")
+        );
+        assert!(validate(&s, &json!(["p"])).unwrap_err().contains("object"));
+        assert!(validate(&spec("{}"), &json!({})).is_ok());
+        // F19: an action that declares nothing accepts nothing (it used to ignore extras).
+        assert!(
+            validate(&spec("{}"), &json!({"a": 1}))
+                .unwrap_err()
+                .contains("no parameter")
+        );
+        assert!(validate(&spec("{}"), &json!({"client": "x"})).is_ok());
+        assert!(validate(&spec("{x?}"), &json!({"a": 1})).is_err());
+        assert!(
+            validate(&s, &json!({"pane": "p", "dir": "down", "ratio": "x"}))
+                .unwrap_err()
+                .contains("number")
+        );
+        assert!(
+            validate(&spec("{index?}"), &json!({"index": 1.5}))
+                .unwrap_err()
+                .contains("integer")
+        );
+    }
+
+    #[test]
+    fn ranking_prefers_prefixes_then_words_then_scattered_letters() {
+        assert_eq!(rank("Tab: create", "tab"), Some(1));
+        assert!(rank("Pane: split auto", "auto") < rank("Pane: split auto", "sa"));
+        assert!(rank("zoom", "zx").is_none());
+        assert_eq!(title("pane.split_auto"), "Pane: split auto");
+    }
+}

@@ -1,0 +1,523 @@
+#!/usr/bin/env python3
+"""Supply-chain gates, all local (docs/engineering.md "Supply chain").
+
+  static      workflow hardening, unsafe boundary, exception ledger. No network, no extra tools.
+  tools       cargo-deny (advisories, licences, bans, sources), cargo-audit, gitleaks, actionlint.
+              A missing tool fails with its install command; nothing is skipped silently.
+  self-test   negative and positive fixtures: each gate must reject its bad input.
+
+Run: python3 -I scripts/supply-chain.py static|tools|self-test|all [--skip-audit]
+"""
+import datetime
+import os
+import pathlib
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+TODAY = datetime.date.today()
+MAX_EXCEPTION_DAYS = 180
+SRC_DIRS = ("seyal-core/src", "seyal-term/src", "seyal-client/src", "seyal-protocol/src", "seyal-browser/src")
+TOOLS = {
+    "cargo-deny": "cargo install cargo-deny --locked",
+    "cargo-audit": "cargo install cargo-audit --locked",
+    "gitleaks": "brew install gitleaks   (or https://github.com/gitleaks/gitleaks/releases)",
+    "actionlint": "brew install actionlint   (or go install github.com/rhysd/actionlint/cmd/actionlint@latest)",
+}
+CRATES_IO = "https://github.com/rust-lang/crates.io-index"
+
+
+# ---------------------------------------------------------------- workflows
+
+USES = re.compile(r"^\s*-?\s*uses:\s*(\S+)(.*)$")
+PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
+CARGO = re.compile(r"\bcargo\s+(?:\+\S+\s+)?(build|check|clippy|test|run|install|tree|metadata|doc|bench|fetch)\b")
+
+
+def indent(line):
+    return len(line) - len(line.lstrip())
+
+
+def check_workflow(name, text):
+    """Return a list of problems in one workflow file (line-based: the files are simple on purpose)."""
+    bad = []
+    lines = text.splitlines()
+    code = [l.split(" #")[0] if not l.lstrip().startswith("#") else "" for l in lines]
+    if re.search(r"\bpull_request_target\b", "\n".join(code), re.M):
+        bad.append(f"{name}: pull_request_target runs untrusted code with secrets; use pull_request")
+    in_jobs, jobs = False, {}
+    for i, l in enumerate(code):
+        if re.match(r"^jobs:\s*$", l):
+            in_jobs = True
+        elif in_jobs and re.match(r"^  [\"']?[\w-]+[\"']?:\s*$", l):
+            jobs[l.strip()[:-1].strip("\"'")] = i
+        elif in_jobs and l.strip() and indent(l) == 0:
+            in_jobs = False
+    ends = list(jobs.values())[1:] + [len(lines)]
+    for (job, start), end in zip(jobs.items(), ends):
+        block = code[start:end]
+        if not any(re.match(r"^    permissions:", l) for l in block):
+            bad.append(f"{name}: job '{job}' declares no permissions (least privilege: contents: read)")
+    for i, l in enumerate(code):
+        if re.match(r"^\s*-\s*\{", l) or re.match(r"^\s*permissions:\s*\{", l):
+            bad.append(f"{name}:{i + 1}: flow-style step or permissions are not checked; use block style: {l.strip()}")
+        pm = re.match(r"^(\s*)permissions:\s*(\S*)\s*$", l)
+        if pm and pm.group(2) and pm.group(2) not in ("{}",):
+            bad.append(f"{name}:{i + 1}: blanket or inline permissions: {l.strip()}")
+        elif pm:
+            for k in range(i + 1, len(code)):
+                if code[k].strip() and indent(code[k]) <= len(pm.group(1)):
+                    break
+                if re.match(r"^\s*[\w-]+:\s*(?!read\b|none\b)\S", code[k]):
+                    bad.append(f"{name}:{k + 1}: only read or none permissions allowed: {code[k].strip()}")
+        if re.search(r"\bsecrets\b(?!\.GITHUB_TOKEN\b)", l):
+            bad.append(f"{name}:{i + 1}: secrets other than GITHUB_TOKEN; this repository's CI needs none: {l.strip()}")
+        m = USES.match(lines[i]) if not lines[i].lstrip().startswith("#") else None
+        if m and not m.group(1).startswith("./"):
+            if not PINNED.match(m.group(1)):
+                bad.append(f"{name}:{i + 1}: action not pinned to a full commit SHA: {m.group(1)}")
+            elif not re.match(r"^\s*#\s*v?\d", m.group(2)):
+                bad.append(f"{name}:{i + 1}: pinned action needs a '# vX.Y.Z' comment naming the reviewed release")
+            if m.group(1).startswith("actions/checkout@"):
+                step = indent(lines[i]) - (2 if lines[i].lstrip().startswith("-") else 0)
+                j = i + 1
+                while j < len(lines) and not (lines[j].strip() and indent(lines[j]) <= step):
+                    j += 1
+                if not any(re.search(r"persist-credentials:\s*false", x) for x in lines[max(0, i - 2):j]):
+                    bad.append(f"{name}:{i + 1}: actions/checkout must set persist-credentials: false")
+        if CARGO.search(l) and "--locked" not in l and "--offline" not in l:
+            bad.append(f"{name}:{i + 1}: cargo without --locked: {l.strip()}")
+    return bad
+
+
+def static_workflows():
+    files = sorted((ROOT / ".github/workflows").glob("*.y*ml"))
+    bad = [] if files else ["no workflow files found"]
+    for f in files:
+        bad += check_workflow(f.name, f.read_text())
+    return bad
+
+
+# ------------------------------------------------------------------- unsafe
+
+RUST_TOKEN = re.compile(
+    r"/\*.*?\*/|//[^\n]*|(?<![\w])b?r(#*)\".*?\"\1|b?\"(?:\\.|[^\"\\])*\"|b?'(?:\\.[^']*|[^\\'])'", re.S)
+
+
+def strip_rust(text):
+    """Blank comments, strings and char literals (keeping newlines) so `unsafe` in prose is ignored."""
+    return RUST_TOKEN.sub(lambda m: "\n" * m.group().count("\n"), text)
+
+
+def check_unsafe(root, allowlist):
+    """Unsafe is allowed only as documented blocks in listed files (docs/rust-standards.md, Unsafe)."""
+    bad, seen = [], set()
+    for d in SRC_DIRS:
+        for f in sorted((root / d).rglob("*.rs")):
+            rel = f.relative_to(root).as_posix()
+            code = strip_rust(f.read_text())
+            for m in re.finditer(r"\bunsafe\b\s*(\w*)", code):
+                line = code.count("\n", 0, m.start()) + 1
+                if m.group(1) in ("fn", "impl", "trait", "extern"):
+                    bad.append(f"{rel}:{line}: 'unsafe {m.group(1)}' is outside the unsafe boundary (blocks only)")
+                else:
+                    seen.add(rel)
+                    if rel not in allowlist:
+                        bad.append(f"{rel}:{line}: unsafe in a file not in scripts/unsafe-allowlist.txt (FFI files only; needs review)")
+            if re.search(r'\bextern\s+"', code):
+                bad.append(f"{rel}: extern block outside the unsafe boundary")
+    bad += [f"scripts/unsafe-allowlist.txt: {p} has no unsafe left; remove it" for p in sorted(allowlist - seen)]
+    return sorted(set(bad))
+
+
+def static_unsafe():
+    lines = (ROOT / "scripts/unsafe-allowlist.txt").read_text().splitlines()
+    return check_unsafe(ROOT, {l.strip() for l in lines if l.strip() and not l.startswith("#")})
+
+
+# --------------------------------------------------------------- exceptions
+
+def declared_exceptions(deny):
+    """Every relaxation present in deny.toml, as (kind, id)."""
+    out = set()
+    for a in deny.get("advisories", {}).get("ignore", []):
+        out.add(("advisory", a["id"] if isinstance(a, dict) else a))
+    for e in deny.get("licenses", {}).get("exceptions", []):
+        out.add(("license", e["crate"]))
+    for b in deny.get("bans", {}).get("skip", []) + deny.get("bans", {}).get("allow", []):
+        out.add(("ban", b["crate"] if isinstance(b, dict) else b))
+    src = deny.get("sources", {})
+    for g in src.get("allow-git", []):
+        out.add(("source", g))
+    for r in src.get("allow-registry", []):
+        if r != CRATES_IO:
+            out.add(("source", r))
+    return out
+
+
+POLICY = {  # table -> {key: required value, or None when the key may hold any list}
+    "graph": {"all-features": True},
+    "advisories": {"unmaintained": "all", "unsound": "all", "yanked": "deny", "ignore": None},
+    "licenses": {"allow": None, "exceptions": None},
+    "bans": {"multiple-versions": None, "wildcards": "deny", "allow-wildcard-paths": True, "skip": None, "allow": None},
+    "sources": {"unknown-registry": "deny", "unknown-git": "deny", "allow-registry": None, "allow-git": None},
+}
+COPYLEFT = ("GPL", "AGPL", "LGPL", "SSPL", "BUSL", "CC-BY-NC")
+
+
+def check_policy(deny):
+    """deny.toml may only use the keys above, with the strict values; anything else is a silent relaxation."""
+    bad = [f"deny.toml: table [{t}] is not part of the reviewed policy" for t in deny if t not in POLICY]
+    for table, keys in POLICY.items():
+        for k, v in deny.get(table, {}).items():
+            if k not in keys:
+                bad.append(f"deny.toml: [{table}] {k} is not allowed (unreviewed relaxation)")
+            elif keys[k] is not None and v != keys[k]:
+                bad.append(f"deny.toml: [{table}] {k} must be {keys[k]!r}, found {v!r}")
+        for k, want in keys.items():
+            if want is not None and k not in deny.get(table, {}):
+                bad.append(f"deny.toml: [{table}] {k} must be set to {want!r}")
+    for lic in deny.get("licenses", {}).get("allow", []):
+        if any(c in lic for c in COPYLEFT):
+            bad.append(f"deny.toml: copyleft licence allowed: {lic}")
+    return bad
+
+
+def check_exceptions(deny, ledger, today=TODAY):
+    bad = check_policy(deny)
+    listed = set()
+    for n, e in enumerate(ledger.get("exception", []), 1):
+        who = f"exception #{n} ({e.get('kind')}:{e.get('id')})"
+        miss = [k for k in ("kind", "id", "rationale", "owner", "expires") if not str(e.get(k, "")).strip()]
+        if miss:
+            bad.append(f"{who}: missing {', '.join(miss)}")
+            continue
+        if e["kind"] not in ("advisory", "license", "ban", "source"):
+            bad.append(f"{who}: unknown kind")
+        if "*" in e["id"]:
+            bad.append(f"{who}: wildcard ids are blanket ignores")
+        exp = e["expires"]
+        if not isinstance(exp, datetime.date):
+            bad.append(f"{who}: expires must be a TOML date (YYYY-MM-DD)")
+            continue
+        if exp < today:
+            bad.append(f"{who}: EXPIRED on {exp}; fix the dependency or renew with a new rationale")
+        elif (exp - today).days > MAX_EXCEPTION_DAYS:
+            bad.append(f"{who}: expires {exp}, more than {MAX_EXCEPTION_DAYS} days away")
+        listed.add((e["kind"], e["id"]))
+    declared = declared_exceptions(deny)
+    for k, i in sorted(declared - listed):
+        bad.append(f"deny.toml relaxes {k} {i} without a dated entry in scripts/supply-chain-exceptions.toml")
+    for k, i in sorted(listed - declared):
+        bad.append(f"exception {k} {i} matches nothing in deny.toml; remove it")
+    return bad
+
+
+def static_exceptions():
+    deny = tomllib.loads((ROOT / "deny.toml").read_text())
+    ledger = tomllib.loads((ROOT / "scripts/supply-chain-exceptions.toml").read_text())
+    return check_exceptions(deny, ledger)
+
+
+# -------------------------------------------------------------------- tools
+
+def run(cmd, cwd=ROOT, env=None):
+    p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
+    return p.returncode, p.stdout + p.stderr
+
+
+def missing_tools():
+    return [f"{t} not found. Install: {c}" for t, c in TOOLS.items() if not shutil.which(t)]
+
+
+def gitleaks_history(cwd=ROOT):
+    """The secret scan over history. It must have scanned something: outside a git checkout (an
+    exported tree, a copy) gitleaks logs "not a git repository", scans 0 commits and still exits
+    0, which would pass the gate with nothing looked at."""
+    rc, out = run(["gitleaks", "git", "--no-banner", "--redact"], cwd=cwd)
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", out)
+    m = re.search(r"(\d+) commits? scanned", plain)
+    scanned = int(m.group(1)) if m else 0
+    if rc == 0 and scanned == 0:
+        return 1, ("gitleaks scanned 0 commits (not a git checkout, or no history): the secret scan "
+                   "covered nothing. Run from a clone with history.\n"
+                   + plain.strip()[-400:])
+    return rc, out
+
+
+def tool_gates(audit=True):
+    bad = [m for m in missing_tools() if audit or not m.startswith("cargo-audit")]
+    if bad:
+        return bad
+    gates = [
+        ("cargo deny (advisories, licenses, bans, sources)", ["cargo", "deny", "--locked", "--all-features", "check"]),
+        ("cargo audit (RustSec, workspace lock)", ["cargo", "audit"]),
+        ("cargo audit (seyal-core standalone lock)", ["cargo", "audit", "-f", "seyal-core/Cargo.lock"]),
+        ("gitleaks (history)", None),
+        ("actionlint", ["actionlint"]),
+    ]
+    if not audit:  # CI keeps cargo audit (informational) in its own non-blocking job
+        gates = [g for g in gates if "cargo audit" not in g[0]]
+    bad = []
+    for name, cmd in gates:
+        rc, out = gitleaks_history() if cmd is None else run(cmd)
+        print(f"  {'ok  ' if rc == 0 else 'FAIL'} {name}")
+        if rc:
+            bad.append(f"{name} failed:\n{out.strip()[-2500:]}")
+    return bad
+
+
+# -------------------------------------------------------------- self-test
+
+GOOD_WF = """name: t
+on: [pull_request]
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: cargo test --locked
+"""
+
+
+def expect(label, problems, needle, results):
+    ok = any(needle in p for p in problems)
+    results.append((label, ok, "" if ok else f"expected a problem containing {needle!r}, got {problems}"))
+
+
+def fixture_crate(base, name, lic, deps=""):
+    d = base / name
+    (d / "src").mkdir(parents=True)
+    (d / "src/lib.rs").write_text("")
+    lic_line = f'license = "{lic}"\n' if lic else ""
+    (d / "Cargo.toml").write_text(f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\npublish = false\n{lic_line}\n[dependencies]\n{deps}')
+    return d
+
+
+def git(cwd, *a):
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    subprocess.run(["git", *a], cwd=cwd, env=env, check=True, capture_output=True)
+
+
+def deny_fixtures(results, tmp):
+    deny_toml = (ROOT / "deny.toml").read_text()
+    # Advisory database with one advisory against `libc` (a registry crate of this workspace; RustSec
+    # ignores path crates), served from a local git repository, so no network is involved.
+    db = tmp / "db"
+    (db / "crates/libc").mkdir(parents=True)
+    (db / "crates/libc/RUSTSEC-2024-0001.md").write_text(
+        '```toml\n[advisory]\nid = "RUSTSEC-2024-0001"\npackage = "libc"\ndate = "2024-01-01"\n'
+        'url = "https://example.invalid"\ncategories = ["denial-of-service"]\n[versions]\npatched = []\n```\n\n# Fixture\n\nFixture advisory.\n')
+    git(db, "init", "-q", "-b", "main"); git(db, "add", "."); git(db, "commit", "-qm", "db")
+    cfg = tmp / "deny.toml"
+    cfg.write_text(deny_toml.replace("[advisories]\n", f'[advisories]\ndb-path = "{tmp / "dbclone"}"\ndb-urls = ["https://advisories.fixture.test/db"]\n', 1))
+
+    gitcfg = tmp / "gitconfig"  # the fixture URL resolves to the local repository, so nothing is fetched
+    gitcfg.write_text(f'[url "file://{db}"]\n\tinsteadOf = https://advisories.fixture.test/db\n')
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=str(gitcfg), GIT_CONFIG_NOSYSTEM="1")
+
+    def check(project, which):
+        return run(["cargo", "deny", "--locked", "--manifest-path", str(project / "Cargo.toml"), "--config", str(cfg), "check", which], env=env)
+
+    ok = fixture_crate(tmp, "okdep", "MIT")
+    gpl = fixture_crate(tmp, "gpldep", "GPL-3.0-only")
+    gitrepo = fixture_crate(tmp, "gitdep", "MIT")
+    git(gitrepo, "init", "-q", "-b", "main"); git(gitrepo, "add", "."); git(gitrepo, "commit", "-qm", "c")
+    for label, dep, gate, needle in [
+        ("clean dependency passes all gates", 'okdep = { path = "../okdep" }', "all", None),
+        ("prohibited licence (GPL) fails licenses", 'gpldep = { path = "../gpldep" }', "licenses", "error[rejected]"),
+        ("git source fails sources", f'gitdep = {{ git = "file://{gitrepo}" }}', "sources", "source-not-allowed"),
+    ]:
+        proj = fixture_crate(tmp, "proj" + str(abs(hash(label)) % 10**6), "MIT", dep + "\n")
+        subprocess.run(["cargo", "generate-lockfile", "--manifest-path", str(proj / "Cargo.toml")], capture_output=True)
+        rc, out = check(proj, gate)
+        if needle is None:
+            results.append((label, rc == 0, out[-600:] if rc else ""))
+        else:
+            results.append((label, rc != 0 and needle in out, f"rc={rc}\n{out[-800:]}" if not (rc != 0 and needle in out) else ""))
+    rc, out = run(["cargo", "deny", "--locked", "--manifest-path", str(ROOT / "Cargo.toml"), "--config", str(cfg), "check", "advisories"], env=env)
+    results.append(("known advisory fails advisories", rc != 0 and "RUSTSEC-2024-0001" in out, f"rc={rc}\n{out[-800:]}" if not (rc != 0 and "RUSTSEC-2024-0001" in out) else ""))
+    # scripts/licenses.py shares the licence policy at the cargo-metadata level.
+    for label, dep, want in [("licenses.py accepts permissive", "okdep", 0), ("licenses.py rejects copyleft", "gpldep", 1)]:
+        proj = fixture_crate(tmp, "lic" + dep, "MIT", f'{dep} = {{ path = "../{dep}" }}\n')
+        rc, out = run([sys.executable, "-I", str(ROOT / "scripts/licenses.py"), str(proj)])
+        results.append((label, rc == want, out[-400:] if rc != want else ""))
+
+
+def gitleaks_history_fixtures(results, tmp):
+    """The history gate must fail when nothing was scanned (SEC recheck NEW-4)."""
+    bare = tmp / "nogit"
+    bare.mkdir()
+    (bare / "f.txt").write_text("x\n")
+    rc, out = gitleaks_history(bare)
+    results.append(("gitleaks history gate fails outside a git checkout", rc != 0 and "scanned 0 commits" in out, out[-300:] if rc == 0 else ""))
+    repo = tmp / "withgit"
+    repo.mkdir()
+    (repo / "f.txt").write_text("x\n")
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": "/dev/null"}
+    for c in (["git", "init", "-q"], ["git", "add", "-A"], ["git", "commit", "-q", "-m", "1"]):
+        run(c, cwd=repo, env=env)
+    rc, out = gitleaks_history(repo)
+    results.append(("gitleaks history gate passes a clean repository", rc == 0, out[-300:] if rc else ""))
+
+
+def gitleaks_fixtures(results, tmp):
+    d = tmp / "leak"
+    d.mkdir()
+    (d / "clean.txt").write_text("nothing to see\n")
+    rc, out = run(["gitleaks", "dir", "--no-banner", "--redact", str(d)])
+    results.append(("gitleaks accepts a clean tree", rc == 0, out[-400:] if rc else ""))
+    # Built at run time so this file never contains a token-shaped string itself.
+    (d / "config.env").write_text("GITHUB_TOKEN=" + "ghp_" + "".join(secrets.choice("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") for _ in range(36)) + "\n")
+    rc, out = run(["gitleaks", "dir", "--no-banner", "--redact", str(d)])
+    results.append(("gitleaks rejects a committed token", rc != 0 and "leaks found" in out, out[-400:] if rc == 0 else ""))
+
+
+def self_test():
+    results = []
+    # workflows
+    results.append(("good workflow passes", check_workflow("good.yml", GOOD_WF) == [], str(check_workflow("good.yml", GOOD_WF))))
+    results.append(("repository workflows pass", static_workflows() == [], str(static_workflows())))
+    for label, mutate, needle in [
+        ("tag-pinned action rejected", lambda t: t.replace("@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0", "@v4"), "not pinned"),
+        ("branch-pinned action rejected", lambda t: t.replace("@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0", "@main"), "not pinned"),
+        ("pinned action without version comment rejected", lambda t: t.replace(" # v4.4.0", ""), "comment"),
+        ("job without permissions rejected", lambda t: t.replace("    permissions:\n      contents: read\n", ""), "no permissions"),
+        ("write permission rejected", lambda t: t.replace("contents: read", "contents: write"), "write"),
+        ("write-all rejected", lambda t: t.replace("    permissions:\n      contents: read\n", "    permissions: write-all\n"), "blanket"),
+        ("pull_request_target rejected", lambda t: t.replace("[pull_request]", "[pull_request_target]"), "pull_request_target"),
+        ("custom secret rejected", lambda t: t + "      - run: echo ${{ secrets.DEPLOY_KEY }}\n", "secrets other than"),
+        ("checkout without persist-credentials:false rejected", lambda t: t.replace("        with:\n          persist-credentials: false\n", ""), "persist-credentials"),
+        ("flow-style step rejected", lambda t: t + "      - { uses: actions/checkout@v4 }\n", "flow-style"),
+        ("flow-style permissions rejected", lambda t: t.replace("    permissions:\n      contents: read\n", "    permissions: { contents: write }\n"), "flow-style"),
+        ("write scope far below permissions rejected", lambda t: t.replace("      contents: read\n", "      contents: read\n" + "      # pad\n" * 9 + "      issues: write\n"), "issues: write"),
+        ("secrets['X'] rejected", lambda t: t + "      - run: echo ${{ secrets['X'] }}\n", "secrets"),
+        ("toJSON(secrets) rejected", lambda t: t + "      - run: echo ${{ toJSON(secrets) }}\n", "secrets"),
+        ("cargo +nightly without --locked rejected", lambda t: t.replace("cargo test --locked", "cargo +nightly test"), "--locked"),
+        ("quoted job key still needs permissions", lambda t: t.replace("  a:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n", "  \"a\":\n    runs-on: ubuntu-latest\n"), "no permissions"),
+        ("cargo without --locked rejected", lambda t: t.replace("cargo test --locked", "cargo test"), "--locked"),
+    ]:
+        expect(label, check_workflow("bad.yml", mutate(GOOD_WF)), needle, results)
+    # unsafe boundary
+    with tempfile.TemporaryDirectory() as t:
+        t = pathlib.Path(t)
+        for d in SRC_DIRS:
+            (t / d).mkdir(parents=True)
+        src = t / "seyal-core/src/ffi.rs"
+        src.write_text('// unsafe in a comment is fine\nfn f() { let _ = "unsafe"; \n // SAFETY: no preconditions.\n unsafe { libc::getpid() }; }\n')
+        results.append(("documented unsafe block in allowed file passes", check_unsafe(t, {"seyal-core/src/ffi.rs"}) == [], str(check_unsafe(t, {"seyal-core/src/ffi.rs"}))))
+        expect("unsafe in an unlisted file rejected", check_unsafe(t, set()), "not in scripts/unsafe-allowlist.txt", results)
+        expect("stale allowlist entry rejected", check_unsafe(t, {"seyal-core/src/ffi.rs", "seyal-core/src/gone.rs"}), "gone.rs has no unsafe", results)
+        src.write_text("unsafe fn g() {}\n")
+        expect("unsafe fn rejected", check_unsafe(t, {"seyal-core/src/ffi.rs"}), "unsafe fn", results)
+        src.write_text("unsafe impl Send for X {}\n")
+        expect("unsafe impl rejected", check_unsafe(t, {"seyal-core/src/ffi.rs"}), "unsafe impl", results)
+        src.write_text("fn f() {}\n")
+        for crate in ("seyal-client", "seyal-protocol"):
+            (t / crate / "src/x.rs").write_text("fn f() {\n // SAFETY: none.\n unsafe { libc::getuid() };\n}\n")
+            expect(f"unsafe in an unlisted {crate} file rejected", check_unsafe(t, set()), f"{crate}/src/x.rs", results)
+            (t / crate / "src/x.rs").unlink()
+    # exception ledger
+    exp = lambda d: datetime.date.today() + datetime.timedelta(days=d)
+    ok = {"kind": "advisory", "id": "RUSTSEC-2000-0001", "rationale": "r", "owner": "o", "expires": exp(30)}
+    def with_deny(extra):  # the reviewed policy plus one relaxation
+        d = tomllib.loads((ROOT / "deny.toml").read_text())
+        d["advisories"]["ignore"] = []
+        for t, v in extra.items():
+            d.setdefault(t, {}).update(v)
+        return d
+    deny = with_deny({"advisories": {"ignore": ["RUSTSEC-2000-0001"]}})
+    empty = with_deny({})
+    results.append(("scoped dated exception passes", check_exceptions(deny, {"exception": [ok]}) == [], str(check_exceptions(deny, {"exception": [ok]}))))
+    results.append(("empty ledger and no ignores pass", check_exceptions(empty, {}) == [], ""))
+    expect("expired exception rejected", check_exceptions(deny, {"exception": [dict(ok, expires=exp(-1))]}), "EXPIRED", results)
+    expect("far-future exception rejected", check_exceptions(deny, {"exception": [dict(ok, expires=exp(400))]}), "days away", results)
+    expect("exception without owner rejected", check_exceptions(deny, {"exception": [dict(ok, owner="")]}), "missing owner", results)
+    expect("ignore without ledger entry rejected", check_exceptions(deny, {}), "without a dated entry", results)
+    expect("ledger entry matching nothing rejected", check_exceptions(empty, {"exception": [ok]}), "matches nothing", results)
+    expect("wildcard exception rejected", check_exceptions(deny, {"exception": [dict(ok, id="RUSTSEC-*")]}), "wildcard", results)
+    expect("licence exception without ledger rejected", check_exceptions(with_deny({"licenses": {"exceptions": [{"crate": "x", "allow": ["GPL-3.0"]}]}}), {}), "license x", results)
+    for label, mut, needle in [
+        ("unmaintained = workspace rejected", {"advisories": {"unmaintained": "workspace", "unsound": "all", "yanked": "deny"}}, "unmaintained must be"),
+        ("unknown-git = warn rejected", {"sources": {"unknown-git": "warn"}}, "unknown-git must be"),
+        ("sources.allow-org rejected", {"sources": {"allow-org": {"github": ["x"]}}}, "allow-org is not allowed"),
+        ("bans.skip-tree rejected", {"bans": {"skip-tree": [{"crate": "x"}]}}, "skip-tree is not allowed"),
+        ("licenses.clarify rejected", {"licenses": {"clarify": [{"crate": "x"}]}}, "clarify is not allowed"),
+        ("graph.exclude rejected", {"graph": {"exclude": ["x"]}}, "exclude is not allowed"),
+        ("copyleft allow rejected", {"licenses": {"allow": ["GPL-3.0-only"]}}, "copyleft"),
+    ]:
+        base = tomllib.loads((ROOT / "deny.toml").read_text())
+        for t, v in mut.items():
+            base.setdefault(t, {}).update(v)
+        expect(label, check_policy(base), needle, results)
+    results.append(("repository deny.toml policy passes", check_policy(tomllib.loads((ROOT / "deny.toml").read_text())) == [], ""))
+    expect("extra source rejected without ledger", check_exceptions(with_deny({"sources": {"allow-git": ["https://example.invalid/r"]}}), {}), "source https", results)
+    # tool-backed fixtures
+    miss = missing_tools()
+    if miss:
+        results.append(("tool fixtures", False, "\n".join(miss)))
+    else:
+        with tempfile.TemporaryDirectory() as t:
+            t = pathlib.Path(t)
+            (t / "deny").mkdir()
+            deny_fixtures(results, t / "deny")
+            (t / "gl").mkdir()
+            gitleaks_fixtures(results, t / "gl")
+            (t / "glh").mkdir()
+            gitleaks_history_fixtures(results, t / "glh")
+        with tempfile.TemporaryDirectory() as t:
+            wf = pathlib.Path(t) / ".github/workflows"
+            wf.mkdir(parents=True)
+            (wf / "bad.yml").write_text(GOOD_WF.replace("      - run: cargo test --locked", "      - run: echo ${{ github.nope }}"))
+            rc, out = run(["actionlint", str(wf / "bad.yml")])
+            results.append(("actionlint rejects a malformed expression", rc != 0, out[-300:] if rc == 0 else ""))
+    failed = 0
+    for label, ok_, detail in results:
+        print(f"  {'ok  ' if ok_ else 'FAIL'} {label}")
+        if not ok_:
+            failed += 1
+            print("       " + detail.replace("\n", "\n       "))
+    print(f"self-test: {len(results) - failed}/{len(results)} fixtures behaved as expected")
+    return [f"{failed} self-test fixture(s) failed"] if failed else []
+
+
+# --------------------------------------------------------------------- main
+
+def report(title, problems):
+    print(f"{'ok  ' if not problems else 'FAIL'} {title}")
+    for p in problems:
+        print("     " + p.replace("\n", "\n     "))
+    return bool(problems)
+
+
+def main(argv):
+    mode = argv[1] if len(argv) > 1 else "all"
+    audit = "--skip-audit" not in argv
+    if mode not in ("static", "tools", "self-test", "all"):
+        print(__doc__)
+        return 2
+    failed = False
+    if mode in ("static", "all"):
+        failed |= report("workflows: SHA-pinned actions, per-job read-only permissions, --locked", static_workflows())
+        failed |= report("unsafe boundary (scripts/unsafe-allowlist.txt)", static_unsafe())
+        failed |= report("exception ledger (dated, scoped, matched)", static_exceptions())
+    if mode in ("tools", "all"):
+        print("tool gates:")
+        failed |= report("tool gates", tool_gates(audit))
+    if mode in ("self-test", "all"):
+        print("self-test:")
+        failed |= report("self-test", self_test())
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

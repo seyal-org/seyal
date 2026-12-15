@@ -1,0 +1,5 @@
+load: cpu_busy_pct=4 loadavg=2.78 3.06 3.33 waited_s=0 quiet=1
+rss_ready_kib=6752
+rss_idle_5s_kib=7408
+cputime_start=0:00.00 cputime_after_idle=0:00.02
+rc=0

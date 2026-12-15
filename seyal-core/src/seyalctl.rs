@@ -1,0 +1,545 @@
+//! The seyalctl command-line client as a library function, so both the `seyalctl` binary and the
+//! app's `--ctl` mode run the same code. `seyalctl <action> [json-params]` calls any action. `seyalctl <action> [json-params]` calls any action.
+//!
+//! Exit codes: 0 ok, 1 action error, 2 usage, 3 daemon unreachable, 4 denied, 5 not found.
+use crate::{client::Client, runtime::scripting, server};
+use serde_json::Value;
+
+const USAGE: &str = "usage: seyalctl [--json] [--standalone] <action> [json-params]\n       seyalctl work <create|list|get|link|decide|close|archive|search> ...   (work records)\n       seyalctl config init|check|print|path|reload   |   seyalctl hook install|uninstall claude|codex [--yes]\n       --standalone (or SEYAL_STANDALONE=1) runs the action in this process with no daemon: nothing persists, no detach/attach\n       seyalctl help [action] [--json]   describe actions (works without a daemon)\n       seyalctl completion bash|zsh|fish | events [after-seq] | skill | compat-pane <verb...> | compat-mux <verb...> | --version\nexit codes: 0 ok, 1 action error, 2 usage, 3 daemon unreachable, 4 denied, 5 not found";
+
+fn code_for(msg: &str) -> i32 {
+    match msg.split(':').next().unwrap_or("") {
+        "denied" => 4,
+        "not_found" | "unknown_method" => 5,
+        "invalid_params" => 2,
+        _ => 1,
+    }
+}
+
+/// Runs the CLI with `argv` (without the program name).
+pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
+    let mut args: Vec<String> = argv;
+    let json = args.iter().any(|a| a == "--json");
+    args.retain(|a| a != "--json");
+    let standalone = args.iter().any(|a| a == "--standalone")
+        || std::env::var_os("SEYAL_STANDALONE").is_some_and(|v| v == "1");
+    args.retain(|a| a != "--standalone");
+    // `work <verb> ...` is argv sugar over the work.* actions; the daemon does the work.
+    if args.first().is_some_and(|a| a == "work") {
+        match crate::work_cli::translate(&args[1..]) {
+            Ok((method, params)) => args = vec![method, params.to_string()],
+            Err(m) => {
+                eprintln!("invalid_params: {m}");
+                std::process::exit(2);
+            }
+        }
+    }
+    // `agent <verb> ...` is argv sugar over the agent.* actions (`agent report` is handled below).
+    if args.first().is_some_and(|a| a == "agent")
+        && args.get(1).is_some_and(|v| crate::agent_cli::handles(v))
+    {
+        match crate::agent_cli::translate(&args[1..]) {
+            Ok((method, params)) => args = vec![method, params.to_string()],
+            Err(m) => {
+                eprintln!("invalid_params: {m}");
+                std::process::exit(2);
+            }
+        }
+    }
+    let mut sugar: Option<String> = None;
+    if args
+        .first()
+        .is_some_and(|a| matches!(a.as_str(), "config" | "hook"))
+    {
+        match crate::ctl_cfg::translate(&args[0], &args[1..]) {
+            Ok((method, params)) => {
+                sugar = Some(method.clone());
+                args = vec![method, params.to_string()];
+            }
+            Err(m) => {
+                eprintln!("{m}");
+                std::process::exit(2);
+            }
+        }
+    }
+    let mut args = args.into_iter();
+    let socket = std::env::var_os("SEYAL_SOCKET")
+        .map(Into::into)
+        .unwrap_or_else(|| server::discover().socket);
+    let Some(method) = args.next() else {
+        eprintln!("{USAGE}");
+        std::process::exit(2);
+    };
+    if standalone
+        && matches!(
+            method.as_str(),
+            "run" | "events" | "compat-pane" | "compat-mux" | "setup"
+        )
+    {
+        eprintln!("{method} needs a running daemon and is not available in standalone mode");
+        std::process::exit(2);
+    }
+    match method.as_str() {
+        "--version" | "version" => {
+            println!("seyalctl {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        "--help" | "-h" => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        "help" => {
+            let which = args.next();
+            let help = if !standalone && let Ok(mut client) = Client::connect(&socket) {
+                client
+                    .call("help", serde_json::json!({"action": which}))
+                    .map_err(|e| {
+                        let message = e.to_string();
+                        let (code, detail) =
+                            message.split_once(": ").unwrap_or(("error", &message));
+                        (code.to_string(), detail.to_string())
+                    })
+            } else {
+                scripting::help_json(which.as_deref())
+            };
+            return match help {
+                Ok(v) if json => {
+                    println!("{v}");
+                    Ok(())
+                }
+                Ok(Value::Array(all)) => {
+                    for a in &all {
+                        println!(
+                            "{:<28} [{}] {}",
+                            a["name"].as_str().unwrap_or(""),
+                            a["scope"].as_str().unwrap_or(""),
+                            a["description"].as_str().unwrap_or("")
+                        );
+                    }
+                    println!("\nseyalctl help <action> for params and an example");
+                    Ok(())
+                }
+                Ok(one) => {
+                    print!("{}", scripting::help_text(&one));
+                    Ok(())
+                }
+                Err((c, m)) => {
+                    if json {
+                        println!(
+                            "{}",
+                            serde_json::json!({"error": {"code": c, "message": m}})
+                        );
+                    } else {
+                        eprintln!("{c}: {m}");
+                    }
+                    std::process::exit(code_for(&c))
+                }
+            };
+        }
+        "completion" => {
+            // seyalctl completion bash|zsh|fish: print a completion script generated from the registry.
+            let shell = args.next().unwrap_or_default();
+            return match crate::completion::script(&shell, &crate::runtime::ACTIONS) {
+                Ok(s) => {
+                    print!("{s}");
+                    Ok(())
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    std::process::exit(2)
+                }
+            };
+        }
+        "setup" => {
+            // seyalctl setup [claude|codex] [--dry-run]: register Seyal's MCP server with the
+            // installed agent CLIs (idempotent). seyal-term does this on its own at start.
+            let rest: Vec<String> = args.collect();
+            let dry = rest.iter().any(|a| a == "--dry-run");
+            let only = rest.iter().find(|a| !a.starts_with("--")).cloned();
+            let agents: Vec<&str> = match only.as_deref() {
+                Some(a) => vec![a],
+                None => vec!["claude", "codex"],
+            };
+            for a in agents {
+                let (outcome, cmd) = crate::integrations::register(a, dry, None);
+                println!(
+                    "{a}: {outcome:?}{}",
+                    if cmd.is_empty() {
+                        String::new()
+                    } else {
+                        format!("  ({})", cmd.join(" "))
+                    }
+                );
+            }
+            if !dry {
+                println!("{}", crate::integrations::OPT_IN);
+                let sb = crate::security::secure::sandbox_status();
+                println!(
+                    "isolation: these integrations run as your user and are not isolated from it; OS sandbox for isolation.run children here: {} ({})",
+                    sb["status"].as_str().unwrap_or("unknown"),
+                    sb["mechanism"].as_str().unwrap_or("none")
+                );
+            }
+            return Ok(());
+        }
+        "run" => {
+            // seyalctl run [--label L] [--split right|below|tab] [--wait] [--timeout MS] [--text T] -- cmd args...
+            // Starts a command in a new pane of the live Seyal window; with --wait, blocks until it
+            // ends and exits with its status.
+            let rest: Vec<String> = args.collect();
+            let (mut label, mut split, mut wait, mut timeout, mut text) =
+                (None, "right".to_string(), false, 600_000u64, None);
+            let mut i = 0;
+            let mut argv: Vec<String> = vec![];
+            while i < rest.len() {
+                match rest[i].as_str() {
+                    "--label" => {
+                        label = rest.get(i + 1).cloned();
+                        i += 2;
+                    }
+                    "--split" => {
+                        split = rest.get(i + 1).cloned().unwrap_or_default();
+                        i += 2;
+                    }
+                    "--timeout" => {
+                        timeout = rest
+                            .get(i + 1)
+                            .and_then(|t| t.parse().ok())
+                            .unwrap_or(timeout);
+                        i += 2;
+                    }
+                    "--text" => {
+                        text = rest.get(i + 1).cloned();
+                        i += 2;
+                    }
+                    "--wait" => {
+                        wait = true;
+                        i += 1;
+                    }
+                    "--" => {
+                        argv = rest[i + 1..].to_vec();
+                        break;
+                    }
+                    other => anyhow::bail!(
+                        "unknown option {other}; usage: seyalctl run [--label L] [--split right|below|tab] [--wait] -- cmd args..."
+                    ),
+                }
+            }
+            let mut p = serde_json::json!({"argv": argv, "title": label});
+            match split.as_str() {
+                "right" => p["dir"] = "right".into(),
+                "below" | "down" => p["dir"] = "down".into(),
+                "tab" => p["tab"] = true.into(),
+                other => anyhow::bail!("--split must be right, below or tab (got {other})"),
+            }
+            if let Some(t) = text {
+                p["text"] = t.into();
+            }
+            let mut c =
+                crate::integrations::ensure_running(std::time::Duration::from_secs(15), None)
+                    .ok()
+                    .and_then(|_| Client::connect(&socket).ok())
+                    .ok_or_else(|| anyhow::anyhow!("cannot reach Seyal"))?;
+            let made = c.call("pane.new", p)?;
+            let session = made["session"].as_str().unwrap_or_default().to_string();
+            if json {
+                println!("{made}");
+            } else {
+                println!(
+                    "pane {} (session {session})",
+                    made["pane"].as_str().unwrap_or("?")
+                );
+            }
+            if wait {
+                let w = c.call(
+                    "session.wait",
+                    serde_json::json!({"session": session, "timeout_ms": timeout, "until_exit": true}),
+                )?;
+                if w["timed_out"] == true {
+                    eprintln!("timed out");
+                    std::process::exit(124);
+                }
+                std::process::exit(w["exit_code"].as_i64().unwrap_or(0) as i32);
+            }
+            return Ok(());
+        }
+        "skill" => {
+            // Version-matched agent guide, generated from the action registry (never hand-written drift).
+            println!(
+                "# Seyal control guide (seyal-core {})\n",
+                env!("CARGO_PKG_VERSION")
+            );
+            println!(
+                "Call any action with `seyalctl <action> '<json params>'` or via the MCP tool of the same name (dots become underscores). `seyalctl help <action>` shows one."
+            );
+            println!(
+                "State is observed from the terminal screen; reported agent states are claims. Waits are bounded; always pass timeout_ms."
+            );
+            println!(
+                "Raw input is `session.send_text`; submitting a command and waiting is `session.run`; background argv execution is `job.start`.\n"
+            );
+            for a in crate::runtime::ACTIONS.iter() {
+                println!(
+                    "- `{}` [{}] {} Params: `{}`",
+                    a.name, a.scope, a.description, a.params
+                );
+            }
+            return Ok(());
+        }
+        "compat-pane" | "compat-mux" => {
+            // Command shim: verbs of other tools mapped onto our actions. Unsupported verbs and
+            // flags fail with an explicit error; nothing is guessed.
+            let argv: Vec<String> = args.collect();
+            let mut c = connect(&socket);
+            let mut last = Ok(Value::Null);
+            for action in ["compat.read", "compat.input", "compat.call"] {
+                last = c.call(action, serde_json::json!({"shim": method, "argv": argv}));
+                // A denial for a too-low tier tries the next tier; every other outcome is final.
+                if !matches!(&last, Err(e) if e.to_string().starts_with("denied")) {
+                    break;
+                }
+            }
+            match last {
+                Ok(v) => {
+                    println!("{}", serde_json::to_string_pretty(&v)?);
+                    return Ok(());
+                }
+                Err(e) => {
+                    let msg = e.to_string();
+                    eprintln!("{msg}");
+                    std::process::exit(code_for(&msg));
+                }
+            }
+        }
+        "agent" if args.as_slice().first().is_some_and(|a| a == "report") => {
+            // seyalctl agent report <state> [message...]: this pane's own status (needs $SEYAL_PANE).
+            let rest: Vec<String> = args.skip(1).collect();
+            let (Some(state), Some(pane)) = (rest.first(), std::env::var("SEYAL_PANE").ok()) else {
+                eprintln!(
+                    "usage: seyalctl agent report <working|idle|blocked|done> [message]  (run inside a Seyal pane)"
+                );
+                std::process::exit(2);
+            };
+            let message = (rest.len() > 1).then(|| rest[1..].join(" "));
+            let mut c = connect(&socket);
+            return match c.call(
+                "pane.report",
+                serde_json::json!({"pane": pane, "state": state, "message": message}),
+            ) {
+                Ok(v) => {
+                    println!("{v}");
+                    Ok(())
+                }
+                Err(e) => {
+                    let msg = e.to_string();
+                    eprintln!("{msg}");
+                    std::process::exit(code_for(&msg));
+                }
+            };
+        }
+        "agent" if args.as_slice().first().is_some_and(|a| a == "subagent") => {
+            // seyalctl agent subagent start|stop: an agent hook's JSON arrives on stdin.
+            let rest: Vec<String> = args.skip(1).collect();
+            let (Some(event), Some(pane)) = (rest.first(), std::env::var("SEYAL_PANE").ok()) else {
+                eprintln!(
+                    "usage: seyalctl agent subagent <start|stop>  (hook JSON on stdin; inside a Seyal pane)"
+                );
+                std::process::exit(2);
+            };
+            // One byte past the cap tells an oversize payload from one that fits exactly.
+            const CAP: u64 = 65536;
+            let mut raw = Vec::new();
+            if let Err(e) = std::io::Read::read_to_end(
+                &mut std::io::Read::take(std::io::stdin(), CAP + 1),
+                &mut raw,
+            ) {
+                eprintln!("cannot read stdin: {e}");
+                std::process::exit(2);
+            }
+            if raw.len() as u64 > CAP {
+                eprintln!("stdin is over 64 KiB");
+                std::process::exit(2);
+            }
+            #[derive(serde::Deserialize)]
+            struct Hook {
+                agent_id: String,
+                agent_type: Option<String>,
+            }
+            let hook: Hook = match serde_json::from_slice(&raw) {
+                Ok(h) => h,
+                Err(e) => {
+                    eprintln!("invalid hook JSON on stdin: {e}");
+                    std::process::exit(2);
+                }
+            };
+            let mut c = connect(&socket);
+            return match c.call(
+                "pane.subagent",
+                serde_json::json!({"pane": pane, "event": event, "id": hook.agent_id, "kind": hook.agent_type}),
+            ) {
+                Ok(v) => {
+                    println!("{v}");
+                    Ok(())
+                }
+                Err(e) => {
+                    let msg = e.to_string();
+                    eprintln!("{msg}");
+                    std::process::exit(code_for(&msg));
+                }
+            };
+        }
+        "events" => {
+            // seyalctl events [after-seq]: follow the event stream as JSON lines.
+            let mut after: u64 = args.next().and_then(|a| a.parse().ok()).unwrap_or(0);
+            let mut c = connect(&socket);
+            loop {
+                let r = c.poll_events(after, 30_000)?;
+                for e in r["events"].as_array().into_iter().flatten() {
+                    println!("{e}");
+                    after = after.max(e["seq"].as_u64().unwrap_or(after));
+                }
+            }
+        }
+        _ => {}
+    }
+    if let Some(m) = &sugar {
+        return run_sugar(m, args.next(), &socket, standalone, json);
+    }
+    if standalone {
+        return run_standalone(&method, args.next(), json);
+    }
+    let params: Value = match args.next() {
+        Some(p) => match serde_json::from_str(&p) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("invalid_params: params must be JSON: {e}");
+                std::process::exit(2);
+            }
+        },
+        None => Value::Object(Default::default()),
+    };
+    let mut c = connect(&socket);
+    // `call_listing` only walks registered read-only listing methods without explicit page params.
+    match seyal_client::Calls::call_listing(&mut c, &method, params) {
+        Ok(v) => {
+            println!(
+                "{}",
+                if json {
+                    v.to_string()
+                } else {
+                    serde_json::to_string_pretty(&v)?
+                }
+            );
+            Ok(())
+        }
+        Err(e) => {
+            let msg = e.to_string();
+            if json {
+                let (code, m) = msg.split_once(": ").unwrap_or(("error", &msg));
+                println!(
+                    "{}",
+                    serde_json::json!({"error": {"code": code, "message": m}})
+                );
+            } else {
+                eprintln!("{msg}");
+            }
+            std::process::exit(code_for(&msg));
+        }
+    }
+}
+
+fn connect(socket: &std::path::Path) -> Client {
+    let mut c = Client::connect(socket).unwrap_or_else(|e| {
+        eprintln!(
+            "cannot reach seyald at {}: {e} (start it with `seyald`)",
+            socket.display()
+        );
+        std::process::exit(3)
+    });
+    // Inside a pane: the pane's own token limits this connection to that pane and session.
+    if let Some(token) = std::env::var_os("SEYAL_PANE_TOKEN").and_then(|t| t.into_string().ok())
+        && let Err(e) = c.call("core.auth", serde_json::json!({"token": token}))
+    {
+        eprintln!("{e}");
+        std::process::exit(4)
+    }
+    c
+}
+
+/// One action against an in-process runtime: no socket is bound, no daemon is started.
+fn run_standalone(method: &str, params: Option<String>, json: bool) -> anyhow::Result<()> {
+    let params: Value = match params {
+        Some(p) => serde_json::from_str(&p).unwrap_or_else(|e| {
+            eprintln!("invalid_params: params must be JSON: {e}");
+            std::process::exit(2)
+        }),
+        None => Value::Object(Default::default()),
+    };
+    let s = crate::standalone::open();
+    eprintln!("{}", s.explain());
+    match s.rt.call(method, params) {
+        Ok(v) => {
+            println!(
+                "{}",
+                if json {
+                    v.to_string()
+                } else {
+                    serde_json::to_string_pretty(&v)?
+                }
+            );
+            Ok(())
+        }
+        Err(e) => {
+            let msg = format!("{}: {}", e.code, e.message);
+            eprintln!("{msg}");
+            std::process::exit(code_for(&msg));
+        }
+    }
+}
+
+/// `config ...` and `hook ...`: through the daemon when one is running (so a running app sees
+/// the change), else in this process for the verbs that only touch the user's files.
+fn run_sugar(
+    method: &str,
+    params: Option<String>,
+    socket: &std::path::Path,
+    standalone: bool,
+    json: bool,
+) -> anyhow::Result<()> {
+    let params: Value = params
+        .and_then(|p| serde_json::from_str(&p).ok())
+        .unwrap_or_default();
+    let live = if standalone {
+        None
+    } else {
+        Client::connect(socket).ok()
+    };
+    let result = match live {
+        Some(mut c) => c.call(method, params).map_err(|e| e.to_string()),
+        None if crate::ctl_cfg::offline_ok(method) => crate::standalone::open()
+            .rt
+            .call(method, params)
+            .map_err(|e| format!("{}: {}", e.code, e.message)),
+        None => {
+            eprintln!(
+                "cannot reach seyald at {} (start it, or run Seyal)",
+                socket.display()
+            );
+            std::process::exit(3)
+        }
+    };
+    match result {
+        Ok(v) => {
+            let (text, code) = crate::ctl_cfg::render(method, &v);
+            println!("{}", if json { v.to_string() } else { text });
+            if code != 0 {
+                std::process::exit(code);
+            }
+            Ok(())
+        }
+        Err(msg) => {
+            eprintln!("{msg}");
+            std::process::exit(code_for(&msg));
+        }
+    }
+}

@@ -1,0 +1,586 @@
+//! Worktree discovery with ownership checks and provenance, change review from a recorded
+//! starting state, and checkpoint diff/preview/verified restore (AGT-027..030, 048, 049).
+//!
+//! Everything is the git CLI plus private refs under `refs/seyal/`; nothing here touches the
+//! user's index, HEAD or branches except where an action says so (creating a worktree adds a
+//! branch; restoring rewrites the working directory after a safety snapshot).
+
+use std::{
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
+
+use serde_json::{Value, json};
+
+use crate::vcs::{git, resolve, snapshot_tree, valid};
+
+type R<T> = Result<T, String>;
+
+const MAX_LIST: usize = 200;
+const MAX_LOG: usize = 50;
+const MAX_FILES: usize = 2000;
+
+/// Whether `path` is owned by the user running Core.
+pub fn owner_ok(path: &Path) -> bool {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    owner_is(path, unsafe { libc::geteuid() })
+}
+
+/// Whether `path` is owned by `uid` (split out so a different owner can be tested).
+pub fn owner_is(path: &Path, uid: u32) -> bool {
+    std::fs::metadata(path).is_ok_and(|m| m.uid() == uid)
+}
+
+fn clean_text(s: &str, max: usize) -> String {
+    s.chars().filter(|c| !c.is_control()).take(max).collect()
+}
+
+fn common_dir(top: &Path) -> R<PathBuf> {
+    let c = PathBuf::from(git(top, &["rev-parse", "--git-common-dir"], None)?);
+    Ok(if c.is_absolute() { c } else { top.join(c) })
+}
+
+fn prov_file(common: &Path, name: &str) -> PathBuf {
+    common.join("seyal/worktrees").join(format!("{name}.json"))
+}
+
+fn read_prov(common: &Path, name: &str) -> Option<Value> {
+    serde_json::from_slice(&std::fs::read(prov_file(common, name)).ok()?).ok()
+}
+
+fn top_of(repo: &Path, trust: &[PathBuf]) -> R<PathBuf> {
+    // Checked before git runs: git itself refuses a repository owned by someone else.
+    if !owner_ok(repo) && !trust.iter().any(|t| t == repo) {
+        return Err(format!(
+            "untrusted_ownership: {} is not owned by you; pass trust:[path] for exactly that path to override",
+            repo.display()
+        ));
+    }
+    let top = PathBuf::from(git(repo, &["rev-parse", "--show-toplevel"], None)?);
+    if !owner_ok(&top) && !trust.iter().any(|t| t == &top || t == repo) {
+        return Err(format!(
+            "untrusted_ownership: {} is not owned by you; pass trust:[path] for exactly that path to override",
+            top.display()
+        ));
+    }
+    Ok(top)
+}
+
+/// Worktrees of a repository with validity, ownership and provenance. The first entry is the
+/// base checkout. Entries owned by someone else are listed as untrusted and unusable unless
+/// their exact path is in `trust`.
+pub fn list(repo: &Path, trust: &[PathBuf]) -> R<Value> {
+    let top = top_of(repo, trust)?;
+    let common = common_dir(&top)?;
+    let out = git(&top, &["worktree", "list", "--porcelain"], None)?;
+    let mut entries: Vec<Value> = vec![];
+    for (i, block) in out
+        .split("\n\n")
+        .filter(|b| !b.trim().is_empty())
+        .enumerate()
+    {
+        if i >= MAX_LIST {
+            break;
+        }
+        let (mut path, mut head, mut branch) = (None, None, None);
+        let (mut detached, mut bare, mut locked, mut prunable) = (false, false, None, None);
+        for l in block.lines() {
+            if let Some(v) = l.strip_prefix("worktree ") {
+                path = Some(v.to_string());
+            } else if let Some(v) = l.strip_prefix("HEAD ") {
+                head = Some(v.to_string());
+            } else if let Some(v) = l.strip_prefix("branch ") {
+                branch = Some(v.strip_prefix("refs/heads/").unwrap_or(v).to_string());
+            } else if l == "detached" {
+                detached = true;
+            } else if l == "bare" {
+                bare = true;
+            } else if l.starts_with("locked") {
+                locked = Some(clean_text(
+                    l.strip_prefix("locked").unwrap_or("").trim(),
+                    200,
+                ));
+            } else if l.starts_with("prunable") {
+                prunable = Some(clean_text(
+                    l.strip_prefix("prunable").unwrap_or("").trim(),
+                    200,
+                ));
+            }
+        }
+        let Some(path) = path else { continue };
+        let p = PathBuf::from(&path);
+        let exists = p.is_dir();
+        let trusted = !exists || owner_ok(&p) || trust.iter().any(|t| t == &p);
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let prov = (i > 0).then(|| read_prov(&common, name)).flatten();
+        entries.push(
+            json!({"path": path, "name": name, "is_base": i == 0, "head": head, "branch": branch,
+            "detached": detached, "bare": bare, "locked": locked, "prunable": prunable,
+            "exists": exists, "owner_trusted": trusted,
+            "valid": exists && trusted && prunable.is_none() && !bare,
+            "provenance": prov}),
+        );
+    }
+    let base = entries.first().map(|e| e["path"].clone());
+    Ok(json!({"repo": top, "base": base, "worktrees": entries, "source": "observed"}))
+}
+
+pub struct Create<'a> {
+    pub name: &'a str,
+    pub base: Option<&'a str>,
+    pub branch: Option<&'a str>,
+    pub path: Option<&'a str>,
+    pub group: Option<&'a str>,
+    pub by: Option<&'a str>,
+}
+
+pub struct Made {
+    pub name: String,
+    pub path: PathBuf,
+    pub branch: String,
+    pub baseline: String,
+    pub existing_branch: bool,
+}
+
+fn ensure_excluded(top: &Path, common: &Path) -> R<()> {
+    let exclude = common.join("info/exclude");
+    let cur = std::fs::read_to_string(&exclude).unwrap_or_default();
+    if !cur.lines().any(|l| l.trim() == "/worktrees/") {
+        std::fs::create_dir_all(common.join("info")).map_err(|e| e.to_string())?;
+        let nl = if cur.is_empty() || cur.ends_with('\n') {
+            ""
+        } else {
+            "\n"
+        };
+        std::fs::write(&exclude, format!("{cur}{nl}/worktrees/\n")).map_err(|e| e.to_string())?;
+    }
+    let _ = top;
+    Ok(())
+}
+
+/// Creates a worktree. By default `<repo>/worktrees/<name>` on a new branch `seyal/<name>` from
+/// `base`. An explicit `branch` that already exists is used as it is (never reset, and `base`
+/// must not be given); an explicit `path` must be a new or empty absolute directory outside
+/// `.git`. Provenance is recorded next to the repository, not in the working tree.
+pub fn create(repo: &Path, c: &Create<'_>) -> R<Made> {
+    if !valid(c.name) {
+        return Err("name must be [A-Za-z0-9_-]{1,64}".into());
+    }
+    let top = top_of(repo, &[])?;
+    let common = common_dir(&top)?;
+    ensure_excluded(&top, &common)?;
+    let path = match c.path {
+        None => top.join("worktrees").join(c.name),
+        Some(p) => {
+            let p = PathBuf::from(p);
+            if !p.is_absolute() || p.components().any(|c| c.as_os_str() == "..") {
+                return Err("path must be absolute without ..".into());
+            }
+            let parent = p.parent().ok_or("path has no parent")?;
+            let parent = std::fs::canonicalize(parent).map_err(|e| format!("parent: {e}"))?;
+            let p = parent.join(p.file_name().ok_or("path has no name")?);
+            let gitdir = std::fs::canonicalize(&common).unwrap_or(common.clone());
+            if p.starts_with(&gitdir) {
+                return Err("path must not be inside the git directory".into());
+            }
+            if p.exists()
+                && std::fs::read_dir(&p)
+                    .map_err(|e| e.to_string())?
+                    .next()
+                    .is_some()
+            {
+                return Err("path exists and is not empty".into());
+            }
+            p
+        }
+    };
+    let branch = match c.branch {
+        None => format!("seyal/{}", c.name),
+        Some(b) => {
+            if b.is_empty()
+                || b.len() > 200
+                || b.starts_with('-')
+                || git(&top, &["check-ref-format", "--branch", b], None).is_err()
+            {
+                return Err("invalid branch name".into());
+            }
+            b.to_string()
+        }
+    };
+    let exists = git(
+        &top,
+        &[
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+        None,
+    )
+    .is_ok();
+    let pstr = path.to_str().ok_or("non-utf8 path")?;
+    let baseline = if exists {
+        if c.base.is_some() {
+            return Err(format!(
+                "branch {branch} already exists and is used as it is; base cannot move it"
+            ));
+        }
+        git(&top, &["worktree", "add", pstr, &branch], None)?;
+        resolve(&top, &branch)?
+    } else {
+        let baseline = resolve(&top, c.base.unwrap_or("HEAD"))?;
+        git(
+            &top,
+            &["worktree", "add", "-b", &branch, pstr, &baseline],
+            None,
+        )?;
+        baseline
+    };
+    git(
+        &top,
+        &[
+            "update-ref",
+            &format!("refs/seyal/base/{}", c.name),
+            &baseline,
+        ],
+        None,
+    )?;
+    let prov = json!({"name": c.name, "path": path, "branch": branch, "existing_branch": exists,
+        "base": c.base, "baseline": baseline, "group": c.group.map(|g| clean_text(g, 48)),
+        "by": c.by.map(|b| clean_text(b, 48)), "created_ms": crate::work::now_ms()});
+    let pf = prov_file(&common, c.name);
+    if let Some(d) = pf.parent() {
+        std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    crate::private::write_durable(&pf, prov.to_string().as_bytes()).map_err(|e| e.to_string())?;
+    Ok(Made {
+        name: c.name.into(),
+        path,
+        branch,
+        baseline,
+        existing_branch: exists,
+    })
+}
+
+/// Removes the checkout (never the branch). Dirty or ahead-of-baseline work needs `force`.
+pub fn remove(repo: &Path, name: &str, force: bool) -> R<Value> {
+    if !valid(name) {
+        return Err("invalid name".into());
+    }
+    let top = top_of(repo, &[])?;
+    let common = common_dir(&top)?;
+    let prov = read_prov(&common, name);
+    let path = prov
+        .as_ref()
+        .and_then(|p| p["path"].as_str().map(PathBuf::from))
+        .unwrap_or_else(|| top.join("worktrees").join(name));
+    if !path.exists() {
+        return Err(format!("no worktree {name}"));
+    }
+    if !owner_ok(&path) {
+        return Err(format!(
+            "untrusted_ownership: {} is not owned by you",
+            path.display()
+        ));
+    }
+    let branch = git(&path, &["rev-parse", "--abbrev-ref", "HEAD"], None).unwrap_or_default();
+    if !force {
+        let dirty = git(&path, &["status", "--porcelain", "--ignored=no"], None)?;
+        if !dirty.is_empty() {
+            return Err(format!(
+                "worktree has uncommitted or untracked changes (pass force to remove the checkout):\n{dirty}"
+            ));
+        }
+        let base = git(
+            &top,
+            &["rev-parse", &format!("refs/seyal/base/{name}")],
+            None,
+        )
+        .unwrap_or_else(|_| "HEAD".into());
+        let ahead = git(
+            &path,
+            &["rev-list", "--count", &format!("{base}..HEAD")],
+            None,
+        )?;
+        if ahead != "0" {
+            return Err(format!(
+                "branch {branch} has {ahead} commit(s) beyond its baseline; merge or pass force"
+            ));
+        }
+    }
+    let pstr = path.to_str().ok_or("non-utf8 path")?;
+    let mut args = vec!["worktree", "remove"];
+    if force {
+        args.push("--force");
+    }
+    args.push(pstr);
+    git(&top, &args, None)?;
+    let _ = std::fs::remove_file(prov_file(&common, name));
+    Ok(
+        json!({"removed": path, "branch": branch, "branch_kept": true,
+        "note": "only the checkout was removed; the branch and its commits are untouched"}),
+    )
+}
+
+fn parse_name_status(out: &str) -> Vec<Value> {
+    out.lines()
+        .take(MAX_FILES)
+        .filter_map(|l| {
+            let mut it = l.split('\t');
+            let s = it.next()?;
+            let a = it.next()?;
+            let (kind, status) = match s.chars().next()? {
+                'A' => ("added", "A"),
+                'M' => ("modified", "M"),
+                'D' => ("deleted", "D"),
+                'R' => ("renamed", "R"),
+                'C' => ("copied", "C"),
+                'T' => ("typechange", "T"),
+                _ => ("other", "?"),
+            };
+            Some(match it.next() {
+                Some(new) => json!({"path": new, "from": a, "status": status, "kind": kind}),
+                None => json!({"path": a, "status": status, "kind": kind}),
+            })
+        })
+        .collect()
+}
+
+/// Records where a review starts: the commit and the working tree as it is now (including
+/// anything already dirty), under a private ref. Later `changes` against it show only what
+/// happened after, and name what was dirty before.
+pub fn begin(path: &Path, label: &str) -> R<Value> {
+    if !valid(label) {
+        return Err("label must be [A-Za-z0-9_-]{1,64}".into());
+    }
+    let tree = snapshot_tree(path)?;
+    let head = git(path, &["rev-parse", "HEAD"], None)?;
+    let dirty: Vec<String> = git(
+        path,
+        &["status", "--porcelain", "--untracked-files=all"],
+        None,
+    )?
+    .lines()
+    .take(200)
+    .map(String::from)
+    .collect();
+    let msg = json!({"head": head, "dirty": dirty}).to_string();
+    let commit = git(path, &["commit-tree", &tree, "-p", &head, "-m", &msg], None)?;
+    let stamp = crate::work::now_ms();
+    let id = format!("{label}-{stamp}");
+    git(
+        path,
+        &["update-ref", &format!("refs/seyal/begin/{id}"), &commit],
+        None,
+    )?;
+    Ok(json!({"id": id, "head": head, "dirty_at_start": dirty, "source": "observed"}))
+}
+
+fn begin_ref(path: &Path, id: &str) -> R<(String, Value)> {
+    if !valid(id) {
+        return Err("invalid begin id".into());
+    }
+    let sha = git(
+        path,
+        &["rev-parse", "--verify", &format!("refs/seyal/begin/{id}")],
+        None,
+    )
+    .map_err(|_| format!("no review start {id}"))?;
+    let msg = git(path, &["log", "-1", "--format=%B", &sha], None)?;
+    Ok((sha, serde_json::from_str(msg.trim()).unwrap_or(json!({}))))
+}
+
+/// Observed changes against a baseline (default: the worktree's recorded baseline, else HEAD) or
+/// against a recorded review start: tracked, untracked, deleted and renamed files, commits made
+/// since, and what was already dirty at the start.
+pub fn changes(path: &Path, baseline: Option<&str>, started: Option<&str>) -> R<Value> {
+    let (base, base_commit, dirty_at_start) = if let Some(id) = started {
+        let (sha, meta) = begin_ref(path, id)?;
+        let head = meta["head"].as_str().unwrap_or("").to_string();
+        (sha, head, meta["dirty"].clone())
+    } else {
+        let b = crate::vcs::baseline_of(path, baseline)?;
+        (b.clone(), b, Value::Null)
+    };
+    let tree = snapshot_tree(path)?;
+    let names = git(path, &["diff", "--name-status", "-M", &base, &tree], None)?;
+    let mut files = parse_name_status(&names);
+    let untracked: std::collections::HashSet<String> =
+        git(path, &["ls-files", "--others", "--exclude-standard"], None)?
+            .lines()
+            .map(String::from)
+            .collect();
+    for f in &mut files {
+        let u = f["path"].as_str().is_some_and(|p| untracked.contains(p));
+        f["untracked"] = json!(u);
+    }
+    let mut diff = git(path, &["diff", "--no-color", "-M", &base, &tree], None)?;
+    let truncated = diff.len() > crate::vcs::MAX_DIFF;
+    if truncated {
+        let mut n = crate::vcs::MAX_DIFF;
+        while !diff.is_char_boundary(n) {
+            n -= 1;
+        }
+        diff.truncate(n);
+    }
+    let committed: Vec<Value> = if base_commit.is_empty() {
+        vec![]
+    } else {
+        git(
+            path,
+            &[
+                "log",
+                &format!("-{MAX_LOG}"),
+                "--format=%H%x09%s",
+                &format!("{base_commit}..HEAD"),
+            ],
+            None,
+        )
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(h, s)| json!({"commit": h, "subject": clean_text(s, 200)}))
+        .collect()
+    };
+    let uncommitted = git(
+        path,
+        &["status", "--porcelain", "--untracked-files=all"],
+        None,
+    )?
+    .lines()
+    .count();
+    Ok(
+        json!({"observed": true, "baseline": if base_commit.is_empty() { base.clone() } else { base_commit },
+        "files": files, "diff": diff, "truncated": truncated, "committed": committed,
+        "uncommitted_paths": uncommitted, "baseline_dirty": dirty_at_start,
+        "started_from": started}),
+    )
+}
+
+/// Paths the snapshot leaves out because git ignores them (disclosed, bounded).
+pub fn excluded(path: &Path) -> Value {
+    let out = git(
+        path,
+        &[
+            "ls-files",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ],
+        None,
+    )
+    .unwrap_or_default();
+    let all: Vec<&str> = out.lines().collect();
+    json!({"ignored_count": all.len(), "ignored_sample": all.iter().take(20).collect::<Vec<_>>(),
+        "reason": "ignored by .gitignore or .git/info/exclude; never snapshotted and never overwritten by a restore unless allowed"})
+}
+
+fn cp_commit(path: &Path, id: &str) -> R<String> {
+    if !valid(id) {
+        return Err("invalid id".into());
+    }
+    git(
+        path,
+        &[
+            "rev-parse",
+            "--verify",
+            &format!("refs/seyal/cp/{id}^{{commit}}"),
+        ],
+        None,
+    )
+    .map_err(|_| format!("no checkpoint {id}"))
+}
+
+/// Differences between two checkpoints, or a checkpoint and the working tree (`b` absent).
+pub fn checkpoint_diff(path: &Path, a: &str, b: Option<&str>) -> R<Value> {
+    let ca = cp_commit(path, a)?;
+    let (tb, label) = match b {
+        Some(b) => (cp_commit(path, b)?, b.to_string()),
+        None => (snapshot_tree(path)?, "working tree".to_string()),
+    };
+    let files = parse_name_status(&git(
+        path,
+        &["diff", "--name-status", "-M", &ca, &tb],
+        None,
+    )?);
+    let mut diff = git(path, &["diff", "--no-color", "-M", &ca, &tb], None)?;
+    let truncated = diff.len() > crate::vcs::MAX_DIFF;
+    if truncated {
+        let mut n = crate::vcs::MAX_DIFF;
+        while !diff.is_char_boundary(n) {
+            n -= 1;
+        }
+        diff.truncate(n);
+    }
+    Ok(
+        json!({"from": a, "to": label, "files": files, "diff": diff, "truncated": truncated, "source": "observed"}),
+    )
+}
+
+pub struct Preview {
+    pub target_tree: String,
+    pub write: Vec<String>,
+    pub remove: Vec<String>,
+    pub excluded_conflicts: Vec<String>,
+}
+
+/// What restoring `id` would do, without doing it: files written, files removed, and ignored
+/// files that exist now and would be overwritten.
+pub fn restore_preview(path: &Path, id: &str) -> R<Preview> {
+    let target = cp_commit(path, id)?;
+    let target_tree = git(path, &["rev-parse", &format!("{target}^{{tree}}")], None)?;
+    let current = snapshot_tree(path)?;
+    let out = git(
+        path,
+        &[
+            "diff",
+            "--name-status",
+            "--no-renames",
+            &current,
+            &target_tree,
+        ],
+        None,
+    )?;
+    let (mut write, mut remove) = (vec![], vec![]);
+    for l in out.lines().take(MAX_FILES) {
+        if let Some((s, f)) = l.split_once('\t') {
+            if s.starts_with('D') {
+                remove.push(f.to_string());
+            } else {
+                write.push(f.to_string());
+            }
+        }
+    }
+    let excluded_conflicts: Vec<String> = write
+        .iter()
+        .filter(|f| path.join(f).exists())
+        .filter(|f| git(path, &["check-ignore", "-q", "--no-index", f], None).is_ok())
+        .cloned()
+        .collect();
+    Ok(Preview {
+        target_tree,
+        write,
+        remove,
+        excluded_conflicts,
+    })
+}
+
+/// Restores after refusing unresolved overwrites of ignored files, then verifies the working
+/// tree equals the checkpoint. Returns (safety checkpoint, verified).
+pub fn restore_checked(path: &Path, id: &str, allow_excluded: &[String]) -> R<(String, bool)> {
+    let pv = restore_preview(path, id)?;
+    let open: Vec<&String> = pv
+        .excluded_conflicts
+        .iter()
+        .filter(|f| !allow_excluded.contains(f))
+        .collect();
+    if !open.is_empty() {
+        return Err(format!(
+            "excluded_overwrite: restoring would overwrite ignored files {open:?}; list them in allow_excluded to proceed"
+        ));
+    }
+    let safety = crate::vcs::checkpoint_restore(path, id)?;
+    let after = snapshot_tree(path)?;
+    Ok((safety, after == pv.target_tree))
+}

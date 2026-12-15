@@ -1,0 +1,81 @@
+//! The embedded adapter as a typed client: the same `seyal_client::Calls` surface as the socket
+//! client, over `Runtime::call` in process. There is no link, so it never returns a link error.
+//! A reply is held to the same size class as on the socket (`limits::reply_class`), so a call
+//! that is `too_large` over the socket is `too_large` here too, with the same message.
+
+use std::{io, sync::Arc};
+
+use serde::Serialize;
+use serde_json::Value;
+use seyal_client::{Calls, ClientError};
+use seyal_protocol::{ErrorBody, limits::reply_class};
+
+use crate::runtime::Runtime;
+
+pub struct Embedded(pub Arc<Runtime>);
+
+/// The shape of a successful reply frame, borrowed (only its size is wanted).
+#[derive(Serialize)]
+struct Envelope<'a> {
+    id: u64,
+    ok: bool,
+    result: &'a Value,
+}
+
+/// Counts bytes written and keeps none.
+struct Count(usize);
+
+impl io::Write for Count {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        self.0 += b.len();
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// `Err(too_large)` when `result` would not fit `method`'s reply class on the socket.
+pub(crate) fn check_reply_size(method: &str, result: &Value) -> Result<(), ErrorBody> {
+    let limit = reply_class(method).limit();
+    let mut n = Count(0);
+    let _ = serde_json::to_writer(
+        &mut n,
+        &Envelope {
+            id: u64::from(u32::MAX),
+            ok: true,
+            result,
+        },
+    );
+    if n.0 > limit {
+        return Err(ErrorBody {
+            code: "too_large".into(),
+            message: format!("the reply to {method} exceeds the {limit} byte frame limit"),
+        });
+    }
+    Ok(())
+}
+
+impl Runtime {
+    /// `call`, with the reply held to the same size class as on the socket: what is `too_large`
+    /// over the socket is `too_large` here (the in-process adapter and `seyal-term --local`).
+    pub fn call_within_class(
+        self: &Arc<Self>,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, ErrorBody> {
+        let v = self.call(method, params)?;
+        check_reply_size(method, &v)?;
+        Ok(v)
+    }
+}
+
+impl Calls for Embedded {
+    fn call_checked(
+        &mut self,
+        method: &str,
+        params: Value,
+    ) -> Result<Result<Value, ErrorBody>, ClientError> {
+        Ok(self.0.call_within_class(method, params))
+    }
+}

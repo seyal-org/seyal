@@ -1,0 +1,152 @@
+//! The action specs this module registers.
+
+use crate::runtime::ActionSpec;
+
+const fn spec(
+    name: &'static str,
+    description: &'static str,
+    scope: &'static str,
+    params: &'static str,
+) -> ActionSpec {
+    ActionSpec {
+        name,
+        description,
+        scope,
+        params,
+    }
+}
+
+pub const SPECS: &[ActionSpec] = &[
+    spec(
+        "host.add",
+        "Save a validated host profile (explicit host id afterwards; never falls back to local)",
+        "control",
+        "{label, host, user?, port?, identity_file?, proxy_jump?, forward_agent?=false, keepalive_secs?=15|null, managed_control?=true}",
+    ),
+    spec(
+        "host.edit",
+        "Edit a profile; a live connection is dropped if connection fields change",
+        "control",
+        "{host_id, label?, host?, user?, port?, identity_file?, proxy_jump?, forward_agent?, keepalive_secs?, managed_control?}",
+    ),
+    spec(
+        "host.remove",
+        "Disconnect and delete a profile",
+        "control",
+        "{host_id}",
+    ),
+    spec(
+        "host.list",
+        "Saved hosts with their last known connection state (no network access)",
+        "read",
+        "{}",
+    ),
+    spec(
+        "host.connect",
+        "Open the host's private ssh connection. Auth failures are not retried; force:true retries after you fixed credentials",
+        "control",
+        "{host_id, timeout_ms?, force?}",
+    ),
+    spec(
+        "host.disconnect",
+        "Close the host's connection and every forward owned by it",
+        "control",
+        "{host_id}",
+    ),
+    spec(
+        "host.status",
+        "Probe the connection; stale forwards are cleaned up",
+        "read",
+        "{host_id}",
+    ),
+    spec(
+        "host.check",
+        "Host setup check: reachability, authentication, host trust, remote seyald and protocol compatibility. Installs nothing",
+        "read",
+        "{host_id, timeout_ms?}",
+    ),
+    spec(
+        "host.exec",
+        "Run a command on a saved host (non-interactive; never retried). Once per idempotency_key: if the link drops or times out the outcome is reported uncertain (outcome_uncertain) and not repeated unless retry_uncertain:true",
+        "control",
+        "{host_id, command, timeout_ms?, idempotency_key?, retry_uncertain?:bool}",
+    ),
+    spec(
+        "host.api",
+        "Call an action on the remote seyald through ssh (argv-quoted) or a forwarded socket; rejects unsupported actions",
+        "control",
+        "{host_id, method, params?, forward_id?, timeout_ms?, idempotency_key?, retry_uncertain?:bool}",
+    ),
+    spec(
+        "host.ports",
+        "Listening TCP ports on a host (ss or lsof); says when neither tool exists",
+        "read",
+        "{host_id, timeout_ms?}",
+    ),
+    spec(
+        "port.discover",
+        "Listening TCP ports on this machine (ss or lsof)",
+        "read",
+        "{}",
+    ),
+    spec(
+        "forward.open",
+        "Open a local (-L) or reverse (-R) forward over the host connection; loopback unless expose:true",
+        "control",
+        "{host_id, direction:'local'|'reverse', listen_port, target_port, target_host?='127.0.0.1', expose?=false}",
+    ),
+    spec(
+        "forward.socket",
+        "Forward a remote seyald unix socket to a private local socket. Use host.api with forward_id: that call is narrowed to your scopes. The socket path itself (a connection to it holds the remote daemon's full scope) is shown only to a caller that holds every scope",
+        "control",
+        "{host_id, remote_socket}",
+    ),
+    spec(
+        "forward.list",
+        "Open forwards with owner and exposure",
+        "read",
+        "{host_id?}",
+    ),
+    spec(
+        "forward.close",
+        "Close one forward",
+        "control",
+        "{forward_id}",
+    ),
+    spec(
+        "host.copy_to",
+        "Resumable verified upload (sha256, atomic rename); never overwrites unless asked",
+        "control",
+        "{host_id, local_path, remote_path, overwrite?, max_bytes?, timeout_ms?}",
+    ),
+    spec(
+        "host.copy_from",
+        "Resumable verified download (sha256, atomic rename); never overwrites unless asked",
+        "control",
+        "{host_id, remote_path, local_path, overwrite?, max_bytes?, timeout_ms?}",
+    ),
+    spec(
+        "core.hello",
+        "Negotiate protocol version and required features; incompatibility is an explicit error",
+        "read",
+        "{protocol, min_protocol?=1, require?:[string]}",
+    ),
+    spec(
+        "core.auth",
+        "Present a scoped token; this connection is narrowed to its scopes, actions and targets (never widened). A single-use token is consumed; subject, when given, must match the grant's",
+        "read",
+        "{token, subject?}",
+    ),
+    spec(
+        "token.issue",
+        "Issue a scoped, expiring device/agent token (secret shown once, stored hashed). With profile (mcp|agent_hook|plugin) the grant is limited to the profile's resolved actions, and without confirm:true only previews them",
+        "approve",
+        "{label, kind:'device'|'agent', subject, scopes?:[read|input|task|control], sessions?:[id], panes?:[id], hosts?:[id], ttl_secs, profile?:mcp|agent_hook|plugin, single_use?:bool, confirm?:bool, digest?, clipboard?:[read|write]}",
+    ),
+    spec("token.list", "Tokens (no secrets)", "approve", "{}"),
+    spec("token.revoke", "Revoke a token", "approve", "{token_id}"),
+];
+
+pub fn handles(m: &str) -> bool {
+    SPECS.iter().any(|s| s.name == m)
+}

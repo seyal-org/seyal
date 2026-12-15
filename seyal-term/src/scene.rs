@@ -1,0 +1,236 @@
+use super::{DividerAxis, DividerHit, PaneView, panels::PanelPlan};
+
+pub(super) type Rect = [f32; 4];
+pub(super) type Point = [f32; 2];
+
+pub(super) const TITLE_HEIGHT: f32 = 36.0;
+pub(super) const HEADER_HEIGHT: f32 = 29.0;
+pub(super) const PANE_CONTROL_SIZE: f32 = 24.0;
+pub(super) const PANE_CONTROL_COUNT: usize = 4;
+
+/// Width a header keeps for the pane icon and title next to a single row of controls.
+const HEADER_TITLE_MIN: f32 = 96.0;
+
+/// Controls sit in one row only when the title keeps room beside them; narrower headers stack
+/// them in two (then one) columns so the title and cwd stay readable.
+pub(super) fn pane_control_columns(width: f32) -> usize {
+    let fit = ((width / PANE_CONTROL_SIZE) as usize).clamp(1, PANE_CONTROL_COUNT);
+    if width >= PANE_CONTROL_COUNT as f32 * PANE_CONTROL_SIZE + HEADER_TITLE_MIN {
+        PANE_CONTROL_COUNT
+    } else {
+        fit.min(2)
+    }
+}
+const GAP: f32 = 8.0;
+const PADDING: f32 = 6.0;
+
+pub(super) fn contains([x, y, w, h]: Rect, [px, py]: Point) -> bool {
+    px >= x && px < x + w && py >= y && py < y + h
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Geometry {
+    pub viewport: Rect,
+    pub workspace: Rect,
+    pub sidebar: Option<Rect>,
+    /// The sidebar on the left and the changes/files panel on the right.
+    pub left_panel: Option<Rect>,
+    pub right_panel: Option<Rect>,
+    scale: f32,
+    cell: Point,
+}
+
+pub(super) struct PaneGeometry {
+    pub card: Rect,
+    pub header: Rect,
+    pub content: Rect,
+    pub slot: [usize; 2],
+    pub size: [usize; 2],
+    pub offset: Point,
+}
+
+impl Geometry {
+    pub(crate) fn new(size: (u32, u32), scale: f32, cell: (f32, f32), activity: bool) -> Self {
+        let width = size.0 as f32 / scale;
+        let height = size.1 as f32 / scale;
+        let viewport = [0.0, 0.0, width, height];
+        let area_height = (height - TITLE_HEIGHT - GAP).max(0.0);
+        let sidebar = activity.then(|| {
+            let w = if width >= 300.0 {
+                (width * 0.30).clamp(150.0, 266.0)
+            } else {
+                (width - 2.0 * GAP).max(0.0)
+            };
+            [width - w - GAP, TITLE_HEIGHT, w, area_height]
+        });
+        let workspace_right = sidebar.map_or(width, |r| r[0]);
+        Self {
+            viewport,
+            workspace: [
+                GAP,
+                TITLE_HEIGHT,
+                (workspace_right - GAP * 2.0).max(0.0),
+                area_height,
+            ],
+            sidebar,
+            left_panel: None,
+            right_panel: None,
+            scale,
+            cell: [cell.0, cell.1],
+        }
+    }
+
+    /// Gives the panels their width and shrinks the pane grid to what is left. The activity
+    /// sidebar, when open, takes the right side instead of the right panel.
+    pub(crate) fn with_panels(mut self, plan: PanelPlan) -> Self {
+        let [_, top, _, height] = self.workspace;
+        let width = self.viewport[2];
+        let mut left = GAP;
+        let mut right = self.sidebar.map_or(width, |r| r[0]);
+        if plan.left > 0.0 {
+            self.left_panel = Some([GAP, top, plan.left, height]);
+            left = GAP + plan.left + GAP;
+        }
+        if plan.right > 0.0 && self.sidebar.is_none() {
+            right = width - plan.right - GAP;
+            self.right_panel = Some([right, top, plan.right, height]);
+        }
+        self.workspace = [left, top, (right - GAP - left).max(0.0), height];
+        self
+    }
+
+    pub(crate) fn pane(self, rect: Rect) -> PaneGeometry {
+        let [x, y, w, h] = self.workspace;
+        let left = rect[0].clamp(0.0, 1.0);
+        let top = rect[1].clamp(0.0, 1.0);
+        let right = (rect[0] + rect[2]).clamp(left, 1.0);
+        let bottom = (rect[1] + rect[3]).clamp(top, 1.0);
+        let inset = |v: f32, direction: f32| {
+            if v == 0.0 || v == 1.0 {
+                0.0
+            } else {
+                direction * GAP * 0.5
+            }
+        };
+        let card_x = x + left * w + inset(left, 1.0);
+        let card_y = y + top * h + inset(top, 1.0);
+        let card_w = (x + right * w + inset(right, -1.0) - card_x).max(0.0);
+        let card_h = (y + bottom * h + inset(bottom, -1.0) - card_y).max(0.0);
+        let card = [card_x, card_y, card_w, card_h];
+        let control_rows = PANE_CONTROL_COUNT.div_ceil(pane_control_columns(card_w));
+        let header_height = HEADER_HEIGHT + (control_rows - 1) as f32 * PANE_CONTROL_SIZE;
+        let header = [card_x, card_y, card_w, card_h.min(header_height)];
+        let origin = [
+            ((card_x + PADDING) * self.scale).ceil(),
+            ((card_y + header_height + PADDING) * self.scale).ceil(),
+        ];
+        let end = [
+            ((card_x + card_w - PADDING) * self.scale).floor(),
+            ((card_y + card_h - PADDING) * self.scale).floor(),
+        ];
+        let slot = std::array::from_fn(|i| (origin[i] / self.cell[i]).floor() as usize);
+        let size = std::array::from_fn(|i| {
+            ((end[i] - origin[i]) / self.cell[i]).floor().max(0.0) as usize
+        });
+        let offset = std::array::from_fn(|i| origin[i] - slot[i] as f32 * self.cell[i]);
+        let content = [
+            origin[0] / self.scale,
+            origin[1] / self.scale,
+            size[0] as f32 * self.cell[0] / self.scale,
+            size[1] as f32 * self.cell[1] / self.scale,
+        ];
+        PaneGeometry {
+            card,
+            header,
+            content,
+            slot,
+            size,
+            offset,
+        }
+    }
+
+    pub(crate) fn terminal_cell(self, pane: &PaneGeometry, pointer: Point) -> (u16, u16) {
+        let cell = |axis: usize| {
+            (((pointer[axis] - pane.content[axis]) * self.scale / self.cell[axis]).floor() as usize)
+                .min(pane.size[axis].saturating_sub(1)) as u16
+        };
+        (cell(0), cell(1))
+    }
+
+    /// Logical rectangle of `len` cells starting at cell (x, y) of a pane's content.
+    pub(crate) fn span_rect(self, pane: &PaneGeometry, x: u16, y: u16, len: u16) -> Rect {
+        [
+            pane.content[0] + f32::from(x) * self.cell[0] / self.scale,
+            pane.content[1] + f32::from(y) * self.cell[1] / self.scale,
+            f32::from(len) * self.cell[0] / self.scale,
+            self.cell[1] / self.scale,
+        ]
+    }
+
+    pub(crate) fn divider_at(self, views: &[PaneView], pointer: Point) -> Option<DividerHit> {
+        let [x, y, w, h] = self.workspace;
+        if !contains(self.workspace, pointer) {
+            return None;
+        }
+        for (index, first) in views.iter().enumerate() {
+            for second in views.iter().skip(index + 1) {
+                for (axis, origin, length) in [(0, x, w), (1, y, h)] {
+                    let across = 1 - axis;
+                    let (a, b) = if first.rect[axis] <= second.rect[axis] {
+                        (first, second)
+                    } else {
+                        (second, first)
+                    };
+                    let a_end = a.rect[axis] + a.rect[axis + 2];
+                    let a_card = self.pane(a.rect).card;
+                    let b_card = self.pane(b.rect).card;
+                    let across_start = a_card[across].max(b_card[across]);
+                    let across_end = (a_card[across] + a_card[across + 2])
+                        .min(b_card[across] + b_card[across + 2]);
+                    let seam = origin + (a_end + b.rect[axis]) * 0.5 * length;
+                    let gap = (b.rect[axis] - a_end) * length;
+                    if !(-0.5..=48.0).contains(&gap)
+                        || !(across_start..across_end).contains(&pointer[across])
+                        || (pointer[axis] - seam).abs() > 4.0 + gap * 0.5
+                    {
+                        continue;
+                    }
+                    let ratio =
+                        a.rect[axis + 2] / (a.rect[axis + 2] + b.rect[axis + 2]).max(f32::EPSILON);
+                    let span = (b.rect[axis] + b.rect[axis + 2] - a.rect[axis]) * length;
+                    return Some(DividerHit {
+                        pane: a.pane.clone(),
+                        axis: if axis == 0 {
+                            DividerAxis::Vertical
+                        } else {
+                            DividerAxis::Horizontal
+                        },
+                        percent: (ratio * 100.0).round().clamp(5.0, 95.0) as u8,
+                        available_cells: (span * self.scale / self.cell[axis]).round() as u16,
+                        position: seam,
+                    });
+                }
+            }
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn span_rect_is_the_inverse_of_terminal_cell() {
+        for scale in [1.0, 2.0] {
+            let geometry = Geometry::new((1600, 1000), scale, (8.0 * scale, 16.0 * scale), false);
+            let pane = geometry.pane([0.0, 0.0, 1.0, 1.0]);
+            let rect = geometry.span_rect(&pane, 5, 3, 4);
+            let inside = [rect[0] + 1.0, rect[1] + 1.0];
+            assert_eq!(geometry.terminal_cell(&pane, inside), (5, 3));
+            let last = [rect[0] + rect[2] - 1.0, rect[1] + 1.0];
+            assert_eq!(geometry.terminal_cell(&pane, last), (8, 3));
+            assert!((rect[2] - 32.0).abs() < 0.01 && (rect[3] - 16.0).abs() < 0.01);
+        }
+    }
+}

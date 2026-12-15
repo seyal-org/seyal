@@ -1,0 +1,832 @@
+//! What is running around the panes: agents with their subagents, and background work (managed
+//! jobs and processes a terminal or an agent left running). One read action, `activity.state`,
+//! feeds the sidebar, the CLI and MCP alike. Agents and jobs are the runtime's own records;
+//! processes are read from the process table; subagents are claims made through
+//! `pane.subagent`. Nothing here names a program: noise is hidden with the `activity.ignore`
+//! setting. Reading is pure: only `activity.seen` (a window showing the pane) clears "unseen".
+
+use crate::sync::LockExt;
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::runtime::{ActionSpec, CallResult, Runtime, err, params};
+
+pub(crate) const SPECS: &[ActionSpec] = &[
+    ActionSpec {
+        name: "activity.state",
+        description: "Everything running: agents (subagents nested; their state is observed or claimed) and background work (running managed jobs, and processes of a terminal that lead their own process group without being its foreground). Agents are ranked (needs you, unseen, working, rest) before activity.max_items is applied; counts cover the full list. A pure read. processes:false skips the process-table read; processes_available is false when the process table could not be read",
+        scope: "read",
+        params: "{processes?}",
+    },
+    ActionSpec {
+        name: "activity.seen",
+        description: "A window shows the agent on this pane: its finished-but-unseen mark clears (activity.state itself never clears it)",
+        scope: "control",
+        params: "{pane}",
+    },
+    ActionSpec {
+        name: "pane.subagent",
+        description: "The agent in a pane reports one of its own subagents starting or stopping (a claim bound to the pane's current session; `seyalctl agent subagent start|stop` does it from an agent hook); a pane token may call it for its own pane. A stop with no matching claim changes nothing",
+        scope: "input",
+        params: "{pane, event:start|stop, id, kind?}",
+    },
+];
+
+pub(crate) fn handles(m: &str) -> bool {
+    SPECS.iter().any(|s| s.name == m)
+}
+
+/// Subagents one agent may have registered at a time.
+pub(crate) const MAX_SUBAGENTS: usize = 64;
+const MAX_LABEL: usize = 160;
+const DEFAULT_MAX_ITEMS: u64 = 100;
+/// Background processes read per terminal before ranking and the item cap.
+const SCAN_CAP: usize = 1000;
+/// Process table rows kept from one read.
+const MAX_ROWS: usize = 50_000;
+/// How long one process-table read is shared by every caller.
+const SNAPSHOT_TTL: Duration = Duration::from_secs(1);
+
+#[derive(Clone)]
+pub(crate) struct Sub {
+    pub kind: Option<String>,
+    pub since: Instant,
+}
+
+/// Subagent claims per session id (a name can be reused by another session), ordered by claim id.
+pub(crate) type Subs = HashMap<String, BTreeMap<String, Sub>>;
+
+/// What the supervisor tick last sampled of one agent; it samples again only when this changes.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Obs {
+    pub session: String,
+    pub generation: u64,
+    pub report_at: Option<Instant>,
+    pub report_expired: bool,
+    pub exited: bool,
+}
+
+/// A row of the process table.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Row {
+    pub pid: i32,
+    pub ppid: i32,
+    pub pgid: i32,
+    pub stat: String,
+    pub args: String,
+    /// Seconds since the process started.
+    pub secs: u64,
+}
+
+/// The process table, or None when `ps` is missing or fails (not an empty table).
+pub(crate) fn process_rows() -> Option<Vec<Row>> {
+    let o = crate::childenv::run_bounded(
+        &["ps", "-A", "-o", "pid=,ppid=,pgid=,stat=,etime=,args="],
+        None,
+        PS_TIMEOUT,
+        32 << 20,
+    )
+    .filter(|o| !o.timed_out && o.code == Some(0))?;
+    let mut rows = parse_rows(&o.out);
+    rows.truncate(MAX_ROWS);
+    Some(rows)
+}
+
+/// `ps` is a bounded helper: a stalled one yields "no table", never a stalled caller.
+const PS_TIMEOUT: Duration = Duration::from_secs(5);
+
+type Snapshot = Option<(Instant, Option<Arc<Vec<Row>>>)>;
+static SNAPSHOT: Mutex<Snapshot> = Mutex::new(None);
+/// Held by the one caller currently running `ps`; others use the last snapshot meanwhile.
+static REFRESH: Mutex<()> = Mutex::new(());
+
+/// The process table, read at most once per `SNAPSHOT_TTL` however many callers ask (a failed
+/// read is shared too, so a missing `ps` is not retried on every refresh). `ps` runs outside the
+/// snapshot lock: a slow one never blocks readers of the cached table. While another caller is
+/// refreshing, a caller gets the previous table, or `None` if there has been none yet.
+pub(crate) fn process_snapshot() -> Option<Arc<Vec<Row>>> {
+    snapshot_with(&SNAPSHOT, &REFRESH, process_rows)
+}
+
+fn snapshot_with(
+    snap: &Mutex<Snapshot>,
+    refresh: &Mutex<()>,
+    read: impl FnOnce() -> Option<Vec<Row>>,
+) -> Option<Arc<Vec<Row>>> {
+    let cached = |fresh_only: bool| {
+        let g = snap.locked();
+        g.as_ref()
+            .filter(|(at, _)| !fresh_only || at.elapsed() < SNAPSHOT_TTL)
+            .map(|(_, rows)| rows.clone())
+    };
+    if let Some(rows) = cached(true) {
+        return rows;
+    }
+    // A refresher that panicked poisoned this lock; it protects nothing, so treat it as taken.
+    let _refresh = match refresh.try_lock() {
+        Ok(g) => g,
+        Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return cached(false).flatten(),
+    };
+    if let Some(rows) = cached(true) {
+        return rows;
+    }
+    let rows = read().map(Arc::new);
+    *snap.locked() = Some((Instant::now(), rows.clone()));
+    rows
+}
+
+pub(crate) fn parse_rows(text: &str) -> Vec<Row> {
+    text.lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace();
+            let (pid, ppid, pgid) = (
+                it.next()?.parse().ok()?,
+                it.next()?.parse().ok()?,
+                it.next()?.parse().ok()?,
+            );
+            let stat = it.next()?.to_string();
+            let secs = elapsed(it.next()?);
+            let args = it.collect::<Vec<_>>().join(" ");
+            Some(Row {
+                pid,
+                ppid,
+                pgid,
+                stat,
+                args,
+                secs,
+            })
+        })
+        .collect()
+}
+
+/// `ps` elapsed time `[[dd-]hh:]mm:ss` in seconds (0 when unreadable).
+fn elapsed(t: &str) -> u64 {
+    let (days, rest) = t
+        .split_once('-')
+        .map_or((0, t), |(d, r)| (d.parse().unwrap_or(0), r));
+    let n: Vec<u64> = rest.split(':').map(|p| p.parse().unwrap_or(0)).collect();
+    let secs = n.iter().fold(0, |acc, v| acc * 60 + v);
+    days * 86_400 + secs
+}
+
+/// Program name of a command line: the base name of its first word.
+fn program(args: &str) -> &str {
+    let first = args.split_whitespace().next().unwrap_or("");
+    first
+        .trim_start_matches('-')
+        .rsplit('/')
+        .next()
+        .unwrap_or(first)
+}
+
+/// Controls and invisible formatting characters (bidi overrides, isolates, zero-width marks):
+/// what a process printed may not reorder or hide text in a label.
+fn is_unsafe_char(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+}
+
+/// Printable, bounded text.
+fn plain(s: &str, max: usize) -> String {
+    s.chars()
+        .map(|c| if is_unsafe_char(c) { ' ' } else { c })
+        .take(max)
+        .collect()
+}
+
+const MASK: &str = "***";
+/// Option names whose next word is a secret.
+const SECRET_FLAGS: &[&str] = &[
+    "--token",
+    "--password",
+    "--passwd",
+    "--secret",
+    "--api-key",
+    "--apikey",
+    "--access-token",
+    "--auth-token",
+];
+/// A name containing one of these has a secret value (`token=`, `--db-password=`, `api_key=`).
+const SECRET_NAMES: &[&str] = &["token", "password", "passwd", "secret", "key"];
+
+/// The command line with credentials masked: values after secret options, `name=value` pairs
+/// whose name says secret, and the password in `scheme://user:pass@host`.
+pub(crate) fn redact(args: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut mask_next = false;
+    for w in args.split_whitespace() {
+        if mask_next {
+            mask_next = false;
+            out.push(MASK.into());
+            continue;
+        }
+        let lower = w.to_ascii_lowercase();
+        if SECRET_FLAGS.contains(&lower.as_str()) {
+            mask_next = true;
+            out.push(w.into());
+            continue;
+        }
+        if let Some((name, _)) = w.split_once('=') {
+            let n = name.trim_start_matches('-').to_ascii_lowercase();
+            if SECRET_NAMES.iter().any(|s| n.contains(s)) {
+                out.push(format!("{name}={MASK}"));
+                continue;
+            }
+        }
+        out.push(mask_url_password(w));
+    }
+    out.join(" ")
+}
+
+/// `scheme://user:pass@host/..` with the password masked.
+fn mask_url_password(w: &str) -> String {
+    let Some(i) = w.find("://") else {
+        return w.into();
+    };
+    let (scheme, rest) = w.split_at(i + 3);
+    let end = rest.find('/').unwrap_or(rest.len());
+    let (auth, tail) = rest.split_at(end);
+    match auth.rsplit_once('@') {
+        Some((user, host)) => match user.split_once(':') {
+            Some((name, _)) => format!("{scheme}{name}:{MASK}@{host}{tail}"),
+            None => w.into(),
+        },
+        None => w.into(),
+    }
+}
+
+/// The text a background process shows: its program, or with `show` its redacted command line.
+fn process_label(args: &str, show: bool) -> String {
+    if show {
+        plain(&redact(args), MAX_LABEL)
+    } else {
+        plain(program(args), MAX_LABEL)
+    }
+}
+
+/// Process table indexed by parent once, shared by every terminal looked at.
+pub(crate) struct Tree<'a> {
+    kids: HashMap<i32, Vec<&'a Row>>,
+}
+
+impl<'a> Tree<'a> {
+    pub(crate) fn new(table: &'a [Row]) -> Tree<'a> {
+        let mut kids: HashMap<i32, Vec<&Row>> = HashMap::new();
+        for r in table {
+            kids.entry(r.ppid).or_default().push(r);
+        }
+        Tree { kids }
+    }
+
+    /// Live descendants of `shell` that lead their own process group and are not the foreground
+    /// group: work left running behind the prompt (a `cmd &`, a server an agent started).
+    /// Zombies and ignored programs are left out; the list is bounded.
+    pub(crate) fn background(
+        &self,
+        shell: i32,
+        fg_pgid: Option<i32>,
+        ignore: &HashSet<String>,
+        max: usize,
+    ) -> Vec<Row> {
+        let (mut out, mut seen, mut stack) = (vec![], HashSet::from([shell]), vec![shell]);
+        while let Some(pid) = stack.pop() {
+            for r in self.kids.get(&pid).into_iter().flatten() {
+                if !seen.insert(r.pid) {
+                    continue;
+                }
+                stack.push(r.pid);
+                let leader = r.pid == r.pgid;
+                if leader
+                    && Some(r.pgid) != fg_pgid
+                    && !r.stat.starts_with('Z')
+                    && !ignore.contains(program(&r.args))
+                {
+                    out.push((*r).clone());
+                }
+            }
+        }
+        out.sort_by_key(|r| r.pid);
+        out.truncate(max);
+        out
+    }
+}
+
+fn list_setting(rt: &Runtime, key: &str) -> HashSet<String> {
+    let raw = rt
+        .settings
+        .locked()
+        .get(key)
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_default();
+    match serde_json::from_str::<Vec<String>>(&raw) {
+        Ok(v) => v.into_iter().collect(),
+        Err(_) => raw
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct StateArgs {
+    processes: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct SeenArgs {
+    pane: String,
+}
+
+#[derive(Deserialize, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Event {
+    Start,
+    Stop,
+}
+
+#[derive(Deserialize)]
+struct SubArgs {
+    pane: String,
+    event: Event,
+    id: String,
+    kind: Option<String>,
+}
+
+impl Runtime {
+    pub(crate) fn activity_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
+        match m {
+            "activity.state" => self.activity_state(params(p).unwrap_or_default()),
+            "activity.seen" => self.activity_seen(params(p)?),
+            "pane.subagent" => self.pane_subagent(params(p)?),
+            other => Err(err("unknown_method", format!("no action {other}"))),
+        }
+    }
+
+    /// One look per changed agent: reports waiting in files and in-band are applied, then each
+    /// agent whose screen generation, report age class or exit changed is sampled, so a turn
+    /// that ends is noticed even if nobody asked in that moment. Claims of sessions that no
+    /// longer exist are dropped.
+    pub(crate) fn track_agent_states(self: &Arc<Self>) {
+        self.poll_reports();
+        let ttl = crate::agents_api::report_ttl();
+        let live: Vec<(String, String, Option<Instant>)> = self
+            .agents
+            .locked()
+            .values()
+            .map(|a| {
+                (
+                    a.name.clone(),
+                    a.session.clone(),
+                    a.report.as_ref().map(|r| r.at),
+                )
+            })
+            .collect();
+        for (name, session, report_at) in &live {
+            let Ok(s) = self.get(session) else { continue };
+            let now = Obs {
+                session: session.clone(),
+                generation: s.generation(),
+                report_at: *report_at,
+                report_expired: report_at.is_some_and(|t| t.elapsed() > ttl),
+                exited: s.has_exited(),
+            };
+            let changed = self
+                .x_inner(|i| i.observed.insert(name.clone(), now.clone()).as_ref() != Some(&now));
+            if changed {
+                let _ = self.x_state(name);
+            }
+        }
+        let sessions: HashSet<String> = self.sessions.locked().keys().cloned().collect();
+        let names: HashSet<&str> = live.iter().map(|l| l.0.as_str()).collect();
+        self.x_inner(|i| {
+            i.subagents.retain(|k, _| sessions.contains(k));
+            i.observed.retain(|k, _| names.contains(k.as_str()));
+        });
+    }
+
+    /// The agent of a session, if one is registered.
+    fn agent_of_session(&self, session: &str) -> Option<String> {
+        self.agents
+            .locked()
+            .values()
+            .find(|x| x.session == session)
+            .map(|x| x.name.clone())
+    }
+
+    fn pane_session(&self, pane: &str) -> Option<String> {
+        self.model
+            .locked()
+            .panes
+            .iter()
+            .find(|x| x.id == pane)
+            .map(|x| x.session.clone())
+    }
+
+    fn pane_subagent(self: &Arc<Self>, a: SubArgs) -> CallResult {
+        if a.id.is_empty() || a.id.len() > 128 || a.id.chars().any(is_unsafe_char) {
+            return Err(err("invalid_params", "id: 1-128 printable characters"));
+        }
+        let kind = a.kind.map(|k| plain(&k, 48)).filter(|k| !k.is_empty());
+        let session = self
+            .pane_session(&a.pane)
+            .ok_or_else(|| err("not_found", format!("no pane {}", a.pane)))?;
+        // A caller limited to sessions may only claim in one of them: the pane may have been
+        // given a new session since the gate looked at it.
+        if crate::access::current()
+            .sessions
+            .is_some_and(|l| !l.contains(&session))
+        {
+            return Err(err(
+                "denied",
+                "the pane's session is outside the caller's grant",
+            ));
+        }
+        if a.event == Event::Stop {
+            // Nothing to stop without an agent: no record is made for it.
+            let Some(agent) = self.agent_of_session(&session) else {
+                return Ok(json!({"agent": null, "subagents": 0, "applied": false}));
+            };
+            let (applied, count) = self.x_inner(|i| {
+                let subs = i.subagents.entry(session.clone()).or_default();
+                let applied = subs.remove(&a.id).is_some();
+                let n = subs.len();
+                if n == 0 {
+                    i.subagents.remove(&session);
+                }
+                (applied, n)
+            });
+            return Ok(json!({"agent": agent, "subagents": count, "applied": applied}));
+        }
+        let agent = match self.agent_of_session(&session) {
+            Some(n) => n,
+            None => self.register_pane_agent(&a.pane, &session),
+        };
+        let (applied, count) = self.x_inner(|i| {
+            let subs = i.subagents.entry(session.clone()).or_default();
+            let room = subs.len() < MAX_SUBAGENTS || subs.contains_key(&a.id);
+            if room {
+                subs.insert(
+                    a.id.clone(),
+                    Sub {
+                        kind,
+                        since: Instant::now(),
+                    },
+                );
+            }
+            (room, subs.len())
+        });
+        // The pane may have been given another session meanwhile: the claim does not follow it.
+        if self.pane_session(&a.pane).as_deref() != Some(session.as_str()) {
+            self.x_inner(|i| {
+                if let Some(s) = i.subagents.get_mut(&session) {
+                    s.remove(&a.id);
+                }
+            });
+            return Err(err("conflict", "the pane's session changed; claim dropped"));
+        }
+        Ok(json!({"agent": agent, "subagents": count, "applied": applied}))
+    }
+
+    /// The window shows this pane: the agent on it has been seen.
+    fn activity_seen(self: &Arc<Self>, a: SeenArgs) -> CallResult {
+        let found = self
+            .agents
+            .locked()
+            .values()
+            .find(|x| x.pane.as_deref() == Some(a.pane.as_str()))
+            .map(|x| (x.name.clone(), x.session.clone()));
+        let Some((name, sid)) = found else {
+            return Ok(json!({"pane": a.pane, "agent": null, "cleared": false}));
+        };
+        let cleared = self.x_inner(|i| {
+            i.per
+                .get_mut(&name)
+                .filter(|p| p.session == sid)
+                .is_some_and(|p| std::mem::replace(&mut p.unread, false))
+        });
+        if cleared {
+            self.emit("agent.seen", json!({"agent": name, "by": "window"}));
+        }
+        Ok(json!({"pane": a.pane, "agent": name, "cleared": cleared}))
+    }
+
+    fn activity_state(self: &Arc<Self>, a: StateArgs) -> CallResult {
+        let agents = self
+            .call("agent.list", json!({}))?
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        Ok(self.activity_view(&agents, a.processes.unwrap_or(true)))
+    }
+
+    /// The activity read over an already listed set of agents (`agent.list` output). Never
+    /// changes agent state.
+    pub(crate) fn activity_view(self: &Arc<Self>, agents: &[Value], processes: bool) -> Value {
+        let max = self.setting_u64("activity.max_items", DEFAULT_MAX_ITEMS) as usize;
+        let (active_ws, active_tab) = {
+            let m = self.model.locked();
+            let ws = m.workspaces.get(m.active_workspace);
+            let tab = ws.and_then(|w| w.tabs.get(w.active_tab));
+            (ws.map(|w| w.id.clone()), tab.map(|t| t.id.clone()))
+        };
+        let mut items: Vec<Value> = agents
+            .iter()
+            .map(|x| {
+                let name = x["agent"].as_str().unwrap_or("");
+                let sid = x["session"].as_str().unwrap_or("");
+                let (unseen, sub) = self.x_inner(|i| {
+                    let unseen = i
+                        .per
+                        .get(name)
+                        .filter(|p| p.session == sid)
+                        .is_some_and(|p| p.unread);
+                    let sub: Vec<Value> = i
+                        .subagents
+                        .get(sid)
+                        .into_iter()
+                        .flatten()
+                        .map(|(id, s)| {
+                            json!({"id": id, "kind": s.kind, "secs": s.since.elapsed().as_secs(),
+                                "source": "claimed"})
+                        })
+                        .collect();
+                    (unseen, sub)
+                });
+                json!({"agent": name, "kind": x["kind"], "state": x["state"],
+                    "source": x["source"], "pane": x["pane"], "session": x["session"],
+                    "workspace": x["workspace"], "tab": x["tab"]["id"], "parent": x["parent"],
+                    "message": x["reported_message"], "unseen": unseen,
+                    "state_secs": x["state_secs"], "subagents": sub})
+            })
+            .collect();
+        // Needs the person first, then finished-unseen, then working, then the rest; ranked
+        // before the cap so the cap never hides what needs attention.
+        items.sort_by_key(|x| match (x["state"].as_str(), x["unseen"] == true) {
+            (Some("blocked"), _) => 0,
+            (_, true) => 1,
+            (Some("working"), _) => 2,
+            _ => 3,
+        });
+        let count = |f: &dyn Fn(&Value) -> bool| items.iter().filter(|x| f(x)).count();
+        let agent_total = items.len();
+        let blocked = count(&|x| x["state"] == "blocked");
+        let unseen = count(&|x| x["unseen"] == true);
+        let subagent_total: usize = items
+            .iter()
+            .map(|x| x["subagents"].as_array().map_or(0, Vec::len))
+            .sum();
+        items.truncate(max);
+
+        let mut bg: Vec<Value> = vec![];
+        let jobs = self
+            .call("job.list", json!({}))
+            .ok()
+            .and_then(|v| v.as_array().cloned())
+            .unwrap_or_default();
+        for j in jobs.iter().filter(|j| j["state"] == "running") {
+            bg.push(json!({"kind": "job", "id": j["job"],
+                "label": plain(&redact(j["command"].as_str().unwrap_or("")), MAX_LABEL),
+                "secs": j["elapsed_ms"].as_u64().unwrap_or(0) / 1000, "started_by": j["started_by"]}));
+        }
+        let mut available = None;
+        if processes {
+            let snapshot = process_snapshot();
+            available = Some(snapshot.is_some());
+            if let Some(table) = snapshot {
+                self.background_processes(agents, &table, &mut bg);
+            }
+        }
+        let bg_total = bg.len();
+        bg.truncate(max);
+        json!({"agents": items, "background": bg,
+            "processes_available": available,
+            "active": {"workspace": active_ws, "tab": active_tab},
+            "counts": {"agents": agent_total, "subagents": subagent_total, "background": bg_total,
+                "blocked": blocked, "unseen": unseen},
+            "shown": {"agents": items.len(), "background": bg.len()}})
+    }
+
+    /// Appends the background processes of every terminal to `bg`.
+    fn background_processes(&self, agents: &[Value], table: &[Row], bg: &mut Vec<Value>) {
+        let ignore = list_setting(self, "activity.ignore");
+        let show_args = self
+            .settings
+            .locked()
+            .get("activity.show_args")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let tree = Tree::new(table);
+        let mut sessions: Vec<(String, Arc<crate::session::Session>)> = self
+            .sessions
+            .locked()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        sessions.sort_by(|a, b| a.0.cmp(&b.0));
+        let owner_of = |sid: &str| {
+            agents
+                .iter()
+                .find(|x| x["session"] == sid)
+                .and_then(|x| x["agent"].as_str().map(String::from))
+        };
+        for (sid, s) in sessions {
+            let (Some(shell), fg) = s.pids() else {
+                continue;
+            };
+            let pane = self
+                .model
+                .locked()
+                .panes
+                .iter()
+                .find(|x| x.session == sid)
+                .map(|x| x.id.clone());
+            let place = pane.as_deref().and_then(|p| self.tab_of_pane_id(p));
+            for r in tree.background(shell as i32, fg, &ignore, SCAN_CAP) {
+                bg.push(
+                    json!({"kind": "process", "id": r.pid, "label": process_label(&r.args, show_args), "secs": r.secs,
+                    "session": sid, "pane": pane, "agent": owner_of(&sid),
+                    "workspace": place.as_ref().map(|p| p.0.clone()), "tab": place.as_ref().map(|p| p.1.clone())}),
+                );
+            }
+        }
+    }
+}
+
+/// How a state is shown without colour: a word and a shape. A client may animate `working`
+/// when `animated` is true (animations on and reduced motion off).
+pub(crate) fn indicator(rt: &Runtime, state: &str) -> Value {
+    let (shape, label) = match state {
+        "working" => ("dots", "working"),
+        "blocked" => ("diamond", "needs you"),
+        "done" => ("check", "done"),
+        "idle" => ("ring", "idle"),
+        _ => ("dash", "unknown"),
+    };
+    let on = |k: &str| {
+        rt.settings
+            .locked()
+            .get(k)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    };
+    json!({"text": label, "shape": shape,
+        "animated": state == "working" && on("term.animations") && !on("term.reduced_motion")})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// ARCH-F19-14: a slow `ps` runs outside the snapshot lock, and a second caller during it
+    /// gets the previous table at once instead of waiting. Deadlines make a regression a failure,
+    /// not a hang.
+    #[test]
+    fn a_slow_refresh_does_not_block_other_callers() {
+        use std::sync::mpsc::{channel, sync_channel};
+        let snap: Mutex<Snapshot> = Mutex::new(None);
+        let refresh = Mutex::new(());
+        let old = Instant::now() - SNAPSHOT_TTL * 2;
+        *snap.locked() = Some((old, Some(Arc::new(parse_rows(TABLE)))));
+        let (started_tx, started_rx) = sync_channel::<()>(1);
+        let (release_tx, release_rx) = channel::<()>();
+        let (got_tx, got_rx) = channel();
+        std::thread::scope(|sc| {
+            let (snap_r, refresh_r) = (&snap, &refresh);
+            let slow = sc.spawn(move || {
+                snapshot_with(snap_r, refresh_r, || {
+                    let _ = started_tx.send(());
+                    let _ = release_rx.recv_timeout(Duration::from_secs(10));
+                    Some(vec![])
+                })
+            });
+            started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            sc.spawn(move || {
+                let got = snapshot_with(snap_r, refresh_r, || panic!("must not run a second ps"));
+                let _ = got_tx.send(got.map(|r| r.len()));
+            });
+            let got = got_rx.recv_timeout(Duration::from_secs(3));
+            let _ = release_tx.send(());
+            assert_eq!(
+                got.expect("a caller waited for the refresh in progress"),
+                Some(parse_rows(TABLE).len())
+            );
+            assert_eq!(slow.join().unwrap().map(|r| r.len()), Some(0));
+        });
+    }
+
+    /// A refresher that panics must not stop all later refreshes.
+    #[test]
+    fn a_panic_in_ps_does_not_stop_later_refreshes() {
+        let snap: Mutex<Snapshot> = Mutex::new(None);
+        let refresh = Mutex::new(());
+        let r = std::thread::scope(|sc| {
+            sc.spawn(|| snapshot_with(&snap, &refresh, || panic!("ps blew up")))
+                .join()
+        });
+        assert!(r.is_err());
+        assert!(refresh.is_poisoned());
+        let got = snapshot_with(&snap, &refresh, || Some(parse_rows(TABLE)));
+        assert_eq!(got.map(|r| r.len()), Some(parse_rows(TABLE).len()));
+    }
+
+    const TABLE: &str = "\
+100 1 100 Ss 05:00 -zsh
+200 100 200 S+ 04:59 claude --resume
+210 200 200 S 04:58 node mcp-server.js
+300 100 300 S 01:02:03 npm run dev
+310 300 300 S 01:02:03 node server.js
+320 300 320 S 2-00:00:05 sleep 60
+400 100 400 Z 00:10 (defunct)
+500 100 500 S 00:09 ignored-helper --x
+";
+
+    #[test]
+    fn lists_only_group_leaders_outside_the_foreground() {
+        let rows = parse_rows(TABLE);
+        let got = Tree::new(&rows).background(
+            100,
+            Some(200),
+            &HashSet::from(["ignored-helper".into()]),
+            10,
+        );
+        let pids: Vec<i32> = got.iter().map(|r| r.pid).collect();
+        assert_eq!(
+            pids,
+            [300, 320],
+            "fg group, members, zombies, ignored are left out"
+        );
+    }
+
+    #[test]
+    fn bounded_and_control_free() {
+        let rows = parse_rows(TABLE);
+        assert_eq!(
+            Tree::new(&rows)
+                .background(100, None, &HashSet::new(), 1)
+                .len(),
+            1
+        );
+        assert_eq!(plain("a\x1b[31mb", 20), "a [31mb");
+        assert_eq!(plain("a\u{202E}b\u{200B}c\u{85}d\u{FEFF}", 20), "a b c d ");
+        assert_eq!(program("/usr/bin/node x.js"), "node");
+        assert_eq!(
+            (elapsed("00:09"), elapsed("01:02:03"), elapsed("2-00:00:05")),
+            (9, 3723, 172_805)
+        );
+    }
+
+    #[test]
+    fn credentials_are_masked_before_truncation() {
+        let r = redact("srv --token abc123 --db-password=hunter2 api_key=zzz --name ok");
+        assert_eq!(r, "srv --token *** --db-password=*** api_key=*** --name ok");
+        assert_eq!(
+            redact("fetch https://bob:s3cret@host.example/path?x=1 --secret=q"),
+            "fetch https://bob:***@host.example/path?x=1 --secret=***"
+        );
+        assert_eq!(redact("run --password"), "run --password");
+        // A secret past the cut would otherwise survive in the visible part.
+        let long = format!("tool {} --token abcdef", "x".repeat(100));
+        assert!(!process_label(&long, true).contains("abcdef"));
+        assert_eq!(process_label("/usr/bin/tool --token abc", false), "tool");
+    }
+
+    #[test]
+    fn elapsed_and_snapshot_are_shared() {
+        let a = process_snapshot();
+        let b = process_snapshot();
+        assert_eq!(a.is_some(), b.is_some());
+        if let (Some(a), Some(b)) = (a, b) {
+            assert!(Arc::ptr_eq(&a, &b), "one read serves both callers");
+        }
+    }
+
+    #[test]
+    fn a_stale_read_never_resets_a_replacement_agents_control_state() {
+        let rt = Runtime::new();
+        rt.call(
+            "agent.start",
+            json!({"kind":"worker","name":"w","placement":"tab","argv":["/bin/sh","-c","sleep 331"]}),
+        )
+        .unwrap();
+        let sid = rt.agents.locked().get("w").unwrap().session.clone();
+        rt.x_per("w", &sid, |p| p.holder = Some("someone".into()));
+        // A listing taken before the name changed hands names the previous session.
+        let stale = vec![json!({"agent":"w","session":"s-previous","state":"idle"})];
+        let v = rt.activity_view(&stale, false);
+        assert_eq!(v["agents"][0]["unseen"], false);
+        let held = rt.x_inner(|i| {
+            let p = i.per.get("w").unwrap();
+            (p.session.clone(), p.holder.clone())
+        });
+        assert_eq!(held, (sid, Some("someone".into())));
+        let _ = rt.call("agent.close", json!({"agent":"w","confirm":true}));
+    }
+}

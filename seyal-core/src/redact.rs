@@ -1,0 +1,371 @@
+//! Best-effort masking of secrets in text that is logged or listed. It reduces accidents; it is
+//! not a guarantee, and nothing here claims captured terminal output is secret-free.
+
+use std::sync::LazyLock;
+
+const KEYS: &[&str] = &[
+    "password",
+    "passwd",
+    "passphrase",
+    "secret",
+    "token",
+    "api_key",
+    "api-key",
+    "apikey",
+    "authorization",
+    "bearer",
+    "private key",
+];
+
+/// Replaces the user and password of every `scheme://user:password@host` in `text` with `***`
+/// (a remote URL a person pasted with a token in it must never be shown back). The rest of the
+/// URL is kept. Text without `://` is returned unchanged.
+pub fn strip_url_userinfo(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("://") {
+        let (head, tail) = rest.split_at(i + 3);
+        out.push_str(head);
+        // The authority ends at the first `/`, `?`, `#` or whitespace; userinfo is before its last `@`.
+        let end = tail
+            .find(|c: char| matches!(c, '/' | '?' | '#') || c.is_whitespace())
+            .unwrap_or(tail.len());
+        match tail[..end].rfind('@') {
+            Some(at) => {
+                out.push_str("***");
+                out.push_str(&tail[at..]);
+            }
+            None => out.push_str(&tail[..end]),
+        }
+        // `end` is a char boundary (a found delimiter or the end); each pass consumes `://`.
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Masks the value after `key=` / `key:` on each line, and any `syt_` token.
+pub fn redact(text: &str) -> String {
+    let text = &strip_url_userinfo(text);
+    let mut out = String::with_capacity(text.len());
+    for (i, line) in text.lines().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str(&redact_line(line));
+    }
+    if text.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+pub(crate) fn redact_line(line: &str) -> String {
+    let line = &strip_url_userinfo(line);
+    let lower = line.to_ascii_lowercase();
+    let mut cut: Option<usize> = None;
+    for k in KEYS {
+        let mut from = 0;
+        while let Some(i) = lower[from..].find(k) {
+            let at = from + i + k.len();
+            let rest = &line[at..];
+            let trimmed = rest.trim_start_matches([' ', '"', '\'']);
+            if trimmed.starts_with('=') || trimmed.starts_with(':') {
+                let sep = at + (rest.len() - trimmed.len());
+                cut = Some(cut.map_or(sep + 1, |c: usize| c.min(sep + 1)));
+                break;
+            }
+            from = at;
+        }
+    }
+    let mut s = match cut {
+        Some(c) => format!("{} ***", &line[..c]),
+        None => line.to_string(),
+    };
+    let mut from = 0;
+    while let Some(i) = s[from..].find("syt_").map(|i| i + from) {
+        let end = s[i..]
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .map_or(s.len(), |e| i + e);
+        s.replace_range(i..end, "syt_***");
+        from = i + "syt_***".len();
+    }
+    s
+}
+
+/// The patterns `privacy.config` names, for the panic hook (a process-wide copy: the hook cannot
+/// reach a runtime). Kept current by the runtime that owns the configuration; with several
+/// runtimes in one process the last to change its patterns wins.
+static PANIC_LITERALS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Sets the configured redaction patterns the panic hook masks besides the built-in shapes.
+pub fn set_panic_literals(list: Vec<String>) {
+    *PANIC_LITERALS.lock().unwrap_or_else(|e| e.into_inner()) = list;
+}
+
+/// The text of a panic as the daemon prints it: thread, place and message, with the message passed
+/// through [`redact`] and the configured patterns (a panic message can carry a credential someone
+/// formatted into it), then the backtrace when `RUST_BACKTRACE` asks for one.
+pub fn panic_text(thread: &str, place: Option<(&str, u32)>, payload: &dyn std::any::Any) -> String {
+    let msg = payload
+        .downcast_ref::<&str>()
+        .map(|s| s.to_string())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "(non-text panic payload)".into());
+    let at = place.map_or(String::new(), |(f, l)| format!(" at {f}:{l}"));
+    let literals = PANIC_LITERALS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let mut out = format!(
+        "thread '{thread}' panicked{at}:\n{}",
+        mask_literals(&redact(&msg), &literals, "***")
+    );
+    let bt = std::backtrace::Backtrace::capture();
+    if bt.status() == std::backtrace::BacktraceStatus::Captured {
+        out.push_str("\nstack backtrace:\n");
+        out.push_str(&mask_literals(&redact(&bt.to_string()), &literals, "***"));
+    } else {
+        out.push_str("\nnote: run with `RUST_BACKTRACE=1` for a backtrace");
+    }
+    out
+}
+
+/// Replaces the default panic hook with one that prints [`panic_text`] to stderr: the panic is still
+/// reported where it happened, with the built-in credential shapes and the `privacy.config`
+/// patterns masked (best effort: a credential in another shape is not recognised). Process entry
+/// points of the daemon and its tools call this once; an embedding application keeps its own hook.
+pub fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|info| {
+        let t = std::thread::current();
+        let place = info.location().map(|l| (l.file(), l.line()));
+        eprintln!(
+            "{}",
+            panic_text(t.name().unwrap_or("<unnamed>"), place, info.payload())
+        );
+    }));
+}
+
+/// Characters that draw as nothing or reorder what is around them (zero-width, bidirectional
+/// controls, line and paragraph separators, soft hyphen): never part of a name, a version or a
+/// secret pattern, and refused where a person reads the text.
+pub fn is_invisible(c: char) -> bool {
+    matches!(c,
+        '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}'
+        | '\u{FEFF}' | '\u{2028}' | '\u{2029}' | '\u{00AD}' | '\u{061C}' | '\u{180E}')
+}
+
+/// Replaces every case-insensitive occurrence of any of `literals` in `text` with `with`. Each
+/// pattern is matched in its own linear pass (one cached regex per pattern); the spans found are
+/// merged where they overlap (back-to-back matches stay separate) and each merged span is replaced once, so `zabc` and
+/// `abcdefgh` on `zabcdefgh` leave nothing of either, whatever their order or offsets. Hostile
+/// near-miss text costs time proportional to its length times the number of patterns (at most
+/// 32), not to the patterns' lengths. Falls back to one `replace_ci` per literal, longest first,
+/// if a matcher cannot be built.
+pub fn mask_literals(text: &str, literals: &[String], with: &str) -> String {
+    use std::sync::{Arc, Mutex, OnceLock};
+    type Cached = (Vec<String>, Option<Arc<Vec<regex::Regex>>>);
+    static CACHE: OnceLock<Mutex<Cached>> = OnceLock::new();
+    let mut lits: Vec<&String> = literals.iter().filter(|l| !l.is_empty()).collect();
+    if lits.is_empty() {
+        return text.to_string();
+    }
+    lits.sort_by(|a, b| {
+        b.chars()
+            .count()
+            .cmp(&a.chars().count())
+            .then_with(|| a.cmp(b))
+    });
+    lits.dedup();
+    let key: Vec<String> = lits.iter().map(|s| (*s).clone()).collect();
+    // The regex folds case one character at a time; a secret whose full lowercase form differs
+    // in length (`\u{130}` becomes `i` and a combining dot) is also matched in that form.
+    let mut pats = key.clone();
+    for l in &key {
+        let low = l.to_lowercase();
+        if low != *l && !pats.contains(&low) {
+            pats.push(low);
+        }
+    }
+    let res = {
+        let mut c = CACHE
+            .get_or_init(|| Mutex::new((vec![], None)))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if c.0 != key || c.1.is_none() {
+            c.1 = pats
+                .iter()
+                .map(|l| {
+                    regex::RegexBuilder::new(&regex::escape(l))
+                        .case_insensitive(true)
+                        .size_limit(8 << 20)
+                        .build()
+                        .ok()
+                })
+                .collect::<Option<Vec<_>>>()
+                .map(Arc::new);
+            c.0 = key.clone();
+        }
+        c.1.clone()
+    };
+    let Some(res) = res else {
+        return pats
+            .iter()
+            .fold(text.to_string(), |s, l| replace_ci(&s, l, with));
+    };
+    // Every occurrence, overlapping ones included (`abab` in `ababab` covers all six characters;
+    // a plain `find_iter` would skip the second one and leave `ab` of the secret behind).
+    let mut spans: Vec<(usize, usize)> = vec![];
+    for re in res.iter() {
+        let mut at = 0;
+        while let Some(m) = re.find_at(text, at) {
+            spans.push((m.start(), m.end()));
+            let step = text[m.start()..].chars().next().map_or(1, char::len_utf8);
+            at = m.start() + step;
+        }
+    }
+    if spans.is_empty() {
+        return text.to_string();
+    }
+    spans.sort_unstable();
+    let mut out = String::with_capacity(text.len());
+    let (mut copied, mut cur): (usize, Option<(usize, usize)>) = (0, None);
+    let flush = |out: &mut String, span: (usize, usize), copied: &mut usize| {
+        out.push_str(&text[*copied..span.0]);
+        out.push_str(with);
+        *copied = span.1;
+    };
+    for (s, e) in spans {
+        cur = match cur {
+            Some((cs, ce)) if s < ce => Some((cs, ce.max(e))),
+            Some(done) => {
+                flush(&mut out, done, &mut copied);
+                Some((s, e))
+            }
+            None => Some((s, e)),
+        };
+    }
+    if let Some(done) = cur {
+        flush(&mut out, done, &mut copied);
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+/// Replaces every case-insensitive occurrence of `needle` in `text` with `with`.
+///
+/// Matching compares per-character Unicode lowercase forms while walking `char_indices`, so every
+/// offset used to slice `text` is a char boundary even when lowercasing changes a text's length
+/// (`İ`, `ß`, ...). A character whose lowercase form only partly overlaps the needle's end is not
+/// a match. Never panics.
+pub fn replace_ci(text: &str, needle: &str, with: &str) -> String {
+    let n: Vec<char> = needle.chars().flat_map(char::to_lowercase).collect();
+    if n.is_empty() {
+        return text.to_string();
+    }
+    let at: Vec<(usize, char)> = text.char_indices().collect();
+    // Index (into `at`) just past a match starting at `i`.
+    let match_end = |i: usize| -> Option<usize> {
+        let (mut k, mut j) = (0, i);
+        while k < n.len() {
+            let (_, c) = *at.get(j)?;
+            for lc in c.to_lowercase() {
+                if n.get(k) != Some(&lc) {
+                    return None;
+                }
+                k += 1;
+            }
+            j += 1;
+        }
+        Some(j)
+    };
+    let mut out = String::with_capacity(text.len());
+    let (mut i, mut copied) = (0, 0);
+    while i < at.len() {
+        match match_end(i) {
+            Some(end) => {
+                out.push_str(&text[copied..at[i].0]);
+                out.push_str(with);
+                copied = at.get(end).map_or(text.len(), |x| x.0);
+                i = end;
+            }
+            None => i += 1,
+        }
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+#[allow(
+    clippy::expect_used,
+    reason = "the pattern is a literal, compiled by every redaction test"
+)]
+static SECRETS: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(
+        r"(?i)(-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$))|\b(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b|\b(password|passwd|secret|token|api[_-]?key|authorization)\b\s*[=:]\s*\S+",
+    )
+    .expect("static pattern")
+});
+
+/// Replaces likely credentials and any caller-supplied literal (case-insensitive) with `[redacted]`.
+/// Best effort: a heuristic, not a guarantee.
+pub fn scrub(text: &str, literals: &[String]) -> String {
+    let s = SECRETS.replace_all(text, "[redacted]").into_owned();
+    mask_literals(&s, literals, "[redacted]")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replace_ci_is_boundary_safe_on_odd_text() {
+        assert_eq!(replace_ci("Hello HELLO hello", "HeLLo", "*"), "* * *");
+        assert_eq!(replace_ci("straSSe STRASSE", "x", "*"), "straSSe STRASSE");
+        // lowercasing İ changes its length; the match must still land on boundaries
+        assert_eq!(replace_ci("aİb İ", "b", "*"), "aİ* İ");
+        assert_eq!(replace_ci("İİ", "i\u{307}", "*"), "**");
+        assert_eq!(
+            replace_ci("xİ", "i", "*"),
+            "xİ",
+            "a partial overlap is not a match"
+        );
+        assert_eq!(replace_ci("Maße MASSE", "maße", "*"), "* MASSE");
+        assert_eq!(replace_ci("a😀b😀", "😀", "*"), "a*b*");
+        assert_eq!(replace_ci("e\u{301}x", "x", "*"), "e\u{301}*");
+        assert_eq!(replace_ci("", "x", "*"), "");
+        assert_eq!(replace_ci("abc", "", "*"), "abc");
+    }
+
+    #[test]
+    fn masks_values_after_secret_keys() {
+        assert_eq!(redact("PASSWORD=hunter2"), "PASSWORD= ***");
+        assert_eq!(redact("api_key: abc"), "api_key: ***");
+        assert_eq!(redact("Authorization: Bearer xyz"), "Authorization: ***");
+        assert_eq!(redact("plain line"), "plain line");
+        assert_eq!(redact("use syt_ab12cd now"), "use syt_*** now");
+        assert_eq!(redact("a\npassword = x\nb\n"), "a\npassword = ***\nb\n");
+    }
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::*;
+
+    #[test]
+    fn userinfo_of_every_url_is_masked_and_the_rest_kept() {
+        let t = "fatal: https://alice:ghp_X1@github.com/o/r.git and ssh://git@host:22/x ok; plain https://example.com/a@b";
+        let r = strip_url_userinfo(t);
+        assert!(!r.contains("ghp_X1") && !r.contains("alice"), "{r}");
+        assert!(r.contains("https://***@github.com/o/r.git"), "{r}");
+        assert!(r.contains("ssh://***@host:22/x"), "{r}");
+        assert!(
+            r.contains("https://example.com/a@b"),
+            "an @ in the path is not userinfo: {r}"
+        );
+        assert_eq!(strip_url_userinfo("no url here"), "no url here");
+        assert_eq!(strip_url_userinfo("://"), "://");
+        // The generic redaction does the same.
+        assert!(!redact("remote https://u:tok@h/x").contains("tok"));
+    }
+}

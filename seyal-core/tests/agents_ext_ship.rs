@@ -1,0 +1,558 @@
+//! Agent orchestration actions (agents_ext), part 2: fan-out, review, shipping, hooks, merge check
+//! and wrapper discovery, through `Runtime::call` against real PTY children.
+mod common;
+
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use seyal_core::runtime::Runtime;
+
+fn rt() -> Arc<Runtime> {
+    Runtime::new()
+}
+fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
+    r.call(m, p)
+        .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
+}
+fn code(r: &Arc<Runtime>, m: &str, p: Value) -> String {
+    r.call(m, p).expect_err(m).code
+}
+fn tmp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("syext-it-{}-{name}", std::process::id()));
+    let _ = common::remove_own(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+fn git(dir: &Path, args: &[&str]) -> String {
+    let o = Command::new("git")
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        o.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    String::from_utf8_lossy(&o.stdout).trim().to_string()
+}
+fn repo(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let d = tmp(name);
+    // No template: the user's own init template may install hooks, which are code to trust.
+    git(&d, &["init", "-q", "--template=", "-b", "main"]);
+    git(&d, &["config", "user.name", "t"]);
+    git(&d, &["config", "user.email", "t@t"]);
+    for (f, c) in files {
+        std::fs::write(d.join(f), c).unwrap();
+    }
+    git(&d, &["add", "."]);
+    git(&d, &["commit", "-qm", "init"]);
+    d
+}
+fn until<T>(what: &str, secs: u64, mut f: impl FnMut() -> Option<T>) -> T {
+    let end = Instant::now() + Duration::from_secs(secs);
+    loop {
+        if let Some(v) = f() {
+            return v;
+        }
+        assert!(Instant::now() < end, "timed out: {what}");
+        thread::sleep(Duration::from_millis(40));
+    }
+}
+fn start(r: &Arc<Runtime>, name: &str, kind: &str, script: &str) -> Value {
+    ok(
+        r,
+        "agent.start",
+        json!({"name": name, "kind": kind, "argv": ["sh", "-c", script]}),
+    )
+}
+fn screen(r: &Arc<Runtime>, name: &str) -> String {
+    ok(r, "agent.read", json!({"agent": name, "redact": false}))["text"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+fn wait_text(r: &Arc<Runtime>, name: &str, needle: &str) {
+    until(&format!("{name} shows {needle}"), 10, || {
+        screen(r, name).contains(needle).then_some(())
+    });
+}
+
+// ------------------------------------------------------------ AGT-045/046
+
+#[test]
+fn fan_out_runs_in_separate_worktrees_with_observed_comparison() {
+    let r = rt();
+    let d = repo("fan", &[("a.txt", "base\n")]);
+    let script = |n: usize| format!("echo attempt{n} > out.txt; echo shared >> a.txt; sleep 60");
+    let f = ok(
+        &r,
+        "fan.start",
+        json!({"id": "fx", "repo": d, "prompt": "do it", "max_parallel": 1,
+        "attempts": [{"kind": "fake", "argv": ["sh", "-c", script(0)]}, {"kind": "fake", "argv": ["sh", "-c", script(1)]}, {"kind": "fake", "argv": ["sh", "-c", script(2)]}]}),
+    );
+    let st: Vec<_> = f["attempts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["status"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        st,
+        ["started", "pending", "pending"],
+        "concurrency limit honoured"
+    );
+    let base = git(&d, &["rev-parse", "HEAD"]);
+    for a in f["attempts"].as_array().unwrap() {
+        assert_eq!(a["baseline"], base.as_str());
+    }
+    assert_eq!(
+        code(
+            &r,
+            "fan.start",
+            json!({"id": "fx", "repo": d, "prompt": "p", "attempts": [{"kind": "fake", "argv": ["true"]}]})
+        ),
+        "conflict"
+    );
+    let c = until("attempt 0 diff", 10, || {
+        let c = ok(&r, "fan.compare", json!({"id": "fx"}));
+        (c["attempts"][0]["observed_changes"]["files"] == 2).then_some(c)
+    });
+    let a0 = &c["attempts"][0];
+    assert_eq!(a0["observed_changes"]["source"], "observed");
+    assert!(a0["observed_changes"]["insertions"].as_u64().unwrap() >= 2);
+    assert!(a0["claimed_summary"].is_null());
+    assert!(c["note"].as_str().unwrap().contains("nothing is merged"));
+    // The second worktree is a different directory with its own baseline.
+    assert_ne!(c["attempts"][0]["worktree"], c["attempts"][1]["worktree"]);
+    assert_eq!(
+        code(
+            &r,
+            "fan.select",
+            json!({"id": "fx", "attempt": 9, "by": "me"})
+        ),
+        "not_found"
+    );
+    let s = ok(
+        &r,
+        "fan.select",
+        json!({"id": "fx", "attempt": 0, "by": "me"}),
+    );
+    assert_eq!(
+        s["retained"].as_array().unwrap().len(),
+        3,
+        "rejected work is kept"
+    );
+    for a in c["attempts"].as_array().unwrap() {
+        assert!(Path::new(a["worktree"].as_str().unwrap()).exists());
+    }
+    assert!(
+        !d.join("out.txt").exists(),
+        "nothing merged into the main checkout"
+    );
+    assert_eq!(
+        ok(&r, "fan.status", json!({"id": "fx"}))["selected"]["attempt"],
+        0
+    );
+}
+
+// ---------------------------------------------------------------- AGT-047
+
+#[test]
+fn review_comments_anchor_to_checkpoint_lines_and_go_outdated() {
+    let r = rt();
+    let d = repo("rev", &[("f.txt", "one\ntwo\nthree\n")]);
+    let cp = ok(&r, "checkpoint.create", json!({"path": d, "label": "c1"}))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let c1 = ok(
+        &r,
+        "review.comment",
+        json!({"path": d, "checkpoint": cp, "file": "f.txt", "line": 2, "text": "why two?", "author": "alice"}),
+    );
+    ok(
+        &r,
+        "review.comment",
+        json!({"path": d, "checkpoint": cp, "file": "f.txt", "line": 3, "text": "three is odd"}),
+    );
+    assert_eq!(
+        code(
+            &r,
+            "review.comment",
+            json!({"path": d, "checkpoint": cp, "file": "../etc/passwd", "line": 1, "text": "x"})
+        ),
+        "invalid_params"
+    );
+    assert_eq!(
+        code(
+            &r,
+            "review.comment",
+            json!({"path": d, "checkpoint": cp, "file": "f.txt", "line": 99, "text": "x"})
+        ),
+        "invalid_params"
+    );
+    assert_eq!(
+        code(
+            &r,
+            "review.comment",
+            json!({"path": d, "checkpoint": cp, "file": "nope.txt", "line": 1, "text": "x"})
+        ),
+        "not_found"
+    );
+    assert_eq!(
+        code(
+            &r,
+            "review.list",
+            json!({"path": d, "checkpoint": "missing"})
+        ),
+        "not_found"
+    );
+    let l = ok(&r, "review.list", json!({"path": d, "checkpoint": cp}));
+    assert!(
+        l["comments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["outdated"] == false && c["revision"].as_str().unwrap().len() == 40)
+    );
+    // mutate line 2 only: its comment goes outdated, the other stays current
+    std::fs::write(d.join("f.txt"), "one\nTWO\nthree\n").unwrap();
+    let l = ok(&r, "review.list", json!({"path": d, "checkpoint": cp}));
+    let by = |id: &Value| {
+        l["comments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == *id)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by(&c1["id"])["outdated"], true);
+    assert_eq!(
+        l["comments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["outdated"] == false)
+            .count(),
+        1
+    );
+    start(&r, "rv", "fake", "while read l; do echo FB:$l; done");
+    let s = ok(
+        &r,
+        "review.send",
+        json!({"path": d, "checkpoint": cp, "agent": "rv"}),
+    );
+    assert_eq!(s["sent"], 1);
+    assert_eq!(s["skipped_outdated"].as_array().unwrap().len(), 1);
+    wait_text(&r, "rv", "three is odd");
+    assert!(
+        !screen(&r, "rv").contains("why two"),
+        "outdated comments are not sent"
+    );
+}
+
+// ------------------------------------------------------------ AGT-050/051
+
+#[test]
+fn shipping_is_three_confirmed_steps_bound_to_exact_revisions() {
+    let r = rt();
+    let d = repo("ship", &[("f.txt", "one\n")]);
+    let bare = tmp("ship-remote");
+    git(&bare, &["init", "-q", "--bare", "-b", "main"]);
+    git(&d, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    git(&d, &["push", "-q", "origin", "main"]);
+    git(&d, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(d.join("f.txt"), "one\ntwo\n").unwrap();
+    let p = ok(&r, "ship.preview", json!({"path": d}));
+    let plan = p["plan"].as_str().unwrap().to_string();
+    assert_eq!(p["branch"], "feature");
+    assert_eq!(p["remote"]["url"], bare.to_str().unwrap());
+    assert!(p["blocked"].is_null());
+    let dg = p["steps"]["commit"]["confirm"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        code(
+            &r,
+            "ship.commit",
+            json!({"plan": plan, "confirm": "wrong", "message": "m"})
+        ),
+        "confirmation_mismatch"
+    );
+    // changes made after the preview invalidate it
+    std::fs::write(d.join("g.txt"), "late\n").unwrap();
+    assert_eq!(
+        code(
+            &r,
+            "ship.commit",
+            json!({"plan": plan, "confirm": dg, "message": "m"})
+        ),
+        "stale_plan"
+    );
+    std::fs::remove_file(d.join("g.txt")).unwrap();
+    let c = ok(
+        &r,
+        "ship.commit",
+        json!({"plan": plan, "confirm": dg, "message": "add two"}),
+    );
+    let head = c["commit"].as_str().unwrap().to_string();
+    assert_eq!(git(&d, &["rev-parse", "HEAD"]), head);
+    // PR needs a pushed commit; push needs the exact commit
+    assert_eq!(
+        code(
+            &r,
+            "ship.pr",
+            json!({"plan": plan, "confirm": head, "title": "t", "dry_run": true})
+        ),
+        "not_pushed"
+    );
+    assert_eq!(
+        code(
+            &r,
+            "ship.push",
+            json!({"plan": plan, "confirm": "deadbeef"})
+        ),
+        "stale_plan"
+    );
+    let pu = ok(&r, "ship.push", json!({"plan": plan, "confirm": head}));
+    assert_eq!(pu["verified"], true);
+    assert_eq!(pu["remote_sha"], head.as_str());
+    assert_eq!(git(&bare, &["rev-parse", "refs/heads/feature"]), head);
+    assert_eq!(
+        code(
+            &r,
+            "ship.pr",
+            json!({"plan": plan, "confirm": "other", "title": "t", "dry_run": true})
+        ),
+        "confirmation_mismatch"
+    );
+    let pr = ok(
+        &r,
+        "ship.pr",
+        json!({"plan": plan, "confirm": head, "title": "t", "dry_run": true}),
+    );
+    assert_eq!(pr["dry_run"], true);
+    assert!(!pr["command"].to_string().contains("merge"));
+    // protected branch: push refused
+    git(&d, &["checkout", "-q", "main"]);
+    std::fs::write(d.join("f.txt"), "x\n").unwrap();
+    let p2 = ok(&r, "ship.preview", json!({"path": d}));
+    assert!(p2["blocked"].as_str().unwrap().contains("protected"));
+    let plan2 = p2["plan"].as_str().unwrap();
+    let c2 = ok(
+        &r,
+        "ship.commit",
+        json!({"plan": plan2, "confirm": p2["steps"]["commit"]["confirm"], "message": "m"}),
+    );
+    assert_eq!(
+        code(
+            &r,
+            "ship.push",
+            json!({"plan": plan2, "confirm": c2["commit"]})
+        ),
+        "protected"
+    );
+}
+
+#[test]
+fn repo_hooks_are_listed_and_never_bypassed() {
+    let r = rt();
+    let d = repo("hook", &[("f.txt", "one\n")]);
+    git(&d, &["checkout", "-q", "-b", "feature"]);
+    let hook = d.join(".git/hooks/pre-commit");
+    std::fs::create_dir_all(d.join(".git/hooks")).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\necho blocked-by-policy >&2\nexit 1\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(d.join("f.txt"), "two\n").unwrap();
+    let p = ok(&r, "ship.preview", json!({"path": d}));
+    assert_eq!(p["hooks"]["will_run"], json!(["pre-commit"]));
+    // The repository's own hook runs on commit, so a person has to trust the repository first.
+    let commit = || {
+        r.call(
+            "ship.commit",
+            json!({"plan": p["plan"], "confirm": p["steps"]["commit"]["confirm"], "message": "m"}),
+        )
+        .unwrap_err()
+    };
+    assert_eq!(commit().code, "untrusted_repository");
+    ok(&r, "git.trust", json!({"path": d, "confirm": "trust"}));
+    let e = commit();
+    assert_eq!(e.code, "commit_failed");
+    assert!(e.message.contains("blocked-by-policy"));
+    assert_eq!(git(&d, &["rev-list", "--count", "HEAD"]), "1");
+}
+
+#[test]
+fn merge_check_reports_conflicts_without_touching_anything() {
+    let r = rt();
+    let d = repo("mc", &[("f.txt", "base\n")]);
+    git(&d, &["checkout", "-q", "-b", "left"]);
+    std::fs::write(d.join("f.txt"), "left\n").unwrap();
+    git(&d, &["commit", "-qam", "left"]);
+    git(&d, &["checkout", "-q", "main"]);
+    git(&d, &["checkout", "-q", "-b", "ff"]);
+    std::fs::write(d.join("new.txt"), "n\n").unwrap();
+    git(&d, &["add", "."]);
+    git(&d, &["commit", "-qm", "ff"]);
+    git(&d, &["checkout", "-q", "main"]);
+    std::fs::write(d.join("f.txt"), "main\n").unwrap();
+    git(&d, &["commit", "-qam", "main"]);
+    let head = git(&d, &["rev-parse", "HEAD"]);
+    let c = ok(
+        &r,
+        "ship.merge_check",
+        json!({"repo": d, "branch": "left", "base": "main"}),
+    );
+    assert_eq!(c["clean"], false);
+    assert_eq!(c["conflicts"], json!(["f.txt"]));
+    assert_eq!(c["modified_anything"], false);
+    assert_eq!(git(&d, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&d, &["status", "--porcelain"]), "");
+    assert_eq!(
+        code(
+            &r,
+            "ship.merge_check",
+            json!({"repo": d, "branch": "left", "base": "develop"})
+        ),
+        "base_mismatch"
+    );
+    assert_eq!(
+        code(
+            &r,
+            "ship.merge_check",
+            json!({"repo": d, "branch": "--bad"})
+        ),
+        "invalid_params"
+    );
+    assert_eq!(
+        code(
+            &r,
+            "ship.merge_check",
+            json!({"repo": d, "branch": "nonexistent"})
+        ),
+        "not_found"
+    );
+    std::fs::write(d.join("dirty.txt"), "d").unwrap();
+    assert_eq!(
+        code(&r, "ship.merge_check", json!({"repo": d, "branch": "left"})),
+        "dirty_base"
+    );
+}
+
+#[test]
+fn agent_discover_with_user_defined_wrappers() {
+    let r = rt();
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "agents.wrappers", "value": "custom-wrapper"}),
+    );
+
+    let presets = ok(&r, "agent.presets", json!({"verify": false}));
+    assert!(presets.is_array());
+}
+
+#[test]
+fn agent_discover_wrappers_from_comma_separated_string() {
+    let r = rt();
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "agents.wrappers", "value": "wrapper1, wrapper2, wrapper3"}),
+    );
+
+    let presets = ok(&r, "agent.presets", json!({"verify": false}));
+    assert!(presets.is_array());
+}
+
+#[test]
+fn agent_discover_wrappers_from_json_array() {
+    let r = rt();
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "agents.wrappers", "value": "[\"wrapper1\", \"wrapper2\"]"}),
+    );
+
+    let presets = ok(&r, "agent.presets", json!({"verify": false}));
+    assert!(presets.is_array());
+}
+
+#[test]
+fn agent_auto_detect_from_foreground_process() {
+    let r = rt();
+
+    // Auto-detect agents from current foreground processes
+    let result = ok(&r, "agent.auto_detect", json!({}));
+
+    // Should return a detected array (might be empty if no agents are running)
+    assert!(result.get("detected").is_some());
+    assert!(result["detected"].is_array());
+}
+
+#[test]
+fn ship_preview_never_shows_remote_credentials_and_keeps_a_bounded_plan_store() {
+    let r = rt();
+    let d = repo("creds", &[("a.txt", "1\n")]);
+    git(
+        &d,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://alice:ghp_SUPERSECRET123@github.com/o/r.git",
+        ],
+    );
+    let p = ok(&r, "ship.preview", json!({"path": d}));
+    let shown = p.to_string();
+    assert!(
+        !shown.contains("ghp_SUPERSECRET123") && !shown.contains("alice:"),
+        "{shown}"
+    );
+    assert!(shown.contains("github.com/o/r.git"), "{shown}");
+    // Every preview records a plan; the store keeps the newest 64, not all of them.
+    let first = p["plan"].as_str().unwrap().to_string();
+    let mut last = String::new();
+    for _ in 0..70 {
+        last = ok(&r, "ship.preview", json!({"path": d}))["plan"]
+            .as_str()
+            .unwrap()
+            .to_string();
+    }
+    assert_eq!(
+        code(
+            &r,
+            "ship.commit",
+            json!({"plan": first, "confirm": "x", "message": "m"})
+        ),
+        "not_found"
+    );
+    assert_ne!(
+        code(
+            &r,
+            "ship.commit",
+            json!({"plan": last, "confirm": "x", "message": "m"})
+        ),
+        "not_found"
+    );
+    // The publish steps show the same remote without its credentials.
+    let head = git(&d, &["rev-parse", "HEAD"]);
+    git(&d, &["checkout", "-q", "-b", "feature"]);
+    let c = ok(
+        &r,
+        "publish.confirm",
+        json!({"dir": d, "step": "push", "revision": head, "remote": "origin", "branch": "feature"}),
+    );
+    assert!(!c.to_string().contains("ghp_SUPERSECRET123"), "{c}");
+    assert!(c.to_string().contains("github.com/o/r.git"), "{c}");
+}

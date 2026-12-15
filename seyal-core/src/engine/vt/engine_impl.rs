@@ -1,0 +1,724 @@
+//! `Engine` for `VtEngine`: feed, screen, selection, search, input encoding.
+
+use super::{keys::physical, *};
+
+impl Engine for VtEngine {
+    fn feed(&mut self, bytes: &[u8]) {
+        self.other_keys.feed(bytes);
+        // Each mark is read where the cursor is when it arrives, so the bytes
+        // are handed over in pieces that end at one.
+        let mut from = 0;
+        for (i, byte) in bytes.iter().enumerate() {
+            if let Some(event) = self.scanner.push(*byte) {
+                self.terminal.vt_write(&bytes[from..=i]);
+                from = i + 1;
+                self.mark(event);
+            }
+        }
+        self.terminal.vt_write(&bytes[from..]);
+    }
+
+    fn jump_prompt(&mut self, direction: i32) -> bool {
+        if !matches!(self.terminal.active_screen(), Ok(ActiveScreen::Primary)) {
+            return false;
+        }
+        let Ok(bar) = self.terminal.scrollbar() else {
+            return false;
+        };
+        let top = u32::try_from(bar.offset).unwrap_or(u32::MAX);
+        let rows = self.prompt_rows();
+        let target = if direction < 0 {
+            rows.iter().rev().find(|y| **y < top)
+        } else {
+            rows.iter().find(|y| **y > top)
+        };
+        // The live screen's own prompts cannot be scrolled to the top.
+        let last = u32::try_from(bar.total.saturating_sub(bar.len)).unwrap_or(u32::MAX);
+        if direction > 0 && top >= last {
+            return false;
+        }
+        let y = match target {
+            Some(y) => (*y).min(last),
+            None if direction > 0 => last,
+            None => return false,
+        };
+        self.terminal
+            .scroll_viewport(ScrollViewport::Delta(y as isize - top as isize));
+        true
+    }
+
+    fn cwd(&self) -> Option<String> {
+        let (host, path) = self.cwd.as_ref()?;
+        marks::is_local(host).then(|| path.clone())
+    }
+
+    fn take_replies(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.replies.borrow_mut())
+    }
+
+    fn resize(&mut self, cols: u16, rows: u16) -> Result<()> {
+        self.grid = (cols.max(1), rows.max(1));
+        self.terminal
+            .resize(self.grid.0, self.grid.1, self.cell_px.0, self.cell_px.1)?;
+        Ok(())
+    }
+
+    fn cell_size(&self) -> (u32, u32) {
+        self.cell_px
+    }
+
+    fn set_cell_size(&mut self, width: u32, height: u32) -> Result<()> {
+        self.cell_px = (width, height);
+        self.resize(self.grid.0, self.grid.1)
+    }
+
+    fn image(&mut self, id: u32) -> Option<Image> {
+        let graphics = self.terminal.kitty_graphics().ok()?;
+        let image = graphics.image(id)?;
+        let (width, height) = (image.width().ok()?, image.height().ok()?);
+        if u64::from(width) * u64::from(height) > IMAGE_PIXELS
+            || image.compression().ok()? != graphics::Compression::None
+        {
+            return None;
+        }
+        let data = image.data().ok()?;
+        let rgba: Vec<u8> = match image.format().ok()? {
+            ImageFormat::Rgba => data.to_vec(),
+            ImageFormat::Rgb => data
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .flat_map(|p| [p[0], p[1], p[2], 255])
+                .collect(),
+            ImageFormat::GrayAlpha => data
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .flat_map(|p| [p[0], p[0], p[0], p[1]])
+                .collect(),
+            ImageFormat::Gray => data.iter().flat_map(|&g| [g, g, g, 255]).collect(),
+            _ => return None,
+        };
+        (rgba.len() as u64 == u64::from(width) * u64::from(height) * 4).then_some(Image {
+            generation: image.generation().ok()?,
+            width,
+            height,
+            rgba,
+        })
+    }
+
+    fn wheel(&mut self, WheelEvent { lines, x, y, mods }: WheelEvent) -> Vec<u8> {
+        if lines == 0 {
+            return Vec::new();
+        }
+        let repeat = lines.unsigned_abs().min(100) as usize;
+        if !mods.shift && matches!(self.terminal.is_mouse_tracking(), Ok(true)) {
+            let one = self
+                .encode_mouse(&MouseEvent {
+                    action: MouseAction::Press,
+                    button: Some(if lines < 0 {
+                        MouseButton::WheelUp
+                    } else {
+                        MouseButton::WheelDown
+                    }),
+                    x,
+                    y,
+                    mods,
+                })
+                .unwrap_or_default();
+            return one.repeat(repeat);
+        }
+        if !mods.shift
+            && matches!(self.terminal.mode(Mode::ALT_SCROLL), Ok(true))
+            && matches!(self.terminal.active_screen(), Ok(ActiveScreen::Alternate))
+        {
+            let press = KeyPress {
+                key: if lines < 0 { Key::Up } else { Key::Down },
+                mods,
+                text: None,
+            };
+            let one = self.encode_key(&press).unwrap_or_default();
+            return one.repeat(repeat);
+        }
+        self.scroll(Scroll::Lines(lines));
+        Vec::new()
+    }
+
+    fn scroll(&mut self, scroll: Scroll) {
+        let viewport = match scroll {
+            Scroll::Lines(n) => ScrollViewport::Delta(n as isize),
+            Scroll::Pages(n) => {
+                let page = self.terminal.rows().unwrap_or(1).saturating_sub(1).max(1);
+                ScrollViewport::Delta(n as isize * page as isize)
+            }
+            Scroll::Top => ScrollViewport::Top,
+            Scroll::Bottom => ScrollViewport::Bottom,
+        };
+        self.terminal.scroll_viewport(viewport);
+    }
+
+    fn select(&mut self, select: Select) -> Result<()> {
+        let point = |x: u16, y: u16| -> Result<Point> {
+            Ok(Point::Viewport(PointCoordinate {
+                x: x.min(self.terminal.cols()?.saturating_sub(1)),
+                y: u32::from(y.min(self.terminal.rows()?.saturating_sub(1))),
+            }))
+        };
+        let (here, anchor) = match select {
+            Select::Clear => {
+                self.anchor = None;
+                self.terminal.set_selection(None)?;
+                return Ok(());
+            }
+            Select::Start { x, y, unit } => {
+                let here = point(x, y)?;
+                let screen = self.terminal.active_screen()?;
+                self.anchor = Some((self.terminal.track_grid_ref(here)?, unit, screen));
+                self.terminal.set_selection(None)?;
+                if unit == SelectUnit::Cell {
+                    return Ok(());
+                }
+                (here, &self.anchor)
+            }
+            Select::Extend { x, y } => (point(x, y)?, &self.anchor),
+        };
+        let Some((anchor, unit, screen)) = anchor else {
+            return Ok(());
+        };
+        // A program switched screens since: the anchor means nothing here.
+        if self.terminal.active_screen()? != *screen {
+            return Ok(());
+        }
+        // Gone once its line has left the scrollback.
+        let Some(anchor) = anchor.snapshot(&self.terminal)? else {
+            return Ok(());
+        };
+        let a = span(&self.terminal, anchor, *unit)?;
+        let b = span(&self.terminal, self.terminal.grid_ref(here)?, *unit)?;
+        let order = |p: &PointCoordinate| (p.y, p.x);
+        let start = if order(&a[0]) <= order(&b[0]) {
+            a[0]
+        } else {
+            b[0]
+        };
+        let end = if order(&a[1]) >= order(&b[1]) {
+            a[1]
+        } else {
+            b[1]
+        };
+        let selection = Selection::new(
+            self.terminal.grid_ref(Point::Screen(start))?,
+            self.terminal.grid_ref(Point::Screen(end))?,
+            false,
+        );
+        self.terminal.set_selection(Some(&selection))?;
+        Ok(())
+    }
+
+    fn history_text(
+        &mut self,
+        back: u64,
+        count: usize,
+        styled: bool,
+        unwrap: bool,
+    ) -> Result<(String, u64)> {
+        let total = self.terminal.scrollbar()?.total;
+        let cols = self.terminal.cols()?;
+        if total == 0 || cols == 0 || count == 0 {
+            return Ok((String::new(), total));
+        }
+        let end = total.saturating_sub(1).saturating_sub(back);
+        let start = end.saturating_sub(count as u64 - 1);
+        let clamp = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
+        let sel = Selection::new(
+            self.terminal.grid_ref(Point::Screen(PointCoordinate {
+                x: 0,
+                y: clamp(start),
+            }))?,
+            self.terminal.grid_ref(Point::Screen(PointCoordinate {
+                x: cols - 1,
+                y: clamp(end),
+            }))?,
+            false,
+        );
+        let options = FormatOptions::new()
+            .with_emit_format(if styled { Format::Vt } else { Format::Plain })
+            .with_selection(&sel)
+            .with_unwrap(unwrap)
+            .with_trim(true);
+        let bytes = self.terminal.format_selection_alloc(None, options)?;
+        Ok((
+            bytes
+                .map(|b| String::from_utf8_lossy(&b).into_owned())
+                .unwrap_or_default(),
+            total,
+        ))
+    }
+
+    fn selected_text(&mut self) -> Result<Option<String>> {
+        let options = FormatOptions::new()
+            .with_emit_format(Format::Plain)
+            .with_unwrap(true)
+            .with_trim(true);
+        let bytes = self.terminal.format_selection_alloc(None, options)?;
+        Ok(bytes.map(|b| String::from_utf8_lossy(&b).into_owned()))
+    }
+
+    fn encode_mouse(&mut self, event: &MouseEvent) -> Result<Vec<u8>> {
+        let (cols, rows) = (self.terminal.cols()?, self.terminal.rows()?);
+        let (cell_width, cell_height) = (self.cell_px.0.max(1), self.cell_px.1.max(1));
+        let center = |cell: u16, count: u16, size: u32| {
+            let cell = u32::from(cell.min(count.saturating_sub(1)));
+            cell.saturating_mul(size).saturating_add(size / 2) as f32
+        };
+        let mut mods = key::Mods::empty();
+        mods.set(key::Mods::SHIFT, event.mods.shift);
+        mods.set(key::Mods::CTRL, event.mods.ctrl);
+        mods.set(key::Mods::ALT, event.mods.alt);
+        mods.set(key::Mods::SUPER, event.mods.logo);
+        let button = event.button.map(|b| match b {
+            MouseButton::Left => mouse::Button::Left,
+            MouseButton::Middle => mouse::Button::Middle,
+            MouseButton::Right => mouse::Button::Right,
+            MouseButton::WheelUp => mouse::Button::Four,
+            MouseButton::WheelDown => mouse::Button::Five,
+        });
+        let mut out = mouse::Event::new()?;
+        out.set_action(match event.action {
+            MouseAction::Press => mouse::Action::Press,
+            MouseAction::Release => mouse::Action::Release,
+            MouseAction::Motion => mouse::Action::Motion,
+        })
+        .set_button(button)
+        .set_mods(mods)
+        // The encoder uses the center pixel for pixel reporting and derives the cell for
+        // protocols that report columns and rows.
+        .set_position(mouse::Position {
+            x: center(event.x, cols, cell_width),
+            y: center(event.y, rows, cell_height),
+        });
+        let mut bytes = Vec::new();
+        self.mouse
+            .set_options_from_terminal(&self.terminal)
+            .set_size(mouse::EncoderSize {
+                screen_width: u32::from(cols).saturating_mul(cell_width),
+                screen_height: u32::from(rows).saturating_mul(cell_height),
+                cell_width,
+                cell_height,
+                padding_top: 0,
+                padding_bottom: 0,
+                padding_right: 0,
+                padding_left: 0,
+            })
+            .set_any_button_pressed(event.button.is_some() && event.action != MouseAction::Release)
+            .encode_to_vec(&out, &mut bytes)?;
+        Ok(bytes)
+    }
+
+    fn set_theme(&mut self, theme: Option<&Theme>) -> Result<()> {
+        let c = |c: Rgb| RgbColor {
+            r: c.0,
+            g: c.1,
+            b: c.2,
+        };
+        let Some(theme) = theme else {
+            self.terminal
+                .set_default_fg_color(None)?
+                .set_default_bg_color(None)?
+                .set_default_cursor_color(None)?
+                .set_default_color_palette(None)?;
+            self.render = RenderState::new()?;
+            return Ok(());
+        };
+        let mut palette = Palette::default();
+        for (slot, colour) in palette.0.iter_mut().zip(theme.ansi) {
+            *slot = c(colour);
+        }
+        self.terminal
+            .set_default_fg_color(Some(c(theme.foreground)))?
+            .set_default_bg_color(Some(c(theme.background)))?
+            .set_default_cursor_color(Some(c(theme.cursor)))?
+            .set_default_color_palette(Some(palette))?;
+        // The snapshot keeps the old palette until something else changes.
+        self.render = RenderState::new()?;
+        Ok(())
+    }
+
+    fn set_default_cursor(&mut self, style: ApiCursorStyle, blink: bool) -> Result<()> {
+        let style = match style {
+            ApiCursorStyle::Block => CursorStyle::Block,
+            ApiCursorStyle::Bar => CursorStyle::Bar,
+            ApiCursorStyle::Underline => CursorStyle::Underline,
+            ApiCursorStyle::Hollow => CursorStyle::BlockHollow,
+        };
+        self.terminal
+            .set_default_cursor_style(Some(style))?
+            .set_default_cursor_blink(Some(blink))?;
+        // DECSCUSR 0 selects the default now, rather than at the next reset.
+        self.terminal.vt_write(b"\x1b[0 q");
+        Ok(())
+    }
+
+    fn set_option_as_alt(&mut self, on: bool) {
+        self.option_as_alt = on;
+    }
+
+    fn take_bell(&mut self) -> bool {
+        self.bell.take()
+    }
+
+    fn take_clipboard(&mut self) -> Vec<String> {
+        std::mem::take(&mut *self.clipboard.borrow_mut())
+    }
+
+    fn bracketed_paste(&mut self) -> bool {
+        matches!(self.terminal.mode(Mode::BRACKETED_PASTE), Ok(true))
+    }
+
+    fn take_status(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.status)
+    }
+
+    fn focus_report(&mut self, focused: bool) -> Vec<u8> {
+        if !matches!(self.terminal.mode(Mode::FOCUS_EVENT), Ok(true)) {
+            return Vec::new();
+        }
+        if focused { b"\x1b[I" } else { b"\x1b[O" }.to_vec()
+    }
+
+    fn is_repainting(&self) -> bool {
+        matches!(self.terminal.mode(Mode::SYNC_OUTPUT), Ok(true))
+    }
+
+    fn encode_paste(&mut self, text: &str) -> Result<Vec<u8>> {
+        let bracketed = self.terminal.mode(Mode::BRACKETED_PASTE)?;
+        let mut data = text.as_bytes().to_vec();
+        // Room for the two six-byte bracket sequences.
+        let mut out = vec![0; data.len() + 16];
+        let written = paste::encode(&mut data, bracketed, &mut out)?;
+        out.truncate(written);
+        Ok(out)
+    }
+
+    fn screen(&mut self) -> Result<Screen> {
+        let bar = self.terminal.scrollbar()?;
+        // The colours in force, read from the terminal itself: the render
+        // snapshot only notices a program's colour change at its next redraw.
+        // A colour a program set, else the default a theme set, else standard
+        // black on white-on-black: never the snapshot's stale copy.
+        let effective_bg = self.terminal.bg_color().ok().flatten();
+        let effective_fg = self.terminal.fg_color().ok().flatten();
+        let theme_bg = self.terminal.default_bg_color().ok().flatten();
+        let theme_fg = self.terminal.default_fg_color().ok().flatten();
+        let default_bg = effective_bg.or(theme_bg).map_or(Rgb(0, 0, 0), rgb);
+        let default_fg = effective_fg.or(theme_fg).map_or(Rgb(255, 255, 255), rgb);
+        let snapshot = self.render.update(&self.terminal)?;
+        let cols = snapshot.cols()?;
+        let mut rows = Vec::with_capacity(snapshot.rows()? as usize);
+        let mut wrapped = Vec::with_capacity(snapshot.rows()? as usize);
+
+        let mut row_iter = self.row_iter.update(&snapshot)?;
+        while let Some(row) = row_iter.next() {
+            let mut cells = Vec::with_capacity(cols as usize);
+            let mut cell_iter = self.cell_iter.update(row)?;
+            while let Some(cell) = cell_iter.next() {
+                let style = cell.style()?;
+                let mut fg = cell.fg_color()?.map_or(default_fg, rgb);
+                let mut bg = cell.bg_color()?.map_or(default_bg, rgb);
+                if style.inverse {
+                    std::mem::swap(&mut fg, &mut bg);
+                }
+                let mut flags = 0;
+                if style.bold {
+                    flags |= BOLD;
+                }
+                if style.italic {
+                    flags |= ITALIC;
+                }
+                if style.underline != Underline::None {
+                    flags |= UNDERLINE;
+                }
+                if style.strikethrough {
+                    flags |= STRIKE;
+                }
+                if cell.raw_cell()?.wide()? == CellWide::Wide {
+                    flags |= WIDE;
+                }
+                if cell.is_selected()? {
+                    flags |= SELECTED;
+                }
+                if cell.raw_cell()?.has_hyperlink()? {
+                    flags |= HYPERLINK;
+                }
+                let mut text = String::new();
+                if !style.invisible && cell.graphemes_len()? > 0 {
+                    cell.graphemes_utf8(&mut text)?;
+                }
+                cells.push(Cell {
+                    text,
+                    fg,
+                    bg,
+                    flags,
+                });
+            }
+            rows.push(cells);
+            wrapped.push(row.raw_row()?.is_wrapped()?);
+        }
+
+        let cursor = if snapshot.cursor_visible()? {
+            snapshot
+                .cursor_viewport()?
+                .map(|c| Cursor { x: c.x, y: c.y })
+        } else {
+            None
+        };
+        let cursor_style = match snapshot.cursor_visual_style()? {
+            CursorVisualStyle::Bar => ApiCursorStyle::Bar,
+            CursorVisualStyle::Underline => ApiCursorStyle::Underline,
+            CursorVisualStyle::BlockHollow => ApiCursorStyle::Hollow,
+            _ => ApiCursorStyle::Block,
+        };
+        let cursor_blink = snapshot.cursor_blinking()?;
+        let images = self.placements()?;
+        let history = bar.total.saturating_sub(bar.len);
+        let alt_screen = matches!(self.terminal.active_screen(), Ok(ActiveScreen::Alternate));
+        let height = u32::from(self.terminal.rows().unwrap_or(0));
+        let marks = if alt_screen {
+            Vec::new()
+        } else {
+            self.prompts
+                .iter()
+                .filter_map(|p| {
+                    let at = p.at.point(PointSpace::Viewport).ok().flatten()?;
+                    // Rows past the viewport's end are reported, not refused.
+                    Some(PromptMark {
+                        row: u16::try_from(at.y).ok().filter(|_| at.y < height)?,
+                        exit: p.exit,
+                    })
+                })
+                .collect()
+        };
+        Ok(Screen {
+            cols,
+            rows,
+            wrapped,
+            cursor,
+            cursor_style,
+            cursor_blink,
+            images,
+            scroll: ScrollState {
+                history,
+                offset: history.saturating_sub(bar.offset),
+            },
+            background: default_bg,
+            foreground: default_fg,
+            mouse: self.terminal.is_mouse_tracking()?,
+            alt_screen,
+            marks,
+            input_start: if alt_screen { None } else { self.input_cell() },
+            cwd: self.cwd(),
+            last_exit: self.last_exit,
+            commands_finished: self.commands_finished,
+            // Programs choose this text; it ends up in window and tab titles.
+            title: self
+                .terminal
+                .title()?
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(200)
+                .collect(),
+        })
+    }
+
+    fn search(&mut self, query: &str, case_sensitive: bool, limit: usize) -> Result<Vec<Match>> {
+        let fold = |c: char| {
+            if case_sensitive {
+                c
+            } else {
+                c.to_lowercase().next().unwrap_or(c)
+            }
+        };
+        let needle: Vec<char> = query.chars().map(fold).collect();
+        if needle.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let total = self.terminal.scrollbar()?.total;
+        let cols = self.terminal.cols()?;
+        if total == 0 || cols == 0 {
+            return Ok(Vec::new());
+        }
+        let text = self.history_text(0, usize::MAX, false, false)?.0;
+        let mut found = Vec::new();
+        for (line, text) in text.split('\n').enumerate() {
+            let chars: Vec<char> = text.chars().map(fold).collect();
+            if chars.len() < needle.len() {
+                continue;
+            }
+            let mut at = 0;
+            while at + needle.len() <= chars.len() {
+                if chars[at..at + needle.len()] == needle[..] {
+                    found.push(Match {
+                        line: line as u64,
+                        start: at as u32,
+                        len: needle.len() as u32,
+                    });
+                    if found.len() >= limit {
+                        return Ok(found);
+                    }
+                    at += needle.len();
+                } else {
+                    at += 1;
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    fn hyperlink_at(&mut self, x: u16, y: u16) -> Result<Option<String>> {
+        const MAX_URI: usize = 8192;
+        let at = Point::Viewport(PointCoordinate {
+            x: x.min(self.terminal.cols()?.saturating_sub(1)),
+            y: u32::from(y.min(self.terminal.rows()?.saturating_sub(1))),
+        });
+        let cell = self.terminal.grid_ref(at)?;
+        let mut buf = vec![0u8; 2048];
+        let len = match cell.hyperlink_uri(&mut buf) {
+            Ok(len) => len,
+            Err(libghostty_vt::error::Error::OutOfSpace { required }) => {
+                buf = vec![0u8; required.min(1 << 20)];
+                cell.hyperlink_uri(&mut buf)?
+            }
+            Err(e) => return Err(e.into()),
+        };
+        buf.truncate(len);
+        // The address is chosen by the program that printed it. Past the length a URI may have,
+        // or with a control character in it, it is not a link we hand to anything.
+        let uri = String::from_utf8_lossy(&buf).into_owned();
+        Ok((len > 0 && len <= MAX_URI && !uri.chars().any(char::is_control)).then_some(uri))
+    }
+
+    fn encode_key(&mut self, press: &KeyPress) -> Result<Vec<u8>> {
+        if let Some(bytes) = self.line_edit_bytes(press) {
+            return Ok(bytes);
+        }
+        // Done here rather than by the encoder, whose own option-as-alt switch
+        // does not change what a Mac's composed text becomes.
+        if self.option_as_alt
+            && press.mods.alt
+            && !press.mods.ctrl
+            && !press.mods.logo
+            && let Key::Char(c) = press.key
+        {
+            let letter = if press.mods.shift {
+                c.to_ascii_uppercase()
+            } else {
+                c
+            };
+            let mut out = vec![0x1b];
+            out.extend_from_slice(letter.to_string().as_bytes());
+            return Ok(out);
+        }
+        let mut event = key::Event::new()?;
+        let mut mods = key::Mods::empty();
+        mods.set(key::Mods::SHIFT, press.mods.shift);
+        mods.set(key::Mods::CTRL, press.mods.ctrl);
+        mods.set(key::Mods::ALT, press.mods.alt);
+        mods.set(key::Mods::SUPER, press.mods.logo);
+        event
+            .set_action(key::Action::Press)
+            .set_key(physical(press.key))
+            .set_mods(mods);
+        if let Key::Char(c) = press.key {
+            event.set_unshifted_codepoint(c);
+        }
+        if let Some(text) = &press.text {
+            // The encoder derives control codes itself and must not be given them.
+            if !text.chars().any(char::is_control) {
+                if press.mods.shift {
+                    event.set_consumed_mods(key::Mods::SHIFT);
+                }
+                event.set_utf8(Some(text.as_str()));
+            }
+        }
+        let mut out = Vec::new();
+        self.encoder
+            .set_options_from_terminal(&self.terminal)
+            .encode_to_vec(&event, &mut out)?;
+        // Alt plus a character, in the legacy encoding (a keyboard protocol's answer, a CSI
+        // sequence, is kept). The encoder differs between platforms here (macOS drops the Alt of
+        // text, Linux prefixes the unshifted character), so it is decided once, here:
+        // - text the Mac composed (Option+b typing a symbol) is sent as typed, without ESC;
+        // - otherwise ESC and the typed character (Shift applied; the window's text for a shifted
+        //   symbol, else the key's own character, so a script's Alt+Shift+1 is ESC 1: the layout
+        //   is not known), or only the character when the program reset mode 1036;
+        // - with Ctrl, ESC and the control code (Shift does not change it, as in xterm).
+        if press.mods.alt
+            && !press.mods.logo
+            && self.other_keys.level() != 2
+            && !(out.len() > 2 && out.starts_with(b"\x1b["))
+            && let Key::Char(c) = press.key
+        {
+            let prefix = !matches!(self.terminal.mode(Mode::ALT_ESC_PREFIX), Ok(false));
+            let mut bytes = Vec::new();
+            if prefix {
+                bytes.push(0x1b);
+            }
+            if press.mods.ctrl {
+                if let Some(b) = ctrl_byte(c) {
+                    bytes.push(b);
+                    return Ok(bytes);
+                }
+            } else {
+                let own = if press.mods.shift {
+                    c.to_ascii_uppercase()
+                } else {
+                    c
+                };
+                let text = press
+                    .text
+                    .as_deref()
+                    .filter(|t| !t.is_empty() && !t.chars().any(char::is_control));
+                match text {
+                    Some(t) if !t.is_ascii() && t != own.to_string() && !self.option_as_alt => {
+                        return Ok(t.as_bytes().to_vec());
+                    }
+                    Some(t) if t.is_ascii() && t.len() == 1 => {
+                        bytes.extend_from_slice(t.as_bytes())
+                    }
+                    _ => bytes.extend_from_slice(own.to_string().as_bytes()),
+                }
+                return Ok(bytes);
+            }
+        }
+        // modifyOtherKeys level 2: a character key with ctrl/alt/super becomes CSI 27;mods;code ~.
+        // Skipped when the program uses the kitty protocol (the encoder already answered in CSI-u).
+        if self.other_keys.level() == 2
+            && let Key::Char(c) = press.key
+            && (press.mods.ctrl || press.mods.alt || press.mods.logo)
+            && !out.starts_with(b"\x1b[")
+        {
+            let mods = 1
+                + u32::from(press.mods.shift)
+                + 2 * u32::from(press.mods.alt)
+                + 4 * u32::from(press.mods.ctrl)
+                + 8 * u32::from(press.mods.logo);
+            return Ok(format!("\x1b[27;{mods};{}~", c as u32).into_bytes());
+        }
+        Ok(out)
+    }
+}
+
+/// The control code of Ctrl plus a character, as a terminal sends it.
+fn ctrl_byte(c: char) -> Option<u8> {
+    match c {
+        'a'..='z' => Some(c as u8 - b'a' + 1),
+        '[' => Some(0x1b),
+        '\\' => Some(0x1c),
+        ']' => Some(0x1d),
+        ' ' | '@' => Some(0),
+        '^' => Some(0x1e),
+        '_' => Some(0x1f),
+        '?' => Some(0x7f),
+        _ => None,
+    }
+}

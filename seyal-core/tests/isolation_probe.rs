@@ -1,0 +1,75 @@
+//! F09 step 3b: what isolation exists here is probed, reported in machine-readable form and in
+//! setup, and never overstated: managed callers are same-user whatever the host offers.
+mod common;
+
+use serde_json::json;
+use seyal_core::runtime::Runtime;
+
+#[test]
+fn core_info_reports_the_sandbox_probe_and_never_claims_managed_callers_are_isolated() {
+    let rt = Runtime::new();
+    let info = rt.call("core.info", json!({})).unwrap();
+    let iso = &info["isolation"];
+    // Same-user management is never isolation, on any platform.
+    assert_eq!(iso["managed_callers"], "same_uid_not_isolated");
+    assert_eq!(iso["os_isolated_callers"], "unsupported");
+    assert_eq!(iso["same_uid"]["status"], "not_isolated");
+    let sb = &iso["sandbox"];
+    let status = sb["status"].as_str().unwrap();
+    assert!(
+        ["available_for_children", "unsupported", "unverified"].contains(&status),
+        "{sb}"
+    );
+    assert!(sb["applies_to"].as_str().unwrap().contains("isolation.run"));
+    assert!(
+        sb["managed_callers"]
+            .as_str()
+            .unwrap()
+            .contains("not isolated")
+    );
+    // It agrees with the action that runs the mechanism.
+    let caps = rt.call("isolation.capabilities", json!({})).unwrap();
+    assert_eq!(
+        status == "available_for_children",
+        caps["supported"] == true,
+        "{sb} vs {caps}"
+    );
+    if status != "available_for_children" {
+        assert!(
+            sb["reason"].is_string(),
+            "an unavailable sandbox says why: {sb}"
+        );
+    }
+    if cfg!(target_os = "macos") || cfg!(target_os = "linux") {
+        assert_ne!(status, "unverified", "a supported platform is probed");
+        assert!(sb["mechanism"].is_string());
+    } else {
+        assert_eq!(status, "unverified");
+        assert!(sb["mechanism"].is_null());
+    }
+    // A grant's own view says the same.
+    let t = rt
+        .call(
+            "token.issue",
+            json!({"label": "t", "kind": "agent", "subject": "s", "scopes": ["read"], "ttl_secs": 60}),
+        )
+        .unwrap();
+    let view = rt.call("token.list", json!({})).unwrap();
+    assert_eq!(view[0]["isolation"], "same_uid_not_isolated");
+    let _ = t;
+}
+
+#[test]
+fn setup_tells_the_user_the_integrations_are_not_isolated() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+        .args(["setup", "no-such-agent"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("isolation:")
+            && text.contains("not isolated from it")
+            && text.contains("OS sandbox"),
+        "{text}"
+    );
+}

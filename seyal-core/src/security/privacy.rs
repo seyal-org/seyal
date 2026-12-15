@@ -1,0 +1,437 @@
+//! Privacy and safety controls: no telemetry, redaction config, export/delete (SEC-006),
+//! clipboard policy and link validation (CORE-022), token revocation by subject (REMOTE-009).
+
+use crate::sync::LockExt;
+use std::sync::Arc;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::runtime::{CallResult, Runtime, err, params};
+
+const MAX_PATTERNS: usize = 32;
+/// Shortest accepted ASCII pattern: one to three letters would mask ordinary words everywhere.
+const MIN_PATTERN: usize = 4;
+
+/// A pattern is long enough to be a secret rather than a letter: at least [`MIN_PATTERN`]
+/// characters, or any non-ASCII character (a lone `ß` or emoji does not mangle English text).
+fn pattern_ok(p: &str) -> bool {
+    // Something a person can see: not only whitespace, control or zero-width characters.
+    let visible = p.chars().any(|c| {
+        !c.is_whitespace() && !c.is_control() && !crate::runtime::scripting::is_invisible(c)
+    });
+    visible && (p.chars().count() >= MIN_PATTERN || !p.is_ascii())
+}
+const MAX_CLIPBOARD: usize = 1024 * 1024;
+
+pub(crate) fn load(dir: Option<&std::path::Path>) -> Vec<String> {
+    dir.and_then(|d| std::fs::read(d.join("privacy.json")).ok())
+        .and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| !p.is_empty() && p.len() <= 128)
+        .take(MAX_PATTERNS)
+        .collect()
+}
+
+/// Checks a link for opening: only http, https and file, no control characters, bounded length.
+pub(crate) fn validate_link(url: &str) -> Result<&'static str, String> {
+    if url.is_empty() || url.len() > 4096 {
+        return Err("link must be 1..4096 characters".into());
+    }
+    if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("link contains whitespace or control characters".into());
+    }
+    let Some((scheme, rest)) = url.split_once(':') else {
+        return Err("link has no scheme".into());
+    };
+    let scheme = match scheme.to_ascii_lowercase().as_str() {
+        "http" => "http",
+        "https" => "https",
+        "file" => "file",
+        other => {
+            return Err(format!(
+                "scheme {other:?} is not allowed (http, https, file only)"
+            ));
+        }
+    };
+    if !rest.starts_with("//") {
+        return Err("link must be scheme://...".into());
+    }
+    if scheme != "file" && rest.trim_start_matches('/').is_empty() {
+        return Err("link has no host".into());
+    }
+    Ok(scheme)
+}
+
+impl Runtime {
+    /// The configured redaction patterns. A poisoned lock still yields the list: redaction must
+    /// keep working after an unrelated panic, and no lock is held while text is processed.
+    pub(crate) fn redactions(&self) -> Vec<String> {
+        self.st
+            .redact
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Built-in secret masking plus the configured patterns (case-insensitive, any text).
+    pub fn redact_text(&self, text: &str) -> String {
+        crate::runtime::scripting::mask_literals(
+            &crate::redact::redact(text),
+            &self.redactions(),
+            "***",
+        )
+    }
+
+    /// One string through the same masking as `redact_value`.
+    pub(crate) fn scrub_text(&self, s: &str) -> String {
+        self.redact_text(&crate::redact::scrub(s, &[]))
+    }
+
+    /// Masks secrets in any JSON: values under secret-named keys, credential-shaped strings
+    /// (`key=value`, `sk-...`, tokens, private keys) and the configured literals. Depth is
+    /// bounded; nothing here can fail.
+    pub(crate) fn redact_value(&self, v: &Value) -> Value {
+        let literals = self.redactions();
+        fn go(rt: &Runtime, literals: &[String], v: &Value, depth: usize) -> Value {
+            if depth > 12 {
+                return json!("[truncated]");
+            }
+            match v {
+                Value::String(s) => {
+                    // Credential shapes first, then the configured literals (masked as `***`).
+                    let _ = literals;
+                    json!(rt.redact_text(&crate::redact::scrub(s, &[])))
+                }
+                Value::Array(a) => {
+                    Value::Array(a.iter().map(|x| go(rt, literals, x, depth + 1)).collect())
+                }
+                Value::Object(o) => Value::Object(
+                    o.iter()
+                        .map(|(k, x)| {
+                            let nv = if crate::work::secret_key(k) && x.is_string() {
+                                json!("[redacted]")
+                            } else {
+                                go(rt, literals, x, depth + 1)
+                            };
+                            (k.clone(), nv)
+                        })
+                        .collect(),
+                ),
+                other => other.clone(),
+            }
+        }
+        go(self, &literals, v, 0)
+    }
+
+    pub(crate) fn privacy_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
+        match m {
+            "privacy.config" => {
+                #[derive(Deserialize)]
+                struct A {
+                    redact: Option<Vec<String>>,
+                }
+                let a: A = params(p)?;
+                if let Some(list) = a.redact {
+                    if list.len() > MAX_PATTERNS
+                        || list.iter().any(|x| !pattern_ok(x) || x.len() > 128)
+                    {
+                        return Err(err(
+                            "invalid_params",
+                            format!(
+                                "up to 32 patterns of {MIN_PATTERN}..128 characters (a shorter one would mangle ordinary text)"
+                            ),
+                        ));
+                    }
+                    if let Some(d) = &self.st.dir {
+                        let body = serde_json::to_vec(&list).unwrap_or_default();
+                        crate::private::write(&d.join("privacy.json"), &body)
+                            .map_err(|e| err("internal", e.to_string()))?;
+                    }
+                    crate::redact::set_panic_literals(list.clone());
+                    *self.st.redact.lock().unwrap_or_else(|e| e.into_inner()) = list;
+                }
+                Ok(json!({"telemetry": false, "redact": self.redactions(),
+                    "applies_to": ["privacy.export", "work receipts and exports through redact_text", "logs"],
+                    "builtin": "key=value secrets and syt_ tokens are always masked"}))
+            }
+            "privacy.export" => {
+                let settings = self.settings.locked().values.clone();
+                let jobs: Vec<Value> = self
+                    .jobs
+                    .locked()
+                    .map
+                    .iter()
+                    .map(|(k, j)| {
+                        let g = j.0.locked();
+                        json!({"job": k, "command": crate::jobs::command_line(&g.argv), "exit": g.exit, "signal": g.signal})
+                    })
+                    .collect();
+                let tokens = self.call("token.list", json!({})).unwrap_or(Value::Null);
+                let out = json!({"schema": 1, "telemetry": false,
+                    "settings": settings, "layout": *self.model.locked(),
+                    "jobs": jobs, "tokens": tokens, "work": self.work.locked().export(),
+                    "keybindings": self.st.keys.lock().unwrap_or_else(|e| e.into_inner()).export(&self.key_prefixes())});
+                Ok(self.redact_value(&out))
+            }
+            "privacy.delete" => {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct A {
+                    what: Vec<String>,
+                    confirm: Option<String>,
+                }
+                let a: A = params(p)?;
+                if a.confirm.as_deref() != Some("delete") {
+                    return Err(err(
+                        "confirm_required",
+                        "this deletes stored data; repeat with confirm:\"delete\"",
+                    ));
+                }
+                let mut done = vec![];
+                let mut failed: Vec<Value> = vec![];
+                for w in &a.what {
+                    // A step that could not remove something says so; it is never counted as done.
+                    let mut problems: Vec<String> = vec![];
+                    match w.as_str() {
+                        "settings" => {
+                            let mut s = self.settings.locked();
+                            s.values.clear();
+                            s.save();
+                            if let Some(why) = &s.store.frozen {
+                                problems.push(format!(
+                                    "settings: store frozen ({}); the file is unchanged until restart",
+                                    crate::store_schema::frozen_reason_code(why)
+                                ));
+                            }
+                        }
+                        "layout" => {
+                            // Frozen first, under the layout write lock (see `core.stop discard`).
+                            let _writes = self.save_written.locked();
+                            self.st.persist.locked().frozen = Some("deleted".into());
+                            if let Some(f) = &self.state_file {
+                                let _ = std::fs::remove_file(f);
+                            }
+                        }
+                        "jobs" => {
+                            let mut j = self.jobs.locked();
+                            j.map.retain(|_, v| v.0.locked().finished.is_none());
+                            // The on-disk logs go with the jobs (F09): deleting is not just
+                            // forgetting. Every spool file but a running job's, including files set
+                            // aside as corrupt (they may hold output from before masking).
+                            if let Some(d) = j.spool_dir.clone() {
+                                let running: std::collections::HashSet<String> =
+                                    j.map.keys().cloned().collect();
+                                problems.extend(crate::job_spool::purge(&d, &running));
+                            }
+                        }
+                        "history" => {
+                            if let Some(d) = &self.st.dir
+                                && let Err(e) =
+                                    std::fs::remove_dir_all(d.join("more").join("history"))
+                                && e.kind() != std::io::ErrorKind::NotFound
+                            {
+                                problems.push(format!("history: {e}"));
+                            }
+                        }
+                        "tokens" => {
+                            self.call("token.revoke_subject", json!({"subject": "*"}))?;
+                        }
+                        "keybindings" => {
+                            self.keys_call("keys.reset", json!({}))?;
+                            if let Some(why) = &self.st.keys.locked().frozen {
+                                problems.push(format!(
+                                    "keybindings: store frozen ({}); the file is unchanged until restart",
+                                    crate::store_schema::frozen_reason_code(why)
+                                ));
+                            }
+                        }
+                        "work_records" | "receipts" | "tasks" | "artifacts" | "attachments" => {
+                            let mut s = self.work.locked();
+                            s.purge(w).map_err(crate::work_api::we)?;
+                            s.save();
+                            if let Some(why) = &s.store.frozen {
+                                problems.push(format!(
+                                    "{w}: store frozen ({}); the file is unchanged until restart",
+                                    crate::store_schema::frozen_reason_code(why)
+                                ));
+                            }
+                        }
+                        other => {
+                            return Err(err(
+                                "invalid_params",
+                                format!(
+                                    "cannot delete {other:?}; use settings, layout, jobs, history, tokens, keybindings, work_records, receipts, tasks, artifacts or attachments"
+                                ),
+                            ));
+                        }
+                    }
+                    // Deleted data is gone from disk before the reply (these two stores saved
+                    // under their locks above; the writer is called here, with none held).
+                    self.flush_stores();
+                    // A write the disk refused leaves the data on disk: the reply says so.
+                    let refused = match w.as_str() {
+                        "settings" => self.settings.locked().store.write_error.clone(),
+                        "work_records" | "receipts" | "tasks" | "artifacts" | "attachments" => {
+                            self.work.locked().store.write_error.clone()
+                        }
+                        _ => None,
+                    };
+                    if let Some(kind) = refused {
+                        problems.push(format!(
+                            "{w}: could not be written ({kind}); the data is still on disk until a retry succeeds"
+                        ));
+                    }
+                    if problems.is_empty() {
+                        done.push(w.clone());
+                    } else {
+                        failed.push(json!({"what": w, "problems": problems}));
+                    }
+                }
+                Ok(json!({"deleted": done, "failed": failed, "complete": failed.is_empty()}))
+            }
+            "clipboard.write" => {
+                #[derive(Deserialize)]
+                struct A {
+                    text: String,
+                    origin: Option<String>,
+                }
+                let a: A = params(p)?;
+                if !crate::access::clipboard_allowed(&crate::access::current(), "write") {
+                    return Err(err(
+                        "denied",
+                        "clipboard write is off for this grant; a person enables it when issuing the grant (token.issue clipboard)",
+                    ));
+                }
+                // A grant is an agent, not the person at the keyboard: whatever origin it claims,
+                // its writes are held to the remote-origin rule (clipboard.remote_write).
+                let granted = crate::access::current().token.is_some();
+                let remote = match a.origin.as_deref().unwrap_or("local") {
+                    "local" if granted => true,
+                    "local" => false,
+                    "remote" => true,
+                    _ => return Err(err("invalid_params", "origin must be local or remote")),
+                };
+                self.clipboard_apply(&a.text, remote, None)
+            }
+            "link.validate" => {
+                #[derive(Deserialize)]
+                struct A {
+                    url: String,
+                }
+                let a: A = params(p)?;
+                Ok(match validate_link(&a.url) {
+                    Ok(s) => json!({"valid": true, "scheme": s}),
+                    Err(e) => json!({"valid": false, "reason": e}),
+                })
+            }
+            "token.revoke_subject" => {
+                #[derive(Deserialize)]
+                struct A {
+                    subject: String,
+                }
+                let a: A = params(p)?;
+                let (ids, persisted) = {
+                    let mut t = self.tokens();
+                    let ids = t.revoke_subject_ids(&a.subject);
+                    (ids, t.durable())
+                };
+                let stopped = self.stop_work_of(&ids);
+                let n = ids.len();
+                self.emit(
+                    "token.revoked",
+                    json!({"subject": a.subject, "count": n, "stopped": stopped}),
+                );
+                Ok(json!({"revoked": n, "stopped": stopped, "persisted": persisted}))
+            }
+            other => Err(err("unknown_method", format!("no action {other}"))),
+        }
+    }
+}
+
+impl Runtime {
+    /// The one clipboard policy: remote origins (including a program's OSC 52 request) are
+    /// denied unless `clipboard.remote_write`; text is capped at 1 MiB.
+    pub(crate) fn clipboard_apply(
+        &self,
+        text: &str,
+        remote: bool,
+        session: Option<&str>,
+    ) -> CallResult {
+        // The one place text reaches the clipboard: a caller holding a grant needs the write
+        // direction here whatever action it came through (selection copy, copy mode, a request).
+        if !crate::access::clipboard_allowed(&crate::access::current(), "write") {
+            return Err(err(
+                "denied",
+                "clipboard write is off for this grant; a person enables it when issuing the grant (token.issue clipboard)",
+            ));
+        }
+        let allowed = self
+            .settings
+            .locked()
+            .get("clipboard.remote_write")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if remote && !allowed {
+            self.emit(
+                "clipboard.denied",
+                json!({"origin": "remote", "bytes": text.len(), "session": session}),
+            );
+            return Err(err(
+                "denied",
+                "clipboard writes from a remote origin are off; set clipboard.remote_write to allow",
+            ));
+        }
+        if text.len() > MAX_CLIPBOARD {
+            return Err(err("invalid_params", "clipboard text over 1 MiB"));
+        }
+        *self.st.clipboard.locked() = Some(text.to_owned());
+        self.emit(
+            "clipboard.written",
+            json!({"origin": if remote {"remote"} else {"local"}, "bytes": text.len(), "session": session}),
+        );
+        Ok(json!({"written": true, "bytes": text.len()}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_link;
+
+    #[test]
+    fn redaction_survives_a_poisoned_lock() {
+        let rt = crate::runtime::Runtime::new();
+        rt.call("privacy.config", serde_json::json!({"redact": ["hunter2"]}))
+            .unwrap();
+        let rt2 = rt.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = rt2.st.redact.lock().unwrap();
+            panic!("poison the redaction lock");
+        })
+        .join();
+        assert!(rt.st.redact.is_poisoned());
+        assert_eq!(rt.redact_text("my HUNTER2 here"), "my *** here");
+        rt.call("privacy.config", serde_json::json!({"redact": ["xxxx"]}))
+            .unwrap();
+    }
+
+    #[test]
+    fn only_web_and_file_links_pass() {
+        assert_eq!(validate_link("https://example.com/a?b=1"), Ok("https"));
+        assert_eq!(validate_link("HTTP://x.y"), Ok("http"));
+        assert_eq!(validate_link("file:///tmp/a.txt"), Ok("file"));
+        for bad in [
+            "javascript:alert(1)",
+            "ssh://h",
+            "https://",
+            "example.com",
+            "http://a b",
+            "data:text/html,x",
+            "https:/x",
+            "",
+        ] {
+            assert!(validate_link(bad).is_err(), "{bad}");
+        }
+    }
+}

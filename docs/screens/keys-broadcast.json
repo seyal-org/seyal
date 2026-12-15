@@ -1,0 +1,13 @@
+[
+  {"key":"Cmd+D"},
+  {"wait_ms":300},
+  {"key":"Cmd+Shift+D"},
+  {"wait_ms":300},
+  {"assert_views":3},
+  {"key":"Cmd+Alt+I"},
+  {"type":"text","session":"focused","text":"echo hello-all\n"},
+  {"wait_ms":400},
+  {"snapshot":"docs/screens/keys/broadcast-on.png"},
+  {"key":"Cmd+Alt+I"},
+  {"snapshot":"docs/screens/keys/broadcast-off.png"}
+]

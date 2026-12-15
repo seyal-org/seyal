@@ -1,0 +1,384 @@
+//! Owner-only storage (SEC-001): every directory Seyal creates for its own data is 0700 and
+//! every file 0600, regardless of the process umask. Writers go through here so the rule has one
+//! home and one test (`tests/sec_core.rs`).
+
+use std::{
+    io::Write,
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+};
+
+/// Creates `dir` and any missing parents with mode 0700. An existing directory is left alone.
+pub fn create_dir(dir: &Path) -> std::io::Result<()> {
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+}
+
+/// Removes group/other access from a directory we own (never one owned by someone else, and
+/// never called on shared locations such as the temp dir).
+pub fn tighten_dir(dir: &Path) -> std::io::Result<()> {
+    let m = std::fs::metadata(dir)?;
+    // SAFETY: getuid has no preconditions.
+    if m.is_dir() && m.uid() == unsafe { libc::getuid() } && m.mode() & 0o077 != 0 {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+/// The largest state file read whole (a larger one is treated as unreadable and left untouched).
+pub const MAX_STATE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// A point in an atomic write where a fault can be injected (F11). The order is the order of
+/// the steps: create the temp file, write it, sync it, rename it over the target, sync the
+/// directory, and remove the temp file after a failure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Create,
+    Write,
+    Sync,
+    Rename,
+    DirSync,
+    Cleanup,
+}
+
+/// What an injected fault does at a [`Step`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// The step fails with this error kind (disk full, permission denied, I/O error ...). The
+    /// writer cleans up as it does for a real failure. At `Write` half of the bytes are written
+    /// first (a short write); at `Cleanup` the temp file is left behind.
+    Fail(std::io::ErrorKind),
+    /// The process dies at this step: it returns at once and leaves exactly what a real crash
+    /// would leave on disk (no cleanup).
+    Crash,
+}
+
+/// The seam at every persistence boundary. The default is no faults; tests pass their own.
+pub trait Inject {
+    /// The fault to apply at `step` of a write to `target`, if any.
+    fn at(&self, step: Step, target: &Path) -> Option<Fault>;
+    /// A forced temp-name suffix for creation attempt `attempt` (tests use it to collide with a
+    /// planted file); `None` picks an unpredictable one.
+    fn temp_suffix(&self, _attempt: u32) -> Option<String> {
+        None
+    }
+}
+
+/// No faults.
+pub struct Healthy;
+
+impl Inject for Healthy {
+    fn at(&self, _step: Step, _target: &Path) -> Option<Fault> {
+        None
+    }
+}
+
+/// Writes `bytes` to `path` through a private temp file and an atomic rename, mode 0600.
+pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_injected(path, bytes, false, &Healthy)
+}
+
+/// Like [`write`], and durable: the temp file is synced before the rename and the directory after
+/// it, so a crash leaves either the old or the new content, never a lost update.
+pub fn write_durable(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_injected(path, bytes, true, &Healthy)
+}
+
+/// Temp files of writes in flight in this process (never swept as stale).
+static IN_FLIGHT: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const TEMP_TAG: &str = ".tmp-";
+const MAX_CREATE_ATTEMPTS: u32 = 8;
+
+fn temp_prefix(path: &Path) -> std::ffi::OsString {
+    let mut p = std::ffi::OsString::from(".");
+    p.push(path.file_name().unwrap_or_default());
+    p.push(TEMP_TAG);
+    p
+}
+
+/// The temp file removes itself unless the write committed or the process "crashed".
+struct Tmp<'a> {
+    path: PathBuf,
+    target: &'a Path,
+    inject: &'a dyn Inject,
+    armed: bool,
+}
+
+impl Tmp<'_> {
+    /// Applies an injected fault at `step`, if any.
+    fn gate(&mut self, step: Step) -> std::io::Result<()> {
+        match self.inject.at(step, self.target) {
+            None => Ok(()),
+            Some(Fault::Fail(kind)) => Err(std::io::Error::new(
+                kind,
+                format!("injected fault at {step:?}"),
+            )),
+            Some(Fault::Crash) => {
+                self.armed = false;
+                Err(std::io::Error::other(format!("injected crash at {step:?}")))
+            }
+        }
+    }
+}
+
+impl Drop for Tmp<'_> {
+    fn drop(&mut self) {
+        if self.armed && self.inject.at(Step::Cleanup, self.target).is_none() {
+            let _ = std::fs::remove_file(&self.path);
+        }
+        if let Ok(mut v) = IN_FLIGHT.lock() {
+            v.retain(|p| p != &self.path);
+        }
+    }
+}
+
+/// Creates the temp file next to `path`: exclusive (`O_EXCL`, so a planted file or symlink of the
+/// same name is never opened or followed), mode 0600, an unpredictable name unique per writer.
+fn create_temp<'a>(
+    path: &'a Path,
+    inject: &'a dyn Inject,
+) -> std::io::Result<(std::fs::File, Tmp<'a>)> {
+    for attempt in 0..MAX_CREATE_ATTEMPTS {
+        let suffix = inject.temp_suffix(attempt).unwrap_or_else(|| {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.subsec_nanos());
+            let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            format!("{}-{seq}-{nanos:x}", std::process::id())
+        });
+        let mut name = temp_prefix(path);
+        name.push(suffix);
+        let tmp = path.with_file_name(name);
+        // Listed as in flight before it exists, so a sweep can never see it unlisted.
+        if let Ok(mut v) = IN_FLIGHT.lock() {
+            v.push(tmp.clone());
+        }
+        let opened = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&tmp);
+        if opened.is_err()
+            && let Ok(mut v) = IN_FLIGHT.lock()
+        {
+            v.retain(|p| p != &tmp);
+        }
+        match opened {
+            Ok(f) => {
+                let t = Tmp {
+                    path: tmp,
+                    target: path,
+                    inject,
+                    armed: true,
+                };
+                return Ok((f, t));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "no free temporary file name",
+    ))
+}
+
+/// The atomic write with the fault seam. On any error the target holds its previous complete
+/// content (or the new complete content when the error is from the final directory sync, after
+/// the rename), and the temp file is removed. `path` is replaced as a name: a symlink there is
+/// replaced, never followed.
+pub fn write_injected(
+    path: &Path,
+    bytes: &[u8],
+    durable: bool,
+    inject: &dyn Inject,
+) -> std::io::Result<()> {
+    write_full(path, bytes, durable, 0o600, inject)
+}
+
+/// Durable atomic write of a file that must end up with `mode` (a user's own file whose mode is
+/// kept). The temp file is private until it has its final content and mode.
+pub fn write_durable_mode(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
+    write_full(path, bytes, true, mode, &Healthy)
+}
+
+fn write_full(
+    path: &Path,
+    bytes: &[u8],
+    durable: bool,
+    mode: u32,
+    inject: &dyn Inject,
+) -> std::io::Result<()> {
+    if let Some(d) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        create_dir(d)?;
+    }
+    let mut tmp_guard_slot: Option<Tmp<'_>> = None;
+    let r = (|| {
+        if let Some(f) = inject.at(Step::Create, path) {
+            return Err(match f {
+                Fault::Fail(kind) => std::io::Error::new(kind, "injected fault at Create"),
+                Fault::Crash => std::io::Error::other("injected crash at Create"),
+            });
+        }
+        let (mut f, tmp) = create_temp(path, inject)?;
+        let tmp = tmp_guard_slot.insert(tmp);
+        match inject.at(Step::Write, path) {
+            Some(Fault::Fail(kind)) => {
+                let _ = f.write_all(&bytes[..bytes.len() / 2]);
+                return Err(std::io::Error::new(kind, "injected fault at Write"));
+            }
+            Some(Fault::Crash) => {
+                let _ = f.write_all(&bytes[..bytes.len() / 2]);
+                tmp.armed = false;
+                return Err(std::io::Error::other("injected crash at Write"));
+            }
+            None => f.write_all(bytes)?,
+        }
+        if mode != 0o600 {
+            f.set_permissions(std::fs::Permissions::from_mode(mode))?;
+        }
+        if durable {
+            tmp.gate(Step::Sync)?;
+            f.sync_all()?;
+        }
+        drop(f);
+        tmp.gate(Step::Rename)?;
+        std::fs::rename(&tmp.path, path)?;
+        // Committed: the temp name is gone, nothing is left to clean up.
+        tmp.armed = false;
+        if durable {
+            let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
+            match inject.at(Step::DirSync, path) {
+                Some(Fault::Fail(kind)) => {
+                    return Err(std::io::Error::new(
+                        kind,
+                        "injected fault at DirSync (the new content is in place, not yet durable)",
+                    ));
+                }
+                Some(Fault::Crash) => {
+                    return Err(std::io::Error::other("injected crash at DirSync"));
+                }
+                None => {}
+            }
+            std::fs::File::open(dir.unwrap_or(Path::new(".")))?.sync_all()?;
+        }
+        Ok(())
+    })();
+    drop(tmp_guard_slot);
+    r
+}
+
+/// Reads at most `max` bytes of `path`; a larger file is an `InvalidData` error (it is never
+/// read whole), so a hostile or runaway state file cannot exhaust memory.
+pub fn read_bounded(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let f = std::fs::File::open(path)?;
+    let mut buf = Vec::new();
+    f.take(max.saturating_add(1)).read_to_end(&mut buf)?;
+    if buf.len() as u64 > max {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("{} is larger than {max} bytes", path.display()),
+        ));
+    }
+    Ok(buf)
+}
+
+/// Removes temp files a crashed writer left next to `path` (same file name, `.tmp-<pid>-...`),
+/// skipping this process's writes in flight and those of a live process. Returns how many.
+pub fn sweep_temps(path: &Path) -> usize {
+    match path.parent() {
+        Some(dir) => sweep(dir, Some(&temp_prefix(path))),
+        None => 0,
+    }
+}
+
+/// Like [`sweep_temps`], for every file of `dir` written through this module. Only for a
+/// directory that holds nothing but such files' own temps (the job spool).
+pub(crate) fn sweep_temps_in(dir: &Path) -> usize {
+    sweep(dir, None)
+}
+
+fn sweep(dir: &Path, prefix: Option<&std::ffi::OsStr>) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut n = 0;
+    for e in rd.flatten() {
+        let name = e.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let rest = match prefix.and_then(|p| p.to_str()) {
+            Some(p) => name.strip_prefix(p),
+            None => name
+                .strip_prefix('.')
+                .and_then(|n| n.split_once(TEMP_TAG))
+                .map(|(_, rest)| rest),
+        };
+        let Some(rest) = rest else { continue };
+        let Some(pid) = rest.split('-').next().and_then(|p| p.parse::<i32>().ok()) else {
+            continue;
+        };
+        // Never judge pid 0 or a negative number (kill(0) / kill(-1) address groups).
+        if pid <= 0 {
+            continue;
+        }
+        let p = e.path();
+        let ours = pid == std::process::id() as i32;
+        if !ours && pid_alive(pid) {
+            continue;
+        }
+        // The in-flight list is checked under its lock at the moment of removal, so a temp this
+        // process creates while the directory is being listed is never taken.
+        let Ok(busy) = IN_FLIGHT.lock() else { continue };
+        if busy.contains(&p) {
+            continue;
+        }
+        if std::fs::remove_file(&p).is_ok() {
+            n += 1;
+        }
+    }
+    n
+}
+
+fn pid_alive(pid: i32) -> bool {
+    // SAFETY: kill with signal 0 only checks that the process exists (EPERM: it exists, owned by
+    // another user); no memory is involved.
+    unsafe {
+        libc::kill(pid, 0) == 0
+            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+}
+
+/// Sets `path` aside under a unique `<path>.<tag>-<secs>-<n>` name, never replacing an existing
+/// file, so earlier quarantined copies are kept. A failure leaves the original where it was.
+pub fn set_aside(path: &Path, tag: &str) -> std::io::Result<PathBuf> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    for n in 0..1000u32 {
+        let mut name = path.as_os_str().to_owned();
+        name.push(format!(".{tag}-{stamp}-{n}"));
+        let to = PathBuf::from(name);
+        // Single owner of the state directory: a name that is free now stays free until the
+        // rename. rename(2) moves a symlink as a name and never follows it.
+        if std::fs::symlink_metadata(&to).is_err() {
+            std::fs::rename(path, &to)?;
+            return Ok(to);
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "no free quarantine name",
+    ))
+}
+
+/// `bytes` random bytes from the OS, as lowercase hex.
+pub fn random_hex(bytes: usize) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut b = vec![0u8; bytes];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}

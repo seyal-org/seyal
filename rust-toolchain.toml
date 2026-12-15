@@ -1,4 +1,6 @@
+# Pinned so a clean checkout builds with the toolchain the baselines were measured on
+# (docs/baseline-perf.md). Raise it deliberately, with a rebuilt baseline, never implicitly.
 [toolchain]
-channel = "1.98.0"
+channel = "1.100.1"
 profile = "minimal"
 components = ["rustfmt", "clippy"]

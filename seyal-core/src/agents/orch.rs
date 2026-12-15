@@ -1,0 +1,436 @@
+//! Delegation, subagent aggregation, rollups and the agent inbox
+//! (AGT-021, AGT-024, AGT-025, AGT-039, AGT-040, AGT-044).
+//!
+//! A child finishing never completes its parent: the parent's own state is only ever what the
+//! parent shows. Unread completion, observed state and a delegated task's reported result are
+//! three independent facts and are kept in separate fields.
+
+use crate::sync::LockExt;
+use std::{collections::BTreeMap, sync::Arc};
+
+use serde_json::{Value, json};
+
+use super::{Task, manifest::redact, now_ms, req_str, sanitize};
+use crate::runtime::{CallResult, Runtime, err};
+
+pub(super) const MAX_DEPTH: usize = 3;
+pub(super) const MAX_FANOUT: usize = 8;
+pub(super) const MAX_TASKS: usize = 256;
+
+fn counts(states: &[String]) -> Value {
+    let mut c: BTreeMap<&str, u64> = ["blocked", "working", "idle", "done", "unknown"]
+        .into_iter()
+        .map(|k| (k, 0))
+        .collect();
+    for s in states {
+        *c.entry(match s.as_str() {
+            "blocked" => "blocked",
+            "working" => "working",
+            "idle" => "idle",
+            "done" => "done",
+            _ => "unknown",
+        })
+        .or_default() += 1;
+    }
+    json!(c)
+}
+
+impl Runtime {
+    pub(crate) fn orch_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
+        Some(match m {
+            "agent.delegate" => self.x_delegate(p),
+            "agent.delegation" => self.x_delegation(p),
+            "agent.delegation_result" => self.x_delegation_result(p),
+            "agent.children" => self.x_children(p),
+            "agent.rollup" => self.x_rollup(p),
+            "agent.inbox" => self.x_inbox(),
+            "agent.settle" => self.x_settle(p, true),
+            "agent.mark_unread" => self.x_settle(p, false),
+            "agent.snooze" => self.x_snooze(p),
+            _ => return None,
+        })
+    }
+
+    pub(super) fn depth_of(&self, name: &str) -> usize {
+        let a = self.agents.locked();
+        let (mut d, mut cur) = (0, name.to_string());
+        while let Some(par) = a.get(&cur).and_then(|x| x.parent.clone()) {
+            d += 1;
+            cur = par;
+            if d > 32 {
+                break;
+            }
+        }
+        d
+    }
+
+    fn x_delegate(self: &Arc<Self>, p: &Value) -> CallResult {
+        let parent = req_str(p, "parent")?;
+        let name = req_str(p, "name")?;
+        let (_, parent_session) = self.x_guard(parent, p["holder"].as_str())?;
+        let depth = self.depth_of(parent) + 1;
+        if depth > MAX_DEPTH {
+            return Err(err(
+                "limit_depth",
+                format!("delegation depth is limited to {MAX_DEPTH}"),
+            ));
+        }
+        let fan = self
+            .agents
+            .locked()
+            .values()
+            .filter(|a| a.parent.as_deref() == Some(parent))
+            .count();
+        if fan >= MAX_FANOUT {
+            return Err(err(
+                "limit_fanout",
+                format!("an agent may have at most {MAX_FANOUT} children"),
+            ));
+        }
+        if self.x_inner(|i| i.tasks.len()) >= MAX_TASKS {
+            return Err(err("busy", "too many delegation tasks"));
+        }
+        let mut sp = json!({"name": name, "kind": p["kind"], "parent": parent});
+        for k in ["argv", "workspace", "role", "lifetime"] {
+            if !p[k].is_null() {
+                sp[k] = p[k].clone();
+            }
+        }
+        let launched = self.ext_call("agent.start", sp)?;
+        let child_session = req_str(&launched, "session")?;
+        let id = self.x_inner(|i| {
+            i.next_task += 1;
+            let id = format!("t{}", i.next_task);
+            i.tasks.insert(
+                id.clone(),
+                Task {
+                    parent: parent.into(),
+                    child: name.into(),
+                    parent_session,
+                    child_session: child_session.into(),
+                    depth,
+                    status: "running".into(),
+                    result: None,
+                    created_ms: now_ms(),
+                    summary: sanitize(
+                        p["prompt"]
+                            .as_str()
+                            .unwrap_or("")
+                            .lines()
+                            .next()
+                            .unwrap_or(""),
+                        120,
+                        false,
+                    ),
+                    delivery: "none".into(),
+                    kind: "delegate",
+                },
+            );
+            id
+        });
+        // Submitting the prompt is a separate, explicit step inside this action.
+        let submitted = p["prompt"].as_str().map(|text| {
+            self.ext_prompt(
+                json!({"agent": name, "text": text, "force": true}),
+                Some(child_session),
+            )
+            .is_ok()
+        });
+        self.emit(
+            "agent.delegated",
+            json!({"task": id, "parent": parent, "child": name}),
+        );
+        Ok(
+            json!({"task": id, "parent": parent, "child": name, "depth": depth,
+            "prompt_submitted": submitted,
+            "return_channel": "child posts agent.delegation_result {task, token: $SEYAL_AGENT_TOKEN, result}",
+            "limits": {"max_depth": MAX_DEPTH, "max_fanout": MAX_FANOUT}}),
+        )
+    }
+
+    fn x_delegation(self: &Arc<Self>, p: &Value) -> CallResult {
+        let id = req_str(p, "task")?;
+        let t = self
+            .x_inner(|i| {
+                i.tasks.get(id).map(|t| {
+                    (
+                        t.parent.clone(),
+                        t.child.clone(),
+                        t.parent_session.clone(),
+                        t.child_session.clone(),
+                        t.status.clone(),
+                        t.result.clone(),
+                        t.depth,
+                        t.created_ms,
+                    )
+                })
+            })
+            .ok_or_else(|| err("not_found", format!("no task {id}")))?;
+        let (parent, child, parent_session, child_session, mut status, result, depth, created) = t;
+        let child_state = self.x_state_in_session(&child, Some(&child_session)).ok();
+        let parent_state = self.x_state_in_session(&parent, Some(&parent_session)).ok();
+        if status == "running"
+            && child_state
+                .as_ref()
+                .is_some_and(|(v, _)| v["state"] == "done")
+        {
+            status = "child_finished_without_result".into();
+        }
+        let private = child_state
+            .as_ref()
+            .is_some_and(|(_, sid)| self.x_per(&child, sid, |per| per.private));
+        let evidence = child_state.as_ref().and_then(|(v, _)| {
+            (!private).then(|| {
+                let text = v["text"].as_str().unwrap_or("");
+                let tail: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+                let tail = tail[tail.len().saturating_sub(10)..].join("\n");
+                redact(&tail).0
+            })
+        });
+        Ok(
+            json!({"task": id, "parent": parent, "child": child, "depth": depth, "status": status, "age_ms": now_ms() - created,
+            "child_state": child_state.as_ref().map(|(v, _)| json!({"state": v["state"], "source": v["source"]})),
+            "parent_state": parent_state.as_ref().map(|(v, _)| json!({"state": v["state"], "source": v["source"]})),
+            "result": result.map(|(r, at)| json!({"text": r, "source": "claimed", "verified_sender": true, "at_ms": at})),
+            "observed_evidence": {"screen_tail": evidence, "source": "observed"},
+            "note": "the child finishing never marks the parent or the objective done"}),
+        )
+    }
+
+    fn x_delegation_result(self: &Arc<Self>, p: &Value) -> CallResult {
+        let id = req_str(p, "task")?;
+        let token = req_str(p, "token")?;
+        let text = sanitize(req_str(p, "result")?, 8192, true);
+        let (parent, child, parent_session, child_session) = self
+            .x_inner(|i| {
+                i.tasks.get(id).map(|t| {
+                    (
+                        t.parent.clone(),
+                        t.child.clone(),
+                        t.parent_session.clone(),
+                        t.child_session.clone(),
+                    )
+                })
+            })
+            .ok_or_else(|| err("not_found", format!("no task {id}")))?;
+        let sid = self.x_session(&child)?;
+        let valid_token = self.x_inner(|i| {
+            i.per
+                .get(&child)
+                .is_some_and(|per| per.session == sid && per.token == token)
+        });
+        if sid != child_session || !valid_token {
+            return Err(err(
+                "bad_token",
+                "token does not belong to the child of this task",
+            ));
+        }
+        self.x_inner(|i| {
+            if let Some(t) = i.tasks.get_mut(id) {
+                t.result = Some((text.clone(), now_ms()));
+                if t.status == "running" || t.status == "cancel_requested" {
+                    t.status = "result_ready".into();
+                }
+            }
+        });
+        // Return through authorized mail: the child must be allowed to write to its parent.
+        let mail = self.mail_deliver(super::workflow::Outgoing {
+            to: &parent,
+            expected_session: Some(&parent_session),
+            from: &child,
+            verified: true,
+            kind: "result",
+            thread: id,
+            subject: "delegation result",
+            body: &text,
+        })?;
+        Ok(json!({"task": id, "delivered": mail, "source": "claimed"}))
+    }
+
+    fn x_children(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let (pv, sid) = self.x_state(name)?;
+        let mut kids: Vec<String> = self
+            .agents
+            .locked()
+            .values()
+            .filter(|a| a.parent.as_deref() == Some(name))
+            .map(|a| a.name.clone())
+            .collect();
+        kids.sort();
+        let mut items = vec![];
+        let mut states = vec![];
+        for k in &kids {
+            if let Ok((v, _)) = self.x_state(k) {
+                states.push(v["state"].as_str().unwrap_or("unknown").to_string());
+                items.push(json!({"agent": k, "state": v["state"], "source": v["source"]}));
+            }
+        }
+        let all_settled =
+            !states.is_empty() && states.iter().all(|s| matches!(s.as_str(), "idle" | "done"));
+        // One coalesced event per settle, not one per child.
+        let emit = self.x_per(name, &sid, |per| {
+            let fire = all_settled && !per.children_settled_emitted;
+            per.children_settled_emitted = all_settled;
+            fire
+        });
+        if emit {
+            self.emit(
+                "agent.children_settled",
+                json!({"parent": name, "counts": counts(&states)}),
+            );
+        }
+        Ok(json!({"agent": name,
+            "parent_state": {"value": pv["state"], "source": pv["source"]},
+            "children": items, "counts": counts(&states), "all_children_settled": all_settled,
+            "note": "child completion is shown here and never changes parent_state"}))
+    }
+
+    /// Global counts always cover every agent; the filtered view is a projection only.
+    fn x_rollup(self: &Arc<Self>, p: &Value) -> CallResult {
+        let names: Vec<String> = {
+            let mut n: Vec<_> = self.agents.locked().keys().cloned().collect();
+            n.sort();
+            n
+        };
+        let saved;
+        let f = match p["view"].as_str() {
+            Some(v) => {
+                saved = crate::agents::integ::saved_view(self, v)
+                    .ok_or_else(|| err("not_found", format!("no saved view {v}")))?;
+                &saved
+            }
+            None => &p["filter"],
+        };
+        let mut all = vec![];
+        let mut sel = vec![];
+        let mut unread = (0u64, 0u64);
+        for n in &names {
+            let Ok((v, sid)) = self.x_state(n) else {
+                continue;
+            };
+            let state = v["state"].as_str().unwrap_or("unknown").to_string();
+            let (labels, un) = self.x_per(n, &sid, |per| (per.labels.clone(), per.unread));
+            all.push(state.clone());
+            unread.0 += un as u64;
+            let mut ok = f["kind"].is_null() || f["kind"] == v["kind"];
+            ok &= f["state"].is_null() || f["state"] == state.as_str();
+            ok &= f["parent"].is_null() || f["parent"] == v["parent"];
+            if let Some(l) = f["label"].as_object() {
+                ok &= l.iter().all(|(k, x)| {
+                    x.as_str()
+                        .is_some_and(|x| labels.get(k).map(|s| s.as_str()) == Some(x))
+                });
+            }
+            if ok {
+                unread.1 += un as u64;
+                sel.push((n.clone(), state));
+            }
+        }
+        let tasks = self.x_inner(|i| {
+            let mut c: BTreeMap<String, u64> = BTreeMap::new();
+            for t in i.tasks.values() {
+                *c.entry(t.status.clone()).or_default() += 1;
+            }
+            c
+        });
+        Ok(
+            json!({"global": {"counts": counts(&all), "unread_completions": unread.0, "total": all.len()},
+            "filtered": {"filter": f, "counts": counts(&sel.iter().map(|x| x.1.clone()).collect::<Vec<_>>()),
+                "unread_completions": unread.1, "agents": sel.iter().map(|x| json!({"agent": x.0, "state": x.1})).collect::<Vec<_>>()},
+            "delegation_tasks": tasks,
+            "note": "counts are observed/reported lifecycle; unread_completions is separate; task statuses are claims about objectives"}),
+        )
+    }
+
+    fn x_inbox(self: &Arc<Self>) -> CallResult {
+        self.poll_reports();
+        let mut names: Vec<String> = self.agents.locked().keys().cloned().collect();
+        names.sort();
+        let now = now_ms();
+        let mut g: BTreeMap<&str, Vec<Value>> = [
+            "needs_input",
+            "review_ready",
+            "working",
+            "idle",
+            "settled",
+            "snoozed",
+        ]
+        .into_iter()
+        .map(|k| (k, vec![]))
+        .collect();
+        for n in &names {
+            let Ok((v, sid)) = self.x_state(n) else {
+                continue;
+            };
+            let state = v["state"].as_str().unwrap_or("unknown");
+            let (unread, settled, snooze, alias) = self.x_per(n, &sid, |per| {
+                (
+                    per.unread,
+                    per.settled_by.clone(),
+                    per.snoozed_until,
+                    per.alias.clone(),
+                )
+            });
+            let item = json!({"agent": n, "alias": alias, "state": state, "source": v["source"], "unread": unread,
+                "settled_by": settled.as_ref().map(|(b, t)| json!({"by": b, "at_ms": t}))});
+            let group = if snooze.is_some_and(|t| t > now) {
+                "snoozed"
+            } else if state == "blocked" {
+                "needs_input"
+            } else if settled.is_some() && state != "working" {
+                "settled"
+            } else if state == "working" {
+                "working"
+            } else if unread && matches!(state, "idle" | "done") {
+                "review_ready"
+            } else {
+                "idle"
+            };
+            if let Some(list) = g.get_mut(group) {
+                list.push(item);
+            }
+        }
+        Ok(
+            json!({"groups": g, "note": "group comes from observed state plus human actions; unread is separate and never implies the work was accepted"}),
+        )
+    }
+
+    fn x_settle(self: &Arc<Self>, p: &Value, settle: bool) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let by = req_str(p, "by")?;
+        if by.is_empty() || by.len() > 48 {
+            return Err(err("invalid_params", "by identifies who acted"));
+        }
+        let (_, sid) = self.x_state(name)?;
+        let at = now_ms();
+        self.x_per(name, &sid, |per| {
+            if settle {
+                per.settled_by = Some((by.to_string(), at));
+                per.unread = false;
+            } else {
+                per.settled_by = None;
+                per.unread = true;
+                per.unread_by = Some((by.to_string(), at));
+            }
+        });
+        self.emit(
+            if settle {
+                "agent.settled"
+            } else {
+                "agent.marked_unread"
+            },
+            json!({"agent": name, "by": by, "at_ms": at}),
+        );
+        Ok(json!({"agent": name, "settled": settle, "unread": !settle, "by": by, "at_ms": at}))
+    }
+
+    fn x_snooze(self: &Arc<Self>, p: &Value) -> CallResult {
+        let name = req_str(p, "agent")?;
+        let (_, sid) = self.x_state(name)?;
+        let ms = p["for_ms"].as_u64().unwrap_or(0).min(7 * 24 * 3600 * 1000);
+        let until = (ms > 0).then(|| now_ms() + ms);
+        self.x_per(name, &sid, |per| per.snoozed_until = until);
+        Ok(json!({"agent": name, "snoozed_until_ms": until}))
+    }
+}

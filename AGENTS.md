@@ -1,28 +1,33 @@
-# Seyal agent entry point
+# AGENTS.md — mandatory instructions
 
-Seyal is an open-source terminal workspace. **Terminal correctness, low latency/CPU/RSS, one authoritative Rust runtime/terminal state, security, and permanent production architecture outrank convenience.**
+Seyal: headless-first execution workspace + native GPU terminal. Rust monorepo.
+Requirements source of truth: `terminal_prd_and_adrs.md`, `terminal_feature_backlog.csv` (keep IDs stable).
+Use the issue and PR for evidence. Update `docs/status.md` only when product status changes.
 
-## Working principles
-1. Don't assume, hide confusion or invent approval; surface evidence and tradeoffs.
-2. Make the smallest in-scope permanent change. No speculative abstractions or unrelated refactors.
-3. Define success criteria and test against them; never weaken tests to get green.
-4. No POC, fake UI/data, second PTY/VT/grid authority or temporary renderer/runtime on a mergeable production branch. Separate ADR changes from implementation PRs.
+## Architecture
+- `seyal-core/` (headless runtime) and `seyal-term/` (GPU client) are independent future repos: own manifest, tests, assets, docs.
+- Core never depends on Term, GUI or GPU crates. Term never touches Core internals/storage; use the versioned client interface.
+- Keep the embedded adapter and service client on one contract. F05 and F06 define the protocol and client split. Protect the service-only build from runtime dependencies.
+- Agent-native (ADR-0002): every feature is a typed action in Core's registry; CLI, MCP, protocol and Term UI derive from it. No UI-only behavior. Protocol is transport-agnostic, resumable, state-based (no pixels) so mobile/remote clients fit later.
+- Modules and bins over new crates. No speculative SDK/web/mobile/plugin packages. Stack (ADR-0001): wgpu + winit custom cell renderer + libghostty-vt. GPUI is not used.
 
-## Authority
+## Rules
+- The backlog/PRD feature list and the reference products are INSPIRATION, not a spec to copy: Seyal designs each feature natively and coherently (another product is the UI reference for native feel: tabs, splits, floating panes, popover action palette; never copy its code or assets). Prefer a smaller, polished surface over checklist parity.
+- No hardcoded assumptions about the user's environment (tool names, wrapper commands, fonts, shells, paths, themes, key bindings): every such list is data — a documented default plus a setting or manifest the user can extend or override, discovered from the system where possible (installed fonts, PATH, Ghostty config). Public users run different tools than the author.
+- Keep ordinary decisions in the PR. Write a short design note only for consequential changes to authority, compatibility or recovery. Preserve existing behavior or explain intentional changes.
+- Preserve real PTY behavior; terminal output, escapes, plugins, remote input are untrusted.
+- Safe Rust; document `unsafe` invariants. Bounded buffers, explicit errors, clean shutdown. Minimal deps; check licenses. No mocks/placeholders in production code.
+- Do not copy proprietary another product code/assets. Respect licenses.
+- Performance target: competitive with Ghostty, another product, another product, Kitty on the same hardware; measure, don't assume.
+- Pure Rust: no Swift/Objective-C source. Platform APIs only via Rust crates (wgpu, winit, objc2 bindings).
+- Never name other products (competitors, reference projects) in source code, comments, identifiers, config keys, UI strings or tests. Only docs/ADRs may. The `libghostty-vt` dependency name is the sole exception.
+- Animation: renderer-driven, GPU-interpolated, only while active (idle = zero frames), honors reduced-motion setting, never delays PTY I/O or input.
+- Never claim GPU qualification without a hardware adapter; record the blocker and continue.
+- No credentials or personal data in tracked files.
+- Keep domain state private and give each resource one owner. Check dependencies before adding abstractions.
 
-Product & Engineering Constitution → accepted architecture (`docs/architecture/README.md`), ADRs → specs/milestones → **Ready GitHub Issue** → engineering procedures → code. Existing code and any navigation cache do not override architecture. For touched terminal/runtime/Metal/native product authority, lifecycle, hot paths, structural debt or security, load `docs/engineering/TERMINAL-AGENT-GATES.md` and the applicable accepted ADR/spec. See `docs/engineering/ENGINEERING-QUALITY-BASELINE.md` and `docs/engineering/SECURITY.md` for risk-specific requirements.
+## Delivery
 
-## Workflow — load on demand
+Follow [engineering checks](docs/engineering.md) for every PR and [performance qualification](docs/performance.md) at each milestone end. Run checks with isolated test state and leave running application sessions alone.
 
-`docs/engineering/SEYAL-AGENT-WORKFLOW.md` is the self-contained workflow: **plan before complex implementation → implement → verify exact head → one consolidated independent evidence-based review → explicit human merge authorization.** Never merge simply because checks pass or review is clean.
-
-- Any request to **implement, fix, finish, code, or complete a specific GitHub Issue** must enter through `.agents/skills/implement-issue/SKILL.md` before production edits.
-- Use `.agents/skills/issue-refinement/SKILL.md` and `development-readiness` for an unready Issue, `architecture-change` for an unaccepted architecture decision, `pr-review` for independent review, `address-pr-review` for consolidated remediation, `verification` for outcome evidence.
-- One Ready Issue → one **human** GitHub owner → one isolated worktree → one PR. The Issue body is the plan. **New implementation branches are named `<human-login>/issue/<number>`**. Re-fetch ownership and candidate before editing/publishing; stop on conflicts and resume an authorized existing candidate. **Coding-agent/bot identities (Cursor, Codex, Claude Code, Copilot, or similar) are tools, not Seyal work owners.** They must not replace the human owner record or independent human reviewer. Agent assistance may be credited as tooling provenance or co-authorship.
-- Sole-assignee or active external `Owner: @login` claims, transfers, human review, candidate lifecycle, worktree rules and PR-to-Issue semantics are governed by `docs/engineering/ISSUE-PROTOCOL.md`.
-
-## Validation
-
-`make bootstrap`, `make build`, `make test`, `make check` and `make bench` are the repository task interface. `make bootstrap-agents` is optional local MCP configuration, not an external workflow install. Keep the full required `make check`/CI plus issue-specific PTY/conformance/fuzz/performance/security/native/docs tests. Read `docs/engineering/TESTING.md` and the relevant specialist skills; do not claim skipped evidence as PASS. No agent workflow/tooling dependency may enter the terminal runtime.
-
-Start with `docs/engineering/DEVELOPMENT.md` and `docs/engineering/AGENT-TOOLING.md` only when those topics are relevant.
+Open focused PRs against the repository’s default branch. Include local test evidence and an independent review of the proposed revision. Respect branch protections. Maintainers control merges, release signing, and repository administration.

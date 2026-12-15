@@ -1,0 +1,485 @@
+//! Environment hygiene for processes Seyal starts (sessions, jobs, plugin hooks, gate runs).
+//!
+//! Any same-user process that can reach the daemon socket has every scope (see
+//! `docs/security.md`). Children must not be handed the socket's location, so none inherits
+//! `SEYAL_SOCKET` (or any `SEYAL_SOCK*` name), and a caller cannot set one explicitly.
+
+use std::{
+    ffi::OsStr,
+    io::Read,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+use portable_pty::CommandBuilder;
+
+/// Whether an environment variable name carries the socket path.
+pub fn is_socket_var(name: &OsStr) -> bool {
+    name.to_str()
+        .is_some_and(|n| n.to_ascii_uppercase().starts_with("SEYAL_SOCK"))
+}
+
+fn inherited_socket_vars() -> Vec<std::ffi::OsString> {
+    std::env::vars_os()
+        .map(|(k, _)| k)
+        .filter(|k| is_socket_var(k))
+        .collect()
+}
+
+/// Whether an environment variable name carries a Seyal credential: the token an adapter or CLI
+/// presents (`SEYAL_TOKEN`) or a pane's own (`SEYAL_PANE_TOKEN`). Only a session's own shell is
+/// handed its pane token (`pane_env`); no other child inherits one by accident.
+pub fn is_credential_var(name: &OsStr) -> bool {
+    name.to_str().is_some_and(|n| {
+        matches!(
+            n.to_ascii_uppercase().as_str(),
+            "SEYAL_TOKEN" | "SEYAL_PANE_TOKEN"
+        )
+    })
+}
+
+/// A process to start (`Command::new`) for every place the runtime launches one. A ranked lock
+/// held while a child is started and waited for would stall everything behind it, so (while the
+/// lock-order checker is on) starting one with a ranked lock held panics.
+pub fn command(program: impl AsRef<OsStr>) -> Command {
+    crate::lockrank::assert_none_held("starting a process");
+    Command::new(program)
+}
+
+/// Removes socket and credential variables from `c`, whether inherited or set on it. Call after
+/// setting env. For jobs, plugin hooks and actions, gate and git runs: none holds any authority
+/// over the daemon by way of its environment.
+pub fn clean(c: &mut Command) -> &mut Command {
+    for k in inherited_socket_vars().into_iter().chain(
+        std::env::vars_os()
+            .map(|(k, _)| k)
+            .filter(|k| is_credential_var(k)),
+    ) {
+        c.env_remove(k);
+    }
+    for k in c
+        .get_envs()
+        .map(|(k, _)| k.to_owned())
+        .filter(|k| is_socket_var(k) || is_credential_var(k))
+        .collect::<Vec<_>>()
+    {
+        c.env_remove(k);
+    }
+    c
+}
+
+/// The same for a PTY command.
+pub fn clean_pty(c: &mut CommandBuilder) {
+    let mut names = inherited_socket_vars();
+    names.extend(
+        c.iter_full_env_as_str()
+            .map(|(k, _)| std::ffi::OsString::from(k))
+            .filter(|k| is_socket_var(k)),
+    );
+    for k in names {
+        c.env_remove(k);
+    }
+}
+
+/// Result of a bounded process run.
+pub struct Ran {
+    pub code: Option<i32>,
+    pub out: String,
+    pub timed_out: bool,
+}
+
+/// How long reader threads get to finish after the process is gone (or killed) before whatever
+/// they already read is returned and they are left to end on their own (a descendant that left
+/// the group may hold the pipe open for a long time).
+const READER_GRACE: Duration = Duration::from_millis(250);
+
+/// Starts `c` in its own process group, so a timeout can end the whole tree.
+pub fn own_group(c: &mut Command) -> &mut Command {
+    std::os::unix::process::CommandExt::process_group(c, 0)
+}
+
+/// Kills the child's whole process group (see [`own_group`]), then reaps the child. Call it only
+/// for a child that has not been reaped (`try_wait` returned `None` or was never called).
+pub fn kill_group(child: &mut std::process::Child) {
+    // SAFETY: plain kill(2) on the negative pid of the group `own_group` made. The child is not
+    // reaped yet (the caller's contract), so even an exited leader still holds its pid as a
+    // zombie and the group id cannot have been given to anyone else. No memory effects.
+    unsafe {
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// Reads one pipe on its own thread, keeping what arrives (at most `cap` bytes) where the owner
+/// can take it at any time, so a pipe that never closes cannot hold the result back.
+pub struct Capture {
+    buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    thread: std::thread::JoinHandle<bool>,
+}
+
+impl Capture {
+    pub fn spawn(r: Option<impl Read + Send + 'static>, cap: usize) -> Capture {
+        let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mine = buf.clone();
+        let thread = std::thread::spawn(move || {
+            let Some(mut r) = r else {
+                return false;
+            };
+            let mut chunk = [0u8; 8192];
+            loop {
+                let room = cap.saturating_sub(mine.lock().map_or(cap, |b| b.len()));
+                if room == 0 {
+                    return false;
+                }
+                match r.read(&mut chunk[..room.min(8192)]) {
+                    Ok(0) => return true,
+                    Err(_) => return false,
+                    Ok(n) => {
+                        if let Ok(mut b) = mine.lock() {
+                            b.extend_from_slice(&chunk[..n]);
+                        } else {
+                            return false;
+                        }
+                    }
+                }
+            }
+        });
+        Capture { buf, thread }
+    }
+
+    /// Whether the pipe has closed (or the cap was reached).
+    pub fn is_finished(&self) -> bool {
+        self.thread.is_finished()
+    }
+
+    /// What was read so far, after waiting up to `wait` for the pipe to close. A reader still
+    /// blocked after that is left running; it ends when the pipe closes.
+    pub fn finish(self, wait: Duration) -> Vec<u8> {
+        let end = Instant::now() + wait;
+        while !self.thread.is_finished() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if self.thread.is_finished() {
+            let _ = self.thread.join();
+        }
+        std::mem::take(&mut *self.buf.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Returns bytes and whether the reader reached EOF without a read error or output overflow.
+    /// `cap` is the accepted payload ceiling; the caller captures one extra byte to detect overflow.
+    fn finish_complete(self, wait: Duration, cap: usize) -> (Vec<u8>, bool) {
+        let end = Instant::now() + wait;
+        while !self.thread.is_finished() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let finished = self.thread.is_finished();
+        let reached_eof = if finished {
+            self.thread.join().unwrap_or(false)
+        } else {
+            false
+        };
+        let bytes = std::mem::take(&mut *self.buf.lock().unwrap_or_else(|e| e.into_inner()));
+        let complete = finished && reached_eof && bytes.len() <= cap;
+        let mut bytes = bytes;
+        bytes.truncate(cap);
+        (bytes, complete)
+    }
+}
+
+/// After the child has exited or been killed: gives both readers a short grace to reach end of
+/// file and returns what they have read. A descendant that still holds a pipe (and survived the
+/// group kill, or the child exited on its own) is not waited for and not signalled: its group may
+/// be gone and its id reused once the child is reaped, so nothing here sends a signal. The wait
+/// is bounded by the grace.
+pub fn collect(o: Capture, e: Capture) -> (Vec<u8>, Vec<u8>) {
+    let end = Instant::now() + READER_GRACE;
+    while !(o.is_finished() && e.is_finished()) && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    (o.finish(Duration::ZERO), e.finish(Duration::ZERO))
+}
+
+fn collect_complete(o: Capture, e: Capture, cap: usize) -> (Vec<u8>, Vec<u8>, bool) {
+    let end = Instant::now() + READER_GRACE;
+    while !(o.is_finished() && e.is_finished()) && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let (out, out_complete) = o.finish_complete(Duration::ZERO, cap);
+    let (err, err_complete) = e.finish_complete(Duration::ZERO, cap);
+    (out, err, out_complete && err_complete)
+}
+
+/// Runs argv without a shell, killing its whole process group after `timeout`; output is capped
+/// at `cap` bytes. It never waits longer than the timeout plus a short grace, even when a
+/// descendant keeps the output pipes open.
+pub fn run_bounded(argv: &[&str], cwd: Option<&str>, timeout: Duration, cap: usize) -> Option<Ran> {
+    crate::lockrank::assert_none_held("a bounded subprocess run");
+    let mut c = crate::childenv::command(argv.first()?);
+    c.args(&argv[1..])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    own_group(&mut c);
+    if let Some(d) = cwd {
+        c.current_dir(d);
+    }
+    let mut child = crate::childenv::clean(&mut c).spawn().ok()?;
+    let o = Capture::spawn(child.stdout.take(), cap);
+    let e = Capture::spawn(child.stderr.take(), cap);
+    let end = Instant::now() + timeout;
+    let (mut code, mut timed_out) = (None, false);
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) => {
+                code = s.code();
+                break;
+            }
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(10)),
+            // `kill_group` only for a child known not to be reaped: an error from `try_wait`
+            // leaves that unknown, so nothing is signalled.
+            Err(_) => break,
+            Ok(None) => {
+                timed_out = true;
+                kill_group(&mut child);
+                break;
+            }
+        }
+    }
+    let (mut out, err) = collect(o, e);
+    out.extend(err);
+    Some(Ran {
+        code,
+        out: String::from_utf8_lossy(&out).into_owned(),
+        timed_out,
+    })
+}
+
+/// Deadlines of the runtime's own helper processes (`ps`, local git, anything that may reach a
+/// network) and the most output kept from one.
+pub const PS_TIMEOUT: Duration = Duration::from_secs(5);
+pub const LOCAL_TIMEOUT: Duration = Duration::from_secs(30);
+pub const NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
+pub const OUTPUT_CAP: usize = 64 * 1024 * 1024;
+
+/// What a bounded run of a prepared command produced (separate streams, like `Output`).
+pub struct Finished {
+    pub code: Option<i32>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    /// The deadline passed and the whole process group was killed.
+    pub timed_out: bool,
+    /// Both streams reached EOF within the grace period, without read errors or exceeding `cap`.
+    /// Independent of the process exit status and timeout flag.
+    pub complete: bool,
+}
+
+impl Finished {
+    pub fn success(&self) -> bool {
+        self.code == Some(0) && !self.timed_out
+    }
+    pub fn stdout_text(&self) -> String {
+        String::from_utf8_lossy(&self.stdout).into_owned()
+    }
+    pub fn stderr_text(&self) -> String {
+        String::from_utf8_lossy(&self.stderr).into_owned()
+    }
+}
+
+/// Runs a prepared command with stdin closed, capturing at most `cap` bytes per stream. It never
+/// waits longer than `timeout` plus a short grace. At the deadline it kills the process group;
+/// callers must check `complete` before treating output as a full result. An error means the
+/// process could not be started. Never call it with a ranked lock held.
+pub fn run_output(mut c: Command, timeout: Duration, cap: usize) -> std::io::Result<Finished> {
+    crate::lockrank::assert_none_held("a bounded subprocess run");
+    c.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    own_group(&mut c);
+    let mut child = c.spawn()?;
+    // One extra byte distinguishes an exact-limit stream from a truncated one.
+    let read_cap = cap.saturating_add(1);
+    let o = Capture::spawn(child.stdout.take(), read_cap);
+    let e = Capture::spawn(child.stderr.take(), read_cap);
+    let end = Instant::now() + timeout;
+    let (mut code, mut timed_out) = (None, false);
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) => {
+                code = s.code();
+                break;
+            }
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
+            Err(_) => break,
+            Ok(None) => {
+                timed_out = true;
+                kill_group(&mut child);
+                break;
+            }
+        }
+    }
+    let (stdout, stderr, readers_complete) = collect_complete(o, e, cap);
+    Ok(Finished {
+        code,
+        stdout,
+        stderr,
+        timed_out,
+        complete: readers_complete && !timed_out,
+    })
+}
+
+/// The reply for a run that hit its deadline: a typed `timeout`.
+pub fn timeout_error(what: &str, timeout: Duration) -> crate::proto::ErrorBody {
+    crate::runtime::err(
+        "timeout",
+        format!(
+            "{what} did not finish within {} s and was stopped",
+            timeout.as_secs()
+        ),
+    )
+}
+
+pub fn pid_alive(pid: i32) -> bool {
+    pid > 0
+        && crate::childenv::command("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+}
+
+#[cfg(test)]
+mod bound_tests {
+    use super::*;
+
+    fn sh(script: &str, timeout: Duration) -> (Ran, Duration) {
+        let t = Instant::now();
+        let r = run_bounded(&["/bin/sh", "-c", script], None, timeout, 64 * 1024).unwrap();
+        (r, t.elapsed())
+    }
+
+    /// Waits (with a deadline) for `pid` to be gone.
+    fn gone(pid: i32, within: Duration) -> bool {
+        let end = Instant::now() + within;
+        while pid_alive(pid) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        !pid_alive(pid)
+    }
+
+    /// ARCH-F19-05: the timeout is a bound. A grandchild that holds the pipes open used to keep
+    /// the call for its whole life (6 s here), and the whole group is killed, not just the child.
+    #[test]
+    fn a_timeout_ends_the_whole_group_and_returns_promptly() {
+        let (r, took) = sh(
+            "echo before; sleep 60 & echo $!; sleep 5",
+            Duration::from_secs(1),
+        );
+        assert!(r.timed_out);
+        assert!(took < Duration::from_secs(3), "took {took:?}");
+        assert!(
+            r.out.contains("before"),
+            "output up to the kill: {:?}",
+            r.out
+        );
+        let pid: i32 = r.out.lines().nth(1).unwrap().trim().parse().unwrap();
+        assert!(
+            gone(pid, Duration::from_secs(5)),
+            "the grandchild survived the group kill"
+        );
+    }
+
+    /// A descendant that left the group (setsid) keeps the pipes: the reader wait still has a
+    /// deadline, so the call returns near the timeout, not when that process ends.
+    #[test]
+    fn a_descendant_outside_the_group_does_not_hold_the_call() {
+        let (r, took) = sh(
+            "command -v perl >/dev/null || { echo SKIPPED; exit 0; }; perl -MPOSIX -e 'POSIX::setsid(); sleep 6' & sleep 5",
+            Duration::from_secs(1),
+        );
+        if r.out.starts_with("SKIPPED") {
+            crate::test_support::skipped(
+                "perl is not installed; the descendant-outside-the-group case was not tested",
+            );
+            return;
+        }
+        assert!(r.timed_out);
+        assert!(took < Duration::from_secs(3), "took {took:?}");
+    }
+
+    /// The child exits at once but leaves a background process holding the pipes: the call
+    /// returns with what was written. Nothing is signalled after the child is reaped (its group
+    /// id could be reused), so the leftover is not killed.
+    #[test]
+    fn an_exited_child_with_a_background_grandchild_returns_with_its_output() {
+        let (r, took) = sh("sleep 3 & echo $!; echo done", Duration::from_secs(10));
+        assert!(!r.timed_out);
+        assert_eq!(r.code, Some(0));
+        assert!(took < Duration::from_secs(2), "took {took:?}");
+        assert!(r.out.contains("done"));
+        let pid: i32 = r.out.lines().next().unwrap().trim().parse().unwrap();
+        assert!(
+            gone(pid, Duration::from_secs(10)),
+            "the short-lived background process ends on its own"
+        );
+    }
+
+    #[test]
+    fn ordinary_output_and_exit_codes_are_unchanged() {
+        let (r, _) = sh("echo out; echo err >&2; exit 3", Duration::from_secs(5));
+        assert_eq!(r.code, Some(3));
+        assert!(!r.timed_out);
+        assert!(r.out.contains("out") && r.out.contains("err"));
+        let (r, _) = sh("yes | head -c 200000", Duration::from_secs(5));
+        assert_eq!(r.out.len(), 64 * 1024, "capped at the cap");
+    }
+
+    fn output(script: &str, cap: usize) -> Finished {
+        let mut c = command("/bin/sh");
+        c.args(["-c", script]);
+        run_output(c, Duration::from_secs(5), cap).unwrap()
+    }
+
+    #[test]
+    fn bounded_output_distinguishes_exact_limit_from_one_byte_over() {
+        let exact = output("printf 1234", 4);
+        assert!(exact.complete);
+        assert!(exact.success());
+        assert_eq!(exact.stdout, b"1234");
+
+        let over = output("printf 12345", 4);
+        assert!(!over.complete);
+        assert!(
+            over.success(),
+            "process exit and output completeness are separate"
+        );
+        assert_eq!(over.stdout, b"1234");
+    }
+
+    #[test]
+    fn a_reader_error_makes_captured_output_incomplete() {
+        struct Fails;
+        impl Read for Fails {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("fixture read failure"))
+            }
+        }
+        let capture = Capture::spawn(Some(Fails), 8);
+        let (bytes, complete) = capture.finish_complete(Duration::from_secs(1), 8);
+        assert!(bytes.is_empty());
+        assert!(!complete);
+    }
+
+    #[test]
+    fn bounded_output_marks_a_pipe_held_open_after_the_reader_grace_incomplete() {
+        let out = output("sleep 2 & printf '%s\\n' $!; exit 0", 64);
+        assert_eq!(out.code, Some(0));
+        assert!(!out.timed_out);
+        assert!(!out.complete);
+        let pid: i32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+        assert!(
+            gone(pid, Duration::from_secs(5)),
+            "fixture process survived"
+        );
+    }
+}

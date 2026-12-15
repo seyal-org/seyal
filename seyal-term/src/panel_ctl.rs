@@ -1,0 +1,1060 @@
+//! The window's side of the panels: what refreshes their data, and what a click or a key in them
+//! does. Every effect is a Core action (`panel.toggle`, `tab.activate`, `pane.focus`,
+//! `diff.view`, `files.list`, `session.insert_path`); the panels hold no behaviour of their own.
+
+use super::{
+    App, Overlay, UserEvent,
+    panels::{
+        ACT_LINE, ActClick, PaneRow, PanelFocus, PanelPlan, Place, QuickAction, RightHit,
+        RightMode, RightPref, SidebarHit, accessible_activity, activity_hit, goto_actions,
+        join_path, keep_visible, pane_rows, parent_of, parse_activity, parse_changes,
+        parse_entries, plan, right_hit, right_layout, section_of, sidebar_hit,
+    },
+    scene::contains,
+};
+use serde_json::{Value, json};
+use std::time::{Duration, Instant};
+use winit::keyboard::{Key as WinitKey, NamedKey};
+
+/// How often the panels look again while the window is in use (a hidden right panel waits
+/// longer: it only needs to notice that there is something to show).
+const REFRESH_SHOWN: Duration = Duration::from_secs(3);
+const REFRESH_HIDDEN: Duration = Duration::from_secs(10);
+/// Without any terminal output the changes are read again this rarely.
+const REFRESH_IDLE: Duration = Duration::from_secs(60);
+
+impl App {
+    pub(super) fn panel_plan(&self) -> PanelPlan {
+        plan(
+            self.viewport_size.0 as f32 / self.scale,
+            self.panels.sidebar_on,
+            self.panels.right_shown(),
+        )
+    }
+
+    /// Reads `ui.sidebar` and `ui.right_panel`; true when what is shown changed.
+    pub(super) fn read_panel_settings(&mut self) -> bool {
+        let before = self.panel_plan();
+        let setting = |app: &Self, key: &str| {
+            app.call("settings.get", json!({"key":key}))["value"]
+                .as_str()
+                .unwrap_or("")
+                .to_owned()
+        };
+        self.panels.sidebar_on = setting(self, "ui.sidebar") != "hidden";
+        self.panels.pref = RightPref::parse(&setting(self, "ui.right_panel"));
+        self.panels.mode = if self.panels.pref == RightPref::Files {
+            RightMode::Files
+        } else {
+            RightMode::Changes
+        };
+        self.panels_resized(before)
+    }
+
+    /// The grid has to be laid out again when the room the panels take changes.
+    fn panels_resized(&mut self, before: PanelPlan) -> bool {
+        let changed = before != self.panel_plan();
+        if changed {
+            self.cell_offsets.clear();
+            self.pane_sizes.clear();
+            self.generation.clear();
+        }
+        self.force_dirty = true;
+        changed
+    }
+
+    /// Looks at the panes, the focused pane's repository and folder again.
+    pub(super) fn refresh_panels(&mut self) {
+        let before = self.panel_plan();
+        let state = self.call("panel.state", json!({}));
+        if state["rows"].is_array() {
+            let rows = pane_rows(&state);
+            let activity = parse_activity(&state);
+            if activity != self.panels.activity {
+                self.panels.activity = activity;
+                self.force_dirty = true;
+            }
+            if rows != self.panels.rows {
+                self.panels.rows = rows;
+                self.force_dirty = true;
+            }
+            let count = self.panels.rows.len();
+            if self.panels.focus != Some(PanelFocus::Sidebar) {
+                self.panels.sidebar_sel = self.panels.sidebar_sel.min(count.saturating_sub(1));
+            }
+            if let Some(i) = self.panels.rows.iter().position(|r| r.focused)
+                && self.panels.focus != Some(PanelFocus::Sidebar)
+            {
+                self.panels.sidebar_sel = i;
+            }
+        }
+        self.panels.refreshed = Some(Instant::now());
+        self.mark_focused_seen();
+        let focus = self.panels.focused_row().cloned();
+        let repo = focus
+            .as_ref()
+            .and_then(|r| r.repo.clone())
+            .unwrap_or_default();
+        if repo.is_empty() {
+            if !self.panels.changes.repo.is_empty() || !self.panels.changes.files.is_empty() {
+                self.panels.changes = Default::default();
+                self.force_dirty = true;
+            }
+        } else if self.panels.loading.is_none() {
+            let every = if self.panels.right_shown() {
+                REFRESH_SHOWN
+            } else {
+                REFRESH_HIDDEN
+            };
+            // Files change while a terminal prints; without output, look again only rarely.
+            let generation = self
+                .active_session()
+                .and_then(|session| self.rt.generation(session));
+            let waited = self.panels.changes_at.map(|at| at.elapsed());
+            let due = match waited {
+                None => true,
+                Some(w) => {
+                    w >= REFRESH_IDLE || (w >= every && generation != self.panels.changes_gen)
+                }
+            };
+            if self.panels.changes.repo != repo || due {
+                self.panels.changes_at = Some(Instant::now());
+                self.panels.changes_gen = generation;
+                self.request_changes(repo);
+            }
+        }
+        if self.panels.mode == RightMode::Files
+            && let Some(cwd) = focus.and_then(|r| r.cwd)
+            && cwd != self.panels.files.origin
+        {
+            self.panels.files.origin = cwd.clone();
+            self.load_files(cwd);
+        }
+        self.panels_resized(before);
+        self.clamp_panel_scroll();
+    }
+
+    fn request_changes(&mut self, repo: String) {
+        self.panels.loading = Some(repo.clone());
+        let params = json!({"path":repo});
+        if let Some(proxy) = self.proxy.clone() {
+            let rt = self.rt.clone();
+            std::thread::spawn(move || {
+                let value = rt
+                    .call("changes.get", params)
+                    .unwrap_or_else(|e| json!({"error":{"message":e.message}}));
+                let _ = proxy.send_event(UserEvent::PanelChanges(repo, value));
+            });
+        } else {
+            let value = self.call("changes.get", params);
+            self.apply_changes(repo, value);
+        }
+    }
+
+    /// A reading of the repository's changes arrived.
+    pub(super) fn apply_changes(&mut self, repo: String, value: Value) {
+        self.panels.loading = None;
+        let current = self.panels.focused_row().and_then(|r| r.repo.as_deref());
+        if current != Some(repo.as_str()) {
+            return;
+        }
+        let before = self.panel_plan();
+        let kept = self.panels.selected_file().map(|f| f.path.clone());
+        let changes = parse_changes(&repo, &value);
+        if changes == self.panels.changes {
+            return;
+        }
+        self.panels.selected = kept
+            .and_then(|path| changes.files.iter().position(|f| f.path == path))
+            .unwrap_or(0);
+        if self.panels.changes.diff != changes.diff {
+            self.force_dirty = true;
+        }
+        self.panels.changes = changes;
+        self.clamp_panel_scroll();
+        self.panels_resized(before);
+    }
+
+    /// Ensures the focused pane's cwd and git root are in the authorized roots before listing files.
+    /// This provides default access to the pane's current context without requiring explicit
+    /// root authorization.
+    fn ensure_default_roots(&mut self) {
+        let focus = self.panels.focused_row();
+        let mut to_add = vec![];
+        if let Some(row) = focus {
+            if let Some(c) = &row.cwd {
+                to_add.push(json!(c));
+            }
+            if let Some(r) = &row.repo {
+                to_add.push(json!(r));
+            }
+        }
+        if !to_add.is_empty() {
+            let mut roots: Vec<Value> = self.call("files.roots", json!({}))["roots"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            for new_root in to_add {
+                if !roots.iter().any(|r| r == &new_root) {
+                    roots.push(new_root);
+                }
+            }
+            let _ = self.rt.call("files.roots", json!({"set":roots}));
+        }
+    }
+
+    fn load_files(&mut self, dir: String) {
+        self.ensure_default_roots();
+        let files = &mut self.panels.files;
+        files.dir = dir.clone();
+        files.selected = 0;
+        files.first = 0;
+        files.entries.clear();
+        files.error = None;
+        files.denied = false;
+        match self.rt.call("files.list", json!({"path":dir})) {
+            Ok(v) => self.panels.files.entries = parse_entries(&v),
+            Err(e) if e.code == "denied" => self.panels.files.denied = true,
+            Err(e) => self.panels.files.error = Some(super::panels::plain(&e.message, 120)),
+        }
+        self.force_dirty = true;
+    }
+
+    fn clamp_panel_scroll(&mut self) {
+        let rect = self.geometry().right_panel;
+        let Some(rect) = rect else {
+            return;
+        };
+        let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
+        let rows = layout.list_rows();
+        let p = &mut self.panels;
+        p.selected = p.selected.min(p.changes.files.len().saturating_sub(1));
+        p.first = keep_visible(p.first, p.selected, rows, p.changes.files.len());
+        let f = &mut p.files;
+        f.selected = f.selected.min(f.row_count().saturating_sub(1));
+        f.first = keep_visible(f.first, f.selected, rows, f.row_count());
+        let lines = p.selected_file().map_or(0, |file| {
+            super::panels::diff_lines(&p.changes.diff, &file.path).len()
+        });
+        p.diff_first = p.diff_first.min(lines.saturating_sub(layout.diff_rows()));
+    }
+
+    /// When the panels should look again, if they should.
+    pub(super) fn panel_refresh_due(&self) -> Option<Instant> {
+        let showing = self.panel_plan() != PanelPlan::default();
+        if self.window.is_none() || !self.window_focused || self.window_occluded {
+            return None;
+        }
+        let every = if showing || self.panels.right_shown() {
+            REFRESH_SHOWN
+        } else {
+            REFRESH_HIDDEN
+        };
+        Some(
+            self.panels
+                .refreshed
+                .map_or_else(Instant::now, |at| at + every),
+        )
+    }
+
+    // ------------------------------------------------------------ commands
+
+    /// Shows or hides a panel through `panel.toggle`; opening one by command gives it the keyboard.
+    pub(super) fn toggle_panel(&mut self, which: &str) {
+        let right = self.panels.right_shown();
+        let on = match which {
+            "sidebar" => !self.panels.sidebar_on,
+            "changes" => !(right && self.panels.mode == RightMode::Changes),
+            "files" => !(right && self.panels.mode == RightMode::Files),
+            _ => !right,
+        };
+        // Asking for the right panel while it only shows by itself pins its changes view.
+        let which = if which == "right" && on {
+            "changes"
+        } else {
+            which
+        };
+        self.set_panel(which, on, true);
+    }
+
+    pub(super) fn set_panel(&mut self, which: &str, on: bool, take_focus: bool) {
+        if let Err(e) = self.rt.call("panel.toggle", json!({"panel":which,"on":on})) {
+            self.toast(format!("{}: {}", e.code, e.message));
+            return;
+        }
+        self.read_panel_settings();
+        self.panels.focus = match (on, which) {
+            (true, "sidebar") if take_focus => Some(PanelFocus::Sidebar),
+            (true, "changes" | "files" | "right") if take_focus => Some(PanelFocus::Right),
+            _ => None,
+        };
+        self.panels.files.origin.clear();
+        self.panels.refreshed = None;
+        self.refresh_panels();
+        self.force_dirty = true;
+        self.sync();
+    }
+
+    pub(super) fn focus_row(&mut self, index: usize) {
+        let Some(PaneRow { pane, tab, .. }) = self.panels.rows.get(index).cloned() else {
+            return;
+        };
+        if tab != self.tab && !tab.is_empty() {
+            self.action("tab.activate", json!({"tab":tab}));
+        }
+        self.action("pane.focus", json!({"pane":pane}));
+        self.panels.focus = None;
+        self.refresh_panels();
+        self.sync();
+    }
+
+    /// Takes the person to a pane: its workspace and tab first, then the pane itself, shown
+    /// even when another pane is zoomed over it.
+    pub(super) fn goto_place(&mut self, place: &Place) {
+        let steps = goto_actions(place, &self.panels.activity.active_workspace, &self.tab);
+        for (name, params) in steps {
+            self.action(name, params);
+        }
+        self.panels.focus = None;
+        self.panels.refreshed = None;
+        self.refresh_panels();
+        self.sync();
+    }
+
+    /// What a click on an activity line does (also its Enter key).
+    fn act_click(&mut self, click: ActClick) {
+        match click {
+            ActClick::Toggle(agents) => {
+                if agents {
+                    self.panels.agents_open = !self.panels.agents_open;
+                } else {
+                    self.panels.bg_open = !self.panels.bg_open;
+                }
+                self.panels.act_first = [0, 0];
+            }
+            ActClick::Goto(place) => self.goto_place(&place),
+            ActClick::Scroll { agents, page, wrap } => {
+                let first = &mut self.panels.act_first[usize::from(!agents)];
+                *first = if wrap { 0 } else { *first + page };
+            }
+        }
+        self.force_dirty = true;
+    }
+
+    /// A screen reader's click on activity row `index` (rows are listed in full, not as drawn).
+    pub(super) fn accessible_activity_click(&mut self, index: usize) {
+        if let Some((_, Some(place))) = accessible_activity(&self.panels.activity).get(index) {
+            let place = place.clone();
+            self.goto_place(&place);
+        }
+    }
+
+    /// Tells Core the focused pane was looked at, when the window is in front and the pane
+    /// changed or its agent finished unseen. Older Cores without the action are fine.
+    pub(super) fn mark_focused_seen(&mut self) {
+        if !self.window_focused {
+            return;
+        }
+        let Some(pane) = self.panels.focused_row().map(|r| r.pane.clone()) else {
+            return;
+        };
+        let changed = self.panels.seen_pane.as_deref() != Some(pane.as_str());
+        if changed || self.panels.activity.unseen_pane(&pane) {
+            let _ = self.rt.call("activity.seen", json!({"pane": pane}));
+            self.panels.seen_pane = Some(pane);
+        }
+    }
+
+    fn run_quick(&mut self, action: QuickAction) {
+        match action {
+            QuickAction::NewTab => self.new_tab(),
+            QuickAction::SplitRight => {
+                let pane = self.focused.clone();
+                self.action("pane.split", json!({"pane":pane,"dir":"right"}));
+            }
+            QuickAction::Changes => self.toggle_panel("changes"),
+            QuickAction::Files => self.toggle_panel("files"),
+        }
+        self.refresh_panels();
+        self.sync();
+    }
+
+    /// Opens the selected changed file's diff in a new pane that pages it.
+    fn open_selected_diff(&mut self) {
+        let Some(file) = self.panels.selected_file().map(|f| f.path.clone()) else {
+            return;
+        };
+        let repo = self.panels.changes.repo.clone();
+        self.action("diff.view", json!({"path":repo,"file":file}));
+        self.panels.focus = None;
+        self.refresh_panels();
+        self.sync();
+    }
+
+    /// Enter on a row of the explorer: into a folder, or the file's name typed (quoted) into the
+    /// terminal. Nothing is ever run.
+    fn open_selected_entry(&mut self) {
+        let files = &self.panels.files;
+        if files.denied {
+            self.allow_folder();
+            return;
+        }
+        let parent = files.has_parent();
+        let dir = files.dir.clone();
+        let selected = files.selected;
+        if parent && selected == 0 {
+            if let Some(up) = parent_of(&dir) {
+                self.load_files(up);
+            }
+            return;
+        }
+        let Some(entry) = files.entries.get(selected - usize::from(parent)).cloned() else {
+            return;
+        };
+        let path = join_path(&dir, &entry.name);
+        if entry.dir {
+            self.load_files(path);
+        } else if let Some(session) = self.active_session().map(str::to_owned) {
+            match self.rt.call(
+                "session.insert_path",
+                json!({"session":session,"path":path}),
+            ) {
+                Ok(_) => {
+                    self.panels.focus = None;
+                    self.toast(format!(
+                        "Typed {} (press Enter in the terminal to use it)",
+                        entry.name
+                    ));
+                }
+                Err(e) => self.toast(format!("{}: {}", e.code, e.message)),
+            }
+        }
+    }
+
+    /// The person agreed to let the browser read this folder.
+    fn allow_folder(&mut self) {
+        let dir = self.panels.files.dir.clone();
+        let mut roots: Vec<Value> = self.call("files.roots", json!({}))["roots"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if !roots.iter().any(|r| r.as_str() == Some(&dir)) {
+            roots.push(json!(dir.clone()));
+            match self.rt.call("files.roots", json!({"set":roots})) {
+                Ok(_) => {
+                    self.toast(format!("Allowed browsing {}", dir));
+                    self.load_files(dir);
+                }
+                Err(e) => self.toast(format!("{}: {}", e.code, e.message)),
+            }
+        }
+    }
+
+    // ----------------------------------------------------------- pointer
+
+    pub(super) fn panel_contains(&self, point: super::Point) -> bool {
+        let g = self.geometry();
+        [g.left_panel, g.right_panel]
+            .into_iter()
+            .flatten()
+            .any(|r| contains(r, point))
+    }
+
+    /// A press inside a panel. True when the panel took it.
+    pub(super) fn panel_click_at_pointer(&mut self) -> bool {
+        if !matches!(self.overlay, Overlay::None | Overlay::Work) {
+            return false;
+        }
+        let point = self.logical_pointer();
+        let geometry = self.geometry();
+        if let Some(rect) = geometry.left_panel
+            && contains(rect, point)
+        {
+            let (layout, lines) = self.panels.activity_view(rect);
+            if let Some(click) = activity_hit(&layout, &lines, point) {
+                self.act_click(click);
+                return true;
+            }
+            match sidebar_hit(&layout, point) {
+                Some(SidebarHit::Pane(i)) => self.focus_row(i),
+                Some(SidebarHit::Action(action)) => self.run_quick(action),
+                Some(SidebarHit::Header) => self.open_workspace_menu(),
+                _ => self.panels.focus = Some(PanelFocus::Sidebar),
+            }
+            self.force_dirty = true;
+            self.sync();
+            return true;
+        }
+        if let Some(rect) = geometry.right_panel
+            && contains(rect, point)
+        {
+            let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
+            self.panels.focus = Some(PanelFocus::Right);
+            match right_hit(&layout, point) {
+                Some(RightHit::Tab(RightMode::Changes)) => self.set_panel("changes", true, true),
+                Some(RightHit::Tab(RightMode::Files)) => self.set_panel("files", true, true),
+                Some(RightHit::Close) => self.set_panel("right", false, false),
+                Some(RightHit::Row(row)) => self.click_row(row),
+                _ => {}
+            }
+            self.force_dirty = true;
+            self.sync();
+            return true;
+        }
+        if self.panels.focus.is_some() {
+            self.panels.focus = None;
+            self.force_dirty = true;
+        }
+        false
+    }
+
+    /// A click on a list row selects it; a second click on the selected row opens it.
+    fn click_row(&mut self, row: usize) {
+        match self.panels.mode {
+            RightMode::Changes => {
+                let index = self.panels.first + row;
+                if index >= self.panels.changes.files.len() {
+                    return;
+                }
+                if self.panels.selected == index {
+                    self.open_selected_diff();
+                } else {
+                    self.panels.selected = index;
+                    self.panels.diff_first = 0;
+                }
+            }
+            RightMode::Files => {
+                let index = self.panels.files.first + row;
+                if index >= self.panels.files.row_count() {
+                    return;
+                }
+                if self.panels.files.selected == index || self.panels.files.denied {
+                    self.panels.files.selected = index;
+                    self.open_selected_entry();
+                } else {
+                    self.panels.files.selected = index;
+                }
+            }
+        }
+    }
+
+    /// The wheel over a panel scrolls it. True when the pointer was over one.
+    pub(super) fn panel_wheel(&mut self, lines: i32) -> bool {
+        let point = self.logical_pointer();
+        let geometry = self.geometry();
+        let step = |first: usize, len: usize, visible: usize| {
+            (first as i64 + i64::from(lines)).clamp(0, len.saturating_sub(visible) as i64) as usize
+        };
+        if let Some(rect) = geometry.left_panel
+            && contains(rect, point)
+        {
+            let (layout, shown, max) = self.panels.activity_view_full(rect);
+            if contains(layout.activity, point) && !shown.is_empty() {
+                let at = (((point[1] - layout.activity[1]) / ACT_LINE).max(0.0) as usize)
+                    .min(shown.len() - 1);
+                let section = section_of(&shown, at);
+                let first = self.panels.act_first[section];
+                self.panels.act_first[section] = step(first, max[section], 0);
+            } else {
+                self.panels.sidebar_first = step(
+                    self.panels.sidebar_first,
+                    self.panels.rows.len(),
+                    layout.visible,
+                );
+            }
+        } else if let Some(rect) = geometry.right_panel
+            && contains(rect, point)
+        {
+            let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
+            if contains(layout.body, point) {
+                let lines = self.panels.selected_file().map_or(0, |f| {
+                    super::panels::diff_lines(&self.panels.changes.diff, &f.path).len()
+                });
+                self.panels.diff_first = step(self.panels.diff_first, lines, layout.diff_rows());
+            } else if self.panels.mode == RightMode::Changes {
+                self.panels.first = step(
+                    self.panels.first,
+                    self.panels.changes.files.len(),
+                    layout.list_rows(),
+                );
+            } else {
+                let files = &mut self.panels.files;
+                files.first = step(files.first, files.row_count(), layout.list_rows());
+            }
+        } else {
+            return false;
+        }
+        self.force_dirty = true;
+        self.sync();
+        true
+    }
+
+    // ---------------------------------------------------------- keyboard
+
+    /// A key while a panel has the keyboard. True when the panel used it; Escape hands the
+    /// keyboard back to the terminal.
+    pub(super) fn panel_key(&mut self, key: &WinitKey) -> bool {
+        let Some(focus) = self.panels.focus else {
+            return false;
+        };
+        let geometry = self.geometry();
+        let present = match focus {
+            PanelFocus::Sidebar => geometry.left_panel.is_some(),
+            PanelFocus::Right => geometry.right_panel.is_some(),
+        };
+        if !present {
+            // The panel went away (narrow window, auto-hide): the terminal has the keyboard.
+            self.panels.focus = None;
+            return false;
+        }
+        if self.overlay != Overlay::None {
+            return false;
+        }
+        let WinitKey::Named(named) = key else {
+            return false;
+        };
+        let (rows, page) = match focus {
+            PanelFocus::Sidebar => {
+                let shown = geometry
+                    .left_panel
+                    .map_or(0, |rect| self.panels.activity_view(rect).1.len());
+                (self.panels.rows.len() + shown, 4)
+            }
+            PanelFocus::Right => match self.panels.mode {
+                RightMode::Changes => (self.panels.changes.files.len(), 4),
+                RightMode::Files => (self.panels.files.row_count(), 8),
+            },
+        };
+        let mut used = true;
+        let mut delta = 0i64;
+        match named {
+            NamedKey::Escape => self.panels.focus = None,
+            NamedKey::ArrowDown => delta = 1,
+            NamedKey::ArrowUp => delta = -1,
+            NamedKey::Home => delta = i64::MIN / 2,
+            NamedKey::End => delta = i64::MAX / 2,
+            NamedKey::Tab => {
+                self.panels.focus = match (focus, self.geometry().right_panel.is_some()) {
+                    (PanelFocus::Sidebar, true) => Some(PanelFocus::Right),
+                    (PanelFocus::Right, _) if self.geometry().left_panel.is_some() => {
+                        Some(PanelFocus::Sidebar)
+                    }
+                    _ => None,
+                };
+            }
+            NamedKey::PageDown | NamedKey::PageUp if focus == PanelFocus::Right => {
+                if self.panels.mode == RightMode::Changes {
+                    let sign = if *named == NamedKey::PageDown { 1 } else { -1 };
+                    let n = self.panels.diff_first as i64 + sign * 10;
+                    self.panels.diff_first = n.max(0) as usize;
+                } else {
+                    delta = if *named == NamedKey::PageDown {
+                        page
+                    } else {
+                        -page
+                    };
+                }
+            }
+            NamedKey::Enter => match focus {
+                PanelFocus::Sidebar => {
+                    let at = self.panels.sidebar_sel;
+                    if at < self.panels.rows.len() {
+                        self.focus_row(at);
+                    } else if let Some(rect) = geometry.left_panel {
+                        let lines = self.panels.activity_view(rect).1;
+                        if let Some(click) = lines
+                            .get(at - self.panels.rows.len())
+                            .and_then(|l| l.click())
+                        {
+                            self.act_click(click);
+                        }
+                    }
+                }
+                PanelFocus::Right => match self.panels.mode {
+                    RightMode::Changes => self.open_selected_diff(),
+                    RightMode::Files => self.open_selected_entry(),
+                },
+            },
+            NamedKey::Backspace | NamedKey::ArrowLeft
+                if focus == PanelFocus::Right && self.panels.mode == RightMode::Files =>
+            {
+                if let Some(up) = parent_of(&self.panels.files.dir) {
+                    self.load_files(up);
+                }
+            }
+            NamedKey::ArrowRight
+                if focus == PanelFocus::Right && self.panels.mode == RightMode::Files =>
+            {
+                let files = &self.panels.files;
+                let parent = usize::from(files.has_parent());
+                if files.selected >= parent
+                    && files
+                        .entries
+                        .get(files.selected - parent)
+                        .is_some_and(|e| e.dir)
+                {
+                    self.open_selected_entry();
+                }
+            }
+            _ => used = false,
+        }
+        if delta != 0 && rows > 0 {
+            let move_to = |current: usize| {
+                (current as i64)
+                    .saturating_add(delta)
+                    .clamp(0, rows as i64 - 1) as usize
+            };
+            match (focus, self.panels.mode) {
+                (PanelFocus::Sidebar, _) => {
+                    self.panels.sidebar_sel = move_to(self.panels.sidebar_sel)
+                }
+                (_, RightMode::Changes) => {
+                    self.panels.selected = move_to(self.panels.selected);
+                    self.panels.diff_first = 0;
+                }
+                (_, RightMode::Files) => {
+                    self.panels.files.selected = move_to(self.panels.files.selected)
+                }
+            }
+        }
+        if focus == PanelFocus::Sidebar
+            && let Some(rect) = self.geometry().left_panel
+        {
+            let visible = self.panels.activity_view(rect).0.visible;
+            let panes = self.panels.rows.len();
+            if self.panels.sidebar_sel < panes {
+                self.panels.sidebar_first = keep_visible(
+                    self.panels.sidebar_first,
+                    self.panels.sidebar_sel,
+                    visible,
+                    panes,
+                );
+            }
+        }
+        self.clamp_panel_scroll();
+        self.force_dirty = true;
+        self.sync();
+        used
+    }
+
+    // ----------------------------------------------------------- palette
+
+    /// The palette's entries for the tabs and agents there are right now: each runs a Core action.
+    pub(super) fn palette_extras(&self) -> Vec<Value> {
+        let mut out = Vec::new();
+        for tab in super::active_workspace_tabs(&self.last_layout) {
+            let (Some(id), name) = (
+                tab["id"].as_str(),
+                tab["name"].as_str().unwrap_or("Terminal"),
+            ) else {
+                continue;
+            };
+            let name = super::panels::plain(name, 60);
+            out.push(json!({
+                "name": format!("tab: {name}"),
+                "description": format!("Switch to the tab {name} (tab.activate)"),
+                "params": "{}",
+                "run": {"action":"tab.activate","params":{"tab":id}},
+            }));
+        }
+        for agent in self
+            .call("agent.list", json!({}))
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let Some(name) = agent["agent"].as_str() else {
+                continue;
+            };
+            let name = super::panels::plain(name, 48);
+            let state = agent["state"].as_str().unwrap_or("unknown");
+            out.push(json!({
+                "name": format!("agent: {name}"),
+                "description": format!("Focus the agent {name}, {state} (agent.focus)"),
+                "params": "{}",
+                "run": {"action":"agent.focus","params":{"agent":agent["agent"]}},
+            }));
+        }
+        out
+    }
+
+    /// Opens the palette with every action, tab and agent.
+    pub(super) fn reset_palette_items(&mut self) {
+        let mut all = self.base_actions.clone();
+        all.extend(self.palette_extras());
+        self.actions = all;
+        self.filtered = self.actions.clone();
+    }
+
+    // ------------------------------------------------------------- bell
+
+    /// Agents waiting for a person or finished, plus requests nobody has answered.
+    pub(super) fn attention_count(&self) -> usize {
+        self.agent_status
+            .values()
+            .filter(|(_, state, _)| matches!(state.as_str(), "blocked" | "done"))
+            .count()
+            + self.pending_total.max(self.pending_requests.len())
+    }
+
+    pub(super) fn open_bell(&mut self) {
+        self.panels.bell = self.bell_items();
+        self.selected = 0;
+        self.set_overlay(Overlay::Bell);
+    }
+
+    /// Jumps to the agent a bell row names.
+    pub(super) fn bell_activate(&mut self, index: usize) {
+        let Some(agent) = self.panels.bell.get(index).map(|a| a["agent"].clone()) else {
+            return;
+        };
+        self.set_overlay(Overlay::None);
+        self.action("agent.focus", json!({"agent":agent}));
+        self.sync();
+    }
+
+    /// A press while the bell's list is open. True when it was used.
+    pub(super) fn bell_click(&mut self, toolbar_hit: bool) -> bool {
+        let point = self.logical_pointer();
+        let width = self.geometry().viewport[2];
+        let (frame, rows) = super::panels::bell_layout(width, self.panels.bell.len());
+        if let Some(i) = rows.iter().position(|r| contains(*r, point)) {
+            self.bell_activate(i);
+            return true;
+        }
+        if contains(frame, point) {
+            return true;
+        }
+        if !toolbar_hit {
+            self.set_overlay(Overlay::None);
+            self.sync();
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn bell_key(&mut self, key: &WinitKey) {
+        let count = self.panels.bell.len().min(8);
+        match key {
+            WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
+            WinitKey::Named(NamedKey::ArrowDown) => {
+                self.selected = (self.selected + 1).min(count.saturating_sub(1));
+            }
+            WinitKey::Named(NamedKey::ArrowUp) => self.selected = self.selected.saturating_sub(1),
+            WinitKey::Named(NamedKey::Enter) => self.bell_activate(self.selected),
+            _ => {}
+        }
+        self.force_dirty = true;
+        self.sync();
+    }
+
+    /// Agents that want a person or just finished, across every workspace: the bell's list.
+    pub(super) fn bell_items(&self) -> Vec<Value> {
+        let mut items: Vec<Value> = self
+            .call("agent.list", json!({}))
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|a| matches!(a["state"].as_str(), Some("blocked" | "done")))
+            .cloned()
+            .collect();
+        items.sort_by_key(|a| a["state"] != "blocked");
+        items
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use seyal_core::runtime::Runtime;
+    use std::process::Command;
+
+    fn repo(tag: &str) -> std::path::PathBuf {
+        let dir = std::fs::canonicalize(crate::test_support::root())
+            .unwrap()
+            .join(format!("seyal-panel-ui-{tag}-{}", std::process::id()));
+        let _ = crate::test_support::remove_own(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |args: &[&str]| {
+            assert!(
+                Command::new("git")
+                    .current_dir(&dir)
+                    .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        };
+        git(&["init", "-q", "-b", "work"]);
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "first"]);
+        std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+        dir
+    }
+
+    fn app_in(dir: &std::path::Path) -> App {
+        let mut app = App::with_runtime(None, Runtime::new());
+        app.snapshot_mode = true;
+        app.viewport_size = (1280, 760);
+        app.cell = (8.0, 16.0);
+        app.setup_layout();
+        let pane = app.focused.clone();
+        let script = format!("cd {} && sleep 30", dir.display());
+        app.rt
+            .call(
+                "pane.restore",
+                json!({"pane":pane,"argv":["/bin/sh","-c",script],"cols":80,"rows":24}),
+            )
+            .unwrap();
+        app.call("files.roots", json!({"set":[dir]}));
+        app.refresh_layout();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while app
+            .panels
+            .focused_row()
+            .and_then(|r| r.branch.as_ref())
+            .is_none()
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(50));
+            app.refresh_panels();
+        }
+        app
+    }
+
+    #[test]
+    fn panels_shrink_the_grid_show_changes_and_browse_without_running_anything() {
+        let dir = repo("grid");
+        let mut app = app_in(&dir);
+        let row = app
+            .panels
+            .focused_row()
+            .expect("a focused pane row")
+            .clone();
+        assert_eq!(row.branch.as_deref(), Some("work"));
+        assert_eq!(row.folder, dir.file_name().unwrap().to_string_lossy());
+
+        // The sidebar is on by default and gives the grid less room; hiding it gives it back.
+        let with_sidebar = app.geometry().workspace;
+        assert!(app.geometry().left_panel.is_some() && with_sidebar[0] > 100.0);
+        app.toggle_panel("right");
+        app.panels.focus = None;
+        assert!(app.geometry().right_panel.is_none());
+        let sidebar_only = app.geometry().workspace;
+        assert!(
+            sidebar_only[2] > with_sidebar[2],
+            "closing the right panel gives its room back"
+        );
+        app.set_panel("right", true, false);
+        app.toggle_panel("sidebar");
+        assert!(app.geometry().left_panel.is_none());
+        assert_eq!(app.geometry().workspace[0], 8.0);
+        assert_eq!(
+            app.panels.focus, None,
+            "closing a panel leaves the keyboard alone"
+        );
+        app.toggle_panel("sidebar");
+        assert_eq!(app.panels.focus, Some(PanelFocus::Sidebar));
+        app.panels.focus = None;
+
+        // The repository has a change, so the right panel shows by itself (auto).
+        app.panels.changes_at = None;
+        app.refresh_panels();
+        assert_eq!(app.panels.changes.files.len(), 1);
+        assert_eq!(app.panels.changes.files[0].status, 'M');
+        assert!(app.panels.right_shown() && app.geometry().right_panel.is_some());
+        assert_eq!(app.geometry().workspace[2], with_sidebar[2]);
+        app.toggle_panel("right");
+        assert!(app.geometry().right_panel.is_none(), "the command hides it");
+
+        // Enter on a changed file opens its diff in a new pane.
+        let panes = |app: &App| app.last_layout["model"]["panes"].as_array().unwrap().len();
+        let before = panes(&app);
+        app.set_panel("changes", true, true);
+        app.panel_key(&WinitKey::Named(NamedKey::Enter));
+        assert_eq!(panes(&app), before + 1, "the diff pane");
+
+        // The explorer lists the folder; Enter on a file types its name and does not run it.
+        app.action("pane.focus", json!({"pane":row.pane}));
+        app.set_panel("files", true, true);
+        assert_eq!(app.panels.files.dir, dir.to_string_lossy());
+        assert!(app.panels.files.entries.iter().any(|e| e.name == "a.txt"));
+        assert!(app.panels.files.entries.iter().all(|e| e.name != ".git"));
+        let at = app
+            .panels
+            .files
+            .entries
+            .iter()
+            .position(|e| e.name == "a.txt")
+            .unwrap();
+        app.panels.files.selected = at + usize::from(app.panels.files.has_parent());
+        app.panel_key(&WinitKey::Named(NamedKey::Enter));
+        assert_eq!(
+            app.panels.focus, None,
+            "the terminal has the keyboard again"
+        );
+        let session = app.active_session().unwrap().to_owned();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let typed = loop {
+            let seen = app
+                .rt
+                .screen(&session)
+                .is_some_and(|(screen, _)| super::super::screen_contains(&screen, "a.txt"));
+            if seen || Instant::now() > deadline {
+                break seen;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert!(typed, "the file name was typed into the terminal");
+        let _ = crate::test_support::remove_own(dir);
+    }
+
+    #[test]
+    fn panes_cwd_and_git_root_are_authorized_by_default_other_folders_can_be_allowed() {
+        let dir = repo("auth");
+        let mut app = app_in(&dir);
+
+        // Open files panel; the pane's cwd should be authorized automatically
+        app.panels.files.origin.clear();
+        app.set_panel("files", true, true);
+        assert!(
+            !app.panels.files.denied,
+            "pane's cwd should be authorized by default"
+        );
+        assert!(app.panels.files.entries.iter().any(|e| e.name == "a.txt"));
+
+        // Navigate to a folder that's not authorized (outside pane cwd and git root)
+        let unauthorized =
+            dir.with_file_name(format!("seyal-panel-ui-other-{}", std::process::id()));
+        std::fs::create_dir_all(&unauthorized).unwrap();
+        std::fs::write(unauthorized.join("other.txt"), "").unwrap();
+
+        // Clear roots to test the allow flow
+        app.call("files.roots", json!({"set":[]}));
+        app.panels
+            .files
+            .origin
+            .clone_from(&unauthorized.to_string_lossy().to_string());
+        app.load_files(unauthorized.to_string_lossy().to_string());
+        assert!(app.panels.files.denied && app.panels.files.entries.is_empty());
+
+        // Press Enter to allow
+        app.panel_key(&WinitKey::Named(NamedKey::Enter));
+        assert!(
+            !app.panels.files.denied,
+            "folder should be allowed after pressing Enter"
+        );
+        assert!(
+            app.panels
+                .files
+                .entries
+                .iter()
+                .any(|e| e.name == "other.txt")
+        );
+
+        let _ = crate::test_support::remove_own(dir);
+        let _ = crate::test_support::remove_own(&unauthorized);
+    }
+}

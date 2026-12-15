@@ -1,0 +1,17 @@
+# Core performance budgets (SEC-012, SEC-013 core part)
+
+Test: `seyal-core/tests/bench_core.rs` (real `seyald` binary, real socket; prints figures with `--nocapture`).
+Budgets are loose multiples of the reference run so a loaded host passes and an order-of-magnitude regression fails.
+
+| Measure | macOS arm64 (M5 Pro) | Linux aarch64 (Debian container) | Budget |
+|---|---|---|---|
+| Daemon start to first reply | 145 ms | 5 ms | < 3000 ms |
+| Idle RSS / idle CPU (4 s) | 4.4 MiB / 0.00 % | 6.2 MiB / 0.00 % | < 64 MiB / < 2 % |
+| Action round trip (`core.info`) p50 / p99 | 0.014 / 0.056 ms | 0.014 / 0.062 ms | < 2 / < 50 ms |
+| Typed key to screen echo p50 / p99 | 0.11 / 0.16 ms | 0.30 / 0.49 ms | < 20 / < 250 ms |
+| 64 MiB PTY flood (API polled meanwhile) | 27.5 MiB/s, p99 0.10 ms | 121 MiB/s, p99 0.13 ms | > 2 MiB/s, p99 < 200 ms |
+| 64 sessions: RSS per session / create p99 | 216 KiB / 4.6 ms | 223 KiB / 3.3 ms | < 3 MiB / < 100 ms |
+| Idle CPU with 64 sessions, 16 idle clients, 1 long poll | 0.00 % | not measured | < 2 % |
+
+Measured on the machines above only. Not measured: x86_64, Windows, the terminal client's frame/GPU figures (`seyal-term --bench`, see `docs/status.md`),
+redraw throttling and reduced motion (client features).

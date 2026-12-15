@@ -1,0 +1,16 @@
+[package]
+name = "seyal-client"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Typed client of the Seyal service: socket discovery, connection, typed calls and errors, event subscription with resume. Depends on the wire contract only."
+
+[dependencies]
+seyal-protocol = { path = "../seyal-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+
+[lints]
+workspace = true

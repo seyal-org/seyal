@@ -1,0 +1,561 @@
+//! Agent lifecycle: where a new agent goes (tab, split, auto grid), what closing one means, and
+//! the clean end of an agent record however its session ends.
+//!
+//! Closing, terminating and detaching are three different things:
+//! - `agent.close` ends the agent record *and* its pane's process (children are detached, not
+//!   killed; delegations are reported as orphaned). A working or blocked agent needs `confirm`.
+//! - `agent.close {detach:true}` ends only the record: the pane and its process stay as a plain
+//!   pane (the program keeps running; nothing tracks it as an agent).
+//! - `pane.terminate`, `pane.close`, `tab.close` and `workspace.close` end sessions; the agent
+//!   record on each ends with its session (`finish_agent`), so no record outlives its process.
+
+use crate::sync::LockExt;
+use std::sync::Arc;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::{
+    agent::{Agent, valid_name},
+    proto::ErrorBody,
+    runtime::{CallResult, Runtime, err},
+};
+
+/// Delegation states that still wait on the child.
+const LIVE_TASK: &[&str] = &["running", "queued", "cancel_requested"];
+
+/// Where `agent.start` puts the new agent.
+#[derive(Deserialize, Default, Clone)]
+pub(crate) struct Place {
+    pub workspace: Option<String>,
+    /// `tab`, `split` or `auto`; none keeps the older behaviour (a tab only when `workspace` is given).
+    pub placement: Option<String>,
+    /// The pane the new one relates to (split target, workspace to use); default is the focused pane.
+    pub anchor: Option<String>,
+    pub cwd: Option<String>,
+    /// Split direction for `split`: right (default) or down.
+    pub dir: Option<String>,
+    /// Whether the new pane or tab takes focus. Default: yes for a person, no when an agent asked.
+    pub focus: Option<bool>,
+}
+
+pub(crate) struct Placed {
+    pub session: String,
+    pub pane: Option<String>,
+}
+
+impl Runtime {
+    pub(crate) fn setting_u64(&self, key: &str, default: u64) -> u64 {
+        self.settings
+            .locked()
+            .get(key)
+            .and_then(|v| v.as_u64())
+            .unwrap_or(default)
+    }
+
+    /// (workspace, tab, tab name, panes in that tab) of a pane that is tiled in a tab.
+    pub(crate) fn tab_of_pane_id(&self, pane: &str) -> Option<(String, String, String, usize)> {
+        let m = self.model.locked();
+        for w in &m.workspaces {
+            for t in &w.tabs {
+                let Some(root) = &t.root else { continue };
+                let mut ids = Vec::new();
+                root.panes(&mut ids);
+                if ids.iter().any(|i| i == pane) {
+                    return Some((w.id.clone(), t.id.clone(), t.name.clone(), ids.len()));
+                }
+            }
+        }
+        None
+    }
+
+    /// The tiled pane with the most area in the tab of `anchor`; `anchor` wins a tie.
+    fn largest_pane(&self, anchor: &str) -> Option<String> {
+        let m = self.model.locked();
+        let tab = m
+            .workspaces
+            .iter()
+            .flat_map(|w| &w.tabs)
+            .find(|t| {
+                t.root.as_ref().is_some_and(|r| {
+                    let mut ids = Vec::new();
+                    r.panes(&mut ids);
+                    ids.iter().any(|i| i == anchor)
+                })
+            })?
+            .id
+            .clone();
+        let rects = m.tab_rects(&tab).ok()?;
+        let area = |r: &[f32; 4]| r[2] * r[3];
+        let best = rects.iter().map(|(_, r)| area(r)).fold(0.0_f32, f32::max);
+        let near = |a: f32| (a - best).abs() < 1e-4;
+        rects
+            .iter()
+            .find(|(id, r)| id == anchor && near(area(r)))
+            .or_else(|| rects.iter().find(|(_, r)| near(area(r))))
+            .map(|(id, _)| id.clone())
+    }
+
+    /// The pane in front of the person: the active tab's focus.
+    fn focused_pane(&self) -> Option<String> {
+        let m = self.model.locked();
+        let w = m.workspaces.get(m.active_workspace)?;
+        w.tabs.get(w.active_tab)?.focus.clone()
+    }
+
+    fn active_tab_and_focus(&self) -> (Option<String>, Option<String>) {
+        let m = self.model.locked();
+        let Some(w) = m.workspaces.get(m.active_workspace) else {
+            return (None, None);
+        };
+        let t = w.tabs.get(w.active_tab);
+        (t.map(|t| t.id.clone()), t.and_then(|t| t.focus.clone()))
+    }
+
+    /// Creates the session and its pane or tab for a new agent.
+    pub(crate) fn place_agent(
+        self: &Arc<Self>,
+        name: &str,
+        argv: &[String],
+        pl: &Place,
+    ) -> Result<Placed, ErrorBody> {
+        let mode = match (pl.placement.as_deref(), &pl.workspace) {
+            (Some(m @ ("tab" | "split" | "auto")), _) => m,
+            (Some(_), _) => {
+                return Err(err("invalid_params", "placement is tab, split or auto"));
+            }
+            (None, Some(_)) => "tab",
+            (None, None) => {
+                // No place asked for: a session of its own, shown nowhere until attached.
+                let session = self.new_session(argv, None, None)?;
+                return Ok(Placed {
+                    session,
+                    pane: None,
+                });
+            }
+        };
+        if let Some(c) = &pl.cwd
+            && !(std::path::Path::new(c).is_absolute() && std::path::Path::new(c).is_dir())
+        {
+            return Err(err(
+                "invalid_params",
+                "cwd must be an existing absolute directory",
+            ));
+        }
+        let (before_tab, before_focus) = self.active_tab_and_focus();
+        let source = crate::pane_spawn::origin();
+        let anchor = if let Some(source) = &source {
+            if self.tab_of_pane_id(&source.pane).is_none() {
+                return Err(err("not_found", "the source pane is no longer attached"));
+            }
+            Some(source.pane.clone())
+        } else {
+            pl.anchor
+                .clone()
+                .filter(|a| self.tab_of_pane_id(a).is_some())
+                .or_else(|| self.focused_pane())
+        };
+        let cap = self.setting_u64("agents.auto_tab_cap", 4) as usize;
+        let anchor_tab = anchor.as_deref().and_then(|a| self.tab_of_pane_id(a));
+        let in_tab = match (mode, &anchor, &anchor_tab) {
+            ("split", Some(_), Some(_)) => true,
+            ("auto", Some(_), Some((_, _, _, n))) => cap == 0 || *n < cap,
+            ("split" | "auto", ..) if pl.workspace.is_none() => {
+                return Err(err(
+                    "invalid_params",
+                    "split and auto need a pane to split; none is focused",
+                ));
+            }
+            _ => false,
+        };
+        let made = if in_tab {
+            let Some(pane) = anchor.clone() else {
+                return Err(err(
+                    "invalid_params",
+                    "split and auto need a pane to split; none is focused",
+                ));
+            };
+            if mode == "split" {
+                let dir = match pl.dir.as_deref() {
+                    None | Some("right") => "right",
+                    Some("down") => "down",
+                    Some(_) => return Err(err("invalid_params", "dir must be right or down")),
+                };
+                self.call(
+                    "pane.split",
+                    json!({"pane": pane, "dir": dir, "argv": argv, "cwd": pl.cwd}),
+                )?
+            } else {
+                let scheme =
+                    (self.setting_str("agents.auto_scheme") != "tab").then_some("longest_side");
+                // Split the biggest pane (the anchor on a tie), so a tab fills as a grid
+                // instead of the anchor being halved again and again.
+                let target = if source.is_some() {
+                    pane
+                } else {
+                    self.largest_pane(&pane).unwrap_or(pane)
+                };
+                self.call(
+                    "pane.split_auto",
+                    json!({"pane": target, "argv": argv, "cwd": pl.cwd, "scheme": scheme}),
+                )?
+            }
+        } else {
+            let workspace = match pl
+                .workspace
+                .clone()
+                .or_else(|| anchor_tab.as_ref().map(|t| t.0.clone()))
+            {
+                Some(w) => w,
+                None if source.is_some() => {
+                    return Err(err(
+                        "not_found",
+                        "the source workspace is no longer attached",
+                    ));
+                }
+                None => {
+                    let m = self.model.locked();
+                    m.workspaces.get(m.active_workspace).map(|w| w.id.clone())
+                }
+                .map_or_else(
+                    || {
+                        self.call("workspace.create", json!({"name": "main"}))
+                            .map(|v| v["workspace"].as_str().unwrap_or_default().to_string())
+                    },
+                    Ok,
+                )?,
+            };
+            self.call(
+                "tab.create",
+                json!({"workspace": workspace, "name": name, "argv": argv, "cwd": pl.cwd}),
+            )?
+        };
+        let session = made["session"].as_str().unwrap_or_default().to_string();
+        let pane = made["pane"].as_str().map(String::from);
+        if let Some(p) = &pane {
+            let _ = self.call("pane.title", json!({"pane": p, "title": name}));
+            if let Some(a) = &anchor {
+                self.x_inner(|i| i.pane_parent.insert(p.clone(), a.clone()));
+            }
+            if pl.focus == Some(false) {
+                if let Some(t) = &before_tab {
+                    // Restoring the view the caller's own authorized spawn disturbed.
+                    let _ = crate::access::as_embedding(|| {
+                        self.call("tab.activate", json!({"tab": t}))
+                    });
+                }
+                if let Some(f) = &before_focus {
+                    let _ =
+                        crate::access::as_embedding(|| self.call("pane.focus", json!({"pane": f})));
+                }
+            } else {
+                let _ = crate::access::as_embedding(|| self.call("pane.focus", json!({"pane": p})));
+            }
+        }
+        Ok(Placed { session, pane })
+    }
+
+    /// The agent the current caller *is*: the one on its pane token's pane. A pane that runs an
+    /// agent nobody registered gets a record, as with `pane.report`.
+    pub(crate) fn caller_agent(&self) -> Option<(String, String)> {
+        let c = crate::access::ambient()?;
+        let (Some(panes), Some(sessions)) = (&c.panes, &c.sessions) else {
+            return None;
+        };
+        let ([pane], [session]) = (panes.as_slice(), sessions.as_slice()) else {
+            return None;
+        };
+        let name = self.register_pane_agent(pane, session);
+        Some((name, pane.clone()))
+    }
+
+    /// Fills in what `agent.start` leaves out: a unique name, the parent and anchor from whoever
+    /// asked, the placement, a worktree's directory. Never overrides what the caller gave.
+    pub(crate) fn start_defaults(self: &Arc<Self>, p: &mut Value) -> Result<(), ErrorBody> {
+        let from_caller = self.caller_agent();
+        let by_agent = from_caller.is_some();
+        let anchor_agent = from_caller
+            .as_ref()
+            .map(|c| c.0.clone())
+            .or_else(|| p["from"].as_str().map(String::from))
+            .or_else(|| p["parent"].as_str().map(String::from));
+        let anchor_pane = match &anchor_agent {
+            Some(a) => self.agents.locked().get(a).and_then(|x| x.pane.clone()),
+            None => None,
+        };
+        if p["parent"].is_null()
+            && let Some(a) = &anchor_agent
+        {
+            p["parent"] = json!(a);
+        }
+        if p["anchor"].is_null()
+            && let Some(a) = &anchor_pane
+        {
+            p["anchor"] = json!(a);
+        }
+        // Kind: given, else the program's name.
+        if p["kind"].as_str().is_none_or(str::is_empty) {
+            let prog = p["argv"][0].as_str().unwrap_or("agent");
+            let base = prog.rsplit('/').next().unwrap_or("agent").to_lowercase();
+            p["kind"] = json!(base);
+        }
+        if p["name"].is_null() && !p["agent_name"].is_null() {
+            p["name"] = p["agent_name"].clone();
+        }
+        if p["name"].as_str().is_none_or(str::is_empty) {
+            let kind = p["kind"].as_str().unwrap_or("agent");
+            let stem: String = kind
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                        c.to_ascii_lowercase()
+                    } else {
+                        '-'
+                    }
+                })
+                .take(24)
+                .collect();
+            let stem = if valid_name(&stem) {
+                stem
+            } else {
+                "agent".to_string()
+            };
+            let taken = |n: &str| self.agents.locked().contains_key(n);
+            let mut name = stem.clone();
+            let mut i = 2;
+            while taken(&name) {
+                name = format!("{stem}-{i}");
+                i += 1;
+            }
+            p["name"] = json!(name);
+        }
+        // Asked for a tab, or started from a running agent: a tab named after the new agent.
+        if p["placement"].is_null() && (p["tab"] == true || anchor_agent.is_some()) {
+            p["placement"] = json!("tab");
+        }
+        if p["focus"].is_null() && by_agent {
+            p["focus"] = json!(false);
+        }
+        // A worktree for the agent to work in: its path becomes the working directory.
+        if !p["worktree"].is_null() {
+            let (repo, wname) = match &p["worktree"] {
+                Value::String(n) => (None, Some(n.clone())),
+                Value::Object(o) => (
+                    o.get("repo").and_then(|v| v.as_str()).map(String::from),
+                    o.get("name").and_then(|v| v.as_str()).map(String::from),
+                ),
+                Value::Bool(true) => (None, None),
+                _ => {
+                    return Err(err(
+                        "invalid_params",
+                        "worktree is a name or {repo?, name?}",
+                    ));
+                }
+            };
+            let repo = repo
+                .or_else(|| p["cwd"].as_str().map(String::from))
+                .ok_or_else(|| err("invalid_params", "worktree needs a repo (or cwd)"))?;
+            let wname = wname.unwrap_or_else(|| p["name"].as_str().unwrap_or("agent").to_string());
+            let w = self.call(
+                "worktree.create",
+                json!({"repo": repo, "name": wname, "by": p["name"]}),
+            )?;
+            p["cwd"] = w["path"].clone();
+            p["worktree_created"] =
+                json!({"name": w["name"], "path": w["path"], "branch": w["branch"]});
+        }
+        if p["cwd"].is_null()
+            && let Some(a) = &anchor_pane
+        {
+            // The new agent starts where the one that asked is working (when the setting allows).
+            if let Some(c) = self.inherited_cwd(a) {
+                p["cwd"] = json!(c.display().to_string());
+            }
+        }
+        Ok(())
+    }
+
+    /// Ends an agent's record: children are detached (their lifetime is their own), delegations
+    /// that waited on it or that it waited on are marked, and listeners are told. Idempotent.
+    pub(crate) fn finish_agent(
+        &self,
+        name: &str,
+        expected: &str,
+        reason: &str,
+    ) -> Result<(Agent, Value), ErrorBody> {
+        let mut agents = self.agents.locked();
+        let ag = agents
+            .get(name)
+            .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
+        if ag.session != expected {
+            return Err(err(
+                "agent_replaced",
+                format!("agent {name} changed sessions"),
+            ));
+        }
+        let ag = agents
+            .remove(name)
+            .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
+        let mut detached: Vec<String> = agents
+            .values_mut()
+            .filter(|c| c.parent.as_deref() == Some(name))
+            .map(|c| {
+                c.parent = None;
+                c.name.clone()
+            })
+            .collect();
+        detached.sort();
+        let (as_child, as_parent) = self.x_inner(|i| {
+            let (mut c, mut p) = (vec![], vec![]);
+            for (id, t) in i.tasks.iter_mut() {
+                if !LIVE_TASK.contains(&t.status.as_str()) {
+                    continue;
+                }
+                if t.child_session == expected {
+                    t.status = "closed".into();
+                    c.push(json!({"task": id, "parent": t.parent}));
+                } else if t.parent_session == expected {
+                    t.status = "parent_closed".into();
+                    p.push(json!({"task": id, "child": t.child}));
+                }
+            }
+            (c, p)
+        });
+        self.x_forget(name, expected);
+        self.x_inner(|i| i.pane_parent.retain(|_, v| ag.pane.as_ref() != Some(v)));
+        drop(agents);
+        let report = json!({"agent": name, "reason": reason, "detached_children": detached,
+            "orphaned_tasks": {"child_closed": as_child, "parent_closed": as_parent}});
+        self.emit("agent.closed", report.clone());
+        Ok((ag, report))
+    }
+
+    /// Called as a session ends: the agent that ran in it ends with it.
+    pub(crate) fn agent_session_ended(&self, session: &str) {
+        let name = self
+            .agents
+            .locked()
+            .values()
+            .find(|a| a.session == session)
+            .map(|a| a.name.clone());
+        if let Some(n) = name {
+            let _ = self.finish_agent(&n, session, "session_ended");
+        }
+    }
+
+    /// Panes that closing `pane`, `tab` or `workspace` would take along, and the agents on them.
+    fn impact(self: &Arc<Self>, p: &Value) -> Result<Value, ErrorBody> {
+        let mut panes: Vec<String> = vec![];
+        if let Some(a) = p["agent"].as_str() {
+            let agents = self.agents.locked();
+            let agent = agents
+                .get(a)
+                .ok_or_else(|| err("not_found", format!("no agent {a}")))?;
+            self.check_spawn_session(&agent.session)?;
+            panes.extend(agent.pane.clone());
+        } else if let Some(x) = p["pane"].as_str() {
+            panes.push(x.to_string());
+        } else if p["tab"].is_string() || p["workspace"].is_string() {
+            let m = self.model.locked();
+            for w in &m.workspaces {
+                if p["workspace"].as_str().is_some_and(|x| x != w.id) {
+                    continue;
+                }
+                for t in &w.tabs {
+                    if p["tab"].as_str().is_some_and(|x| x != t.id) {
+                        continue;
+                    }
+                    if let Some(r) = &t.root {
+                        r.panes(&mut panes);
+                    }
+                }
+            }
+        } else {
+            return Err(err(
+                "invalid_params",
+                "name an agent, pane, tab or workspace",
+            ));
+        }
+        let names: Vec<String> = {
+            let a = self.agents.locked();
+            let mut n: Vec<String> = a
+                .values()
+                .filter(|x| x.pane.as_ref().is_some_and(|q| panes.contains(q)))
+                .map(|x| x.name.clone())
+                .collect();
+            n.sort();
+            n
+        };
+        let mut items = vec![];
+        let mut running = false;
+        for n in &names {
+            let Ok(v) = self.x_view(n) else { continue };
+            let busy = matches!(v["state"].as_str(), Some("working" | "blocked"));
+            running |= busy;
+            let kids: Vec<String> = self
+                .agents
+                .locked()
+                .values()
+                .filter(|c| {
+                    c.parent.as_deref() == Some(n) && self.check_spawn_session(&c.session).is_ok()
+                })
+                .map(|c| c.name.clone())
+                .collect();
+            let tasks = self.x_inner(|i| {
+                i.tasks
+                    .iter()
+                    .filter(|(_, t)| {
+                        LIVE_TASK.contains(&t.status.as_str())
+                            && v["session"].as_str().is_some_and(|sid| {
+                                t.child_session == sid || t.parent_session == sid
+                            })
+                    })
+                    .map(|(id, _)| id.clone())
+                    .collect::<Vec<_>>()
+            });
+            items.push(json!({"agent": n, "state": v["state"], "running": busy,
+                "children": kids, "open_delegations": tasks}));
+        }
+        Ok(json!({"panes": panes, "agents": items, "running": running,
+            "note": "closing ends these agents; children are detached, open delegations are reported as orphaned"}))
+    }
+
+    pub(crate) fn agent_lifecycle_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
+        Some(match m {
+            "agent.close_impact" => self.impact(p),
+            "agent.close" => self.x_close(p, None),
+            _ => return None,
+        })
+    }
+
+    pub(super) fn x_close(self: &Arc<Self>, p: &Value, expected: Option<&str>) -> CallResult {
+        let name = p["agent"].as_str().unwrap_or("").to_string();
+        let sid = self.x_session(&name)?;
+        self.check_agent_session(&name, &sid, expected)?;
+        let impact = self.impact(&json!({"agent": name}))?;
+        let detach = p["detach"] == true;
+        if impact["running"] == true && p["confirm"] != true && !detach {
+            return Err(err(
+                "confirmation_required",
+                format!(
+                    "{name} is working or waiting on an approval; closing ends it. Repeat with confirm:true, or detach:true to keep the process running as a plain pane. Impact: {}",
+                    impact["agents"]
+                ),
+            ));
+        }
+        let (ag, report) =
+            self.finish_agent(&name, &sid, if detach { "detached" } else { "closed" })?;
+        if !detach {
+            match &ag.pane {
+                Some(p) => {
+                    self.call("pane.terminate", json!({"pane": p, "confirm": true}))?;
+                }
+                None => self.end_session(&ag.session),
+            }
+        }
+        let mut out = report;
+        out["mode"] = json!(if detach { "detach" } else { "close" });
+        out["pane"] = json!(ag.pane);
+        Ok(out)
+    }
+}
