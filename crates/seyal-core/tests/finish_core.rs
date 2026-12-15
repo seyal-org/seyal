@@ -3965,7 +3965,7 @@ fn sidebar_rows_follow_templates_and_interface_options_are_client_scoped_and_val
             rows["width"].as_i64(),
             rows["text_size"].as_i64()
         ),
-        (Some("expanded"), Some(28), Some(12))
+        (Some("expanded"), Some(32), Some(12))
     );
     let list = rows["rows"].as_array().unwrap();
     assert!(
