@@ -569,8 +569,14 @@ impl App {
         self.views.clear();
         self.focused.clear();
         self.tab.clear();
-        self.workspace.clear();
+        self.workspace = layout["model"]["active_workspace"]
+            .as_u64()
+            .and_then(|i| layout["model"]["workspaces"].get(i as usize))
+            .and_then(|workspace| workspace["id"].as_str())
+            .unwrap_or_default()
+            .to_owned();
         self.last_layout = layout;
+        self.refresh_panels();
         self.transition = None;
         self.pane_sizes.clear();
         self.generation.clear();
@@ -598,7 +604,6 @@ impl App {
             return;
         };
         if tabs.is_empty() {
-            self.workspace = w["id"].as_str().unwrap_or("").to_owned();
             self.clear_layout(l);
             return;
         }

@@ -5,10 +5,10 @@
 use super::{
     App, Overlay, UserEvent,
     panels::{
-        ACT_LINE, ActClick, PaneRow, PanelFocus, PanelPlan, Place, QuickAction, RightHit,
+        ACT_LINE, ActClick, NavigatorRow, PanelFocus, PanelPlan, Place, QuickAction, RightHit,
         RightMode, RightPref, SidebarHit, accessible_activity, activity_hit, goto_actions,
-        join_path, keep_visible, pane_rows, parent_of, parse_activity, parse_changes,
-        parse_entries, plan, right_hit, right_layout, section_of, sidebar_hit,
+        join_path, keep_visible, navigator_rows, pane_rows, parent_of, parse_activity,
+        parse_changes, parse_entries, plan, right_hit, right_layout, section_of, sidebar_hit,
     },
     scene::contains,
 };
@@ -78,15 +78,24 @@ impl App {
                 self.panels.rows = rows;
                 self.force_dirty = true;
             }
-            let count = self.panels.rows.len();
-            if self.panels.focus != Some(PanelFocus::Sidebar) {
-                self.panels.sidebar_sel = self.panels.sidebar_sel.min(count.saturating_sub(1));
-            }
-            if let Some(i) = self.panels.rows.iter().position(|r| r.focused)
-                && self.panels.focus != Some(PanelFocus::Sidebar)
-            {
-                self.panels.sidebar_sel = i;
-            }
+        }
+        let navigator = navigator_rows(&self.last_layout, &self.panels.rows);
+        let changed = navigator != self.panels.navigator;
+        if changed {
+            self.panels.navigator = navigator;
+            self.force_dirty = true;
+        }
+        if changed || self.panels.focus != Some(PanelFocus::Sidebar) {
+            self.panels.sidebar_sel = self.panels.navigator_focus();
+        }
+        if changed && let Some(rect) = self.geometry().left_panel {
+            let visible = self.panels.activity_view(rect).0.visible;
+            self.panels.sidebar_first = keep_visible(
+                self.panels.sidebar_first,
+                self.panels.sidebar_sel,
+                visible,
+                self.panels.navigator_len(),
+            );
         }
         self.panels.refreshed = Some(Instant::now());
         self.mark_focused_seen();
@@ -296,15 +305,32 @@ impl App {
     }
 
     pub(super) fn focus_row(&mut self, index: usize) {
-        let Some(PaneRow { pane, tab, .. }) = self.panels.rows.get(index).cloned() else {
-            return;
-        };
-        if tab != self.tab && !tab.is_empty() {
-            self.action("tab.activate", json!({"tab":tab}));
+        if let Some(row) = self.panels.rows.get(index) {
+            self.goto_place(&Place {
+                workspace: self.workspace.clone(),
+                tab: row.tab.clone(),
+                pane: row.pane.clone(),
+            });
         }
-        self.action("pane.focus", json!({"pane":pane}));
+    }
+
+    pub(super) fn activate_sidebar_row(&mut self, index: usize) {
+        let (action, params) = match self.panels.navigator.get(index) {
+            Some(NavigatorRow::Workspace(w)) if !w.active => {
+                ("workspace.activate", json!({"workspace":w.id}))
+            }
+            Some(NavigatorRow::Tab(t)) if !t.active => ("tab.activate", json!({"tab":t.id})),
+            Some(NavigatorRow::Pane(index)) => return self.focus_row(*index),
+            Some(_) => {
+                self.panels.focus = None;
+                self.force_dirty = true;
+                self.sync();
+                return;
+            }
+            None => return,
+        };
         self.panels.focus = None;
-        self.refresh_panels();
+        self.action(action, params);
         self.sync();
     }
 
@@ -476,7 +502,8 @@ impl App {
                 return true;
             }
             match sidebar_hit(&layout, point) {
-                Some(SidebarHit::Pane(i)) => self.focus_row(i),
+                Some(SidebarHit::Row(i)) => self.activate_sidebar_row(i),
+                Some(SidebarHit::NewWorkspace) => self.new_workspace_prompt(),
                 Some(SidebarHit::Action(action)) => self.run_quick(action),
                 Some(SidebarHit::Header) => self.open_workspace_menu(),
                 _ => self.panels.focus = Some(PanelFocus::Sidebar),
@@ -558,7 +585,7 @@ impl App {
             } else {
                 self.panels.sidebar_first = step(
                     self.panels.sidebar_first,
-                    self.panels.rows.len(),
+                    self.panels.navigator_len(),
                     layout.visible,
                 );
             }
@@ -618,7 +645,7 @@ impl App {
                 let shown = geometry
                     .left_panel
                     .map_or(0, |rect| self.panels.activity_view(rect).1.len());
-                (self.panels.rows.len() + shown, 4)
+                (self.panels.navigator_len() + shown, 4)
             }
             PanelFocus::Right => match self.panels.mode {
                 RightMode::Changes => (self.panels.changes.files.len(), 4),
@@ -658,14 +685,12 @@ impl App {
             NamedKey::Enter => match focus {
                 PanelFocus::Sidebar => {
                     let at = self.panels.sidebar_sel;
-                    if at < self.panels.rows.len() {
-                        self.focus_row(at);
+                    let nav_len = self.panels.navigator_len();
+                    if at < nav_len {
+                        self.activate_sidebar_row(at);
                     } else if let Some(rect) = geometry.left_panel {
                         let lines = self.panels.activity_view(rect).1;
-                        if let Some(click) = lines
-                            .get(at - self.panels.rows.len())
-                            .and_then(|l| l.click())
-                        {
+                        if let Some(click) = lines.get(at - nav_len).and_then(|l| l.click()) {
                             self.act_click(click);
                         }
                     }
@@ -721,13 +746,13 @@ impl App {
             && let Some(rect) = self.geometry().left_panel
         {
             let visible = self.panels.activity_view(rect).0.visible;
-            let panes = self.panels.rows.len();
-            if self.panels.sidebar_sel < panes {
+            let nav_len = self.panels.navigator_len();
+            if self.panels.sidebar_sel < nav_len {
                 self.panels.sidebar_first = keep_visible(
                     self.panels.sidebar_first,
                     self.panels.sidebar_sel,
                     visible,
-                    panes,
+                    nav_len,
                 );
             }
         }

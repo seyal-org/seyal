@@ -201,6 +201,11 @@ impl ApplicationHandler<UserEvent> for App {
                 {
                     if let Some(index) = panels::sidebar_row_of(request.target_node.0) {
                         self.focus_row(index);
+                    } else if request.target_node.0 == panels::A11Y_NEW_WORKSPACE {
+                        self.new_workspace_prompt();
+                        self.sync();
+                    } else if let Some(index) = panels::navigator_row_of(request.target_node.0) {
+                        self.activate_sidebar_row(index);
                     } else if let Some(index) = panels::activity_row_of(request.target_node.0) {
                         self.accessible_activity_click(index);
                     } else if let Some(id) = self

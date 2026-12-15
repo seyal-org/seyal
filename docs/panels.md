@@ -7,13 +7,17 @@ window side; both have tests).
 
 | What | Core action | Default key (macOS / Linux) |
 |---|---|---|
-| Sidebar: a row per pane of the workspace — folder, git branch, agent state chip (**Observed** = read from the screen, **Claimed** = the agent said so), quick actions (New tab, Split right, Changes, Files); click a row to focus the pane | `panel.state` (data), `tab.activate` + `pane.focus` | ⌘\ / Ctrl+Shift+\ |
+| Sidebar: switch workspaces, switch tabs or reveal a pane. Click **+** to create a named workspace with a terminal. | `layout.get`, `panel.state`, `workspace.create`, `workspace.activate`, `tab.activate`, `pane.reveal` | ⌘\ / Ctrl+Shift+\ |
 | Right panel, Changes: status letters (A M D R), the selected file's diff (bounded, printable text only, added/removed lines tinted); Enter or a second click opens the diff in a **new pane** that pages it (`q` closes it) | `changes.get`, `diff.view` | ⌘⇧G / Ctrl+Shift+G |
 | Right panel, Files: the pane's folder; Enter opens a folder or **types the file's quoted name** into the terminal (never runs it); Backspace/← goes up | `files.list`, `session.insert_path` | ⌘⇧O / Ctrl+Shift+O |
 | Show or hide any of them | `panel.toggle {panel: sidebar\|right\|changes\|files, on?}` (settings `ui.sidebar`, `ui.right_panel`) | the keys above; the top-bar buttons; × in the panel |
 | Bell: agents that need input or finished, across every workspace, with a count; click or Enter jumps there | `agent.list`, `agent.focus` | ⌘J jumps to the next blocked agent (`attention.jump`) |
 | Palette also lists your tabs and agents | `tab.activate`, `agent.focus` | ⌘⇧P / Ctrl+Shift+P |
 
+- **Workspace tree.** The current workspace shows its tabs. The active tab shows its panes,
+  with titles, folders, Git branches and agent state where available. Switching workspaces restores
+  the last tab and pane. The workspace row marks agents that need input or have unseen completions.
+  The Agents and Background lists remain global, so you can jump to activity in another workspace.
 - **Auto-show.** `ui.right_panel = auto` (default) shows the right panel while the focused pane has an
   agent or its repository has changes. `hidden` / `changes` / `files` pin it.
 - **Narrow windows** have no sidebar (under 700 px) and no right panel (under 980 px).

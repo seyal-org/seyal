@@ -120,41 +120,34 @@ fn bell_rows_sit_inside_the_dropdown() {
 }
 
 #[test]
-fn sidebar_heading_and_count_never_overlap() {
+fn workspace_navigator_nests_panes_and_shows_a_scroll_range() {
     let colors = ChromeColors::new(seyal_protocol::screen::Rgb(10, 10, 12), false);
-    for count in [0usize, 3, 40] {
-        let mut state = PanelsState::new();
-        state.rows = pane_rows(&json!({"rows": (0..count)
-            .map(|i| json!({"pane": format!("p{i}"), "folder": "seyal"}))
-            .collect::<Vec<_>>()}));
-        let mut scene = UiScene::default();
-        draw_sidebar(
-            &mut scene,
-            [8.0, 52.0, 220.0, 400.0],
-            &state,
-            [0.0, 0.0],
-            colors,
-        );
-        let texts = scene.texts();
-        let labels: Vec<_> = texts
-            .iter()
-            .filter(|t| t.text.starts_with("PANES") || t.text.contains(" of "))
-            .collect();
-        assert_eq!(
-            labels
-                .iter()
-                .filter(|t| t.text.starts_with("PANES"))
-                .count(),
-            1,
-            "the heading is drawn once"
-        );
-        if count == 40 {
-            let heading = labels.iter().find(|t| t.text == "PANES").unwrap();
-            let range = labels.iter().find(|t| t.text.contains(" of ")).unwrap();
-            // "PANES" at 10.5px is about 40px wide; the range starts clear of it.
-            assert!(range.rect[0] >= heading.rect[0] + 44.0);
-        }
-    }
+    let mut state = PanelsState::new();
+    let layout_model = json!({"model": {"active_workspace": 1, "workspaces": [
+        {"id": "w1", "name": "Production"},
+        {"id": "w2", "name": "Development", "tabs": [{"id":"t1"}, {"id":"t2"}]},
+    ]}});
+    state.rows = pane_rows(&json!({"rows": (0..40)
+        .map(|i| json!({"pane": format!("p{i}"), "tab": "t1", "folder": "seyal", "focused": i == 0}))
+        .collect::<Vec<_>>()}));
+    state.navigator = navigator_rows(&layout_model, &state.rows);
+    assert!(matches!(&state.navigator[0], NavigatorRow::Workspace(w) if w.id == "w1"));
+    assert!(matches!(&state.navigator[1], NavigatorRow::Workspace(w) if w.active));
+    assert!(matches!(&state.navigator[2], NavigatorRow::Tab(t) if t.id == "t1" && t.active));
+    assert!(matches!(state.navigator[3], NavigatorRow::Pane(0)));
+    assert!(matches!(&state.navigator[43], NavigatorRow::Tab(t) if t.id == "t2" && !t.active));
+    assert_eq!(state.navigator_focus(), 3);
+    state.sidebar_first = usize::MAX;
+    let rect = [8.0, 52.0, 220.0, 400.0];
+    let layout = state.activity_view(rect).0;
+    assert_eq!(layout.rows.last().unwrap().1, 43);
+    let mut scene = UiScene::default();
+    draw_sidebar(&mut scene, rect, &state, [0.0, 0.0], colors);
+    assert!(scene.texts().iter().any(|t| t.text.ends_with("44 of 44")));
+    assert_eq!(
+        sidebar_hit(&layout, [layout.add[0] + 2.0, layout.add[1] + 2.0]),
+        Some(SidebarHit::NewWorkspace),
+    );
 }
 
 #[test]
@@ -169,13 +162,13 @@ fn screen_readers_get_named_rows_with_evidence() {
         status: 'M',
     }];
     let panels = accessible_panels(&state, true, true);
-    assert_eq!(panels[0].label, "Panes");
+    assert_eq!(panels[1].label, "Panes");
     assert_eq!(
-        panels[0].rows[0].1,
+        panels[1].rows[0].1,
         "seyal, branch main, agent claude needs input, claimed, focused"
     );
-    assert_eq!(sidebar_row_of(panels[0].rows[0].0), Some(0));
-    assert_eq!(panels[1].rows[0].1, "Modified a.rs");
+    assert_eq!(sidebar_row_of(panels[1].rows[0].0), Some(0));
+    assert_eq!(panels[2].rows[0].1, "Modified a.rs");
     assert!(accessible_panels(&state, false, false).is_empty());
 }
 
@@ -204,7 +197,7 @@ fn sidebar_rows_fit_and_hit_test() {
     let (second, _) = layout.rows[1];
     assert_eq!(
         sidebar_hit(&layout, [second[0] + 4.0, second[1] + 4.0]),
-        Some(SidebarHit::Pane(1))
+        Some(SidebarHit::Row(1))
     );
     let (button, action) = layout.actions[2];
     assert_eq!(
@@ -516,7 +509,7 @@ fn activity_rows_have_spoken_names() {
     assert_eq!(spoken_duration(120), "2 minutes");
     assert_eq!(spoken_duration(60), "1 minute");
     let panels = accessible_panels(&state, true, false);
-    assert_eq!(panels[1].label, "Activity");
-    assert_eq!(activity_row_of(panels[1].rows[1].0), Some(1));
-    assert_eq!(sidebar_row_of(panels[1].rows[0].0), None);
+    assert_eq!(panels[2].label, "Activity");
+    assert_eq!(activity_row_of(panels[2].rows[1].0), Some(1));
+    assert_eq!(sidebar_row_of(panels[2].rows[0].0), None);
 }

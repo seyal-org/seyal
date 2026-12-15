@@ -26,6 +26,52 @@ pub(super) fn card(scene: &mut UiScene, rect: Rect, colors: ChromeColors, focuse
     );
 }
 
+fn draw_workspace(
+    scene: &mut UiScene,
+    rect: Rect,
+    workspace: &navigator::WorkspaceRow,
+    state: &PanelsState,
+    pointer: Point,
+    colors: ChromeColors,
+    index: usize,
+) {
+    let keyed = state.focus == Some(PanelFocus::Sidebar) && state.sidebar_sel == index;
+    if workspace.active || keyed || contains(rect, pointer) {
+        shape(
+            scene,
+            rect,
+            7.0,
+            colors.surface,
+            if keyed || workspace.active {
+                colors.accent
+            } else {
+                NONE
+            },
+        );
+    }
+    let [x, y, w, _] = rect;
+    label(
+        scene,
+        [x + 8.0, y + 2.0, w - 28.0, 19.0],
+        &workspace.name,
+        13.0,
+        colors.text,
+        workspace.active,
+    );
+    let suffix = if workspace.tabs == 1 { "tab" } else { "tabs" };
+    label(
+        scene,
+        [x + 8.0, y + 21.0, w - 28.0, 15.0],
+        &format!("{} {suffix}", workspace.tabs),
+        10.5,
+        colors.muted,
+        false,
+    );
+    if let Some(dot) = state.workspace_attention(&workspace.id) {
+        draw_dot(scene, [x + w - 16.0, y + 8.0, 8.0, 8.0], dot, colors);
+    }
+}
+
 pub(in crate::app) fn draw_sidebar(
     scene: &mut UiScene,
     rect: Rect,
@@ -40,64 +86,97 @@ pub(in crate::app) fn draw_sidebar(
         state.focus == Some(PanelFocus::Sidebar),
     );
     let (layout, lines) = state.activity_view(rect);
-    let focus = state.focused_row();
-    let [hx, hy, hw, _] = layout.header;
-    // The workspace menu: the card opens it, the chevron says so.
+    let [hx, hy, hw, hh] = layout.header;
+    if contains(layout.header, pointer) {
+        shape(scene, layout.header, 7.0, colors.surface, NONE);
+    }
     label(
         scene,
-        [hx + hw - 14.0, hy, 14.0, 20.0],
+        [hx + 6.0, hy, hw - 28.0, hh],
+        "Workspaces",
+        13.0,
+        colors.text,
+        true,
+    );
+    label(
+        scene,
+        [hx + hw - 18.0, hy, 14.0, hh],
         "⌄",
         13.0,
         colors.muted,
         false,
     );
+    if contains(layout.add, pointer) {
+        shape(scene, layout.add, 7.0, colors.surface, NONE);
+    }
+    let [ax, ay, aw, ah] = layout.add;
     label(
         scene,
-        [hx, hy, (hw - 16.0).max(0.0), 20.0],
-        focus.map_or("No pane", |r| r.folder.as_str()),
-        13.0,
-        colors.text,
+        [ax + 8.0, ay, aw - 8.0, ah],
+        "+",
+        16.0,
+        colors.accent,
         true,
     );
-    let detail = match focus {
-        Some(r) => match (&r.branch, &r.repo) {
-            (Some(branch), _) => format!("on {branch}"),
-            (None, _) => r
-                .cwd
-                .clone()
-                .map_or_else(String::new, |c| shorten_path(&c, 32)),
-        },
-        None => String::new(),
-    };
-    label(
-        scene,
-        [hx, hy + 18.0, hw, 16.0],
-        &detail,
-        11.5,
-        colors.muted,
-        false,
-    );
-    // With a scrolled list the range replaces the heading's count, so the count is drawn once.
-    let heading = if state.rows.len() > layout.visible {
-        "PANES".to_owned()
-    } else {
-        format!("PANES  {}", state.rows.len())
-    };
-    label(scene, layout.label, &heading, 10.5, colors.muted, true);
-    if state.rows.is_empty() {
+    let count = state.navigator_len();
+    if count == 0 {
         label(
             scene,
-            [hx, layout.label[1] + 24.0, hw, 20.0],
-            "No panes yet",
-            12.0,
+            layout.label,
+            "No workspaces yet",
+            11.0,
             colors.muted,
             false,
         );
+    } else if let (Some((_, first)), Some((_, last))) = (layout.rows.first(), layout.rows.last())
+        && count > layout.visible
+    {
+        let range = format!("{}–{} of {count}", first + 1, last + 1);
+        label(scene, layout.label, &range, 10.5, colors.muted, false);
     }
-    for &(r, index) in &layout.rows {
-        let Some(row) = state.rows.get(index) else {
+    for &(mut r, index) in &layout.rows {
+        let Some(entry) = state.navigator.get(index) else {
             continue;
         };
+        let row = match entry {
+            NavigatorRow::Workspace(workspace) => {
+                draw_workspace(scene, r, workspace, state, pointer, colors, index);
+                continue;
+            }
+            NavigatorRow::Tab(tab) => {
+                let row = [r[0] + 12.0, r[1], r[2] - 12.0, r[3]];
+                let keyed = state.focus == Some(PanelFocus::Sidebar) && state.sidebar_sel == index;
+                if tab.active || keyed || contains(row, pointer) {
+                    shape(
+                        scene,
+                        row,
+                        7.0,
+                        colors.surface,
+                        if keyed { colors.accent } else { NONE },
+                    );
+                }
+                label(
+                    scene,
+                    [row[0] + 8.0, row[1], 14.0, row[3]],
+                    if tab.active { "▾" } else { "▸" },
+                    12.0,
+                    colors.muted,
+                    false,
+                );
+                label(
+                    scene,
+                    [row[0] + 24.0, row[1], row[2] - 32.0, row[3]],
+                    &tab.name,
+                    12.0,
+                    colors.text,
+                    tab.active,
+                );
+                continue;
+            }
+            NavigatorRow::Pane(i) => &state.rows[*i],
+        };
+        r[0] += 24.0;
+        r[2] -= 24.0;
         let hot = contains(r, pointer);
         let keyed = state.focus == Some(PanelFocus::Sidebar) && state.sidebar_sel == index;
         if row.focused || hot || keyed {
@@ -134,7 +213,7 @@ pub(in crate::app) fn draw_sidebar(
         label(
             scene,
             [x + 21.0, y + 2.0, w - 28.0, 17.0],
-            &row.folder,
+            &row.title,
             12.5,
             colors.text,
             row.focused,
@@ -179,32 +258,15 @@ pub(in crate::app) fn draw_sidebar(
             None => label(
                 scene,
                 [x + 21.0, y + 20.0, w - 28.0, 16.0],
-                row.branch.as_ref().unwrap_or(&row.title),
+                &row.branch.as_ref().map_or_else(
+                    || row.folder.clone(),
+                    |branch| format!("{} · {branch}", row.folder),
+                ),
                 11.0,
                 colors.muted,
                 false,
             ),
         }
-    }
-    if state.rows.len() > layout.visible {
-        label(
-            scene,
-            [
-                layout.label[0] + 52.0,
-                layout.label[1],
-                (layout.label[2] - 52.0).max(0.0),
-                18.0,
-            ],
-            &format!(
-                "{}–{} of {}",
-                state.sidebar_first + 1,
-                (state.sidebar_first + layout.visible).min(state.rows.len()),
-                state.rows.len()
-            ),
-            10.5,
-            colors.muted,
-            false,
-        );
     }
     let [ax, ay, aw, ah] = layout.activity;
     // A thin rule separates the pane list from the activity block.
@@ -216,8 +278,7 @@ pub(in crate::app) fn draw_sidebar(
         let [x, y, w, h] = r;
         let clickable = line.click().is_some();
         let hot = clickable && contains(r, pointer);
-        let keyed =
-            state.focus == Some(PanelFocus::Sidebar) && state.sidebar_sel == state.rows.len() + i;
+        let keyed = state.focus == Some(PanelFocus::Sidebar) && state.sidebar_sel == count + i;
         let urgent = matches!(
             line,
             ActLine::Agent {
