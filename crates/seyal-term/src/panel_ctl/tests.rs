@@ -208,7 +208,7 @@ fn workspace_color_menu_updates_the_selected_workspace_and_resets_it() {
         });
         app.finish_workspace_menu(color);
         assert!(app.editing_workspace_color());
-        app.query = "pink".to_owned();
+        app.query = "#+12345".to_owned();
         app.finish_workspace_rename(true);
         assert!(
             app.editing_workspace_color(),

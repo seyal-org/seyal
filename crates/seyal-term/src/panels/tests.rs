@@ -597,3 +597,17 @@ fn activity_rows_have_spoken_names() {
     assert_eq!(panels[0].label, "Activity");
     assert_eq!(activity_row_of(panels[0].rows[1].0), Some(1));
 }
+
+#[test]
+fn only_agents_with_verified_lifecycle_signals_receive_status_dots() {
+    let mut state = json!({"rows":[{
+        "pane":"p1","process":"zsh","process_status":"approval",
+        "process_status_source":"runtime_approval"
+    }]});
+    assert_eq!(pane_rows(&state)[0].agent_status(), None);
+    state["rows"][0]["agent"] = json!({"agent":"assistant","state":"working"});
+    state["rows"][0]["process_status_source"] = json!("shell_integration");
+    assert_eq!(pane_rows(&state)[0].agent_status(), None);
+    state["rows"][0]["process_status_source"] = json!("runtime_approval");
+    assert_eq!(pane_rows(&state)[0].agent_status(), Some(Status::Approval));
+}

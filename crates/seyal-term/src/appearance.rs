@@ -400,7 +400,7 @@ const fn color(hex: u32) -> UiColor {
 
 pub(super) fn hex_color(value: &str) -> Option<UiColor> {
     let hex = value.trim().strip_prefix('#')?;
-    (hex.len() == 6).then_some(())?;
+    (hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(())?;
     u32::from_str_radix(hex, 16).ok().map(color)
 }
 

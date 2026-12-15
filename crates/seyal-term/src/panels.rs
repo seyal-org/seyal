@@ -132,9 +132,9 @@ pub(super) struct PaneRow {
 
 impl PaneRow {
     pub(super) fn agent_status(&self) -> Option<Status> {
+        self.agent.as_ref()?;
         match self.status_source.as_deref() {
-            Some("agent_report" | "runtime_approval") => self.status,
-            Some("session_exit") if self.agent.is_some() => self.status,
+            Some("agent_report" | "runtime_approval" | "session_exit") => self.status,
             _ => None,
         }
     }
