@@ -59,10 +59,13 @@ def check_workflow(name, text):
         elif in_jobs and l.strip() and indent(l) == 0:
             in_jobs = False
     ends = list(jobs.values())[1:] + [len(lines)]
+    release_jobs = {}
     for (job, start), end in zip(jobs.items(), ends):
         block = code[start:end]
         if not any(re.match(r"^    permissions:", l) for l in block):
             bad.append(f"{name}: job '{job}' declares no permissions (least privilege: contents: read)")
+        if name == "release.yml":
+            release_jobs[job] = range(start, end)
     for i, l in enumerate(code):
         if re.match(r"^\s*-\s*\{", l) or re.match(r"^\s*permissions:\s*\{", l):
             bad.append(f"{name}:{i + 1}: flow-style step or permissions are not checked; use block style: {l.strip()}")
@@ -73,10 +76,18 @@ def check_workflow(name, text):
             for k in range(i + 1, len(code)):
                 if code[k].strip() and indent(code[k]) <= len(pm.group(1)):
                     break
+                if k in release_jobs.get("publish", ()) and len(pm.group(1)) == 4 and code[k] == "      contents: write":
+                    continue
                 if re.match(r"^\s*[\w-]+:\s*(?!read\b|none\b)\S", code[k]):
                     bad.append(f"{name}:{k + 1}: only read or none permissions allowed: {code[k].strip()}")
-        if re.search(r"\bsecrets\b(?!\.GITHUB_TOKEN\b)", l):
-            bad.append(f"{name}:{i + 1}: secrets other than GITHUB_TOKEN; this repository's CI needs none: {l.strip()}")
+        apple_secret = re.fullmatch(
+            r"          (APPLE_CERTIFICATE_P12|APPLE_CERTIFICATE_PASSWORD|APPLE_ID|APPLE_APP_PASSWORD)"
+            r": \$\{\{ secrets\.\1 \}\}", l
+        )
+        if re.search(r"\bsecrets\b(?!\.GITHUB_TOKEN\b)", l) and not (
+            i in release_jobs.get("build", ()) and apple_secret
+        ):
+            bad.append(f"{name}:{i + 1}: secrets other than GITHUB_TOKEN; only named release signing inputs are allowed: {l.strip()}")
         m = USES.match(lines[i]) if not lines[i].lstrip().startswith("#") else None
         if m and not m.group(1).startswith("./"):
             if not PINNED.match(m.group(1)):
@@ -507,7 +518,7 @@ def main(argv):
         return 2
     failed = False
     if mode in ("static", "all"):
-        failed |= report("workflows: SHA-pinned actions, per-job read-only permissions, --locked", static_workflows())
+        failed |= report("workflows: SHA-pinned actions, scoped permissions, --locked", static_workflows())
         failed |= report("unsafe boundary (scripts/unsafe-allowlist.txt)", static_unsafe())
         failed |= report("exception ledger (dated, scoped, matched)", static_exceptions())
     if mode in ("tools", "all"):
