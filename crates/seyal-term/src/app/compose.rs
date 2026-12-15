@@ -1,22 +1,6 @@
 use super::*;
 
 impl App {
-    /// Whether the session's resize owner is something other than a window (agent, CLI).
-    fn owner_is_not_a_window(&self, session: &str) -> bool {
-        self.rt
-            .call("session.list", json!({}))
-            .ok()
-            .and_then(|v| {
-                v.as_array()?.iter().find(|x| x["id"] == session).map(|x| {
-                    x["resize_owner"]
-                        .as_str()
-                        .map(|o| !o.starts_with(crate::app::backend::WINDOW_CLIENT_PREFIX))
-                })
-            })
-            .flatten()
-            .unwrap_or(false)
-    }
-
     pub(super) fn active_transition(&self) -> bool {
         let pane = self
             .transition
@@ -156,7 +140,7 @@ impl App {
                 continue;
             };
             if !self.themed_sessions.contains(&view.session)
-                && self.rt.set_theme(
+                && self.set_session_theme(
                     &view.session,
                     (!self.shell_palette).then_some(self.current_theme),
                 )
@@ -249,43 +233,29 @@ impl App {
             }
             let target_size = (cw as u16, ch as u16);
             if self.pane_sizes.get(&view.pane) != Some(&target_size) {
-                let mut sized = self.rt.call(
-                    "session.resize",
-                    self.rt.resize_params(
-                        &view.session,
-                        target_size.0,
-                        target_size.1,
-                        (self.cell.0.round() as u32, self.cell.1.round() as u32),
-                    ),
-                );
-                // If resize is denied (another owner), try to take over resize ownership
-                // Another window sizes this terminal: leave it to them. A session created by an
-                // agent or the CLI has no window owner, so the window showing it takes it over.
-                let needs_takeover = matches!(
-                    sized.as_ref().err().map(|e| &e.code[..]),
-                    Some("resize_denied")
-                ) && self.owner_is_not_a_window(&view.session);
-                if needs_takeover {
-                    // Try to take over as the displaying window
-                    let _ = self.rt.call(
-                        "session.resize_owner",
-                        json!({
-                            "session": view.session,
-                            "takeover": true
-                        }),
-                    );
-                    // Retry the resize after taking over
-                    sized = self.rt.call(
-                        "session.resize",
-                        self.rt.resize_params(
-                            &view.session,
-                            target_size.0,
-                            target_size.1,
-                            (self.cell.0.round() as u32, self.cell.1.round() as u32),
-                        ),
-                    );
-                }
-                if sized.is_ok() || sized.is_err_and(|e| e.code == "resize_denied") {
+                let cell = (self.cell.0.round() as u32, self.cell.1.round() as u32);
+                let params =
+                    self.rt
+                        .resize_params(&view.session, target_size.0, target_size.1, cell);
+                if let (Some(worker), Some(proxy)) = (&self.resize_dispatch, self.proxy.clone()) {
+                    if !self.resizes_pending.contains(&view.session) {
+                        let (pane, session) = (view.pane.clone(), view.session.clone());
+                        if worker.submit(move |worker| {
+                            let applied = size_applied(worker.call("session.resize", params));
+                            let _ = proxy.send_event(UserEvent::ResizeReady(
+                                pane,
+                                session,
+                                target_size,
+                                cell,
+                                applied,
+                            ));
+                        }) {
+                            self.resizes_pending.insert(view.session.clone());
+                        }
+                    }
+                } else if self.proxy.is_none()
+                    && size_applied(self.rt.call("session.resize", params))
+                {
                     self.pane_sizes.insert(view.pane.clone(), target_size);
                 }
             }
@@ -445,12 +415,7 @@ impl App {
             );
         }
         if let Some(sidebar) = geometry.sidebar {
-            draw_activity_sidebar(
-                self,
-                &mut chrome,
-                sidebar,
-                &self.call("agent.list", json!({})),
-            );
+            draw_activity_sidebar(self, &mut chrome, sidebar, &self.agents);
         }
         let pointer = self.logical_pointer();
         if let Some(rect) = geometry.left_panel {
@@ -813,4 +778,8 @@ pub(super) fn rect_transform(
         sy,
         1.0,
     ]
+}
+
+fn size_applied(reply: backend::CallResult) -> bool {
+    reply.is_ok() || reply.is_err_and(|e| e.code == "resize_denied")
 }

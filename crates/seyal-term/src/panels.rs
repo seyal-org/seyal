@@ -962,6 +962,8 @@ pub(super) struct PanelsState {
     pub refreshed: Option<std::time::Instant>,
     pub refreshing: bool,
     pub refresh_again: bool,
+    pub files_loading: bool,
+    pub files_requested: Option<(String, Vec<Value>)>,
     pub changes_at: Option<std::time::Instant>,
     /// The focused terminal's screen generation when the changes were last read.
     pub changes_gen: Option<u64>,
@@ -994,6 +996,8 @@ impl PanelsState {
             refreshed: None,
             refreshing: false,
             refresh_again: false,
+            files_loading: false,
+            files_requested: None,
             changes_at: None,
             changes_gen: None,
             bell: Vec::new(),

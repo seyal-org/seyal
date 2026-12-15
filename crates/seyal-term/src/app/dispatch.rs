@@ -1,0 +1,315 @@
+//! Ordered window commands. A slow service reply never makes queue submission wait.
+
+use super::*;
+use seyal_client::Client;
+use std::{collections::VecDeque, sync::mpsc};
+
+const QUEUE_CAPACITY: usize = 128;
+type Job = Box<dyn FnOnce(&mut ServiceWorker) + Send>;
+
+pub(super) struct ServiceWorker {
+    rt: Backend,
+    conn: Option<Client>,
+}
+
+impl ServiceWorker {
+    pub(super) fn call(&mut self, method: &str, params: Value) -> backend::CallResult {
+        self.rt.call_background_with(&mut self.conn, method, params)
+    }
+}
+
+pub(super) struct Dispatch(mpsc::SyncSender<Job>);
+
+impl Dispatch {
+    pub(super) fn start(rt: Backend, name: &str) -> Option<Self> {
+        let (tx, rx) = mpsc::sync_channel::<Job>(QUEUE_CAPACITY);
+        std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                let mut worker = ServiceWorker { rt, conn: None };
+                for job in rx {
+                    job(&mut worker);
+                }
+            })
+            .ok()?;
+        Some(Self(tx))
+    }
+
+    pub(super) fn submit(&self, job: impl FnOnce(&mut ServiceWorker) + Send + 'static) -> bool {
+        self.0.try_send(Box::new(job)).is_ok()
+    }
+}
+
+pub(super) enum DeferredInput {
+    Key(winit::event::KeyEvent, ModifiersState),
+    Text(String),
+    Tab(Value),
+}
+
+#[derive(Default)]
+pub(super) struct InputTransition {
+    pub pending: bool,
+    events: VecDeque<DeferredInput>,
+    overflow: bool,
+    superseded: bool,
+}
+
+impl InputTransition {
+    pub(super) fn holds_input(&self) -> bool {
+        self.pending && !self.superseded
+    }
+
+    pub(super) fn supersede(&mut self) {
+        if self.pending {
+            self.superseded = true;
+            self.events
+                .retain(|event| matches!(event, DeferredInput::Tab(_)));
+        }
+    }
+
+    pub(super) fn push(&mut self, input: DeferredInput) {
+        if self.events.len() < QUEUE_CAPACITY && !self.overflow {
+            self.events.push_back(input);
+        } else {
+            // A partially delivered command could execute on the next Enter.
+            self.events.clear();
+            self.overflow = true;
+        }
+    }
+}
+
+impl App {
+    pub(super) fn set_session_theme(&self, session: &str, theme: Option<Theme>) -> bool {
+        if let (Some(worker), Some(proxy)) = (&self.resize_dispatch, self.proxy.clone()) {
+            let session = session.to_owned();
+            worker.submit(move |worker| {
+                if worker
+                    .call("session.theme", json!({"session":session,"theme":theme}))
+                    .is_err()
+                {
+                    let _ = proxy.send_event(UserEvent::ThemeFailed(session));
+                }
+            })
+        } else {
+            self.proxy.is_none() && self.rt.set_theme(session, theme)
+        }
+    }
+
+    pub(super) fn terminal_input(&self, method: &'static str, params: Value) {
+        let Some(proxy) = self.proxy.clone() else {
+            let _ = self.rt.call(method, params);
+            return;
+        };
+        let epoch = self.input_seen_epoch;
+        if self.input_epoch.load(Ordering::Acquire) != epoch {
+            return;
+        }
+        let invalidate = move |state: &std::sync::atomic::AtomicU64,
+                               proxy: &EventLoopProxy<UserEvent>,
+                               message| {
+            if state
+                .compare_exchange(
+                    epoch,
+                    epoch.wrapping_add(1),
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                )
+                .is_ok()
+            {
+                let _ = proxy.send_event(UserEvent::InputError(epoch.wrapping_add(1), message));
+            }
+        };
+        if !self.input_dispatch.as_ref().is_some_and(|worker| {
+            let proxy = proxy.clone();
+            let state = self.input_epoch.clone();
+            worker.submit(move |worker| {
+                if state.load(Ordering::Acquire) == epoch
+                    && let Err(error) = worker.call(method, params)
+                {
+                    invalidate(
+                        &state,
+                        &proxy,
+                        format!("Terminal input interrupted: {}", error.message),
+                    );
+                }
+            })
+        }) {
+            invalidate(
+                &self.input_epoch,
+                &proxy,
+                "Terminal input queue is full; pending input discarded".into(),
+            );
+        }
+    }
+
+    pub(super) fn finish_tab(
+        &mut self,
+        serial: u64,
+        result: backend::CallResult,
+        layout: Option<Value>,
+    ) {
+        let current = self.layout_serial == serial && layout.is_some();
+        if current && let Some(layout) = layout {
+            self.apply_layout(layout);
+        } else {
+            self.layout_dirty = true;
+        }
+        let ready = match result {
+            Ok(value)
+                if current
+                    && value["session"].as_str() == self.active_session()
+                    && value["session"].is_string() =>
+            {
+                true
+            }
+            Ok(_) => {
+                self.toast("Terminal focus changed while opening the tab");
+                false
+            }
+            Err(error) => {
+                self.toast(format!("Could not open terminal: {}", error.message));
+                false
+            }
+        };
+        self.complete_input_transition(ready);
+    }
+
+    pub(super) fn complete_input_transition(&mut self, keep_input: bool) {
+        self.input_transition.pending = false;
+        let keep_input = keep_input && !std::mem::take(&mut self.input_transition.superseded);
+        if std::mem::take(&mut self.input_transition.overflow) {
+            self.toast("Terminal input discarded because the queue filled");
+        }
+        if !keep_input {
+            self.input_transition
+                .events
+                .retain(|input| matches!(input, DeferredInput::Tab(_)));
+        }
+        if self.layout_dirty {
+            self.request_layout();
+        }
+        let modifiers = self.modifiers;
+        while !self.input_transition.pending {
+            match self.input_transition.events.pop_front() {
+                Some(DeferredInput::Key(event, state)) => {
+                    self.modifiers = state;
+                    self.key_pressed(event);
+                }
+                Some(DeferredInput::Text(text)) => self.ime_commit(text),
+                Some(DeferredInput::Tab(params)) => self.create_tab(params),
+                None => break,
+            }
+        }
+        self.modifiers = modifiers;
+    }
+}
+
+#[cfg(all(test, feature = "embedded"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delayed_tab_input_reaches_only_the_confirmed_new_session() {
+        let rt = Runtime::new();
+        let workspace = rt.call("workspace.create", json!({"name":"Test"})).unwrap();
+        let params = json!({"workspace":workspace["workspace"],"argv":["/bin/cat"]});
+        let old = rt.call("tab.create", params.clone()).unwrap();
+        let mut app = App::with_runtime(None, rt.clone());
+        app.refresh_layout();
+        assert_eq!(app.active_session(), old["session"].as_str());
+
+        app.input_transition.pending = true;
+        app.input_transition
+            .push(DeferredInput::Text("first ".into()));
+        app.input_transition
+            .push(DeferredInput::Text("second\n".into()));
+        let new = rt.call("tab.create", params).unwrap();
+        let layout = rt.call("layout.get", json!({})).unwrap();
+        app.finish_tab(app.layout_serial, Ok(new.clone()), Some(layout));
+        let reached = rt
+            .call(
+                "session.wait",
+                json!({
+                    "session":new["session"],"contains":"first second","timeout_ms":20000
+                }),
+            )
+            .unwrap();
+        assert_eq!(reached["matched"], true);
+        let old_screen = rt
+            .call("session.read", json!({"session":old["session"]}))
+            .unwrap();
+        assert!(!old_screen["text"].as_str().unwrap().contains("first"));
+    }
+
+    #[test]
+    fn failed_or_superseded_tab_never_replays_input() {
+        let rt = Runtime::new();
+        let workspace = rt.call("workspace.create", json!({"name":"Test"})).unwrap();
+        let tab = rt
+            .call(
+                "tab.create",
+                json!({"workspace":workspace["workspace"],"argv":["/bin/cat"]}),
+            )
+            .unwrap();
+        let mut app = App::with_runtime(None, rt.clone());
+        app.refresh_layout();
+        let session = app.active_session().unwrap().to_owned();
+        app.input_transition.pending = true;
+        app.input_transition
+            .push(DeferredInput::Text("failed\n".into()));
+        app.finish_tab(
+            app.layout_serial,
+            Err(seyal_protocol::ErrorBody::new("spawn_failed", "failed")),
+            None,
+        );
+
+        app.input_transition.pending = true;
+        app.input_transition
+            .push(DeferredInput::Text("superseded\n".into()));
+        let serial = app.layout_serial;
+        app.input_transition.supersede();
+        app.layout_serial = serial.wrapping_add(1);
+        let layout = rt.call("layout.get", json!({})).unwrap();
+        app.finish_tab(serial, Ok(tab), Some(layout));
+        app.ime_commit("sentinel\n".into());
+
+        let reached = rt
+            .call(
+                "session.wait",
+                json!({
+                    "session":session,"contains":"sentinel","timeout_ms":20000
+                }),
+            )
+            .unwrap();
+        assert_eq!(reached["matched"], true);
+        let screen = reached["text"].as_str().unwrap();
+        assert!(
+            !screen.contains("failed") && !screen.contains("superseded"),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn a_stalled_action_cannot_hold_up_ordered_terminal_work() {
+        let rt = Backend::Local(Runtime::new());
+        let actions = Dispatch::start(rt.clone(), "test-actions").unwrap();
+        let input = Dispatch::start(rt, "test-input").unwrap();
+        let (started, pending) = mpsc::channel();
+        let (release, done) = mpsc::channel();
+        let deadline = Duration::from_secs(10);
+        assert!(actions.submit(move |_| {
+            started.send(()).unwrap();
+            done.recv_timeout(deadline).unwrap();
+        }));
+        pending.recv_timeout(deadline).unwrap();
+        let (echo, received) = mpsc::channel();
+        for chunk in ["one", "two", "enter"] {
+            let echo = echo.clone();
+            assert!(input.submit(move |_| echo.send(chunk).unwrap()));
+        }
+        for chunk in ["one", "two", "enter"] {
+            assert_eq!(received.recv_timeout(deadline).unwrap(), chunk);
+        }
+        release.send(()).unwrap();
+    }
+}

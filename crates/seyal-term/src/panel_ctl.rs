@@ -212,36 +212,20 @@ impl App {
         self.panels_resized(before);
     }
 
-    /// Ensures the focused pane's cwd and git root are in the authorized roots before listing files.
-    /// This provides default access to the pane's current context without requiring explicit
-    /// root authorization.
-    fn ensure_default_roots(&mut self) {
-        let focus = self.panels.focused_row();
-        let mut to_add = vec![];
-        if let Some(row) = focus {
-            if let Some(c) = &row.cwd {
-                to_add.push(json!(c));
-            }
-            if let Some(r) = &row.repo {
-                to_add.push(json!(r));
-            }
-        }
-        if !to_add.is_empty() {
-            let mut roots: Vec<Value> = self.call("files.roots", json!({}))["roots"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            for new_root in to_add {
-                if !roots.iter().any(|r| r == &new_root) {
-                    roots.push(new_root);
-                }
-            }
-            let _ = self.rt.call("files.roots", json!({"set":roots}));
-        }
+    fn load_files(&mut self, dir: String) {
+        self.load_files_with_root(dir, None);
     }
 
-    fn load_files(&mut self, dir: String) {
-        self.ensure_default_roots();
+    fn load_files_with_root(&mut self, dir: String, allowed: Option<String>) {
+        let roots = self
+            .panels
+            .focused_row()
+            .into_iter()
+            .flat_map(|row| [row.cwd.as_ref(), row.repo.as_ref()])
+            .flatten()
+            .chain(allowed.as_ref())
+            .map(|path| json!(path))
+            .collect();
         let files = &mut self.panels.files;
         files.dir = dir.clone();
         files.selected = 0;
@@ -249,10 +233,65 @@ impl App {
         files.entries.clear();
         files.error = None;
         files.denied = false;
-        match self.rt.call("files.list", json!({"path":dir})) {
-            Ok(v) => self.panels.files.entries = parse_entries(&v),
-            Err(e) if e.code == "denied" => self.panels.files.denied = true,
-            Err(e) => self.panels.files.error = Some(super::panels::plain(&e.message, 120)),
+        self.force_dirty = true;
+        self.panels.files_requested = Some((dir, roots));
+        self.start_files_load();
+    }
+
+    fn start_files_load(&mut self) {
+        if self.panels.files_loading {
+            return;
+        }
+        let Some((dir, to_add)) = self.panels.files_requested.take() else {
+            return;
+        };
+        let request = move |call: &mut dyn FnMut(&str, Value) -> super::backend::CallResult| {
+            // Preserve the focused pane's default access before listing the requested directory.
+            if !to_add.is_empty() {
+                let mut roots = call("files.roots", json!({}))?["roots"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default();
+                let count = roots.len();
+                for path in to_add {
+                    if !roots.contains(&path) {
+                        roots.push(path);
+                    }
+                }
+                if roots.len() != count {
+                    call("files.roots", json!({"set":roots}))?;
+                }
+            }
+            call("files.list", json!({"path":dir}))
+        };
+        self.panels.files_loading = true;
+        let requested_dir = self.panels.files.dir.clone();
+        if let Some(proxy) = self.proxy.clone() {
+            let rt = self.rt.clone();
+            std::thread::spawn(move || {
+                let result = request(&mut |method, params| rt.call_background(method, params));
+                let _ = proxy.send_event(UserEvent::FilesReady(requested_dir, result));
+            });
+        } else {
+            let result = request(&mut |method, params| self.rt.call(method, params));
+            self.finish_files(requested_dir, result);
+        }
+    }
+
+    pub(super) fn finish_files(&mut self, dir: String, result: super::backend::CallResult) {
+        self.panels.files_loading = false;
+        if self.panels.files_requested.is_some() {
+            self.start_files_load();
+            return;
+        }
+        let files = &mut self.panels.files;
+        if files.dir != dir {
+            return;
+        }
+        match result {
+            Ok(value) => files.entries = parse_entries(&value),
+            Err(e) if e.code == "denied" => files.denied = true,
+            Err(e) => files.error = Some(super::panels::plain(&e.message, 120)),
         }
         self.force_dirty = true;
     }
@@ -429,7 +468,11 @@ impl App {
             return;
         };
         let repo = self.panels.changes.repo.clone();
-        self.action("diff.view", json!({"path":repo,"file":file}));
+        if self.proxy.is_some() {
+            self.launch_action("diff.view".into(), json!({"path":repo,"file":file}));
+        } else {
+            self.action("diff.view", json!({"path":repo,"file":file}));
+        }
         self.panels.focus = None;
         self.refresh_panels();
         self.sync();
@@ -459,39 +502,18 @@ impl App {
         if entry.dir {
             self.load_files(path);
         } else if let Some(session) = self.active_session().map(str::to_owned) {
-            match self.rt.call(
+            self.terminal_input(
                 "session.insert_path",
                 json!({"session":session,"path":path}),
-            ) {
-                Ok(_) => {
-                    self.panels.focus = None;
-                    self.toast(format!(
-                        "Typed {} (press Enter in the terminal to use it)",
-                        entry.name
-                    ));
-                }
-                Err(e) => self.toast(format!("{}: {}", e.code, e.message)),
-            }
+            );
+            self.panels.focus = None;
         }
     }
 
     /// The person agreed to let the browser read this folder.
     fn allow_folder(&mut self) {
         let dir = self.panels.files.dir.clone();
-        let mut roots: Vec<Value> = self.call("files.roots", json!({}))["roots"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        if !roots.iter().any(|r| r.as_str() == Some(&dir)) {
-            roots.push(json!(dir.clone()));
-            match self.rt.call("files.roots", json!({"set":roots})) {
-                Ok(_) => {
-                    self.toast(format!("Allowed browsing {}", dir));
-                    self.load_files(dir);
-                }
-                Err(e) => self.toast(format!("{}: {}", e.code, e.message)),
-            }
-        }
+        self.load_files_with_root(dir.clone(), Some(dir));
     }
 
     // ----------------------------------------------------------- pointer

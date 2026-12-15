@@ -80,7 +80,7 @@ impl App {
         let sessions: HashSet<String> =
             self.views.iter().map(|view| view.session.clone()).collect();
         for id in sessions {
-            if self.rt.set_theme(&id, sessions_theme) {
+            if self.set_session_theme(&id, sessions_theme) {
                 self.themed_sessions.insert(id);
             }
         }

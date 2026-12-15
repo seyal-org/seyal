@@ -28,6 +28,7 @@ mod damage;
 #[cfg(feature = "embedded")]
 #[path = "diagnostics.rs"]
 mod diagnostics;
+mod dispatch;
 #[path = "dragpos.rs"]
 mod dragpos;
 #[path = "dropfiles.rs"]
@@ -94,6 +95,7 @@ use self::backend::Backend;
 use self::bench::{run_bench, screen_contains};
 use self::chrome::{ChromeColors, PaneControl, Tool, Toolbar};
 use self::commands::{FindState, HoverLink, TabDrag};
+use self::dispatch::{DeferredInput, Dispatch, InputTransition};
 use self::keyboard::*;
 pub(crate) use self::launch::run;
 use self::mouse::*;
@@ -200,9 +202,19 @@ enum Overlay {
 }
 enum UserEvent {
     ActionComplete(String, Value),
+    LayoutReady(u64, Option<Value>),
+    TabReady(u64, backend::CallResult, Option<Value>),
+    PasteReady(String, Option<String>, backend::CallResult),
+    InputError(u64, String),
+    ResizeReady(String, String, (u16, u16), (u32, u32), bool),
+    ThemeFailed(String),
+    SizingTaken,
+    FilesReady(String, backend::CallResult),
+    AgentsReady(Value, Value),
     /// The changes of a repository, read off the UI thread.
     PanelChanges(String, Value),
     PanelState(Value),
+    Health(Option<Value>),
     /// The service was stopped on purpose; there is nothing left to show.
     ServiceStopped,
     RuntimeEvents(Value),
@@ -230,6 +242,17 @@ struct App {
     accessibility: Option<accesskit_winit::Adapter>,
     accessibility_ids: AccessibilityIds,
     rt: Backend,
+    input_dispatch: Option<Dispatch>,
+    tab_dispatch: Option<Dispatch>,
+    action_dispatch: Option<Dispatch>,
+    resize_dispatch: Option<Dispatch>,
+    resizes_pending: HashSet<String>,
+    input_epoch: Arc<std::sync::atomic::AtomicU64>,
+    input_seen_epoch: u64,
+    layout_serial: u64,
+    layout_pending: bool,
+    layout_dirty: bool,
+    input_transition: InputTransition,
     /// The window's link to a service: what it tells it, and what it can be asked to render.
     #[cfg(feature = "embedded")]
     link: Option<WindowLink>,
@@ -277,6 +300,9 @@ struct App {
     /// The question the confirmation card asks.
     confirm: Option<confirm::Confirm>,
     copy_sessions: Vec<String>,
+    agents: Value,
+    agents_pending: bool,
+    agents_dirty: bool,
     agent_status: HashMap<String, (String, String, String)>,
     /// Handovers between agents, for the cards in the workspace corner.
     handovers: Value,
@@ -316,6 +342,7 @@ struct App {
     last_announcement_at: Instant,
     /// What `core.health` says is wrong (frozen stores, failing saves), shown on the banner line.
     health: health_banner::Watch,
+    health_pending: bool,
     /// The layout could not be read: shown on the banner line until a read works.
     layout_notice: Option<String>,
     pending_announcement: Option<String>,
@@ -375,8 +402,25 @@ impl App {
             .and_then(|v| v.as_array().cloned())
             .unwrap_or_default();
         actions.extend(agent_ui::palette_entries());
+        let input_dispatch = proxy
+            .as_ref()
+            .and_then(|_| Dispatch::start(rt.clone(), "terminal-input"));
+        let resize_dispatch = proxy
+            .as_ref()
+            .and_then(|_| Dispatch::start(rt.clone(), "terminal-sizing"));
         Self {
             proxy,
+            input_dispatch,
+            tab_dispatch: None,
+            action_dispatch: None,
+            resize_dispatch,
+            resizes_pending: HashSet::new(),
+            input_epoch: Default::default(),
+            input_seen_epoch: 0,
+            layout_serial: 0,
+            layout_pending: false,
+            layout_dirty: false,
+            input_transition: InputTransition::default(),
             event_worker_running: Arc::new(AtomicBool::new(true)),
             window: None,
             gpu: None,
@@ -422,6 +466,9 @@ impl App {
             drops: Default::default(),
             confirm: None,
             copy_sessions: Vec::new(),
+            agents: Value::Null,
+            agents_pending: false,
+            agents_dirty: false,
             agent_status: HashMap::new(),
             handovers: Value::Null,
             current_theme: Theme::seyal_dark(),
@@ -457,6 +504,7 @@ impl App {
             last_announcement: String::new(),
             last_announcement_at: Instant::now(),
             health: Default::default(),
+            health_pending: false,
             layout_notice: None,
             pending_announcement: None,
             query: String::new(),
@@ -497,18 +545,43 @@ impl App {
             profiler: perf::FrameProfiler::new(std::env::var_os("SEYAL_PERF").is_some()),
         }
     }
-    fn launch_action(&self, name: String, params: Value) {
+    fn launch_action(&mut self, name: String, params: Value) {
+        if name == "tab.create" {
+            self.create_tab(params);
+            return;
+        }
         let Some(proxy) = self.proxy.clone() else {
             let _ = self.rt.call(&name, params);
             return;
         };
         let rt = self.rt.clone();
-        std::thread::spawn(move || {
-            let result = rt
-                .call(&name, params)
-                .unwrap_or_else(|e| json!({"error":{"code":e.code,"message":e.message}}));
-            let _ = proxy.send_event(UserEvent::ActionComplete(name, result));
-        });
+        let primary = !Backend::independent_action(&name);
+        let change = match rt.begin_connection_change(&name) {
+            Ok(change) => change,
+            Err(error) => {
+                self.toast(error.message);
+                return;
+            }
+        };
+        if self.action_dispatch.is_none() {
+            self.action_dispatch = Dispatch::start(rt.clone(), "window-actions");
+        }
+        if !self.action_dispatch.as_ref().is_some_and(|queue| {
+            queue.submit(move |worker| {
+                let reply = if let Some(change) = change {
+                    change.call(&name, params)
+                } else if primary {
+                    rt.call(&name, params)
+                } else {
+                    worker.call(&name, params)
+                };
+                let result =
+                    reply.unwrap_or_else(|e| json!({"error":{"code":e.code,"message":e.message}}));
+                let _ = proxy.send_event(UserEvent::ActionComplete(name, result));
+            })
+        }) {
+            self.toast("Window action queue is full");
+        }
     }
     fn call(&self, n: &str, p: Value) -> Value {
         self.rt.call(n, p).unwrap_or_else(|e| {
@@ -578,12 +651,36 @@ impl App {
         self.force_dirty = true;
     }
     fn refresh_layout(&mut self) {
+        let layout = self.call("layout.get", json!({}));
+        self.apply_layout(layout);
+    }
+
+    fn request_layout(&mut self) {
+        if self.layout_pending || self.input_transition.pending {
+            self.layout_dirty = true;
+            return;
+        }
+        let Some(proxy) = self.proxy.clone() else {
+            self.refresh_layout();
+            return;
+        };
+        self.layout_pending = true;
+        self.layout_dirty = false;
+        let rt = self.rt.clone();
+        let serial = self.layout_serial;
+        std::thread::spawn(move || {
+            let layout = rt.call_background("layout.get", json!({})).ok();
+            let _ = proxy.send_event(UserEvent::LayoutReady(serial, layout));
+        });
+    }
+
+    fn apply_layout(&mut self, l: Value) {
+        self.layout_serial = self.layout_serial.wrapping_add(1);
         let old: HashMap<_, _> = self
             .views
             .iter()
             .map(|v| (v.pane.clone(), v.rect))
             .collect();
-        let l = self.call("layout.get", json!({}));
         let Some(workspaces) = l["model"]["workspaces"].as_array() else {
             return;
         };
@@ -680,7 +777,7 @@ impl App {
                     .cloned()
                     .unwrap_or_default();
             }
-            if e["kind"] == "agent.state" {
+            if e["kind"] == "agent.state" && !self.rt.is_remote() {
                 let name = e["agent"].as_str().unwrap_or("agent").to_owned();
                 let previous = self
                     .agent_status
@@ -710,6 +807,11 @@ impl App {
                             .show();
                     });
                 }
+            }
+            if e["kind"]
+                .as_str()
+                .is_some_and(|kind| kind.starts_with("agent."))
+            {
                 self.refresh_agent_status();
             }
             if e["kind"] == "session.bell" {
@@ -728,7 +830,7 @@ impl App {
             }
         }
         if layout_changed {
-            self.refresh_layout();
+            self.request_layout();
         }
     }
     fn active_session(&self) -> Option<&str> {
@@ -833,21 +935,58 @@ impl App {
             return;
         }
         let client = self.rt.client_name();
-        for view in &self.views {
-            let _ = self.rt.call(
-                "session.resize_owner",
-                json!({"session":view.session,"client":client,"takeover":true}),
-            );
+        let sessions: Vec<_> = self.views.iter().map(|view| view.session.clone()).collect();
+        let take_over = move |call: &mut dyn FnMut(&str, Value) -> backend::CallResult| {
+            for session in sessions {
+                let _ = call(
+                    "session.resize_owner",
+                    json!({"session":session,"client":client,"takeover":true}),
+                );
+            }
+        };
+        if let (Some(worker), Some(proxy)) = (&self.resize_dispatch, self.proxy.clone()) {
+            if !worker.submit(move |worker| {
+                take_over(&mut |method, params| worker.call(method, params));
+                let _ = proxy.send_event(UserEvent::SizingTaken);
+            }) {
+                self.toast("Terminal resize queue is full");
+            }
+        } else if self.proxy.is_none() {
+            take_over(&mut |method, params| self.rt.call(method, params));
         }
         self.pane_sizes.clear();
         self.force_dirty = true;
     }
     fn refresh_agent_status(&mut self) {
+        let Some(proxy) = self.proxy.clone() else {
+            let handovers = self.call("agent.handovers", json!({}));
+            let agents = self.call("agent.list", json!({}));
+            self.apply_agents(handovers, agents);
+            return;
+        };
+        if self.agents_pending {
+            self.agents_dirty = true;
+            return;
+        }
+        self.agents_pending = true;
+        let rt = self.rt.clone();
+        std::thread::spawn(move || {
+            let handovers = rt
+                .call_background("agent.handovers", json!({}))
+                .unwrap_or_default();
+            let agents = rt
+                .call_background("agent.list", json!({}))
+                .unwrap_or_default();
+            let _ = proxy.send_event(UserEvent::AgentsReady(handovers, agents));
+        });
+    }
+
+    fn apply_agents(&mut self, handovers: Value, agents: Value) {
         self.agent_status.clear();
         self.panels.live.clear();
-        self.handovers = self.call("agent.handovers", json!({}));
-        let agents = self.call("agent.list", json!({}));
-        for agent in agents.as_array().into_iter().flatten() {
+        self.handovers = handovers;
+        self.agents = agents;
+        for agent in self.agents.as_array().into_iter().flatten() {
             if let Some(pane) = agent["pane"].as_str() {
                 self.panels.live.insert(
                     pane.to_owned(),
@@ -902,8 +1041,33 @@ impl App {
         if self.snapshot_mode {
             params["argv"] = json!(["/bin/sh", "-i"]);
         }
-        // Finish switching focus before sending the next event to a terminal.
-        self.action("tab.create", params);
+        self.create_tab(params);
+    }
+
+    fn create_tab(&mut self, params: Value) {
+        if self.input_transition.pending {
+            self.input_transition.push(DeferredInput::Tab(params));
+            return;
+        }
+        if self.tab_dispatch.is_none() && self.proxy.is_some() {
+            self.tab_dispatch = Dispatch::start(self.rt.clone(), "terminal-tabs");
+        }
+        if let (Some(worker), Some(proxy)) = (&self.tab_dispatch, self.proxy.clone()) {
+            let serial = self.layout_serial;
+            if worker.submit(move |worker| {
+                let result = worker.call("tab.create", params);
+                let layout = worker.call("layout.get", json!({})).ok();
+                let _ = proxy.send_event(UserEvent::TabReady(serial, result, layout));
+            }) {
+                self.input_transition.pending = true;
+            } else {
+                self.toast("Terminal command queue is full");
+            }
+        } else if self.proxy.is_none() {
+            self.action("tab.create", params);
+        } else {
+            self.toast("Terminal input worker is unavailable");
+        }
         self.set_overlay(Overlay::None);
     }
 

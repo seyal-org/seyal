@@ -42,6 +42,7 @@ pub(crate) struct Remote {
     pub client: String,
     conn: Mutex<Option<Client>>,
     narrowed: AtomicBool,
+    changing_authority: AtomicBool,
     follower: ScreenFollower,
 }
 
@@ -66,6 +67,7 @@ impl Remote {
             client: format!("{WINDOW_CLIENT_PREFIX}{}", std::process::id()),
             conn: Mutex::new(Client::connect(&socket).ok()),
             narrowed: AtomicBool::new(false),
+            changing_authority: AtomicBool::new(false),
             follower: ScreenFollower::start(
                 move || {
                     Client::connect(&path).or_else(|_| {
@@ -87,17 +89,45 @@ impl Remote {
     }
 
     fn call(&self, method: &str, params: Value) -> CallResult {
-        if matches!(method, "core.auth" | "core.restrict") {
-            // A separate connection would not inherit the foreground connection's restrictions.
-            self.narrowed.store(true, Ordering::Release);
+        if self.changing_authority.load(Ordering::Acquire) {
+            return Err(authority_pending());
         }
-        self.call_on(&mut self.conn.locked(), method, params)
+        let mut conn = match self.conn.try_lock() {
+            Ok(conn) => conn,
+            Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return Err(ErrorBody::new(
+                    "busy",
+                    "The window's service connection is busy",
+                ));
+            }
+        };
+        if self.changing_authority.load(Ordering::Acquire) {
+            return Err(authority_pending());
+        }
+        self.call_on(
+            &mut conn,
+            method,
+            params,
+            !self.narrowed.load(Ordering::Acquire),
+        )
     }
 
-    fn call_on(&self, conn: &mut Option<Client>, method: &str, params: Value) -> CallResult {
+    fn call_on(
+        &self,
+        conn: &mut Option<Client>,
+        method: &str,
+        params: Value,
+        reconnect: bool,
+    ) -> CallResult {
         // One retry on a fresh connection: the service may have restarted since the last call.
         for attempt in 0..2 {
             if conn.is_none() {
+                if !reconnect {
+                    return Err(unavailable(
+                        "restricted connection closed; reopen the window",
+                    ));
+                }
                 match Client::connect(&self.socket) {
                     Ok(c) => *conn = Some(c),
                     Err(e) => return Err(unavailable(e)),
@@ -114,13 +144,42 @@ impl Remote {
                     // After a lost reply, or a reply that broke the protocol, the request may
                     // have run: sending it again could repeat a non-idempotent action (pane.new,
                     // session.write, job.start), so the caller gets the error instead.
-                    if !matches!(e, ClientError::Link(_)) || attempt == 1 {
+                    if !reconnect || !matches!(e, ClientError::Link(_)) || attempt == 1 {
                         return Err(unavailable(e));
                     }
                 }
             }
         }
         unreachable!("the loop returns on its last attempt")
+    }
+}
+
+fn authority_pending() -> ErrorBody {
+    ErrorBody::new(
+        "busy",
+        "Waiting for the window's service permissions to change",
+    )
+}
+
+pub(crate) struct ConnectionChange(Arc<Remote>);
+
+impl ConnectionChange {
+    pub(crate) fn call(self, method: &str, params: Value) -> CallResult {
+        let result = self.0.call_on(
+            &mut self.0.conn.locked(),
+            method,
+            params,
+            !self.0.narrowed.load(Ordering::Acquire),
+        );
+        // The service may have changed permissions even if it did not deliver a reply.
+        self.0.narrowed.store(true, Ordering::Release);
+        result
+    }
+}
+
+impl Drop for ConnectionChange {
+    fn drop(&mut self) {
+        self.0.changing_authority.store(false, Ordering::Release);
     }
 }
 
@@ -136,19 +195,67 @@ impl Backend {
         match self {
             #[cfg(feature = "embedded")]
             Backend::Local(rt) => rt.call_within_class(method, params),
-            Backend::Remote(r) => r.call(method, params),
+            Backend::Remote(r) => match self.begin_connection_change(method)? {
+                Some(change) => change.call(method, params),
+                None => r.call(method, params),
+            },
         }
+    }
+
+    pub(crate) fn begin_connection_change(
+        &self,
+        method: &str,
+    ) -> Result<Option<ConnectionChange>, ErrorBody> {
+        if matches!(method, "core.auth" | "core.restrict")
+            && let Backend::Remote(remote) = self
+        {
+            if remote.changing_authority.swap(true, Ordering::AcqRel) {
+                return Err(authority_pending());
+            }
+            return Ok(Some(ConnectionChange(remote.clone())));
+        }
+        Ok(None)
+    }
+
+    /// Arbitrary palette commands keep the window connection, including commands that share
+    /// transfers, buffers or other connection-scoped state. These independent actions can be slow.
+    pub(crate) fn independent_action(method: &str) -> bool {
+        matches!(
+            method,
+            "changes.get"
+                | "diff.view"
+                | "files.list"
+                | "agent.list"
+                | "core.health"
+                | "session.wait"
+                | "job.wait"
+        )
     }
 
     /// A worker has its own connection so slow actions don't hold the window's connection lock.
     pub(crate) fn call_background(&self, method: &str, params: Value) -> CallResult {
+        self.call_background_with(&mut None, method, params)
+    }
+
+    pub(crate) fn call_background_with(
+        &self,
+        conn: &mut Option<Client>,
+        method: &str,
+        params: Value,
+    ) -> CallResult {
         match self {
             #[cfg(feature = "embedded")]
             Backend::Local(rt) => rt.call_within_class(method, params),
-            Backend::Remote(remote) if !remote.narrowed.load(Ordering::Acquire) => {
-                remote.call_on(&mut None, method, params)
+            Backend::Remote(remote) if remote.changing_authority.load(Ordering::Acquire) => {
+                Err(authority_pending())
             }
-            Backend::Remote(remote) => remote.call(method, params),
+            Backend::Remote(remote) if !remote.narrowed.load(Ordering::Acquire) => {
+                remote.call_on(conn, method, params, true)
+            }
+            Backend::Remote(remote) => {
+                *conn = None;
+                remote.call(method, params)
+            }
         }
     }
 
@@ -588,6 +695,47 @@ mod lost_reply_tests {
             assert_eq!(result.unwrap().unwrap(), Value::Null);
             assert_eq!(panel.join().unwrap().unwrap(), Value::Null);
         });
+    }
+
+    #[test]
+    fn queued_authority_changes_block_other_requests_and_lost_restrictions_fail_closed() {
+        let path = crate::test_support::root().join("authority-change.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let backend = Backend::Remote(Arc::new(Remote::connect(path, || {}, || {})));
+        let (mut peer, _) = listener.accept().unwrap();
+        let change = backend
+            .begin_connection_change("core.restrict")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            backend
+                .call_background("session.type_text", json!({}))
+                .unwrap_err()
+                .code,
+            "busy"
+        );
+        assert_eq!(
+            backend.call("layout.get", json!({})).unwrap_err().code,
+            "busy"
+        );
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let Some(Frame::Request(request)) = read_frame(&mut peer).unwrap() else {
+                    panic!("expected the restriction request");
+                };
+                assert_eq!(request.method, "core.restrict");
+                // Lose the original connection before returning any reply.
+            });
+            assert!(
+                change
+                    .call("core.restrict", json!({"profile":"read"}))
+                    .is_err()
+            );
+        });
+        let error = backend
+            .call_background("layout.get", json!({}))
+            .unwrap_err();
+        assert!(error.message.contains("restricted connection closed"));
     }
 
     #[test]

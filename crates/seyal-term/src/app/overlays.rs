@@ -86,7 +86,12 @@ impl App {
             .map(|a| a["run"].clone())
         {
             self.set_overlay(Overlay::None);
-            self.action(run["action"].as_str().unwrap_or(""), run["params"].clone());
+            let method = run["action"].as_str().unwrap_or("");
+            if self.proxy.is_some() {
+                self.launch_action(method.to_owned(), run["params"].clone());
+            } else {
+                self.action(method, run["params"].clone());
+            }
             return;
         }
         let focused_agent = self.agent_status.get(&self.focused).map(|a| a.0.clone());
