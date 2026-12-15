@@ -695,8 +695,14 @@ impl Model {
 
     /// Moves a pane out of its tab into a new tab of the same workspace, keeping its session
     /// running. A pane that is alone in its tab has nowhere to be moved out of.
-    pub fn break_out_pane(&mut self, pane: &str, name: &str) -> R<String> {
-        check_name(name)?;
+    pub fn break_out_pane<'a>(
+        &mut self,
+        pane: &str,
+        name: impl Into<Option<&'a str>>,
+    ) -> R<String> {
+        let name = name.into();
+        let title = name.unwrap_or("Terminal");
+        check_name(title)?;
         let wi = self
             .workspaces
             .iter()
@@ -723,7 +729,9 @@ impl Model {
         }
         let id = self.id("t");
         let ws = &mut self.workspaces[wi];
-        ws.tabs.push(Tab::blank(id.clone(), name));
+        let mut tab = Tab::blank(id.clone(), title);
+        tab.name_is_custom = name.is_some();
+        ws.tabs.push(tab);
         let index = ws.tabs.len() - 1;
         if let Err(e) = self.move_pane(pane, &id) {
             self.workspaces[wi].tabs.pop();
