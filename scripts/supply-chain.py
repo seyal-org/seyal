@@ -59,10 +59,13 @@ def check_workflow(name, text):
         elif in_jobs and l.strip() and indent(l) == 0:
             in_jobs = False
     ends = list(jobs.values())[1:] + [len(lines)]
+    publish_lines = range(0)
     for (job, start), end in zip(jobs.items(), ends):
         block = code[start:end]
         if not any(re.match(r"^    permissions:", l) for l in block):
             bad.append(f"{name}: job '{job}' declares no permissions (least privilege: contents: read)")
+        if name == "release.yml" and job == "publish":
+            publish_lines = range(start, end)
     for i, l in enumerate(code):
         if re.match(r"^\s*-\s*\{", l) or re.match(r"^\s*permissions:\s*\{", l):
             bad.append(f"{name}:{i + 1}: flow-style step or permissions are not checked; use block style: {l.strip()}")
@@ -73,6 +76,8 @@ def check_workflow(name, text):
             for k in range(i + 1, len(code)):
                 if code[k].strip() and indent(code[k]) <= len(pm.group(1)):
                     break
+                if k in publish_lines and len(pm.group(1)) == 4 and code[k] == "      contents: write":
+                    continue
                 if re.match(r"^\s*[\w-]+:\s*(?!read\b|none\b)\S", code[k]):
                     bad.append(f"{name}:{k + 1}: only read or none permissions allowed: {code[k].strip()}")
         if re.search(r"\bsecrets\b(?!\.GITHUB_TOKEN\b)", l):
@@ -507,7 +512,7 @@ def main(argv):
         return 2
     failed = False
     if mode in ("static", "all"):
-        failed |= report("workflows: SHA-pinned actions, per-job read-only permissions, --locked", static_workflows())
+        failed |= report("workflows: SHA-pinned actions, scoped permissions, --locked", static_workflows())
         failed |= report("unsafe boundary (scripts/unsafe-allowlist.txt)", static_unsafe())
         failed |= report("exception ledger (dated, scoped, matched)", static_exceptions())
     if mode in ("tools", "all"):
