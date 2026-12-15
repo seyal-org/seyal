@@ -122,7 +122,7 @@ fn bell_rows_sit_inside_the_dropdown() {
 #[test]
 fn home_rows_use_a_readable_label_and_keep_custom_pane_names() {
     let mut layout = json!({"model":{"panes":[{"id":"p1","title":"~","cwd":"~"}],
-        "workspaces":[{"id":"w1","name":"Personal","cwd":"~","tabs":[{"root":{"pane":"p1"}}]}]
+        "workspaces":[{"id":"w1","name":"Personal","cwd":"~/","tabs":[{"root":{"pane":"p1"}}]}]
     }});
     let state = PanelsState::new();
     let rows = navigator_rows(&layout, &[]);

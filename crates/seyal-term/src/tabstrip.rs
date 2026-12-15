@@ -20,7 +20,7 @@ pub(super) fn is_home_path(path: &str) -> bool {
         sync::OnceLock,
     };
     static HOME_PATHS: OnceLock<Option<(PathBuf, Option<PathBuf>)>> = OnceLock::new();
-    if path == "~" {
+    if path.trim_end_matches('/') == "~" {
         return true;
     }
     let home = HOME_PATHS.get_or_init(|| {
