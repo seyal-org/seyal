@@ -17,4 +17,4 @@ run through actions + recording from the event log; SCRIPT-024/025 capture: pane
 CORE-029 capture formats, CORE-021 bell events (`session.bell` event, rate-limited), CORE-011 paste warning policy for multiline/control chars (`session.paste` returns
 `needs_confirm` when unsafe), CORE-036 shared paste buffers (named, bounded), CORE-024 clear vs reset actions, CORE-027/028 copy-mode as actions
 (cursor move/select/yank over the screen model).
-Run cd seyal-core && sh scripts/with-zig.sh cargo test --release, clippy -D warnings, fmt. Commit small. Final note <= 12 lines.
+Run cd crates/seyal-core && sh scripts/with-zig.sh cargo test --release, clippy -D warnings, fmt. Commit small. Final note <= 12 lines.

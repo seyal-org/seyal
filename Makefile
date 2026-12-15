@@ -47,7 +47,7 @@ check:
 	@$(ZIG) sh -c 'cargo fmt --check && cargo clippy --release --locked --workspace --all-targets -- -D warnings && cargo clippy --release --locked --workspace --lib --bins -- -D unreachable_pub'
 	@sh scripts/check-fmt-all.sh
 	@sh scripts/check-file-size.sh
-	@python3 -I scripts/licenses.py crates/seyal-protocol seyal-client seyal-browser seyal-core seyal-term
+	@python3 -I scripts/licenses.py crates/seyal-protocol crates/seyal-client crates/seyal-browser crates/seyal-core crates/seyal-term
 	@python3 -I scripts/perf-harness.py selftest
 	@python3 -I scripts/check-test-hygiene.py selftest >/dev/null && python3 -I scripts/check-test-hygiene.py
 	@for f in scripts/*.sh crates/seyal-core/scripts/*.sh; do sh -n "$$f" || exit 1; done

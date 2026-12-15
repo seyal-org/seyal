@@ -10,6 +10,6 @@ WORK-024 independent verification command (human-configured, runs on the task wo
 WORK-029 task/board events through the existing event log; WORK-004/031 activity inbox grouping blocked/failed/working/done/unknown with dismiss/snooze
 (never snooze approvals/blocked); WORK-017 simple search over records/tasks/receipts. Do NOT build dispatch automation (WORK-025..027) beyond a
 manual `task.next` that only offers an eligible task. Redact secrets in receipts (keys named token/secret/password/authorization).
-Tests: unit tests + tests in crates/seyal-core/tests/work.rs through Runtime::call. Run `cd seyal-core && sh scripts/with-zig.sh cargo test --release`
+Tests: unit tests + tests in crates/seyal-core/tests/work.rs through Runtime::call. Run `cd crates/seyal-core && sh scripts/with-zig.sh cargo test --release`
 and cargo clippy -D warnings, cargo fmt. Update the backlog CSV status column ("Partial: ...") only for ids you really tested.
 Commit small on branch core-work. Final note <= 12 lines.

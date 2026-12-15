@@ -16,4 +16,4 @@ MUX-025 resize authority per session (`session.resize` takes client id; one owne
 (bind/unbind/reset/conflict detection as actions + settings persistence); AGT-001 test launching an arbitrary installed harness argv in PTY (no vendor assumptions);
 CORE-022 clipboard policy (remote clipboard writes denied unless setting) + link validation action (`link.validate` http/https/file only); CORE-008 keyboard-mode: ensure
 encode_key honors kitty/modifyOtherKeys modes the program negotiated and test with a program that enables them (e.g. printf escape sequences).
-Run cd seyal-core && sh scripts/with-zig.sh cargo test --release; clippy -D warnings; fmt. Commit small. Final note <= 12 lines.
+Run cd crates/seyal-core && sh scripts/with-zig.sh cargo test --release; clippy -D warnings; fmt. Commit small. Final note <= 12 lines.
