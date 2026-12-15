@@ -1,5 +1,5 @@
 # Task: seyal-term performance (M01 gates) — owner: codex, worktree worktrees/term-perf, branch term-perf
-You own seyal-term/. Core may only be changed if you prove a core bottleneck (then keep the change tiny and say so).
+You own crates/seyal-term/. Core may only be changed if you prove a core bottleneck (then keep the change tiny and say so).
 Measured now (`target/release/seyal-term --bench`, M5 Pro Metal): 200x60 full-redraw CPU 75 ms (target < 4 ms),
 pty throughput 2.45 MiB/s (core Session alone does ~78 MiB/s; engine feed 453 MiB/s; macOS pty read ceiling ~88 MiB/s),
 startup 325 ms (target < 150 ms).

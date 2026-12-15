@@ -4,7 +4,7 @@ Starting reference: `full-implementation` `3063abcd28153ba7604da0e6f5581eaed458b
 
 ## Pinned environment and clean-checkout build
 
-- Toolchain: `rust-toolchain.toml` pins rustc/cargo **1.100.1** (rustfmt, clippy). Zig **0.15.2** is also required (libghostty-vt build); `sh seyal-core/scripts/with-zig.sh` uses the one on PATH if exact, else downloads a checksummed copy into `.tools/`. Target: macOS arm64 (Apple Silicon). Linux and x86_64 are not verified. Caveat: with a macOS SDK 26.4 or later, Zig 0.15.2 may fail to link (the wrapper warns; use an older Command Line Tools via `DEVELOPER_DIR`).
+- Toolchain: `rust-toolchain.toml` pins rustc/cargo **1.100.1** (rustfmt, clippy). Zig **0.15.2** is also required (libghostty-vt build); `sh crates/seyal-core/scripts/with-zig.sh` uses the one on PATH if exact, else downloads a checksummed copy into `.tools/`. Target: macOS arm64 (Apple Silicon). Linux and x86_64 are not verified. Caveat: with a macOS SDK 26.4 or later, Zig 0.15.2 may fail to link (the wrapper warns; use an older Command Line Tools via `DEVELOPER_DIR`).
 - An exported `RUSTUP_TOOLCHAIN` overrides `rust-toolchain.toml`; unset it, or set it to 1.100.1.
 - Dependencies: `Cargo.lock` is committed; always pass `--locked`. Profile: `release` with cargo defaults (no custom `[profile.release]`).
 
@@ -17,7 +17,7 @@ Historical results are retained by revision in the sample directory. Verified on
 
 ## Measuring
 
-`scripts/perf-baseline.sh [--tree DIR] [--runs N] [--out DIR] pty|gpu|rss|all` builds the tree (locked, release), records the environment, waits (up to 5 min) until CPU busy <= 15 %, runs each measurement N times (default 3) with private HOME, state and socket (the owner's app is untouched), and writes raw per-run files plus `summary.md` (n, mean, min, max, sample stdev, samples). It exits 1 if any build or run failed and prints the command, exit code and stderr. A sample taken on a still-busy machine is tagged `quiet=0`. It is expensive and is not run by `make check`, `make test` or CI. Use a separate worktree per revision so each keeps its own `target/`; for a revision without `seyal-core/examples/pty_flood.rs` the script copies it in untracked.
+`scripts/perf-baseline.sh [--tree DIR] [--runs N] [--out DIR] pty|gpu|rss|all` builds the tree (locked, release), records the environment, waits (up to 5 min) until CPU busy <= 15 %, runs each measurement N times (default 3) with private HOME, state and socket (the owner's app is untouched), and writes raw per-run files plus `summary.md` (n, mean, min, max, sample stdev, samples). It exits 1 if any build or run failed and prints the command, exit code and stderr. A sample taken on a still-busy machine is tagged `quiet=0`. It is expensive and is not run by `make check`, `make test` or CI. Use a separate worktree per revision so each keeps its own `target/`; for a revision without `crates/seyal-core/examples/pty_flood.rs` the script copies it in untracked.
 
 | Measurement | What it includes | What it does not |
 |---|---|---|

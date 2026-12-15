@@ -1,5 +1,5 @@
 # Task: seyal-term accessibility + throughput (M11) — owner: codex, worktree worktrees/term-a11y, branch term-a11y
-You own seyal-term/. Read AGENTS.md.
+You own crates/seyal-term/. Read AGENTS.md.
 1. Accessibility: integrate AccessKit (accesskit_winit) so screen readers get: a window node, one terminal node per pane
    with the visible text rows (as text-run children, cursor as text selection), focus following the focused pane,
    the command palette (input + result list, selected item) and approval overlay (label + buttons Y/N) as proper roles,

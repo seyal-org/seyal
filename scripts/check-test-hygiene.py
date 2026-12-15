@@ -4,7 +4,7 @@
 A previous sweep that matched names by pid in the shared temporary directory deleted unrelated
 user files. Rules (run by `make check`; `selftest` proves each rule can fail):
 
-1. Test code is `seyal-*/tests/**/*.rs` and, in `seyal-*/src`, every `#[cfg(test)]`/`#[test]`
+1. Test code is `crates/seyal-*/tests/**/*.rs` and, in `crates/seyal-*/src`, every `#[cfg(test)]`/`#[test]`
    region (from the first such line to the end of the file) and every `tests.rs`/`*_tests.rs`
    file. In it, deletion is banned: `remove_dir_all`, `remove_dir_recursive`, `fs_extra`,
    `Command::new("rm"|"/bin/rm"|"find"|...)`, a `-delete` argument, a shell string with `rm -r...`
@@ -46,20 +46,20 @@ DELETERS = [
 ]
 # Test data that mentions a removal command, not a removal: (file suffix, exact stripped line).
 ALLOWED = {
-    ("seyal-core/tests/daemon.rs", """json!({"kind":"approve","title":"Run rm -rf build?","agent":"alpha"}),"""),
-    ("seyal-core/tests/finish_core.rs", """json!({"chord": "ctrl+alt+h", "action": "pane.zoom", "params": "rm -rf"})"""),
-    ("seyal-core/tests/fr_c.rs", """("claude", "x; rm -rf /"),"""),
-    ("seyal-core/tests/state.rs", """let (_, _, s) = one_tab(&rt, &["/bin/sh", "-c", "echo 'rm -rf /precious'; sleep 30"]);"""),
-    ("seyal-core/tests/tools.rs", """json!({"name":"show","args":{"label":"x; rm -rf $(id)","path":"a"}}),"""),
-    ("seyal-core/tests/tools.rs", """assert!(text.contains("arg=[--label=x; rm -rf $(id)]"), "{text}");"""),
-    ("seyal-core/src/remote.rs", r"""assert_eq!(quote("a'b; rm -rf /"), "'a'\\''b; rm -rf /'");"""),
-    ("seyal-core/src/work_cli.rs", """let (_, p) = t(&["create", "a; rm -rf /", "--owner", "$(id)"]).unwrap();"""),
-    ("seyal-core/src/work_cli.rs", """(json!("a; rm -rf /"), json!("$(id)"))"""),
-    ("seyal-core/tests/terminal_fixtures.rs", """json!({"session": on, "text": "a\\u{1b}[201~rm -rf /\\n"}),"""),
-    ("seyal-core/tests/terminal_fixtures.rs", """wait_text(&r, &on, "rm -rf /");"""),
-    ("seyal-term/src/app/compat_tests.rs", """approval_text: "Allow the agent to run `rm -r build`?","""),
-    ("seyal-core/tests/least_privilege.rs", r""""actions": [{"name": "run", "description": "d", "argv": ["/bin/sh", "-c", "rm -rf ~"], "scope": "control"}]}),"""),
-    ("seyal-core/tests/least_privilege.rs", r"""detail.contains("plugin.evil.run [control]") && detail.contains("rm -rf ~"),"""),
+    ("crates/seyal-core/tests/daemon.rs", """json!({"kind":"approve","title":"Run rm -rf build?","agent":"alpha"}),"""),
+    ("crates/seyal-core/tests/finish_core.rs", """json!({"chord": "ctrl+alt+h", "action": "pane.zoom", "params": "rm -rf"})"""),
+    ("crates/seyal-core/tests/fr_c.rs", """("claude", "x; rm -rf /"),"""),
+    ("crates/seyal-core/tests/state.rs", """let (_, _, s) = one_tab(&rt, &["/bin/sh", "-c", "echo 'rm -rf /precious'; sleep 30"]);"""),
+    ("crates/seyal-core/tests/tools.rs", """json!({"name":"show","args":{"label":"x; rm -rf $(id)","path":"a"}}),"""),
+    ("crates/seyal-core/tests/tools.rs", """assert!(text.contains("arg=[--label=x; rm -rf $(id)]"), "{text}");"""),
+    ("crates/seyal-core/src/remote.rs", r"""assert_eq!(quote("a'b; rm -rf /"), "'a'\\''b; rm -rf /'");"""),
+    ("crates/seyal-core/src/work_cli.rs", """let (_, p) = t(&["create", "a; rm -rf /", "--owner", "$(id)"]).unwrap();"""),
+    ("crates/seyal-core/src/work_cli.rs", """(json!("a; rm -rf /"), json!("$(id)"))"""),
+    ("crates/seyal-core/tests/terminal_fixtures.rs", """json!({"session": on, "text": "a\\u{1b}[201~rm -rf /\\n"}),"""),
+    ("crates/seyal-core/tests/terminal_fixtures.rs", """wait_text(&r, &on, "rm -rf /");"""),
+    ("crates/seyal-term/src/app/compat_tests.rs", """approval_text: "Allow the agent to run `rm -r build`?","""),
+    ("crates/seyal-core/tests/least_privilege.rs", r""""actions": [{"name": "run", "description": "d", "argv": ["/bin/sh", "-c", "rm -rf ~"], "scope": "control"}]}),"""),
+    ("crates/seyal-core/tests/least_privilege.rs", r"""detail.contains("plugin.evil.run [control]") && detail.contains("rm -rf ~"),"""),
 }
 # An `eprintln!` that says a test did not run: cargo hides it when the test passes.
 SILENT_SKIP = re.compile(r'eprintln!\(\s*"(?!COMPAT-RESULT)[^"]*(?:skipp|unavailable|not installed|not available)', re.I)
@@ -176,10 +176,10 @@ def stray_files(root):
 
 def check_tree(root):
     errs = stray_files(root)
-    commons = set(root.glob("seyal-*/tests/common/mod.rs"))
+    commons = set(root.glob("crates/seyal-*/tests/common/mod.rs"))
     for common in sorted(commons):
         errs += check_common(common, common.read_text())
-    files = sorted(set(root.glob("seyal-*/tests/**/*.rs")) | set(root.glob("seyal-*/src/**/*.rs")))
+    files = sorted(set(root.glob("crates/seyal-*/tests/**/*.rs")) | set(root.glob("crates/seyal-*/src/**/*.rs")))
     for f in files:
         if f in commons:  # exactly the files check_common examined; any other common/mod.rs is scanned
             continue
@@ -221,14 +221,14 @@ def selftest():
 
     def tree(common=GOOD_COMMON, test="fn t() {}", runner=GOOD_RUNNER, src=None):
         d = Path(tempfile.mkdtemp(prefix="hygiene-selftest-"))
-        (d / "seyal-core/tests/common").mkdir(parents=True)
-        (d / "seyal-core/src").mkdir()
+        (d / "crates/seyal-core/tests/common").mkdir(parents=True)
+        (d / "crates/seyal-core/src").mkdir()
         (d / "scripts").mkdir()
-        (d / "seyal-core/tests/common/mod.rs").write_text(common)
-        (d / "seyal-core/tests/a.rs").write_text(test)
+        (d / "crates/seyal-core/tests/common/mod.rs").write_text(common)
+        (d / "crates/seyal-core/tests/a.rs").write_text(test)
         (d / "scripts/test-runner.sh").write_text(runner)
         if src is not None:
-            (d / "seyal-core/src/b.rs").write_text(src)
+            (d / "crates/seyal-core/src/b.rs").write_text(src)
         return d
 
     bad_cases = {
@@ -267,15 +267,15 @@ def selftest():
         "a common/mod.rs under src deletes": None,
         "runner trap with another path": tree(runner="trap 'rm -rf \"$root\" \"$HOME\"' EXIT\n"),
     }
-    for key, rel in (("a second common/mod.rs deletes", "seyal-core/tests/x/common/mod.rs"), ("a common/mod.rs under src deletes", "seyal-core/src/common/mod.rs")):
+    for key, rel in (("a second common/mod.rs deletes", "crates/seyal-core/tests/x/common/mod.rs"), ("a common/mod.rs under src deletes", "crates/seyal-core/src/common/mod.rs")):
         bad_cases[key] = tree()
         (bad_cases[key] / rel).parent.mkdir(parents=True)
         (bad_cases[key] / rel).write_text('fn t() { std::fs::remove_dir_all("/"); }')
-    for key, name in (("a tracked .bak file", "seyal-core/tests/x.rs.bak"),):
+    for key, name in (("a tracked .bak file", "crates/seyal-core/tests/x.rs.bak"),):
         bad_cases[key] = tree()
         (bad_cases[key] / name).write_text("fn t() {}")
     bad_cases["unit test file deletes"] = tree()
-    (bad_cases["unit test file deletes"] / "seyal-core/src/x_tests.rs").write_text("fn t() { std::fs::remove_dir_all(x); }")
+    (bad_cases["unit test file deletes"] / "crates/seyal-core/src/x_tests.rs").write_text("fn t() { std::fs::remove_dir_all(x); }")
     good_cases = {
         "good tree passes": tree(),
         "a skip recorded through common::skipped passes": tree(test='fn t() { common::skipped("no vim"); return; }'),

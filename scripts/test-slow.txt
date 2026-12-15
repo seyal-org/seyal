@@ -1,13 +1,13 @@
 # Integration test binaries left out of the fast tier (`scripts/test.sh fast`); one per line:
 # <package>/<test name>   # why
-seyal-core/bench_core        # performance budgets, ~14 s
-seyal-core/pool              # flow worker pool saturation, ~13 s
-seyal-core/shell_integration # starts real shells for every supported shell, ~10 s
-seyal-core/live_ssh          # needs docker/sshd, ~6 s (skips itself without)
-seyal-core/packaging         # builds and inspects packages
-seyal-core/terminal_fixtures # long terminal conformance fixtures
-seyal-core/osc_query         # real terminal query round trips, ~5 s
-seyal-core/agents_finish     # long agent lifecycle scenarios, ~10 s
-seyal-term/drop              # starts the app binary per case, ~7 s
-seyal-term/images            # starts the app binary per case, ~5 s
-seyal-core/gitsafe_submodules # model-based submodule layouts, ~70-130 s
+crates/seyal-core/bench_core        # performance budgets, ~14 s
+crates/seyal-core/pool              # flow worker pool saturation, ~13 s
+crates/seyal-core/shell_integration # starts real shells for every supported shell, ~10 s
+crates/seyal-core/live_ssh          # needs docker/sshd, ~6 s (skips itself without)
+crates/seyal-core/packaging         # builds and inspects packages
+crates/seyal-core/terminal_fixtures # long terminal conformance fixtures
+crates/seyal-core/osc_query         # real terminal query round trips, ~5 s
+crates/seyal-core/agents_finish     # long agent lifecycle scenarios, ~10 s
+crates/seyal-term/drop              # starts the app binary per case, ~7 s
+crates/seyal-term/images            # starts the app binary per case, ~5 s
+crates/seyal-core/gitsafe_submodules # model-based submodule layouts, ~70-130 s

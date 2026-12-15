@@ -22,7 +22,7 @@ import tomllib
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TODAY = datetime.date.today()
 MAX_EXCEPTION_DAYS = 180
-SRC_DIRS = ("seyal-core/src", "seyal-term/src", "seyal-client/src", "seyal-protocol/src", "seyal-browser/src")
+SRC_DIRS = ("crates/seyal-core/src", "crates/seyal-term/src", "crates/seyal-client/src", "crates/seyal-protocol/src", "crates/seyal-browser/src")
 TOOLS = {
     "cargo-deny": "cargo install cargo-deny --locked",
     "cargo-audit": "cargo install cargo-audit --locked",
@@ -262,7 +262,7 @@ def tool_gates(audit=True):
     gates = [
         ("cargo deny (advisories, licenses, bans, sources)", ["cargo", "deny", "--locked", "--all-features", "check"]),
         ("cargo audit (RustSec, workspace lock)", ["cargo", "audit"]),
-        ("cargo audit (seyal-core standalone lock)", ["cargo", "audit", "-f", "seyal-core/Cargo.lock"]),
+        ("cargo audit (seyal-core standalone lock)", ["cargo", "audit", "-f", "crates/seyal-core/Cargo.lock"]),
         ("gitleaks (history)", None),
         ("actionlint", ["actionlint"]),
     ]
@@ -417,20 +417,20 @@ def self_test():
         t = pathlib.Path(t)
         for d in SRC_DIRS:
             (t / d).mkdir(parents=True)
-        src = t / "seyal-core/src/ffi.rs"
+        src = t / "crates/seyal-core/src/ffi.rs"
         src.write_text('// unsafe in a comment is fine\nfn f() { let _ = "unsafe"; \n // SAFETY: no preconditions.\n unsafe { libc::getpid() }; }\n')
-        results.append(("documented unsafe block in allowed file passes", check_unsafe(t, {"seyal-core/src/ffi.rs"}) == [], str(check_unsafe(t, {"seyal-core/src/ffi.rs"}))))
+        results.append(("documented unsafe block in allowed file passes", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}) == [], str(check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}))))
         expect("unsafe in an unlisted file rejected", check_unsafe(t, set()), "not in scripts/unsafe-allowlist.txt", results)
-        expect("stale allowlist entry rejected", check_unsafe(t, {"seyal-core/src/ffi.rs", "seyal-core/src/gone.rs"}), "gone.rs has no unsafe", results)
+        expect("stale allowlist entry rejected", check_unsafe(t, {"crates/seyal-core/src/ffi.rs", "crates/seyal-core/src/gone.rs"}), "gone.rs has no unsafe", results)
         src.write_text("unsafe fn g() {}\n")
-        expect("unsafe fn rejected", check_unsafe(t, {"seyal-core/src/ffi.rs"}), "unsafe fn", results)
+        expect("unsafe fn rejected", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}), "unsafe fn", results)
         src.write_text("unsafe impl Send for X {}\n")
-        expect("unsafe impl rejected", check_unsafe(t, {"seyal-core/src/ffi.rs"}), "unsafe impl", results)
+        expect("unsafe impl rejected", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}), "unsafe impl", results)
         src.write_text("fn f() {}\n")
         for crate in ("seyal-client", "seyal-protocol"):
-            (t / crate / "src/x.rs").write_text("fn f() {\n // SAFETY: none.\n unsafe { libc::getuid() };\n}\n")
-            expect(f"unsafe in an unlisted {crate} file rejected", check_unsafe(t, set()), f"{crate}/src/x.rs", results)
-            (t / crate / "src/x.rs").unlink()
+            (t / "crates" / crate / "src/x.rs").write_text("fn f() {\n // SAFETY: none.\n unsafe { libc::getuid() };\n}\n")
+            expect(f"unsafe in an unlisted {crate} file rejected", check_unsafe(t, set()), f"crates/{crate}/src/x.rs", results)
+            (t / "crates" / crate / "src/x.rs").unlink()
     # exception ledger
     exp = lambda d: datetime.date.today() + datetime.timedelta(days=d)
     ok = {"kind": "advisory", "id": "RUSTSEC-2000-0001", "rationale": "r", "owner": "o", "expires": exp(30)}

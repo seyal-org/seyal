@@ -27,8 +27,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false, fetch-depth: 0 }
       - run: sh scripts/check-file-size.sh
-      - run: python3 -I scripts/licenses.py seyal-protocol seyal-client seyal-browser seyal-core seyal-term
-      - run: for f in scripts/*.sh seyal-core/scripts/*.sh; do sh -n "$f"; done
+      - run: python3 -I scripts/licenses.py crates/seyal-protocol crates/seyal-client crates/seyal-browser crates/seyal-core crates/seyal-term
+      - run: for f in scripts/*.sh crates/seyal-core/scripts/*.sh; do sh -n "$f"; done
       - run: python3 -I scripts/perf-harness.py selftest
       - run: python3 -I scripts/check-test-hygiene.py selftest >/dev/null && python3 -I scripts/check-test-hygiene.py
       # The same list as `make check`: a command added there must appear here (self-tested).
@@ -151,4 +151,4 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with: { tool: "cargo-audit@0.23.0" }
       - run: cargo audit
-      - run: cargo audit -f seyal-core/Cargo.lock
+      - run: cargo audit -f crates/seyal-core/Cargo.lock

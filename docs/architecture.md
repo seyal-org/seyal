@@ -4,7 +4,7 @@ Observed from code at `foundation/engineering` 1b4b692 (the SHA this file was la
 
 ## 1. Crates and runtime modes
 
-Five Cargo packages (`Cargo.toml` workspace, a dev convenience): `seyal-protocol` (the wire contract, F06), `seyal-client` (typed client, F06), `seyal-browser` (the agent browser engine, an optional dependency of `seyal-core` behind `runtime`; no Seyal dependency), `seyal-core`, `seyal-term`. Features: `seyal-core/runtime` (default) and `seyal-term/embedded` (default; pulls in the optional `seyal-core` dependency). `seyal-term` always depends on `seyal-client` and `seyal-protocol`.
+Five Cargo packages (`Cargo.toml` workspace, a dev convenience): `seyal-protocol` (the wire contract, F06), `seyal-client` (typed client, F06), `seyal-browser` (the agent browser engine, an optional dependency of `seyal-core` behind `runtime`; no Seyal dependency), `seyal-core`, `seyal-term`. Features: `crates/seyal-core/runtime` (default) and `crates/seyal-term/embedded` (default; pulls in the optional `seyal-core` dependency). `seyal-term` always depends on `seyal-client` and `seyal-protocol`.
 
 ```
                        one wire contract: the seyal-protocol crate, length-prefixed JSON frames, owner-only Unix socket
@@ -61,27 +61,27 @@ Entry points (checked by the script):
 
 | File | Symbol |
 | --- | --- |
-| `seyal-term/src/app/events.rs` | `window_event` |
-| `seyal-term/src/app/keyboard.rs` | `key_pressed` |
-| `seyal-term/src/app/compose.rs` | `sync` |
-| `seyal-term/src/app/compose.rs` | `draw` |
-| `seyal-term/src/app.rs` | `take_over_sizing` |
-| `seyal-term/src/backend.rs` | `Backend` |
-| `seyal-core/src/runtime/call.rs` | `call` |
-| `seyal-core/src/runtime/mod.rs` | `Runtime` |
-| `seyal-core/src/runtime/mod.rs` | `save_layout` |
-| `seyal-core/src/session.rs` | `spawn` |
-| `seyal-core/src/session.rs` | `PUBLISH_GAP` |
-| `seyal-core/src/pty.rs` | `adopt` |
-| `seyal-core/src/persistence/persist.rs` | `write` |
-| `seyal-core/src/server.rs` | `serve_listener` |
-| `seyal-core/src/server.rs` | `migrate_legacy` |
-| `seyal-protocol/src/screen_sync.rs` | `Mirror` |
-| `seyal-client/src/screen_client.rs` | `ScreenFollower` |
-| `seyal-core/src/screen_sync.rs` | `ScreenSync` |
-| `seyal-core/src/daemon.rs` | `run` |
-| `seyal-core/src/agent.rs` | `Agent` |
-| `seyal-core/src/activity.rs` | `handles` |
+| `crates/seyal-term/src/app/events.rs` | `window_event` |
+| `crates/seyal-term/src/app/keyboard.rs` | `key_pressed` |
+| `crates/seyal-term/src/app/compose.rs` | `sync` |
+| `crates/seyal-term/src/app/compose.rs` | `draw` |
+| `crates/seyal-term/src/app.rs` | `take_over_sizing` |
+| `crates/seyal-term/src/backend.rs` | `Backend` |
+| `crates/seyal-core/src/runtime/call.rs` | `call` |
+| `crates/seyal-core/src/runtime/mod.rs` | `Runtime` |
+| `crates/seyal-core/src/runtime/mod.rs` | `save_layout` |
+| `crates/seyal-core/src/session.rs` | `spawn` |
+| `crates/seyal-core/src/session.rs` | `PUBLISH_GAP` |
+| `crates/seyal-core/src/pty.rs` | `adopt` |
+| `crates/seyal-core/src/persistence/persist.rs` | `write` |
+| `crates/seyal-core/src/server.rs` | `serve_listener` |
+| `crates/seyal-core/src/server.rs` | `migrate_legacy` |
+| `crates/seyal-protocol/src/screen_sync.rs` | `Mirror` |
+| `crates/seyal-client/src/screen_client.rs` | `ScreenFollower` |
+| `crates/seyal-core/src/screen_sync.rs` | `ScreenSync` |
+| `crates/seyal-core/src/daemon.rs` | `run` |
+| `crates/seyal-core/src/agent.rs` | `Agent` |
+| `crates/seyal-core/src/activity.rs` | `handles` |
 
 ## 4. Target roles and current mapping
 
@@ -127,8 +127,8 @@ seyal-protocol  frames, Request/Response/Event, ErrorBody + codes, Hello negotia
 - **Framing:** u32 big-endian length, JSON body; the limit is per class, not one number: 64 KiB control, 512 KiB metadata, 4 MiB screen (F10, [limits](limits.md)), applied identically by sender and receiver. Oversized headers allocate nothing; truncated, malformed or ill-shaped frames are `FrameError`s with a stable code (`too_large`, `invalid_params`). The daemon answers once with id 0 and closes.
 - **Version selection is the service's.** A client sends `core.hello {protocol, min_protocol?, require?}`; the service picks the highest common major or fails with `incompatible_protocol` / `missing_feature`, and closes the connection on an incompatible major. The client checks the selection against its own range (`HelloReply::selected_for`). Without hello, a connection is the current major. A minor (additive) change adds optional fields, methods, event kinds or features; readers ignore unknown fields in envelopes, results and events, and a client that needs an addition lists it in `require`. Request *params* stay strict: an unknown parameter is `invalid_params` at both boundaries, including for the actions that declare no parameters (`{}`: until F19 those accepted and ignored anything, so a misspelt filter on `task.reap` or `artifact.prune` silently ran unfiltered). Ambient keys (`client`, `token`, `origin`, ...) are not parameters.
 - **Events:** sequence numbers are per service boot. A consumer keeps a `Cursor {last, boot}` (serializable) and polls `events.poll {after, boot}`. The service replays exactly the events after `after`, or answers an explicit gap (`restarted`, `ahead`, `evicted`) with no events and a resync hint. The cursor drops duplicates, flags holes in unfiltered streams, and refuses any result that would move it backwards without a gap.
-- **Both boundaries, one contract:** `Runtime::call` (embedded) and the daemon run the same action and the same parameter check (`events.poll` now validates like every action). One difference remains by design: embedded `events.poll` returns the bare list, the daemon the `EventPoll` object; `EventPoll::from_wire` reads both. `seyal-core/tests/contract_parity.rs` runs the checked-in corpus (`seyal-protocol/tests/fixtures`) against both.
-- **Typed client (step 2):** `seyal_client::Calls` is the one typed surface (`info`, `hello`, `events_poll`, `call_typed`, and `call_checked` as the escape hatch for actions or fields newer than the build); `Client` (socket) and `seyal_core::embedded::Embedded` (in-process) both implement it, and `events_poll` hides the bare-list/object difference. `ClientError` separates link, frame, malformed, service (stable code via `kind()`), negotiation and refused-cursor failures. `EventSubscription` owns a `Cursor`, negotiates on every (re)connect, and resumes from the acknowledged sequence; a failed negotiation is never polled. The typed suite is `seyal-core/tests/typed_client_parity.rs`; scripted-service tests are `seyal-client/tests/client.rs`.
+- **Both boundaries, one contract:** `Runtime::call` (embedded) and the daemon run the same action and the same parameter check (`events.poll` now validates like every action). One difference remains by design: embedded `events.poll` returns the bare list, the daemon the `EventPoll` object; `EventPoll::from_wire` reads both. `crates/seyal-core/tests/contract_parity.rs` runs the checked-in corpus (`crates/seyal-protocol/tests/fixtures`) against both.
+- **Typed client (step 2):** `seyal_client::Calls` is the one typed surface (`info`, `hello`, `events_poll`, `call_typed`, and `call_checked` as the escape hatch for actions or fields newer than the build); `Client` (socket) and `seyal_core::embedded::Embedded` (in-process) both implement it, and `events_poll` hides the bare-list/object difference. `ClientError` separates link, frame, malformed, service (stable code via `kind()`), negotiation and refused-cursor failures. `EventSubscription` owns a `Cursor`, negotiates on every (re)connect, and resumes from the acknowledged sequence; a failed negotiation is never polled. The typed suite is `crates/seyal-core/tests/typed_client_parity.rs`; scripted-service tests are `crates/seyal-client/tests/client.rs`.
 - **Migration notes:** `seyal_core::proto` and `events::poll::{Cursor, Applied}` remain as re-exports so current CLI/UI callers compile unchanged; new code imports `seyal_protocol`. `seyal_core::client` and `socket` re-export `seyal-client`; `Client::call`/`call_checked` keep working without importing `Calls`. `seyal-term` no longer names `seyal_core::{proto, client, socket, engine::api, screen_client, lru}`; the screen types, `screen_sync` codec/`Mirror`, `screen_client`, `lru` and `sync` moved (core keeps re-exports, the service half of `screen_sync`).
 
 Independent F19 review: findings and dispositions in [review/f19-architecture.md](review/f19-architecture.md).

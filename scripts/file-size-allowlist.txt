@@ -1,7 +1,7 @@
 # path  max_lines  justification
 # A listed file may not grow past its cap. Shrinking is welcome: lower the cap or delete the entry.
 # Entries are debt, not exemptions: each names who splits it next.
-seyal-core/tests/finish_core.rs 4050 integration tests sharing one fixture set; split owned by the clean-tests cleanup
-seyal-core/tests/more.rs 2130 integration tests sharing one fixture set; split owned by the clean-tests cleanup
-seyal-core/tests/agents_finish.rs 1960 integration tests sharing one fixture set; split owned by the clean-tests cleanup
-seyal-core/tests/state.rs 1730 integration tests sharing one fixture set; split owned by the clean-tests cleanup
+crates/seyal-core/tests/finish_core.rs 4050 integration tests sharing one fixture set; split owned by the clean-tests cleanup
+crates/seyal-core/tests/more.rs 2130 integration tests sharing one fixture set; split owned by the clean-tests cleanup
+crates/seyal-core/tests/agents_finish.rs 1960 integration tests sharing one fixture set; split owned by the clean-tests cleanup
+crates/seyal-core/tests/state.rs 1730 integration tests sharing one fixture set; split owned by the clean-tests cleanup

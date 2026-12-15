@@ -160,7 +160,7 @@ pub fn run(target: &str, default_iters: u64, mut body: impl FnMut(&mut Case)) {
                  saved input: {saved}\n\
                  replay: FUZZ_CASE={case_seed:#x} cargo test --release --locked -p seyal-core \
                  --test {bin} -- --nocapture\n\
-                 to keep it: copy the saved input to seyal-core/tests/fixtures/fuzz/{target}/\n\
+                 to keep it: copy the saved input to crates/seyal-core/tests/fixtures/fuzz/{target}/\n\
                  cause: {why}",
             );
         }

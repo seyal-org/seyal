@@ -1,5 +1,5 @@
 # Task: seyal-term uses the new core actions; boundary cleanup (M03/M04/M11) — owner: codex, worktree worktrees/term-wire, branch term-wire
-You own seyal-term/. Read AGENTS.md and ADR-0002. Core now has many actions (run `seyalctl skill` or read ACTIONS in seyal-core/src/runtime.rs).
+You own crates/seyal-term/. Read AGENTS.md and ADR-0002. Core now has many actions (run `seyalctl skill` or read ACTIONS in crates/seyal-core/src/runtime.rs).
 1. Replace terminal-only logic with core actions: directional focus -> pane.focus_directional, tab/workspace switching -> tab.navigate/workspace.activate(_slot),
    resize -> pane.resize_cells/percent, balance, swap/move/reorder, rotate split, master-stack/columns/free_float/snap layouts, close variants with
    the required confirm flag (prompt), undo close (pane.reopen), titles, templates, multifocus + broadcast, quick slots 1-9. Provide default keybindings for

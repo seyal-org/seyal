@@ -40,7 +40,7 @@ fn preferred_fonts_are_available() {
     };
 
     // Check preference order
-    // The families the renderer itself tries (seyal-term/src/gpu.rs), macOS and Linux.
+    // The families the renderer itself tries (crates/seyal-term/src/gpu.rs), macOS and Linux.
     let preferred = [
         "JetBrains Mono",
         "SF Mono",

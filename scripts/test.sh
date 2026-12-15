@@ -35,10 +35,10 @@ fast)
     cargo test $common --workspace --lib --bins
     for pkg in seyal-protocol seyal-client seyal-browser seyal-core seyal-term; do
         args=
-        for f in "$pkg"/tests/*.rs; do
+        for f in "crates/$pkg"/tests/*.rs; do
             [ -e "$f" ] || continue
             t=$(basename "$f" .rs)
-            grep -qE "^$pkg/$t( |\$)" scripts/test-slow.txt || args="$args --test $t"
+            grep -qE "^crates/$pkg/$t( |\$)" scripts/test-slow.txt || args="$args --test $t"
         done
         # shellcheck disable=SC2086
         cargo test $common -p "$pkg" $args
