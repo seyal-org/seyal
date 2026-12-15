@@ -23,15 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false, fetch-depth: 0 }
-      - run: sh scripts/check-file-size.sh
-      - run: python3 -I scripts/licenses.py crates/seyal-protocol crates/seyal-client crates/seyal-browser crates/seyal-core crates/seyal-term
-      - run: for f in scripts/*.sh crates/seyal-core/scripts/*.sh; do sh -n "$f" || exit 1; done
-      - run: python3 -I scripts/perf-harness.py selftest
-      - run: python3 -I scripts/check-test-hygiene.py selftest >/dev/null && python3 -I scripts/check-test-hygiene.py
-      # The same list as `make check`: a command added there must appear here (self-tested).
-      - run: python3 -I scripts/check-ci-parity.py --self-test && python3 -I scripts/check-ci-parity.py
-      - run: python3 -I scripts/check-standards-counts.py --self-test && python3 -I scripts/check-standards-counts.py
-      - run: python3 -I scripts/supply-chain.py static
+      - uses: ./.github/actions/check-hygiene
 
   test:
     strategy:
@@ -45,8 +37,6 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
       - uses: ./.github/actions/setup-native
-      - run: cargo fmt --check
-      - run: sh scripts/check-fmt-all.sh
       - run: cargo clippy --release --locked --workspace --lib --bins -- -D warnings -D unreachable_pub
       - run: scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins
 
