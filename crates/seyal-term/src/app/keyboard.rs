@@ -928,18 +928,7 @@ impl App {
                     "." => {
                         self.switch_relative(1, 0);
                     }
-                    "n" => {
-                        self.workspace = self.call("workspace.create", json!({"name":"Workspace"}))
-                            ["workspace"]
-                            .as_str()
-                            .unwrap_or("")
-                            .into();
-                        let _ = self.call(
-                            "tab.create",
-                            json!({"workspace":self.workspace,"name":"Terminal"}),
-                        );
-                        self.refresh_layout()
-                    }
+                    "n" => self.new_workspace(),
                     "b" => self.action("pane.balance", json!({"tab":self.tab})),
                     "r" => self.action("pane.rotate_split", json!({"pane":self.focused})),
                     "p" => self.action("pane.reopen", json!({})),

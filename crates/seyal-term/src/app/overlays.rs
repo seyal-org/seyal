@@ -36,27 +36,13 @@ impl App {
     }
     /// Creates and focuses a workspace with the first available default name.
     pub(super) fn new_workspace(&mut self) {
-        let layout = self.call("layout.get", json!({}));
-        let Some(workspaces) = layout["model"]["workspaces"].as_array() else {
-            self.toast("Could not read workspace names");
-            return;
-        };
-        let names: HashSet<_> = workspaces
-            .iter()
-            .filter_map(|w| w["name"].as_str())
-            .collect();
-        let base = DEFAULT_WORKSPACE_NAME;
-        let mut name = base.to_owned();
-        for suffix in 2..=names.len() + 1 {
-            if !names.contains(name.as_str()) {
-                break;
-            }
-            name = format!("{base} {suffix}");
-        }
         self.set_overlay(Overlay::None);
         self.overlay = Overlay::None;
         self.popover_transition = None;
-        self.action("workspace.create", json!({"name":name,"focus":true}));
+        self.action(
+            "workspace.create",
+            json!({"name":DEFAULT_WORKSPACE_NAME,"focus":true,"unique_name":true}),
+        );
         self.sync();
     }
 
