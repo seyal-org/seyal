@@ -208,7 +208,7 @@ impl ApplicationHandler<UserEvent> for App {
                         .tab_of_node(request.target_node)
                         .map(str::to_owned)
                     {
-                        let _ = self.rt.call("tab.activate", json!({"tab": id}));
+                        self.activate_tab(&id);
                         self.sync();
                     } else if let Some((pane, control)) =
                         self.accessibility_ids.pane_control(request.target_node)

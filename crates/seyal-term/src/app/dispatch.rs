@@ -69,20 +69,11 @@ pub(super) struct InputTransition {
     pub pending: bool,
     events: VecDeque<DeferredInput>,
     overflow: bool,
-    superseded: bool,
 }
 
 impl InputTransition {
     pub(super) fn holds_input(&self) -> bool {
         self.pending
-    }
-
-    pub(super) fn supersede(&mut self) {
-        if self.pending {
-            self.superseded = true;
-            self.events
-                .retain(|event| matches!(event, DeferredInput::Tab(_) | DeferredInput::Focus(..)));
-        }
     }
 
     pub(super) fn push(&mut self, input: DeferredInput) {
@@ -256,8 +247,6 @@ impl App {
 
     pub(super) fn complete_input_transition(&mut self, keep_input: bool) {
         self.input_transition.pending = false;
-        let superseded = std::mem::take(&mut self.input_transition.superseded);
-        let keep_input = keep_input && !superseded;
         if std::mem::take(&mut self.input_transition.overflow) {
             self.toast("Terminal input discarded because the queue filled");
         }
@@ -391,14 +380,12 @@ mod tests {
         app.input_transition
             .push(DeferredInput::Text("superseded\n".into()));
         let serial = app.layout_serial;
-        app.input_transition.supersede();
         app.layout_serial = serial.wrapping_add(1);
         let layout = rt.call("layout.get", json!({})).unwrap();
         app.finish_tab(serial, Ok(tab), Some(layout));
         app.ime_commit("sentinel\n".into());
         app.input_transition.pending = true;
         assert!(app.input_transition.holds_input());
-        assert!(!app.input_transition.superseded);
 
         let reached = rt
             .call(

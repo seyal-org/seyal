@@ -395,6 +395,10 @@ impl App {
     /// Takes the person to a pane: its workspace and tab first, then the pane itself, shown
     /// even when another pane is zoomed over it.
     pub(super) fn goto_place(&mut self, place: &Place) {
+        if self.input_transition.pending && !place.tab.is_empty() {
+            self.focus_tab(place.tab.clone(), Some(place.pane.clone()));
+            return;
+        }
         let steps = goto_actions(place, &self.panels.activity.active_workspace, &self.tab);
         for (name, params) in steps {
             self.action(name, params);

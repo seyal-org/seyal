@@ -260,6 +260,32 @@ mod tests {
     use super::is_stale;
 
     #[test]
+    fn a_resize_takeover_cannot_replace_a_new_owner() {
+        use super::*;
+        let rt = Runtime::new();
+        let session = rt
+            .call("session.create", json!({"argv":["/bin/cat"]}))
+            .unwrap();
+        let sid = &session["session"];
+        rt.call(
+            "session.resize_owner",
+            json!({"session":sid,"client":"window-incumbent"}),
+        )
+        .unwrap();
+        let stale = rt
+            .call(
+                "session.resize_owner",
+                json!({
+                    "session":sid,"client":"window-joining","takeover":true,"expected_owner":"agent"
+                }),
+            )
+            .unwrap_err();
+        assert_eq!(stale.code, "resize_denied");
+        let current = rt.call("session.list", json!({})).unwrap();
+        assert_eq!(current[0]["resize_owner"], "window-incumbent");
+    }
+
+    #[test]
     fn staleness_needs_a_recent_sighting() {
         assert!(is_stale(None, 100, 60));
         assert!(!is_stale(Some(90), 100, 60));
