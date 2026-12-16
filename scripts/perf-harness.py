@@ -319,11 +319,7 @@ def window_launch(ctx, label="window", args=("--local",), idle=True, before=None
                 measured = t1 > t0
         finally:
             proc.terminate()
-            try:
-                proc.wait(10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+            cpu_ms = reap(proc)
         if after:
             after(i)
         tr = read_trace(trace)  # after exit: the whole file, judged once
@@ -348,6 +344,8 @@ def window_launch(ctx, label="window", args=("--local",), idle=True, before=None
         if absent:
             invalid.append({"launch": i, "reason": f"phase mark(s) missing from the trace: {', '.join(absent)}"})
             continue
+        if cpu_ms is not None:
+            (cold if i < ctx["warmup"] else cols).setdefault("window_cpu_ms", []).append(cpu_ms)
         target = cold if i < ctx["warmup"] else cols
         for k in tr["events"].keys() & set(cols) - {"daemon_socket_published"}:
             target[k].append(gap + tr["events"][k] / 1e3)
@@ -365,7 +363,7 @@ def window_launch(ctx, label="window", args=("--local",), idle=True, before=None
     if not cols["first_shell_content"]:
         return {f"{label}_launch": failed("seyal-term", f"no valid sample; invalid: {invalid}")}
     o = "seyal-term window (its own trace; ends at the presentation queue, not photons)"
-    rows = {f"{label}_{k}": make_row("m", "ms", o, v, warm=cold[k], note="warmup field = first launch(es) of this harness run; same state dir, so not a cold disk cache; times are from process spawn" + ("; daemon_socket_published is the socket file first seen by a 1 ms poll" if k == "daemon_socket_published" else "")) for k, v in cols.items()}
+    rows = {f"{label}_{k}": make_row("m", "ms", o, v, warm=cold.get(k, []), note="warmup field = first launch(es) of this harness run; same state dir, so not a cold disk cache; times are from process spawn" + ("; daemon_socket_published is the socket file first seen by a 1 ms poll" if k == "daemon_socket_published" else "")) for k, v in cols.items()}
     if idle:
         rows[f"{label}_idle_redraws_per_s"] = make_row("m", "count", o, idle_rows["redraws"], note=f"{ctx['idle_s']} s after {ctx['settle_s']} s settle; includes cursor blink")
         rows[f"{label}_idle_cpu_pct"] = make_row("m", "pct", o, idle_rows["cpu"], note="one core = 100; window process only (not its shell), includes the trace writer thread")
@@ -411,19 +409,45 @@ def window_service(ctx):
 
     phases = ("service_ensure_begin", "remote_connected", "layout_ready")
     rows = {}
+    wanted = ctx["service_scenarios"]
     stop_daemon()
     try:
-        rows.update(window_launch(ctx, "winsvc_absent", args=(), idle=False, before=lambda i: stop_daemon(), after=lambda i: stop_daemon(),
+        if "absent" in wanted:
+          rows.update(window_launch(ctx, "winsvc_absent", args=(), idle=False, before=lambda i: stop_daemon(), after=lambda i: stop_daemon(),
                                   sock=sock, marks=phases + ("service_spawned", "service_ready")))
         start_daemon()
-        rows.update(window_launch(ctx, "winsvc_existing", args=(), idle=False, sock=None, marks=phases + ("service_already_live",)))
-        add_sessions(ctx["service_sessions"])
-        rows.update(window_launch(ctx, f"winsvc_active{ctx['service_sessions']}", args=(), idle=False, sock=None, marks=phases + ("service_already_live",)))
+        if "existing" in wanted:
+            rows.update(window_launch(ctx, "winsvc_existing", args=(), idle=False, sock=None, marks=phases + ("service_already_live",)))
+        if "active" in wanted:
+            add_sessions(ctx["service_sessions"])
+            rows.update(window_launch(ctx, f"winsvc_active{ctx['service_sessions']}", args=(), idle=False, sock=None, marks=phases + ("service_already_live",)))
     except (RuntimeError, subprocess.SubprocessError) as e:
         rows["winsvc_launch"] = failed("seyal-term", str(e))
     finally:
         stop_daemon()
     return rows
+
+
+def reap(proc):
+    """Waits for the window to exit (killing it after 10 s) and returns the CPU time it used in ms
+    (user + system, from wait4), or None when the kernel did not report it."""
+    end = time.time() + 10
+    while time.time() < end:
+        try:
+            pid, _, ru = os.wait4(proc.pid, os.WNOHANG)
+        except ChildProcessError:
+            return None
+        if pid:
+            proc.returncode = 0
+            return (ru.ru_utime + ru.ru_stime) * 1000.0
+        time.sleep(0.01)
+    proc.kill()
+    try:
+        _, _, ru = os.wait4(proc.pid, 0)
+        proc.returncode = -9
+        return (ru.ru_utime + ru.ru_stime) * 1000.0
+    except ChildProcessError:
+        return None
 
 
 def unsuitable_session():
@@ -522,7 +546,7 @@ def clean_env(priv):
 
 def fixture_identity(bytes_, a):
     """Everything that changes what a row measures; two results compare only when this matches."""
-    return f"pty_bytes={bytes_};panes={a.panes};samples={a.samples};warmup={a.warmup};idle_s={a.idle_seconds:g};settle_s={a.settle_seconds:g};service_sessions={a.service_sessions}"
+    return f"pty_bytes={bytes_};panes={a.panes};samples={a.samples};warmup={a.warmup};idle_s={a.idle_seconds:g};settle_s={a.settle_seconds:g};service_sessions={a.service_sessions};scenarios={a.service_scenarios}"
 
 
 def cmd_run(a):
@@ -533,8 +557,8 @@ def cmd_run(a):
     os.chmod(priv, 0o700)
     env = clean_env(priv)
     os.makedirs(env["HOME"]); os.makedirs(env["SEYAL_STATE_DIR"])
-    ctx = {"bin": os.path.join(tree, "target", "release"), "env": env, "samples": a.samples, "warmup": a.warmup, "pty_bytes": bytes_,
-           "panes": [int(x) for x in a.panes.split(",")], "slowdown": a.inject_slowdown, "gpu": None, "idle_s": a.idle_seconds, "settle_s": a.settle_seconds, "service_sessions": a.service_sessions}
+    ctx = {"bin": os.path.abspath(a.bin_dir) if a.bin_dir else os.path.join(tree, "target", "release"), "env": env, "samples": a.samples, "warmup": a.warmup, "pty_bytes": bytes_,
+           "panes": [int(x) for x in a.panes.split(",")], "slowdown": a.inject_slowdown, "gpu": None, "idle_s": a.idle_seconds, "settle_s": a.settle_seconds, "service_sessions": a.service_sessions, "service_scenarios": a.service_scenarios.split(",")}
     fixture = fixture_identity(bytes_, a)
     results = {}
     try:
@@ -717,7 +741,7 @@ def selftest():
     inv = doc(noise(100)); inv["workloads"]["lat"]["invalid_samples"] = [{"launch": 1, "reason": "x"}]
     check("INCOMPLETE" in render_compare(*compare(base, inv), 10.0), "invalid launches are shown in a comparison")
     check(lat(base, inv)["invalid_launches"] == (0, 1), "invalid launches are counted per side in the comparison row")
-    ns = argparse.Namespace(panes="1", samples=5, warmup=1, idle_seconds=8.0, settle_seconds=3.0, service_sessions=4)
+    ns = argparse.Namespace(panes="1", samples=5, warmup=1, idle_seconds=8.0, settle_seconds=3.0, service_sessions=4, service_scenarios="absent")
     f0 = fixture_identity(1, ns)
     check(fixture_identity(1, argparse.Namespace(**{**vars(ns), "idle_seconds": 4.0})) != f0, "idle duration is part of the fixture identity")
     check(fixture_identity(1, argparse.Namespace(**{**vars(ns), "settle_seconds": 1.0})) != f0, "settle duration is part of the fixture identity")
@@ -735,10 +759,12 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
     r.add_argument("--tree", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    r.add_argument("--bin-dir", help="directory holding the binaries to run instead of <tree>/target/release (variant builds)")
     r.add_argument("--out"); r.add_argument("--samples", type=int, default=5); r.add_argument("--warmup", type=int, default=1)
     r.add_argument("--pty-bytes", type=int, default=QUICK_BYTES); r.add_argument("--full-fixture", action="store_true", help="exactly 200,000,000 bytes (milestone close)")
     r.add_argument("--panes", default=",".join(map(str, PANE_SCALE))); r.add_argument("--only", help="comma list of: " + ",".join(WORKLOADS))
     r.add_argument("--idle-seconds", type=float, default=8.0, help="idle window length for the window workload")
+    r.add_argument("--service-scenarios", default="absent,existing,active", help="window_service scenarios to run: absent, existing, active, restore")
     r.add_argument("--service-sessions", type=int, default=4, help="extra running sessions in the window_service active scenario")
     r.add_argument("--settle-seconds", type=float, default=3.0, help="wait after first content before idle sampling (window workload)")
     r.add_argument("--inject-slowdown", type=float, default=0.0, help="percent extra work in the synthetic workload (harness validation)")
