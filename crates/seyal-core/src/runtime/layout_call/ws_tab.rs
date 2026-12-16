@@ -356,6 +356,10 @@ impl Runtime {
                 for id in &sessions {
                     self.end_session(id);
                 }
+                if !kept_empty {
+                    // The tab is gone: undo entries that point at it could never be restored.
+                    self.forget_undo_in_tabs(std::slice::from_ref(&a.tab));
+                }
                 let mut q = self.undo_closed.locked();
                 q.retain(|c| !sessions.contains(&c.pane.session));
                 json!({"closed_panes":ids,"kept_empty_tab":kept_empty})

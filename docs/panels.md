@@ -27,8 +27,9 @@ window side; both have tests).
   Closing a tab's last pane closes the tab (one confirmation, `confirm.pane`). The window passes
   `close_empty_workspace: true` to `pane.close`/`pane.terminate`, and Core then also closes that
   pane's own workspace when it becomes empty and another workspace remains: only that workspace,
-  never other empty ones, and never the last workspace. Other callers (CLI, MCP, agents) get the
-  same behaviour by passing the parameter; without it an empty tab stays. A workspace closed this
+  never other empty ones, and never the last workspace. Other unrestricted callers (CLI, MCP) get the
+  same behaviour by passing the parameter; callers limited to panes or sessions, and pane tokens,
+  may not pass it (denied); without it an empty tab stays. A workspace closed this
   way cannot be reopened: the toast says so and `pane.reopen` does not bring it back. Closing the
   last pane anywhere closes the window. `tab.close` keeps following `mux.last_tab_behavior`.
 - **Sidebar depth.** Press Cmd+Shift+P on macOS or Ctrl+Shift+P on Linux and search for

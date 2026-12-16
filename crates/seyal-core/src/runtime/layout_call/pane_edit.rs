@@ -480,8 +480,23 @@ impl Runtime {
             }
             "pane.reopen" => {
                 self.expire_closed();
-                let closed = { self.undo_closed.locked().pop_back() }
-                    .ok_or_else(|| err("not_found", "no closed pane is available to reopen"))?;
+                // Entries whose tab is gone can never be restored: drop them (and their kept
+                // sessions) instead of letting them block the older ones.
+                let closed = loop {
+                    let Some(entry) = self.undo_closed.locked().pop_back() else {
+                        return Err(err("not_found", "no closed pane is available to reopen"));
+                    };
+                    let tab_exists = self
+                        .model
+                        .locked()
+                        .workspaces
+                        .iter()
+                        .any(|w| w.tabs.iter().any(|t| t.id == entry.tab));
+                    if tab_exists {
+                        break entry;
+                    }
+                    self.end_session(&entry.pane.session);
+                };
                 if self.session(&closed.pane.session).is_none() {
                     return Err(err("not_found", "closed pane session has expired"));
                 }

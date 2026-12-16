@@ -1044,3 +1044,30 @@ fn closing_a_workspace_forgets_the_undo_entries_of_its_vanished_tabs() {
         assert_eq!(reopened["pane"], older_split, "{reopened}");
     }
 }
+
+#[test]
+fn closing_a_tab_forgets_the_undo_entries_that_pointed_at_it() {
+    let rt = Runtime::new();
+    let (older, older_kept) = workspace_with_pane(&rt, "older");
+    let split = rt
+        .call(
+            "pane.split",
+            json!({"pane":older_kept,"dir":"right","argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap()["pane"]
+        .clone();
+    rt.call("pane.close", json!({"pane":split,"confirm":true}))
+        .unwrap();
+    // A second tab whose split pane is closed (undoable), then the whole tab is closed.
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace":older,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    close_a_split_of(&rt, tab["pane"].as_str().unwrap());
+    rt.call("tab.close", json!({"tab":tab["tab"],"confirm":true}))
+        .unwrap();
+    let reopened = rt.call("pane.reopen", json!({})).unwrap();
+    assert_eq!(reopened["pane"], split, "{reopened}");
+}

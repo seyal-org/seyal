@@ -225,7 +225,7 @@ pub(crate) fn describe(
             // Core closes the workspace only if this empties it; say so before it happens.
             let detail = if params["close_empty_workspace"] == true {
                 format!(
-                    "{detail} If it is the last pane of its workspace, the workspace closes too."
+                    "{detail} If it is the last pane of its workspace and another workspace remains, the workspace closes too."
                 )
             } else {
                 detail
@@ -454,7 +454,7 @@ mod tests {
         assert!(!text(json!({"pane":"p1"})).contains("workspace"));
         assert!(
             text(json!({"pane":"p1","close_empty_workspace":true}))
-                .contains("the workspace closes too")
+                .contains("workspace closes too")
         );
     }
 
