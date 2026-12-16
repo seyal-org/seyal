@@ -3,7 +3,7 @@ use cosmic_text::{
     Attrs, Buffer, Cursor, Ellipsize, EllipsizeHeightLimit, Family, Metrics, Shaping, Weight, Wrap,
 };
 
-use super::{AtlasError, AtlasGlyph, GlyphAtlas, IDENTITY_TRANSFORM, srgb_to_linear};
+use super::{AtlasError, AtlasGlyph, CellFit, GlyphAtlas, IDENTITY_TRANSFORM, srgb_to_linear};
 
 pub(crate) type UiColor = [u8; 4];
 /// Logical pixel coordinates in x, y, width, height order.
@@ -437,7 +437,10 @@ impl Raster<'_> {
                     self.swash,
                     physical.cache_key,
                     ch,
-                    (cell_width, cell_height),
+                    CellFit {
+                        size: (cell_width, cell_height),
+                        exact: false,
+                    },
                 ) {
                     Ok(atlas) => atlas,
                     Err(AtlasError::Full) if self.retry_atlas => return false,

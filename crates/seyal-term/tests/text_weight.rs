@@ -171,6 +171,8 @@ fn text_keeps_solid_stems_with_comparable_weight_on_both_backgrounds() {
             "{name}: only {core:.2} of stem pixels are solid"
         );
     }
+    // The solid-core check above is what tells this renderer from the previous one; this ratio
+    // only guards against bringing back a polarity bias (thin on one background, heavy on the other).
     let (light_bg, dark_bg) = (results[0].0, results[1].0);
     let ratio = light_bg / dark_bg;
     assert!(

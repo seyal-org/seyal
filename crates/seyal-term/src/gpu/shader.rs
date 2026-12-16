@@ -22,7 +22,7 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f3
     if ((i.flags & 268435456u) != 0u) {
       // Our own cell-exact drawings (shades, boxes, blocks): a level of 0.25 must look like a 25%
       // mix on either polarity, so match a gamma-2 blend against the likely opposite background.
-      // Closed form with no division; maps 0 to 0 and 1 to 1.
+      // Closed form with no singularity (the divisor is always positive); maps 0 to 0 and 1 to 1.
       let b = 1.0 - smoothstep(0.1, 0.4, f);
       let sb = sqrt(b);
       let sf = sqrt(f);

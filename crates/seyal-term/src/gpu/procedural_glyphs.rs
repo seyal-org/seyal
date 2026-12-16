@@ -681,10 +681,23 @@ mod tests {
 
     #[test]
     fn thin_edges_stay_inside_tiny_cells() {
-        // The lower eighth and right eighth would round to the cell's far edge; keep one pixel.
-        for (ch, w, h) in [('\u{2581}', 8, 4), ('\u{2595}', 4, 8), ('\u{2594}', 8, 2)] {
-            assert!(filled(ch, w, h).iter().any(|p| *p), "{ch:?} in {w}x{h}");
-        }
+        // The lower eighth and right eighth would round onto the cell's far edge; keep exactly the
+        // last row or column, and the upper eighth of a 2-row cell is its first row.
+        let rows = |px: &[bool], w: usize| {
+            px.chunks(w)
+                .map(|r| r.iter().any(|p| *p))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows(&filled('\u{2581}', 8, 4), 8),
+            [false, false, false, true]
+        );
+        assert_eq!(rows(&filled('\u{2594}', 8, 2), 8), [true, false]);
+        let right = filled('\u{2595}', 4, 8);
+        let cols = (0..4)
+            .map(|x| (0..8).any(|y| right[y * 4 + x]))
+            .collect::<Vec<_>>();
+        assert_eq!(cols, [false, false, false, true]);
     }
 
     #[test]
