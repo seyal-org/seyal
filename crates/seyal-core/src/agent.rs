@@ -205,6 +205,7 @@ pub fn command_for(kind: &str) -> Option<&'static [&'static str]> {
         "pi" => &["pi"],
         "droid" => &["droid"],
         "copilot" => &["copilot"],
+        "bob" => &["bob"],
         _ => return None,
     })
 }

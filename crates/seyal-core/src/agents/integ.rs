@@ -114,7 +114,7 @@ pub fn handles(m: &str) -> bool {
 const MARK: &str = "# seyal-report";
 const MAX_THREAD: usize = 500;
 const KINDS: &[&str] = &[
-    "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot",
+    "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot", "bob",
 ];
 const CAPS: &[(&str, &str)] = &[
     ("prompt", "agent.prompt"),
@@ -446,12 +446,33 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     match m {
         "integration.inventory" => {
             let versions = p["versions"] == true;
-            let items: Vec<Value> = KINDS
+            // Built-in kinds first, then every manifest-defined kind that names a launch command:
+            // a user-defined agent is inventoried by the same rule, with no provider branch.
+            let manifest = rt.x_inner(|i| i.manifest.active.manifest.clone());
+            let mut entries: Vec<(String, &'static str, Option<String>)> = KINDS
                 .iter()
                 .map(|k| {
-                    let exe = crate::agent::command_for(k).and_then(|c| find_on_path(c[0]));
+                    let exe = crate::agent::command_for(k).map(|c| c[0].to_string());
+                    (k.to_string(), "builtin", exe)
+                })
+                .collect();
+            let mut custom: Vec<(&String, &super::manifest::KindManifest)> = manifest
+                .kinds
+                .iter()
+                .filter(|(k, km)| !KINDS.contains(&k.as_str()) && !km.command.is_empty())
+                .collect();
+            custom.sort_by(|a, b| a.0.cmp(b.0));
+            entries.extend(
+                custom
+                    .into_iter()
+                    .map(|(k, km)| (k.clone(), "manifest", Some(km.command[0].clone()))),
+            );
+            let items: Vec<Value> = entries
+                .iter()
+                .map(|(k, source, command)| {
+                    let exe = command.as_deref().and_then(find_on_path);
                     let version = exe.as_ref().filter(|_| versions).and_then(|e| run_bounded(&[e, "--version"], None, Duration::from_secs(3), 4096)).map(|r| clip(r.out.lines().next().unwrap_or("").trim(), 100));
-                    json!({"kind": k, "installed": exe.is_some(), "path": exe, "version": version, "version_source": version.as_ref().map(|_| "observed: --version output"),
+                    json!({"kind": k, "source": source, "installed": exe.is_some(), "path": exe, "version": version, "version_source": version.as_ref().map(|_| "observed: --version output"),
                         "resume": crate::agent::resume_command(k, "x").is_some(), "hook_snippet": snippet(k).is_some(),
                         "qualified": false, "structured_state": "only through the report channel if the harness is configured to send it (claimed)"})
                 })
