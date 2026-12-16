@@ -41,6 +41,7 @@ fn sidebar_width(cells: f32) -> f32 {
     (cells * SIDEBAR_CELL_WIDTH).round()
 }
 
+#[path = "panel_ctl/preferences.rs"]
 mod preferences;
 use preferences::{appearance_palette_entries, appearance_setting_params};
 

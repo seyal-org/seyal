@@ -61,7 +61,7 @@ fn draw_workspace(
     rect: Rect,
     workspace: &navigator::WorkspaceRow,
     state: &PanelsState,
-    appearance: crate::app::appearance::Appearance,
+    appearance: &crate::app::appearance::Appearance,
     colors: ChromeColors,
 ) {
     let [x, y, w, h] = rect;
