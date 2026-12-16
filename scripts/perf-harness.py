@@ -24,11 +24,11 @@ PANE_SCALE = (1, 4, 16, 50)
 MATCH_KEYS = ("os", "arch", "cpu", "ncpu", "mem_bytes", "build_mode", "renderer_class", "mode", "fixture")
 # Rows the harness cannot measure yet; recorded explicitly instead of omitted.
 UNSUPPORTED = {
-    "input_to_present_latency": "needs a visible-present timestamp hook in seyal-term (windowed client); headless --bench cannot prove it",
+    "input_to_present_latency": "seyal-term logs key press to presentation-queue time (SEYAL_PERF_TRACE, key_to_present_queued_us), but nothing here injects real key events, and queued is not visible on the panel; needs an OS-level injector and an external capture",
     "gpu_default_vs_high_performance": "adapter choice is not selectable from outside gpu.rs; needs a benchmark switch",
     "atlas_pressure_rebuild": "atlas occupancy/rebuild counters are not exported by seyal-term",
     "row_upload_bytes": "upload bytes are not exported (only row build/upload time in --bench)",
-    "idle_redraw_wakeups": "needs a windowed run with a redraw/wakeup counter",
+    "idle_wakeups": "frames are counted (window workload); OS wakeups and energy are not",
     "resize_latency": "needs a windowed client",
     "agent_update_load": "pending the F07 agent/service client contract",
     "ssh_output": "needs an authorized synthetic SSH target and the F10 remote path",
@@ -39,7 +39,7 @@ UNSUPPORTED = {
     "battery_proxy": "needs on-battery runs with powermetrics/energy counters",
 }
 # metric -> (unit, better) ; "lower" means smaller is better
-BETTER = {"ms": "lower", "kib": "lower", "mib": "lower", "count": "lower", "mib_s": "higher"}
+BETTER = {"pct": "lower", "ms": "lower", "kib": "lower", "mib": "lower", "count": "lower", "mib_s": "higher"}
 
 
 # ---- statistics -------------------------------------------------------------------------------
@@ -256,6 +256,93 @@ def term_bench(ctx):
     return {name: make_row("m", unit, o, [float(r[k]) for r in runs]) for name, (k, unit) in keys.items()}
 
 
+def window_launch(ctx):
+    """Native window (`seyal-term --local`): launch phases, idle redraws, CPU and RSS from the window's own
+    SEYAL_PERF_TRACE timeline. The first launch is reported apart as the cold start. Times are the
+    window's own clock plus the exec gap before it starts; they end at the frame handed to the
+    presentation queue, which is not proof that pixels are visible."""
+    exe = os.path.join(ctx["bin"], "seyal-term")
+    if not os.path.exists(exe):
+        return {"window_launch": failed("seyal-term", f"{os.path.relpath(exe)} not built")}
+    cols = {k: [] for k in ("window_visible", "gpu_ready", "first_shell_content")}
+    idle = {"redraws": [], "cpu": [], "rss": []}
+    for i in range(ctx["warmup"] + ctx["samples"]):
+        trace = os.path.join(ctx["env"]["HOME"], f"trace{i}.jsonl")
+        env = dict(ctx["env"], SEYAL_PERF_TRACE=trace)
+        spawned = time.time_ns()
+        proc = subprocess.Popen([exe, "--local"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            ev = {}
+            deadline = time.time() + 30
+            while time.time() < deadline and "first_shell_content" not in ev:
+                time.sleep(0.05)
+                ev = trace_events(trace)
+            if "first_shell_content" not in ev:
+                return {"window_launch": failed("seyal-term", "no first_shell_content within 30 s (no window or no GPU)")}
+            settle = ev["first_shell_content"] / 1e6 + 1.0
+            time.sleep(1.0)
+            n0, c0, t0 = len(frames(trace)), cpu_seconds(proc.pid), time.time()
+            time.sleep(ctx["idle_s"])
+            dt = time.time() - t0
+            n1, c1 = len(frames(trace)), cpu_seconds(proc.pid)
+            rss = ps_kib(proc.pid) / 1024.0
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        gap = (ev["_epoch_ns"] - spawned) / 1e6
+        if i >= ctx["warmup"]:
+            for k in cols:
+                cols[k].append(gap + ev[k] / 1e3)
+            idle["redraws"].append((n1 - n0) / dt)
+            idle["cpu"].append(100.0 * (c1 - c0) / dt)
+            idle["rss"].append(rss)
+    o = "seyal-term window (its own trace; ends at the presentation queue, not photons)"
+    out = {f"window_{k}": make_row("m", "ms", o, v, note="includes exec gap before the process clock starts") for k, v in cols.items()}
+    out["window_idle_redraws_per_s"] = make_row("m", "count", o, idle["redraws"], note=f"{ctx['idle_s']} s after first content; includes cursor blink")
+    out["window_idle_cpu_pct"] = make_row("m", "pct", o, idle["cpu"], note="one core = 100")
+    out["window_rss"] = make_row("m", "mib", o, idle["rss"], note="one tab, one pane, after idle")
+    return out
+
+
+def trace_events(path):
+    ev = {}
+    try:
+        for line in open(path):
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if r["ev"] == "process_start":
+                ev["_epoch_ns"] = r["epoch_ns"]
+            else:
+                ev.setdefault(r["ev"], r["t_us"])
+    except OSError:
+        pass
+    return ev
+
+
+def frames(path):
+    try:
+        return [1 for line in open(path) if '"ev":"present"' in line]
+    except OSError:
+        return []
+
+
+def cpu_seconds(pid):
+    t = sh(["ps", "-o", "cputime=", "-p", str(pid)]).strip()
+    try:
+        parts = [float(x) for x in t.replace("-", ":").split(":")]
+    except ValueError:
+        return 0.0
+    sec = 0.0
+    for x in parts:
+        sec = sec * 60 + x
+    return sec
+
+
 def synthetic(ctx):
     """Fixed CPU work; --inject-slowdown multiplies the work to prove detection on a real run."""
     reps = int(400000 * (1 + ctx["slowdown"] / 100.0))
@@ -268,7 +355,7 @@ def synthetic(ctx):
                                       note=f"slowdown injected: {ctx['slowdown']}%")}
 
 
-WORKLOADS = {"pty": pty_flood, "startup": service_startup, "service": service_ipc_and_scale, "gpu": term_bench, "synthetic": synthetic}
+WORKLOADS = {"pty": pty_flood, "startup": service_startup, "service": service_ipc_and_scale, "gpu": term_bench, "window": window_launch, "synthetic": synthetic}
 
 
 def clean_env(priv):
@@ -286,7 +373,7 @@ def cmd_run(a):
     env = clean_env(priv)
     os.makedirs(env["HOME"]); os.makedirs(env["SEYAL_STATE_DIR"])
     ctx = {"bin": os.path.join(tree, "target", "release"), "env": env, "samples": a.samples, "warmup": a.warmup, "pty_bytes": bytes_,
-           "panes": [int(x) for x in a.panes.split(",")], "slowdown": a.inject_slowdown, "gpu": None}
+           "panes": [int(x) for x in a.panes.split(",")], "slowdown": a.inject_slowdown, "gpu": None, "idle_s": a.idle_seconds}
     fixture = f"pty_bytes={bytes_};panes={a.panes};samples={a.samples}"
     results = {}
     try:
@@ -456,6 +543,7 @@ def main():
     r.add_argument("--out"); r.add_argument("--samples", type=int, default=5); r.add_argument("--warmup", type=int, default=1)
     r.add_argument("--pty-bytes", type=int, default=QUICK_BYTES); r.add_argument("--full-fixture", action="store_true", help="exactly 200,000,000 bytes (milestone close)")
     r.add_argument("--panes", default=",".join(map(str, PANE_SCALE))); r.add_argument("--only", help="comma list of: " + ",".join(WORKLOADS))
+    r.add_argument("--idle-seconds", type=float, default=8.0, help="idle window length for the window workload")
     r.add_argument("--inject-slowdown", type=float, default=0.0, help="percent extra work in the synthetic workload (harness validation)")
     c = sub.add_parser("compare"); c.add_argument("base"); c.add_argument("cand"); c.add_argument("--threshold", type=float, default=10.0)
     c.add_argument("--fail-on-regression", action="store_true", help="exit 1 on 'investigate' (off by default: report only)")
