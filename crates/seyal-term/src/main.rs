@@ -15,6 +15,7 @@ mod perf;
 #[cfg(test)]
 #[path = "../tests/common/mod.rs"]
 mod test_support;
+mod trace;
 
 fn main() {
     app::run();

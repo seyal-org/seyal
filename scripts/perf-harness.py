@@ -24,11 +24,11 @@ PANE_SCALE = (1, 4, 16, 50)
 MATCH_KEYS = ("os", "arch", "cpu", "ncpu", "mem_bytes", "build_mode", "renderer_class", "mode", "fixture")
 # Rows the harness cannot measure yet; recorded explicitly instead of omitted.
 UNSUPPORTED = {
-    "input_to_present_latency": "needs a visible-present timestamp hook in seyal-term (windowed client); headless --bench cannot prove it",
+    "input_to_present_latency": "seyal-term logs key press to presentation-queue time (SEYAL_PERF_TRACE, key_to_next_present_queued_us), but nothing here injects real key events, and queued is not visible on the panel; needs an OS-level injector and an external capture",
     "gpu_default_vs_high_performance": "adapter choice is not selectable from outside gpu.rs; needs a benchmark switch",
     "atlas_pressure_rebuild": "atlas occupancy/rebuild counters are not exported by seyal-term",
     "row_upload_bytes": "upload bytes are not exported (only row build/upload time in --bench)",
-    "idle_redraw_wakeups": "needs a windowed run with a redraw/wakeup counter",
+    "idle_wakeups": "frames are counted (window workload); OS wakeups and energy are not",
     "resize_latency": "needs a windowed client",
     "agent_update_load": "pending the F07 agent/service client contract",
     "ssh_output": "needs an authorized synthetic SSH target and the F10 remote path",
@@ -39,7 +39,7 @@ UNSUPPORTED = {
     "battery_proxy": "needs on-battery runs with powermetrics/energy counters",
 }
 # metric -> (unit, better) ; "lower" means smaller is better
-BETTER = {"ms": "lower", "kib": "lower", "mib": "lower", "count": "lower", "mib_s": "higher"}
+BETTER = {"pct": "lower", "ms": "lower", "kib": "lower", "mib": "lower", "count": "lower", "mib_s": "higher"}
 
 
 # ---- statistics -------------------------------------------------------------------------------
@@ -256,6 +256,169 @@ def term_bench(ctx):
     return {name: make_row("m", unit, o, [float(r[k]) for r in runs]) for name, (k, unit) in keys.items()}
 
 
+def window_launch(ctx):
+    """Native window (`seyal-term --local`): launch phases, idle redraws, CPU and RSS from the window's own
+    SEYAL_PERF_TRACE timeline. The first launch is kept in the warm-up field (same state dir, disk cache not purged).
+    Times are the window's own clock plus the exec gap before it starts; they end at the frame handed to the
+    presentation queue, which is not proof that pixels are visible. A sample whose trace is incomplete or whose
+    window could not draw (occluded surface, locked console) is excluded and listed under invalid_samples."""
+    exe = os.path.join(ctx["bin"], "seyal-term")
+    if not os.path.exists(exe):
+        return {"window_launch": failed("seyal-term", f"{os.path.relpath(exe)} not built")}
+    cols = {k: [] for k in ("window_visible", "gpu_ready", "first_shell_content")}
+    cold = {k: [] for k in cols}
+    idle = {"redraws": [], "cpu": [], "rss": []}
+    invalid = []
+    for i in range(ctx["warmup"] + ctx["samples"]):
+        why = unsuitable_session()
+        if why:
+            invalid.append({"launch": i, "reason": why})
+            continue
+        trace = os.path.join(ctx["env"]["HOME"], f"trace{i}.jsonl")
+        env = dict(ctx["env"], SEYAL_PERF_TRACE=trace)
+        spawned = time.time_ns()
+        errfile = os.path.join(ctx["env"]["HOME"], f"stderr{i}.txt")
+        with open(errfile, "w") as err:
+            proc = subprocess.Popen([exe, "--local"], env=env, stdout=subprocess.DEVNULL, stderr=err)
+        t0 = t1 = 0
+        rss = 0.0
+        c0 = c1 = 0.0
+        measured = alive_at_end = False
+        try:
+            deadline = time.time() + 30
+            while time.time() < deadline and "first_shell_content" not in read_trace(trace)["events"]:
+                time.sleep(0.05)
+            if "first_shell_content" in read_trace(trace)["events"]:
+                time.sleep(ctx["settle_s"])  # startup work (service thread, registration) is not idle
+                t0, c0 = time.time_ns(), cpu_seconds(proc.pid)
+                time.sleep(ctx["idle_s"])
+                t1, c1 = time.time_ns(), cpu_seconds(proc.pid)
+                rss = ps_kib(proc.pid) / 1024.0
+                alive_at_end = proc.poll() is None
+                measured = t1 > t0
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        tr = read_trace(trace)  # after exit: the whole file, judged once
+        problems = list(tr["problems"])
+        if "first_shell_content" not in tr["events"]:
+            problems.append("no first_shell_content within 30 s")
+        elif not measured:
+            problems.append("first_shell_content arrived too late for an idle measurement")
+        elif not alive_at_end or c1 < c0 or rss <= 0:
+            problems.append("window process exited or could not be sampled during the idle period")
+        try:
+            # The trace cannot record its own write failure; the process says so on stderr.
+            if any("perf trace" in line for line in open(errfile)):
+                problems.append("the trace writer reported a failure on stderr")
+        except OSError:
+            problems.append("stderr not captured")
+        if problems:
+            invalid.append({"launch": i, "reason": "; ".join(problems)})
+            continue
+        gap = (tr["epoch_ns"] - spawned) / 1e6
+        if i < ctx["warmup"]:
+            for k in cols:
+                cold[k].append(gap + tr["events"][k] / 1e3)
+        else:
+            for k in cols:
+                cols[k].append(gap + tr["events"][k] / 1e3)
+            n = sum(1 for t in tr["present_us"] if t0 <= tr["epoch_ns"] + t * 1000 <= t1)
+            dt = (t1 - t0) / 1e9
+            idle["redraws"].append(n / dt)
+            idle["cpu"].append(100.0 * (c1 - c0) / dt)
+            idle["rss"].append(rss)
+    if not cols["first_shell_content"]:
+        return {"window_launch": failed("seyal-term", f"no valid sample; invalid: {invalid}")}
+    o = "seyal-term window (its own trace; ends at the presentation queue, not photons)"
+    rows = {f"window_{k}": make_row("m", "ms", o, v, warm=cold[k], note="warmup field = first launch(es) of this harness run; same state dir, so not a cold disk cache; includes exec gap") for k, v in cols.items()}
+    rows["window_idle_redraws_per_s"] = make_row("m", "count", o, idle["redraws"], note=f"{ctx['idle_s']} s after {ctx['settle_s']} s settle; includes cursor blink")
+    rows["window_idle_cpu_pct"] = make_row("m", "pct", o, idle["cpu"], note="one core = 100; window process only (not its shell), includes the trace writer thread")
+    rows["window_rss"] = make_row("m", "mib", o, idle["rss"], note="one tab, one pane, after idle")
+    if invalid:
+        for row in rows.values():
+            row["invalid_samples"] = invalid
+            row["note"] = f"INCOMPLETE: {len(invalid)} launch(es) excluded as invalid. " + row.get("note", "")
+    return rows
+
+
+def unsuitable_session():
+    """Why the machine cannot show a window right now (None when it can). A locked console cannot present;
+    a sleeping display or covered window shows up as surface_occluded in the trace itself."""
+    out = sh(["ioreg", "-r", "-k", "IOConsoleLocked", "-d", "1"])
+    if '"IOConsoleLocked" = Yes' in out:
+        return "console is locked"
+    return None
+
+
+def read_trace(path):
+    """Parse a trace. The last line may be cut off by the process ending (ignored); any other damage is a problem."""
+    out = {"events": {}, "epoch_ns": None, "present_us": [], "problems": []}
+    try:
+        lines = open(path).read().split("\n")
+    except OSError as e:
+        out["problems"].append(f"trace unreadable: {e}")
+        return out
+    complete = bool(lines) and lines[-1] == ""
+    if complete:
+        lines.pop()
+    dropped = occluded = 0
+    seen = []
+    for n, text in enumerate(lines):
+        try:
+            r = json.loads(text)
+            ev, t = r["ev"], r["t_us"]
+            if not isinstance(ev, str) or not isinstance(t, int):
+                raise ValueError("fields")
+        except (ValueError, KeyError, TypeError):
+            if complete or n != len(lines) - 1:
+                out["problems"].append(f"malformed trace line {n + 1}")
+            continue
+        if ev == "process_start":
+            if out["epoch_ns"] is not None:
+                out["problems"].append("two process_start lines")
+            out["epoch_ns"] = r.get("epoch_ns")
+        elif ev == "present":
+            out["present_us"].append(t)
+        elif ev == "dropped_records":
+            dropped += r["count"] if isinstance(r.get("count"), int) and r["count"] > 0 else 1
+        elif ev == "trace_capped":
+            out["problems"].append("trace reached its size cap")
+        elif ev in ("surface_occluded", "window_occluded", "window_unoccluded"):
+            seen.append((ev, t))
+        out["events"].setdefault(ev, t)
+    # A brief occlusion while the window is being created is normal (a skipped first draw, then
+    # window_unoccluded, then content). One that is never resolved, or that happens once there is
+    # content on screen, is a window nobody could see.
+    first = out["events"].get("first_shell_content")
+    if seen and seen[-1][0] != "window_unoccluded":
+        occluded += 1
+    occluded += sum(1 for ev, t in seen if ev != "window_unoccluded" and first is not None and t > first)
+    if out["epoch_ns"] is None:
+        out["problems"].append("no process_start")
+    if dropped:
+        out["problems"].append(f"{dropped} trace record(s) dropped")
+    if occluded:
+        out["problems"].append(f"window was occluded ({occluded} occlusion event(s)): display asleep, other Space or window covered")
+    return out
+
+
+def cpu_seconds(pid):
+    t = sh(["ps", "-o", "cputime=", "-p", str(pid)]).strip()
+    try:
+        parts = [float(x) for x in t.replace("-", ":").split(":")]
+    except ValueError:
+        return 0.0
+    sec = 0.0
+    for x in parts:
+        sec = sec * 60 + x
+    return sec
+
+
 def synthetic(ctx):
     """Fixed CPU work; --inject-slowdown multiplies the work to prove detection on a real run."""
     reps = int(400000 * (1 + ctx["slowdown"] / 100.0))
@@ -268,13 +431,18 @@ def synthetic(ctx):
                                       note=f"slowdown injected: {ctx['slowdown']}%")}
 
 
-WORKLOADS = {"pty": pty_flood, "startup": service_startup, "service": service_ipc_and_scale, "gpu": term_bench, "synthetic": synthetic}
+WORKLOADS = {"pty": pty_flood, "startup": service_startup, "service": service_ipc_and_scale, "gpu": term_bench, "window": window_launch, "synthetic": synthetic}
 
 
 def clean_env(priv):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("SEYAL_", "XDG_"))}
     env.update(HOME=priv + "/h", XDG_RUNTIME_DIR=priv, XDG_STATE_HOME=priv + "/st", SEYAL_STATE_DIR=priv + "/st", SEYAL_SOCKET=priv + "/core.sock")
     return env
+
+
+def fixture_identity(bytes_, a):
+    """Everything that changes what a row measures; two results compare only when this matches."""
+    return f"pty_bytes={bytes_};panes={a.panes};samples={a.samples};warmup={a.warmup};idle_s={a.idle_seconds:g};settle_s={a.settle_seconds:g}"
 
 
 def cmd_run(a):
@@ -286,8 +454,8 @@ def cmd_run(a):
     env = clean_env(priv)
     os.makedirs(env["HOME"]); os.makedirs(env["SEYAL_STATE_DIR"])
     ctx = {"bin": os.path.join(tree, "target", "release"), "env": env, "samples": a.samples, "warmup": a.warmup, "pty_bytes": bytes_,
-           "panes": [int(x) for x in a.panes.split(",")], "slowdown": a.inject_slowdown, "gpu": None}
-    fixture = f"pty_bytes={bytes_};panes={a.panes};samples={a.samples}"
+           "panes": [int(x) for x in a.panes.split(",")], "slowdown": a.inject_slowdown, "gpu": None, "idle_s": a.idle_seconds, "settle_s": a.settle_seconds}
+    fixture = fixture_identity(bytes_, a)
     results = {}
     try:
         for name in only:
@@ -336,8 +504,9 @@ def compare(base, cand, threshold=10.0):
         verdict = "investigate" if worse >= threshold else ("improved" if worse <= -threshold else "within threshold")
         inside = verdict == "investigate" and b["min"] <= c["p50"] <= b["max"]
         noisy = max(b["cv_pct"], c["cv_pct"]) >= threshold / 2
+        incomplete = (len(b.get("invalid_samples", [])), len(c.get("invalid_samples", [])))
         rows.append({"metric": name, "unit": b["unit"], "base_p50": b["p50"], "cand_p50": c["p50"], "diff": diff, "pct": pct, "verdict": verdict, "inside_baseline_spread": inside,
-                     "noisy": noisy, "base_cv_pct": b["cv_pct"], "cand_cv_pct": c["cv_pct"], "n": (b["n"], c["n"]), "direction": "worse" if worse > 0 else "better"})
+                     "noisy": noisy, "base_cv_pct": b["cv_pct"], "cand_cv_pct": c["cv_pct"], "n": (b["n"], c["n"]), "direction": "worse" if worse > 0 else "better", "invalid_launches": incomplete})
     return rows, mism
 
 
@@ -352,7 +521,7 @@ def render_compare(rows, mism, threshold):
             out.append(f"| {r['metric']} | | | | | | | | {r['verdict']}{' (' + r['reason'] + ')' if r.get('reason') else ''} |")
         else:
             out.append(f"| {r['metric']} | {r['unit']} | {r['base_p50']:.2f} | {r['cand_p50']:.2f} | {r['diff']:+.2f} | {r['pct']:+.1f} | {r['n'][0]}/{r['n'][1]} | "
-                       f"{r['base_cv_pct']:.1f}/{r['cand_cv_pct']:.1f}{' noisy' if r['noisy'] else ''} | {r['verdict']} ({r['direction']}){' (inside baseline spread; rerun)' if r['inside_baseline_spread'] else ''} |")
+                       f"{r['base_cv_pct']:.1f}/{r['cand_cv_pct']:.1f}{' noisy' if r['noisy'] else ''} | {r['verdict']} ({r['direction']}){' (inside baseline spread; rerun)' if r['inside_baseline_spread'] else ''}{' INCOMPLETE: invalid launches excluded ' + str(r['invalid_launches']) if any(r['invalid_launches']) else ''} |")
     return "\n".join(out)
 
 
@@ -441,6 +610,39 @@ def selftest():
                                              "power": None, "rustc": "r", "cargo_lock_sha256": "0" * 64, "tree_dirty_tracked": 0, "gpu": {}, "refresh_hz": None},
                                    "workloads": base["workloads"]}), "report renders")
     check(json.loads(json.dumps(base)) == base, "results round-trip as JSON")
+    # trace integrity: damaged or compromised traces are reported, never silently counted
+    import tempfile
+    def trace_of(*lines, tail=""):
+        f = tempfile.NamedTemporaryFile("w", suffix=".jsonl", delete=False)
+        f.write("\n".join(lines) + "\n" + tail); f.close()
+        try:
+            return read_trace(f.name)
+        finally:
+            os.unlink(f.name)
+    ps = '{"t_us":0,"ev":"process_start","epoch_ns":5,"pid":1}'
+    ok = trace_of(ps, '{"t_us":9,"ev":"first_shell_content"}', '{"t_us":10,"ev":"present","draw_us":1}')
+    check(not ok["problems"] and ok["events"]["first_shell_content"] == 9 and ok["present_us"] == [10], "clean trace parses")
+    check(not trace_of(ps, '{"t_us":9,"ev":"present"}', tail='{"t_us":10,"ev":"pres')["problems"], "a cut-off last line is tolerated")
+    check(any("malformed" in p for p in trace_of(ps, "not json", '{"t_us":9,"ev":"present"}')["problems"]), "a malformed middle line is a problem")
+    check(any("cap" in p for p in trace_of(ps, '{"t_us":9,"ev":"trace_capped"}')["problems"]), "trace_capped is a problem")
+    check(any("dropped" in p for p in trace_of(ps, '{"t_us":9,"ev":"dropped_records","count":3}')["problems"]), "dropped records are a problem")
+    check(any("occluded" in p for p in trace_of(ps, '{"t_us":9,"ev":"surface_occluded"}')["problems"]), "an occluded surface is a problem")
+    check(any("occluded" in p for p in trace_of(ps, '{"t_us":9,"ev":"window_occluded"}')["problems"]), "ending occluded is a problem")
+    check(not trace_of(ps, '{"t_us":2,"ev":"surface_occluded"}', '{"t_us":3,"ev":"window_unoccluded"}', '{"t_us":9,"ev":"first_shell_content"}')["problems"], "a skipped first draw resolved by window_unoccluded is tolerated")
+    check(any("occluded" in p for p in trace_of(ps, '{"t_us":2,"ev":"surface_occluded"}', '{"t_us":9,"ev":"first_shell_content"}')["problems"]), "an unresolved skipped draw is a problem")
+    check(not trace_of(ps, '{"t_us":2,"ev":"window_occluded"}', '{"t_us":3,"ev":"window_unoccluded"}', '{"t_us":9,"ev":"first_shell_content"}')["problems"], "a brief occlusion while the window is created is tolerated")
+    check(any("occluded" in p for p in trace_of(ps, '{"t_us":5,"ev":"first_shell_content"}', '{"t_us":9,"ev":"window_occluded"}', '{"t_us":12,"ev":"window_unoccluded"}')["problems"]), "occlusion after first content is a problem")
+    check(any("process_start" in p for p in trace_of('{"t_us":9,"ev":"present"}')["problems"]), "a trace without process_start is a problem")
+    check(any("malformed" in p for p in trace_of(ps, '{"ev":"trace_capped"}', '{"t_us":9,"ev":"present"}')["problems"]), "an event without t_us is malformed, not a crash")
+    inv = doc(noise(100)); inv["workloads"]["lat"]["invalid_samples"] = [{"launch": 1, "reason": "x"}]
+    check("INCOMPLETE" in render_compare(*compare(base, inv), 10.0), "invalid launches are shown in a comparison")
+    check(lat(base, inv)["invalid_launches"] == (0, 1), "invalid launches are counted per side in the comparison row")
+    ns = argparse.Namespace(panes="1", samples=5, warmup=1, idle_seconds=8.0, settle_seconds=3.0)
+    f0 = fixture_identity(1, ns)
+    check(fixture_identity(1, argparse.Namespace(**{**vars(ns), "idle_seconds": 4.0})) != f0, "idle duration is part of the fixture identity")
+    check(fixture_identity(1, argparse.Namespace(**{**vars(ns), "settle_seconds": 1.0})) != f0, "settle duration is part of the fixture identity")
+    check(any("malformed" in p for p in trace_of(ps, '{"t_us":9,"ev":"present"}', "garbage")["problems"]), "a complete but unparsable last line is a problem")
+    check(any("dropped" in p for p in trace_of(ps, '{"t_us":9,"ev":"dropped_records","count":"x"}')["problems"]), "a bad drop count still counts as dropped, not a crash")
     if fails:
         print("selftest FAILED:\n  " + "\n  ".join(fails), file=sys.stderr)
         return 1
@@ -456,6 +658,8 @@ def main():
     r.add_argument("--out"); r.add_argument("--samples", type=int, default=5); r.add_argument("--warmup", type=int, default=1)
     r.add_argument("--pty-bytes", type=int, default=QUICK_BYTES); r.add_argument("--full-fixture", action="store_true", help="exactly 200,000,000 bytes (milestone close)")
     r.add_argument("--panes", default=",".join(map(str, PANE_SCALE))); r.add_argument("--only", help="comma list of: " + ",".join(WORKLOADS))
+    r.add_argument("--idle-seconds", type=float, default=8.0, help="idle window length for the window workload")
+    r.add_argument("--settle-seconds", type=float, default=3.0, help="wait after first content before idle sampling (window workload)")
     r.add_argument("--inject-slowdown", type=float, default=0.0, help="percent extra work in the synthetic workload (harness validation)")
     c = sub.add_parser("compare"); c.add_argument("base"); c.add_argument("cand"); c.add_argument("--threshold", type=float, default=10.0)
     c.add_argument("--fail-on-regression", action="store_true", help="exit 1 on 'investigate' (off by default: report only)")

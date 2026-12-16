@@ -138,6 +138,7 @@ use self::snapshot::{SnapshotSocket, register_screenshot, write_snapshot};
 #[cfg(feature = "embedded")]
 use self::snapshot_cli::*;
 use crate::perf;
+use crate::trace;
 use accesskit::{
     Action, Live, Node, NodeId, Role, TextPosition, TextSelection, TreeId, TreeInfo, TreeUpdate,
 };

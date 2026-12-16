@@ -96,6 +96,7 @@ impl WindowGpu {
         animation: FrameAnimation,
         profiler: &mut FrameProfiler,
     ) -> Result<(), String> {
+        let drawn = crate::trace::enabled().then(std::time::Instant::now);
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
@@ -118,6 +119,7 @@ impl WindowGpu {
                 return Ok(());
             }
             wgpu::CurrentSurfaceTexture::Occluded => {
+                crate::trace::mark("surface_occluded");
                 if std::env::var_os("SEYAL_DEBUG_FRAMES").is_some() {
                     eprintln!("frame skipped: surface occluded");
                 }
@@ -160,6 +162,9 @@ impl WindowGpu {
         profiler.present_begin();
         self.painter.queue().present(frame);
         profiler.present_end();
+        if let Some(drawn) = drawn {
+            crate::trace::frame_presented(drawn);
+        }
         if replacement.is_some() {
             self.last_frame = replacement;
         }
@@ -171,6 +176,7 @@ impl WindowGpu {
                 .any(|cell| !cell.text.trim().is_empty())
         {
             eprintln!("terminal surface presented shell content");
+            crate::trace::mark("first_shell_content");
             self.presented_shell_content = true;
         }
         window.set_title(if screen.title.is_empty() {
