@@ -91,6 +91,9 @@ mod scene;
 mod service;
 #[path = "app/settings.rs"]
 mod settings;
+#[cfg(test)]
+#[path = "app/signal_tests.rs"]
+mod signal_tests;
 #[path = "snapshot.rs"]
 mod snapshot;
 #[cfg(feature = "embedded")]

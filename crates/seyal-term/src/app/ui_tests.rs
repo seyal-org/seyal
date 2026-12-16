@@ -674,7 +674,7 @@ fn popovers_do_not_print_escape_hints() {
     }
 }
 
-fn app_with_tabs(count: usize) -> App {
+pub(super) fn app_with_tabs(count: usize) -> App {
     let mut app = App::with_runtime(None, Runtime::new());
     let tabs: Vec<Value> = (0..count)
         .map(|i| json!({"id":format!("t{i}"),"name":"Terminal","root":{"pane":format!("p{i}")}}))

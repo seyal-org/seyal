@@ -551,7 +551,8 @@ pub(in crate::app) fn draw_sidebar(
                 place,
             } => {
                 let ind = 10.0 + f32::from(*depth) * 12.0;
-                draw_dot(scene, [x + ind, y + h * 0.5 - 4.0, 8.0, 8.0], *dot, colors);
+                let ring = crate::app::chrome::STATUS_RING;
+                draw_dot(scene, [x + ind - 2.0, y + 3.0, ring, ring], *dot, colors);
                 let workspace = place.as_ref().and_then(|place| {
                     state.navigator.iter().find_map(|row| match row {
                         NavigatorRow::Workspace(w) if w.id == place.workspace => {
@@ -567,14 +568,46 @@ pub(in crate::app) fn draw_sidebar(
                     // A folder named like the agent only repeats the row's own title.
                     .filter(|folder| !folder.eq_ignore_ascii_case(name));
                 let workspace_and_directory = agent_context(workspace, directory);
-                let detail = message.clone().unwrap_or_else(|| {
-                    workspace_and_directory.as_deref().map_or_else(
-                        || dot.word().to_owned(),
-                        |context| format!("{} · {context}", dot.word()),
-                    )
-                });
                 let text = [x + ind + 16.0, y + 2.0, w - ind - 22.0, 16.0];
-                label(scene, text, name, 12.0, colors.text, *dot == Dot::Blocked);
+                // The status word sits at the right of the name line when it fits; otherwise
+                // it leads the secondary line, and the mark alone still carries the state.
+                let word = dot.word();
+                let word_width = word.chars().count() as f32 * 6.4 + 4.0;
+                let name_width = name.chars().count() as f32 * 6.8 + 8.0;
+                let word_fits = text[2] - name_width >= word_width;
+                let detail = match (message, workspace_and_directory.as_deref(), word_fits) {
+                    (Some(message), _, _) => message.clone(),
+                    (None, Some(context), true) => context.to_owned(),
+                    (None, Some(context), false) => format!("{word} · {context}"),
+                    (None, None, true) => String::new(),
+                    (None, None, false) => word.to_owned(),
+                };
+                label(
+                    scene,
+                    [
+                        text[0],
+                        text[1],
+                        text[2] - if word_fits { word_width } else { 0.0 },
+                        text[3],
+                    ],
+                    name,
+                    12.0,
+                    colors.text,
+                    *dot == Dot::Blocked,
+                );
+                if word_fits {
+                    label(
+                        scene,
+                        [text[0] + text[2] - word_width, text[1], word_width, text[3]],
+                        word,
+                        10.5,
+                        match dot {
+                            Dot::Blocked => colors.status_color(Status::AwaitingInput),
+                            _ => colors.sidebar_muted,
+                        },
+                        *dot == Dot::Blocked,
+                    );
+                }
                 label(
                     scene,
                     [text[0], y + 17.0, text[2], h - 18.0],
