@@ -370,7 +370,7 @@ impl Runtime {
                     .and_then(|v| v.as_u64())
                     .unwrap_or(10)
                     .min(300);
-                let (sid, empty, closed) = {
+                let (sid, empty, closed, closed_workspace) = {
                     let mut model = self.model.locked();
                     let pane = model
                         .panes
@@ -392,7 +392,15 @@ impl Runtime {
                         })
                         .map(|t| (t.id.clone(), t.clone()))
                         .ok_or_else(|| err("not_found", format!("no pane {}", a.pane)))?;
+                    let workspace = model
+                        .workspaces
+                        .iter()
+                        .find(|w| w.tabs.iter().any(|t| t.id == tab_id))
+                        .map(|w| w.id.clone());
                     let (sid, empty) = model.close_pane(&a.pane).map_err(le)?;
+                    let closed_workspace = (a.close_empty_workspace && empty)
+                        .then(|| workspace.and_then(|id| model.close_workspace_if_empty(&id)))
+                        .flatten();
                     let after = model
                         .workspaces
                         .iter()
@@ -402,16 +410,20 @@ impl Runtime {
                     (
                         sid,
                         empty,
-                        after.map(|after| ClosedPane {
-                            pane,
-                            tab: tab_id,
-                            before,
-                            after,
-                            expires: Instant::now() + Duration::from_secs(retention),
-                        }),
+                        // A closed workspace cannot take the pane back, so nothing is kept to undo.
+                        after
+                            .filter(|_| closed_workspace.is_none())
+                            .map(|after| ClosedPane {
+                                pane,
+                                tab: tab_id,
+                                before,
+                                after,
+                                expires: Instant::now() + Duration::from_secs(retention),
+                            }),
+                        closed_workspace,
                     )
                 };
-                if retention == 0 {
+                if retention == 0 || closed_workspace.is_some() {
                     self.end_session(&sid);
                 } else if let Some(closed) = closed {
                     let evicted = {
@@ -423,7 +435,12 @@ impl Runtime {
                         self.end_session(&old.pane.session);
                     }
                 }
-                json!({"tab_empty":empty,"retained_secs":retention})
+                let retained = if closed_workspace.is_some() {
+                    0
+                } else {
+                    retention
+                };
+                json!({"tab_empty":empty,"closed_workspace":closed_workspace,"retained_secs":retained})
             }
             "pane.terminate" => {
                 let a: ClosePane = params(p)?;
@@ -433,7 +450,7 @@ impl Runtime {
                         "pane.terminate requires confirm:true",
                     ));
                 }
-                let (sid, empty) = {
+                let (sid, empty, closed_workspace) = {
                     let mut model = self.model.locked();
                     let pane = model
                         .panes
@@ -441,10 +458,15 @@ impl Runtime {
                         .find(|p| p.id == a.pane)
                         .ok_or_else(|| err("not_found", format!("no pane {}", a.pane)))?;
                     self.check_owned_pane(pane)?;
-                    model.close_pane(&a.pane).map_err(le)?
+                    let workspace = model.workspace_of_pane(&a.pane);
+                    let (sid, empty) = model.close_pane(&a.pane).map_err(le)?;
+                    let closed_workspace = (a.close_empty_workspace && empty)
+                        .then(|| workspace.and_then(|id| model.close_workspace_if_empty(&id)))
+                        .flatten();
+                    (sid, empty, closed_workspace)
                 };
                 self.end_session(&sid);
-                json!({"tab_empty":empty})
+                json!({"tab_empty":empty,"closed_workspace":closed_workspace})
             }
             "pane.reopen" => {
                 self.expire_closed();

@@ -767,21 +767,56 @@ fn activity_sections_become_one_card_each_with_a_gap_between() {
 }
 
 #[test]
-fn folder_icons_draw_for_both_states_in_the_workspace_colour() {
+fn a_workspace_row_draws_an_open_folder_when_expanded_and_a_closed_one_when_collapsed() {
+    use crate::app::appearance::Appearance;
     use crate::app::chrome::{Icon, icon};
-    let mut scene = UiScene::default();
+    let colors = Appearance::default().colors(true, false);
     let colour = [54, 98, 227, 255];
-    for kind in [Icon::FolderClosed, Icon::FolderOpen] {
-        let before = scene.shapes().len();
-        icon(&mut scene, [20.0, 20.0], kind, colour);
-        assert!(scene.shapes().len() > before);
-    }
+    let row = |expanded: bool| WorkspaceRow {
+        id: "w".into(),
+        name: "Work".into(),
+        directory: None,
+        active: false,
+        expanded,
+        index: 0,
+        color: Some(colour),
+        tab_count: 1,
+        active_tab: None,
+        focused_pane: None,
+        status: None,
+        states: Vec::new(),
+    };
+    let rect = [0.0, 0.0, 180.0, 40.0];
+    let state = PanelsState::new();
+    let drawn = |expanded: bool| {
+        let mut scene = UiScene::default();
+        draw::draw_workspace(
+            &mut scene,
+            rect,
+            &row(expanded),
+            &state,
+            &Appearance::default(),
+            colors,
+        );
+        scene.shapes().into_iter().cloned().collect::<Vec<_>>()
+    };
+    let glyph = |kind| {
+        let mut scene = UiScene::default();
+        icon(&mut scene, [ROW_ICON_X, 20.0], kind, colour);
+        scene.shapes().into_iter().cloned().collect::<Vec<_>>()
+    };
+    let (open, closed) = (glyph(Icon::FolderOpen), glyph(Icon::FolderClosed));
+    assert!(open != closed, "the two folders look different");
     assert!(
-        scene
-            .shapes()
-            .iter()
-            .all(|shape| shape.fill[..3] == colour[..3])
+        open.iter()
+            .chain(&closed)
+            .all(|s| s.fill[..3] == colour[..3])
     );
+    let (expanded, collapsed) = (drawn(true), drawn(false));
+    assert!(open.iter().all(|shape| expanded.contains(shape)));
+    assert!(closed.iter().all(|shape| collapsed.contains(shape)));
+    assert!(!closed.iter().all(|shape| expanded.contains(shape)));
+    assert!(!open.iter().all(|shape| collapsed.contains(shape)));
 }
 
 #[test]

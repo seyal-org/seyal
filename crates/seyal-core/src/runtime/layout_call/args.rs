@@ -67,6 +67,10 @@ pub(super) struct ClosePane {
     pub(super) pane: String,
     #[serde(default)]
     pub(super) confirm: bool,
+    /// Also close the pane's workspace when this closes its last pane and another workspace
+    /// remains. Off unless asked, so every other caller keeps an empty tab.
+    #[serde(default)]
+    pub(super) close_empty_workspace: bool,
 }
 #[derive(Deserialize)]
 pub(super) struct TabClose {

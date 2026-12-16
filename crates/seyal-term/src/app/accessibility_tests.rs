@@ -479,3 +479,37 @@ fn workspace_navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
     );
     assert_eq!(ids.navigation_target(nav_pane_node), None);
 }
+
+#[test]
+fn a_workspace_row_names_the_states_its_dots_show() {
+    let mut state = panels::PanelsState::new();
+    let layout = json!({"model":{"active_workspace":0,"panes":[],"workspaces":[
+        {"id":"w1","name":"Build","tabs":[{"id":"t1","name":"Jobs"}]}
+    ]}});
+    state.navigator = panels::navigator_rows(
+        &layout,
+        &[],
+        panels::TreeDepth::Panes,
+        &mut Default::default(),
+    );
+    if let Some(panels::NavigatorRow::Workspace(w)) = state.navigator.first_mut() {
+        use crate::app::appearance::Status;
+        w.states = vec![Status::AwaitingInput, Status::Failed, Status::Working];
+    }
+    let mut ids = AccessibilityIds::default();
+    let nav = ids.navigation_panel(&state, Appearance::default());
+    assert!(
+        nav.rows
+            .iter()
+            .any(|(_, text, _)| text == "Workspace Build, expanded, needs you, failed, working")
+    );
+    // Hidden status hides them from the label too.
+    let mut hidden = Appearance::default();
+    hidden.show_status = false;
+    let nav = ids.navigation_panel(&state, hidden);
+    assert!(
+        nav.rows
+            .iter()
+            .any(|(_, text, _)| text == "Workspace Build, expanded")
+    );
+}

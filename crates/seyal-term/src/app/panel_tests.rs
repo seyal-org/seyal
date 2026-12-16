@@ -682,6 +682,7 @@ fn clicking_a_workspace_row_selects_and_expands_it_and_a_second_click_folds_it()
     assert_eq!(workspace_state(&app, &second), (false, false));
 
     // A different workspace is selected and opened by a click on its body.
+    app.last_row_click = None;
     app.pointer = workspace_row_body(&app, &second);
     assert!(app.panel_click_at_pointer());
     app.refresh_layout();
@@ -690,50 +691,89 @@ fn clicking_a_workspace_row_selects_and_expands_it_and_a_second_click_folds_it()
     assert_eq!(workspace_state(&app, &second), (true, true));
 
     // Clicking the selected, open workspace folds it; clicking again opens it.
+    app.last_row_click = None;
     app.pointer = workspace_row_body(&app, &second);
     assert!(app.panel_click_at_pointer());
     app.refresh_layout();
     app.refresh_panels();
     assert_eq!(workspace_state(&app, &second), (true, false));
+    app.last_row_click = None;
     app.pointer = workspace_row_body(&app, &second);
     assert!(app.panel_click_at_pointer());
     app.refresh_layout();
     app.refresh_panels();
     assert_eq!(workspace_state(&app, &second), (true, true));
 
-    // A folded workspace that is not selected is selected and opened in one click.
+    // Fold the selected workspace; a click on the other, folded one then selects and opens it in
+    // one click.
+    app.last_row_click = None;
     app.pointer = workspace_row_body(&app, &second);
     assert!(app.panel_click_at_pointer());
     app.refresh_layout();
     app.refresh_panels();
     assert_eq!(workspace_state(&app, &second), (true, false));
+    app.last_row_click = None;
     app.pointer = workspace_row_body(&app, &first);
     assert!(app.panel_click_at_pointer());
     app.refresh_layout();
     app.refresh_panels();
     assert_eq!(app.workspace, first);
     assert_eq!(workspace_state(&app, &first), (true, true));
+    // Whatever the row did, the keyboard goes to the terminal pane it selected.
+    assert_eq!(app.panels.focus, None);
+
+    // A second click within a double click does not undo the first.
+    app.last_row_click = None;
+    app.pointer = workspace_row_body(&app, &second);
+    assert!(app.panel_click_at_pointer());
+    app.refresh_layout();
+    app.refresh_panels();
+    assert_eq!(workspace_state(&app, &second), (true, true));
+    assert!(app.panel_click_at_pointer());
+    app.refresh_layout();
+    app.refresh_panels();
+    assert_eq!(
+        workspace_state(&app, &second),
+        (true, true),
+        "a double click opens once"
+    );
+    assert_eq!(app.panels.focus, None);
 }
 
 #[test]
-fn the_chevron_still_toggles_without_changing_the_selection() {
+fn the_chevron_of_another_workspace_opens_it_without_selecting_it() {
     let mut app = panel_app(0);
     let first = app.workspace.clone();
+    let second = app.call("workspace.create", json!({"name":"Second"}))["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.call(
+        "tab.create",
+        json!({"workspace":second, "argv":["/bin/sh","-i"]}),
+    );
+    app.refresh_layout();
+    app.refresh_panels();
+    assert_eq!(workspace_state(&app, &second), (false, false));
     let rect = app.geometry().left_panel.expect("a sidebar");
     let (layout, _) = app.panels.activity_view(rect);
-    let (row, index) = layout.rows[0];
-    assert!(matches!(
-        app.panels.navigator.get(index),
-        Some(NavigatorRow::Workspace(_))
-    ));
+    let (row, _) = layout
+        .rows
+        .iter()
+        .find(|(_, i)| matches!(app.panels.navigator.get(*i), Some(NavigatorRow::Workspace(w)) if w.id == second))
+        .copied()
+        .expect("the other workspace's row");
     let chevron =
         panels::workspace_row_layout(row, 1, app.panels.sidebar_metrics.text, true).disclosure;
     app.pointer = point_in(chevron);
     assert!(app.panel_click_at_pointer());
     app.refresh_layout();
     app.refresh_panels();
-    assert_eq!(workspace_state(&app, &first), (true, false));
-    assert_eq!(app.workspace, first);
+    assert_eq!(workspace_state(&app, &second), (false, true));
+    assert_eq!(
+        app.workspace, first,
+        "the chevron does not change the selection"
+    );
 }
 
 #[test]
@@ -769,14 +809,17 @@ fn clicking_a_tab_row_selects_and_expands_it_and_a_second_click_folds_it() {
         .find(|t| tab_state(&app, t) == Some((false, false)))
         .cloned();
     let other = other.expect("an inactive, folded tab");
+    app.last_row_click = None;
     app.pointer = body(&app, &other);
     assert!(app.panel_click_at_pointer());
     settle(&mut app);
     assert_eq!(tab_state(&app, &other), Some((true, true)));
+    app.last_row_click = None;
     app.pointer = body(&app, &other);
     assert!(app.panel_click_at_pointer());
     settle(&mut app);
     assert_eq!(tab_state(&app, &other), Some((true, false)));
+    app.last_row_click = None;
     app.pointer = body(&app, &other);
     assert!(app.panel_click_at_pointer());
     settle(&mut app);
@@ -784,9 +827,10 @@ fn clicking_a_tab_row_selects_and_expands_it_and_a_second_click_folds_it() {
 }
 
 #[test]
-fn closing_the_only_pane_of_a_workspaces_only_tab_closes_that_workspace_not_the_window() {
+fn closing_the_only_pane_of_a_workspaces_only_tab_closes_only_that_workspace() {
     let (mut app, tabs) = app_with_real_tabs(1);
     let workspace = app.workspace.clone();
+    // A workspace that holds a pane, and one that is empty on purpose.
     let other = app.call("workspace.create", json!({"name":"Other"}))["workspace"]
         .as_str()
         .unwrap()
@@ -795,7 +839,9 @@ fn closing_the_only_pane_of_a_workspaces_only_tab_closes_that_workspace_not_the_
         "tab.create",
         json!({"workspace":other,"name":"o","argv":["/bin/sh","-c","sleep 30"]}),
     );
+    app.call("workspace.create", json!({"name":"Husk"}));
     app.call("workspace.activate", json!({"workspace":workspace}));
+    app.call("settings.set", json!({"key":"confirm.pane","value":false}));
     app.refresh_layout();
     let names = |app: &App| -> Vec<String> {
         app.last_layout["model"]["workspaces"]
@@ -805,13 +851,20 @@ fn closing_the_only_pane_of_a_workspaces_only_tab_closes_that_workspace_not_the_
             .filter_map(|w| w["name"].as_str().map(str::to_owned))
             .collect()
     };
-    assert!(names(&app).contains(&"W".to_owned()));
     let pane = pane_of_tab(&app, &tabs[0]).expect("a pane");
-    app.action("pane.close", json!({"pane":pane,"confirm":true}));
-    assert!(!app.close_window, "another workspace still has a pane");
+    // The header X and the close key ask once (here: remembered) and ask Core for the workspace.
+    app.open_confirm("pane.close", json!({"pane":pane}));
+    assert!(app.confirm.is_none(), "one confirmation, none left over");
+    app.refresh_layout();
+    let after = names(&app);
     assert!(
-        !names(&app).contains(&"W".to_owned()),
-        "the emptied workspace is closed instead of leaving a blank tab"
+        !after.contains(&"W".to_owned()),
+        "the emptied workspace is closed: {after:?}"
     );
-    assert!(names(&app).contains(&"Other".to_owned()));
+    assert!(after.contains(&"Other".to_owned()));
+    assert!(
+        after.contains(&"Husk".to_owned()),
+        "an unrelated empty workspace survives"
+    );
+    assert!(!app.close_window);
 }

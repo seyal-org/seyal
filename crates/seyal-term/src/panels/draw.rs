@@ -80,7 +80,7 @@ fn disclosure(scene: &mut UiScene, x: f32, y: f32, expanded: bool, color: UiColo
     icon(scene, [x, y], kind, color);
 }
 
-fn draw_workspace(
+pub(super) fn draw_workspace(
     scene: &mut UiScene,
     rect: Rect,
     workspace: &navigator::WorkspaceRow,

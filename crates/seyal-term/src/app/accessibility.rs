@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::appearance::Status;
 
 pub(super) struct AccessiblePane {
     pub(super) id: String,
@@ -497,6 +498,15 @@ impl AccessibilityIds {
                         && let Some(status) = w.status
                     {
                         name.push_str(&format!(", {}", status.label()));
+                    }
+                    // The row's dots carry these states by colour alone; say them in words too.
+                    if appearance.show_status && !overview && !w.states.is_empty() {
+                        let words = w.states.iter().map(|s| match s {
+                            Status::Failed => "failed",
+                            Status::Working => "working",
+                            _ => "needs you",
+                        });
+                        name.push_str(&format!(", {}", words.collect::<Vec<_>>().join(", ")));
                     }
                     (NavigationTarget::Workspace(w.id.clone()), name, w.active)
                 }

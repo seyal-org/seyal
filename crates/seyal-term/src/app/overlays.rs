@@ -432,7 +432,11 @@ impl App {
         self.open_confirm(name, json!({ target_key: target }));
     }
     /// Asks before a destructive action runs; accepting the card runs it with `confirm: true`.
-    pub(super) fn open_confirm(&mut self, name: &str, params: Value) {
+    pub(super) fn open_confirm(&mut self, name: &str, mut params: Value) {
+        // Closing a workspace's last pane closes its emptied workspace too (another remains).
+        if matches!(name, "pane.close" | "pane.terminate") {
+            params["close_empty_workspace"] = json!(true);
+        }
         self.pending_action = None;
         self.param_fields.clear();
         self.param_values.clear();

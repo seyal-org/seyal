@@ -59,15 +59,15 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "pane.close",
-        description: "Close a pane and end its session",
+        description: "Close a pane; its session stays for pane.reopen for a few seconds. close_empty_workspace:true also closes the pane's workspace when this was its last pane and another workspace remains (nothing is kept to reopen then); the reply names it in closed_workspace",
         scope: "control",
-        params: "{pane, confirm:true}",
+        params: "{pane, confirm:true, close_empty_workspace?:bool}",
     },
     ActionSpec {
         name: "pane.terminate",
-        description: "Immediately terminate a pane session after explicit confirmation",
+        description: "Immediately terminate a pane session after explicit confirmation; close_empty_workspace:true also closes the pane's workspace when this was its last pane and another workspace remains",
         scope: "control",
-        params: "{pane, confirm:true}",
+        params: "{pane, confirm:true, close_empty_workspace?:bool}",
     },
     ActionSpec {
         name: "pane.new",

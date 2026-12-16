@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// Two clicks on one row closer together than this are a double click: the second does not
+/// toggle again (winit does not expose the system interval).
+const DOUBLE_CLICK: Duration = Duration::from_millis(400);
+
 impl App {
     pub(super) fn toggle_workspace_disclosure(&mut self, index: usize) {
         if let Some(NavigatorRow::Workspace(workspace)) = self.panels.navigator.get(index) {
@@ -41,6 +45,17 @@ impl App {
         }
     }
 
+    /// Records a click on a row body; true when it repeats the previous one within a double click.
+    fn repeated_row_click(&mut self, id: &str) -> bool {
+        let now = Instant::now();
+        let repeat = self
+            .last_row_click
+            .as_ref()
+            .is_some_and(|(at, last)| last == id && now.duration_since(*at) < DOUBLE_CLICK);
+        self.last_row_click = Some((now, id.to_owned()));
+        repeat
+    }
+
     /// A click on the body of a workspace row selects it and opens it; clicking the workspace that
     /// is already selected folds it or opens it again.
     pub(super) fn click_workspace_row(&mut self, index: usize) {
@@ -49,13 +64,15 @@ impl App {
         };
         let (id, was_active, expanded) =
             (workspace.id.clone(), workspace.active, workspace.expanded);
+        let repeat = self.repeated_row_click(&id);
         self.activate_sidebar_row(index);
-        if self.panels.tree_depth == TreeDepth::Workspaces {
+        // A row click hands the keyboard to the terminal pane it selects, expanded or not.
+        self.panels.focus = None;
+        if repeat || self.panels.tree_depth == TreeDepth::Workspaces {
             return;
         }
         let collapse = if was_active { expanded } else { false };
         if was_active || !expanded {
-            self.panels.focus = Some(PanelFocus::Sidebar);
             self.action(
                 "workspace.collapse",
                 json!({"workspace":id,"collapsed":collapse}),
@@ -69,8 +86,10 @@ impl App {
             return;
         };
         let (id, was_active, expanded) = (tab.id.clone(), tab.active, tab.expanded);
+        let repeat = self.repeated_row_click(&id);
         self.activate_sidebar_row(index);
-        if self.panels.tree_depth != TreeDepth::Panes || (!was_active && expanded) {
+        self.panels.focus = None;
+        if repeat || self.panels.tree_depth != TreeDepth::Panes || (!was_active && expanded) {
             return;
         }
         let index = self
@@ -79,7 +98,6 @@ impl App {
             .iter()
             .position(|row| matches!(row, NavigatorRow::Tab(t) if t.id == id))
             .unwrap_or(index);
-        self.panels.focus = Some(PanelFocus::Sidebar);
         self.set_tab_disclosure(index, if was_active { !expanded } else { true });
     }
 }

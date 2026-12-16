@@ -81,6 +81,8 @@ version = 1
 # pane_padding = 10
 # Spacing between split panes in logical points (whole number 0 to 16)
 # pane_gap = 2
+# Margin between the pane grid and the window's side edges in logical points, so rounded window corners do not clip a pane on macOS (0 turns it off; full screen has none) (whole number 0 to 16)
+# window_inset = 5
 # Pane and navigator border width in logical points (whole number 0 to 4)
 # border_width = 1
 # Selection and control corner radius in logical points (whole number 0 to 16)

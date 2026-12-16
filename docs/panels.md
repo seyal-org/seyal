@@ -15,18 +15,22 @@ window side; both have tests).
 | Palette also lists your tabs and agents | `tab.activate`, `agent.focus` | ⌘⇧P / Ctrl+Shift+P |
 
 - **Workspace tree.** `ui.sidebar_mode` selects workspaces, tabs, or panes. By default the active
-  workspace and its active tab expand. The chevron leads every row that has children, before its icon.
+  workspace and its active tab expand. The chevron leads every row that has children (workspace rows outside workspaces-only mode, and tab rows in panes mode), before its icon. The dots on a workspace row are also named in its accessibility label.
   Click anywhere on a workspace row, or on a tab row in panes mode, to select it and open its
   branch; click the selected row again to fold it, and again to open it. The chevron toggles the
   branch without changing the selection. Click a pane row to focus that pane. With sidebar focus, use Left and
   Right to fold and unfold branches, and Left on a pane to select its tab.
   A fresh session starts in **Workspace**. New workspaces use the first available default name,
-  such as **Workspace 2**. Right-click a workspace to rename or close it, copy its ID, reveal its configured local folder, or choose **Change Color…**. Enter a hex colour such as `#0f887b` and choose **Apply**. Clear the field and apply to restore the palette colour. Seyal saves the override and uses it on the workspace swatch, active tab stripe, and focused pane outline. Right-click a tab or pane to rename it. The default shortcuts are
+  such as **Workspace 2**. Right-click a workspace to rename or close it, copy its ID, reveal its configured local folder, or choose **Change Color…**. Enter a hex colour such as `#0f887b` and choose **Apply**. Clear the field and apply to restore the palette colour. Seyal saves the override and uses it on the workspace folder icon and the active tab stripe (pane edges never carry it). Right-click a tab or pane to rename it. The default shortcuts are
   Ctrl+Shift+F2 for a pane, Ctrl+Shift+F3 for a tab and Ctrl+Shift+F4 for a workspace. Closing uses
   the existing confirmation with the affected workspace and shell count.
-  Closing a tab's last pane closes the tab (one confirmation, `confirm.pane`); closing the last pane
-  of a workspace's only tab also closes that workspace instead of leaving a blank tab, and closing
-  the last pane anywhere closes the window. `tab.close` keeps following `mux.last_tab_behavior`.
+  Closing a tab's last pane closes the tab (one confirmation, `confirm.pane`). The window passes
+  `close_empty_workspace: true` to `pane.close`/`pane.terminate`, and Core then also closes that
+  pane's own workspace when it becomes empty and another workspace remains: only that workspace,
+  never other empty ones, and never the last workspace. Other callers (CLI, MCP, agents) get the
+  same behaviour by passing the parameter; without it an empty tab stays. A workspace closed this
+  way cannot be reopened: the toast says so and `pane.reopen` does not bring it back. Closing the
+  last pane anywhere closes the window. `tab.close` keeps following `mux.last_tab_behavior`.
 - **Sidebar depth.** Press Cmd+Shift+P on macOS or Ctrl+Shift+P on Linux and search for
   **Sidebar: Workspaces Only**, **Sidebar: Workspaces and Tabs**, or **Sidebar: Workspaces, Tabs and Panes**.
   Workspaces-only rows show the directory, branch and verified agent status where available.

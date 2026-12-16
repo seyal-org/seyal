@@ -7,13 +7,6 @@ pub(super) const TITLE_HEIGHT: f32 = 34.0;
 const TAB_STRIP_HEIGHT: f32 = 31.0;
 /// Empty margin under the pane grid; the window shows no status row.
 const BOTTOM_MARGIN: f32 = 6.0;
-/// The system rounds the window's corners and winit exposes no value for it. This is the radius
-/// of the current macOS window, in points; older systems round less, so it errs on the safe side.
-const WINDOW_CORNER_RADIUS: f32 = 16.0;
-/// Margin kept on a side where the pane grid would otherwise touch the window edge, so a pane's
-/// bottom corner lies inside the window's curve. About 0.3 of the radius: the curve has moved
-/// in by less than this at the height of the grid's bottom edge (`BOTTOM_MARGIN`).
-pub(super) const EDGE_INSET: f32 = WINDOW_CORNER_RADIUS * 0.3;
 pub(super) const TABS_TOP: f32 = TITLE_HEIGHT;
 pub(super) const GRID_TOP: f32 = TABS_TOP + TAB_STRIP_HEIGHT;
 pub(super) const HEADER_HEIGHT: f32 = 29.0;
@@ -50,6 +43,8 @@ pub(super) struct Geometry {
     scale: f32,
     cell: Point,
     appearance: Appearance,
+    /// Margin kept beside the grid where it would touch the window edge (see `with_window_inset`).
+    window_inset: f32,
 }
 
 pub(super) struct PaneGeometry {
@@ -77,22 +72,25 @@ impl Geometry {
             };
             [width - w - PANEL_GAP, TITLE_HEIGHT, w, area_height]
         });
-        let workspace_right = sidebar.map_or(width - EDGE_INSET, |r| r[0]);
+        let workspace_right = sidebar.map_or(width, |r| r[0]);
         Self {
             viewport,
-            workspace: [
-                EDGE_INSET.min(workspace_right.max(0.0)),
-                grid_top,
-                (workspace_right - EDGE_INSET).max(0.0),
-                grid_height,
-            ],
+            workspace: [0.0, grid_top, workspace_right.max(0.0), grid_height],
             sidebar,
             left_panel: None,
             right_panel: None,
             scale,
             cell: [cell.0, cell.1],
             appearance: Appearance::default(),
+            window_inset: 0.0,
         }
+    }
+
+    /// Keeps the grid `inset` points from the window's left and right edges where no panel sits
+    /// there, so a pane's bottom corner lies inside the rounded window corner. 0 is flush.
+    pub(super) fn with_window_inset(mut self, inset: f32) -> Self {
+        self.window_inset = inset.max(0.0);
+        self
     }
 
     pub(super) fn with_appearance(mut self, appearance: Appearance) -> Self {
@@ -105,8 +103,9 @@ impl Geometry {
     pub(crate) fn with_panels(mut self, plan: PanelPlan) -> Self {
         let [_, top, _, height] = self.workspace;
         let width = self.viewport[2];
-        let mut left = EDGE_INSET;
-        let mut right = self.sidebar.map_or(width - EDGE_INSET, |r| r[0]);
+        let inset = self.window_inset;
+        let mut left = inset;
+        let mut right = self.sidebar.map_or(width - inset, |r| r[0]);
         if plan.left > 0.0 {
             let sidebar_top = TITLE_HEIGHT.min(self.viewport[3]);
             self.left_panel = Some([0.0, sidebar_top, plan.left, self.viewport[3] - sidebar_top]);
@@ -130,14 +129,23 @@ impl Geometry {
         ]
     }
 
+    /// The tab bar's background: the full width between the panels (to the window edge where no
+    /// panel is), while the tab slots stay inside `tab_strip`.
+    pub(super) fn tab_strip_fill(self) -> Rect {
+        let [x, y, w, h] = self.tab_strip();
+        let left = if self.left_panel.is_some() { x } else { 0.0 };
+        let right = if self.sidebar.is_some() || self.right_panel.is_some() {
+            x + w
+        } else {
+            self.viewport[2]
+        };
+        [left, y, (right - left).max(0.0), h]
+    }
+
     pub(super) fn status_line(self) -> Rect {
         let top = self.workspace[1] + self.workspace[3];
-        [
-            self.workspace[0],
-            top,
-            self.workspace[2],
-            self.viewport[3] - top,
-        ]
+        let [x, _, w, _] = self.tab_strip_fill();
+        [x, top, w, self.viewport[3] - top]
     }
 
     pub(crate) fn pane(self, rect: Rect) -> PaneGeometry {
@@ -271,16 +279,20 @@ mod tests {
 
     #[test]
     fn the_pane_grid_keeps_clear_of_the_window_corners() {
+        // The macOS window's corner radius, used here only to judge the default inset.
+        const MACOS_RADIUS: f32 = 16.0;
+        let inset = Appearance::default().metrics.window_inset;
         let (width, height) = (1400.0, 800.0);
         let size = (width as u32 * 2, height as u32 * 2);
         let cell = (16.0, 32.0);
-        // Where the rounded window's edge is at `y` above the bottom, measured in from the side.
+        // How far in from the side the rounded window's edge is, `above_bottom` above the bottom.
         let curve = |above_bottom: f32| {
-            let r = WINDOW_CORNER_RADIUS;
+            let r = MACOS_RADIUS;
             r - (r * r - (r - above_bottom).max(0.0).powi(2))
                 .max(0.0)
                 .sqrt()
         };
+        assert_eq!(inset, inset.round(), "a whole point lands on device pixels");
         let panels = [
             PanelPlan::default(),
             PanelPlan {
@@ -296,28 +308,47 @@ mod tests {
             .into_iter()
             .flat_map(|a| panels.map(|p| (a, p)))
         {
-            let geometry = Geometry::new(size, 2.0, cell, activity).with_panels(plan);
+            let geometry = Geometry::new(size, 2.0, cell, activity)
+                .with_window_inset(inset)
+                .with_panels(plan);
             let [x, y, w, h] = geometry.workspace;
             let from_bottom = height - (y + h);
             assert!(from_bottom >= BOTTOM_MARGIN - 0.01);
-            for (flush, edge) in [
+            let sides = [
                 (plan.left == 0.0, x),
                 (plan.right == 0.0 && !activity, width - (x + w)),
-            ] {
+            ];
+            for (flush, edge) in sides {
                 if flush {
-                    assert!(
-                        (edge - EDGE_INSET).abs() < 0.01,
-                        "{plan:?} {activity}: {edge}"
-                    );
+                    assert!((edge - inset).abs() < 0.01, "{plan:?} {activity}: {edge}");
                     assert!(edge >= curve(from_bottom), "corner of the card is clipped");
                 }
             }
             // A zoomed (full-grid) pane's card is the workspace itself, and so are its PTY cells.
             let pane = geometry.pane([0.0, 0.0, 1.0, 1.0]);
             assert_eq!(pane.card, geometry.workspace);
+            // The bar behind the tabs and the bottom margin reach the window edge beside the
+            // inset grid; the tab slots do not.
+            let fill = geometry.tab_strip_fill();
+            let slots = geometry.tab_strip();
+            if plan.left == 0.0 {
+                assert_eq!(fill[0], 0.0);
+                assert_eq!(slots[0], inset);
+            }
+            assert!(fill[0] <= slots[0] && fill[0] + fill[2] >= slots[0] + slots[2]);
+            assert_eq!(geometry.status_line()[0], fill[0]);
         }
+        // No inset (off, full screen or another platform): flush as before.
+        let flush = Geometry::new(size, 2.0, cell, false)
+            .with_window_inset(0.0)
+            .with_panels(PanelPlan::default());
+        assert_eq!(flush.workspace[0], 0.0);
+        assert_eq!(flush.workspace[2], width);
+        assert_eq!(flush.tab_strip_fill(), flush.tab_strip());
         // Hit testing and the pane share one rectangle.
-        let geometry = Geometry::new(size, 2.0, cell, false).with_panels(PanelPlan::default());
+        let geometry = Geometry::new(size, 2.0, cell, false)
+            .with_window_inset(inset)
+            .with_panels(PanelPlan::default());
         let [x, y, w, h] = geometry.workspace;
         assert!(contains(geometry.workspace, [x, y]));
         assert!(!contains(geometry.workspace, [x - 0.5, y]));

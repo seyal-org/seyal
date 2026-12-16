@@ -143,6 +143,34 @@ impl Model {
         Ok(gone)
     }
 
+    /// The workspace whose tabs hold `pane`.
+    pub fn workspace_of_pane(&self, pane: &str) -> Option<String> {
+        self.workspaces
+            .iter()
+            .find(|w| {
+                w.tabs.iter().any(|t| {
+                    t.root.as_ref().is_some_and(|r| {
+                        let mut ids = Vec::new();
+                        r.panes(&mut ids);
+                        ids.iter().any(|id| id == pane)
+                    })
+                })
+            })
+            .map(|w| w.id.clone())
+    }
+
+    /// Closes `id` when none of its tabs holds a pane and another workspace remains; returns its
+    /// id when it did. Sessions are not touched: an empty workspace has none.
+    pub fn close_workspace_if_empty(&mut self, id: &str) -> Option<String> {
+        let empty = self
+            .workspaces
+            .iter()
+            .find(|w| w.id == id)
+            .is_some_and(|w| w.tabs.iter().all(|t| t.root.is_none()));
+        (empty && self.workspaces.len() > 1 && self.close_workspace(id).is_ok())
+            .then(|| id.to_owned())
+    }
+
     pub fn close_tab(&mut self, id: &str) -> R<Vec<String>> {
         let (wi, ti) = self
             .workspaces

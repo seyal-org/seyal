@@ -402,7 +402,7 @@ impl Toolbar {
             colors.text,
             true,
         );
-        shape(scene, geometry.tab_strip(), 0.0, colors.bar, NONE);
+        shape(scene, geometry.tab_strip_fill(), 0.0, colors.bar, NONE);
         draw_bottom_margin(scene, geometry.status_line(), colors);
         if app.snapshot_mode {
             for (index, fill) in [[255, 95, 87, 255], [254, 188, 46, 255], [40, 200, 64, 255]]
@@ -753,6 +753,27 @@ pub(super) fn signal_halo(
         } else {
             app.signal_motion(signals, wanted)
         },
+        ..Default::default()
+    });
+}
+
+/// The neutral focus line just inside a state-coloured pane edge, at the one border width.
+pub(super) fn focus_line(scene: &mut UiScene, card: Rect, colors: ChromeColors, color: UiColor) {
+    let border = colors.metrics.border;
+    if card[2] <= 4.0 * border || card[3] <= 4.0 * border {
+        return;
+    }
+    scene.shape(UiShape {
+        rect: [
+            card[0] + border,
+            card[1] + border,
+            card[2] - 2.0 * border,
+            card[3] - 2.0 * border,
+        ],
+        fill: NONE,
+        border: color,
+        border_width: Some(border),
+        radii: [(colors.metrics.pane_radius - border).max(0.0); 4],
         ..Default::default()
     });
 }
@@ -1182,23 +1203,31 @@ mod tests {
     fn every_pane_edge_is_drawn_at_the_one_border_width() {
         use crate::app::appearance::Appearance;
         let colors = Appearance::default().colors(true, false);
-        for status in [None, Some(Status::AwaitingInput), Some(Status::Failed)] {
-            for focused in [false, true] {
-                let mut scene = UiScene::default();
-                let edge = colors.pane_edge(status, focused, PaneSignals::Quiet);
-                card(
-                    &mut scene,
-                    [0.0, 0.0, 100.0, 80.0],
-                    colors,
-                    NONE,
-                    Some(edge),
-                );
-                let shapes = scene.shapes();
-                assert_eq!(shapes.len(), 1);
-                assert_eq!(shapes[0].border_width, Some(colors.metrics.border));
-                assert_eq!(shapes[0].border, edge);
-                // Square by default: no clipped corners where panes meet.
-                assert_eq!(shapes[0].radii, [colors.metrics.pane_radius; 4]);
+        for signals in [PaneSignals::Quiet, PaneSignals::Full] {
+            for status in [None, Some(Status::AwaitingInput), Some(Status::Failed)] {
+                for focused in [false, true] {
+                    let mut scene = UiScene::default();
+                    let edge = colors.pane_edge(status, focused, signals);
+                    card(
+                        &mut scene,
+                        [0.0, 0.0, 100.0, 80.0],
+                        colors,
+                        NONE,
+                        Some(edge),
+                    );
+                    if let Some(line) = colors.focus_line(status, focused, signals) {
+                        focus_line(&mut scene, [0.0, 0.0, 100.0, 80.0], colors, line);
+                    }
+                    let shapes = scene.shapes();
+                    // The card, plus the neutral focus line only for a focused state edge.
+                    assert_eq!(shapes.len(), 1 + usize::from(focused && status.is_some()));
+                    for shape in &shapes {
+                        assert_eq!(shape.border_width, Some(colors.metrics.border));
+                    }
+                    assert_eq!(shapes[0].border, edge);
+                    // Square by default: no clipped corners where panes meet.
+                    assert_eq!(shapes[0].radii, [colors.metrics.pane_radius; 4]);
+                }
             }
         }
         assert_eq!(colors.metrics.pane_radius, 0.0);
