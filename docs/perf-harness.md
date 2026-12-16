@@ -29,3 +29,7 @@ Each result holds metadata (commit, dirty state, OS, CPU, RAM, power, load avera
 **Validation.** `selftest` is deterministic (seeded samples, scripted clock): percentile maths, warm-up separation, 200 repeated runs with no false positive, an injected 15% slowdown detected, 7% not flagged, throughput direction, mismatch refusal, unsupported rows kept. A real-process check of the injected slowdown on a loaded shared machine was noisy (unchanged runs varied 18-21%), which is why baselines need a quiet machine and at least three trials.
 
 **Window trace.** `SEYAL_PERF_TRACE=<file>` makes `seyal-term` write one JSON line per event (`process_start` with wall-clock epoch, `window_visible`, `gpu_ready`, `first_shell_content`, every `present` with its CPU time and, for the next frame after a key press, which may be a blink frame, `key_to_next_present_queued_us`). Unset, it costs nothing. A queued frame is not a displayed frame: do not quote these figures as user-perceived latency without an external capture.
+
+## A/B
+
+`perf-harness.py ab --base TREE --cand TREE [--rounds N --samples N --only LIST --run-args '...']` runs `run` on two built trees, alternating which goes first each round, merges the rounds (a failed round stays visible as INCOMPLETE) and prints the comparison. Report only unless `--fail-on-regression`. `scripts/perf-ui-gate.sh` builds both trees first. An invalid launch records the last trace marks and the stderr tail in the JSON.

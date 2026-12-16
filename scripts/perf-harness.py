@@ -337,7 +337,14 @@ def window_launch(ctx, label="window", args=("--local",), idle=True, before=None
         except OSError:
             problems.append("stderr not captured")
         if problems:
-            invalid.append({"launch": i, "reason": "; ".join(problems)})
+            # Keep what a hang or crash left behind: the last marks and the stderr tail travel with the result.
+            ev = sorted(tr["events"].items(), key=lambda kv: kv[1])
+            try:
+                with open(errfile, errors="replace") as ef:
+                    tail = ef.read()[-400:]
+            except OSError:
+                tail = ""
+            invalid.append({"launch": i, "reason": "; ".join(problems), "marks_us": dict(ev), "stderr_tail": tail})
             continue
         gap = (tr["epoch_ns"] - spawned) / 1e6
         absent = [k for k in marks if k not in tr["events"]]
@@ -635,6 +642,8 @@ def render_compare(rows, mism, threshold):
         return "\n".join(out)
     out += ["", "| metric | unit | base p50 | cand p50 | diff | % | n | noise (cv%) | verdict |", "|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
+        if r.get("verdict", "").startswith("not comparable") and "unsupported" in r.get("verdict", "") + r.get("reason", ""):
+            continue  # a metric neither side measures is not a result
         if "unit" not in r:
             out.append(f"| {r['metric']} | | | | | | | | {r['verdict']}{' (' + r['reason'] + ')' if r.get('reason') else ''} |")
         else:
