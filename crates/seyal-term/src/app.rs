@@ -101,6 +101,8 @@ mod tabstrip;
 #[cfg(test)]
 #[path = "app/ui_tests.rs"]
 mod ui_tests;
+#[path = "update.rs"]
+mod update;
 #[path = "wake.rs"]
 mod wake;
 #[cfg(feature = "embedded")]
