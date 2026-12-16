@@ -53,6 +53,17 @@ impl Status {
     }
 }
 
+/// How much a pane's border and header say about its state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum PaneSignals {
+    /// Only the status in the header.
+    Classic,
+    /// Also an edge and header tint for a pane that needs you or failed, and a top line while
+    /// it works. Nothing moves.
+    #[default]
+    Quiet,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum HeaderDensity {
     #[default]
@@ -113,6 +124,7 @@ pub(super) struct Appearance {
     pub show_process: bool,
     pub show_process_icon: bool,
     pub show_status: bool,
+    pub signals: PaneSignals,
 }
 
 impl Default for Appearance {
@@ -131,6 +143,7 @@ impl Default for Appearance {
             show_process: true,
             show_process_icon: false,
             show_status: true,
+            signals: PaneSignals::Quiet,
         }
     }
 }
@@ -204,6 +217,10 @@ impl Appearance {
             show_process: enabled("ui.show_process", defaults.show_process),
             show_process_icon: enabled("ui.show_process_icon", defaults.show_process_icon),
             show_status: enabled("ui.show_pane_status", defaults.show_status),
+            signals: match text("ui.pane_signals") {
+                Some("classic") => PaneSignals::Classic,
+                _ => PaneSignals::Quiet,
+            },
         }
     }
 
@@ -299,6 +316,49 @@ pub(super) struct ChromeColors {
 impl ChromeColors {
     pub(super) fn workspace_color(self, index: usize) -> UiColor {
         self.workspaces[index % self.workspaces.len()]
+    }
+
+    /// The pane card edge and its width multiple. A pane that needs you or failed shows that
+    /// state (when signals are on); otherwise focus is a neutral, brighter and thicker outline,
+    /// so it never depends on colour. Workspace colour lives on tabs and the sidebar.
+    pub(super) fn pane_edge(
+        self,
+        status: Option<Status>,
+        focused: bool,
+        signals: PaneSignals,
+    ) -> (UiColor, f32) {
+        let weight: f32 = if focused { 2.0 } else { 1.0 };
+        let urgent = match status {
+            Some(Status::AwaitingInput | Status::Approval) if signals == PaneSignals::Quiet => {
+                Some(self.status_color(Status::AwaitingInput))
+            }
+            Some(Status::Failed) if signals == PaneSignals::Quiet => {
+                Some(self.status_color(Status::Failed))
+            }
+            _ => None,
+        };
+        match urgent {
+            Some(color) => (color, if focused { 2.5 } else { 1.5 }),
+            None if focused => (self.text, weight),
+            None => (self.border, weight),
+        }
+    }
+
+    /// The pane header fill: tinted toward the state colour for a pane that needs you or failed.
+    pub(super) fn pane_header_fill(self, status: Option<Status>, signals: PaneSignals) -> UiColor {
+        match status {
+            Some(Status::AwaitingInput | Status::Approval) if signals == PaneSignals::Quiet => {
+                tint(
+                    self.pane_header,
+                    self.status_color(Status::AwaitingInput),
+                    16,
+                )
+            }
+            Some(Status::Failed) if signals == PaneSignals::Quiet => {
+                tint(self.pane_header, self.status_color(Status::Failed), 16)
+            }
+            _ => self.pane_header,
+        }
     }
 
     pub(super) fn workspace_border(self, workspace: UiColor, focused: bool) -> UiColor {
@@ -425,6 +485,75 @@ fn tint(base: UiColor, accent: UiColor, amount: u16) -> UiColor {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn pane_edges_show_urgent_state_and_a_neutral_focus_that_does_not_depend_on_colour() {
+        let colors = Appearance::default().colors(true, false);
+        let quiet = PaneSignals::Quiet;
+        // Unfocused and quiet: the plain border, one weight.
+        assert_eq!(colors.pane_edge(None, false, quiet), (colors.border, 1.0));
+        // Focus is the text colour at double weight: visible without any hue.
+        assert_eq!(colors.pane_edge(None, true, quiet), (colors.text, 2.0));
+        // A pane that needs you or failed shows that state, focused or not.
+        let amber = colors.status_color(Status::AwaitingInput);
+        assert_eq!(
+            colors.pane_edge(Some(Status::Approval), false, quiet).0,
+            amber
+        );
+        assert_eq!(
+            colors.pane_edge(Some(Status::AwaitingInput), true, quiet),
+            (amber, 2.5)
+        );
+        assert_eq!(
+            colors.pane_edge(Some(Status::Failed), false, quiet).0,
+            colors.status_color(Status::Failed)
+        );
+        // Working, done and idle never recolour the edge.
+        for status in [
+            Status::Working,
+            Status::Running,
+            Status::Succeeded,
+            Status::Idle,
+        ] {
+            assert_eq!(
+                colors.pane_edge(Some(status), false, quiet).0,
+                colors.border
+            );
+        }
+        // Classic keeps every edge neutral.
+        let classic = PaneSignals::Classic;
+        assert_eq!(
+            colors.pane_edge(Some(Status::Failed), false, classic).0,
+            colors.border
+        );
+        assert_eq!(
+            colors.pane_header_fill(Some(Status::Failed), classic),
+            colors.pane_header
+        );
+        assert_ne!(
+            colors.pane_header_fill(Some(Status::Failed), quiet),
+            colors.pane_header
+        );
+        assert_eq!(
+            colors.pane_header_fill(Some(Status::Working), quiet),
+            colors.pane_header
+        );
+    }
+
+    #[test]
+    fn pane_signals_default_to_quiet_and_classic_is_selectable() {
+        assert_eq!(
+            Appearance::from_settings(&json!({})).signals,
+            PaneSignals::Quiet
+        );
+        let classic = json!([{"key": "ui.pane_signals", "value": "classic"}]);
+        assert_eq!(
+            Appearance::from_settings(&classic).signals,
+            PaneSignals::Classic
+        );
+        let junk = json!([{"key": "ui.pane_signals", "value": "loud"}]);
+        assert_eq!(Appearance::from_settings(&junk).signals, PaneSignals::Quiet);
+    }
 
     #[test]
     fn appearance_follows_the_system_and_explicit_presets_and_accents_take_precedence() {

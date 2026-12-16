@@ -385,6 +385,12 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.reset_palette_items();
                 app.selected = 0;
                 app.set_overlay(Overlay::Palette);
+            } else if key.eq_ignore_ascii_case("Cmd+Shift+S")
+                || key.eq_ignore_ascii_case("Ctrl+Shift+S")
+            {
+                app.query.clear();
+                app.selected = 0;
+                app.set_overlay(Overlay::Sessions);
             } else if key.eq_ignore_ascii_case("Approval") {
                 app.set_overlay(Overlay::Attention);
             } else if key.eq_ignore_ascii_case("Enter") && app.overlay == Overlay::Palette {

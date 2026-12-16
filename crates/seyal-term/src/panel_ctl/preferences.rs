@@ -57,6 +57,8 @@ pub(super) fn appearance_palette_entries(
         ),
         ("Show Pane Headers", "ui.show_pane_header", json!(true)),
         ("Hide Pane Headers", "ui.show_pane_header", json!(false)),
+        ("Pane Signals: Quiet", "ui.pane_signals", json!("quiet")),
+        ("Pane Signals: Classic", "ui.pane_signals", json!("classic")),
     ]
     .into_iter()
     .map(move |(name, key, value)| {

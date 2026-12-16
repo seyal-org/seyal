@@ -238,7 +238,7 @@ pub(super) fn accessibility_tree(
                 option.set_label(safe_text(
                     &format!(
                         "{} {}",
-                        action["name"].as_str().unwrap_or(""),
+                        super::popover::action_title(action["name"].as_str().unwrap_or("")),
                         action["description"].as_str().unwrap_or("")
                     ),
                     400,
