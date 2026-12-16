@@ -682,7 +682,7 @@ pub const DEFS: &[Def] = &[
         key: "terminal.image_paste",
         kind: Kind::Choice(&["auto", "path", "ctrl_v"]),
         default: || json!("auto"),
-        description: "How to paste images: auto -> path (file path), path -> file path, ctrl_v -> control-V in the terminal",
+        description: "How to paste images: auto -> file path when the clipboard has an image and no text, path -> file path whenever there is an image, ctrl_v -> control-V in the terminal",
     },
 ];
 

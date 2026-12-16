@@ -35,15 +35,17 @@ impl Clipboard for RealClipboard {
 }
 
 pub(crate) fn save_image(image: &ImageData) -> Result<String, String> {
-    let tmpdir = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".to_string());
-    let paste_dir = std::path::Path::new(&tmpdir).join("seyal-paste");
-    std::fs::create_dir_all(&paste_dir)
+    save_image_in(&std::env::temp_dir().join("seyal-paste"), image)
+}
+
+fn save_image_in(paste_dir: &std::path::Path, image: &ImageData) -> Result<String, String> {
+    std::fs::create_dir_all(paste_dir)
         .map_err(|e| format!("Failed to create paste directory: {e}"))?;
 
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&paste_dir, std::fs::Permissions::from_mode(0o700))
+        std::fs::set_permissions(paste_dir, std::fs::Permissions::from_mode(0o700))
             .map_err(|e| format!("Failed to set directory permissions: {e}"))?;
     }
 
@@ -67,6 +69,10 @@ pub(crate) fn save_image(image: &ImageData) -> Result<String, String> {
     writer
         .write_image_data(&image.bytes)
         .map_err(|e| format!("Failed to write PNG data: {e}"))?;
+    // Finish explicitly so a failed write of the closing chunk is an error, not a truncated file.
+    writer
+        .finish()
+        .map_err(|e| format!("Failed to finish PNG: {e}"))?;
 
     filepath
         .to_str()
@@ -139,11 +145,21 @@ mod save_image_tests {
         let bytes: Vec<u8> = (0..width * height)
             .flat_map(|i| [i as u8 * 40, 255 - i as u8 * 40, 7, 255])
             .collect();
-        let path = save_image(&ImageData {
-            width,
-            height,
-            bytes: bytes.clone(),
-        })
+        let dir = std::env::temp_dir().join(format!(
+            "seyal-save-image-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let path = save_image_in(
+            &dir,
+            &ImageData {
+                width,
+                height,
+                bytes: bytes.clone(),
+            },
+        )
         .expect("an RGBA clipboard image saves");
         let mut reader =
             png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).unwrap()))
@@ -151,7 +167,7 @@ mod save_image_tests {
                 .unwrap();
         let mut out = vec![0; reader.output_buffer_size().unwrap()];
         let info = reader.next_frame(&mut out).unwrap();
-        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!((info.width, info.height), (3, 2));
         assert_eq!(info.color_type, png::ColorType::Rgba);
         assert_eq!(&out[..info.buffer_size()], &bytes[..]);

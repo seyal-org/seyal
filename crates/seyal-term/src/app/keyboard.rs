@@ -189,8 +189,11 @@ fn read_paste(
     let mut clipboard = crate::clipboard::RealClipboard;
     let image_paste =
         call("settings.get", json!({"key":"terminal.image_paste"})).unwrap_or_default();
-    if image_paste["value"] != "ctrl_v"
-        && let Ok(image) = clipboard.get_image()
+    let text = clipboard.get_text().ok();
+    if prefer_image(
+        image_paste["value"].as_str().unwrap_or("auto"),
+        text.as_deref().is_some_and(|t| !t.is_empty()),
+    ) && let Ok(image) = clipboard.get_image()
         && let Ok(path) = crate::clipboard::save_image(&image)
     {
         return (
@@ -201,11 +204,22 @@ fn read_paste(
             ),
         );
     }
-    let Ok(text) = clipboard.get_text() else {
+    let Some(text) = text else {
         return (None, Ok(Value::Null));
     };
     let result = seyal_client::bulk::paste(&mut call, session, &text, false);
     (Some(text), result)
+}
+
+/// Whether a paste should send the clipboard image's file path. `ctrl_v` never does (the program
+/// reads the clipboard itself); `path` always does when there is an image; `auto` only when the
+/// clipboard holds no text, because apps that copy cells or rich text put a picture next to it.
+fn prefer_image(mode: &str, has_text: bool) -> bool {
+    match mode {
+        "ctrl_v" => false,
+        "path" => true,
+        _ => !has_text,
+    }
 }
 
 /// Command+Left / Command+Right on macOS belong to the program (start / end of the line), so
@@ -1225,5 +1239,18 @@ impl App {
                 self.terminal_input("session.type_text", json!({"session":session,"text":t}));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod prefer_image_tests {
+    use super::prefer_image;
+
+    #[test]
+    fn auto_pastes_text_when_the_clipboard_has_both() {
+        assert!(prefer_image("auto", false));
+        assert!(!prefer_image("auto", true));
+        assert!(prefer_image("path", true));
+        assert!(!prefer_image("ctrl_v", false));
     }
 }
