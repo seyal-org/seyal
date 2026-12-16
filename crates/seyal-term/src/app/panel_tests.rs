@@ -267,7 +267,7 @@ fn a_reading_of_changes_for_another_pane_or_a_stale_listing_is_ignored() {
 
 #[test]
 fn panel_refresh_waits_for_a_focused_window() {
-    let mut app = panel_app(0);
+    let app = panel_app(0);
     assert!(
         app.panel_refresh_due().is_none(),
         "no window, nothing to refresh for"
