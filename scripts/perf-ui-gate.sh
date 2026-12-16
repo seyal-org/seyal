@@ -2,7 +2,7 @@
 # Qualify a UI change against its base: build both revisions the same way, then measure them interleaved on
 # this machine's real display (docs/performance.md, "UI change qualification"). Report only.
 #   scripts/perf-ui-gate.sh [--base REV] [--cand REV] [--rounds N] [--samples N] [--only LIST] [-- extra ab args]
-# Defaults: base = merge-base of origin/main and the candidate, candidate = HEAD, rounds 4, samples 6,
+# Revisions resolve in the checkout you run it from. Defaults: base = merge-base of origin/main and the candidate, candidate = HEAD, rounds 4, samples 6,
 # workloads window,window_service. Needs the same Zig/SDK setup as `make run`; builds go to
 # worktrees/perf-gate-{base,cand} (git-ignored via .git/info/exclude), never to the working tree.
 set -eu
@@ -22,9 +22,9 @@ while [ $# -gt 0 ]; do
     esac
 done
 git -C "$repo" fetch -q origin main || echo "warning: could not fetch origin/main; the base may be stale" >&2
-cand_sha=$(git -C "$repo" rev-parse "$cand^{commit}")
-[ -n "$base" ] || base=$(git -C "$repo" merge-base origin/main "$cand_sha")
-base_sha=$(git -C "$repo" rev-parse "$base^{commit}")
+cand_sha=$(git rev-parse "$cand^{commit}")
+[ -n "$base" ] || base=$(git merge-base origin/main "$cand_sha")
+base_sha=$(git rev-parse "$base^{commit}")
 
 build() { # name sha
     dir="$repo/worktrees/perf-gate-$1"
@@ -44,5 +44,5 @@ build cand "$cand_sha"
 caffeinate -d -u -w $$ & caf=$!
 trap 'kill $caf 2>/dev/null' EXIT
 trap 'exit 130' INT TERM
-python3 -I "$repo/scripts/perf-harness.py" ab --base "$repo/worktrees/perf-gate-base" --cand "$repo/worktrees/perf-gate-cand" \
+python3 -I "$(cd "$(dirname "$0")" && pwd)/perf-harness.py" ab --base "$repo/worktrees/perf-gate-base" --cand "$repo/worktrees/perf-gate-cand" \
     --rounds "$rounds" --samples "$samples" --only "$only" "$@"
