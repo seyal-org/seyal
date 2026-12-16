@@ -99,12 +99,20 @@ fn left_share(app: &App) -> f32 {
         .rect[2]
 }
 
-/// The centre of the first toolbar control matching `want`, found by probing the title bar.
+/// The bottom of the title bar and the tab strip under it, where the toolbar controls live.
+fn bar_bottom(app: &App) -> f32 {
+    let strip = app.geometry().tab_strip();
+    (strip[1] + strip[3]).max(TITLE_HEIGHT)
+}
+
+/// The centre of the first toolbar control matching `want`, found by probing the title bar and
+/// the tab strip below it.
 fn tool_point(app: &App, want: impl Fn(&Tool) -> bool) -> Point {
     let width = app.geometry().viewport[2];
     let toolbar = Toolbar::new(app, width);
+    let bottom = bar_bottom(app);
     let mut y = 2.0;
-    while y < TITLE_HEIGHT {
+    while y < bottom {
         let mut x = 0.0;
         while x < width {
             if toolbar.hit([x, y]).is_some_and(&want) {
@@ -115,6 +123,22 @@ fn tool_point(app: &App, want: impl Fn(&Tool) -> bool) -> Point {
         y += 2.0;
     }
     panic!("no matching toolbar control");
+}
+
+/// A point on the tab strip that no control covers (the empty part of the bar).
+fn empty_bar_point(app: &App) -> Point {
+    let width = app.geometry().viewport[2];
+    let toolbar = Toolbar::new(app, width);
+    let strip = app.geometry().tab_strip();
+    let y = strip[1] + strip[3] * 0.5;
+    let mut x = width - 2.0;
+    while x > 0.0 {
+        if contains(strip, [x, y]) && toolbar.hit([x, y]).is_none() {
+            return [x, y];
+        }
+        x -= 2.0;
+    }
+    panic!("no empty part of the tab strip");
 }
 
 fn tab_ids(app: &App) -> Vec<String> {
@@ -474,7 +498,8 @@ fn dropping_a_header_on_the_empty_title_bar_moves_the_pane_to_a_new_tab() {
     let tabs = tab_ids(&app).len();
     mv!(app, header_point(&app, &left));
     press(&mut app);
-    mv!(app, [app.geometry().viewport[2] * 0.5, 8.0]);
+    let empty = empty_bar_point(&app);
+    mv!(app, empty);
     assert_eq!(app.drop_preview, Some((String::new(), "newtab".into())));
     release(&mut app);
     app.refresh_layout();
