@@ -688,13 +688,7 @@ impl GpuPainter {
                         self.cluster_cache.insert(key, shaped.clone());
                         shaped
                     };
-                    let fg = if cell.flags & SELECTED != 0 {
-                        selection_colors(bg).1
-                    } else if cell.flags & FAINT != 0 {
-                        faint_fg(cell.fg, cell.bg)
-                    } else {
-                        cell.fg
-                    };
+                    let fg = text_fg(cell, bg);
                     for (slot, shaped) in cluster.iter().take(Self::GLYPHS_PER_CELL).enumerate() {
                         let atlas = match self.glyph_atlas.rasterize(
                             &self.queue,

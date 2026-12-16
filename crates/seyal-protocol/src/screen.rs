@@ -18,6 +18,7 @@ pub const SELECTED: u8 = 32;
 /// A cell that is part of an OSC 8 hyperlink; `Engine::hyperlink_at` has the address.
 pub const HYPERLINK: u8 = 64;
 /// Faint (SGR 2): the foreground is drawn at reduced strength.
+/// Bit 128 is the last free bit of the `u8` flags; a further attribute needs a wider field.
 pub const FAINT: u8 = 128;
 
 /// One grid cell with colours already resolved (inverse and palette applied).

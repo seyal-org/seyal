@@ -155,6 +155,9 @@ fn faint_foreground_is_lighter_on_light_and_darker_on_dark_backgrounds() {
         let faint = make_instance(0, 0, (8.0, 16.0), &cell(FAINT), bg);
         assert_eq!(plain.foreground, rgba(fg, 1.0));
         let dimmed = faint_fg(fg, bg);
+        // The colour the glyph is drawn in is the same shared derivation.
+        assert_eq!(text_fg(&cell(FAINT), bg), dimmed);
+        assert_eq!(text_fg(&cell(0), bg), fg);
         assert_eq!(faint.foreground, rgba(dimmed, 1.0));
         // Closer to the background than the plain foreground, roughly half way.
         let gap = |c: Rgb| luma(c).abs_diff(luma(bg));

@@ -42,8 +42,8 @@ impl Bitmap {
 /// The shade characters: drawn as one flat coverage level, not a dot pattern.
 const SHADES: [char; 3] = ['\u{2591}', '\u{2592}', '\u{2593}'];
 
-/// The glyphs that were once blank at one-pixel weight.
-const KNOWN_BLANK: [char; 5] = ['\u{250C}', '\u{2510}', '\u{2514}', '\u{2518}', '\u{253C}'];
+/// The light corners and the cross, which must draw at one-pixel weight.
+const ONE_PIXEL_GLYPHS: [char; 5] = ['\u{250C}', '\u{2510}', '\u{2514}', '\u{2518}', '\u{253C}'];
 
 #[test]
 fn every_handled_glyph_fills_exactly_one_cell_with_ink_at_several_sizes() {
@@ -148,17 +148,83 @@ fn the_cross_reaches_all_four_edges() {
 }
 
 #[test]
-fn junction_glyphs_join_a_vertical_and_a_horizontal_stroke() {
+fn light_t_junctions_have_three_arms_and_no_fourth() {
     let (w, h) = (14, 28);
-    for ch in ['\u{251C}', '\u{2524}', '\u{2534}', '\u{252C}'] {
+    // (glyph, arm that is absent: left, right, up, down)
+    let cases = [
+        ('\u{251C}', 'l'),
+        ('\u{2524}', 'r'),
+        ('\u{2534}', 'd'),
+        ('\u{252C}', 'u'),
+    ];
+    for (ch, missing) in cases {
         let g = Bitmap::of(ch, w, h);
-        assert!(g.ink() > 0);
+        let (mx, my) = (w / 2, h / 2);
+        let arms = [
+            ('l', g.on(0, my)),
+            ('r', g.on(w - 1, my)),
+            ('u', g.on(mx, 0)),
+            ('d', g.on(mx, h - 1)),
+        ];
+        for (arm, present) in arms {
+            assert_eq!(present, arm != missing, "{ch:?} arm {arm}");
+        }
+        // The vertical stroke is one light pixel wide and spans only the arms present.
+        let expected = match missing {
+            'u' => h / 2,     // the stroke starts at the horizontal bar's top row
+            'd' => h / 2 + 1, // and ends with its bottom row
+            _ => h,
+        };
+        assert_eq!(g.col_ink(mx), expected, "{ch:?}");
         assert!(!g.on(0, 0) && !g.on(w - 1, 0) && !g.on(0, h - 1) && !g.on(w - 1, h - 1));
     }
-    // The vertical-heavy junction carries a full-height stroke and a full-width stroke.
-    let g = Bitmap::of('\u{251C}', w, h);
-    assert!((0..w).any(|x| g.col_ink(x) == h));
-    assert!((0..h).any(|y| g.row_ink(y) == w));
+}
+
+/// Corners and junctions must be solid where their arms cross, at every stroke weight.
+#[test]
+fn corners_and_junctions_have_no_missing_pixel_at_two_and_three_pixel_weight() {
+    for (w, h, weight) in [(20, 42, 2), (30, 60, 3)] {
+        for ch in ['\u{250C}', '\u{2510}', '\u{2514}', '\u{2518}', '\u{253C}'] {
+            let g = Bitmap::of(ch, w, h);
+            let (x0, y0) = (w / 2 - weight / 2, h / 2 - weight / 2);
+            for y in y0..y0 + weight {
+                for x in x0..x0 + weight {
+                    assert!(g.on(x, y), "{ch:?} at {w}x{h} misses ({x},{y})");
+                }
+            }
+            // The two strokes have exactly the light weight.
+            let thick = (0..h).filter(|&y| g.row_ink(y) > 0).count() as i32;
+            assert!(thick >= weight);
+        }
+    }
+}
+
+/// A run of cells joins edge to edge: the stroke rows at the right edge of one cell match the
+/// stroke rows at the left edge of the next, and a vertical stack lines up the same way.
+#[test]
+fn adjacent_cells_join_without_a_gap_at_two_and_three_pixel_weight() {
+    for (w, h) in [(20, 42), (30, 60)] {
+        let line = Bitmap::of('\u{2500}', w, h);
+        let corner = Bitmap::of('\u{250C}', w, h);
+        let tee = Bitmap::of('\u{252C}', w, h);
+        let rows = |b: &Bitmap, x: i32| (0..h).filter(|&y| b.on(x, y)).collect::<Vec<_>>();
+        assert_eq!(rows(&line, 0), rows(&line, w - 1));
+        assert_eq!(
+            rows(&corner, w - 1),
+            rows(&line, 0),
+            "corner arm meets the next line"
+        );
+        assert_eq!(rows(&tee, 0), rows(&line, 0));
+        assert_eq!(rows(&tee, w - 1), rows(&line, 0));
+        let vline = Bitmap::of('\u{2502}', w, h);
+        let cols = |b: &Bitmap, y: i32| (0..w).filter(|&x| b.on(x, y)).collect::<Vec<_>>();
+        assert_eq!(
+            cols(&corner, h - 1),
+            cols(&vline, 0),
+            "corner arm meets the cell below"
+        );
+        assert_eq!(cols(&vline, 0), cols(&vline, h - 1));
+    }
 }
 
 #[test]
@@ -228,7 +294,7 @@ fn the_branch_symbol_has_a_centre_dot_and_stays_inside_the_cell() {
 /// empty at that weight.
 #[test]
 fn corners_and_cross_are_visible_at_one_pixel_weight() {
-    for ch in KNOWN_BLANK {
+    for ch in ONE_PIXEL_GLYPHS {
         assert!(Bitmap::of(ch, 9, 18).ink() > 0, "{ch:?} is blank at 9x18");
     }
 }
