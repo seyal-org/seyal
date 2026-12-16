@@ -729,6 +729,32 @@ fn dragging_across_cells_selects_exactly_that_text() {
 }
 
 #[test]
+fn a_click_with_pointer_jitter_inside_its_cell_selects_nothing() {
+    let mut app = window();
+    let pane = app.views[0].pane.clone();
+    let session = view(&app, &pane).session;
+    type_line(&mut app, "echo jitter-check");
+    wait_for(&mut app, "the echoed line", |a| {
+        screen_text_of(a).matches("jitter-check").count() >= 2
+    });
+    let (col, row) = find_on_screen(&app, &pane, "jitter-check").expect("output row");
+    let point = cell_point(&app, &pane, col + 2, row);
+    mv!(app, point);
+    press(&mut app);
+    // A real click moves a pixel or two between press and release, staying in the same cell.
+    mv!(app, [point[0] + 1.0, point[1] + 1.0]);
+    release(&mut app);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(selection_text(&app, &session), "");
+    // Leaving the cell still starts a drag selection.
+    mv!(app, cell_point(&app, &pane, col + 1, row));
+    press(&mut app);
+    mv!(app, cell_point(&app, &pane, col + 4, row));
+    release(&mut app);
+    expect_selection(&mut app, &session, "itte");
+}
+
+#[test]
 fn clicks_on_different_cells_start_fresh_selections() {
     let mut app = window();
     let pane = app.views[0].pane.clone();
