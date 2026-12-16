@@ -609,7 +609,18 @@ impl App {
             self.force_dirty = true;
         }
         if let Some(session) = &self.selecting {
-            if let Some((x, y)) = self.pointer_cell_for_session(session) {
+            let cell = self.pointer_cell_for_session(session);
+            // A click is not a drag: until the pointer leaves the cell it was pressed in, nothing is
+            // selected, so the one or two pixels a finger or trackpad moves cannot paint that cell.
+            let pressed_here = self
+                .click_to_move
+                .as_ref()
+                .is_some_and(|(held, x, y)| held == session && cell == Some((*x, *y)));
+            if let Some((x, y)) = cell
+                && !pressed_here
+            {
+                // Once it is a drag, releasing in the press cell must not move the shell cursor.
+                self.click_to_move = None;
                 let _ = self.rt.call(
                     "session.select",
                     json!({"session":session,"select":{"Extend":{"x":x,"y":y}}}),
