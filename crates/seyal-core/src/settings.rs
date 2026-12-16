@@ -1031,7 +1031,10 @@ impl Runtime {
                 if CONSENT_KEYS.contains(&d.key) && !crate::access::current().has("approve") {
                     return Err(err(
                         "denied",
-                        format!("{} is the user's opt-in; changing it needs scope approve", d.key),
+                        format!(
+                            "{} is the user's opt-in; changing it needs scope approve",
+                            d.key
+                        ),
                     ));
                 }
                 let _config_gate = a.config.then(crate::userconfig_edit::gate);
