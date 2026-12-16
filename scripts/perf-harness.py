@@ -642,7 +642,7 @@ def render_compare(rows, mism, threshold):
         return "\n".join(out)
     out += ["", "| metric | unit | base p50 | cand p50 | diff | % | n | noise (cv%) | verdict |", "|---|---|---|---|---|---|---|---|---|"]
     for r in rows:
-        if r.get("verdict", "").startswith("not comparable") and "unsupported" in r.get("verdict", "") + r.get("reason", ""):
+        if r.get("verdict", "").startswith("not comparable") and "(unsupported/unsupported)" in r.get("verdict", "") + " (" + r.get("reason", "") + ")":
             continue  # a metric neither side measures is not a result
         if "unit" not in r:
             out.append(f"| {r['metric']} | | | | | | | | {r['verdict']}{' (' + r['reason'] + ')' if r.get('reason') else ''} |")
@@ -699,7 +699,8 @@ def merge_runs(docs):
         if name not in ok:
             out["workloads"][name] = row
     for name, row in ok.items():
-        extra = [{"round_failed": reason} for reason in failures.get(name, [])]
+        # A failed workload has its own row name (e.g. window_launch), so a failure in any round marks every row.
+        extra = [{"round_failed": f"{fname}: {reason}"} for fname, reasons in failures.items() for reason in reasons]
         merged = make_row(name, row["unit"], row["owner"], row["samples"], warm=row["warmup"], note=row.get("note"))
         invalid = row["invalid_samples"] + extra
         if invalid:
@@ -732,6 +733,8 @@ def cmd_ab(a):
                 sys.exit(f"{name} round {r} produced no result:\n{p.stdout[-600:]}\n{p.stderr[-600:]}")
             runs[name].append(json.load(open(f)))
     docs = {n: merge_runs(d) for n, d in runs.items()}
+    if not any(r["status"] == "ok" for d in docs.values() for r in d["workloads"].values()):
+        sys.exit("no workload produced a result in any round; raw: " + out)
     for n, d in docs.items():
         d["meta"]["rounds"] = a.rounds
         d["meta"]["load_1m_before_each_run"] = load
@@ -815,7 +818,9 @@ def selftest():
     r3 = doc([1.0]); r3["workloads"]["lat"] = failed("p", "stalled")
     for order in ([r1, r3], [r3, r1]):
         mm = merge_runs(order)["workloads"]["lat"]
-        check(mm["status"] == "ok" and mm["n"] == 2 and mm["invalid_samples"] == [{"round_failed": "stalled"}], "a failed round neither erases the good ones nor goes unmarked")
+        check(mm["status"] == "ok" and mm["n"] == 2 and mm["invalid_samples"] == [{"round_failed": "lat: stalled"}], "a failed round neither erases the good ones nor goes unmarked")
+    r4 = doc([5.0]); r4["workloads"]["window_launch"] = failed("p", "stalled")
+    check(merge_runs([r1, r4])["workloads"]["lat"]["invalid_samples"] == [{"round_failed": "window_launch: stalled"}], "a failure under another row name still marks the good rows")
     check(merge_runs([r3, r3])["workloads"]["lat"]["status"] == "failed", "all rounds failed stays failed")
     # trace integrity: damaged or compromised traces are reported, never silently counted
     import tempfile
