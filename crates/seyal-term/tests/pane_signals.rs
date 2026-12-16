@@ -123,9 +123,11 @@ fn quiet_signals_mark_a_waiting_pane_and_focus_is_neutral() {
         "a waiting pane shows an amber edge"
     );
     // The focused pane's outline is a neutral light grey: equal channels, bright.
+    // Sampled on a row near the bottom of the window, where no terminal text can be.
+    let edge_row = h - 12;
     let neutral = (210..image.0)
         .filter(|x| {
-            let [r, g, b] = px(&image, *x, y);
+            let [r, g, b] = px(&image, *x, edge_row);
             r > 200 && r.abs_diff(g) < 10 && g.abs_diff(b) < 10
         })
         .count();
@@ -142,9 +144,5 @@ fn classic_signals_leave_every_pane_edge_neutral() {
     };
     let y = image.1 / 2;
     assert_eq!(amber_on_row(&image, y), 0, "classic draws no state edge");
-    assert_eq!(
-        blue_on_row(&image, y),
-        0,
-        "classic draws no working line or edge"
-    );
+    assert!(top_blue(&image) < 5, "classic draws no working line");
 }

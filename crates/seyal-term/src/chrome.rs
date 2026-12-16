@@ -761,13 +761,13 @@ pub(super) fn header(
         && matches!(shown_status, Some(Status::Working | Status::Running))
     {
         // A static line while the program works: it says "busy" without drawing the eye.
-        shape(
-            scene,
-            [x + border, y + border, w - 2.0 * border, 2.0],
-            0.0,
-            colors.status_color(Status::Working),
-            NONE,
-        );
+        let line = shown_status.unwrap_or(Status::Working);
+        scene.shape(UiShape {
+            rect: [x + border, y + border, w - 2.0 * border, 2.0],
+            fill: colors.status_color(line),
+            radii: [radius, radius, 0.0, 0.0],
+            ..Default::default()
+        });
     }
     let pane = app.geometry().pane(view.rect);
     let pointer = app.pane_pointer(view, &pane, app.logical_pointer());
@@ -946,7 +946,7 @@ fn status_chip(
         }
     }
     let word = status.label();
-    let word_width = word.chars().count() as f32 * size * 0.56;
+    let word_width = word.chars().count() as f32 * size * 0.62;
     // The word needs a full text row; a shorter one keeps the ring and glyph only.
     if h >= 13.0 && w - ring - 4.0 >= word_width {
         label(
