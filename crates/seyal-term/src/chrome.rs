@@ -1,6 +1,6 @@
 use super::{
     App, Overlay, PaneView, Value, active_workspace_tabs,
-    appearance::{HeaderDensity, Status},
+    appearance::{HeaderDensity, PaneSignals, Status},
     gpu::{UiColor, UiScene, UiShape, UiText},
     scene::{
         HEADER_HEIGHT, PANE_CONTROL_COUNT, PANE_CONTROL_SIZE, Point, Rect, TITLE_HEIGHT, contains,
@@ -712,16 +712,17 @@ pub(super) fn card(
     bounds: Rect,
     colors: ChromeColors,
     body: UiColor,
-    focus: Option<UiColor>,
+    edge: Option<(UiColor, f32)>,
 ) {
     if bounds[2] <= 0.0 || bounds[3] <= 0.0 {
         return;
     }
+    let (color, weight) = edge.unwrap_or((colors.border, 1.0));
     scene.shape(UiShape {
         rect: bounds,
         fill: body,
-        border: focus.unwrap_or(colors.border),
-        border_width: Some(colors.metrics.border),
+        border: color,
+        border_width: Some(colors.metrics.border * weight),
         radii: [colors.metrics.pane_radius; 4],
         ..Default::default()
     });
@@ -757,12 +758,26 @@ pub(super) fn header(
     let focused = view.pane == app.focused;
     let border = colors.metrics.border.min(w * 0.5).min(h * 0.5);
     let radius = (colors.metrics.pane_radius - border).max(0.0);
+    let signals = appearance.signals;
+    let shown_status = status.filter(|_| appearance.show_status);
     scene.shape(UiShape {
         rect: [x + border, y + border, w - 2.0 * border, h - border],
-        fill: colors.pane_header,
+        fill: colors.pane_header_fill(shown_status, signals),
         radii: [radius, radius, 0.0, 0.0],
         ..Default::default()
     });
+    if signals == PaneSignals::Quiet
+        && matches!(shown_status, Some(Status::Working | Status::Running))
+    {
+        // A static line while the program works: it says "busy" without drawing the eye.
+        shape(
+            scene,
+            [x + border, y + border, w - 2.0 * border, 2.0],
+            0.0,
+            colors.status_color(Status::Working),
+            NONE,
+        );
+    }
     let pane = app.geometry().pane(view.rect);
     let pointer = app.pane_pointer(view, &pane, app.logical_pointer());
     let zoomed = app.zoomed(&view.pane);
@@ -880,6 +895,70 @@ pub(super) fn header(
     );
 }
 
+/// The glyph a status shows inside its ring, so state is never colour alone. A working or
+/// running program shows a filled dot instead (drawn, not a character).
+fn status_glyph(status: Status) -> Option<&'static str> {
+    match status {
+        Status::Working | Status::Running => None,
+        Status::AwaitingInput | Status::Approval => Some("!"),
+        Status::Succeeded | Status::Completed => Some("\u{2713}"),
+        Status::Failed => Some("\u{2715}"),
+        Status::Idle => Some("\u{2013}"),
+    }
+}
+
+/// A ring with a glyph and the status word, left-aligned in `bounds`. Returns the width used.
+/// The word is dropped when it would not fit; the ring and glyph still carry the state.
+fn status_chip(
+    scene: &mut UiScene,
+    bounds: Rect,
+    status: Status,
+    size: f32,
+    colors: ChromeColors,
+) -> f32 {
+    let [x, y, w, h] = bounds;
+    let ring = 13.0_f32.min(h);
+    let color = colors.status_color(status);
+    let top = y + (h - ring) * 0.5;
+    shape(scene, [x, top, ring, ring], ring * 0.5, NONE, color);
+    match status_glyph(status) {
+        Some(glyph) => scene.text(UiText {
+            rect: [x, top, ring, ring],
+            text: glyph.to_owned(),
+            size: 8.5,
+            color,
+            weight: true,
+            align_center: true,
+            ..Default::default()
+        }),
+        None => {
+            let dot = 4.0;
+            shape(
+                scene,
+                [x + (ring - dot) * 0.5, top + (ring - dot) * 0.5, dot, dot],
+                dot * 0.5,
+                color,
+                NONE,
+            );
+        }
+    }
+    let word = status.label();
+    let word_width = word.chars().count() as f32 * size * 0.56;
+    if w - ring - 4.0 >= word_width {
+        label(
+            scene,
+            [x + ring + 4.0, y, word_width + 2.0, h],
+            word,
+            size,
+            color,
+            true,
+        );
+        ring + 4.0 + word_width + 8.0
+    } else {
+        ring + 5.0
+    }
+}
+
 fn pane_detail(
     scene: &mut UiScene,
     bounds: Rect,
@@ -911,33 +990,21 @@ fn pane_detail(
         );
         x += width + 5.0;
     }
-    if let Some(status) = status.filter(|_| right - x >= 6.0 && h >= 6.0) {
-        let size = 6.0;
-        shape(
-            scene,
-            [x, y + (h - size) * 0.5, size, size],
-            size * 0.5,
-            colors.status_color(status),
-            NONE,
-        );
-        x += size + 5.0;
+    if let Some(status) = status.filter(|_| right - x >= 14.0 && h >= 13.0) {
+        x += status_chip(scene, [x, y, right - x, h], status, detail_size, colors);
     }
     if appearance.show_process_icon && process.is_some() && h >= 12.0 && right - x >= 17.0 {
         icon(scene, [x + 7.0, y + h * 0.5], Icon::Terminal, colors.muted);
         x += 17.0;
     }
-    let status = status
-        .filter(|_| appearance.header == HeaderDensity::Detailed)
-        .map(Status::label);
-    let detail = match (process, status) {
-        (Some(process), Some(status)) => std::borrow::Cow::Owned(format!("{process} · {status}")),
-        (Some(text), None) | (None, Some(text)) => std::borrow::Cow::Borrowed(text),
-        (None, None) => return,
+    let detail = match process {
+        Some(text) => text,
+        None => return,
     };
     label(
         scene,
         [x, y, right - x, h],
-        &detail,
+        detail,
         detail_size,
         colors.muted,
         false,

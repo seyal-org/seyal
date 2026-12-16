@@ -97,7 +97,6 @@ impl App {
         let geometry = self.geometry();
         let [_, _, logical_width, logical_height] = geometry.viewport;
         let colors = self.chrome_colors();
-        let pane_focus_color = self.active_workspace_color(colors);
         let mut underlay = UiScene::default();
         let mut chrome = UiScene::default();
         chrome::shape(&mut underlay, geometry.viewport, 0.0, colors.canvas, [0; 4]);
@@ -155,6 +154,10 @@ impl App {
                 pane_transform[3],
             ];
             underlay.set_pane_transform(motion);
+            let metadata = self.panels.pane_metadata(&view.pane);
+            let process = metadata.and_then(|row| row.process.as_deref());
+            let status = metadata.and_then(panels::PaneRow::agent_status);
+            let edge_status = status.filter(|_| self.appearance.show_status);
             chrome::card(
                 &mut underlay,
                 pane.card,
@@ -164,14 +167,15 @@ impl App {
                 } else {
                     snap.screen.background
                 }),
-                Some(colors.workspace_border(pane_focus_color, view.pane == self.focused)),
+                Some(colors.pane_edge(
+                    edge_status,
+                    view.pane == self.focused,
+                    self.appearance.signals,
+                )),
             );
             let model_pane = self.last_layout["model"]["panes"]
                 .as_array()
                 .and_then(|panes| panes.iter().find(|pane| pane["id"] == view.pane));
-            let metadata = self.panels.pane_metadata(&view.pane);
-            let process = metadata.and_then(|row| row.process.as_deref());
-            let status = metadata.and_then(panels::PaneRow::agent_status);
             let cwd = metadata
                 .and_then(|row| row.cwd.as_deref())
                 .or(snap.screen.cwd.as_deref())

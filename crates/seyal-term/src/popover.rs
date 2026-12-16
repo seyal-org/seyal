@@ -282,6 +282,29 @@ pub(super) fn palette_hit(
         .map(|index| first + index)
 }
 
+/// The title a palette row shows. A registry name such as `session.send_text` reads as
+/// "Session · Send text"; the name itself still drives search and is what scripts use. Names
+/// that are already words (presets, sidebar entries) are shown as they are.
+fn action_title(name: &str) -> std::borrow::Cow<'_, str> {
+    if name.contains(' ') || !name.contains('.') {
+        return std::borrow::Cow::Borrowed(name);
+    }
+    let part = |part: &str| {
+        let spaced = part.replace('_', " ");
+        let mut chars = spaced.chars();
+        chars
+            .next()
+            .map(|first| first.to_uppercase().chain(chars).collect::<String>())
+            .unwrap_or_default()
+    };
+    std::borrow::Cow::Owned(
+        name.split('.')
+            .map(part)
+            .collect::<Vec<_>>()
+            .join(" \u{b7} "),
+    )
+}
+
 fn draw_palette(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
     let (panel, first, count, bottom) = palette_layout(app, width, height);
     panel.draw(scene, colors);
@@ -331,7 +354,7 @@ fn draw_palette(app: &App, scene: &mut UiScene, width: f32, height: f32, colors:
         text(
             scene,
             column(label, 0.0, name_width),
-            field(action, "name", ""),
+            action_title(field(action, "name", "")),
             primary,
             14.0,
             true,

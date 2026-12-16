@@ -66,14 +66,19 @@ fn the_palette_lists_actions_and_marks_the_selected_one() {
     app.selected = 1;
     let texts = drawn(&app, 900.0, 600.0);
     assert!(has(&texts, "Actions"));
-    for name in ["pane.split", "tab.create", "pane.close", "does tab.create"] {
+    for name in [
+        "Pane \u{b7} Split",
+        "Tab \u{b7} Create",
+        "Pane \u{b7} Close",
+        "does tab.create",
+    ] {
         assert!(has(&texts, name), "{name} missing from {texts:?}");
     }
     // Only the selected row carries the run hint.
     assert_eq!(texts.iter().filter(|t| *t == "↵").count(), 1);
-    assert!(on_the_same_line(&app, "tab.create", "↵"));
-    assert!(!on_the_same_line(&app, "pane.split", "↵"));
-    assert!(!on_the_same_line(&app, "pane.close", "↵"));
+    assert!(on_the_same_line(&app, "Tab \u{b7} Create", "↵"));
+    assert!(!on_the_same_line(&app, "Pane \u{b7} Split", "↵"));
+    assert!(!on_the_same_line(&app, "Pane \u{b7} Close", "↵"));
     assert!(has(&texts, "↑ ↓  Select     ↵  Run"));
 }
 
@@ -95,19 +100,22 @@ fn a_long_palette_scrolls_so_the_selected_row_stays_visible() {
     app.filtered = actions(&names.iter().map(String::as_str).collect::<Vec<_>>());
     app.selected = 0;
     let top = drawn(&app, 900.0, 600.0);
-    assert!(has(&top, "action.n00"));
-    assert!(!has(&top, "action.n39"));
+    assert!(has(&top, "Action \u{b7} N00"));
+    assert!(!has(&top, "Action \u{b7} N39"));
     app.selected = 39;
     let bottom = drawn(&app, 900.0, 600.0);
-    assert!(has(&bottom, "action.n39"));
-    assert!(!has(&bottom, "action.n00"));
+    assert!(has(&bottom, "Action \u{b7} N39"));
+    assert!(!has(&bottom, "Action \u{b7} N00"));
     // A short window shows fewer rows than a tall one.
     app.selected = 0;
     let short = drawn(&app, 900.0, 260.0)
         .iter()
-        .filter(|t| t.starts_with("action.n"))
+        .filter(|t| t.starts_with("Action \u{b7} N"))
         .count();
-    let tall = top.iter().filter(|t| t.starts_with("action.n")).count();
+    let tall = top
+        .iter()
+        .filter(|t| t.starts_with("Action \u{b7} N"))
+        .count();
     assert!(
         short < tall,
         "{short} rows in a short window, {tall} in a tall one"
@@ -391,4 +399,19 @@ fn rects_helpers_stay_inside_their_parent_and_never_go_negative() {
     let panel = Panel::centered(100.0, 100.0, 640.0, 900.0);
     assert!(panel.rect[0] >= 0.0 && panel.rect[2] <= 100.0 && panel.rect[3] <= 100.0);
     assert_eq!(panel.band(500.0, 30.0)[3], 0.0);
+}
+
+#[test]
+fn palette_rows_read_as_titles_while_the_action_name_stays_searchable() {
+    use super::action_title;
+    assert_eq!(action_title("pane.split"), "Pane \u{b7} Split");
+    assert_eq!(
+        action_title("session.send_text"),
+        "Session \u{b7} Send text"
+    );
+    assert_eq!(action_title("tab.create"), "Tab \u{b7} Create");
+    // Names that are already words are untouched, including presets and punctuation.
+    assert_eq!(action_title("Sidebar: Panes"), "Sidebar: Panes");
+    assert_eq!(action_title("Settings"), "Settings");
+    assert_eq!(action_title(""), "");
 }

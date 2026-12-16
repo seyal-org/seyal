@@ -60,6 +60,10 @@ Use **Show Pane Headers** or **Hide Pane Headers** to set `ui.show_pane_header`.
 Use `ui.show_pane_cwd`, `ui.show_process`,
 `ui.show_pane_status` and `ui.show_process_icon` for directory, foreground executable, agent status,
 and process icon visibility.
+`ui.pane_signals` is `quiet` (default) or `classic`. Quiet marks a pane that needs you or failed with a
+state-coloured edge and header tint, and a static top line while a program works. Classic shows only the
+header status. Either way the header status is a ring with a glyph and the status word, so no state is
+colour alone, and the focused pane has a neutral, double-width outline. Nothing animates.
 Use `ui.text_size`, `ui.sidebar_width`, `ui.sidebar_padding`, `ui.sidebar_spacing`, `ui.pane_padding`,
 `ui.pane_gap`, `ui.border_width`, `ui.corner_radius` and `ui.pane_radius` to adjust the interface.
 Use `term.font_size` to size the terminal text. A program can suppress its own ANSI colours when
