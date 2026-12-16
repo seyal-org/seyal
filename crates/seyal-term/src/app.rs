@@ -14,6 +14,9 @@ mod backend;
 mod bench;
 #[path = "chrome.rs"]
 mod chrome;
+#[cfg(test)]
+#[path = "app/command_tests.rs"]
+mod command_tests;
 #[path = "commands.rs"]
 mod commands;
 #[cfg(test)]
@@ -65,6 +68,9 @@ mod overlays;
 mod palette;
 #[path = "panel_ctl.rs"]
 mod panel_ctl;
+#[cfg(test)]
+#[path = "app/panel_tests.rs"]
+mod panel_tests;
 #[path = "panels.rs"]
 mod panels;
 #[path = "popover.rs"]
