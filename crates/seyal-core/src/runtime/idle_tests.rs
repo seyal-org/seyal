@@ -46,6 +46,23 @@ fn an_agent_started_through_a_link_is_detected_by_its_link_name_and_dropped_with
         sweep(&rt);
         rt.observed_agents.locked().contains_key(&sid)
     });
+    // The agent is first seen between the fork and the exec of the new session, while the
+    // foreground process still runs the host's own executable under the link's name. The exec
+    // that follows legitimately changes the program and costs one more lookup, so the baseline is
+    // taken once the cache holds the executable the link points to.
+    let program = std::fs::canonicalize("/bin/sleep")
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    wait_until("the program the link points to is the one observed", || {
+        sweep(&rt);
+        rt.detect_names
+            .locked()
+            .get(&sid)
+            .is_some_and(|(_, exe, _)| *exe == program)
+    });
     // The same foreground program on the next sweeps costs no more forks.
     let reads = COMM_READS.with(|n| n.get());
     for _ in 0..3 {

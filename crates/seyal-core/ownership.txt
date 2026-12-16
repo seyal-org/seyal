@@ -108,6 +108,7 @@ runtime/embedder.rs kernel
 runtime/specs kernel
 runtime/f19_state_tests.rs kernel
 runtime/call_path_tests.rs kernel
+runtime/idle_tests.rs kernel
 schema.rs kernel
 api_schema.rs kernel
 # adapters: transports and clients of the runtime
