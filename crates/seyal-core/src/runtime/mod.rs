@@ -24,6 +24,8 @@ mod actions;
 mod call;
 #[cfg(test)]
 mod call_path_tests;
+#[cfg(test)]
+mod idle_tests;
 pub mod capability;
 pub(crate) mod embedder;
 #[cfg(test)]
@@ -946,16 +948,18 @@ impl Runtime {
 
         let manifest = self.x_inner(|i| i.manifest.active.clone());
         let sessions: Vec<String> = self.sessions.locked().keys().cloned().collect();
-        let table = crate::agents::discover::process_table();
         let mut detected: HashMap<String, String> = HashMap::new();
 
         for sid in sessions {
             if let Ok(s) = self.get(&sid) {
                 let (_, fg_pid) = s.pids();
+                // The foreground process group's leader, asked of the kernel: no `ps`, no process table.
                 if let Some(fg) = fg_pid
-                    && let Some(proc) = table.iter().find(|p| p.pid == fg)
+                    && let Some(comm) = u32::try_from(fg)
+                        .ok()
+                        .and_then(|pid| crate::platform::process::foreground_executable(pid, pid))
                 {
-                    let proc_name = crate::agents::discover::base(&proc.comm);
+                    let proc_name = crate::agents::discover::base(&comm);
                     for (kind, km) in &manifest.manifest.kinds {
                         if km.process_names.contains(&proc_name) {
                             let agent_name = format!("{}-{:x}", kind, fg as u32);
