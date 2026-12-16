@@ -393,7 +393,8 @@ fn a_failed_check_is_a_toast_and_leaves_an_earlier_offer_alone() {
         "Update check failed: the release server did not answer in time"
     );
     assert_eq!(
-        app.update_notice, None,
-        "a stale offer is not kept after a failed check"
+        app.update_notice.as_deref(),
+        Some("old"),
+        "a failed check says nothing about an offer already shown"
     );
 }
