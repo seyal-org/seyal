@@ -85,6 +85,23 @@ pub fn base_pid_matches_kind(kind: &str, pid: i32, manifest: &super::manifest::M
 }
 
 impl Runtime {
+    /// The argv that launches `kind` with no explicit argv: the active manifest's `command` when it
+    /// names one (so a user-defined agent starts like a built-in one), else the built-in default.
+    pub(crate) fn launch_command(&self, kind: &str) -> Option<Vec<String>> {
+        self.x_inner(|i| {
+            i.manifest
+                .active
+                .manifest
+                .kinds
+                .get(kind)
+                .map(|k| k.command.clone())
+                .filter(|c| !c.is_empty())
+        })
+        .or_else(|| {
+            crate::agent::command_for(kind).map(|c| c.iter().map(|s| s.to_string()).collect())
+        })
+    }
+
     pub(crate) fn discover_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
             "agent.discover" => self.x_discover(p),

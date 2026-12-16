@@ -140,3 +140,19 @@ fn inventory_lists_manifest_defined_agents_and_bob_without_claiming_qualificatio
         "no kind is qualified by an inventory"
     );
 }
+
+#[test]
+fn a_manifest_defined_agent_starts_from_its_command_without_argv() {
+    let r = Runtime::new();
+    assert_eq!(
+        code(&r, "agent.start", json!({"name": "m0", "kind": "customx"})),
+        "invalid_params",
+        "an unknown kind needs an argv until a manifest names its command"
+    );
+    ok(&r, "agent.manifest_load", json!({"json": CUSTOM}));
+    ok(&r, "agent.start", json!({"name": "m1", "kind": "customx"}));
+    until("customx is running", 15, || {
+        (state(&r, "m1") != "done").then_some(())
+    });
+    ok(&r, "agent.close", json!({"agent": "m1"}));
+}

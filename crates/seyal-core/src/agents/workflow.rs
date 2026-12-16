@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::{Attempt, Fan, HUMAN_GRACE, Mail, Queued, now_ms, req_str, sanitize};
 use crate::{
-    agent::{command_for, valid_name},
+    agent::valid_name,
     runtime::{CallResult, Runtime, err},
     vcs,
 };
@@ -497,7 +497,7 @@ impl Runtime {
                 argv = Some(a);
                 options = o;
             }
-            if argv.is_none() && command_for(kind).is_none() {
+            if argv.is_none() && self.launch_command(kind).is_none() {
                 return Err(err(
                     "invalid_params",
                     format!("attempt {i}: unknown kind {kind}; give argv"),
@@ -690,11 +690,8 @@ impl Runtime {
                     })
             })
             .ok_or("no attempt")?;
-        let inner: Vec<String> = argv.unwrap_or_else(|| {
-            command_for(&kind)
-                .map(|c| c.iter().map(|s| s.to_string()).collect())
-                .unwrap_or_default()
-        });
+        let inner: Vec<String> =
+            argv.unwrap_or_else(|| self.launch_command(&kind).unwrap_or_default());
         // Each attempt runs inside its own worktree.
         let mut wrapped: Vec<String> = vec![
             "sh".into(),

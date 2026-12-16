@@ -17,7 +17,7 @@ Run: `scripts/test.sh --locked -p seyal-core --test agent_conformance` (add `--n
 | bob | built in launch command only | approval, exit | not recorded | blocked: needs signed-in Bob Shell >= 2.1.0 (see tasks/agents-bob.md); no detection rules or capabilities until its screens and hooks are recorded |
 | customx | manifest only (proves extensibility) | approval, exit, inventory | n/a | n/a (stand-in) |
 
-Capability levels (#7): terminal-compatible, detected, lifecycle-integrated, orchestratable. No kind above is claimed beyond what its live column shows; `integration.inventory` reports `qualified: false` for all of them, and now also lists every manifest-defined kind that names a `command`.
+Capability levels (#7): terminal-compatible, detected, lifecycle-integrated, orchestratable. No kind above is claimed beyond what its live column shows; `integration.inventory` reports `qualified: false` for all of them, and lists every manifest-defined kind that names a `command`. A kind's launch command comes from the active manifest first (`Runtime::launch_command`), then the built-in default, so a user-defined agent starts with `agent.start {kind}` and no argv, and a manifest override of a built-in command is honoured by start, fan-out and the inventory.
 
 ## Not yet run (blocked, not passed)
 

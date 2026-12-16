@@ -452,7 +452,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let mut entries: Vec<(String, &'static str, Option<String>)> = KINDS
                 .iter()
                 .map(|k| {
-                    let exe = crate::agent::command_for(k).map(|c| c[0].to_string());
+                    let exe = rt.launch_command(k).map(|c| c[0].clone());
                     (k.to_string(), "builtin", exe)
                 })
                 .collect();

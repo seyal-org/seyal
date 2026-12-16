@@ -774,8 +774,7 @@ impl Runtime {
         });
         let launch: Option<Vec<String>> = match (&explicit, p["resume"].is_null()) {
             (Some(v), _) if !v.is_empty() => Some(v.clone()),
-            (_, true) => crate::agent::command_for(p["kind"].as_str().unwrap_or(""))
-                .map(|c| c.iter().map(|s| s.to_string()).collect()),
+            (_, true) => self.launch_command(p["kind"].as_str().unwrap_or("")),
             _ => None,
         };
         if let Some(argv) = &launch {

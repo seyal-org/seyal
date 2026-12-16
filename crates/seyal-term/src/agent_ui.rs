@@ -19,7 +19,7 @@ const START_TAB: &str = "agent.start_tab";
 const START_SPLIT: &str = "agent.start_split";
 const START_AUTO: &str = "agent.start_auto";
 const HANDOVER_TO: &str = "agent.handover_to";
-const KINDS: &str = "claude|codex|gemini|opencode|amp|pi|droid|copilot";
+const KINDS: &str = "claude|codex|gemini|opencode|amp|pi|droid|copilot|bob";
 
 /// Entries added to the palette beside the registry's own actions.
 pub(super) fn palette_entries() -> Vec<Value> {
