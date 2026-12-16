@@ -6,10 +6,10 @@
 //! set only the state directory is readable.
 
 use std::{
-    ffi::{CString, OsStr},
+    ffi::OsStr,
     fs::File,
     os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
+        fd::{AsFd, BorrowedFd, OwnedFd},
         unix::ffi::OsStrExt,
     },
     path::{Component, Path, PathBuf},
@@ -21,25 +21,14 @@ use crate::{
 };
 
 /// `openat(2)` of one name below an open directory, never following a symlink in that name.
-fn open_at(dir: RawFd, name: &OsStr, flags: i32, mode: u32) -> std::io::Result<OwnedFd> {
-    let c = CString::new(name.as_bytes())
-        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
-    // SAFETY: `dir` is an open directory descriptor that outlives the call, `c` is a valid
-    // NUL-terminated string, and the flags and mode are plain integers.
-    let fd = unsafe {
-        libc::openat(
-            dir,
-            c.as_ptr(),
-            flags | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-            mode as libc::c_uint,
-        )
-    };
-    if fd < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: `fd` was just returned by a successful openat, so it is open and owned by nobody
-    // else.
-    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+fn open_at(dir: BorrowedFd<'_>, name: &OsStr, flags: i32, mode: u32) -> std::io::Result<OwnedFd> {
+    use rustix::fs::{Mode, OFlags, RawMode, openat};
+    Ok(openat(
+        dir,
+        name,
+        OFlags::from_bits_retain((flags | libc::O_NOFOLLOW | libc::O_CLOEXEC) as _),
+        Mode::from_bits_truncate(mode as RawMode),
+    )?)
 }
 
 /// Opens `rel` below the directory `root`, one component at a time, each opened with
@@ -60,10 +49,10 @@ fn open_below(root: &Path, rel: &Path, last_flags: i32, mode: u32) -> std::io::R
     };
     let mut cur: Option<OwnedFd> = None;
     for d in dirs {
-        let at = cur.as_ref().map_or(rootfd.as_raw_fd(), |f| f.as_raw_fd());
+        let at = cur.as_ref().map_or(rootfd.as_fd(), |f| f.as_fd());
         cur = Some(open_at(at, d, libc::O_RDONLY | libc::O_DIRECTORY, 0)?);
     }
-    let at = cur.as_ref().map_or(rootfd.as_raw_fd(), |f| f.as_raw_fd());
+    let at = cur.as_ref().map_or(rootfd.as_fd(), |f| f.as_fd());
     open_at(at, last, last_flags, mode)
 }
 
@@ -74,60 +63,31 @@ pub struct DirRow {
     pub size: Option<u64>,
 }
 
-/// Lists the directory `dir` is open on, reading the descriptor itself (`fdopendir` on a duplicate,
+/// Lists the directory `dir` is open on, reading the descriptor itself (a directory stream on it,
 /// `fstatat` without following links), never the path: whatever the path now names, this is the
 /// directory that was checked. At most `max` entries.
 pub fn list_held(dir: &File, max: usize) -> std::io::Result<Vec<DirRow>> {
-    // SAFETY: `dir` is an open descriptor for the duration of the call; dup returns a new
-    // descriptor we own, or -1.
-    let fd = unsafe { libc::dup(dir.as_raw_fd()) };
-    if fd < 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: `fd` is a valid directory descriptor we own; on success the DIR takes it over
-    // (closedir closes it), on failure we close it ourselves below.
-    let d = unsafe { libc::fdopendir(fd) };
-    if d.is_null() {
-        let e = std::io::Error::last_os_error();
-        // SAFETY: fdopendir failed, so `fd` is still ours and open.
-        unsafe { libc::close(fd) };
-        return Err(e);
-    }
-    let dirfd = {
-        // SAFETY: `d` is the valid DIR returned above.
-        unsafe { libc::dirfd(d) }
-    };
+    use rustix::fs::{AtFlags, Dir, FileType, statat};
+    let mut stream = Dir::read_from(dir)?;
     let mut rows = vec![];
-    loop {
-        if rows.len() >= max {
+    while rows.len() < max {
+        // The end of the directory or an error stops the listing.
+        let Some(Ok(ent)) = stream.next() else {
             break;
-        }
-        // SAFETY: `d` is a valid open DIR; readdir returns null at the end or on error, else a
-        // pointer valid until the next readdir/closedir call, which we copy out of at once.
-        let ent = unsafe { libc::readdir(d) };
-        if ent.is_null() {
-            break;
-        }
-        // SAFETY: a non-null dirent from readdir holds a NUL-terminated d_name.
-        let name = unsafe { std::ffi::CStr::from_ptr((*ent).d_name.as_ptr()) }.to_owned();
-        let bytes = name.as_bytes();
+        };
+        let name = ent.file_name();
+        let bytes = name.to_bytes();
         if bytes == b"." || bytes == b".." {
             continue;
         }
-        // SAFETY: an all-zero `stat` is a valid value (plain integers).
-        let mut st: libc::stat = unsafe { std::mem::zeroed() };
-        // SAFETY: `st` is a valid out-parameter; `dirfd` is open while `d` is; `name` is
-        // NUL-terminated.
-        let rc = unsafe { libc::fstatat(dirfd, name.as_ptr(), &mut st, libc::AT_SYMLINK_NOFOLLOW) };
-        let (kind, size) = if rc != 0 {
-            ("other", None)
-        } else {
-            match st.st_mode & libc::S_IFMT {
-                libc::S_IFREG => ("file", Some(st.st_size as u64)),
-                libc::S_IFDIR => ("dir", None),
-                libc::S_IFLNK => ("symlink", None),
+        let (kind, size) = match statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Err(_) => ("other", None),
+            Ok(st) => match FileType::from_raw_mode(st.st_mode) {
+                FileType::RegularFile => ("file", Some(st.st_size as u64)),
+                FileType::Directory => ("dir", None),
+                FileType::Symlink => ("symlink", None),
                 _ => ("other", None),
-            }
+            },
         };
         rows.push(DirRow {
             name: OsStr::from_bytes(bytes).to_owned(),
@@ -135,8 +95,6 @@ pub fn list_held(dir: &File, max: usize) -> std::io::Result<Vec<DirRow>> {
             size,
         });
     }
-    // SAFETY: `d` is the open DIR from fdopendir and is not used again.
-    unsafe { libc::closedir(d) };
     rows.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(rows)
 }
@@ -422,28 +380,15 @@ impl Runtime {
         let Ok(held) = open_below_dir(&canon) else {
             return false;
         };
-        let Ok(c) = CString::new(name.as_bytes()) else {
-            return false;
+        use rustix::fs::{AtFlags, FileType, statat, unlinkat};
+        let st = match statat(&held, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(st) => st,
+            Err(e) => return std::io::Error::from(e).kind() == std::io::ErrorKind::NotFound,
         };
-        // SAFETY: `held` is an open directory descriptor; `c` is NUL-terminated, a single name.
-        let mut st: libc::stat = unsafe { std::mem::zeroed() };
-        // SAFETY: as above; `st` is a valid out-pointer.
-        let rc = unsafe {
-            libc::fstatat(
-                held.as_raw_fd(),
-                c.as_ptr(),
-                &mut st,
-                libc::AT_SYMLINK_NOFOLLOW,
-            )
-        };
-        if rc != 0 {
-            return std::io::Error::last_os_error().kind() == std::io::ErrorKind::NotFound;
-        }
-        if st.st_mode & libc::S_IFMT != libc::S_IFREG {
+        if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
             return false;
         }
-        // SAFETY: as above.
-        unsafe { libc::unlinkat(held.as_raw_fd(), c.as_ptr(), 0) == 0 }
+        unlinkat(&held, name, AtFlags::empty()).is_ok()
     }
 
     /// The canonical path of an existing `path` that lies inside an authorized root.
@@ -607,19 +552,8 @@ impl Runtime {
             self.refuse_writable_identity(&dest)?;
         }
         let held = self.open_dir_in(&dir.to_string_lossy(), &self.read_roots())?;
-        let (ca, cb) = (
-            CString::new(a.as_bytes()).map_err(|_| err("invalid_params", "bad name"))?,
-            CString::new(b.as_bytes()).map_err(|_| err("invalid_params", "bad name"))?,
-        );
-        // SAFETY: `held` is an open directory descriptor for the call; both names are valid
-        // NUL-terminated strings without slashes (file names of one directory).
-        let rc =
-            unsafe { libc::renameat(held.as_raw_fd(), ca.as_ptr(), held.as_raw_fd(), cb.as_ptr()) };
-        if rc == 0 {
-            Ok(())
-        } else {
-            Err(err("io", std::io::Error::last_os_error().to_string()))
-        }
+        rustix::fs::renameat(&held, a, &held, b)
+            .map_err(|e| err("io", std::io::Error::from(e).to_string()))
     }
 
     /// The path to create for `path`: its directory must exist inside an authorized root and the

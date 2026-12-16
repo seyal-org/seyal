@@ -11,9 +11,10 @@
 
 use crate::sync::LockExt;
 use std::{
-    io::{Read, Write},
+    io::{IoSlice, IoSliceMut, Read, Write},
+    mem::MaybeUninit,
     os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd, RawFd},
+        fd::{BorrowedFd, OwnedFd},
         unix::{
             fs::MetadataExt,
             net::{UnixListener, UnixStream},
@@ -104,88 +105,53 @@ pub fn replay(s: &Screen) -> String {
     o
 }
 
-fn send_with_fds(sock: &UnixStream, data: &[u8], fds: &[RawFd]) -> std::io::Result<()> {
-    let bytes = std::mem::size_of_val(fds);
-    // SAFETY: CMSG_SPACE/CMSG_LEN are pure size computations.
-    let (space, len) = unsafe { (libc::CMSG_SPACE(bytes as u32), libc::CMSG_LEN(bytes as u32)) };
-    // u64 storage keeps the control buffer aligned for cmsghdr.
-    let mut cbuf = vec![0u64; (space as usize).div_ceil(8)];
-    let mut iov = libc::iovec {
-        iov_base: data.as_ptr() as *mut _,
-        iov_len: data.len(),
-    };
-    // SAFETY: all-zero is a valid msghdr; the fields set below point at buffers that outlive the
-    // sendmsg call; the cmsg header is written inside `cbuf`, which holds `space` bytes, and the
-    // descriptors are copied into its data area of `bytes` bytes.
-    let n = unsafe {
-        let mut msg: libc::msghdr = std::mem::zeroed();
-        msg.msg_iov = &mut iov;
-        msg.msg_iovlen = 1;
-        msg.msg_control = cbuf.as_mut_ptr().cast();
-        msg.msg_controllen = space as _;
-        let c = libc::CMSG_FIRSTHDR(&msg);
-        (*c).cmsg_level = libc::SOL_SOCKET;
-        (*c).cmsg_type = libc::SCM_RIGHTS;
-        (*c).cmsg_len = len as _;
-        std::ptr::copy_nonoverlapping(fds.as_ptr().cast::<u8>(), libc::CMSG_DATA(c), bytes);
-        libc::sendmsg(sock.as_raw_fd(), &msg, 0)
-    };
-    if n < 0 {
-        return Err(std::io::Error::last_os_error());
+fn send_with_fds(sock: &UnixStream, data: &[u8], fds: &[BorrowedFd<'_>]) -> std::io::Result<()> {
+    use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
+    let mut space = vec![MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(fds.len()))];
+    let mut control = SendAncillaryBuffer::new(&mut space);
+    if !control.push(SendAncillaryMessage::ScmRights(fds)) {
+        return Err(std::io::Error::other(
+            "descriptors do not fit the control buffer",
+        ));
     }
-    if n as usize != data.len() {
+    let n = sendmsg(
+        sock,
+        &[IoSlice::new(data)],
+        &mut control,
+        SendFlags::empty(),
+    )?;
+    if n != data.len() {
         return Err(std::io::Error::other("short sendmsg"));
     }
     Ok(())
 }
 
 fn recv_with_fds(sock: &UnixStream, buf: &mut [u8]) -> std::io::Result<(usize, Vec<OwnedFd>)> {
-    // SAFETY: pure size computation.
-    let space = unsafe { libc::CMSG_SPACE((MAX_FDS * std::mem::size_of::<RawFd>()) as u32) };
-    let mut cbuf = vec![0u64; (space as usize).div_ceil(8)];
-    let mut iov = libc::iovec {
-        iov_base: buf.as_mut_ptr().cast(),
-        iov_len: buf.len(),
-    };
+    use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, recvmsg};
+    let mut space = vec![MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(MAX_FDS))];
+    let mut control = RecvAncillaryBuffer::new(&mut space);
+    // Linux closes the received descriptors on exec atomically; elsewhere the `fcntl_setfd`
+    // below does it a moment later (a fork in between could inherit one).
+    #[cfg(target_os = "linux")]
+    let recv_flags = RecvFlags::CMSG_CLOEXEC;
+    #[cfg(not(target_os = "linux"))]
+    let recv_flags = RecvFlags::empty();
+    let got = recvmsg(sock, &mut [IoSliceMut::new(buf)], &mut control, recv_flags)?;
     let mut fds = vec![];
-    // SAFETY: as in send; the kernel fills `cbuf`; every SCM_RIGHTS descriptor it installed is
-    // wrapped in an OwnedFd exactly once, so each is closed on every path.
-    let (n, flags) = unsafe {
-        let mut msg: libc::msghdr = std::mem::zeroed();
-        msg.msg_iov = &mut iov;
-        msg.msg_iovlen = 1;
-        msg.msg_control = cbuf.as_mut_ptr().cast();
-        msg.msg_controllen = space as _;
-        // Linux closes the received descriptors on exec atomically; elsewhere the fcntl below
-        // does it a moment later (a fork in between could inherit one).
-        #[cfg(target_os = "linux")]
-        let recv_flags = libc::MSG_CMSG_CLOEXEC;
-        #[cfg(not(target_os = "linux"))]
-        let recv_flags = 0;
-        let n = libc::recvmsg(sock.as_raw_fd(), &mut msg, recv_flags);
-        if n < 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        let mut c = libc::CMSG_FIRSTHDR(&msg);
-        while !c.is_null() {
-            if (*c).cmsg_level == libc::SOL_SOCKET && (*c).cmsg_type == libc::SCM_RIGHTS {
-                let count = ((*c).cmsg_len as usize - libc::CMSG_LEN(0) as usize)
-                    / std::mem::size_of::<RawFd>();
-                let data = libc::CMSG_DATA(c).cast::<RawFd>();
-                for i in 0..count {
-                    let fd = std::ptr::read_unaligned(data.add(i));
-                    libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
-                    fds.push(OwnedFd::from_raw_fd(fd));
-                }
+    // Every SCM_RIGHTS descriptor the kernel installed arrives as an `OwnedFd`, so each is closed
+    // on every path.
+    for message in control.drain() {
+        if let RecvAncillaryMessage::ScmRights(received) = message {
+            for fd in received {
+                let _ = rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC);
+                fds.push(fd);
             }
-            c = libc::CMSG_NXTHDR(&msg, c);
         }
-        (n as usize, msg.msg_flags)
-    };
-    if flags & libc::MSG_CTRUNC != 0 {
+    }
+    if got.flags.contains(ReturnFlags::CTRUNC) {
         return Err(std::io::Error::other("descriptors were truncated"));
     }
-    Ok((n, fds))
+    Ok((got.bytes, fds))
 }
 
 fn write_msg(s: &mut UnixStream, v: &Value) -> std::io::Result<()> {
@@ -217,8 +183,7 @@ fn bad(m: impl Into<String>) -> ErrorBody {
 /// group or others.
 fn check_exe(p: &Path) -> Result<(), ErrorBody> {
     let m = std::fs::metadata(p).map_err(|e| bad(format!("{}: {e}", p.display())))?;
-    // SAFETY: getuid has no preconditions.
-    let me = unsafe { libc::getuid() };
+    let me = crate::platform::sys::uid();
     if !p.is_absolute()
         || !m.is_file()
         || m.uid() != me
@@ -369,8 +334,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     let _ = conn.set_nonblocking(false);
     let _ = conn.set_read_timeout(Some(STEP));
     let _ = conn.set_write_timeout(Some(STEP));
-    // SAFETY: getuid has no preconditions.
-    if crate::peer::peer_uid_of(&conn) != Some(unsafe { libc::getuid() }) {
+    if crate::peer::peer_uid_of(&conn) != Some(crate::platform::sys::uid()) {
         return Err(abort(&mut child, "handoff peer is another user".into()));
     }
     let body = serde_json::to_vec(
@@ -379,7 +343,13 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     )
     .map_err(|e| bad(e.to_string()))?;
     let go: Result<(), String> = (|| {
-        send_with_fds(&conn, &(body.len() as u32).to_be_bytes(), &parts)
+        // SAFETY: each descriptor is a session's PTY master; the sessions are held in `live`,
+        // which outlives this closure, so none can be closed while it is borrowed here.
+        let borrowed: Vec<BorrowedFd<'_>> = parts
+            .iter()
+            .map(|fd| unsafe { BorrowedFd::borrow_raw(*fd) })
+            .collect();
+        send_with_fds(&conn, &(body.len() as u32).to_be_bytes(), &borrowed)
             .map_err(|e| e.to_string())?;
         conn.write_all(&body).map_err(|e| e.to_string())?;
         let r = read_msg(&mut conn).map_err(|e| format!("no answer from successor: {e}"))?;
@@ -481,13 +451,13 @@ pub fn adopt(rt: &Arc<Runtime>, hs: &Path) -> Result<UnixStream, String> {
             s["cols"].as_u64().unwrap_or(0) as u16,
             s["rows"].as_u64().unwrap_or(0) as u16,
         );
-        // SAFETY: isatty and kill(…, 0) only inspect a valid descriptor / existence.
         let ok = !id.is_empty()
             && id.len() <= 128
             && pid > 1
             && cols > 0
             && rows > 0
-            && unsafe { libc::isatty(fd.as_raw_fd()) == 1 && libc::kill(pid, 0) == 0 };
+            && rustix::termios::isatty(&fd)
+            && crate::platform::sys::exists(pid);
         if !ok {
             return Err(fail(
                 &mut conn,

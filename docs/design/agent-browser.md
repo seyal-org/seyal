@@ -37,7 +37,7 @@ WebDriver BiDi (Firefox) is the future second backend; it fits behind the same a
 
 ## Design
 
-The engine is its own crate, `seyal-browser` (depends only on `libc` and `serde_json`, no other
+The engine is its own crate, `seyal-browser` (depends only on `libc`, `rustix` and `serde_json`, no other
 Seyal crate, builds and tests alone; checked by `scripts/check-independence.sh` and
 `scripts/check-boundaries.py`). Core adds only what is Core's in `crates/seyal-core/src/browser.rs`. A
 separate crate keeps the browser movable and testable apart from the runtime, and makes the line
