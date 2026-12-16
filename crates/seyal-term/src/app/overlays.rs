@@ -77,12 +77,11 @@ impl App {
             return;
         };
         let initial = workspace["color"].as_str().unwrap_or_default().to_owned();
-        self.ask_sidebar_name(
-            "workspace.defaults",
-            "color",
-            json!({"workspace":id,"color":"","config":!self.snapshot_mode}),
-            initial,
-        );
+        let mut params = json!({"workspace":id,"color":""});
+        if !self.snapshot_mode && self.action_accepts_param("workspace.defaults", "config") {
+            params["config"] = json!(true);
+        }
+        self.ask_sidebar_name("workspace.defaults", "color", params, initial);
         self.param_fields[0].optional = true;
     }
 
