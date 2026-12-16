@@ -592,3 +592,51 @@ fn the_tab_strip_and_toolbar_list_only_the_selected_workspaces_tabs() {
         .collect();
     assert_eq!(ids, ["a1", "a2"]);
 }
+
+#[test]
+fn signal_motion_is_bounded_and_needs_full_signals_and_allowed_motion() {
+    use crate::app::gpu::Motion;
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.animations = true;
+    app.reduced_motion = false;
+    app.os_reduced_motion = false;
+    app.os_high_contrast = false;
+    app.signal_budget.set(App::SIGNAL_MOTION_PANES);
+    // Quiet and classic never animate, and do not mark the frame as animating.
+    assert_eq!(
+        app.signal_motion(PaneSignals::Quiet, Motion::Sweep),
+        Motion::None
+    );
+    assert!(!app.signal_animating.get());
+    // Full animates up to the budget, then stands still.
+    for _ in 0..App::SIGNAL_MOTION_PANES {
+        assert_eq!(
+            app.signal_motion(PaneSignals::Full, Motion::Pulse),
+            Motion::Pulse
+        );
+    }
+    assert_eq!(
+        app.signal_motion(PaneSignals::Full, Motion::Pulse),
+        Motion::None
+    );
+    assert!(app.signal_animating.get());
+    // Reduced motion turns it all off, and an unfocused or hidden window draws no frames.
+    app.signal_budget.set(App::SIGNAL_MOTION_PANES);
+    app.reduced_motion = true;
+    assert_eq!(
+        app.signal_motion(PaneSignals::Full, Motion::Pulse),
+        Motion::None
+    );
+    app.reduced_motion = false;
+    app.window_focused = true;
+    app.window_occluded = false;
+    assert!(app.signal_frames_due());
+    app.window_focused = false;
+    assert!(!app.signal_frames_due());
+    app.window_focused = true;
+    app.window_occluded = true;
+    assert!(!app.signal_frames_due());
+    // With nothing animating the clock holds still.
+    app.signal_animating.set(false);
+    assert_eq!(app.signal_clock(), 0.0);
+}

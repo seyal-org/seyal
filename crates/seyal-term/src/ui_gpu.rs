@@ -20,6 +20,17 @@ pub(crate) struct UiShape {
     pub radii: [f32; 4],
     /// Shadow blur in logical pixels. Zero disables the shadow.
     pub shadow: f32,
+    /// Time-driven modulation done on the GPU from the frame clock, so an idle scene costs no
+    /// rebuild: a light sweeping along the shape, or a slow pulse of its alpha.
+    pub motion: Motion,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub(crate) enum Motion {
+    #[default]
+    None,
+    Sweep,
+    Pulse,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -172,7 +183,8 @@ struct Instance {
     pane_transform: [f32; 4],
     // Border thickness, shadow sigma, popover travel (physical pixels).
     style: [f32; 3],
-    // 0: rounded rect, 1: coverage glyph, 2: color glyph, 3: solid caret.
+    // 0: rounded rect, 1: coverage glyph, 2: color glyph, 3: solid caret, 4: rounded rect with a
+    // sweeping light, 5: rounded rect with a pulsing alpha.
     kind: u32,
     layer: u32,
 }
@@ -190,6 +202,11 @@ impl Instance {
                 (shape.shadow * scale).max(0.0),
                 0.0,
             ],
+            kind: match shape.motion {
+                Motion::None => 0,
+                Motion::Sweep => 4,
+                Motion::Pulse => 5,
+            },
             ..Self::zeroed()
         }
     }
@@ -734,6 +751,7 @@ struct Out {
     @location(5) @interpolate(flat) style: vec2<f32>,
     @location(6) @interpolate(flat) kind: u32,
     @location(7) @interpolate(flat) opacity: f32,
+    @location(8) @interpolate(flat) clock: f32,
 };
 
 @vertex fn vs_main(i: In, @builtin(vertex_index) index: u32) -> Out {
@@ -742,7 +760,8 @@ struct Out {
         vec2<f32>(0, 0), vec2<f32>(1, 1), vec2<f32>(0, 1)
     );
     let half_size = i.rect.zw * 0.5;
-    let pad = select(0.0, max(1.0, 3.0 * i.style.y), i.kind == 0u);
+    let rounded = i.kind == 0u || i.kind >= 4u;
+    let pad = select(0.0, max(1.0, 3.0 * i.style.y), rounded);
     let local = (quad[index] * 2.0 - 1.0) * (half_size + pad);
     let transform = mix(i.pane_transform, vec4<f32>(0, 0, 1, 1), view.timeline.x);
     var pixel = (i.rect.xy + half_size + local) * transform.zw + transform.xy;
@@ -752,13 +771,14 @@ struct Out {
     }
     var o: Out;
     o.position = vec4<f32>(pixel / view.size.xy * vec2<f32>(2, -2) + vec2<f32>(-1, 1), 0, 1);
-    o.local = select(mix(i.radii_or_uv.xy, i.radii_or_uv.zw, quad[index]), local, i.kind == 0u);
+    o.local = select(mix(i.radii_or_uv.xy, i.radii_or_uv.zw, quad[index]), local, rounded);
     o.half_size = half_size;
     o.fill = i.fill;
     o.border = i.border;
     o.radii = i.radii_or_uv;
     o.style = i.style.xy;
     o.kind = i.kind;
+    o.clock = view.timeline.w;
     o.opacity = select(1.0, overlay_opacity, i.layer != 0u);
     return o;
 }
@@ -773,7 +793,16 @@ fn rounded_distance(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32
 
 @fragment fn fs_main(i: Out) -> @location(0) vec4<f32> {
     let pixel_step = fwidth(i.local);
-    if i.kind == 0u {
+    if i.kind == 0u || i.kind >= 4u {
+        var motion = 1.0;
+        if i.kind == 4u {
+            let x = i.local.x / (i.half_size.x * 2.0) + 0.5;
+            let d = abs(x - fract(i.clock * 0.5));
+            let wrapped = min(d, 1.0 - d);
+            motion = 0.35 + 0.65 * exp(-wrapped * wrapped * 60.0);
+        } else if i.kind == 5u {
+            motion = 0.55 + 0.45 * (0.5 + 0.5 * sin(i.clock * 5.0265));
+        }
         let d = rounded_distance(i.local, i.half_size, i.radii);
         let fringe = max(0.001, max(pixel_step.x, pixel_step.y));
         let coverage = clamp(0.5 - d / fringe, 0.0, 1.0);
@@ -789,7 +818,7 @@ fn rounded_distance(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32
         return vec4<f32>(
             i.fill.rgb * fill_alpha + i.border.rgb * border_alpha,
             fill_alpha + border_alpha + shadow_alpha * (1.0 - fill_alpha - border_alpha)
-        ) * i.opacity;
+        ) * i.opacity * motion;
     }
     if i.kind == 2u {
         let c = textureSampleLevel(color_atlas, atlas_sampler, i.local, 0.0);

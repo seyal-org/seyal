@@ -60,10 +60,17 @@ Use **Show Pane Headers** or **Hide Pane Headers** to set `ui.show_pane_header`.
 Use `ui.show_pane_cwd`, `ui.show_process`,
 `ui.show_pane_status` and `ui.show_process_icon` for directory, foreground executable, agent status,
 and process icon visibility.
-The command palette has **Pane Signals: Quiet** and **Pane Signals: Classic**. `ui.pane_signals` is `quiet` (default) or `classic`. Quiet marks a pane that needs you or failed with a
-state-coloured edge and header tint, and a static top line while a program works. Classic shows only the
-header status. Either way the header status is a ring with a glyph (a dot for working, a solid disc for running) and the status word, which is dropped in very small panes, so no state is
-colour alone, and the focused pane has a neutral, double-width outline. Nothing animates.
+The command palette has **Pane Signals: Quiet**, **Full** and **Classic**. `ui.pane_signals` is `quiet`
+(default), `full` or `classic`. Quiet marks a pane that needs you or failed with a state-coloured edge and
+header tint, and a static top line while an agent works. Classic shows only the header status. Full adds a
+soft ring just inside the edge of those panes. While the window is visible and focused, the halo of a pane that needs you
+pulses and a light moves along a working pane's top line. The motion runs on the GPU at about 30 frames a
+second, for at most four panes at once (others show the same marks standing still), and draws no frames when
+no pane is in those states. It is off, leaving the static marks, when `term.reduced_motion` or
+`term.animations = false` applies, when the OS asks for reduced motion, or in high contrast. Either way the
+header status is a ring with a glyph (a dot for working, a solid disc for running) and the status word,
+which is dropped in very small panes, so no state is colour alone, and the focused pane has a neutral,
+double-width outline.
 Use `ui.text_size`, `ui.sidebar_width`, `ui.sidebar_padding`, `ui.sidebar_spacing`, `ui.pane_padding`,
 `ui.pane_gap`, `ui.border_width`, `ui.corner_radius` and `ui.pane_radius` to adjust the interface.
 Use `term.font_size` to size the terminal text. A program can suppress its own ANSI colours when

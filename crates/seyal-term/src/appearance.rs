@@ -62,6 +62,10 @@ pub(super) enum PaneSignals {
     /// it works. Nothing moves.
     #[default]
     Quiet,
+    /// Quiet plus a halo around a pane that needs you or failed, a pulse on the one that needs
+    /// you and a light moving along a working pane's top line. Motion runs only while the
+    /// window is visible and motion is allowed, and for a bounded number of panes.
+    Full,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -219,6 +223,7 @@ impl Appearance {
             show_status: enabled("ui.show_pane_status", defaults.show_status),
             signals: match text("ui.pane_signals") {
                 Some("classic") => PaneSignals::Classic,
+                Some("full") => PaneSignals::Full,
                 _ => PaneSignals::Quiet,
             },
         }
@@ -329,10 +334,10 @@ impl ChromeColors {
     ) -> (UiColor, f32) {
         let weight: f32 = if focused { 2.0 } else { 1.0 };
         let urgent = match status {
-            Some(Status::AwaitingInput | Status::Approval) if signals == PaneSignals::Quiet => {
+            Some(Status::AwaitingInput | Status::Approval) if signals != PaneSignals::Classic => {
                 Some(self.status_color(Status::AwaitingInput))
             }
-            Some(Status::Failed) if signals == PaneSignals::Quiet => {
+            Some(Status::Failed) if signals != PaneSignals::Classic => {
                 Some(self.status_color(Status::Failed))
             }
             _ => None,
@@ -347,14 +352,14 @@ impl ChromeColors {
     /// The pane header fill: tinted toward the state colour for a pane that needs you or failed.
     pub(super) fn pane_header_fill(self, status: Option<Status>, signals: PaneSignals) -> UiColor {
         match status {
-            Some(Status::AwaitingInput | Status::Approval) if signals == PaneSignals::Quiet => {
+            Some(Status::AwaitingInput | Status::Approval) if signals != PaneSignals::Classic => {
                 tint(
                     self.pane_header,
                     self.status_color(Status::AwaitingInput),
                     16,
                 )
             }
-            Some(Status::Failed) if signals == PaneSignals::Quiet => {
+            Some(Status::Failed) if signals != PaneSignals::Classic => {
                 tint(self.pane_header, self.status_color(Status::Failed), 16)
             }
             _ => self.pane_header,
@@ -553,6 +558,8 @@ mod tests {
         );
         let junk = json!([{"key": "ui.pane_signals", "value": "loud"}]);
         assert_eq!(Appearance::from_settings(&junk).signals, PaneSignals::Quiet);
+        let full = json!([{"key": "ui.pane_signals", "value": "full"}]);
+        assert_eq!(Appearance::from_settings(&full).signals, PaneSignals::Full);
     }
 
     #[test]

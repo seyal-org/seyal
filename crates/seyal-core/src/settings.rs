@@ -206,9 +206,9 @@ pub const DEFS: &[Def] = &[
     },
     Def {
         key: "ui.pane_signals",
-        kind: Kind::Choice(&["classic", "quiet"]),
+        kind: Kind::Choice(&["classic", "quiet", "full"]),
         default: || json!("quiet"),
-        description: "Pane state signals: classic shows only the header status, quiet also marks panes that need you or failed",
+        description: "Pane state signals: classic shows only the header status, quiet also marks panes that need you or failed, full adds a ring and motion while the window is visible and focused",
     },
     Def {
         key: "ui.pane_padding",
