@@ -146,11 +146,11 @@ impl Runtime {
             ));
         }
         let edit = crate::userconfig_edit::write(&path, section, updates)?;
-        if edit.before.is_some() {
+        {
             let mut loaded = self.sx.config_stamp.locked();
             if *loaded == edit.before {
-                // This was a targeted edit to the loaded file. A watcher reload would
-                // reapply unrelated TOML keys over their in-memory overrides.
+                // Record edits to the loaded file and creation of a previously missing file.
+                // The watcher must see a later delete without replaying this edit.
                 *loaded = edit.after;
             }
         }

@@ -137,7 +137,7 @@ impl Ord for Dot {
 
 pub(super) fn dot_color(dot: Dot, colors: ChromeColors) -> UiColor {
     match dot {
-        Dot::Blocked => colors.danger,
+        Dot::Blocked => colors.status_color(super::appearance::Status::AwaitingInput),
         Dot::Unseen => colors.accent,
         _ => colors.muted,
     }

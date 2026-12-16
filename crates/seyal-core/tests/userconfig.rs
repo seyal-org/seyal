@@ -414,6 +414,18 @@ split_right = "cmd+d"
         ok(&r, "config.reload_if_changed", json!({}))["changed"],
         false
     );
+    ok(
+        &r,
+        "workspace.defaults",
+        json!({"workspace":one,"color":"#334455","config":true}),
+    );
+    assert_eq!(swatch(&r, &one), "#334455");
+    common::remove_own(&path).unwrap();
+    assert_eq!(
+        ok(&r, "config.reload_if_changed", json!({}))["changed"],
+        true
+    );
+    assert!(swatch(&r, &one).is_null());
 }
 
 fn portable_theme_clears_other_choices(

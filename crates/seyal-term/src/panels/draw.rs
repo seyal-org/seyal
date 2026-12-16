@@ -406,7 +406,7 @@ pub(in crate::app) fn draw_sidebar(
                 if keyed {
                     colors.accent
                 } else if urgent {
-                    colors.danger
+                    colors.status_color(Status::AwaitingInput)
                 } else {
                     NONE
                 },
@@ -443,10 +443,10 @@ pub(in crate::app) fn draw_sidebar(
                 if *alert > 0 {
                     label(
                         scene,
-                        [x + 81.0, y, w - 138.0, h],
-                        &format!("{alert} need you"),
+                        [x + 61.0, y, w - 116.0, h],
+                        &format!("{alert} waiting"),
                         11.0,
-                        colors.danger,
+                        colors.text,
                         true,
                     );
                 }
@@ -495,13 +495,12 @@ pub(in crate::app) fn draw_sidebar(
                     }
                     (workspace, directory) => workspace.or(directory).map(str::to_owned),
                 };
-                let detail = message
-                    .as_deref()
-                    .or(workspace_and_directory.as_deref())
-                    .map_or_else(
+                let detail = message.clone().unwrap_or_else(|| {
+                    workspace_and_directory.as_deref().map_or_else(
                         || dot.word().to_owned(),
                         |context| format!("{} · {context}", dot.word()),
-                    );
+                    )
+                });
                 let text = [x + ind + 16.0, y + 2.0, w - ind - 22.0, 16.0];
                 label(scene, text, name, 12.0, colors.text, *dot == Dot::Blocked);
                 label(
@@ -509,11 +508,7 @@ pub(in crate::app) fn draw_sidebar(
                     [text[0], y + 17.0, text[2], h - 18.0],
                     &detail,
                     11.0,
-                    if *dot == Dot::Blocked {
-                        colors.danger
-                    } else {
-                        colors.muted
-                    },
+                    colors.sidebar_muted,
                     false,
                 );
             }
