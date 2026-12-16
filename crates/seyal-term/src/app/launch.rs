@@ -93,6 +93,8 @@ pub(crate) fn run() {
             return;
         }
     }
+    // Only the window writes the timeline; service, ctl and bench children inherit the variable.
+    trace::init();
     let window_size =
         take_window_size(&mut args).unwrap_or_else(|error| fatal("window size", error));
     let event_loop = EventLoop::<UserEvent>::with_user_event()

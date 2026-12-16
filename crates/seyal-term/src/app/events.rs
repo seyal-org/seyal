@@ -50,6 +50,7 @@ impl ApplicationHandler<UserEvent> for App {
             ));
         }
         w.set_visible(true);
+        trace::mark("window_visible");
         w.focus_window();
         w.set_ime_allowed(true);
         let g = match pollster::block_on(WindowGpu::new(w.clone())) {
@@ -65,6 +66,7 @@ impl ApplicationHandler<UserEvent> for App {
             "GPU adapter: {} | backend={:?} | device_type={:?} | hardware={}",
             i.name, i.backend, i.device_type, g.hardware_adapter
         );
+        trace::mark("gpu_ready");
         self.window = Some(w);
         self.gpu = Some(g);
         #[cfg(feature = "embedded")]
@@ -451,6 +453,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                trace::key_pressed();
                 if self.input_transition.holds_input() {
                     self.input_transition
                         .push(DeferredInput::Key(event, self.modifiers));
@@ -519,6 +522,11 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::RedrawRequested => self.draw(),
             WindowEvent::Occluded(occluded) => {
                 self.window_occluded = occluded;
+                trace::mark(if occluded {
+                    "window_occluded"
+                } else {
+                    "window_unoccluded"
+                });
                 if !occluded && let Some(w) = &self.window {
                     w.request_redraw();
                 }
