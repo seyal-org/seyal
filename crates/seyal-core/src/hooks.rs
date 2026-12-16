@@ -2,7 +2,12 @@
 //! an agent CLI report its state to Seyal (`$SEYAL_CLI agent report <state>`), in the agent's own
 //! settings file (`~/.claude/settings.json`, `~/.codex/hooks.json`). Nothing is written without
 //! `confirm`; without it the change is shown as a diff. The first edit keeps a `.before-seyal`
-//! copy, installing twice changes nothing, and uninstall removes only entries carrying our marker.
+//! copy, installing twice changes nothing (and an older install of ours is upgraded in place),
+//! and uninstall removes only entries carrying our marker.
+//!
+//! Events that need the hook's JSON (`$SEYAL_CLI agent hook <kind> <event>`) are mapped by the
+//! `RULES` table below: which payload value means an approval, a question or background work.
+//! Only what the agent's own event says is claimed; an event with no row changes nothing.
 
 use std::path::{Path, PathBuf};
 
@@ -10,6 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
+    agent::{State, WaitKind},
     proto::ErrorBody,
     runtime::{CallResult, Runtime, err, params},
 };
@@ -18,9 +24,13 @@ use crate::{
 const MARK: &str = "# seyal-hook";
 const MAX_FILE: u64 = 4 * 1024 * 1024;
 
+/// What an installed event runs: `report <state>`, `subagent start|stop`, or `hook`, which maps
+/// the event's JSON with `RULES`.
+const HOOK: &str = "hook";
+
 /// One agent kind's hook data: its settings file under the home directory and the events that
-/// report (event name, what to report: a state, or `subagent start|stop`). Supporting another
-/// agent kind is a row here, not new code.
+/// report (event name, what to report: a state, `subagent start|stop`, or `hook`). Supporting
+/// another agent kind is a row here, not new code.
 struct Kind {
     agent: &'static str,
     settings: &'static [&'static str],
@@ -33,8 +43,9 @@ const KINDS: &[Kind] = &[
         settings: &[".claude", "settings.json"],
         events: &[
             ("UserPromptSubmit", "working"),
-            ("Notification", "blocked"),
-            ("Stop", "idle"),
+            ("Notification", HOOK),
+            ("PermissionRequest", HOOK),
+            ("Stop", HOOK),
             ("SubagentStart", "subagent start"),
             ("SubagentStop", "subagent stop"),
         ],
@@ -44,14 +55,175 @@ const KINDS: &[Kind] = &[
         settings: &[".codex", "hooks.json"],
         events: &[
             ("UserPromptSubmit", "working"),
-            ("PermissionRequest", "blocked"),
-            ("Stop", "idle"),
+            ("PermissionRequest", HOOK),
+            ("Stop", HOOK),
         ],
     },
 ];
 
+/// What a rule makes of the pane's agent.
+#[derive(Clone, Copy)]
+enum Out {
+    /// Blocked, waiting for this kind of answer. `detail` names the payload field to show.
+    Blocked(WaitKind, Option<&'static str>),
+    /// The turn is over. With `background`, the payload field listing tasks that may still run.
+    Idle { background: Option<&'static str> },
+}
+
+/// One row of the event table: the agent kind, its hook event, optionally the payload field and
+/// the values of it that select this row, and the outcome. Adding an agent's event is a row.
+/// Codex has no question or background event, so it has no such rows and never claims them.
+struct Rule {
+    agent: &'static str,
+    event: &'static str,
+    when: Option<(&'static str, &'static [&'static str])>,
+    out: Out,
+}
+
+const RULES: &[Rule] = &[
+    Rule {
+        agent: "claude",
+        event: "Notification",
+        when: Some(("notification_type", &["permission_prompt"])),
+        out: Out::Blocked(WaitKind::Approval, None),
+    },
+    Rule {
+        agent: "claude",
+        event: "Notification",
+        when: Some((
+            "notification_type",
+            &["elicitation_dialog", "elicitation_url_dialog"],
+        )),
+        out: Out::Blocked(WaitKind::Input, None),
+    },
+    // The turn is over and the agent waits for the next prompt.
+    Rule {
+        agent: "claude",
+        event: "Notification",
+        when: Some(("notification_type", &["idle_prompt"])),
+        out: Out::Idle { background: None },
+    },
+    Rule {
+        agent: "claude",
+        event: "PermissionRequest",
+        when: None,
+        out: Out::Blocked(WaitKind::Approval, Some("tool_name")),
+    },
+    Rule {
+        agent: "claude",
+        event: "Stop",
+        when: None,
+        out: Out::Idle {
+            background: Some("background_tasks"),
+        },
+    },
+    Rule {
+        agent: "codex",
+        event: "PermissionRequest",
+        when: None,
+        out: Out::Blocked(WaitKind::Approval, Some("tool_name")),
+    },
+    Rule {
+        agent: "codex",
+        event: "Stop",
+        when: None,
+        out: Out::Idle { background: None },
+    },
+];
+
+/// The state a hook event reports, with its wait (the `wait` of `pane.report`).
+#[derive(Debug, PartialEq)]
+pub struct Mapped {
+    pub state: State,
+    pub wait: Option<Value>,
+}
+
+/// Task statuses that mean the task is over, so it is not background work.
+const TERMINAL: &[&str] = &[
+    "completed",
+    "complete",
+    "done",
+    "failed",
+    "error",
+    "errored",
+    "killed",
+    "cancelled",
+    "canceled",
+    "stopped",
+    "exited",
+    "finished",
+];
+
+/// What the event `event` of `agent` with this JSON `payload` reports; `None` when no row
+/// matches (the event is not one we know, or a notification type that says nothing about state).
+pub fn map_event(agent: &str, event: &str, payload: &Value) -> Option<Mapped> {
+    let rule = RULES.iter().find(|r| {
+        r.agent == agent
+            && r.event == event
+            && r.when.is_none_or(|(field, values)| {
+                payload[field].as_str().is_some_and(|v| values.contains(&v))
+            })
+    })?;
+    Some(match rule.out {
+        Out::Blocked(kind, detail) => Mapped {
+            state: State::Blocked,
+            wait: Some(wait_json(
+                kind,
+                detail.and_then(|f| payload[f].as_str()),
+                None,
+            )),
+        },
+        Out::Idle { background } => {
+            let tasks: Vec<&Value> = background
+                .and_then(|f| payload[f].as_array())
+                .into_iter()
+                .flatten()
+                .filter(|t| !t["status"].as_str().is_some_and(|s| TERMINAL.contains(&s)))
+                .collect();
+            Mapped {
+                state: State::Idle,
+                wait: (!tasks.is_empty()).then(|| {
+                    let mut types: Vec<&str> = vec![];
+                    for t in &tasks {
+                        if let Some(ty) = t["type"].as_str()
+                            && !types.contains(&ty)
+                        {
+                            types.push(ty);
+                        }
+                    }
+                    let summary = tasks
+                        .iter()
+                        .find_map(|t| t["description"].as_str().or_else(|| t["summary"].as_str()));
+                    wait_json(
+                        WaitKind::Background,
+                        summary,
+                        Some(json!({"count": tasks.len(), "types": types})),
+                    )
+                }),
+            }
+        }
+    })
+}
+
+/// A hook event is a precise statement of what happened, so its confidence is high.
+fn wait_json(kind: WaitKind, detail: Option<&str>, background: Option<Value>) -> Value {
+    let mut w = json!({"kind": kind, "confidence": "high"});
+    if let Some(d) = detail {
+        w["detail"] = json!(d);
+    }
+    if let Some(b) = background {
+        w["background"] = b;
+    }
+    w
+}
+
 fn events(agent: &str) -> Option<&'static [(&'static str, &'static str)]> {
     KINDS.iter().find(|k| k.agent == agent).map(|k| k.events)
+}
+
+/// Whether `agent` is a kind with hook data here.
+pub fn is_kind(agent: &str) -> bool {
+    KINDS.iter().any(|k| k.agent == agent)
 }
 
 /// The settings file of an agent under `home`.
@@ -60,16 +232,17 @@ pub fn target(agent: &str, home: &Path) -> Option<PathBuf> {
     Some(k.settings.iter().fold(home.to_path_buf(), |p, s| p.join(s)))
 }
 
-/// `state` is a reported state, or `subagent start|stop` (the hook's JSON on stdin names it).
-fn command(state: &str) -> String {
-    let verb = if state.starts_with("subagent ") {
-        ""
+/// `what` is a reported state, `subagent start|stop` (the hook's JSON on stdin names it) or
+/// `hook` (the JSON is mapped by `RULES`).
+fn command(agent: &str, event: &str, what: &str) -> String {
+    let verb = if what == HOOK {
+        format!("hook {agent} {event}")
+    } else if what.starts_with("subagent ") {
+        what.to_string()
     } else {
-        "report "
+        format!("report {what}")
     };
-    format!(
-        "[ -z \"$SEYAL_CLI\" ] || \"$SEYAL_CLI\" agent {verb}{state} >/dev/null 2>&1 || true {MARK}"
-    )
+    format!("[ -z \"$SEYAL_CLI\" ] || \"$SEYAL_CLI\" agent {verb} >/dev/null 2>&1 || true {MARK}")
 }
 
 fn is_ours(entry: &Value) -> bool {
@@ -96,7 +269,7 @@ pub fn merge(doc: &Value, agent: &str, install: bool) -> Result<Value, String> {
         .or_insert_with(|| json!({}))
         .as_object_mut()
         .ok_or_else(|| "\"hooks\" is not an object".to_string())?;
-    for (event, state) in evs {
+    for (event, what) in evs {
         if hooks.get(*event).is_some_and(|l| !l.is_array()) {
             return Err(format!("hooks.{event} is not a list"));
         }
@@ -105,7 +278,7 @@ pub fn merge(doc: &Value, agent: &str, install: bool) -> Result<Value, String> {
             .or_insert_with(|| json!([]))
             .as_array_mut()
             .ok_or_else(|| format!("hooks.{event} is not a list"))?;
-        let ours = json!({"hooks": [{"type": "command", "command": command(state)}]});
+        let ours = json!({"hooks": [{"type": "command", "command": command(agent, event, what)}]});
         let at = list.iter().position(is_ours);
         match (install, at) {
             (true, Some(i)) => list[i] = ours,
@@ -306,6 +479,143 @@ mod tests {
         .unwrap()
     }
 
+    fn map(agent: &str, event: &str, payload: Value) -> Option<(State, Option<Value>)> {
+        map_event(agent, event, &payload).map(|m| (m.state, m.wait))
+    }
+
+    #[test]
+    fn the_notification_hook_does_not_report_every_notification_as_blocked() {
+        let doc = merge(&json!({}), "claude", true).unwrap();
+        let cmd = doc["hooks"]["Notification"][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap();
+        assert!(!cmd.contains("report blocked"), "{cmd}");
+        assert!(cmd.contains("agent hook claude Notification"), "{cmd}");
+        assert!(doc["hooks"]["PermissionRequest"].is_array());
+    }
+
+    #[test]
+    fn each_notification_type_maps_to_its_own_state() {
+        let note = |ty: &str| {
+            map(
+                "claude",
+                "Notification",
+                json!({"notification_type": ty, "message": "m"}),
+            )
+        };
+        let (st, wait) = note("permission_prompt").unwrap();
+        assert_eq!(st, State::Blocked);
+        assert_eq!(wait.unwrap()["kind"], "approval");
+        for ty in ["elicitation_dialog", "elicitation_url_dialog"] {
+            let (st, wait) = note(ty).unwrap();
+            assert_eq!(st, State::Blocked, "{ty}");
+            assert_eq!(wait.unwrap()["kind"], "input", "{ty}");
+        }
+        // The turn is over: idle, with no wait.
+        assert_eq!(note("idle_prompt"), Some((State::Idle, None)));
+        // Everything else says nothing about state.
+        for ty in ["auth_success", "something_new", ""] {
+            assert_eq!(note(ty), None, "{ty}");
+        }
+        assert_eq!(map("claude", "Notification", json!({})), None);
+        assert_eq!(
+            map("claude", "Notification", json!({"notification_type": 5})),
+            None
+        );
+        assert_eq!(map("claude", "Notification", Value::Null), None);
+    }
+
+    #[test]
+    fn a_permission_request_is_an_approval_naming_the_tool() {
+        for agent in ["claude", "codex"] {
+            let (st, wait) = map(
+                agent,
+                "PermissionRequest",
+                json!({"tool_name": "Bash", "tool_input": {"command": "ls"}}),
+            )
+            .unwrap();
+            let wait = wait.unwrap();
+            assert_eq!(
+                (st, &wait["kind"], &wait["detail"], &wait["confidence"]),
+                (
+                    State::Blocked,
+                    &json!("approval"),
+                    &json!("Bash"),
+                    &json!("high")
+                ),
+                "{agent}"
+            );
+            assert!(wait.get("background").is_none());
+            // The tool input is never carried.
+            assert!(!wait.to_string().contains("ls"));
+        }
+        let (_, wait) = map("claude", "PermissionRequest", json!({})).unwrap();
+        assert!(wait.unwrap().get("detail").is_none());
+    }
+
+    #[test]
+    fn stop_with_live_background_tasks_is_idle_with_background_work() {
+        let tasks = json!({"background_tasks": [
+            {"type": "bash", "status": "running", "description": "npm run dev"},
+            {"type": "subagent", "status": "running"},
+            {"type": "bash", "status": "pending"},
+            {"type": "bash", "status": "completed", "description": "done long ago"},
+            {"type": "monitor", "status": "failed"},
+        ]});
+        let (st, wait) = map("claude", "Stop", tasks).unwrap();
+        let w = wait.unwrap();
+        assert_eq!(st, State::Idle);
+        assert_eq!(w["kind"], "background");
+        assert_eq!(
+            w["background"],
+            json!({"count": 3, "types": ["bash", "subagent"]})
+        );
+        assert_eq!(w["detail"], "npm run dev");
+        // Absent, empty, all finished or malformed: plain idle.
+        for p in [
+            json!({}),
+            json!({"background_tasks": []}),
+            json!({"background_tasks": [{"type": "bash", "status": "completed"}, {"status": "killed"}]}),
+            json!({"background_tasks": "none"}),
+        ] {
+            assert_eq!(
+                map("claude", "Stop", p.clone()),
+                Some((State::Idle, None)),
+                "{p}"
+            );
+        }
+        // An entry with no status is not known to be finished, so it counts.
+        let (_, wait) = map(
+            "claude",
+            "Stop",
+            json!({"background_tasks": [{"type": "bash"}]}),
+        )
+        .unwrap();
+        assert_eq!(wait.unwrap()["background"]["count"], 1);
+    }
+
+    #[test]
+    fn codex_never_claims_input_or_background() {
+        let tasks = json!({"background_tasks": [{"type": "bash", "status": "running"}],
+            "notification_type": "elicitation_dialog"});
+        assert_eq!(
+            map("codex", "Stop", tasks.clone()),
+            Some((State::Idle, None))
+        );
+        assert_eq!(map("codex", "Notification", tasks), None);
+        assert!(
+            RULES
+                .iter()
+                .filter(|r| r.agent == "codex")
+                .all(|r| matches!(
+                    r.out,
+                    Out::Blocked(WaitKind::Approval, _) | Out::Idle { background: None }
+                ))
+        );
+        assert_eq!(map("vim", "Stop", json!({})), None);
+        assert_eq!(map("claude", "SessionStart", json!({})), None);
+    }
+
     #[test]
     fn dry_run_shows_a_diff_and_writes_nothing() {
         let h = tmp("dry");
@@ -342,7 +652,7 @@ mod tests {
             doc["hooks"]["Notification"][0]["hooks"][0]["command"]
                 .as_str()
                 .unwrap()
-                .contains("agent report blocked")
+                .contains("agent hook claude Notification")
         );
         // Again: nothing changes, the backup is the original still.
         let b = go(&h, "claude", true, true);
@@ -425,6 +735,89 @@ mod tests {
             .unwrap_err()
             .code,
             "invalid_params"
+        );
+    }
+
+    /// What a pre-wait install of ours looked like.
+    fn old_install(agent: &str) -> Value {
+        let cmd = |what: &str| {
+            json!([{"hooks": [{"type": "command",
+            "command": format!("[ -z \"$SEYAL_CLI\" ] || \"$SEYAL_CLI\" agent report {what} >/dev/null 2>&1 || true {MARK}")}]}])
+        };
+        let mut hooks = json!({"UserPromptSubmit": cmd("working"), "Stop": cmd("idle")});
+        hooks[if agent == "claude" {
+            "Notification"
+        } else {
+            "PermissionRequest"
+        }] = cmd("blocked");
+        json!({"hooks": hooks})
+    }
+
+    #[test]
+    fn reinstalling_upgrades_an_old_install_in_place_and_uninstall_stays_clean() {
+        for agent in ["claude", "codex"] {
+            let h = tmp(&format!("up-{agent}"));
+            let f = target(agent, &h).unwrap();
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            let mut old = old_install(agent);
+            old["hooks"]["Stop"].as_array_mut().unwrap().insert(
+                0,
+                json!({"hooks": [{"type": "command", "command": "afplay done.aiff"}]}),
+            );
+            std::fs::write(&f, serde_json::to_string(&old).unwrap()).unwrap();
+            let r = go(&h, agent, true, true);
+            assert_eq!(r["applied"], true, "{agent}");
+            let doc: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+            let text = doc.to_string();
+            assert!(!text.contains("agent report blocked"), "{agent}: {text}");
+            assert!(!text.contains("agent report idle"), "{agent}: {text}");
+            assert!(
+                text.contains(&format!("agent hook {agent} Stop")),
+                "{agent}"
+            );
+            assert!(text.contains(&format!("agent hook {agent} PermissionRequest")));
+            // One entry of ours per event, the user's own entry untouched and first.
+            assert_eq!(doc["hooks"]["Stop"].as_array().unwrap().len(), 2);
+            assert_eq!(
+                doc["hooks"]["Stop"][0]["hooks"][0]["command"],
+                "afplay done.aiff"
+            );
+            assert_eq!(
+                doc["hooks"]["UserPromptSubmit"].as_array().unwrap().len(),
+                1
+            );
+            // Again: nothing to do.
+            assert_eq!(go(&h, agent, true, true)["would_change"], false, "{agent}");
+            // Uninstall leaves only the user's entry.
+            go(&h, agent, false, true);
+            let back: Value = serde_json::from_slice(&std::fs::read(&f).unwrap()).unwrap();
+            assert_eq!(
+                back,
+                json!({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "afplay done.aiff"}]}]}}),
+                "{agent}"
+            );
+        }
+    }
+
+    #[test]
+    fn installed_files_are_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let h = tmp("mode");
+        go(&h, "claude", true, true);
+        let mode = std::fs::metadata(h.join(".claude/settings.json"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o077, 0, "{mode:o}");
+        // An existing file keeps the owner's choice of mode.
+        let f = h.join(".codex/hooks.json");
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(&f, "{}").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
+        go(&h, "codex", true, true);
+        assert_eq!(
+            std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+            0o600
         );
     }
 }

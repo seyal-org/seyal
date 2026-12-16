@@ -16,6 +16,25 @@ fn code_for(msg: &str) -> i32 {
     }
 }
 
+/// A hook's JSON from stdin, at most 64 KiB (exit 2 over that or when it cannot be read).
+fn read_hook_stdin() -> Vec<u8> {
+    // One byte past the cap tells an oversize payload from one that fits exactly.
+    const CAP: u64 = 65536;
+    let mut raw = Vec::new();
+    if let Err(e) = std::io::Read::read_to_end(
+        &mut std::io::Read::take(std::io::stdin(), CAP + 1),
+        &mut raw,
+    ) {
+        eprintln!("cannot read stdin: {e}");
+        std::process::exit(2);
+    }
+    if raw.len() as u64 > CAP {
+        eprintln!("stdin is over 64 KiB");
+        std::process::exit(2);
+    }
+    raw
+}
+
 /// Runs the CLI with `argv` (without the program name).
 pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
     let mut args: Vec<String> = argv;
@@ -337,6 +356,45 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 }
             };
         }
+        "agent" if args.as_slice().first().is_some_and(|a| a == "hook") => {
+            // seyalctl agent hook <kind> <event>: an agent hook's JSON arrives on stdin and the
+            // event table in `hooks` says what it means for this pane. An event that says nothing
+            // about state (most notification types) changes nothing and exits 0.
+            let rest: Vec<String> = args.skip(1).collect();
+            let (Some(kind), Some(event), Some(pane)) =
+                (rest.first(), rest.get(1), std::env::var("SEYAL_PANE").ok())
+            else {
+                eprintln!(
+                    "usage: seyalctl agent hook <claude|codex> <event>  (hook JSON on stdin; inside a Seyal pane)"
+                );
+                std::process::exit(2);
+            };
+            if !crate::hooks::is_kind(kind) {
+                eprintln!("unknown agent kind {kind}; it is claude or codex");
+                std::process::exit(2);
+            }
+            let raw = read_hook_stdin();
+            // A payload that is not JSON still tells which event fired, but nothing more.
+            let payload: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+            let Some(m) = crate::hooks::map_event(kind, event, &payload) else {
+                return Ok(());
+            };
+            let mut c = connect(&socket);
+            return match c.call(
+                "pane.report",
+                serde_json::json!({"pane": pane, "state": m.state, "wait": m.wait}),
+            ) {
+                Ok(v) => {
+                    println!("{v}");
+                    Ok(())
+                }
+                Err(e) => {
+                    let msg = e.to_string();
+                    eprintln!("{msg}");
+                    std::process::exit(code_for(&msg));
+                }
+            };
+        }
         "agent" if args.as_slice().first().is_some_and(|a| a == "subagent") => {
             // seyalctl agent subagent start|stop: an agent hook's JSON arrives on stdin.
             let rest: Vec<String> = args.skip(1).collect();
@@ -346,20 +404,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 );
                 std::process::exit(2);
             };
-            // One byte past the cap tells an oversize payload from one that fits exactly.
-            const CAP: u64 = 65536;
-            let mut raw = Vec::new();
-            if let Err(e) = std::io::Read::read_to_end(
-                &mut std::io::Read::take(std::io::stdin(), CAP + 1),
-                &mut raw,
-            ) {
-                eprintln!("cannot read stdin: {e}");
-                std::process::exit(2);
-            }
-            if raw.len() as u64 > CAP {
-                eprintln!("stdin is over 64 KiB");
-                std::process::exit(2);
-            }
+            let raw = read_hook_stdin();
             #[derive(serde::Deserialize)]
             struct Hook {
                 agent_id: String,

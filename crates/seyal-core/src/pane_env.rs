@@ -76,6 +76,8 @@ impl Runtime {
                 created: now,
                 state_since: now,
                 last_state: crate::agent::State::Unknown,
+                last_wait: None,
+                wait_since: now,
             },
         );
         name
@@ -242,6 +244,7 @@ impl Runtime {
             message: Option<String>,
             #[serde(default)]
             seq: u64,
+            wait: Option<Value>,
         }
         let a: Rep = params(p)?;
         let session = self
@@ -255,7 +258,7 @@ impl Runtime {
         let name = self.register_pane_agent(&a.pane, &session);
         self.agent_call(
             "agent.report",
-            json!({"agent": name, "state": a.state, "message": a.message, "seq": a.seq}),
+            json!({"agent": name, "state": a.state, "message": a.message, "seq": a.seq, "wait": a.wait}),
         )
         .map(|r| json!({"agent": name, "applied": r["applied"]}))
     }

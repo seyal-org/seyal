@@ -43,7 +43,9 @@ window side; both have tests).
   foreground executable, such as `zsh` or `node`. Hover over a pane row for the full directory.
   When an agent reports a state, the pane's status text and dot reflect it. Amber means the
   agent needs input or approval, blue means working, green means success, red means failure,
-  and grey means the agent reported idle. Unknown states have no dot. The runtime still
+  and grey means the agent reported idle. The row's `process_status` is `approval` for an
+  agent-reported approval, `awaiting_input` for other blocked reports, and `background` when the
+  agent is idle with background work (see [agent waiting](agent-waiting.md)). Unknown states have no dot. The runtime still
   records shell prompt and command exit states. **Idle** means the shell reached its prompt,
   and **Succeeded** means the preceding command exited with zero. Those states stay out of
   ordinary shell and tool labels. Agents and Background remain global.

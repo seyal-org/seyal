@@ -238,16 +238,27 @@ fn find_on_path(exe: &str) -> Option<String> {
 }
 
 fn report_cmd(state: &str) -> String {
+    // A pending approval says so: the event is a permission request, nothing less.
+    let wait = if state == "blocked" {
+        ",\"wait\":{\"kind\":\"approval\",\"confidence\":\"high\"}"
+    } else {
+        ""
+    };
     format!(
-        "[ -n \"$SEYAL_AGENT_REPORT\" ] && printf '{{\"token\":\"%s\",\"seq\":%s,\"state\":\"{state}\"}}\\n' \"$SEYAL_AGENT_TOKEN\" \"$(date +%s)\" >> \"$SEYAL_AGENT_REPORT\" {MARK}"
+        "[ -n \"$SEYAL_AGENT_REPORT\" ] && printf '{{\"token\":\"%s\",\"seq\":%s,\"state\":\"{state}\"{wait}}}\\n' \"$SEYAL_AGENT_TOKEN\" \"$(date +%s)\" >> \"$SEYAL_AGENT_REPORT\" {MARK}"
     )
 }
 
+/// `Notification` is not here: it fires for idle prompts and sign-in notices too, so reporting
+/// every one as blocked was wrong. A permission request is the event that means an approval.
 const CLAUDE_EVENTS: &[(&str, &str)] = &[
     ("UserPromptSubmit", "working"),
-    ("Notification", "blocked"),
+    ("PermissionRequest", "blocked"),
     ("Stop", "idle"),
 ];
+
+/// Events an older version installed. They are removed on install and uninstall, never added.
+const LEGACY_EVENTS: &[&str] = &["Notification"];
 
 fn snippet(kind: &str) -> Option<Value> {
     match kind {
@@ -391,7 +402,14 @@ fn merge_hooks(doc: &mut Value, kind: &str, install: bool) -> Vec<Value> {
                 .any(|h| h["command"].as_str().is_some_and(|c| c.contains(MARK)))
         })
     };
-    for (event, state) in CLAUDE_EVENTS {
+    let rows = CLAUDE_EVENTS
+        .iter()
+        .map(|(e, s)| (*e, Some(*s)))
+        .chain(LEGACY_EVENTS.iter().map(|e| (*e, None)));
+    for (event, state) in rows {
+        if state.is_none() && !hooks.contains_key(event) {
+            continue;
+        }
         let list = hooks.entry(event.to_string()).or_insert_with(|| json!([]));
         let Some(list) = list.as_array_mut() else {
             continue;
@@ -399,7 +417,7 @@ fn merge_hooks(doc: &mut Value, kind: &str, install: bool) -> Vec<Value> {
         let before = list.len();
         let had = list.iter().any(is_ours);
         list.retain(|e| !is_ours(e));
-        if install {
+        if let (true, Some(state)) = (install, state) {
             list.push(json!({"hooks": [{"type": "command", "command": report_cmd(state)}]}));
             changes.push(json!({"event": event, "action": if had { "updated" } else { "added" }}));
         } else if had {

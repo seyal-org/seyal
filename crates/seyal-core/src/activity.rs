@@ -671,6 +671,14 @@ impl Runtime {
 /// How a state is shown without colour: a word and a shape. A client may animate `working`
 /// when `animated` is true (animations on and reduced motion off).
 pub(crate) fn indicator(rt: &Runtime, state: &str) -> Value {
+    indicator_with_wait(rt, state, None)
+}
+
+/// `indicator` plus, when the agent waits for a known reason, `wait` and its own `wait_shape` /
+/// `wait_text`: an approval, a question and background work each get a word and a shape that
+/// differ from one another and from the plain state (`shape` and `text` keep their old values
+/// for clients that predate waits).
+pub(crate) fn indicator_with_wait(rt: &Runtime, state: &str, wait: Option<&str>) -> Value {
     let (shape, label) = match state {
         "working" => ("dots", "working"),
         "blocked" => ("diamond", "needs you"),
@@ -685,8 +693,20 @@ pub(crate) fn indicator(rt: &Runtime, state: &str) -> Value {
             .and_then(|v| v.as_bool())
             .unwrap_or(false)
     };
-    json!({"text": label, "shape": shape,
-        "animated": state == "working" && on("term.animations") && !on("term.reduced_motion")})
+    let mut v = json!({"text": label, "shape": shape,
+        "animated": state == "working" && on("term.animations") && !on("term.reduced_motion")});
+    let by_wait = match (state, wait) {
+        ("blocked", Some("approval")) => Some(("diamond-fill", "needs approval")),
+        ("blocked", Some("input")) => Some(("diamond-hollow", "waiting for input")),
+        ("idle", Some("background")) => Some(("ring-dots", "idle, background work")),
+        _ => None,
+    };
+    if let (Some((shape, text)), Some(kind)) = (by_wait, wait) {
+        v["wait"] = json!(kind);
+        v["wait_shape"] = json!(shape);
+        v["wait_text"] = json!(text);
+    }
+    v
 }
 
 #[cfg(test)]
