@@ -27,13 +27,22 @@
 - Any report expires after the report TTL (120 s by default), so a crashed agent does not show
   "working" for ever. A pending approval or question lasts longer, up to the ceiling
   `agent.wait_max_secs` (default 900, range 60 to 86400), because a person may take minutes to
-  answer. It is not forever: nothing reports an answered dialog unless a hook does. It ends
-  sooner when the agent reports anything else (see the hook table), when the pane's shell is
-  seen back at its prompt (only where the shell sends prompt marks; otherwise unknown and not
-  used), or when the agent exits. `agent.wait` uses the same rule, so it returns at once for a
-  pending approval (blocked is a settled target) and stops doing so when the claim lapses.
-- Alerts and outbound notices for a hook-reported approval wait about 6 s and are dropped if the
-  agent has moved on (a quick answer, an auto-allow). The state and `agent.state` are immediate.
+  answer. Nothing reports an answer by itself, so what ends a pending approval or question is:
+  - **the screen**: after 6 s, a screen newer than the report that `observe` reads as working
+    (work marks, no prompt text) ends it. The state is then the observed one, the report counts
+    as stale, and the wait is gone. A screen that still shows the prompt, or nothing, does not;
+  - **the next hook**: any other report (working, idle) replaces it, including `PostToolUse`
+    when `agent.hook_post_tool` is on, `Stop`, `Interrupt`, `SessionEnd` and elicitation answers;
+  - **the shell**: the pane's login shell seen back at its prompt with no foreground job (from
+    its own prompt marks; not used when the pane's program is not a login shell, or the shell
+    sends no marks);
+  - **exit** of the agent's session, or **the ceiling**.
+  `agent.wait` uses the same rule, so it returns at once for a pending approval (blocked is a
+  settled target) and stops doing so when the claim lapses. The pane row's `process_status`
+  follows the same rule as `agent.state`.
+- Alerts and outbound notices for a hook-reported approval wait about 6 s, look at the agent
+  again, and are dropped if it has moved on (a quick answer that shows as work on the screen).
+  The state and `agent.state` are immediate.
 
 ## Reporting a wait
 
@@ -57,6 +66,7 @@ table in `crates/seyal-core/src/hooks.rs` maps it. An event with no row changes 
 | claude, codex | `PermissionRequest` | blocked, approval (`detail` = `tool_name`) |
 | claude | `Stop` with unfinished `background_tasks` | idle, background (count, types) |
 | claude, codex | `Stop` otherwise | idle |
+| claude, codex | `PostToolUse` (only with `agent.hook_post_tool`) | working |
 | claude, codex | `Interrupt` (the user ends a turn; no `Stop` follows) | idle |
 | claude, codex | `SessionEnd` (the agent quits to the shell) | idle |
 
@@ -81,10 +91,11 @@ trust them again with `/hooks`.
   never more than a low-confidence `input`.
 - Hook event names and payloads are the agents' own and can change; unknown types and events are
   ignored, not guessed.
-- When an approval is answered and the agent keeps working. `PermissionRequest` fires before the
-  dialog and nothing reports the answer (a `PostToolUse` hook would, at the cost of a process per
-  tool call; it is not installed). The wait ends at the agent's next report, `Stop`, `Interrupt`
-  or `SessionEnd`, or at the ceiling, so it can show for a while after it was answered.
+- That an approval was answered. `PermissionRequest` fires before the dialog and nothing reports
+  the answer. `agent.hook_post_tool` (default off) installs a `PostToolUse` hook that does, at the
+  cost of one process per tool call (reinstall hooks after changing it). Without it, an answer
+  ends the wait only when the screen shows work (6 s or more later; not if the agent's output
+  looks idle or unknown), at the next report, or at the ceiling.
 - A `PermissionRequest` also fires when a user hook auto-allows or auto-denies; the wait then
   lasts until one of the above.
 - An agent that was killed or crashed back to the shell in a pane whose shell sends no prompt

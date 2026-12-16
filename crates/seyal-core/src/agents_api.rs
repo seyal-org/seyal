@@ -94,6 +94,22 @@ struct Rep {
     wait: Option<WaitIn>,
 }
 
+/// The report as far as the pane still bears it out, and whether it was set aside. A login shell
+/// back at its prompt (from its own prompt marks) means the program that reported is gone; a
+/// newer screen that shows work means a reported approval or question was answered.
+fn report_in_force(
+    shell_back: bool,
+    report: Option<Report>,
+    observed: State,
+    generation: u64,
+    now: Instant,
+) -> (Option<Report>, bool) {
+    match report {
+        Some(r) if shell_back || r.answered_on_screen(observed, generation, now) => (None, true),
+        other => (other, false),
+    }
+}
+
 impl Runtime {
     /// How long reports last now: the report TTL and the ceiling for a pending approval.
     pub(crate) fn report_limits(&self) -> Limits {
@@ -120,22 +136,29 @@ impl Runtime {
         Ok((sid, report))
     }
 
-    /// (state, source, text, session, wait) for an agent right now. `agent.state` is emitted when
+    /// (state, source, text, session, wait, report_ended) for an agent right now. `report_ended`:
+    /// the agent's report no longer holds because of what the pane shows (see `report_in_force`). `agent.state` is emitted when
     /// the pair (state, wait kind) changes, so a client sees approval turn into a question.
     #[allow(clippy::type_complexity)]
     fn agent_state(
         &self,
         name: &str,
         expected: Option<&str>,
-    ) -> Result<(State, Source, String, String, Option<Value>), crate::proto::ErrorBody> {
+    ) -> Result<(State, Source, String, String, Option<Value>, bool), crate::proto::ErrorBody> {
         let (sid, report) = self.agent_session_report(name, expected)?;
-        let snap = self.get(&sid)?.snapshot();
+        let session = self.get(&sid)?;
+        let snap = session.snapshot();
         let text = screen_text(&snap.screen);
         let (now, lim) = (Instant::now(), self.report_limits());
-        // A shell back at its prompt (known from its own prompt marks) means the agent in the
-        // pane is gone, so whatever it last reported no longer holds.
-        let report = report.filter(|_| !self.get(&sid).is_ok_and(|s| s.shell_at_prompt()));
-        let (st, src) = resolve_at(report.as_ref(), observe(&text), snap.exited, lim, now);
+        let observed = observe(&text);
+        let (report, ended) = report_in_force(
+            session.shell_at_prompt(),
+            report,
+            observed,
+            snap.generation,
+            now,
+        );
+        let (st, src) = resolve_at(report.as_ref(), observed, snap.exited, lim, now);
         let wait = if snap.exited {
             None
         } else {
@@ -167,7 +190,7 @@ impl Runtime {
                 json!({"agent": name, "state": st, "wait": wait}),
             );
         }
-        Ok((st, src, text, sid, wait))
+        Ok((st, src, text, sid, wait, ended))
     }
 
     pub(crate) fn agent_json(
@@ -176,7 +199,7 @@ impl Runtime {
         with_text: bool,
         expected: Option<&str>,
     ) -> CallResult {
-        let (st, src, text, sid, wait) = self.agent_state(name, expected)?;
+        let (st, src, text, sid, wait, ended) = self.agent_state(name, expected)?;
         let a = self.agents.locked();
         let ag = a
             .get(name)
@@ -204,7 +227,7 @@ impl Runtime {
         // A pending approval or question stays fresh past the TTL (see `Report::is_fresh`).
         v["report"] = match &ag.report {
             Some(r) => json!({"state": r.state, "seq": r.seq, "age_secs": r.at.elapsed().as_secs(),
-                "stale": !r.is_fresh(Instant::now(), self.report_limits()), "ttl_secs": report_ttl().as_secs(),
+                "stale": ended || !r.is_fresh(Instant::now(), self.report_limits()), "ttl_secs": report_ttl().as_secs(),
                 "wait": r.wait.as_ref().map(|w| w.to_json(r.at.elapsed().as_millis() as u64))}),
             None => Value::Null,
         };
@@ -218,7 +241,7 @@ impl Runtime {
 
     pub(crate) fn prompt_session(self: &Arc<Self>, p: Value, expected: Option<&str>) -> CallResult {
         let a: Prompt = params(p)?;
-        let (_, _, _, sid, _) = self.agent_state(&a.agent, expected)?;
+        let (_, _, _, sid, _, _) = self.agent_state(&a.agent, expected)?;
         let s = self.get(&sid)?;
         if !a.force && s.human_idle().is_some_and(|d| d < HUMAN_GRACE) {
             return Err(err(
@@ -275,6 +298,13 @@ impl Runtime {
             } else {
                 observe(&text)
             };
+            let (report, _) = report_in_force(
+                s.shell_at_prompt(),
+                report,
+                observed,
+                snap.generation,
+                Instant::now(),
+            );
             let (st, src) = resolve(report.as_ref(), observed, snap.exited, self.report_limits());
             let fresh_observation =
                 snap.generation > previous_generation && observed != previous_observed;
@@ -449,12 +479,14 @@ impl Runtime {
                     x.provider_session = Some(ps);
                 }
                 let sid = x.session.clone();
+                let screen_gen = self.get(&sid).map(|s| s.generation()).unwrap_or(0);
                 x.report = Some(Report {
                     state: a.state,
                     message: a.message,
                     seq: a.seq,
                     at: Instant::now(),
                     wait,
+                    screen_gen,
                 });
                 drop(ag);
                 // A turn that starts and ends between two samples still counts.
@@ -512,7 +544,7 @@ impl Runtime {
             "agent.interrupt" => {
                 // Escape is what coding agents treat as "stop the current turn"; hard=true sends Ctrl-C.
                 let a: Interrupt = params(p)?;
-                let (_, _, _, sid, _) = self.agent_state(&a.agent, None)?;
+                let (_, _, _, sid, _, _) = self.agent_state(&a.agent, None)?;
                 self.interrupt_session(&sid, a.hard)?;
                 Ok(Value::Null)
             }

@@ -23,9 +23,9 @@ use crate::{
 
 /// A hook that reports an approval does so the moment the request is made, often before the
 /// person could have looked up, and the answer may follow at once. Alerts and outbound notices
-/// for it wait this long and are dropped if the agent has moved on, as the agent's own
-/// notification used to. The state itself (header, `agent.state`) is not delayed.
-const APPROVAL_GRACE: std::time::Duration = std::time::Duration::from_secs(6);
+/// for it wait `WAIT_GRACE` and are dropped if the agent has moved on by then (a screen that
+/// shows work ends the wait). The state itself (header, `agent.state`) is not delayed.
+use crate::agent::WAIT_GRACE as APPROVAL_GRACE;
 const MAX_ALERTS: usize = 100;
 const MAX_MUTED: usize = 64;
 const MAX_CLIENTS: usize = 32;
@@ -314,6 +314,10 @@ pub(crate) fn release_due(rt: &Runtime) {
             .collect()
     };
     for ev in due {
+        // Look again now: a quick answer leaves nothing else to trigger a new look.
+        if let Some(n) = ev.data["agent"].as_str() {
+            let _ = rt.agent_json(n, false, None);
+        }
         let still = ev.data["agent"].as_str().is_some_and(|n| {
             rt.agents.locked().get(n).is_some_and(|a| {
                 a.last_state == crate::agent::State::Blocked

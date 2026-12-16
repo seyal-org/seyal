@@ -28,6 +28,10 @@ const MAX_FILE: u64 = 4 * 1024 * 1024;
 /// the event's JSON with `RULES`.
 const HOOK: &str = "hook";
 
+/// The event installed only when `agent.hook_post_tool` is on: it runs a process after every tool
+/// call, so it is opt-in. It is the precise signal that a permission request was answered.
+const OPT_IN: &str = "PostToolUse";
+
 /// One agent kind's hook data: its settings file under the home directory and the events that
 /// report (event name, what to report: a state, `subagent start|stop`, or `hook`). Supporting
 /// another agent kind is a row here, not new code.
@@ -48,6 +52,7 @@ const KINDS: &[Kind] = &[
             ("Stop", HOOK),
             ("Interrupt", HOOK),
             ("SessionEnd", HOOK),
+            ("PostToolUse", HOOK),
             ("SubagentStart", "subagent start"),
             ("SubagentStop", "subagent stop"),
         ],
@@ -61,6 +66,7 @@ const KINDS: &[Kind] = &[
             ("Stop", HOOK),
             ("Interrupt", HOOK),
             ("SessionEnd", HOOK),
+            ("PostToolUse", HOOK),
         ],
     },
 ];
@@ -132,6 +138,19 @@ const RULES: &[Rule] = &[
         out: Out::Idle {
             background: Some("background_tasks"),
         },
+    },
+    // Opt-in (`OPT_IN`): a tool ran, so any approval for it was answered and the agent works.
+    Rule {
+        agent: "claude",
+        event: "PostToolUse",
+        when: None,
+        out: Out::Working,
+    },
+    Rule {
+        agent: "codex",
+        event: "PostToolUse",
+        when: None,
+        out: Out::Working,
     },
     // A user interrupt ends the turn without a Stop, and the session ending leaves the pane at
     // its shell: either way nothing is pending any more.
@@ -300,7 +319,10 @@ fn is_ours(entry: &Value) -> bool {
 
 /// The document after installing or removing our entries. Entries of other tools are untouched
 /// and stay where they are.
-pub fn merge(doc: &Value, agent: &str, install: bool) -> Result<Value, String> {
+///
+/// `post_tool` says whether the opt-in `PostToolUse` entry is wanted: installing without it
+/// removes one that an earlier install with it left.
+pub fn merge(doc: &Value, agent: &str, install: bool, post_tool: bool) -> Result<Value, String> {
     let evs = events(agent).ok_or("agent is claude or codex")?;
     let mut out = doc.clone();
     let Some(root) = out.as_object_mut() else {
@@ -326,7 +348,8 @@ pub fn merge(doc: &Value, agent: &str, install: bool) -> Result<Value, String> {
             .ok_or_else(|| format!("hooks.{event} is not a list"))?;
         let ours = json!({"hooks": [{"type": "command", "command": command(agent, event, what)}]});
         let at = list.iter().position(is_ours);
-        match (install, at) {
+        let wanted = install && (post_tool || *event != OPT_IN);
+        match (wanted, at) {
             (true, Some(i)) => list[i] = ours,
             (true, None) => list.push(ours),
             (false, Some(i)) => {
@@ -334,11 +357,11 @@ pub fn merge(doc: &Value, agent: &str, install: bool) -> Result<Value, String> {
             }
             (false, None) => {}
         }
-        // A second copy of ours (hand-edited) goes with the first on uninstall.
-        if !install {
+        // A second copy of ours (hand-edited) goes with the first when it is not wanted.
+        if !wanted {
             list.retain(|e| !is_ours(e));
         }
-        if list.is_empty() && !install {
+        if list.is_empty() && !wanted {
             hooks.remove(*event);
         }
     }
@@ -416,7 +439,7 @@ fn home() -> Result<PathBuf, ErrorBody> {
         .ok_or_else(|| err("invalid_state", "HOME is not set"))
 }
 
-fn run(home: &Path, a: &A, install: bool) -> CallResult {
+fn run(home: &Path, a: &A, install: bool, post_tool: bool) -> CallResult {
     let file =
         target(&a.agent, home).ok_or_else(|| err("invalid_params", "agent is claude or codex"))?;
     let existed = file.exists();
@@ -447,7 +470,7 @@ fn run(home: &Path, a: &A, install: bool) -> CallResult {
             )
         })?
     };
-    let merged = merge(&doc, &a.agent, install)
+    let merged = merge(&doc, &a.agent, install, post_tool)
         .map_err(|m| err("refused", format!("{m}; the file was not touched")))?;
     let would_change = merged != doc;
     let after_text = serde_json::to_string_pretty(&merged).unwrap_or_default() + "\n";
@@ -498,7 +521,13 @@ fn write_keeping_mode(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 impl Runtime {
     pub(crate) fn hooks_call(&self, m: &str, p: Value) -> CallResult {
         let a: A = params(p)?;
-        run(&home()?, &a, m == "hooks.install")
+        let post_tool = self
+            .settings
+            .locked()
+            .get("agent.hook_post_tool")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        run(&home()?, &a, m == "hooks.install", post_tool)
     }
 }
 
@@ -514,6 +543,10 @@ mod tests {
     }
 
     fn go(home: &Path, agent: &str, install: bool, confirm: bool) -> Value {
+        go_with(home, agent, install, confirm, false)
+    }
+
+    fn go_with(home: &Path, agent: &str, install: bool, confirm: bool, post_tool: bool) -> Value {
         run(
             home,
             &A {
@@ -521,6 +554,7 @@ mod tests {
                 confirm,
             },
             install,
+            post_tool,
         )
         .unwrap()
     }
@@ -531,7 +565,7 @@ mod tests {
 
     #[test]
     fn the_notification_hook_does_not_report_every_notification_as_blocked() {
-        let doc = merge(&json!({}), "claude", true).unwrap();
+        let doc = merge(&json!({}), "claude", true, false).unwrap();
         let cmd = doc["hooks"]["Notification"][0]["hooks"][0]["command"]
             .as_str()
             .unwrap();
@@ -659,7 +693,9 @@ mod tests {
                 .filter(|r| r.agent == "codex")
                 .all(|r| matches!(
                     r.out,
-                    Out::Blocked(WaitKind::Approval, _) | Out::Idle { background: None }
+                    Out::Blocked(WaitKind::Approval, _)
+                        | Out::Idle { background: None }
+                        | Out::Working
                 ))
         );
         assert_eq!(map("vim", "Stop", json!({})), None);
@@ -755,6 +791,7 @@ mod tests {
                 confirm: true,
             },
             true,
+            false,
         )
         .unwrap_err();
         assert_eq!(e.code, "refused");
@@ -767,7 +804,8 @@ mod tests {
                     agent: "claude".into(),
                     confirm: true
                 },
-                true
+                true,
+                false
             )
             .unwrap_err()
             .code,
@@ -780,11 +818,54 @@ mod tests {
                     agent: "vim".into(),
                     confirm: true
                 },
-                true
+                true,
+                false
             )
             .unwrap_err()
             .code,
             "invalid_params"
+        );
+    }
+
+    #[test]
+    fn the_post_tool_hook_is_installed_only_on_request_and_follows_the_setting() {
+        for agent in ["claude", "codex"] {
+            let h = tmp(&format!("pt-{agent}"));
+            let f = target(agent, &h).unwrap();
+            let read = || serde_json::from_slice::<Value>(&std::fs::read(&f).unwrap()).unwrap();
+            let mine = |d: &Value| {
+                d["hooks"]["PostToolUse"][0]["hooks"][0]["command"]
+                    .as_str()
+                    .map(String::from)
+            };
+            go_with(&h, agent, true, true, false);
+            assert!(
+                read()["hooks"].get("PostToolUse").is_none(),
+                "{agent}: off by default"
+            );
+            // Turning it on adds it; the entry maps to working and runs the hook command.
+            go_with(&h, agent, true, true, true);
+            let cmd = mine(&read()).unwrap();
+            assert!(
+                cmd.contains(&format!("agent hook {agent} PostToolUse")),
+                "{cmd}"
+            );
+            assert_eq!(go_with(&h, agent, true, true, true)["would_change"], false);
+            // Turning it off again removes only that entry, and uninstall removes it too.
+            go_with(&h, agent, true, true, false);
+            assert!(read()["hooks"].get("PostToolUse").is_none());
+            assert!(read()["hooks"]["Stop"].is_array());
+            go_with(&h, agent, true, true, true);
+            go_with(&h, agent, false, true, false);
+            assert_eq!(read(), json!({}), "{agent}");
+        }
+        assert_eq!(
+            map("claude", "PostToolUse", json!({"tool_name": "Bash"})),
+            Some((State::Working, None))
+        );
+        assert_eq!(
+            map("codex", "PostToolUse", json!({})),
+            Some((State::Working, None))
         );
     }
 

@@ -307,7 +307,13 @@ pub struct Report {
     pub seq: u64,
     pub at: Instant,
     pub wait: Option<Wait>,
+    /// The screen generation when the report arrived: only later screens can show what followed.
+    pub screen_gen: u64,
 }
+
+/// How long a hook-reported approval or question must stand before the screen may end it, and
+/// before an alert is raised for it: a quick answer is over by then.
+pub const WAIT_GRACE: Duration = Duration::from_secs(6);
 
 /// How long reports last: `ttl` for any report, `wait_max` for a pending approval or question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -331,6 +337,23 @@ impl Report {
                     .wait
                     .as_ref()
                     .is_some_and(|w| matches!(w.kind, WaitKind::Approval | WaitKind::Input)))
+    }
+}
+
+impl Report {
+    /// Whether the screen shows this hook-reported approval or question was answered: after the
+    /// grace, a screen newer than the report reads as working (`observe` finds work marks and no
+    /// prompt text). Nothing reports an answer, so this is the only way a quick Allow ends it
+    /// before the next hook. The wait then goes with the report; the state is the observed one.
+    pub fn answered_on_screen(&self, observed: State, generation: u64, now: Instant) -> bool {
+        self.state == State::Blocked
+            && self
+                .wait
+                .as_ref()
+                .is_some_and(|w| matches!(w.kind, WaitKind::Approval | WaitKind::Input))
+            && observed == State::Working
+            && generation > self.screen_gen
+            && now.saturating_duration_since(self.at) >= WAIT_GRACE
     }
 }
 
@@ -463,6 +486,7 @@ mod tests {
             seq: 1,
             at: Instant::now(),
             wait: None,
+            screen_gen: 0,
         };
         let ttl = limits(30);
         assert_eq!(
@@ -529,6 +553,37 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_screen_ends_a_reported_wait_only_after_the_grace_and_only_if_newer_and_working() {
+        let now = Instant::now();
+        let ago = |secs| now - Duration::from_secs(secs);
+        let r = |secs| report(State::Blocked, Some(WaitKind::Approval), ago(secs));
+        // Working on a newer screen, past the grace: answered.
+        assert!(r(7).answered_on_screen(State::Working, 6, now));
+        assert!(
+            report(State::Blocked, Some(WaitKind::Input), ago(7)).answered_on_screen(
+                State::Working,
+                6,
+                now
+            )
+        );
+        // Within the grace, on an unchanged screen, or still showing a prompt or nothing: not.
+        assert!(!r(3).answered_on_screen(State::Working, 6, now));
+        assert!(!r(7).answered_on_screen(State::Working, 5, now));
+        for seen in [State::Blocked, State::Idle, State::Unknown] {
+            assert!(!r(7).answered_on_screen(seen, 6, now), "{seen:?}");
+        }
+        // Only a pending approval or question: background and bare reports are not touched.
+        assert!(
+            !report(State::Idle, Some(WaitKind::Background), ago(7)).answered_on_screen(
+                State::Working,
+                6,
+                now
+            )
+        );
+        assert!(!report(State::Blocked, None, ago(7)).answered_on_screen(State::Working, 6, now));
+    }
+
     fn reported(kind: WaitKind) -> Wait {
         Wait {
             kind,
@@ -546,6 +601,7 @@ mod tests {
             seq: 1,
             at,
             wait: wait.map(reported),
+            screen_gen: 5,
         }
     }
 

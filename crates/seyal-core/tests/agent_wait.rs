@@ -415,88 +415,208 @@ fn hooks_that_end_a_wait_clear_it_and_an_idle_row_keeps_background_in_wait() {
     assert_eq!(row["agent"]["wait"]["kind"], "background");
 }
 
-#[test]
-fn a_shell_back_at_its_prompt_ends_a_pending_approval() {
-    let (rt, _) = start();
-    // The pane's own shell marks (OSC 133) say whether a program is running in it.
-    let start_agent = |name: &str, mark: &str| {
-        let script = format!("printf '\\033]133;{mark}\\007READY-{name}\\n'; sleep 60");
-        rt.call(
-            "agent.start",
-            json!({"name": name, "kind": "standin", "placement": "tab", "argv": ["/bin/sh", "-c", script]}),
-        )
-        .unwrap();
-        rt.call(
-            "agent.report",
-            json!({"agent": name, "state": "blocked", "wait": {"kind": "approval", "detail": "Bash"}}),
-        )
-        .unwrap();
-    };
-    start_agent("running", "C");
-    start_agent("atprompt", "A");
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+/// Starts an agent whose program is `script`, reports a hook-style approval for it and returns
+/// once the report is in.
+fn start_waiting(rt: &Arc<Runtime>, name: &str, script: &str) {
+    rt.call(
+        "agent.start",
+        json!({"name": name, "kind": "standin", "placement": "tab", "argv": ["/bin/sh", "-c", script]}),
+    )
+    .unwrap();
+    rt.call(
+        "agent.report",
+        json!({"agent": name, "state": "blocked", "wait": {"kind": "approval", "detail": "Bash"}}),
+    )
+    .unwrap();
+}
+
+fn alerts(rt: &Arc<Runtime>) -> Vec<Value> {
+    rt.call("alert.list", json!({})).unwrap()["alerts"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn until<T>(what: &str, secs: u64, mut f: impl FnMut() -> Option<T>) -> T {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
     loop {
-        let g = rt.call("agent.get", json!({"agent": "atprompt"})).unwrap();
-        if g["state"] != "blocked" {
-            assert!(g["wait"].is_null(), "{g}");
-            break;
+        if let Some(v) = f() {
+            return v;
         }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "still blocked at its prompt: {g}"
-        );
+        assert!(std::time::Instant::now() < deadline, "never: {what}");
         thread::sleep(std::time::Duration::from_millis(50));
     }
-    // The agent whose program is running in the shell keeps its approval (its screen has been
-    // printed, so its marks were read before this look).
-    let g = rt.call("agent.get", json!({"agent": "running"})).unwrap();
-    assert!(g["text"].as_str().unwrap().contains("READY-running"), "{g}");
+}
+
+#[test]
+fn a_prompt_mark_printed_by_an_agent_does_not_end_its_wait_but_a_login_shell_at_its_prompt_does() {
+    let (rt, _) = start();
+    // The session's child is the agent itself; its own prompt mark proves nothing about a shell.
+    start_waiting(&rt, "prog", "printf '\\033]133;A\\007READY\\n'; sleep 60");
+    let g = until("the program's screen", 10, || {
+        let g = rt.call("agent.get", json!({"agent": "prog"})).unwrap();
+        g["text"].as_str().unwrap().contains("READY").then_some(g)
+    });
     assert_eq!(
         (g["state"].as_str(), g["wait"]["kind"].as_str()),
-        (Some("blocked"), Some("approval"))
+        (Some("blocked"), Some("approval")),
+        "{g}"
+    );
+
+    // A real login shell: its marks are its own. At its prompt a claim from before is gone ...
+    let ws = rt.call("workspace.create", json!({"name": "sh"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let idle = rt.call("tab.create", json!({"workspace": ws})).unwrap();
+    let idle_pane = idle["pane"].as_str().unwrap().to_owned();
+    let claim = |pane: &str| {
+        rt.call(
+            "pane.report",
+            json!({"pane": pane, "state": "blocked", "wait": {"kind": "approval", "detail": "Bash"}}),
+        )
+        .unwrap()["agent"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let name = claim(&idle_pane);
+    until("the shell's prompt ends the claim", 20, || {
+        let g = rt.call("agent.get", json!({"agent": name})).unwrap();
+        (g["state"] != "blocked" && g["wait"].is_null() && g["report"]["stale"] == true)
+            .then_some(())
+    });
+    // ... and the panel row agrees: no status from a report that no longer holds.
+    let s = rt.call("panel.state", json!({})).unwrap();
+    let row = s["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["pane"] == idle_pane.as_str())
+        .unwrap()
+        .clone();
+    assert!(row.get("process_status").is_none(), "{row}");
+
+    // ... while a program running in the shell keeps its claim.
+    let busy = rt.call("tab.create", json!({"workspace": ws})).unwrap();
+    let (busy_pane, busy_session) = (
+        busy["pane"].as_str().unwrap().to_owned(),
+        busy["session"].as_str().unwrap().to_owned(),
+    );
+    rt.session(&busy_session)
+        .unwrap()
+        .write_raw(b"/bin/sleep 61\n".to_vec());
+    until("sleep in the foreground", 20, || {
+        let s = rt.call("panel.state", json!({})).unwrap();
+        s["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["pane"] == busy_pane.as_str() && r["process"] == "sleep")
+            .then_some(())
+    });
+    let name = claim(&busy_pane);
+    let g = rt.call("agent.get", json!({"agent": name})).unwrap();
+    assert_eq!(
+        (g["state"].as_str(), g["wait"]["kind"].as_str()),
+        (Some("blocked"), Some("approval")),
+        "{g}"
     );
 }
 
 #[test]
-fn a_reported_approval_alerts_only_after_the_grace_and_not_if_answered_first() {
-    let (rt, sock) = start();
-    let (quick, slow) = (new_pane(&rt), new_pane(&rt));
-    let alerts = |rt: &Arc<Runtime>| {
-        rt.call("alert.list", json!({})).unwrap()["alerts"]
-            .as_array()
+fn a_quick_answer_seen_on_the_screen_ends_the_wait_and_drops_the_alert_with_no_hook() {
+    let (rt, _) = start();
+    let go = std::env::temp_dir().join(format!("syanswer-{}", std::process::id()));
+    let _ = common::remove_own(&go);
+    // The "agent" waits at no prompt, then its output resumes as it does after an Allow.
+    let script = format!(
+        "while [ ! -e '{}' ]; do sleep 0.1; done; printf 'Working (esc to interrupt)\\n'; sleep 60",
+        go.display()
+    );
+    start_waiting(&rt, "quick", &script);
+    assert_eq!(
+        rt.call("agent.get", json!({"agent": "quick"})).unwrap()["state"],
+        "blocked"
+    );
+    std::fs::write(&go, "x").unwrap();
+    let g = until("the resumed output", 10, || {
+        let g = rt.call("agent.get", json!({"agent": "quick"})).unwrap();
+        g["text"]
+            .as_str()
             .unwrap()
-            .clone()
-    };
-    let run = |pane: &str, event: &str, payload: Value| {
-        let (code, text) = hook(&sock, pane, "claude", event, payload.to_string().as_bytes());
-        assert_eq!(code, 0, "{text}");
-    };
-    // Answered at once: never alerts, though the state was blocked for a moment.
-    run(&quick, "PermissionRequest", json!({"tool_name": "Bash"}));
-    assert_eq!(agent(&rt, &quick).unwrap()["state"], "blocked");
-    run(&quick, "Interrupt", json!({}));
-    assert_eq!(agent(&rt, &quick).unwrap()["state"], "idle");
+            .contains("esc to interrupt")
+            .then_some(g)
+    });
+    // Within the grace the report still stands (a lower bound, not a deadline).
+    if g["report"]["age_secs"].as_u64().unwrap() < 5 {
+        assert_eq!(g["state"], "blocked", "{g}");
+    }
+    let g = until("the wait ends", 30, || {
+        let g = rt.call("agent.get", json!({"agent": "quick"})).unwrap();
+        (g["state"] != "blocked").then_some(g)
+    });
+    assert_eq!(
+        (g["state"].as_str(), g["source"].as_str()),
+        (Some("working"), Some("observed")),
+        "{g}"
+    );
+    assert!(g["wait"].is_null() && g["report"]["stale"] == true, "{g}");
+    // The supervisor's next looks would have released the alert; it was dropped instead.
+    thread::sleep(std::time::Duration::from_millis(1500));
     assert!(alerts(&rt).is_empty(), "{:?}", alerts(&rt));
-    // Left waiting: the alert comes after the grace (a lower bound; the tick delivers it).
+}
+
+#[test]
+fn an_approval_still_on_the_screen_alerts_after_the_grace_and_is_not_cleared() {
+    let (rt, _) = start();
+    start_waiting(
+        &rt,
+        "pending",
+        "printf 'Do you want to proceed?\\n 1. Yes\\n 2. No\\n'; sleep 60",
+    );
     let begun = std::time::Instant::now();
-    run(&slow, "PermissionRequest", json!({"tool_name": "Bash"}));
-    assert_eq!(agent(&rt, &slow).unwrap()["state"], "blocked");
     assert!(alerts(&rt).is_empty(), "alerted with no grace");
-    let deadline = begun + std::time::Duration::from_secs(30);
-    let got = loop {
-        let a = alerts(&rt);
-        if !a.is_empty() {
-            break a;
-        }
-        assert!(std::time::Instant::now() < deadline, "never alerted");
-        thread::sleep(std::time::Duration::from_millis(100));
-    };
+    let got = until("the alert", 30, || {
+        Some(alerts(&rt)).filter(|a| !a.is_empty())
+    });
     assert!(
         begun.elapsed() >= std::time::Duration::from_secs(5),
         "{:?}",
         begun.elapsed()
     );
     assert_eq!((got.len(), got[0]["kind"].as_str()), (1, Some("request")));
+    let g = rt.call("agent.get", json!({"agent": "pending"})).unwrap();
+    assert_eq!(
+        (g["state"].as_str(), g["wait"]["kind"].as_str()),
+        (Some("blocked"), Some("approval")),
+        "{g}"
+    );
+    assert_eq!(g["report"]["stale"], false);
+}
+
+#[test]
+fn a_hook_reported_approval_on_a_quiet_pane_alerts_after_the_grace() {
+    let (rt, sock) = start();
+    let pane = new_pane(&rt);
+    let begun = std::time::Instant::now();
+    let (code, text) = hook(
+        &sock,
+        &pane,
+        "claude",
+        "PermissionRequest",
+        br#"{"tool_name":"Bash"}"#,
+    );
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(agent(&rt, &pane).unwrap()["state"], "blocked");
+    assert!(alerts(&rt).is_empty(), "alerted with no grace");
+    let got = until("the alert", 30, || {
+        Some(alerts(&rt)).filter(|a| !a.is_empty())
+    });
+    assert!(begun.elapsed() >= std::time::Duration::from_secs(5));
+    assert_eq!(got.len(), 1);
+    // Nothing on the screen says it was answered: it stays until a hook or the ceiling ends it.
+    assert_eq!(agent(&rt, &pane).unwrap()["wait"]["kind"], "approval");
 }
 
 #[test]

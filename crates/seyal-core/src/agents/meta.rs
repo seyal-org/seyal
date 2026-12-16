@@ -477,6 +477,7 @@ impl Runtime {
                 .into_wait(state, |s| self.scrub_text(s))
                 .ok()
         });
+        let screen_gen = self.get(sid).map(|s| s.generation()).unwrap_or(0);
         let mut agents = self.agents.locked();
         let Some(agent) = agents.get_mut(name).filter(|a| a.session == sid) else {
             return;
@@ -528,6 +529,7 @@ impl Runtime {
                 seq: 0,
                 at: Instant::now(),
                 wait,
+                screen_gen,
             });
             drop(agents);
             self.note_reported(name, sid, state);

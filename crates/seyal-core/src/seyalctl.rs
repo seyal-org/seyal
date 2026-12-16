@@ -379,9 +379,16 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             let Some(m) = crate::hooks::map_event(kind, event, &payload) else {
                 return Ok(());
             };
-            // The hook runs before the agent's dialog: a stuck daemon must not hold it up, and
-            // nothing is printed (some agents put a hook's output in front of the model).
-            let mut c = connect_with(&socket, Some(HOOK_REPLY_TIMEOUT));
+            // The hook runs before the agent's dialog and agents give their hooks a second or two:
+            // connecting, authenticating and reporting share one deadline, so a stuck daemon
+            // cannot hold the agent up. Nothing is printed (some agents put a hook's output in
+            // front of the model).
+            let begun = std::time::Instant::now();
+            let mut c = connect_with(&socket, Some(HOOK_DEADLINE));
+            let left = HOOK_DEADLINE
+                .saturating_sub(begun.elapsed())
+                .max(std::time::Duration::from_millis(1));
+            let _ = c.set_reply_timeout(Some(left));
             return match c.call(
                 "pane.report",
                 serde_json::json!({"pane": pane, "state": m.state, "wait": m.wait}),
@@ -492,14 +499,14 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
     }
 }
 
-/// How long `agent hook` waits for the daemon to answer.
-const HOOK_REPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+/// How long `agent hook` may take in all, from connecting to the daemon's answer.
+const HOOK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn connect(socket: &std::path::Path) -> Client {
     connect_with(socket, None)
 }
 
-/// `connect`, with a fixed reply timeout from the first call on (`None`: the client's default).
+/// `connect`, with a fixed reply timeout for the first call (`None`: the client's default).
 fn connect_with(socket: &std::path::Path, reply: Option<std::time::Duration>) -> Client {
     let mut c = Client::connect(socket).unwrap_or_else(|e| {
         eprintln!(
