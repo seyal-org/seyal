@@ -285,13 +285,22 @@ fn dragging_a_divider_resizes_the_split_and_a_double_click_rebalances_it() {
     let grown = left_share(&app);
     let at = seam(&app);
     mv!(app, at);
+    // A press this soon after the first would count as a double click (a rebalance), not a drag.
+    app.last_divider_click = None;
     press(&mut app);
+    assert!(app.resize_drag.is_some(), "the second drag never started");
     mv!(app, [at[0] - 160.0, at[1]]);
     release(&mut app);
-    assert!(left_share(&app) < grown);
+    let shrunk = left_share(&app);
+    assert!(shrunk < grown - 0.05, "shrunk {shrunk} from {grown}");
+    assert!(
+        (shrunk - 0.5).abs() > 0.01,
+        "the split must be off balance before rebalancing"
+    );
     // Two quick presses on the seam balance the panes again.
     let at = seam(&app);
     mv!(app, at);
+    app.last_divider_click = None;
     press(&mut app);
     release(&mut app);
     press(&mut app);
@@ -310,8 +319,11 @@ fn a_divider_drag_is_clamped_and_never_collapses_a_pane() {
     let start = seam(&app);
     mv!(app, start);
     press(&mut app);
+    assert!(app.resize_drag.is_some(), "the drag never started");
     mv!(app, [start[0] + 5000.0, start[1]]);
     release(&mut app);
+    // The divider moved a long way, so the clamp (not an untouched split) is what is measured.
+    assert!(left_share(&app) > 0.8, "left share {}", left_share(&app));
     assert!(left_share(&app) <= 0.93, "left share {}", left_share(&app));
     assert_eq!(app.views.len(), 2);
 }
@@ -591,9 +603,11 @@ fn pointer_focus_follows_only_when_enabled_and_nothing_else_holds_the_pointer() 
     assert_eq!(app.focused, right, "off by default");
     app.focus_follows_pointer = true;
     app.overlay = Overlay::Palette;
-    mv!(app, content_point(&app, &right));
+    // Over the pane that is not focused, so a missing overlay guard would move the focus.
+    mv!(app, content_point(&app, &left));
     assert_eq!(app.focused, right, "not under an overlay");
     app.overlay = Overlay::None;
+    mv!(app, content_point(&app, &right));
     app.selecting = Some("busy".into());
     mv!(app, content_point(&app, &left));
     assert_eq!(app.focused, right, "not while selecting");
@@ -621,7 +635,7 @@ fn a_press_while_the_confirm_card_is_up_never_reaches_the_panes() {
 }
 
 #[test]
-fn a_double_click_selects_a_word_and_a_triple_click_the_line() {
+fn a_triple_click_selects_the_line() {
     let mut app = window();
     let pane = app.views[0].pane.clone();
     let session = view(&app, &pane).session;
@@ -636,12 +650,32 @@ fn a_double_click_selects_a_word_and_a_triple_click_the_line() {
     assert!(app.selecting.is_some());
     release(&mut app);
     assert!(app.selecting.is_none());
+    // The remaining presses go back to back: nothing may sit between them and the click window.
     press(&mut app);
     release(&mut app);
-    expect_selection(&mut app, &session, "gamma_delta");
     press(&mut app);
     release(&mut app);
+    assert_eq!(app.last_mouse_click.as_ref().map(|c| c.4), Some(3));
     expect_selection(&mut app, &session, "alpha-beta gamma_delta");
+}
+
+#[test]
+fn a_double_click_selects_the_word_under_the_pointer() {
+    let mut app = window();
+    let pane = app.views[0].pane.clone();
+    let session = view(&app, &pane).session;
+    type_line(&mut app, "echo alpha-beta gamma_delta");
+    wait_for(&mut app, "the echoed line", |a| {
+        screen_text_of(a).matches("alpha-beta gamma_delta").count() >= 2
+    });
+    let (col, row) = find_on_screen(&app, &pane, "gamma_delta").expect("output row");
+    mv!(app, cell_point(&app, &pane, col + 2, row));
+    press(&mut app);
+    release(&mut app);
+    press(&mut app);
+    release(&mut app);
+    assert_eq!(app.last_mouse_click.as_ref().map(|c| c.4), Some(2));
+    expect_selection(&mut app, &session, "gamma_delta");
 }
 
 #[test]

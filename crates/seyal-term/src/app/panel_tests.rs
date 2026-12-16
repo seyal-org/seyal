@@ -218,9 +218,26 @@ fn changes_view_pages_the_diff_and_moves_the_selection() {
     assert_eq!(app.panels.selected, 1);
     key(&mut app, NamedKey::ArrowUp);
     assert_eq!(app.panels.selected, 0);
-    // With an empty diff the page keys cannot scroll past its end.
+    // A diff far longer than the panel must scroll by a page and come back.
+    let mut diff = String::from("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,80 +1,80 @@\n");
+    for i in 0..80 {
+        diff.push_str(&format!("+line {i}\n"));
+    }
+    app.panels.changes = panels::parse_changes(
+        "/repo",
+        &json!({"files":[{"path":"a","status":"M"},{"path":"b","status":"M"}],"diff":diff}),
+    );
+    app.panels.selected = 0;
+    app.panels.diff_first = 0;
     key(&mut app, NamedKey::PageDown);
-    assert_eq!(app.panels.diff_first, 0);
+    assert!(app.panels.diff_first > 0, "the page key did not scroll");
+    let paged = app.panels.diff_first;
+    key(&mut app, NamedKey::PageDown);
+    assert!(
+        app.panels.diff_first > paged,
+        "a second page did not scroll"
+    );
+    key(&mut app, NamedKey::PageUp);
     key(&mut app, NamedKey::PageUp);
     assert_eq!(app.panels.diff_first, 0);
 }
@@ -304,7 +321,8 @@ fn the_bell_lists_blocked_agents_first_and_jumping_focuses_one() {
     for name in ["idle-one", "waiting", "finished"] {
         app.call(
             "agent.start",
-            json!({"name":name,"kind":"shell","argv":["/bin/sh","-c","sleep 30"]}),
+            // Placed in a pane: a detached agent has none to jump to.
+            json!({"name":name,"kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"split"}),
         );
     }
     app.call(
@@ -314,11 +332,8 @@ fn the_bell_lists_blocked_agents_first_and_jumping_focuses_one() {
     app.call("agent.report", json!({"agent":"finished","state":"done"}));
     app.call("agent.report", json!({"agent":"waiting","state":"blocked"}));
     app.refresh_agent_status();
-    // Only panes' agents count towards the badge, plus unanswered requests.
-    for (pane, state) in [("p-a", "blocked"), ("p-b", "done"), ("p-c", "working")] {
-        app.agent_status
-            .insert(pane.into(), ("bot".into(), state.into(), "reported".into()));
-    }
+    // Only panes' agents count towards the badge (blocked and done, not working), plus
+    // unanswered requests.
     assert_eq!(app.attention_count(), 2);
     app.pending_total = 5;
     assert_eq!(app.attention_count(), 7);
@@ -342,12 +357,14 @@ fn the_bell_lists_blocked_agents_first_and_jumping_focuses_one() {
     app.bell_key(&WinitKey::Named(NamedKey::ArrowUp));
     assert_eq!(app.selected, 0);
     // Enter jumps to the selected agent's pane and closes the list.
-    let pane = app.panels.bell[0]["pane"].as_str().map(str::to_owned);
+    let pane = app.panels.bell[0]["pane"]
+        .as_str()
+        .map(str::to_owned)
+        .expect("the blocked agent has a pane to jump to");
+    assert_ne!(app.focused, pane, "the jump must have somewhere to go");
     app.bell_key(&WinitKey::Named(NamedKey::Enter));
     assert!(closed_or_closing(&app));
-    if let Some(pane) = pane {
-        assert_eq!(app.focused, pane);
-    }
+    assert_eq!(app.focused, pane);
     // A row that does not exist does nothing.
     app.panels.bell.clear();
     app.bell_activate(4);
@@ -446,10 +463,33 @@ fn the_right_panel_header_switches_views_and_closes() {
 
 #[test]
 fn clicking_a_changed_file_selects_it_and_a_second_click_opens_its_diff_pane() {
+    // A real repository with an observed change, because the diff pane is a real pager.
+    let dir = std::fs::canonicalize(crate::test_support::root())
+        .unwrap()
+        .join(format!("seyal-panel-diff-{}", std::process::id()));
+    let _ = crate::test_support::remove_own(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let git = |args: &[&str]| {
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(&dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    git(&["init", "-q", "-b", "work"]);
+    std::fs::write(dir.join("a"), "one\n").unwrap();
+    std::fs::write(dir.join("b"), "one\n").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "first"]);
+    std::fs::write(dir.join("b"), "one\ntwo\n").unwrap();
     let mut app = panel_app(0);
     app.set_panel("changes", true, false);
     app.panels.changes = panels::parse_changes(
-        "/repo",
+        &dir.to_string_lossy(),
         &json!({"files":[{"path":"a","status":"M"},{"path":"b","status":"M"}],"diff":""}),
     );
     let rect = app.geometry().right_panel.unwrap();
@@ -462,6 +502,12 @@ fn clicking_a_changed_file_selects_it_and_a_second_click_opens_its_diff_pane() {
     app.panels.selected = 0;
     assert!(app.panel_click_at_pointer());
     assert_eq!(app.panels.selected, 1);
+    // The second click on the selected row opens its diff in a pane.
+    let before = app.views.len();
+    assert!(app.panel_click_at_pointer());
+    app.refresh_layout();
+    assert_eq!(app.views.len(), before + 1, "the diff did not open");
+    let _ = crate::test_support::remove_own(&dir);
 }
 
 #[test]
@@ -479,10 +525,29 @@ fn the_wheel_scrolls_the_panel_under_the_pointer_and_nothing_else() {
     let layout = panels::right_layout(rect, app.panels.mode, app.panels.list_len());
     app.pointer = point_in(layout.body);
     assert!(app.panel_wheel(2));
-    assert_eq!(app.panels.diff_first, 0);
+    assert_eq!(app.panels.diff_first, 0, "an empty diff cannot scroll");
+
+    // Enough files and diff lines that both areas must scroll.
+    let files: Vec<Value> = (0..60)
+        .map(|i| json!({"path":format!("f{i}"),"status":"M"}))
+        .collect();
+    let mut diff = String::from("diff --git a/f0 b/f0\n--- a/f0\n+++ b/f0\n@@ -1,200 +1,200 @@\n");
+    for i in 0..200 {
+        diff.push_str(&format!("+line {i}\n"));
+    }
+    app.panels.changes = panels::parse_changes("/repo", &json!({"files":files,"diff":diff}));
+    app.panels.selected = 0;
+    let layout = panels::right_layout(rect, app.panels.mode, app.panels.list_len());
+    app.pointer = point_in(layout.body);
+    assert!(app.panel_wheel(2));
+    assert_eq!(app.panels.diff_first, 2, "the diff did not scroll");
+    assert_eq!(app.panels.first, 0, "the list moved with the diff");
     app.pointer = point_in(layout.list);
+    assert!(app.panel_wheel(3));
+    assert_eq!(app.panels.first, 3, "the list did not scroll");
+    assert_eq!(app.panels.diff_first, 2, "the diff moved with the list");
     assert!(app.panel_wheel(-1));
-    assert_eq!(app.panels.first, 0);
+    assert_eq!(app.panels.first, 2);
 }
 
 trait IntoLogical {

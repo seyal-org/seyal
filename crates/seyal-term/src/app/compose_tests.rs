@@ -59,16 +59,18 @@ fn transitions_are_active_for_150ms_and_report_their_progress() {
     assert_eq!(app.pane_progress(Instant::now()), 1.0);
     assert_eq!(app.popover_progress(Instant::now()), (1.0, true));
 
-    app.transition = Some((Instant::now(), HashMap::new()));
+    // A start in the future is "just begun" however slow the machine: no wall-clock bound.
+    let started = Instant::now() + Duration::from_secs(60);
+    app.transition = Some((started, HashMap::new()));
     assert!(app.active_transition());
-    assert!(app.pane_progress(Instant::now()) < 1.0);
+    assert_eq!(app.pane_progress(started), 0.0);
     app.transition = Some((Instant::now() - Duration::from_millis(400), HashMap::new()));
     assert!(!app.active_transition());
     assert_eq!(app.pane_progress(Instant::now()), 1.0);
 
-    app.popover_transition = Some((Instant::now(), false));
+    app.popover_transition = Some((started, false));
     assert!(app.active_transition());
-    let (progress, opening) = app.popover_progress(Instant::now());
+    let (progress, opening) = app.popover_progress(started);
     assert!(progress < 1.0 && !opening);
     app.popover_transition = Some((Instant::now() - Duration::from_millis(400), true));
     assert!(!app.active_transition());
@@ -211,9 +213,25 @@ fn an_idle_frame_is_skipped_until_something_marks_it_dirty() {
     app.refresh_layout();
     framed(&mut app);
     let first = chrome_text(&app);
-    app.chrome = Default::default();
-    app.force_dirty = false;
-    app.sync();
+    // Resize and theme updates reach the terminals asynchronously and each publishes a new
+    // generation, which does redraw. Wait until three syncs in a row find nothing to redraw.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut quiet = 0;
+    while quiet < 3 {
+        assert!(
+            Instant::now() < deadline,
+            "the window never went idle: still redrawing"
+        );
+        app.chrome = Default::default();
+        app.force_dirty = false;
+        app.sync();
+        if chrome_text(&app).is_empty() {
+            quiet += 1;
+        } else {
+            quiet = 0;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert!(chrome_text(&app).is_empty(), "no redraw without a change");
     app.force_dirty = true;
     app.sync();
@@ -266,6 +284,13 @@ fn the_find_bar_shows_a_search_and_its_status() {
         "the search text is shown: {after}"
     );
     assert_ne!(before, after);
+    // The status line reports the match the search found.
+    let status = app.find_status();
+    assert!(
+        !status.is_empty() && status != "No matches",
+        "the search found nothing: {status:?}"
+    );
+    assert!(after.contains(&status), "the status is shown: {after}");
 }
 
 #[test]
@@ -285,9 +310,13 @@ fn the_work_overlay_and_the_bell_compose_without_losing_the_terminal() {
     app.refresh_work_page();
     framed(&mut app);
     assert!(app.overlay == Overlay::Work);
+    let work = chrome_text(&app);
+    assert!(!work.is_empty(), "the work overlay drew no text");
     app.open_bell();
     framed(&mut app);
     assert!(app.overlay == Overlay::Bell);
+    let bell = chrome_text(&app);
+    assert_ne!(work, bell, "the bell drew the same text as the work page");
     app.overlay = Overlay::None;
     app.popover_transition = None;
     render_until(&mut app, "still-42");

@@ -10,6 +10,26 @@ fn drawn(app: &App, width: f32, height: f32) -> Vec<String> {
     scene.texts().iter().map(|t| t.text.clone()).collect()
 }
 
+/// The vertical centre of every drawn text equal to `wanted`.
+fn centres(app: &App, wanted: &str) -> Vec<f32> {
+    let mut scene = UiScene::default();
+    draw_overlay(app, &mut scene, 900.0, 600.0);
+    scene
+        .texts()
+        .iter()
+        .filter(|t| t.text == wanted)
+        .map(|t| t.rect[1] + t.rect[3] / 2.0)
+        .collect()
+}
+
+/// Whether some `mark` is drawn on the same line as some `label`.
+fn on_the_same_line(app: &App, label: &str, mark: &str) -> bool {
+    let marks = centres(app, mark);
+    centres(app, label)
+        .iter()
+        .any(|l| marks.iter().any(|m| (l - m).abs() < 4.0))
+}
+
 fn has(texts: &[String], wanted: &str) -> bool {
     texts.iter().any(|t| t == wanted)
 }
@@ -51,6 +71,9 @@ fn the_palette_lists_actions_and_marks_the_selected_one() {
     }
     // Only the selected row carries the run hint.
     assert_eq!(texts.iter().filter(|t| *t == "↵").count(), 1);
+    assert!(on_the_same_line(&app, "tab.create", "↵"));
+    assert!(!on_the_same_line(&app, "pane.split", "↵"));
+    assert!(!on_the_same_line(&app, "pane.close", "↵"));
     assert!(has(&texts, "↑ ↓  Select     ↵  Run"));
 }
 
@@ -177,6 +200,8 @@ fn the_session_switcher_marks_the_active_tab_with_a_check() {
             .count(),
         1
     );
+    assert!(on_the_same_line(&app, "t1", "✓"));
+    assert!(!on_the_same_line(&app, "t0", "✓"));
     app.tab = "elsewhere".into();
     assert!(!has(&drawn(&app, 900.0, 600.0), "✓"));
 }

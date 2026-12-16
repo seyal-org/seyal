@@ -87,7 +87,12 @@ fn a_split_shortcut_opens_a_second_shell_that_takes_typed_input() {
 
 #[test]
 fn overlays_change_what_the_window_draws_and_escape_restores_it() {
-    let palette = format!("{}+Shift+P", leader());
+    // The script handler matches exactly these two spellings, so the leader cannot be reused.
+    let palette = if cfg!(target_os = "macos") {
+        "Cmd+Shift+P"
+    } else {
+        "Ctrl+Shift+P"
+    };
     let dir = common::unique_dir("flow-overlays");
     let shot = |name: &str| json!({"snapshot": dir.join(name).to_str().unwrap()});
     let Some(dir) = run_in(

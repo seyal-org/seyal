@@ -39,14 +39,18 @@ impl Bitmap {
     }
 }
 
+/// The glyphs the ignored defect test below covers.
+const KNOWN_BLANK: [char; 5] = ['\u{250C}', '\u{2510}', '\u{2514}', '\u{2518}', '\u{253C}'];
+
 #[test]
 fn every_handled_glyph_fills_exactly_one_cell_with_ink_at_several_sizes() {
     for &(w, h) in &[(8, 16), (9, 18), (10, 30), (14, 28), (20, 42)] {
         for &ch in HANDLED {
             let glyph = procedural_glyph(ch, w, h).expect("handled");
             assert_eq!(glyph.len(), (w * h) as usize, "{ch:?} at {w}x{h}");
-            // Corners, tees and the cross are blank at one-pixel weight (see the ignored test).
-            let weight_sensitive = ('\u{250C}'..='\u{253C}').contains(&ch);
+            // Only the light corners and the cross are blank at one-pixel weight (see the
+            // ignored test); every other glyph must draw ink at every size.
+            let weight_sensitive = KNOWN_BLANK.contains(&ch);
             if h >= 28 || !weight_sensitive {
                 assert!(glyph.iter().any(|&p| p > 0), "{ch:?} at {w}x{h} is blank");
             }
@@ -171,7 +175,7 @@ fn shades_fill_a_quarter_a_half_and_three_quarters() {
 }
 
 #[test]
-fn powerline_arrows_point_opposite_ways_and_are_widest_at_the_middle() {
+fn separator_arrows_point_opposite_ways_and_are_widest_at_the_middle() {
     let (w, h) = (10, 20);
     let right = Bitmap::of('\u{E0B0}', w, h);
     let left = Bitmap::of('\u{E0B1}', w, h);
@@ -208,7 +212,7 @@ fn the_branch_symbol_has_a_centre_dot_and_stays_inside_the_cell() {
 #[test]
 #[ignore = "known defect: weight-1 corner and cross glyphs are blank"]
 fn corners_and_cross_are_visible_at_one_pixel_weight() {
-    for ch in ['\u{250C}', '\u{2510}', '\u{2514}', '\u{2518}', '\u{253C}'] {
+    for ch in KNOWN_BLANK {
         assert!(Bitmap::of(ch, 9, 18).ink() > 0, "{ch:?} is blank at 9x18");
     }
 }
