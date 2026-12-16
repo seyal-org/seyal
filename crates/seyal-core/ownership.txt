@@ -64,6 +64,7 @@ agents_api.rs agents
 agents agents
 activity.rs agents
 timeline.rs workspace
+timeline/tests.rs workspace
 hooks.rs agents
 # work: work items, repositories
 work work
