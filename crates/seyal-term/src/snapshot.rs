@@ -38,13 +38,9 @@ impl SnapshotSocket {
     }
 
     fn bind(runtime: Arc<Runtime>, requested: Option<PathBuf>) -> Result<Self, String> {
-        use std::os::unix::fs::DirBuilderExt;
         let private_dir = if requested.is_none() {
             let path = std::env::temp_dir().join(format!("seyal-frame-{}", std::process::id()));
-            std::fs::DirBuilder::new()
-                .mode(0o700)
-                .create(&path)
-                .map_err(|error| error.to_string())?;
+            create_private_dir(&path)?;
             Some(path)
         } else {
             None
@@ -83,6 +79,39 @@ impl SnapshotSocket {
                 Err(format!("snapshot client socket failed: {message}"))
             }
         }
+    }
+}
+
+/// Make the 0700 directory named for this process. Drop removes it, but a killed or crashed
+/// window cannot, and process ids are reused: the leftover then made a later window with the
+/// same id exit at start ("File exists"). Ids are unique among live processes, so a directory
+/// with this one's id is stale; reclaim it only if it is a real private directory.
+#[cfg(feature = "embedded")]
+fn create_private_dir(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let make = || std::fs::DirBuilder::new().mode(0o700).create(path);
+    match make() {
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let stale = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+            // The temp directory is sticky or per-user, so a directory other users planted cannot
+            // be emptied by us; a private mode and a real directory is what Drop would have left.
+            if !stale.is_dir() || stale.mode() & 0o077 != 0 {
+                return Err(error.to_string());
+            }
+            for entry in std::fs::read_dir(path)
+                .map_err(|e| e.to_string())?
+                .flatten()
+            {
+                let kind = entry.file_type().map_err(|e| e.to_string())?;
+                if kind.is_dir() {
+                    return Err(format!("unexpected directory in {}", path.display()));
+                }
+                std::fs::remove_file(entry.path()).map_err(|e| e.to_string())?;
+            }
+            std::fs::remove_dir(path).map_err(|e| e.to_string())?;
+            make().map_err(|e| e.to_string())
+        }
+        other => other.map_err(|error| error.to_string()),
     }
 }
 
@@ -268,4 +297,36 @@ fn encode_png(
         .collect();
     writer.write_image_data(&rgb).map_err(|e| e.to_string())?;
     writer.finish().map_err(|e| e.to_string())
+}
+
+#[cfg(all(test, feature = "embedded"))]
+mod stale_dir_tests {
+    use super::create_private_dir;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("seyal-stale-test-{}-{name}", std::process::id()))
+    }
+
+    #[test]
+    fn a_directory_left_by_a_killed_window_is_reclaimed() {
+        let dir = scratch("reclaim");
+        create_private_dir(&dir).expect("first");
+        std::fs::write(dir.join("runtime.sock"), b"").expect("leftover");
+        create_private_dir(&dir).expect("reclaimed");
+        assert!(std::fs::read_dir(&dir).expect("dir").next().is_none());
+        std::fs::remove_dir(&dir).expect("cleanup");
+    }
+
+    #[test]
+    fn a_non_private_directory_is_left_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("shared");
+        std::fs::create_dir(&dir).expect("make");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        std::fs::write(dir.join("keep"), b"x").expect("file");
+        assert!(create_private_dir(&dir).is_err());
+        assert!(dir.join("keep").exists());
+        std::fs::remove_file(dir.join("keep")).expect("rm");
+        std::fs::remove_dir(&dir).expect("cleanup");
+    }
 }
