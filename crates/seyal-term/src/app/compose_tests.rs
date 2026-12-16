@@ -1,0 +1,323 @@
+//! Frame composition: animation maths, the terminal-resize negotiation, and what `sync` puts on
+//! the screen and in the chrome for a real window.
+
+use super::compose::{animation_progress, rect_transform};
+use super::ui_tests::{app_with_real_tabs, render_until, serve_for_window_tests, window_on};
+use super::*;
+
+fn chrome_text(app: &App) -> String {
+    app.chrome
+        .texts()
+        .iter()
+        .map(|t| t.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn framed(app: &mut App) {
+    app.force_dirty = true;
+    app.sync();
+}
+
+#[test]
+fn animation_progress_eases_between_zero_and_one() {
+    let start = Instant::now();
+    let d = Duration::from_millis(100);
+    assert_eq!(animation_progress(start, start, d), 0.0);
+    assert_eq!(animation_progress(start, start + d, d), 1.0);
+    assert_eq!(animation_progress(start, start + d * 5, d), 1.0);
+    let half = animation_progress(start, start + d / 2, d);
+    assert!((half - 0.5).abs() < 1e-4, "{half}");
+    let quarter = animation_progress(start, start + d / 4, d);
+    assert!(quarter < 0.25, "ease-in at the start: {quarter}");
+    // A clock reading before the start does not run backwards.
+    assert_eq!(animation_progress(start + d, start, d), 0.0);
+    // No duration means done.
+    assert_eq!(animation_progress(start, start, Duration::ZERO), 1.0);
+}
+
+#[test]
+fn rect_transform_maps_the_animated_rect_onto_the_target() {
+    let same = rect_transform([0.2, 0.3, 0.5, 0.4], [0.2, 0.3, 0.5, 0.4], 1000.0, 800.0);
+    assert_eq!(same, [0.0, 0.0, 1.0, 1.0, 1.0]);
+    // Half the size, shifted: scale is the size ratio and the offset puts the corner in place.
+    let moved = rect_transform([0.0, 0.0, 1.0, 1.0], [0.25, 0.5, 0.5, 0.5], 1000.0, 800.0);
+    assert_eq!(moved, [250.0, 400.0, 0.5, 0.5, 1.0]);
+    // Extreme ratios are clamped, and a collapsed target does not divide by zero.
+    let wild = rect_transform([0.0, 0.0, 0.001, 0.001], [0.0, 0.0, 1.0, 1.0], 1.0, 1.0);
+    assert_eq!((wild[2], wild[3]), (10.0, 10.0));
+    let tiny = rect_transform([0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 0.001, 0.001], 1.0, 1.0);
+    assert_eq!((tiny[2], tiny[3]), (0.1, 0.1));
+    let flat = rect_transform([0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.5, 0.5], 1.0, 1.0);
+    assert!(flat.iter().all(|v| v.is_finite()));
+}
+
+#[test]
+fn transitions_are_active_for_150ms_and_report_their_progress() {
+    let (mut app, _) = app_with_real_tabs(1);
+    assert!(!app.active_transition());
+    assert_eq!(app.pane_progress(Instant::now()), 1.0);
+    assert_eq!(app.popover_progress(Instant::now()), (1.0, true));
+
+    // A start in the future is "just begun" however slow the machine: no wall-clock bound.
+    let started = Instant::now() + Duration::from_secs(60);
+    app.transition = Some((started, HashMap::new()));
+    assert!(app.active_transition());
+    assert_eq!(app.pane_progress(started), 0.0);
+    app.transition = Some((Instant::now() - Duration::from_millis(400), HashMap::new()));
+    assert!(!app.active_transition());
+    assert_eq!(app.pane_progress(Instant::now()), 1.0);
+
+    app.popover_transition = Some((started, false));
+    assert!(app.active_transition());
+    let (progress, opening) = app.popover_progress(started);
+    assert!(progress < 1.0 && !opening);
+    app.popover_transition = Some((Instant::now() - Duration::from_millis(400), true));
+    assert!(!app.active_transition());
+    assert_eq!(app.popover_progress(Instant::now()), (1.0, true));
+}
+
+#[test]
+fn a_pane_without_a_transition_is_drawn_where_it_is() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (800, 480);
+    app.cell = (8.0, 16.0);
+    app.refresh_layout();
+    let view = app.views[0].clone();
+    let geometry = app.geometry();
+    let pane = geometry.pane(view.rect);
+    assert_eq!(app.pane_transform(&view, &pane), [0.0, 0.0, 1.0, 1.0, 1.0]);
+    // With a transition from a smaller rectangle the pane is drawn scaled down, then settles.
+    let from = [
+        view.rect[0],
+        view.rect[1],
+        view.rect[2] / 2.0,
+        view.rect[3] / 2.0,
+    ];
+    app.transition = Some((Instant::now(), HashMap::from([(view.pane.clone(), from)])));
+    let moving = app.pane_transform(&view, &pane);
+    assert!(moving[2] < 1.0 && moving[3] < 1.0, "{moving:?}");
+    // A pane the transition does not know about stays put.
+    app.transition = Some((Instant::now(), HashMap::from([("other".into(), from)])));
+    assert_eq!(app.pane_transform(&view, &pane), [0.0, 0.0, 1.0, 1.0, 1.0]);
+}
+
+#[test]
+fn a_window_that_is_resized_to_nothing_keeps_its_size() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (640, 400);
+    app.resize(winit::dpi::PhysicalSize::new(0, 300), 2.0);
+    assert_eq!(app.viewport_size, (640, 400));
+    assert_eq!(app.scale, 1.0);
+    app.pane_sizes.insert("stale".into(), (1, 1));
+    app.resize(winit::dpi::PhysicalSize::new(900, 500), 2.0);
+    assert_eq!(app.viewport_size, (900, 500));
+    assert_eq!(app.scale, 2.0);
+    assert!(
+        !app.pane_sizes.contains_key("stale"),
+        "panes are measured again at the new size"
+    );
+}
+
+#[test]
+fn the_window_asks_the_service_to_size_the_terminal_and_a_foreign_owner_is_respected() {
+    use super::compose::resize_terminal as resize;
+    let calls = std::cell::RefCell::new(Vec::<String>::new());
+    // Accepted.
+    assert!(resize(
+        |m, _| {
+            calls.borrow_mut().push(m.to_owned());
+            Ok(json!({}))
+        },
+        json!({"session":"s","cols":80,"rows":24}),
+    ));
+    assert_eq!(*calls.borrow(), ["session.resize"]);
+    // Another window owns it: counted as handled, and the owner is not taken over.
+    calls.borrow_mut().clear();
+    let denied = |m: &str, _: Value| {
+        calls.borrow_mut().push(m.to_owned());
+        Err(seyal_protocol::ErrorBody {
+            code: "resize_denied".into(),
+            message: "owned".into(),
+        })
+    };
+    assert!(resize(denied, json!({"session":"s"})));
+    assert_eq!(*calls.borrow(), ["session.resize"]);
+    // Any other failure is reported as not sized.
+    assert!(!resize(
+        |_, _| Err(seyal_protocol::ErrorBody {
+            code: "gone".into(),
+            message: "no session".into(),
+        }),
+        json!({"session":"s"}),
+    ));
+}
+
+#[test]
+fn a_guarded_terminal_owned_by_a_non_window_client_is_taken_over_once() {
+    use super::compose::resize_terminal as resize;
+    let calls = std::cell::RefCell::new(Vec::<String>::new());
+    let resized = std::cell::Cell::new(0);
+    let ok = resize(
+        |method, _| {
+            calls.borrow_mut().push(method.to_owned());
+            match method {
+                "session.resize" if resized.replace(resized.get() + 1) == 0 => {
+                    Err(seyal_protocol::ErrorBody {
+                        code: "resize_denied".into(),
+                        message: "owned".into(),
+                    })
+                }
+                "session.list" => Ok(json!([{
+                    "session":"s","guarded_resize_owner":true,"resize_owner":"agent-tool"
+                }])),
+                _ => Ok(json!({})),
+            }
+        },
+        json!({"session":"s","client":"window-1"}),
+    );
+    assert!(ok);
+    assert_eq!(
+        *calls.borrow(),
+        [
+            "session.resize",
+            "session.list",
+            "session.resize_owner",
+            "session.resize"
+        ]
+    );
+}
+
+#[test]
+fn sync_draws_the_tab_strip_and_the_pane_header_for_a_real_window() {
+    let (mut app, _) = app_with_real_tabs(2);
+    app.viewport_size = (1000, 600);
+    app.cell = (8.0, 16.0);
+    app.refresh_layout();
+    framed(&mut app);
+    let text = chrome_text(&app);
+    assert!(
+        text.contains("t0") && text.contains("t1"),
+        "tabs are drawn: {text}"
+    );
+    let screen = app.screen.as_ref().expect("a frame was composed");
+    assert_eq!(screen.cols, 125);
+    assert_eq!(screen.rows.len(), 37);
+}
+
+#[test]
+fn an_idle_frame_is_skipped_until_something_marks_it_dirty() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (800, 480);
+    app.cell = (8.0, 16.0);
+    app.refresh_layout();
+    framed(&mut app);
+    let first = chrome_text(&app);
+    // Resize and theme updates reach the terminals asynchronously and each publishes a new
+    // generation, which does redraw. Wait until three syncs in a row find nothing to redraw.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut quiet = 0;
+    while quiet < 3 {
+        assert!(
+            Instant::now() < deadline,
+            "the window never went idle: still redrawing"
+        );
+        app.chrome = Default::default();
+        app.force_dirty = false;
+        app.sync();
+        if chrome_text(&app).is_empty() {
+            quiet += 1;
+        } else {
+            quiet = 0;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(chrome_text(&app).is_empty(), "no redraw without a change");
+    app.force_dirty = true;
+    app.sync();
+    assert_eq!(chrome_text(&app), first);
+}
+
+#[test]
+fn the_palette_overlay_shows_its_query_and_hides_the_cursor() {
+    let sock = serve_for_window_tests(Runtime::new());
+    let mut app = window_on(&sock);
+    render_until(&mut app, "");
+    app.set_overlay(Overlay::Palette);
+    app.query = "split".into();
+    app.reset_palette_items();
+    framed(&mut app);
+    let text = chrome_text(&app);
+    assert!(text.contains("split"), "the query is drawn: {text}");
+    assert!(
+        app.screen.as_ref().is_some_and(|s| s.cursor.is_none()),
+        "the terminal cursor is hidden while a popover has the keyboard"
+    );
+}
+
+#[test]
+fn the_find_bar_shows_a_search_and_its_status() {
+    let sock = serve_for_window_tests(Runtime::new());
+    let mut app = window_on(&sock);
+    let session = app.views[0].session.clone();
+    app.rt
+        .call(
+            "session.type_text",
+            json!({"session":session,"text":"echo needle-$((6*7))\n"}),
+        )
+        .unwrap();
+    render_until(&mut app, "needle-42");
+    app.open_find();
+    assert!(app.overlay == Overlay::Find);
+    framed(&mut app);
+    let before = chrome_text(&app);
+    app.find
+        .as_mut()
+        .expect("find state")
+        .query
+        .push_str("needle");
+    app.find_run(None);
+    framed(&mut app);
+    let after = chrome_text(&app);
+    assert!(
+        after.contains("needle"),
+        "the search text is shown: {after}"
+    );
+    assert_ne!(before, after);
+    // The status line reports the match the search found.
+    let status = app.find_status();
+    assert!(
+        !status.is_empty() && status != "No matches",
+        "the search found nothing: {status:?}"
+    );
+    assert!(after.contains(&status), "the status is shown: {after}");
+}
+
+#[test]
+fn the_work_overlay_and_the_bell_compose_without_losing_the_terminal() {
+    let sock = serve_for_window_tests(Runtime::new());
+    let mut app = window_on(&sock);
+    let session = app.views[0].session.clone();
+    app.rt
+        .call(
+            "session.type_text",
+            json!({"session":session,"text":"echo still-$((6*7))\n"}),
+        )
+        .unwrap();
+    render_until(&mut app, "still-42");
+    app.set_overlay(Overlay::Work);
+    app.work_page = 0;
+    app.refresh_work_page();
+    framed(&mut app);
+    assert!(app.overlay == Overlay::Work);
+    let work = chrome_text(&app);
+    assert!(!work.is_empty(), "the work overlay drew no text");
+    app.open_bell();
+    framed(&mut app);
+    assert!(app.overlay == Overlay::Bell);
+    let bell = chrome_text(&app);
+    assert_ne!(work, bell, "the bell drew the same text as the work page");
+    app.overlay = Overlay::None;
+    app.popover_transition = None;
+    render_until(&mut app, "still-42");
+}

@@ -1,0 +1,783 @@
+//! Pointer policy through the handlers the window's mouse events call: real moves, presses,
+//! drags and wheel turns in, observable layout, selection, overlay and screen state out.
+
+use super::ui_tests::{screen_text_of, serve_for_window_tests, window_on};
+use super::*;
+use winit::dpi::PhysicalPosition;
+use winit::event::MouseScrollDelta;
+
+macro_rules! mv {
+    ($app:ident, $point:expr) => {{
+        let point: Point = $point;
+        move_to(&mut $app, point)
+    }};
+}
+
+macro_rules! ck {
+    ($app:ident, $point:expr) => {{
+        let point: Point = $point;
+        click_at(&mut $app, point)
+    }};
+}
+
+fn move_to(app: &mut App, point: Point) {
+    app.cursor_moved(PhysicalPosition::new(
+        f64::from(point[0] * app.scale),
+        f64::from(point[1] * app.scale),
+    ));
+}
+
+fn press(app: &mut App) {
+    app.left_press();
+}
+
+fn release(app: &mut App) {
+    app.left_release();
+}
+
+fn click_at(app: &mut App, point: Point) {
+    move_to(app, point);
+    press(app);
+    release(app);
+}
+
+fn window() -> App {
+    let sock = serve_for_window_tests(Runtime::new());
+    window_on(&sock)
+}
+
+/// Splits the focused pane to the right and returns (left, right) pane ids.
+fn two_panes(app: &mut App) -> (String, String) {
+    let first = app.views.first().expect("one pane").pane.clone();
+    app.call("pane.split", json!({"pane":first,"dir":"right"}));
+    app.refresh_layout();
+    assert_eq!(app.views.len(), 2);
+    let mut views = app.views.clone();
+    views.sort_by(|a, b| a.rect[0].total_cmp(&b.rect[0]));
+    (views[0].pane.clone(), views[1].pane.clone())
+}
+
+fn view(app: &App, pane: &str) -> PaneView {
+    app.views
+        .iter()
+        .find(|v| v.pane == pane)
+        .expect("pane view")
+        .clone()
+}
+
+fn geometry_of(app: &App, pane: &str) -> PaneGeometry {
+    app.geometry().pane(view(app, pane).rect)
+}
+
+fn content_point(app: &App, pane: &str) -> Point {
+    let content = geometry_of(app, pane).content;
+    [content[0] + 6.0, content[1] + 6.0]
+}
+
+/// A point in a pane's header that is not over one of its buttons.
+fn header_point(app: &App, pane: &str) -> Point {
+    let header = geometry_of(app, pane).header;
+    [header[0] + 10.0, header[1] + header[3] * 0.5]
+}
+
+/// The vertical seam between the two panes of a left/right split.
+fn seam(app: &App) -> Point {
+    let left = app
+        .views
+        .iter()
+        .min_by(|a, b| a.rect[0].total_cmp(&b.rect[0]))
+        .expect("view");
+    let [x, y, w, h] = app.geometry().workspace;
+    [x + (left.rect[0] + left.rect[2]) * w, y + h * 0.5]
+}
+
+fn left_share(app: &App) -> f32 {
+    app.views
+        .iter()
+        .min_by(|a, b| a.rect[0].total_cmp(&b.rect[0]))
+        .expect("view")
+        .rect[2]
+}
+
+/// The centre of the first toolbar control matching `want`, found by probing the title bar.
+fn tool_point(app: &App, want: impl Fn(&Tool) -> bool) -> Point {
+    let width = app.geometry().viewport[2];
+    let toolbar = Toolbar::new(app, width);
+    let mut y = 2.0;
+    while y < TITLE_HEIGHT {
+        let mut x = 0.0;
+        while x < width {
+            if toolbar.hit([x, y]).is_some_and(&want) {
+                return [x, y];
+            }
+            x += 2.0;
+        }
+        y += 2.0;
+    }
+    panic!("no matching toolbar control");
+}
+
+fn tab_ids(app: &App) -> Vec<String> {
+    active_workspace_tabs(&app.last_layout)
+        .iter()
+        .filter_map(|t| t["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn wait_for(app: &mut App, what: &str, mut done: impl FnMut(&mut App) -> bool) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end {
+        app.force_dirty = true;
+        app.sync();
+        if done(app) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    panic!("never saw {what}:\n{}", screen_text_of(app));
+}
+
+fn selection_text(app: &App, session: &str) -> String {
+    app.call("session.selection", json!({"session":session}))["text"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned()
+}
+
+/// Selection changes reach the terminal engine asynchronously: wait for the expected text.
+fn expect_selection(app: &mut App, session: &str, want: &str) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end {
+        if selection_text(app, session) == want {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(selection_text(app, session), want);
+}
+
+/// Whether some screen row is exactly `line`.
+fn has_line(app: &App, line: &str) -> bool {
+    screen_text_of(app).lines().any(|l| l.trim_end() == line)
+}
+
+/// What the event loop does once a closing popover's animation has run its course.
+fn finish_overlay_close(app: &mut App) {
+    if app.popover_transition.is_some_and(|(_, opening)| !opening) {
+        app.overlay = Overlay::None;
+        app.popover_transition = None;
+    }
+}
+
+fn type_line(app: &mut App, line: &str) {
+    let session = app.active_session().expect("session").to_owned();
+    app.call(
+        "session.send_text",
+        json!({"session":session,"text":format!("{line}\r")}),
+    );
+}
+
+/// The pointer position over cell (col, row) of the focused pane's content.
+fn cell_point(app: &App, pane: &str, col: usize, row: usize) -> Point {
+    let content = geometry_of(app, pane).content;
+    [
+        content[0] + (col as f32 + 0.5) * app.cell.0 / app.scale,
+        content[1] + (row as f32 + 0.5) * app.cell.1 / app.scale,
+    ]
+}
+
+/// The pane cell (column, row) of the last occurrence of `needle` in the window's screen, which
+/// is laid out in window cells: the pane's own cells start at its slot. Blank cells carry no
+/// text, so each one counts as a space here to keep the columns.
+fn find_on_screen(app: &App, pane: &str, needle: &str) -> Option<(usize, usize)> {
+    let slot = geometry_of(app, pane).slot;
+    let screen = app.screen.as_ref()?;
+    screen
+        .rows
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(row, cells)| {
+            let line: String = cells
+                .iter()
+                .map(|cell| {
+                    if cell.text.is_empty() {
+                        " "
+                    } else {
+                        cell.text.as_str()
+                    }
+                })
+                .collect();
+            let byte = line.find(needle)?;
+            let col = line[..byte].chars().count();
+            Some((col.checked_sub(slot[0])?, row.checked_sub(slot[1])?))
+        })
+}
+
+#[test]
+fn drop_edges_follow_the_nearest_side_and_the_middle_swaps() {
+    assert_eq!(drop_edge(0.5, 0.5), "center");
+    assert_eq!(drop_edge(0.25, 0.75), "center");
+    assert_eq!(drop_edge(0.05, 0.5), "left");
+    assert_eq!(drop_edge(0.95, 0.5), "right");
+    assert_eq!(drop_edge(0.5, 0.05), "top");
+    assert_eq!(drop_edge(0.5, 0.95), "bottom");
+    assert_eq!(drop_edge(0.1, 0.9), "left");
+    let rect = [10.0, 20.0, 100.0, 50.0];
+    assert_eq!(pane_drop_indicator(rect, "left"), [10.0, 20.0, 32.0, 50.0]);
+    assert_eq!(pane_drop_indicator(rect, "right"), [78.0, 20.0, 32.0, 50.0]);
+    assert_eq!(pane_drop_indicator(rect, "top"), [10.0, 20.0, 100.0, 16.0]);
+    assert_eq!(pane_drop_indicator(rect, "bottom")[1], 54.0);
+    assert_eq!(pane_drop_indicator(rect, "center"), rect);
+}
+
+#[test]
+fn clicking_a_pane_focuses_it_and_the_layout_agrees() {
+    let mut app = window();
+    let (left, right) = two_panes(&mut app);
+    ck!(app, content_point(&app, &left));
+    assert_eq!(app.focused, left);
+    app.refresh_layout();
+    assert_eq!(app.focused, left);
+    ck!(app, content_point(&app, &right));
+    assert_eq!(app.focused, right);
+}
+
+#[test]
+fn pointer_cells_track_the_pane_under_the_pointer() {
+    let mut app = window();
+    let (left, right) = two_panes(&mut app);
+    let session = view(&app, &right).session;
+    mv!(app, cell_point(&app, &right, 3, 2));
+    assert_eq!(app.pointer_cell_for_session(&session), Some((3, 2)));
+    assert_eq!(
+        app.pane_at(app.logical_pointer())
+            .map(|(v, _, _)| v.pane.clone()),
+        Some(right)
+    );
+    mv!(app, content_point(&app, &left));
+    assert_eq!(
+        app.pane_at(app.logical_pointer())
+            .map(|(v, _, _)| v.pane.clone()),
+        Some(left)
+    );
+    // Outside every card nothing is under the pointer.
+    mv!(app, [1.0, 1.0]);
+    assert!(app.pane_at(app.logical_pointer()).is_none());
+}
+
+#[test]
+fn dragging_a_divider_resizes_the_split_and_a_double_click_rebalances_it() {
+    let mut app = window();
+    two_panes(&mut app);
+    assert!((left_share(&app) - 0.5).abs() < 0.01);
+    let start = seam(&app);
+    mv!(app, start);
+    assert!(app.divider_at_pointer().is_some());
+    press(&mut app);
+    assert!(app.resize_drag.is_some());
+    mv!(app, [start[0] + 80.0, start[1]]);
+    assert!(app.resize_preview.is_some());
+    release(&mut app);
+    assert!(app.resize_drag.is_none() && app.resize_preview.is_none());
+    assert!(left_share(&app) > 0.55, "left share {}", left_share(&app));
+    // Shrinking works the other way.
+    let grown = left_share(&app);
+    let at = seam(&app);
+    mv!(app, at);
+    // A press this soon after the first would count as a double click (a rebalance), not a drag.
+    app.last_divider_click = None;
+    press(&mut app);
+    assert!(app.resize_drag.is_some(), "the second drag never started");
+    mv!(app, [at[0] - 160.0, at[1]]);
+    release(&mut app);
+    let shrunk = left_share(&app);
+    assert!(shrunk < grown - 0.05, "shrunk {shrunk} from {grown}");
+    assert!(
+        (shrunk - 0.5).abs() > 0.01,
+        "the split must be off balance before rebalancing"
+    );
+    // Two quick presses on the seam balance the panes again.
+    let at = seam(&app);
+    mv!(app, at);
+    app.last_divider_click = None;
+    press(&mut app);
+    release(&mut app);
+    press(&mut app);
+    assert!(
+        (left_share(&app) - 0.5).abs() < 0.01,
+        "left share {}",
+        left_share(&app)
+    );
+    assert!(app.resize_drag.is_none());
+}
+
+#[test]
+fn a_divider_drag_is_clamped_and_never_collapses_a_pane() {
+    let mut app = window();
+    two_panes(&mut app);
+    let start = seam(&app);
+    mv!(app, start);
+    press(&mut app);
+    assert!(app.resize_drag.is_some(), "the drag never started");
+    mv!(app, [start[0] + 5000.0, start[1]]);
+    release(&mut app);
+    // The divider moved a long way, so the clamp (not an untouched split) is what is measured.
+    assert!(left_share(&app) > 0.8, "left share {}", left_share(&app));
+    assert!(left_share(&app) <= 0.93, "left share {}", left_share(&app));
+    assert_eq!(app.views.len(), 2);
+}
+
+#[test]
+fn the_cursor_over_a_divider_is_only_offered_outside_overlays() {
+    let mut app = window();
+    two_panes(&mut app);
+    mv!(app, seam(&app));
+    assert_eq!(
+        app.divider_at_pointer().map(|h| h.axis),
+        Some(DividerAxis::Vertical)
+    );
+    app.overlay = Overlay::Palette;
+    assert!(app.divider_at_pointer().is_none());
+    app.overlay = Overlay::None;
+    mv!(app, content_point(&app, &app.views[0].pane.clone()));
+    assert!(app.divider_at_pointer().is_none());
+}
+
+#[test]
+fn header_buttons_split_zoom_and_ask_before_closing() {
+    let mut app = window();
+    let pane = app.views[0].pane.clone();
+    let header = geometry_of(&app, &pane).header;
+    let button = |control: PaneControl| {
+        let (rect, _) = chrome::header_buttons(header)
+            .find(|(_, c)| *c == control)
+            .expect("button");
+        [rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5]
+    };
+    ck!(app, button(PaneControl::SplitRight));
+    app.refresh_layout();
+    assert_eq!(app.views.len(), 2);
+    let target = app.views[0].pane.clone();
+    let header = geometry_of(&app, &target).header;
+    let (rect, _) = chrome::header_buttons(header)
+        .find(|(_, c)| *c == PaneControl::SplitDown)
+        .expect("button");
+    ck!(app, [rect[0] + 3.0, rect[1] + 3.0]);
+    app.refresh_layout();
+    assert_eq!(app.views.len(), 3);
+    // Close asks first and leaves every pane in place until it is accepted.
+    let target = app.views[0].pane.clone();
+    let header = geometry_of(&app, &target).header;
+    let (rect, _) = chrome::header_buttons(header)
+        .find(|(_, c)| *c == PaneControl::Close)
+        .expect("button");
+    ck!(app, [rect[0] + 3.0, rect[1] + 3.0]);
+    assert!(app.overlay == Overlay::Confirm);
+    assert_eq!(app.views.len(), 3);
+    let layout = app.confirm_layout().expect("card");
+    ck!(app, [layout.accept[0] + 4.0, layout.accept[1] + 4.0]);
+    app.refresh_layout();
+    assert_eq!(app.views.len(), 2);
+    assert!(app.views.iter().all(|v| v.pane != target));
+}
+
+#[test]
+fn hovering_a_header_control_marks_the_window_dirty() {
+    let mut app = window();
+    let pane = app.views[0].pane.clone();
+    let header = geometry_of(&app, &pane).header;
+    let (rect, control) = chrome::header_buttons(header).next().expect("button");
+    mv!(app, [header[0] + 2.0, header[1] + 2.0]);
+    app.force_dirty = false;
+    mv!(app, [rect[0] + 2.0, rect[1] + 2.0]);
+    assert!(app.force_dirty);
+    assert_eq!(
+        app.header_control_at(app.logical_pointer())
+            .map(|(p, _, c)| (p.to_owned(), c)),
+        Some((pane, control))
+    );
+    // An unchanged position is not a move.
+    app.force_dirty = false;
+    mv!(app, [rect[0] + 2.0, rect[1] + 2.0]);
+    assert!(!app.force_dirty);
+}
+
+#[test]
+fn double_clicking_a_header_zooms_the_pane_and_again_restores_it() {
+    let mut app = window();
+    let (left, _) = two_panes(&mut app);
+    let at = header_point(&app, &left);
+    mv!(app, at);
+    press(&mut app);
+    release(&mut app);
+    assert_eq!(app.focused, left);
+    press(&mut app);
+    app.refresh_layout();
+    let zoomed = app.views.len();
+    assert_eq!(zoomed, 1, "zoom shows only the pane");
+    let at = header_point(&app, &left);
+    mv!(app, at);
+    release(&mut app);
+    press(&mut app);
+    release(&mut app);
+    press(&mut app);
+    app.refresh_layout();
+    assert_eq!(app.views.len(), 2);
+}
+
+#[test]
+fn dragging_a_header_onto_another_pane_edge_moves_the_pane_there() {
+    let mut app = window();
+    let (left, right) = two_panes(&mut app);
+    mv!(app, header_point(&app, &left));
+    press(&mut app);
+    assert!(app.pane_drag.is_some());
+    // Not yet a drag: a few pixels is still a click.
+    mv!(
+        app,
+        [
+            header_point(&app, &left)[0] + 1.0,
+            header_point(&app, &left)[1]
+        ]
+    );
+    assert!(app.drop_preview.is_none());
+    let card = geometry_of(&app, &right).card;
+    mv!(app, [card[0] + card[2] - 4.0, card[1] + card[3] * 0.5]);
+    assert_eq!(app.drop_preview, Some((right.clone(), "right".into())));
+    release(&mut app);
+    assert!(app.pane_drag.is_none() && app.drop_preview.is_none());
+    assert!(
+        view(&app, &left).rect[0] > view(&app, &right).rect[0],
+        "left pane moved right"
+    );
+    assert_eq!(app.focused, left);
+}
+
+#[test]
+fn dropping_a_header_on_the_middle_of_a_pane_swaps_them() {
+    let mut app = window();
+    let (left, right) = two_panes(&mut app);
+    mv!(app, header_point(&app, &left));
+    press(&mut app);
+    let card = geometry_of(&app, &right).card;
+    mv!(app, [card[0] + card[2] * 0.5, card[1] + card[3] * 0.5]);
+    assert_eq!(app.drop_preview, Some((right.clone(), "center".into())));
+    release(&mut app);
+    assert!(view(&app, &left).rect[0] > view(&app, &right).rect[0]);
+}
+
+#[test]
+fn dropping_a_header_on_the_empty_title_bar_moves_the_pane_to_a_new_tab() {
+    let mut app = window();
+    let (left, _) = two_panes(&mut app);
+    let tabs = tab_ids(&app).len();
+    mv!(app, header_point(&app, &left));
+    press(&mut app);
+    mv!(app, [app.geometry().viewport[2] * 0.5, 8.0]);
+    assert_eq!(app.drop_preview, Some((String::new(), "newtab".into())));
+    release(&mut app);
+    app.refresh_layout();
+    assert_eq!(tab_ids(&app).len(), tabs + 1);
+}
+
+#[test]
+fn a_header_click_without_movement_only_focuses() {
+    let mut app = window();
+    let (left, right) = two_panes(&mut app);
+    ck!(app, content_point(&app, &right));
+    let before = (view(&app, &left).rect, view(&app, &right).rect);
+    ck!(app, header_point(&app, &left));
+    assert_eq!(app.focused, left);
+    assert_eq!((view(&app, &left).rect, view(&app, &right).rect), before);
+}
+
+#[test]
+fn toolbar_buttons_open_the_palette_and_toggle_the_sidebar() {
+    let mut app = window();
+    let was = app.panels.sidebar_on;
+    ck!(app, tool_point(&app, |t| *t == Tool::Sidebar));
+    assert_ne!(app.panels.sidebar_on, was);
+    ck!(app, tool_point(&app, |t| *t == Tool::Sidebar));
+    assert_eq!(app.panels.sidebar_on, was);
+    ck!(app, tool_point(&app, |t| *t == Tool::Palette));
+    assert!(app.overlay == Overlay::Palette);
+    assert!(!app.filtered.is_empty(), "the palette lists actions");
+}
+
+#[test]
+fn the_new_tab_button_adds_a_tab_and_clicking_a_tab_activates_it() {
+    let mut app = window();
+    let first = tab_ids(&app);
+    assert_eq!(first.len(), 1);
+    ck!(app, tool_point(&app, |t| *t == Tool::NewTab));
+    app.refresh_layout();
+    let tabs = tab_ids(&app);
+    assert_eq!(tabs.len(), 2);
+    let added = tabs
+        .iter()
+        .find(|t| !first.contains(t))
+        .expect("new tab")
+        .clone();
+    assert_eq!(app.tab, added);
+    ck!(app, tool_point(&app, |t| *t == Tool::Tab(first[0].clone())));
+    assert_eq!(app.tab, first[0]);
+    release(&mut app);
+    assert!(app.tab_drag.is_none());
+}
+
+#[test]
+fn dragging_a_tab_past_its_neighbour_reorders_the_tabs() {
+    let mut app = window();
+    ck!(app, tool_point(&app, |t| *t == Tool::NewTab));
+    app.refresh_layout();
+    let before = tab_ids(&app);
+    assert_eq!(before.len(), 2);
+    let from = tool_point(&app, |t| *t == Tool::Tab(before[0].clone()));
+    mv!(app, from);
+    press(&mut app);
+    assert!(app.tab_drag.is_some());
+    // A small wobble is not a drag.
+    mv!(app, [from[0] + 1.0, from[1]]);
+    assert!(app.tab_drag.as_ref().is_some_and(|d| !d.moved));
+    let width = app.geometry().viewport[2];
+    let slots = Toolbar::new(&app, width).tab_slots();
+    let last = slots.last().expect("slot").0;
+    mv!(app, [last[0] + last[2] - 2.0, from[1]]);
+    assert!(
+        app.tab_drag
+            .as_ref()
+            .is_some_and(|d| d.moved && d.to == Some(1))
+    );
+    release(&mut app);
+    assert!(app.tab_drag.is_none());
+    app.refresh_layout();
+    assert_eq!(tab_ids(&app), vec![before[1].clone(), before[0].clone()]);
+}
+
+#[test]
+fn middle_clicking_a_tab_asks_to_close_it_and_accepting_closes_it() {
+    let mut app = window();
+    ck!(app, tool_point(&app, |t| *t == Tool::NewTab));
+    app.refresh_layout();
+    let tabs = tab_ids(&app);
+    let target = tabs[0].clone();
+    mv!(app, tool_point(&app, |t| *t == Tool::Tab(target.clone())));
+    app.middle_press();
+    assert!(app.overlay == Overlay::Confirm);
+    assert_eq!(tab_ids(&app).len(), 2, "nothing closes before the answer");
+    // Cancel keeps it.
+    let layout = app.confirm_layout().expect("card");
+    ck!(app, [layout.cancel[0] + 4.0, layout.cancel[1] + 4.0]);
+    app.refresh_layout();
+    assert_eq!(tab_ids(&app).len(), 2);
+    finish_overlay_close(&mut app);
+    assert!(app.overlay == Overlay::None);
+    mv!(app, tool_point(&app, |t| *t == Tool::Tab(target.clone())));
+    app.middle_press();
+    let layout = app.confirm_layout().expect("card");
+    ck!(app, [layout.accept[0] + 4.0, layout.accept[1] + 4.0]);
+    app.refresh_layout();
+    assert_eq!(tab_ids(&app), vec![tabs[1].clone()]);
+}
+
+#[test]
+fn a_middle_click_off_the_tabs_or_under_an_overlay_does_nothing() {
+    let mut app = window();
+    mv!(app, content_point(&app, &app.views[0].pane.clone()));
+    app.middle_press();
+    assert!(app.overlay == Overlay::None);
+    mv!(app, tool_point(&app, |t| matches!(t, Tool::Tab(_))));
+    app.overlay = Overlay::Palette;
+    app.middle_press();
+    assert!(app.overlay == Overlay::Palette && app.confirm.is_none());
+}
+
+#[test]
+fn pointer_focus_follows_only_when_enabled_and_nothing_else_holds_the_pointer() {
+    let mut app = window();
+    let (left, right) = two_panes(&mut app);
+    ck!(app, content_point(&app, &right));
+    assert_eq!(app.focused, right);
+    mv!(app, content_point(&app, &left));
+    assert_eq!(app.focused, right, "off by default");
+    app.focus_follows_pointer = true;
+    app.overlay = Overlay::Palette;
+    // Over the pane that is not focused, so a missing overlay guard would move the focus.
+    mv!(app, content_point(&app, &left));
+    assert_eq!(app.focused, right, "not under an overlay");
+    app.overlay = Overlay::None;
+    mv!(app, content_point(&app, &right));
+    app.selecting = Some("busy".into());
+    mv!(app, content_point(&app, &left));
+    assert_eq!(app.focused, right, "not while selecting");
+    app.selecting = None;
+    mv!(
+        app,
+        [
+            content_point(&app, &left)[0] + 1.0,
+            content_point(&app, &left)[1]
+        ]
+    );
+    assert_eq!(app.focused, left);
+}
+
+#[test]
+fn a_press_while_the_confirm_card_is_up_never_reaches_the_panes() {
+    let mut app = window();
+    let (left, right) = two_panes(&mut app);
+    ck!(app, content_point(&app, &right));
+    app.confirm_action("pane.close", "pane", &right);
+    assert!(app.overlay == Overlay::Confirm);
+    ck!(app, content_point(&app, &left));
+    assert_eq!(app.focused, right);
+    assert!(app.overlay == Overlay::Confirm);
+}
+
+#[test]
+fn a_triple_click_selects_the_line() {
+    let mut app = window();
+    let pane = app.views[0].pane.clone();
+    let session = view(&app, &pane).session;
+    type_line(&mut app, "echo alpha-beta gamma_delta");
+    wait_for(&mut app, "the echoed line", |a| {
+        screen_text_of(a).matches("alpha-beta gamma_delta").count() >= 2
+    });
+    let (col, row) = find_on_screen(&app, &pane, "gamma_delta").expect("output row");
+    let point = cell_point(&app, &pane, col + 2, row);
+    mv!(app, point);
+    press(&mut app);
+    assert!(app.selecting.is_some());
+    release(&mut app);
+    assert!(app.selecting.is_none());
+    // The remaining presses go back to back: nothing may sit between them and the click window.
+    press(&mut app);
+    release(&mut app);
+    press(&mut app);
+    release(&mut app);
+    assert_eq!(app.last_mouse_click.as_ref().map(|c| c.4), Some(3));
+    expect_selection(&mut app, &session, "alpha-beta gamma_delta");
+}
+
+#[test]
+fn a_double_click_selects_the_word_under_the_pointer() {
+    let mut app = window();
+    let pane = app.views[0].pane.clone();
+    let session = view(&app, &pane).session;
+    type_line(&mut app, "echo alpha-beta gamma_delta");
+    wait_for(&mut app, "the echoed line", |a| {
+        screen_text_of(a).matches("alpha-beta gamma_delta").count() >= 2
+    });
+    let (col, row) = find_on_screen(&app, &pane, "gamma_delta").expect("output row");
+    mv!(app, cell_point(&app, &pane, col + 2, row));
+    press(&mut app);
+    release(&mut app);
+    press(&mut app);
+    release(&mut app);
+    assert_eq!(app.last_mouse_click.as_ref().map(|c| c.4), Some(2));
+    expect_selection(&mut app, &session, "gamma_delta");
+}
+
+#[test]
+fn dragging_across_cells_selects_exactly_that_text() {
+    let mut app = window();
+    let pane = app.views[0].pane.clone();
+    let session = view(&app, &pane).session;
+    type_line(&mut app, "echo 0123456789abcdef");
+    wait_for(&mut app, "the echoed line", |a| {
+        screen_text_of(a).matches("0123456789abcdef").count() >= 2
+    });
+    let (col, row) = find_on_screen(&app, &pane, "0123456789abcdef").expect("output row");
+    mv!(app, cell_point(&app, &pane, col + 2, row));
+    press(&mut app);
+    assert_eq!(app.selecting.as_deref(), Some(session.as_str()));
+    mv!(app, cell_point(&app, &pane, col + 6, row));
+    release(&mut app);
+    expect_selection(&mut app, &session, "23456");
+    // Shift-click extends the selection to a later cell instead of starting a new one.
+    app.modifiers = ModifiersState::SHIFT;
+    mv!(app, cell_point(&app, &pane, col + 9, row));
+    press(&mut app);
+    release(&mut app);
+    app.modifiers = ModifiersState::empty();
+    expect_selection(&mut app, &session, "23456789");
+}
+
+#[test]
+fn clicks_on_different_cells_start_fresh_selections() {
+    let mut app = window();
+    let pane = app.views[0].pane.clone();
+    let session = view(&app, &pane).session;
+    type_line(&mut app, "echo one two");
+    wait_for(&mut app, "the echoed line", |a| {
+        screen_text_of(a).matches("one two").count() >= 2
+    });
+    let (col, row) = find_on_screen(&app, &pane, "one two").expect("output row");
+    ck!(app, cell_point(&app, &pane, col, row));
+    ck!(app, cell_point(&app, &pane, col + 4, row));
+    assert_eq!(app.last_mouse_click.as_ref().map(|c| c.4), Some(1));
+    ck!(app, cell_point(&app, &pane, col + 4, row));
+    assert_eq!(app.last_mouse_click.as_ref().map(|c| c.4), Some(2));
+    expect_selection(&mut app, &session, "two");
+}
+
+#[test]
+fn the_wheel_scrolls_back_through_output_and_forward_again() {
+    let mut app = window();
+    type_line(&mut app, "seq 1 300");
+    wait_for(&mut app, "the last line", |a| has_line(a, "300"));
+    let bottom = screen_text_of(&app);
+    assert!(!bottom.contains("\n10\n"));
+    let pane = app.views[0].pane.clone();
+    mv!(app, content_point(&app, &pane));
+    app.wheel(MouseScrollDelta::LineDelta(0.0, 10.0));
+    wait_for(&mut app, "scrollback", |a| {
+        !has_line(a, "300") && has_line(a, "290")
+    });
+    let scrolled = screen_text_of(&app);
+    assert_ne!(scrolled, bottom);
+    app.wheel(MouseScrollDelta::LineDelta(0.0, -200.0));
+    wait_for(&mut app, "the bottom again", |a| has_line(a, "300"));
+}
+
+#[test]
+fn a_wheel_over_the_gap_still_scrolls_the_active_session() {
+    let mut app = window();
+    type_line(&mut app, "seq 1 300");
+    wait_for(&mut app, "the last line", |a| has_line(a, "300"));
+    mv!(app, [1.0, 1.0]);
+    assert!(app.pane_at(app.logical_pointer()).is_none());
+    app.wheel(MouseScrollDelta::LineDelta(0.0, 10.0));
+    wait_for(&mut app, "scrollback", |a| !has_line(a, "300"));
+}
+
+#[test]
+fn a_program_that_asked_for_the_mouse_gets_the_click_and_shift_keeps_it_local() {
+    let mut app = window();
+    let pane = app.views[0].pane.clone();
+    let session = view(&app, &pane).session;
+    type_line(&mut app, "printf '\\033[?1000h\\033[?1006h'; cat -v");
+    wait_for(&mut app, "mouse reporting on", |a| {
+        a.rt.screen(&session)
+            .is_some_and(|(screen, _)| screen.mouse)
+    });
+    mv!(app, cell_point(&app, &pane, 4, 3));
+    press(&mut app);
+    assert!(app.mouse_drag.is_some());
+    assert!(app.selecting.is_none());
+    release(&mut app);
+    assert!(app.mouse_drag.is_none());
+    // The program echoes the press and the release it was sent, at the clicked cell.
+    wait_for(&mut app, "the press report", |a| {
+        let text = screen_text_of(a);
+        text.contains("[<0;5;4M") && text.contains("[<0;5;4m")
+    });
+    // With Shift held the terminal keeps the click for its own selection.
+    app.modifiers = ModifiersState::SHIFT;
+    mv!(app, cell_point(&app, &pane, 4, 1));
+    press(&mut app);
+    assert!(app.mouse_drag.is_none());
+    assert!(app.selecting.is_some());
+    release(&mut app);
+    app.modifiers = ModifiersState::empty();
+}
