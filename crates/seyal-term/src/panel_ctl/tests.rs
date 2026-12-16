@@ -83,7 +83,7 @@ fn panels_shrink_the_grid_show_changes_and_browse_without_running_anything() {
     app.set_panel("right", true, false);
     app.toggle_panel("sidebar");
     assert!(app.geometry().left_panel.is_none());
-    assert_eq!(app.geometry().workspace[0], 0.0);
+    assert_eq!(app.geometry().workspace[0], crate::app::scene::EDGE_INSET);
     assert_eq!(
         app.panels.focus, None,
         "closing a panel leaves the keyboard alone"

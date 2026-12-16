@@ -7,6 +7,13 @@ pub(super) const TITLE_HEIGHT: f32 = 34.0;
 const TAB_STRIP_HEIGHT: f32 = 31.0;
 /// Empty margin under the pane grid; the window shows no status row.
 const BOTTOM_MARGIN: f32 = 6.0;
+/// The system rounds the window's corners and winit exposes no value for it. This is the radius
+/// of the current macOS window, in points; older systems round less, so it errs on the safe side.
+const WINDOW_CORNER_RADIUS: f32 = 16.0;
+/// Margin kept on a side where the pane grid would otherwise touch the window edge, so a pane's
+/// bottom corner lies inside the window's curve. About 0.3 of the radius: the curve has moved
+/// in by less than this at the height of the grid's bottom edge (`BOTTOM_MARGIN`).
+pub(super) const EDGE_INSET: f32 = WINDOW_CORNER_RADIUS * 0.3;
 pub(super) const TABS_TOP: f32 = TITLE_HEIGHT;
 pub(super) const GRID_TOP: f32 = TABS_TOP + TAB_STRIP_HEIGHT;
 pub(super) const HEADER_HEIGHT: f32 = 29.0;
@@ -70,10 +77,15 @@ impl Geometry {
             };
             [width - w - PANEL_GAP, TITLE_HEIGHT, w, area_height]
         });
-        let workspace_right = sidebar.map_or(width, |r| r[0]);
+        let workspace_right = sidebar.map_or(width - EDGE_INSET, |r| r[0]);
         Self {
             viewport,
-            workspace: [0.0, grid_top, workspace_right.max(0.0), grid_height],
+            workspace: [
+                EDGE_INSET.min(workspace_right.max(0.0)),
+                grid_top,
+                (workspace_right - EDGE_INSET).max(0.0),
+                grid_height,
+            ],
             sidebar,
             left_panel: None,
             right_panel: None,
@@ -93,8 +105,8 @@ impl Geometry {
     pub(crate) fn with_panels(mut self, plan: PanelPlan) -> Self {
         let [_, top, _, height] = self.workspace;
         let width = self.viewport[2];
-        let mut left = 0.0;
-        let mut right = self.sidebar.map_or(width, |r| r[0]);
+        let mut left = EDGE_INSET;
+        let mut right = self.sidebar.map_or(width - EDGE_INSET, |r| r[0]);
         if plan.left > 0.0 {
             let sidebar_top = TITLE_HEIGHT.min(self.viewport[3]);
             self.left_panel = Some([0.0, sidebar_top, plan.left, self.viewport[3] - sidebar_top]);
@@ -256,6 +268,61 @@ impl Geometry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pane_grid_keeps_clear_of_the_window_corners() {
+        let (width, height) = (1400.0, 800.0);
+        let size = (width as u32 * 2, height as u32 * 2);
+        let cell = (16.0, 32.0);
+        // Where the rounded window's edge is at `y` above the bottom, measured in from the side.
+        let curve = |above_bottom: f32| {
+            let r = WINDOW_CORNER_RADIUS;
+            r - (r * r - (r - above_bottom).max(0.0).powi(2))
+                .max(0.0)
+                .sqrt()
+        };
+        let panels = [
+            PanelPlan::default(),
+            PanelPlan {
+                left: 0.0,
+                right: 300.0,
+            },
+            PanelPlan {
+                left: 200.0,
+                right: 0.0,
+            },
+        ];
+        for (activity, plan) in [false, true]
+            .into_iter()
+            .flat_map(|a| panels.map(|p| (a, p)))
+        {
+            let geometry = Geometry::new(size, 2.0, cell, activity).with_panels(plan);
+            let [x, y, w, h] = geometry.workspace;
+            let from_bottom = height - (y + h);
+            assert!(from_bottom >= BOTTOM_MARGIN - 0.01);
+            for (flush, edge) in [
+                (plan.left == 0.0, x),
+                (plan.right == 0.0 && !activity, width - (x + w)),
+            ] {
+                if flush {
+                    assert!(
+                        (edge - EDGE_INSET).abs() < 0.01,
+                        "{plan:?} {activity}: {edge}"
+                    );
+                    assert!(edge >= curve(from_bottom), "corner of the card is clipped");
+                }
+            }
+            // A zoomed (full-grid) pane's card is the workspace itself, and so are its PTY cells.
+            let pane = geometry.pane([0.0, 0.0, 1.0, 1.0]);
+            assert_eq!(pane.card, geometry.workspace);
+        }
+        // Hit testing and the pane share one rectangle.
+        let geometry = Geometry::new(size, 2.0, cell, false).with_panels(PanelPlan::default());
+        let [x, y, w, h] = geometry.workspace;
+        assert!(contains(geometry.workspace, [x, y]));
+        assert!(!contains(geometry.workspace, [x - 0.5, y]));
+        assert!(!contains(geometry.workspace, [x + w, y + h]));
+    }
 
     #[test]
     fn span_rect_is_the_inverse_of_terminal_cell() {
