@@ -280,6 +280,7 @@ impl App {
                 }
             }
             Command::Find => self.open_find(),
+            Command::Rewind => self.rewind_toggle_focused(),
             Command::ReopenClosed => self.action("pane.reopen", json!({})),
             Command::ToggleBroadcast => match self.rt.call("tab.broadcast", json!({})) {
                 Ok(v) => {

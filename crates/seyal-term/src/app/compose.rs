@@ -68,6 +68,8 @@ impl App {
             self.rt.follow(shown);
         }
         self.publish_window_state();
+        self.rewind_notice();
+        self.rewind_prune();
         let restarts = self.rt.restarts();
         if restarts != self.seen_restarts {
             // A different service run: its terminals are new ones, whatever their ids.
@@ -81,8 +83,10 @@ impl App {
             .views
             .iter()
             .filter_map(|v| {
-                self.rt
-                    .generation(&v.session)
+                // A rewound pane shows a still screen: live output does not redraw it.
+                self.rewind
+                    .generation_for(&v.session)
+                    .or_else(|| self.rt.generation(&v.session))
                     .map(|generation| (v.session.clone(), generation))
             })
             .collect();
@@ -132,7 +136,11 @@ impl App {
             .find(|(_, tab)| tab["id"] == self.tab.as_str())
             .map_or_else(String::new, |(index, tab)| tabstrip::tab_title(tab, index));
         for view in &self.views {
-            let Some((screen, generation)) = self.rt.screen(&view.session) else {
+            let Some((screen, generation)) = self
+                .rewind
+                .screen_for(&view.session)
+                .or_else(|| self.rt.screen(&view.session))
+            else {
                 continue;
             };
             if !self.themed_sessions.contains(&view.session)
@@ -202,6 +210,7 @@ impl App {
                         self.appearance.show_status,
                     )
                 }),
+                rewind: self.rewind_accessible(&view.pane, pane.header),
             });
             let cwd = cwd.map(display_cwd).filter(|path| path != title);
             chrome::header(
@@ -225,8 +234,32 @@ impl App {
                 chrome::focus_line(&mut underlay, pane.card, colors, line);
             }
             chrome::signal_halo(&mut underlay, self, pane.card, edge_status, colors);
-            if self.appearance.show_header && self.broadcasting(&view.pane) {
+            let broadcasting = self.appearance.show_header && self.broadcasting(&view.pane);
+            if broadcasting {
                 chrome::broadcast_badge(&mut underlay, pane.header, colors);
+            }
+            if let Some(rewind) = self.rewind.panes.get(&view.pane) {
+                if self.appearance.show_header
+                    && rewind
+                        .scrub
+                        .as_ref()
+                        .is_some_and(|scrub| scrub.pos != rewind::Pos::Live)
+                {
+                    rewind_ui::badge(
+                        &mut underlay,
+                        pane.header,
+                        colors,
+                        if broadcasting { 84.0 } else { 0.0 },
+                    );
+                }
+                rewind_ui::draw_bar(
+                    &mut chrome,
+                    rewind,
+                    self.rewind.message(&view.pane).as_deref(),
+                    self.rewind.offer(&view.pane),
+                    pane.header,
+                    colors,
+                );
             }
             failed_marks::draw(&mut underlay, pane.content, ch, &snap.screen.marks);
             underlay.set_pane_transform([0.0, 0.0, 1.0, 1.0]);

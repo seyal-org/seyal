@@ -110,6 +110,10 @@ impl App {
         let Some(session) = self.active_session().map(str::to_owned) else {
             return;
         };
+        if self.rewind.holds(&session) {
+            self.rewind.hold_back();
+            return;
+        }
         if let (Some(worker), Some(proxy)) = (&self.input_dispatch, self.proxy.clone()) {
             if worker.submit(move |worker| {
                 let (text, result) =
@@ -368,6 +372,14 @@ impl App {
             self.find_key(&key, base);
             return;
         }
+        if self.overlay == Overlay::None
+            && !self.copy_mode
+            && !self.window_mode
+            && self.pending_paste.is_none()
+            && self.rewind_key(&key)
+        {
+            return;
+        }
         if matches!(self.overlay, Overlay::None | Overlay::Work)
             && !self.copy_mode
             && !self.window_mode
@@ -499,6 +511,10 @@ impl App {
                         let params = binding["params"].clone();
                         if self.rename_focused(&action, &params) {
                             self.sync();
+                            return;
+                        }
+                        if action == rewind_ui::ACTION {
+                            self.rewind_request(&params);
                             return;
                         }
                         if params.is_object() {

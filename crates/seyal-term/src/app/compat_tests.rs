@@ -109,6 +109,7 @@ fn every_interactive_accessibility_node_has_a_role_and_a_text_name_and_state_is_
             title: "Shell".into(),
             tab: "Terminal".into(),
             process_description: Some("Process claude · Working (agent report)".into()),
+            rewind: None,
         },
         AccessiblePane {
             id: "pane-2".into(),
@@ -118,6 +119,7 @@ fn every_interactive_accessibility_node_has_a_role_and_a_text_name_and_state_is_
             title: "Shell".into(),
             tab: "Terminal".into(),
             process_description: None,
+            rewind: None,
         },
     ];
     let actions = [

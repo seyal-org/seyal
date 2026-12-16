@@ -11,6 +11,8 @@ pub(super) struct AccessiblePane {
     /// The title of the tab holding the pane.
     pub(super) tab: String,
     pub(super) process_description: Option<String>,
+    /// The scrub bar, while the pane is being rewound.
+    pub(super) rewind: Option<rewind_ui::AccessibleRewind>,
 }
 /// The side panels and the tab strip, as a screen reader sees them.
 #[derive(Clone, Copy)]
@@ -133,6 +135,7 @@ pub(super) fn accessibility_tree(
         title,
         tab,
         process_description,
+        rewind,
     } in panes
     {
         let base = ids.pane_base(name);
@@ -173,6 +176,24 @@ pub(super) fn accessibility_tree(
             button.set_bounds(accesskit::Rect::new(px(x), px(y), px(x + w), px(y + h)));
             pane_children.push(id);
             controls.push((id, button));
+        }
+        if let Some(bar) = rewind {
+            let id = NodeId(base + PANE_REWIND_ID_OFFSET);
+            let mut slider = Node::new(Role::Slider);
+            slider.set_label("Rewind");
+            slider.set_value(safe_text(&bar.value_text, 160));
+            slider.set_description(safe_text(&bar.description, 200));
+            slider.set_min_numeric_value(bar.min);
+            slider.set_max_numeric_value(bar.max.max(bar.min));
+            slider.set_numeric_value(bar.value);
+            slider.add_action(Action::Increment);
+            slider.add_action(Action::Decrement);
+            slider.set_keyboard_shortcut("Left Right Home End Escape");
+            let px = |coord: f32| f64::from(coord * scale);
+            let [x, y, w, h] = bar.bounds;
+            slider.set_bounds(accesskit::Rect::new(px(x), px(y), px(x + w), px(y + h)));
+            pane_children.push(id);
+            controls.push((id, slider));
         }
         pane_children.extend(row_ids.iter().copied());
         pane.set_children(pane_children);
@@ -468,6 +489,8 @@ pub(super) fn text_index_at_cell(row: &[Cell], cell_index: usize) -> usize {
 // Reserve the upper half of a pane's ID range for header controls so that their
 // identities stay fixed when the terminal resizes and the text rows change.
 pub(super) const PANE_CONTROL_ID_OFFSET: u64 = 1 << 31;
+/// The rewind slider, after the header controls in that half.
+pub(super) const PANE_REWIND_ID_OFFSET: u64 = PANE_CONTROL_ID_OFFSET + 64;
 
 impl AccessibilityIds {
     pub(super) fn navigation_panel(
@@ -592,6 +615,18 @@ impl AccessibilityIds {
         self.tabs
             .iter()
             .find_map(|(tab, s)| (*s == slot).then_some(tab.as_str()))
+    }
+
+    /// The pane whose rewind slider is this node.
+    pub(super) fn rewind_of(&self, target: NodeId) -> Option<&str> {
+        let base = (target.0 >> 32) << 32;
+        (target.0 == base + PANE_REWIND_ID_OFFSET)
+            .then(|| {
+                self.panes
+                    .iter()
+                    .find_map(|(pane, &id)| (id == base).then_some(pane.as_str()))
+            })
+            .flatten()
     }
 
     pub(super) fn pane_base(&mut self, pane: &str) -> u64 {

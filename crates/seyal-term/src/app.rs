@@ -85,6 +85,13 @@ mod panels;
 mod popover;
 #[path = "requests.rs"]
 mod requests;
+#[path = "app/rewind.rs"]
+mod rewind;
+#[cfg(test)]
+#[path = "app/rewind_tests.rs"]
+mod rewind_tests;
+#[path = "app/rewind_ui.rs"]
+mod rewind_ui;
 #[path = "scene.rs"]
 mod scene;
 #[path = "service.rs"]
@@ -248,6 +255,10 @@ enum UserEvent {
     RuntimeEvents(Value),
     SessionOutput,
     Screenshot(ScreenshotRequest),
+    /// `ui.rewind`, with its parameters.
+    Rewind(Value),
+    RewindTimeline(String, backend::CallResult),
+    RewindFrame(String, String, backend::CallResult),
     #[cfg(feature = "embedded")]
     ServerNotice(String),
     #[cfg(feature = "embedded")]
@@ -289,6 +300,7 @@ struct App {
     wheel_remainder: mouse::WheelRemainder,
     cell: (f32, f32),
     views: Vec<PaneView>,
+    rewind: rewind_ui::Host,
     focused: String,
     tab: String,
     workspace: String,
@@ -479,6 +491,7 @@ impl App {
             wheel_remainder: mouse::WheelRemainder::default(),
             cell: (1.0, 1.0),
             views: vec![],
+            rewind: rewind_ui::Host::default(),
             focused: String::new(),
             tab: String::new(),
             workspace: String::new(),

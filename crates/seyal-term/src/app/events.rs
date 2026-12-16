@@ -182,6 +182,9 @@ impl ApplicationHandler<UserEvent> for App {
     }
     fn user_event(&mut self, el: &ActiveEventLoop, event: UserEvent) {
         match event {
+            UserEvent::Rewind(params) => self.rewind_request(&params),
+            UserEvent::RewindTimeline(pane, result) => self.rewind_timeline_ready(&pane, result),
+            UserEvent::RewindFrame(pane, id, result) => self.rewind_frame_ready(&pane, &id, result),
             UserEvent::Screenshot(request) => {
                 let frame = self
                     .gpu
@@ -209,6 +212,21 @@ impl ApplicationHandler<UserEvent> for App {
                         ) =>
                 {
                     self.finish_workspace_rename(request.target_node == A11Y_RENAME_ACCEPT);
+                }
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
+                        && matches!(request.action, Action::Increment | Action::Decrement)
+                        && let Some(pane) = self
+                            .accessibility_ids
+                            .rewind_of(request.target_node)
+                            .map(str::to_owned) =>
+                {
+                    let direction = if request.action == Action::Increment {
+                        1
+                    } else {
+                        -1
+                    };
+                    self.rewind_accessible_step(&pane, direction);
                 }
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT

@@ -9,6 +9,7 @@ fn accessible_test_pane(screen: Screen) -> AccessiblePane {
         title: "Shell".into(),
         tab: "Terminal".into(),
         process_description: None,
+        rewind: None,
     }
 }
 

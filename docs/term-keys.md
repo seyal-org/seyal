@@ -28,6 +28,7 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 | Find in scrollback | ⌘F | Ctrl+Shift+F |
 | Reopen the last closed pane | ⌘⇧T (also ⌘P) | Ctrl+Shift+Z |
 | Broadcast typing to every pane of the tab | ⌘⌥I | palette: `tab.broadcast` |
+| Rewind the focused pane (scrub bar; [rewind](rewind.md)) | ⌘⇧R | Ctrl+Alt+R |
 | Workspace quick slot 1–9 | ⌘⌥1–⌘⌥9 | Ctrl+Alt+1–9 |
 | Background activity, changes and review pages (the activity sidebar) | ⌘⌥0 | Ctrl+Alt+0 |
 | Line start / end (to the program) | ⌘← / ⌘→ | Home / End |

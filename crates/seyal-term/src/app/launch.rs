@@ -152,6 +152,17 @@ fn local_app(args: &[String], proxy: &EventLoopProxy<UserEvent>) -> Option<App> 
     }) {
         fatal("terminal screenshot action", error.message);
     }
+    let rewind_proxy = proxy.clone();
+    if let Err(error) = super::rewind_ui::register_rewind(&rt, move |params| {
+        rewind_proxy
+            .send_event(UserEvent::Rewind(params))
+            .map_err(|_| seyal_protocol::ErrorBody {
+                code: "unavailable".into(),
+                message: "terminal window has closed".into(),
+            })
+    }) {
+        fatal("terminal rewind action", error.message);
+    }
     Some(App::with_runtime(Some(proxy.clone()), rt))
 }
 
@@ -214,6 +225,16 @@ pub(super) fn connect_to_service(
         register_screenshot(&bridge_rt, move |request| {
             capture_proxy
                 .send_event(UserEvent::Screenshot(request))
+                .map_err(|_| seyal_protocol::ErrorBody {
+                    code: "unavailable".into(),
+                    message: "terminal window has closed".into(),
+                })
+        })
+        .map_err(|e| e.message)?;
+        let rewind_proxy = proxy.clone();
+        super::rewind_ui::register_rewind(&bridge_rt, move |params| {
+            rewind_proxy
+                .send_event(UserEvent::Rewind(params))
                 .map_err(|_| seyal_protocol::ErrorBody {
                     code: "unavailable".into(),
                     message: "terminal window has closed".into(),

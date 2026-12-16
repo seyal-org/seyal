@@ -59,6 +59,8 @@ pub(crate) enum Command {
     /// 1-based workspace quick slot.
     WorkspaceSlot(u8),
     Activity,
+    /// Rewind the focused pane (`ui.rewind`).
+    Rewind,
 }
 
 /// The base key for a typed character: shifted symbols map back to the key that makes them.
@@ -133,6 +135,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (true, false, Key::Up) => Some(PreviousPrompt),
             (true, false, Key::Down) => Some(NextPrompt),
             (true, false, Key::Char('i')) => Some(ToggleBroadcast),
+            (false, true, Key::Char('r')) => Some(Rewind),
             (true, false, Key::Char('0')) => Some(Activity),
             (true, false, Key::Char(c @ '1'..='9')) => digit(c).map(WorkspaceSlot),
             _ => None,
@@ -177,6 +180,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (true, Key::Up) => Some(PreviousPrompt),
             (true, Key::Down) => Some(NextPrompt),
             (false, Key::Char('0')) => Some(Activity),
+            (false, Key::Char('r')) => Some(Rewind),
             (false, Key::Char(c @ '1'..='9')) => digit(c).map(WorkspaceSlot),
             _ => None,
         };

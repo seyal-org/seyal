@@ -498,6 +498,9 @@ impl App {
             }
             return;
         }
+        if self.rewind_press() {
+            return;
+        }
         if self.begin_divider_drag() || self.begin_pane_drag_at_pointer() {
             return;
         }
@@ -514,7 +517,7 @@ impl App {
             self.layout_serial = self.layout_serial.wrapping_add(1);
             self.focused = v.pane.clone();
             self.force_dirty = true;
-            if !contains(pane.content, point) {
+            if !contains(pane.content, point) || self.rewind.panes.contains_key(&v.pane) {
                 self.sync();
                 return;
             }
@@ -563,6 +566,9 @@ impl App {
 impl App {
     pub(super) fn cursor_moved(&mut self, position: winit::dpi::PhysicalPosition<f64>) {
         self.move_pointer((position.x, position.y));
+        if self.rewind_drag_update() {
+            return;
+        }
         if self.overlay == Overlay::Confirm {
             self.confirm_hover();
         }
@@ -638,6 +644,8 @@ impl App {
 #[derive(Clone, PartialEq, Eq)]
 enum WheelDestination {
     Terminal(String),
+    /// A rewound pane's header or bar: the wheel scrubs.
+    Rewind(String),
     Sidebar,
     RightPanel,
 }
@@ -728,6 +736,8 @@ impl App {
             .is_some_and(|rect| contains(rect, point))
         {
             (WheelDestination::RightPanel, (0, 0))
+        } else if let Some(pane) = self.rewind_header_at(point) {
+            (WheelDestination::Rewind(pane), (0, 0))
         } else if let Some((view, pane, point)) = self.pane_at(point) {
             (
                 WheelDestination::Terminal(view.session.clone()),
@@ -745,7 +755,9 @@ impl App {
         if lines == 0 {
             return;
         }
-        if let WheelDestination::Terminal(session) = target {
+        if let WheelDestination::Rewind(pane) = target {
+            self.rewind_wheel(&pane, lines);
+        } else if let WheelDestination::Terminal(session) = target {
             self.terminal_input(
                 "session.wheel",
                 json!({"session":session,"lines":lines,"x":x,"y":y,"mods":self.mouse_mods()}),
@@ -758,6 +770,9 @@ impl App {
 
 impl App {
     pub(super) fn left_release(&mut self) {
+        if self.rewind_release() {
+            return;
+        }
         if self.sidebar_drag.is_some() {
             self.end_sidebar_drag(true);
             return;

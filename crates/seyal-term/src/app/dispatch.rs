@@ -110,6 +110,14 @@ impl App {
     }
 
     pub(super) fn terminal_input(&self, method: &'static str, params: Value) {
+        // A rewound pane's terminal gets nothing: its program is still running, the view is the past.
+        if params["session"]
+            .as_str()
+            .is_some_and(|session| self.rewind.holds(session))
+        {
+            self.rewind.hold_back();
+            return;
+        }
         let Some(proxy) = self.proxy.clone() else {
             let _ = self.rt.call(method, params);
             return;

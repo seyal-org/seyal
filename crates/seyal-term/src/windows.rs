@@ -191,6 +191,20 @@ pub(crate) fn install(rt: &Runtime) -> Result<Arc<Windows>, ErrorBody> {
                 .map_err(|e| error("unavailable", format!("window not reachable: {e}")))?
         },
     )?;
+    for spec in [super::rewind_ui::spec(), super::rewind_ui::history_spec()] {
+        let w = windows.clone();
+        let name = spec.name;
+        rt.register_untargeted_action(spec, move |p| {
+            let socket = w
+                .render_target()
+                .ok_or_else(|| error("unavailable", "no window is attached to this service"))?;
+            let mut client = Client::connect(&socket)
+                .map_err(|e| error("unavailable", format!("window not reachable: {e}")))?;
+            client
+                .call_checked(name, p)
+                .map_err(|e| error("unavailable", format!("window not reachable: {e}")))?
+        })?;
+    }
     Ok(windows)
 }
 
