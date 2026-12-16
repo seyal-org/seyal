@@ -78,7 +78,7 @@ impl App {
         };
         let initial = workspace["color"].as_str().unwrap_or_default().to_owned();
         let mut params = json!({"workspace":id,"color":""});
-        if !self.snapshot_mode && self.action_accepts_param("workspace.defaults", "config") {
+        if self.saves_portable_preferences("workspace.defaults") {
             params["config"] = json!(true);
         }
         self.ask_sidebar_name("workspace.defaults", "color", params, initial);
@@ -570,7 +570,7 @@ impl App {
                 if matches!(name.as_str(), "settings.set" | "settings.reset")
                     && values["client"].is_null()
                     && values["config"].is_null()
-                    && self.action_accepts_param(&name, "config")
+                    && self.saves_portable_preferences(&name)
                     && values["key"].as_str().is_some_and(|key| {
                         self.call("settings.get", json!({"key":key}))["portable"] == true
                     })

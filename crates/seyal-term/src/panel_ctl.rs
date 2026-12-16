@@ -54,6 +54,10 @@ impl App {
             .is_some_and(|args| args.iter().any(|arg| arg["name"] == param))
     }
 
+    pub(super) fn saves_portable_preferences(&self, method: &str) -> bool {
+        !self.snapshot_mode && self.action_accepts_param(method, "config")
+    }
+
     pub(super) fn panel_plan(&self) -> PanelPlan {
         plan(
             self.viewport_size.0 as f32 / self.scale,
@@ -122,7 +126,7 @@ impl App {
             let params = appearance_setting_params(
                 "ui.sidebar_width",
                 json!(cells),
-                self.action_accepts_param("settings.set", "config"),
+                self.saves_portable_preferences("settings.set"),
             );
             match self.rt.call("settings.set", params) {
                 Ok(_) => self.panels.sidebar_width = sidebar_width(cells as f32),
@@ -1343,19 +1347,20 @@ impl App {
     pub(super) fn reset_palette_items(&mut self) {
         let mut all = self.base_actions.clone();
         let portable_settings = self.action_accepts_param("settings.set", "config");
-        let portable_themes = self.action_accepts_param("theme.apply", "config");
+        let portable_themes = self.saves_portable_preferences("theme.apply");
         let legacy_settings =
             (!portable_settings).then(|| self.call("settings.list", json!({"section":"ui"})));
         all.extend(
-            appearance_palette_entries(portable_settings, portable_themes).filter(|preset| {
-                let key = &preset["run"]["params"]["key"];
-                key.is_null()
-                    || legacy_settings.as_ref().is_none_or(|settings| {
-                        settings
-                            .as_array()
-                            .is_some_and(|rows| rows.iter().any(|row| row["key"] == *key))
-                    })
-            }),
+            appearance_palette_entries(portable_settings && !self.snapshot_mode, portable_themes)
+                .filter(|preset| {
+                    let key = &preset["run"]["params"]["key"];
+                    key.is_null()
+                        || legacy_settings.as_ref().is_none_or(|settings| {
+                            settings
+                                .as_array()
+                                .is_some_and(|rows| rows.iter().any(|row| row["key"] == *key))
+                        })
+                }),
         );
         all.extend(self.palette_extras());
         self.actions = all;

@@ -236,6 +236,7 @@ fn appearance_commands_filter_and_apply_their_typed_settings() {
     app.viewport_size = (1200, 720);
     app.reset_palette_items();
 
+    let live_presets = appearance_palette_entries(true, true).collect::<Vec<_>>();
     for (label, key, value) in [
         ("Sidebar: Workspaces Only", "ui.sidebar_mode", "workspaces"),
         ("Sidebar: Workspaces and Tabs", "ui.sidebar_mode", "tabs"),
@@ -255,11 +256,12 @@ fn appearance_commands_filter_and_apply_their_typed_settings() {
             .find(|entry| entry["name"] == label)
             .unwrap();
         assert!(super::super::palette::action_matches(entry, label));
-        assert_eq!(
-            entry["run"]["params"]["config"].as_bool(),
-            app.action_accepts_param(entry["run"]["action"].as_str().unwrap(), "config")
-                .then_some(true),
-        );
+        assert!(entry["run"]["params"].get("config").is_none());
+        let live = live_presets
+            .iter()
+            .find(|preset| preset["name"] == label)
+            .unwrap();
+        assert_eq!(live["run"]["params"]["config"], true);
         app.open_palette_for(label);
         assert_eq!(app.call("settings.get", json!({"key":key}))["value"], value);
     }
