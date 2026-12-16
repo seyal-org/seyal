@@ -292,7 +292,17 @@ fn draw_palette(app: &App, scene: &mut UiScene, width: f32, height: f32, colors:
             colors.muted
         };
         let label = inset(rect, GUTTER, 0.0);
-        let name_width = (label[2] * 0.38).min(192.0);
+        let hint = if selected && label[2] > 180.0 {
+            24.0
+        } else {
+            0.0
+        };
+        let setting_preset = action["run"]["action"] == "settings.set";
+        let name_width = if setting_preset {
+            (label[2] - hint).max(0.0)
+        } else {
+            (label[2] * 0.38).min(192.0)
+        };
         text(
             scene,
             column(label, 0.0, name_width),
@@ -301,23 +311,20 @@ fn draw_palette(app: &App, scene: &mut UiScene, width: f32, height: f32, colors:
             14.0,
             true,
         );
-        let hint = if selected && label[2] > 180.0 {
-            24.0
-        } else {
-            0.0
-        };
-        text(
-            scene,
-            column(
-                label,
-                name_width + GUTTER,
-                (label[2] - name_width - GUTTER - hint).max(0.0),
-            ),
-            field(action, "description", ""),
-            muted,
-            13.0,
-            false,
-        );
+        if !setting_preset {
+            text(
+                scene,
+                column(
+                    label,
+                    name_width + GUTTER,
+                    (label[2] - name_width - GUTTER - hint).max(0.0),
+                ),
+                field(action, "description", ""),
+                muted,
+                13.0,
+                false,
+            );
+        }
         if hint > 0.0 {
             paint_text(
                 scene,
