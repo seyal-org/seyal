@@ -6,7 +6,7 @@ use cosmic_text::{
     Attrs, Buffer, CacheKey, Family, FeatureTag, FontFeatures, FontSystem, Metrics, Shaping, Style,
     SwashCache, SwashContent, Weight, Wrap,
 };
-use seyal_protocol::screen::{BOLD, Cell, CursorStyle, ITALIC, Rgb, SELECTED, Screen, WIDE};
+use seyal_protocol::screen::{BOLD, Cell, CursorStyle, FAINT, ITALIC, Rgb, SELECTED, Screen, WIDE};
 use swash::scale::{Render, ScaleContext, Source, StrikeWith, image::Image as SwashImage};
 use swash::zeno::{Format, Vector};
 use wgpu::util::DeviceExt;
@@ -690,11 +690,7 @@ impl GpuPainter {
                         self.cluster_cache.insert(key, shaped.clone());
                         shaped
                     };
-                    let fg = if cell.flags & SELECTED != 0 {
-                        selection_colors(bg).1
-                    } else {
-                        cell.fg
-                    };
+                    let fg = text_fg(cell, bg);
                     for (slot, shaped) in cluster.iter().take(Self::GLYPHS_PER_CELL).enumerate() {
                         let atlas = match self.glyph_atlas.rasterize(
                             &self.queue,

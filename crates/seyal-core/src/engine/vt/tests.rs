@@ -614,6 +614,21 @@ fn search_columns_count_blank_cells_and_skip_wide_spacers() {
 }
 
 #[test]
+fn faint_text_is_flagged_on_its_own_cells() {
+    let mut e = VtEngine::new(20, 2).unwrap();
+    e.feed(b"a\x1b[2mdim\x1b[0mb\x1b[1;2mc\x1b[22md");
+    let s = e.screen().unwrap();
+    let faint: Vec<bool> = s.rows[0]
+        .iter()
+        .take(7)
+        .map(|c| c.flags & FAINT != 0)
+        .collect();
+    assert_eq!(faint, [false, true, true, true, false, true, false]);
+    assert_eq!(s.rows[0][5].flags & (BOLD | FAINT), BOLD | FAINT);
+    assert_eq!(s.rows[0][6].flags & (BOLD | FAINT), 0);
+}
+
+#[test]
 fn hyperlinks_are_flagged_and_readable() {
     let mut e = VtEngine::new(30, 2).unwrap();
     e.feed(b"x \x1b]8;;https://example.com/a?b=1\x07link\x1b]8;;\x07 y");

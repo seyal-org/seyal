@@ -32,27 +32,63 @@ pub(crate) fn procedural_glyph(ch: char, cell_width: i32, cell_height: i32) -> O
         // Box drawing - light vertical
         '\u{2502}' => Some(draw_box_light_vertical(cell_width, cell_height)),
         // Box drawing - light corner top-left
-        '\u{250C}' => Some(draw_box_light_tl(cell_width, cell_height)),
+        '\u{250C}' => Some(draw_box_arms(
+            cell_width,
+            cell_height,
+            [false, true, false, true],
+        )),
         // Box drawing - light corner top-right
-        '\u{2510}' => Some(draw_box_light_tr(cell_width, cell_height)),
+        '\u{2510}' => Some(draw_box_arms(
+            cell_width,
+            cell_height,
+            [true, false, false, true],
+        )),
         // Box drawing - light corner bottom-left
-        '\u{2514}' => Some(draw_box_light_bl(cell_width, cell_height)),
+        '\u{2514}' => Some(draw_box_arms(
+            cell_width,
+            cell_height,
+            [false, true, true, false],
+        )),
         // Box drawing - light corner bottom-right
-        '\u{2518}' => Some(draw_box_light_br(cell_width, cell_height)),
+        '\u{2518}' => Some(draw_box_arms(
+            cell_width,
+            cell_height,
+            [true, false, true, false],
+        )),
         // Box drawing - light cross
-        '\u{253C}' => Some(draw_box_light_cross(cell_width, cell_height)),
+        '\u{253C}' => Some(draw_box_arms(
+            cell_width,
+            cell_height,
+            [true, true, true, true],
+        )),
         // Box drawing - heavy horizontal
         '\u{2501}' => Some(draw_box_heavy_horizontal(cell_width, cell_height)),
         // Box drawing - heavy vertical
         '\u{2503}' => Some(draw_box_heavy_vertical(cell_width, cell_height)),
-        // Box drawing - light horizontal / heavy vertical
-        '\u{251C}' => Some(draw_box_light_h_heavy_v(cell_width, cell_height)),
-        // Box drawing - heavy horizontal / light vertical
-        '\u{2524}' => Some(draw_box_heavy_h_light_v(cell_width, cell_height)),
-        // Box drawing - light top / heavy bottom
-        '\u{2534}' => Some(draw_box_light_top_heavy_bottom(cell_width, cell_height)),
-        // Box drawing - heavy top / light bottom
-        '\u{252C}' => Some(draw_box_heavy_top_light_bottom(cell_width, cell_height)),
+        // Box drawing - light vertical and right
+        '\u{251C}' => Some(draw_box_arms(
+            cell_width,
+            cell_height,
+            [false, true, true, true],
+        )),
+        // Box drawing - light vertical and left
+        '\u{2524}' => Some(draw_box_arms(
+            cell_width,
+            cell_height,
+            [true, false, true, true],
+        )),
+        // Box drawing - light up and horizontal
+        '\u{2534}' => Some(draw_box_arms(
+            cell_width,
+            cell_height,
+            [true, true, true, false],
+        )),
+        // Box drawing - light down and horizontal
+        '\u{252C}' => Some(draw_box_arms(
+            cell_width,
+            cell_height,
+            [true, true, false, true],
+        )),
         // Powerline arrow right (heavy variant)
         '\u{E0B2}' => Some(draw_powerline_arrow_right_heavy(cell_width, cell_height)),
         // Powerline arrow left (heavy variant)
@@ -61,8 +97,9 @@ pub(crate) fn procedural_glyph(ch: char, cell_width: i32, cell_height: i32) -> O
     }
 }
 
+/// Light stroke thickness in device pixels: 5% of the cell height, at least one pixel.
 fn line_weight(cell_h: i32) -> i32 {
-    std::cmp::max(1, cell_h / 14)
+    std::cmp::max(1, (cell_h as f32 * 0.05).round() as i32)
 }
 
 fn draw_filled_circle(pixels: &mut [u8], w: i32, h: i32, cx: i32, cy: i32, radius: i32) {
@@ -228,153 +265,33 @@ fn draw_box_light_vertical(w: i32, h: i32) -> Vec<u8> {
     pixels
 }
 
-fn draw_box_light_tl(w: i32, h: i32) -> Vec<u8> {
+/// Light box-drawing glyph made of arms (left, right, up, down) joined at the cell centre.
+/// Each arm runs from its cell edge through the whole crossing stroke, so corners and
+/// junctions have no missing pixel at any weight.
+fn draw_box_arms(w: i32, h: i32, [left, right, up, down]: [bool; 4]) -> Vec<u8> {
     let mut pixels = vec![0; (w * h) as usize];
     let weight = line_weight(h);
-    let weight_half = weight / 2;
-    let x = w / 2;
-    let y = h / 2;
-
-    // Vertical line from y to h, centered at x
-    for yy in y..h {
-        for dx in -weight_half..weight_half {
-            let px = x + dx;
-            if px >= 0 && px < w {
-                pixels[(yy as usize) * (w as usize) + (px as usize)] = 255;
+    let (x0, y0) = (w / 2 - weight / 2, h / 2 - weight / 2);
+    let (x1, y1) = (x0 + weight, y0 + weight);
+    let mut fill = |xs: std::ops::Range<i32>, ys: std::ops::Range<i32>| {
+        for y in ys.start.max(0)..ys.end.min(h) {
+            for x in xs.start.max(0)..xs.end.min(w) {
+                pixels[(y * w + x) as usize] = 255;
             }
         }
+    };
+    if left {
+        fill(0..x1, y0..y1);
     }
-
-    // Horizontal line from x to w, centered at y
-    for xx in x..w {
-        for dy in -weight_half..weight_half {
-            let py = y + dy;
-            if py >= 0 && py < h {
-                pixels[(py as usize) * (w as usize) + (xx as usize)] = 255;
-            }
-        }
+    if right {
+        fill(x0..w, y0..y1);
     }
-
-    pixels
-}
-
-fn draw_box_light_tr(w: i32, h: i32) -> Vec<u8> {
-    let mut pixels = vec![0; (w * h) as usize];
-    let weight = line_weight(h);
-    let weight_half = weight / 2;
-    let x = w / 2;
-    let y = h / 2;
-
-    // Vertical line from y to h
-    for yy in y..h {
-        for dx in -weight_half..weight_half {
-            let px = x + dx;
-            if px >= 0 && px < w {
-                pixels[(yy as usize) * (w as usize) + (px as usize)] = 255;
-            }
-        }
+    if up {
+        fill(x0..x1, 0..y1);
     }
-
-    // Horizontal line from 0 to x
-    for xx in 0..=x {
-        for dy in -weight_half..weight_half {
-            let py = y + dy;
-            if py >= 0 && py < h {
-                pixels[(py as usize) * (w as usize) + (xx as usize)] = 255;
-            }
-        }
+    if down {
+        fill(x0..x1, y0..h);
     }
-
-    pixels
-}
-
-fn draw_box_light_bl(w: i32, h: i32) -> Vec<u8> {
-    let mut pixels = vec![0; (w * h) as usize];
-    let weight = line_weight(h);
-    let weight_half = weight / 2;
-    let x = w / 2;
-    let y = h / 2;
-
-    // Vertical line from 0 to y
-    for yy in 0..=y {
-        for dx in -weight_half..weight_half {
-            let px = x + dx;
-            if px >= 0 && px < w {
-                pixels[(yy as usize) * (w as usize) + (px as usize)] = 255;
-            }
-        }
-    }
-
-    // Horizontal line from x to w
-    for xx in x..w {
-        for dy in -weight_half..weight_half {
-            let py = y + dy;
-            if py >= 0 && py < h {
-                pixels[(py as usize) * (w as usize) + (xx as usize)] = 255;
-            }
-        }
-    }
-
-    pixels
-}
-
-fn draw_box_light_br(w: i32, h: i32) -> Vec<u8> {
-    let mut pixels = vec![0; (w * h) as usize];
-    let weight = line_weight(h);
-    let weight_half = weight / 2;
-    let x = w / 2;
-    let y = h / 2;
-
-    // Vertical line from 0 to y
-    for yy in 0..=y {
-        for dx in -weight_half..weight_half {
-            let px = x + dx;
-            if px >= 0 && px < w {
-                pixels[(yy as usize) * (w as usize) + (px as usize)] = 255;
-            }
-        }
-    }
-
-    // Horizontal line from 0 to x
-    for xx in 0..=x {
-        for dy in -weight_half..weight_half {
-            let py = y + dy;
-            if py >= 0 && py < h {
-                pixels[(py as usize) * (w as usize) + (xx as usize)] = 255;
-            }
-        }
-    }
-
-    pixels
-}
-
-fn draw_box_light_cross(w: i32, h: i32) -> Vec<u8> {
-    let mut pixels = vec![0; (w * h) as usize];
-    let weight = line_weight(h);
-    let weight_half = weight / 2;
-    let x = w / 2;
-    let y = h / 2;
-
-    // Horizontal line
-    for xx in 0..w {
-        for dy in -weight_half..weight_half {
-            let py = y + dy;
-            if py >= 0 && py < h {
-                pixels[(py as usize) * (w as usize) + (xx as usize)] = 255;
-            }
-        }
-    }
-
-    // Vertical line
-    for yy in 0..h {
-        for dx in -weight_half..weight_half {
-            let px = x + dx;
-            if px >= 0 && px < w {
-                pixels[(yy as usize) * (w as usize) + (px as usize)] = 255;
-            }
-        }
-    }
-
     pixels
 }
 
@@ -384,7 +301,7 @@ fn draw_box_heavy_horizontal(w: i32, h: i32) -> Vec<u8> {
     let weight_half = weight / 2;
     let y = h / 2;
     for x in 0..w {
-        for dy in -weight_half..weight_half {
+        for dy in -weight_half..weight - weight_half {
             let py = y + dy;
             if py >= 0 && py < h {
                 pixels[(py as usize) * (w as usize) + (x as usize)] = 255;
@@ -400,7 +317,7 @@ fn draw_box_heavy_vertical(w: i32, h: i32) -> Vec<u8> {
     let weight_half = weight / 2;
     let x = w / 2;
     for y in 0..h {
-        for dx in -weight_half..weight_half {
+        for dx in -weight_half..weight - weight_half {
             let px = x + dx;
             if px >= 0 && px < w {
                 pixels[(y as usize) * (w as usize) + (px as usize)] = 255;
@@ -410,158 +327,6 @@ fn draw_box_heavy_vertical(w: i32, h: i32) -> Vec<u8> {
     pixels
 }
 
-fn draw_box_light_h_heavy_v(w: i32, h: i32) -> Vec<u8> {
-    let mut pixels = vec![0; (w * h) as usize];
-    let light_weight = line_weight(h);
-    let heavy_weight = light_weight * 2;
-    let light_half = light_weight / 2;
-    let heavy_half = heavy_weight / 2;
-    let x = w / 2;
-    let y = h / 2;
-
-    // Heavy vertical line
-    for yy in 0..h {
-        for dx in -heavy_half..heavy_half {
-            let px = x + dx;
-            if px >= 0 && px < w {
-                pixels[(yy as usize) * (w as usize) + (px as usize)] = 255;
-            }
-        }
-    }
-
-    // Light horizontal line
-    for xx in 0..w {
-        for dy in -light_half..light_half {
-            let py = y + dy;
-            if py >= 0 && py < h {
-                pixels[(py as usize) * (w as usize) + (xx as usize)] = 255;
-            }
-        }
-    }
-
-    pixels
-}
-
-fn draw_box_heavy_h_light_v(w: i32, h: i32) -> Vec<u8> {
-    let mut pixels = vec![0; (w * h) as usize];
-    let light_weight = line_weight(h);
-    let heavy_weight = light_weight * 2;
-    let light_half = light_weight / 2;
-    let heavy_half = heavy_weight / 2;
-    let x = w / 2;
-    let y = h / 2;
-
-    // Heavy horizontal line
-    for xx in 0..w {
-        for dy in -heavy_half..heavy_half {
-            let py = y + dy;
-            if py >= 0 && py < h {
-                pixels[(py as usize) * (w as usize) + (xx as usize)] = 255;
-            }
-        }
-    }
-
-    // Light vertical line
-    for yy in 0..h {
-        for dx in -light_half..light_half {
-            let px = x + dx;
-            if px >= 0 && px < w {
-                pixels[(yy as usize) * (w as usize) + (px as usize)] = 255;
-            }
-        }
-    }
-
-    pixels
-}
-
-fn draw_box_light_top_heavy_bottom(w: i32, h: i32) -> Vec<u8> {
-    let mut pixels = vec![0; (w * h) as usize];
-    let light_weight = line_weight(h);
-    let heavy_weight = light_weight * 2;
-    let light_half = light_weight / 2;
-    let heavy_half = heavy_weight / 2;
-    let x = w / 2;
-    let y = h / 2;
-
-    // Light vertical at top
-    for yy in 0..y {
-        for dx in -light_half..light_half {
-            let px = x + dx;
-            if px >= 0 && px < w {
-                pixels[(yy as usize) * (w as usize) + (px as usize)] = 255;
-            }
-        }
-    }
-
-    // Heavy vertical at bottom
-    for yy in y..h {
-        for dx in -heavy_half..heavy_half {
-            let px = x + dx;
-            if px >= 0 && px < w {
-                pixels[(yy as usize) * (w as usize) + (px as usize)] = 255;
-            }
-        }
-    }
-
-    // Heavy horizontal
-    for xx in 0..w {
-        for dy in -heavy_half..heavy_half {
-            let py = y + dy;
-            if py >= 0 && py < h {
-                pixels[(py as usize) * (w as usize) + (xx as usize)] = 255;
-            }
-        }
-    }
-
-    pixels
-}
-
-fn draw_box_heavy_top_light_bottom(w: i32, h: i32) -> Vec<u8> {
-    let mut pixels = vec![0; (w * h) as usize];
-    let light_weight = line_weight(h);
-    let heavy_weight = light_weight * 2;
-    let light_half = light_weight / 2;
-    let heavy_half = heavy_weight / 2;
-    let x = w / 2;
-    let y = h / 2;
-
-    // Heavy vertical at top
-    for yy in 0..y {
-        for dx in -heavy_half..heavy_half {
-            let px = x + dx;
-            if px >= 0 && px < w {
-                pixels[(yy as usize) * (w as usize) + (px as usize)] = 255;
-            }
-        }
-    }
-
-    // Light vertical at bottom
-    for yy in y..h {
-        for dx in -light_half..light_half {
-            let px = x + dx;
-            if px >= 0 && px < w {
-                pixels[(yy as usize) * (w as usize) + (px as usize)] = 255;
-            }
-        }
-    }
-
-    // Heavy horizontal
-    for xx in 0..w {
-        for dy in -heavy_half..heavy_half {
-            let py = y + dy;
-            if py >= 0 && py < h {
-                pixels[(py as usize) * (w as usize) + (xx as usize)] = 255;
-            }
-        }
-    }
-
-    pixels
-}
-
-/// U+2580..=U+259F on the exact cell grid. Shades are one flat level (adjacent cells meet with no
-/// dot pattern or seams); the shader mixes procedural coverage perceptually, so 64/128/192 read as
-/// 1/4, 1/2 and 3/4 mixes on light and dark backgrounds. Everything else is filled rectangles
-/// whose edges sit on whole pixels, measured in eighths of the cell.
 fn block_element(ch: char, w: i32, h: i32) -> Option<Vec<u8>> {
     let cp = ch as u32;
     if !(0x2580..=0x259F).contains(&cp) {
