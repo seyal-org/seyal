@@ -143,3 +143,24 @@ fn working_header_stays_calm(signals: appearance::PaneSignals) {
         colors.text
     );
 }
+
+#[test]
+fn the_tab_stripe_follows_the_border_width_and_never_gets_thinner_than_two_points() {
+    for (border, thickness) in [(0.0, 2.0), (1.0, 2.0), (2.0, 4.0)] {
+        let mut app = super::ui_tests::app_with_tabs(2);
+        app.appearance.metrics.border = border;
+        let colors = app.appearance.colors(true, false);
+        let toolbar = Toolbar::new(&app, 1200.0);
+        let slots = toolbar.tab_slots();
+        let mut scene = gpu::UiScene::default();
+        toolbar.draw(&mut scene, &app, 1200.0, colors);
+        let rect = slots[0].0;
+        assert!(
+            rects_of(&scene).iter().any(|(r, _)| r[0] == rect[0]
+                && r[1] == rect[1]
+                && r[2] == rect[2]
+                && r[3] == thickness),
+            "border {border}: expected a {thickness} pt stripe"
+        );
+    }
+}
