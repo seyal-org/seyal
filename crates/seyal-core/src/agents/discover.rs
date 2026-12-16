@@ -24,6 +24,27 @@ pub fn base(comm: &str) -> String {
     c.rsplit('/').next().unwrap_or(c).to_string()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread forked `ps` for one process's name (a test watches the supervisor).
+    pub(crate) static COMM_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The name one process runs under, as `ps` reports it (a launcher link keeps its own name), or
+/// `None` when the process is gone or `ps` stalls.
+pub fn process_comm(pid: i32) -> Option<String> {
+    #[cfg(test)]
+    COMM_READS.with(|n| n.set(n.get() + 1));
+    let mut c = crate::childenv::command("ps");
+    c.args(["-o", "comm=", "-p", &pid.to_string()]);
+    let o = crate::childenv::run_output(c, crate::childenv::PS_TIMEOUT, 64 << 10).ok()?;
+    if !o.success() || !o.complete {
+        return None;
+    }
+    let comm = String::from_utf8_lossy(&o.stdout).trim().to_string();
+    (!comm.is_empty()).then_some(comm)
+}
+
 pub fn process_table() -> Vec<Proc> {
     let mut c = crate::childenv::command("ps");
     c.args(["-A", "-o", "pid=,ppid=,stat=,comm="]);
