@@ -18,7 +18,7 @@ Run `seyal --ctl settings.list` to inspect runtime values and `seyal --ctl confi
 | Workspace colors | `ui.workspace_colors`, `[workspace_colors]` | Set four comma-separated hex colors for the default swatches. Assign a custom hex color under its exact workspace name in the separate table. |
 | Pane header | `ui.pane_header`, `ui.show_pane_header` | Choose `minimal` for one line, `compact` for two lines, or `detailed` for three lines. To hide the headers, set visibility to `false`. |
 | Pane details | `ui.show_pane_cwd`, `ui.show_process`, `ui.show_process_icon`, `ui.show_pane_status` | Toggle the working directory, process name, process icon, and verified status. |
-| Pane signals | `ui.pane_signals` | `quiet` (default) marks a pane that needs you or failed with a coloured edge and a header tint; `classic` shows only the header status. |
+| Pane signals | `ui.pane_signals` | `quiet` (default) marks a pane that needs you or failed with a coloured edge and a header tint; `full` adds a halo and GPU-driven motion while the window is visible (off with reduced motion); `classic` shows only the header status. |
 | Pane spacing | `ui.pane_gap`, `ui.pane_padding` | Set the gap between panes and the padding around terminal text in logical points. |
 | Panels | `ui.right_panel` | Pick `auto`, `hidden`, `changes`, or `files`. |
 | File browsing | `files.roots` | Control which directories the file panel may browse. |

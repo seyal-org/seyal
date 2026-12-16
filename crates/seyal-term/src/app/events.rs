@@ -663,6 +663,16 @@ impl ApplicationHandler<UserEvent> for App {
                 self.pending_announcement.is_some(),
             )
             .map_or(next, |deadline| next.min(deadline));
+            // Signal motion: about 30 frames a second, only for a visible, focused window with a
+            // pane that animates; the scene is not rebuilt, only the shader clock moves.
+            let next = if self.signal_frames_due() {
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+                next.min(now + Duration::from_millis(33))
+            } else {
+                next
+            };
             let next = if cursor_should_blink {
                 next.min(self.last_cursor_blink + Duration::from_millis(500))
             } else {

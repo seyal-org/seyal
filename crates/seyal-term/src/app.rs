@@ -109,7 +109,7 @@ mod wake;
 #[path = "windows.rs"]
 mod windows;
 use self::accessibility::*;
-use self::appearance::Appearance;
+use self::appearance::{Appearance, PaneSignals};
 use self::backend::Backend;
 #[cfg(feature = "embedded")]
 use self::bench::{run_bench, screen_contains};
@@ -145,7 +145,7 @@ use accesskit::{
 #[cfg(feature = "embedded")]
 use gpu::create_headless;
 use gpu::{
-    FrameAnimation, FrameTexture, GpuPainter, ImageDraw, POPOVER_TRAVEL, UiScene, WindowGpu,
+    FrameAnimation, FrameTexture, GpuPainter, ImageDraw, Motion, POPOVER_TRAVEL, UiScene, WindowGpu,
 };
 use input::key_press;
 use serde_json::{Value, json};
@@ -401,6 +401,11 @@ struct App {
     result: Option<(String, Instant)>,
     animations: bool,
     reduced_motion: bool,
+    /// Panes still allowed to animate in the frame being composed (see `signal_motion`).
+    signal_budget: std::cell::Cell<u8>,
+    /// Whether the composed frame holds any motion, so the loop wakes only while it does.
+    signal_animating: std::cell::Cell<bool>,
+    clock_epoch: Instant,
     transition: Option<(Instant, HashMap<String, [f32; 4]>)>,
     popover_transition: Option<(Instant, bool)>,
     cell_transforms: Vec<[f32; 5]>,
@@ -569,6 +574,9 @@ impl App {
             result: None,
             animations: true,
             reduced_motion: false,
+            signal_budget: std::cell::Cell::new(0),
+            signal_animating: std::cell::Cell::new(false),
+            clock_epoch: Instant::now(),
             transition: None,
             popover_transition: None,
             cell_transforms: Vec::new(),

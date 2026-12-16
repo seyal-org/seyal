@@ -144,6 +144,38 @@ impl App {
             Instant::now(),
         ));
     }
+    /// Most panes that animate at once. More panes in a signal state still show it, standing
+    /// still, so the cost of motion does not grow with the number of panes.
+    pub(super) const SIGNAL_MOTION_PANES: u8 = 4;
+
+    /// `wanted` if this pane may animate in the frame being composed, else none. Marks the
+    /// frame as animating so the event loop schedules frames while it lasts.
+    pub(super) fn signal_motion(&self, signals: PaneSignals, wanted: Motion) -> Motion {
+        if signals != PaneSignals::Full || !self.motion_allowed() || self.signal_budget.get() == 0 {
+            return Motion::None;
+        }
+        self.signal_budget.set(self.signal_budget.get() - 1);
+        self.signal_animating.set(true);
+        wanted
+    }
+
+    /// Seconds on the looping clock the shader reads (period 20 s holds whole signal cycles).
+    pub(super) fn signal_clock(&self) -> f32 {
+        if self.signal_animating.get() {
+            self.clock_epoch.elapsed().as_secs_f32() % 20.0
+        } else {
+            0.0
+        }
+    }
+
+    /// Whether to keep drawing frames for signal motion: only for a visible, focused window.
+    pub(super) fn signal_frames_due(&self) -> bool {
+        self.signal_animating.get()
+            && self.motion_allowed()
+            && self.window_focused
+            && !self.window_occluded
+    }
+
     pub(super) fn motion_allowed(&self) -> bool {
         self.animations && !self.reduced_motion && !self.os_reduced_motion && !self.os_high_contrast
     }

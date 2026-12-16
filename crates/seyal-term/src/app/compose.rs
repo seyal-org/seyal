@@ -97,6 +97,8 @@ impl App {
         let geometry = self.geometry();
         let [_, _, logical_width, logical_height] = geometry.viewport;
         let colors = self.chrome_colors();
+        self.signal_budget.set(Self::SIGNAL_MOTION_PANES);
+        self.signal_animating.set(false);
         let mut underlay = UiScene::default();
         let mut chrome = UiScene::default();
         chrome::shape(&mut underlay, geometry.viewport, 0.0, colors.canvas, [0; 4]);
@@ -158,6 +160,7 @@ impl App {
             let process = metadata.and_then(|row| row.process.as_deref());
             let status = metadata.and_then(panels::PaneRow::agent_status);
             let edge_status = status.filter(|_| self.appearance.show_status);
+            chrome::signal_halo(&mut underlay, self, pane.card, edge_status, colors);
             chrome::card(
                 &mut underlay,
                 pane.card,
@@ -733,6 +736,7 @@ impl App {
         let now = Instant::now();
         let pane_progress = self.pane_progress(now);
         let (popover_progress, popover_opening) = self.popover_progress(now);
+        let clock = self.signal_clock();
         let mut clipped = false;
         if let (Some(w), Some(g), Some(s)) = (&self.window, &mut self.gpu, &self.screen) {
             match g.draw_animated(
@@ -744,6 +748,7 @@ impl App {
                     pane_progress,
                     popover_progress,
                     popover_opening,
+                    clock,
                 },
                 &mut self.profiler,
             ) {
