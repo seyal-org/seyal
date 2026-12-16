@@ -796,7 +796,9 @@ pub(super) fn header(
             color,
         );
     }
-    let process = process.filter(|_| appearance.show_process);
+    let process = process
+        .filter(|_| appearance.show_process)
+        .filter(|process| !process.eq_ignore_ascii_case(title));
     let status = status.filter(|_| appearance.show_status);
     let title_size = colors.metrics.text_size;
     let detail_size = title_size - 1.0;

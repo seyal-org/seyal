@@ -60,7 +60,7 @@ Use **Show Pane Headers** or **Hide Pane Headers** to set `ui.show_pane_header`.
 Use `ui.show_pane_cwd`, `ui.show_process`,
 `ui.show_pane_status` and `ui.show_process_icon` for directory, foreground executable, agent status,
 and process icon visibility.
-`ui.pane_signals` is `quiet` (default) or `classic`. Quiet marks a pane that needs you or failed with a
+The command palette has **Pane Signals: Quiet** and **Pane Signals: Classic**. `ui.pane_signals` is `quiet` (default) or `classic`. Quiet marks a pane that needs you or failed with a
 state-coloured edge and header tint, and a static top line while a program works. Classic shows only the
 header status. Either way the header status is a ring with a glyph and the status word, so no state is
 colour alone, and the focused pane has a neutral, double-width outline. Nothing animates.

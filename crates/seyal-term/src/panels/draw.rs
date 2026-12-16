@@ -178,6 +178,16 @@ fn trailing_count(
     );
 }
 
+/// Where an agent runs, as "workspace · folder". Parts that repeat each other are shown once.
+pub(super) fn agent_context(workspace: Option<&str>, directory: Option<&str>) -> Option<String> {
+    match (workspace, directory) {
+        (Some(workspace), Some(directory)) if workspace != directory => {
+            Some(format!("{workspace} \u{b7} {directory}"))
+        }
+        (workspace, directory) => workspace.or(directory).map(str::to_owned),
+    }
+}
+
 fn status_dot(scene: &mut UiScene, x: f32, y: f32, status: Status, colors: ChromeColors) {
     shape(
         scene,
@@ -486,13 +496,10 @@ pub(in crate::app) fn draw_sidebar(
                 let directory = place
                     .as_ref()
                     .and_then(|place| state.pane_metadata(&place.pane))
-                    .map(|row| row.folder.as_str());
-                let workspace_and_directory = match (workspace, directory) {
-                    (Some(workspace), Some(directory)) if workspace != directory => {
-                        Some(format!("{workspace} · {directory}"))
-                    }
-                    (workspace, directory) => workspace.or(directory).map(str::to_owned),
-                };
+                    .map(|row| row.folder.as_str())
+                    // A folder named like the agent only repeats the row's own title.
+                    .filter(|folder| !folder.eq_ignore_ascii_case(name));
+                let workspace_and_directory = agent_context(workspace, directory);
                 let detail = message.clone().unwrap_or_else(|| {
                     workspace_and_directory.as_deref().map_or_else(
                         || dot.word().to_owned(),

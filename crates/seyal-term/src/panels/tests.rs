@@ -692,3 +692,18 @@ fn workspace_overview_projects_paths_and_verified_status_without_opening_branche
     assert!(accessible[0].0.contains("Review the layout"));
     assert!(!accessible[0].0.contains("49e5"));
 }
+
+#[test]
+fn agent_context_never_repeats_a_part() {
+    use super::draw::agent_context;
+    assert_eq!(
+        agent_context(Some("Work"), Some("api")).as_deref(),
+        Some("Work \u{b7} api")
+    );
+    assert_eq!(
+        agent_context(Some("api"), Some("api")).as_deref(),
+        Some("api")
+    );
+    assert_eq!(agent_context(None, Some("api")).as_deref(), Some("api"));
+    assert_eq!(agent_context(None, None), None);
+}
