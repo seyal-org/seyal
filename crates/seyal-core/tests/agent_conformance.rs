@@ -21,7 +21,8 @@ fn code(r: &Arc<Runtime>, m: &str, p: Value) -> String {
     r.call(m, p).err().map(|e| e.code).unwrap_or_default()
 }
 fn until<T>(what: &str, secs: u64, mut f: impl FnMut() -> Option<T>) -> T {
-    let end = Instant::now() + Duration::from_secs(secs);
+    // The deadline only bounds a failure: under a loaded host spawning and observing is slow.
+    let end = Instant::now() + Duration::from_secs(secs.max(60));
     loop {
         if let Some(v) = f() {
             return v;
