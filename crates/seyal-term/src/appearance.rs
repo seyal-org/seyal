@@ -81,6 +81,8 @@ pub(super) struct Metrics {
     pub text_size: f32,
     pub pane_padding: f32,
     pub pane_gap: f32,
+    /// Points kept between the pane grid and the window's left and right edges (macOS only).
+    pub window_inset: f32,
     pub border: f32,
     pub radius: f32,
     pub pane_radius: f32,
@@ -98,6 +100,7 @@ impl Default for Metrics {
             text_size: 12.0,
             pane_padding: 10.0,
             pane_gap: 2.0,
+            window_inset: 5.0,
             border: 1.0,
             radius: 5.0,
             pane_radius: 0.0,
@@ -207,6 +210,7 @@ impl Appearance {
                 text_size: number("ui.text_size", defaults.metrics.text_size),
                 pane_padding: number("ui.pane_padding", defaults.metrics.pane_padding),
                 pane_gap: number("ui.pane_gap", defaults.metrics.pane_gap),
+                window_inset: number("ui.window_inset", defaults.metrics.window_inset),
                 border: number("ui.border_width", defaults.metrics.border),
                 radius: number("ui.corner_radius", defaults.metrics.radius),
                 pane_radius: number("ui.pane_radius", defaults.metrics.pane_radius),
@@ -323,30 +327,38 @@ impl ChromeColors {
         self.workspaces[index % self.workspaces.len()]
     }
 
-    /// The pane card edge and its width multiple. A pane that needs you or failed shows that
-    /// state (when signals are on); otherwise focus is a neutral, brighter and thicker outline,
-    /// so it never depends on colour. Workspace colour lives on tabs and the sidebar.
+    /// The pane card edge colour. A pane that needs you or failed shows that state (unless
+    /// signals are Classic); otherwise focus is a brighter neutral edge. Every edge is drawn at
+    /// the same single border width, so the header and the body read as one hairline; a focused
+    /// pane that shows a state keeps focus visible with [`Self::focus_line`]. Workspace colour
+    /// lives on tabs and the sidebar.
     pub(super) fn pane_edge(
         self,
         status: Option<Status>,
         focused: bool,
         signals: PaneSignals,
-    ) -> (UiColor, f32) {
-        let weight: f32 = if focused { 2.0 } else { 1.0 };
-        let urgent = match status {
+    ) -> UiColor {
+        match status {
             Some(Status::AwaitingInput | Status::Approval) if signals != PaneSignals::Classic => {
-                Some(self.status_color(Status::AwaitingInput))
+                self.status_color(Status::AwaitingInput)
             }
             Some(Status::Failed) if signals != PaneSignals::Classic => {
-                Some(self.status_color(Status::Failed))
+                self.status_color(Status::Failed)
             }
-            _ => None,
-        };
-        match urgent {
-            Some(color) => (color, if focused { 2.5 } else { 1.5 }),
-            None if focused => (self.text, weight),
-            None => (self.border, weight),
+            _ if focused => self.text,
+            _ => self.border,
         }
+    }
+
+    /// The neutral line just inside the edge of a focused pane whose edge already shows a state,
+    /// at the same single width, so focus never depends on colour or weight.
+    pub(super) fn focus_line(
+        self,
+        status: Option<Status>,
+        focused: bool,
+        signals: PaneSignals,
+    ) -> Option<UiColor> {
+        (focused && self.pane_edge(status, false, signals) != self.border).then_some(self.text)
     }
 
     /// The pane header fill: tinted toward the state colour for a pane that needs you or failed.
@@ -495,22 +507,22 @@ mod tests {
     fn pane_edges_show_urgent_state_and_a_neutral_focus_that_does_not_depend_on_colour() {
         let colors = Appearance::default().colors(true, false);
         let quiet = PaneSignals::Quiet;
-        // Unfocused and quiet: the plain border, one weight.
-        assert_eq!(colors.pane_edge(None, false, quiet), (colors.border, 1.0));
-        // Focus is the text colour at double weight: visible without any hue.
-        assert_eq!(colors.pane_edge(None, true, quiet), (colors.text, 2.0));
+        // Unfocused and quiet: the plain border.
+        assert_eq!(colors.pane_edge(None, false, quiet), colors.border);
+        // Focus is the text colour: visible without any hue, and never a heavier stroke.
+        assert_eq!(colors.pane_edge(None, true, quiet), colors.text);
         // A pane that needs you or failed shows that state, focused or not.
         let amber = colors.status_color(Status::AwaitingInput);
         assert_eq!(
-            colors.pane_edge(Some(Status::Approval), false, quiet).0,
+            colors.pane_edge(Some(Status::Approval), false, quiet),
             amber
         );
         assert_eq!(
             colors.pane_edge(Some(Status::AwaitingInput), true, quiet),
-            (amber, 2.5)
+            amber
         );
         assert_eq!(
-            colors.pane_edge(Some(Status::Failed), false, quiet).0,
+            colors.pane_edge(Some(Status::Failed), false, quiet),
             colors.status_color(Status::Failed)
         );
         // Working, done and idle never recolour the edge.
@@ -520,15 +532,44 @@ mod tests {
             Status::Succeeded,
             Status::Idle,
         ] {
+            assert_eq!(colors.pane_edge(Some(status), false, quiet), colors.border);
+        }
+        // Full shows the same edges as Quiet.
+        let full = PaneSignals::Full;
+        assert_eq!(
+            colors.pane_edge(Some(Status::Failed), false, full),
+            colors.status_color(Status::Failed)
+        );
+        assert_eq!(colors.pane_edge(Some(Status::Approval), true, full), amber);
+        assert_eq!(colors.pane_edge(None, true, full), colors.text);
+        assert_eq!(
+            colors.pane_edge(Some(Status::Working), false, full),
+            colors.border
+        );
+        // A focused pane that shows a state keeps a neutral line inside it; others have none.
+        for signals in [quiet, full] {
             assert_eq!(
-                colors.pane_edge(Some(status), false, quiet).0,
-                colors.border
+                colors.focus_line(Some(Status::Failed), true, signals),
+                Some(colors.text)
+            );
+            assert_eq!(
+                colors.focus_line(Some(Status::Failed), false, signals),
+                None
+            );
+            assert_eq!(colors.focus_line(None, true, signals), None);
+            assert_eq!(
+                colors.focus_line(Some(Status::Working), true, signals),
+                None
             );
         }
+        assert_eq!(
+            colors.focus_line(Some(Status::Failed), true, PaneSignals::Classic),
+            None
+        );
         // Classic keeps every edge neutral.
         let classic = PaneSignals::Classic;
         assert_eq!(
-            colors.pane_edge(Some(Status::Failed), false, classic).0,
+            colors.pane_edge(Some(Status::Failed), false, classic),
             colors.border
         );
         assert_eq!(

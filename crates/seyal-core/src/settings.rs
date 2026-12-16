@@ -223,6 +223,12 @@ pub const DEFS: &[Def] = &[
         description: "Spacing between split panes in logical points",
     },
     Def {
+        key: "ui.window_inset",
+        kind: Kind::Int(0, 16),
+        default: || json!(5),
+        description: "Margin between the pane grid and the window's side edges in logical points, so rounded window corners do not clip a pane on macOS (0 turns it off; full screen has none)",
+    },
+    Def {
         key: "ui.border_width",
         kind: Kind::Int(0, 4),
         default: || json!(1),

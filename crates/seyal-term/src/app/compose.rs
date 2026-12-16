@@ -217,6 +217,13 @@ impl App {
                 },
                 colors,
             );
+            if let Some(line) = colors.focus_line(
+                edge_status,
+                view.pane == self.focused,
+                self.appearance.signals,
+            ) {
+                chrome::focus_line(&mut underlay, pane.card, colors, line);
+            }
             chrome::signal_halo(&mut underlay, self, pane.card, edge_status, colors);
             if self.appearance.show_header && self.broadcasting(&view.pane) {
                 chrome::broadcast_badge(&mut underlay, pane.header, colors);

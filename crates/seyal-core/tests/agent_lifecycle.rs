@@ -1100,3 +1100,43 @@ fn quiet_setup_screens_refuse_task_input() {
         json!({"agent": "ready", "confirm": true}),
     );
 }
+
+#[test]
+fn a_pane_token_cannot_close_a_workspace_through_pane_close() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    let ws = s(&ok(&rt, "workspace.create", json!({"name": "source"}))["workspace"]);
+    ok(
+        &rt,
+        "workspace.create",
+        json!({"name": "other", "focus": true}),
+    );
+    let root = ok(
+        &rt,
+        "agent.start",
+        json!({"name": "source", "argv": standin(), "placement": "tab", "workspace": ws}),
+    );
+    let token = token_of(&rt, "source");
+    let mut c = Client::connect(&sock).unwrap();
+    c.call("core.auth", json!({"token": token})).unwrap();
+    let child = c
+        .call(
+            "pane.split",
+            json!({"pane": root["pane"], "dir": "right", "argv": ["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    let e = c
+        .call(
+            "pane.close",
+            json!({"pane": child["pane"], "confirm": true, "close_empty_workspace": true}),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(e.starts_with("denied"), "{e}");
+    // The same call without the flag still works for the token's own child.
+    c.call(
+        "pane.close",
+        json!({"pane": child["pane"], "confirm": true}),
+    )
+    .unwrap();
+}

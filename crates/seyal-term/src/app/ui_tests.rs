@@ -812,7 +812,7 @@ pub(super) fn app_with_real_tabs(count: usize) -> (App, Vec<String>) {
     (app, tabs)
 }
 
-fn pane_of_tab(app: &App, tab: &str) -> Option<String> {
+pub(super) fn pane_of_tab(app: &App, tab: &str) -> Option<String> {
     active_workspace_tabs(&app.last_layout)
         .iter()
         .find(|t| t["id"] == tab)

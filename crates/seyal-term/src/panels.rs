@@ -23,7 +23,7 @@ pub(super) use navigator::{NavigatorRow, TreeDepth, WorkspaceRow, navigator_rows
 #[cfg(test)]
 use sidebar_layout::sidebar_layout;
 pub(super) use sidebar_layout::{
-    ACT_LINE, SidebarHit, SidebarMetrics, sidebar_hit, workspace_row_layout,
+    ACT_LINE, ROW_ICON_X, SidebarHit, SidebarMetrics, sidebar_hit, workspace_row_layout,
 };
 use sidebar_layout::{SidebarLayout, sidebar_layout_with};
 #[cfg(test)]
@@ -1190,7 +1190,7 @@ impl PanelsState {
                 *dot = live;
             }
         }
-        (layout, lines, max)
+        (layout.pinned(lines.len()), lines, max)
     }
 
     pub(crate) fn focused_row(&self) -> Option<&PaneRow> {
