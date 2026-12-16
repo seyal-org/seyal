@@ -149,8 +149,15 @@ pub(in crate::app) fn sidebar_layout_with(
 pub(in crate::app) struct WorkspaceRowLayout {
     pub(in crate::app) title: Rect,
     pub(in crate::app) count: Rect,
+    /// The chevron target at the leading edge, before the icon; empty on rows that cannot expand.
     pub(in crate::app) disclosure: Rect,
 }
+
+/// Where a workspace row's chevron, icon and title sit. The chevron offset is the tab row's
+/// (indented one level), so the chevrons line up down the tree.
+pub(in crate::app) const ROW_CHEVRON_X: f32 = 10.0;
+pub(in crate::app) const ROW_ICON_X: f32 = 26.0;
+pub(in crate::app) const ROW_TITLE_X: f32 = 38.0;
 
 pub(in crate::app) fn workspace_row_layout(
     [x, y, width, height]: Rect,
@@ -158,22 +165,26 @@ pub(in crate::app) fn workspace_row_layout(
     text_size: f32,
     expandable: bool,
 ) -> WorkspaceRowLayout {
-    let title_x = x + 32.0;
+    let title_x = x + ROW_TITLE_X;
     let right = (x + width - 7.0).max(title_x);
-    let disclosure_width = if expandable { 20.0 } else { 0.0 };
+    let disclosure_width = if expandable { 18.0 } else { 0.0 };
     let digits = tabs.checked_ilog10().unwrap_or(0) + 1;
     let count_width = digits as f32 * (text_size - 2.0) * 0.66;
-    let count_width = if right - title_x >= count_width + disclosure_width + 12.0 {
+    let count_width = if right - title_x >= count_width + 12.0 {
         count_width
     } else {
         0.0
     };
     let count_x = right - count_width;
-    let disclosure_x = (count_x - disclosure_width).max(title_x);
     WorkspaceRowLayout {
-        title: [title_x, y, (disclosure_x - title_x - 3.0).max(0.0), height],
+        title: [title_x, y, (count_x - title_x - 3.0).max(0.0), height],
         count: [count_x, y, count_width, height],
-        disclosure: [disclosure_x, y, count_x - disclosure_x, height],
+        disclosure: [
+            x + ROW_CHEVRON_X - disclosure_width * 0.5,
+            y,
+            disclosure_width,
+            height,
+        ],
     }
 }
 

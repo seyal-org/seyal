@@ -190,6 +190,17 @@ impl App {
             let _ = self.rt.call("tab.close", json!({"tab":tab,"confirm":true}));
         }
         self.refresh_layout();
+        // The last pane of a workspace's last tab closes the workspace too, unless it was the
+        // last pane anywhere (then the window closes below).
+        if matches!(name, "pane.close" | "pane.terminate") && !layout_is_empty(&self.last_layout) {
+            for workspace in empty_workspaces(&self.last_layout) {
+                let _ = self.rt.call(
+                    "workspace.close",
+                    json!({"workspace":workspace,"confirm":true}),
+                );
+            }
+            self.refresh_layout();
+        }
         if layout_is_empty(&self.last_layout) {
             self.close_window = true;
             self.force_dirty = true;
@@ -656,6 +667,23 @@ pub(super) fn empty_tabs_with_siblings(layout: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Workspaces whose tabs all lack a pane.
+pub(super) fn empty_workspaces(layout: &Value) -> Vec<String> {
+    layout["model"]["workspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|w| {
+            !w["tabs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(tab_has_panes)
+        })
+        .filter_map(|w| w["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
 /// No pane is left in any workspace.
 pub(super) fn layout_is_empty(layout: &Value) -> bool {
     !layout["model"]["workspaces"]
@@ -670,6 +698,16 @@ pub(super) fn layout_is_empty(layout: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspaces_without_any_pane_are_found() {
+        let layout = json!({"model":{"workspaces":[
+            {"id":"w1","tabs":[{"id":"t1","root":null}]},
+            {"id":"w2","tabs":[{"id":"t2","root":null},{"id":"t3","root":{"pane":"p"}}]},
+            {"id":"w3","tabs":[]}
+        ]}});
+        assert_eq!(empty_workspaces(&layout), vec!["w1", "w3"]);
+    }
 
     #[test]
     fn typing_goes_to_the_selected_group_only_when_the_focused_pane_is_in_it() {

@@ -2,17 +2,26 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn workspace_count_and_disclosure_have_separate_space_at_supported_sizes() {
+fn the_chevron_leads_the_row_and_never_overlaps_the_icon_title_or_count() {
     let rect = [7.0, 40.0, 160.0, 32.0];
     for (count, size) in [(100, 12.0), (10, 32.0)] {
         let compact = workspace_row_layout(rect, count, size, false);
         let expanded = workspace_row_layout(rect, count, size, true);
-        assert_eq!(compact.title[0], expanded.title[0]);
+        assert_eq!(compact.title, expanded.title);
         assert_eq!(compact.count, expanded.count);
-        assert!(expanded.disclosure[2] >= 20.0);
-        assert!(expanded.title[0] + expanded.title[2] < expanded.disclosure[0]);
-        assert!(expanded.disclosure[0] + expanded.disclosure[2] <= expanded.count[0]);
+        assert_eq!(
+            compact.disclosure[2], 0.0,
+            "a row that cannot expand has no chevron"
+        );
+        let chevron = expanded.disclosure;
+        assert!(chevron[2] >= 18.0);
+        // Leading edge: the chevron ends before the icon, which ends before the title.
+        assert!(chevron[0] + chevron[2] <= rect[0] + ROW_ICON_X - 7.0 + 0.01);
+        assert!(rect[0] + ROW_ICON_X + 7.5 <= expanded.title[0]);
+        assert!(expanded.title[0] + expanded.title[2] < expanded.count[0]);
     }
+    // Tab rows sit one indent in and use the same offsets, so the columns line up.
+    assert_eq!(sidebar_layout::ROW_CHEVRON_X, SIDEBAR_CHEVRON);
 }
 
 #[test]

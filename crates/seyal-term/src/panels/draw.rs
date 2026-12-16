@@ -98,7 +98,7 @@ fn draw_workspace(
         .unwrap_or_else(|| colors.workspace_color(workspace.index));
     icon(
         scene,
-        [x + 17.0, mid],
+        [x + ROW_ICON_X, mid],
         if workspace.expanded {
             Icon::FolderOpen
         } else {
@@ -129,9 +129,7 @@ fn draw_workspace(
     } else {
         &workspace.states[..]
     };
-    let dots_right = if layout.disclosure[2] >= 10.0 {
-        layout.disclosure[0]
-    } else if layout.count[2] > 0.0 {
+    let dots_right = if layout.count[2] > 0.0 {
         layout.count[0]
     } else {
         x + w - 7.0

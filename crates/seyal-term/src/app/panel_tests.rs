@@ -2,7 +2,7 @@
 //! pointer positions against an in-process service.
 
 use super::panels::{NavigatorRow, PanelFocus, RightMode};
-use super::ui_tests::app_with_real_tabs;
+use super::ui_tests::{app_with_real_tabs, pane_of_tab};
 use super::*;
 
 /// An app with `splits` extra panes in its first tab, a wide window and fresh panel state.
@@ -639,4 +639,179 @@ fn signal_motion_is_bounded_and_needs_full_signals_and_allowed_motion() {
     // With nothing animating the clock holds still.
     app.signal_animating.set(false);
     assert_eq!(app.signal_clock(), 0.0);
+}
+
+/// The point on a workspace row's body (right of the chevron, left of the count).
+fn workspace_row_body(app: &App, id: &str) -> (f64, f64) {
+    let rect = app.geometry().left_panel.expect("a sidebar");
+    let (layout, _) = app.panels.activity_view(rect);
+    let (row, _) = layout
+        .rows
+        .iter()
+        .find(|(_, i)| matches!(app.panels.navigator.get(*i), Some(NavigatorRow::Workspace(w)) if w.id == id))
+        .expect("a visible workspace row");
+    (f64::from(row[0] + 60.0), f64::from(row[1] + row[3] / 2.0))
+}
+
+fn workspace_state(app: &App, id: &str) -> (bool, bool) {
+    app.panels
+        .navigator
+        .iter()
+        .find_map(|row| match row {
+            NavigatorRow::Workspace(w) if w.id == id => Some((w.active, w.expanded)),
+            _ => None,
+        })
+        .expect("workspace row")
+}
+
+#[test]
+fn clicking_a_workspace_row_selects_and_expands_it_and_a_second_click_folds_it() {
+    let mut app = panel_app(0);
+    let first = app.workspace.clone();
+    let second = app.call("workspace.create", json!({"name":"Second"}))["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.call(
+        "tab.create",
+        json!({"workspace":second, "argv":["/bin/sh","-i"]}),
+    );
+    app.refresh_layout();
+    app.refresh_panels();
+    assert_eq!(workspace_state(&app, &first), (true, true));
+    assert_eq!(workspace_state(&app, &second), (false, false));
+
+    // A different workspace is selected and opened by a click on its body.
+    app.pointer = workspace_row_body(&app, &second);
+    assert!(app.panel_click_at_pointer());
+    app.refresh_layout();
+    app.refresh_panels();
+    assert_eq!(app.workspace, second);
+    assert_eq!(workspace_state(&app, &second), (true, true));
+
+    // Clicking the selected, open workspace folds it; clicking again opens it.
+    app.pointer = workspace_row_body(&app, &second);
+    assert!(app.panel_click_at_pointer());
+    app.refresh_layout();
+    app.refresh_panels();
+    assert_eq!(workspace_state(&app, &second), (true, false));
+    app.pointer = workspace_row_body(&app, &second);
+    assert!(app.panel_click_at_pointer());
+    app.refresh_layout();
+    app.refresh_panels();
+    assert_eq!(workspace_state(&app, &second), (true, true));
+
+    // A folded workspace that is not selected is selected and opened in one click.
+    app.pointer = workspace_row_body(&app, &second);
+    assert!(app.panel_click_at_pointer());
+    app.refresh_layout();
+    app.refresh_panels();
+    assert_eq!(workspace_state(&app, &second), (true, false));
+    app.pointer = workspace_row_body(&app, &first);
+    assert!(app.panel_click_at_pointer());
+    app.refresh_layout();
+    app.refresh_panels();
+    assert_eq!(app.workspace, first);
+    assert_eq!(workspace_state(&app, &first), (true, true));
+}
+
+#[test]
+fn the_chevron_still_toggles_without_changing_the_selection() {
+    let mut app = panel_app(0);
+    let first = app.workspace.clone();
+    let rect = app.geometry().left_panel.expect("a sidebar");
+    let (layout, _) = app.panels.activity_view(rect);
+    let (row, index) = layout.rows[0];
+    assert!(matches!(
+        app.panels.navigator.get(index),
+        Some(NavigatorRow::Workspace(_))
+    ));
+    let chevron =
+        panels::workspace_row_layout(row, 1, app.panels.sidebar_metrics.text, true).disclosure;
+    app.pointer = point_in(chevron);
+    assert!(app.panel_click_at_pointer());
+    app.refresh_layout();
+    app.refresh_panels();
+    assert_eq!(workspace_state(&app, &first), (true, false));
+    assert_eq!(app.workspace, first);
+}
+
+#[test]
+fn clicking_a_tab_row_selects_and_expands_it_and_a_second_click_folds_it() {
+    let (mut app, tabs) = app_with_real_tabs(2);
+    app.viewport_size = (1280, 760);
+    app.cell = (8.0, 16.0);
+    app.scale = 1.0;
+    app.settings();
+    app.refresh_panels();
+    let tab_state = |app: &App, id: &str| {
+        app.panels.navigator.iter().find_map(|row| match row {
+            NavigatorRow::Tab(t) if t.id == id => Some((t.active, t.expanded)),
+            _ => None,
+        })
+    };
+    let body = |app: &App, id: &str| {
+        let rect = app.geometry().left_panel.expect("a sidebar");
+        let (layout, _) = app.panels.activity_view(rect);
+        let (row, _) = *layout
+            .rows
+            .iter()
+            .find(|(_, i)| matches!(app.panels.navigator.get(*i), Some(NavigatorRow::Tab(t)) if t.id == id))
+            .expect("a visible tab row");
+        (f64::from(row[0] + 90.0), f64::from(row[1] + row[3] / 2.0))
+    };
+    let settle = |app: &mut App| {
+        app.refresh_layout();
+        app.refresh_panels();
+    };
+    let other = tabs
+        .iter()
+        .find(|t| tab_state(&app, t) == Some((false, false)))
+        .cloned();
+    let other = other.expect("an inactive, folded tab");
+    app.pointer = body(&app, &other);
+    assert!(app.panel_click_at_pointer());
+    settle(&mut app);
+    assert_eq!(tab_state(&app, &other), Some((true, true)));
+    app.pointer = body(&app, &other);
+    assert!(app.panel_click_at_pointer());
+    settle(&mut app);
+    assert_eq!(tab_state(&app, &other), Some((true, false)));
+    app.pointer = body(&app, &other);
+    assert!(app.panel_click_at_pointer());
+    settle(&mut app);
+    assert_eq!(tab_state(&app, &other), Some((true, true)));
+}
+
+#[test]
+fn closing_the_only_pane_of_a_workspaces_only_tab_closes_that_workspace_not_the_window() {
+    let (mut app, tabs) = app_with_real_tabs(1);
+    let workspace = app.workspace.clone();
+    let other = app.call("workspace.create", json!({"name":"Other"}))["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.call(
+        "tab.create",
+        json!({"workspace":other,"name":"o","argv":["/bin/sh","-c","sleep 30"]}),
+    );
+    app.call("workspace.activate", json!({"workspace":workspace}));
+    app.refresh_layout();
+    let names = |app: &App| -> Vec<String> {
+        app.last_layout["model"]["workspaces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|w| w["name"].as_str().map(str::to_owned))
+            .collect()
+    };
+    assert!(names(&app).contains(&"W".to_owned()));
+    let pane = pane_of_tab(&app, &tabs[0]).expect("a pane");
+    app.action("pane.close", json!({"pane":pane,"confirm":true}));
+    assert!(!app.close_window, "another workspace still has a pane");
+    assert!(
+        !names(&app).contains(&"W".to_owned()),
+        "the emptied workspace is closed instead of leaving a blank tab"
+    );
+    assert!(names(&app).contains(&"Other".to_owned()));
 }
