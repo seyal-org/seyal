@@ -440,7 +440,7 @@ fn portable_theme_clears_other_choices(
     ok(r, "theme.apply", json!({"name":"light","config":true}));
     let applied = current(r);
     assert_eq!(applied["mode"], "fixed");
-    assert_eq!(applied["source"], "builtin");
+    assert_eq!(applied["source"], "setting");
     assert_eq!(applied["theme"]["background"], json!([255, 255, 255]));
     let saved = std::fs::read_to_string(config).unwrap();
     assert!(saved.contains(r#"theme = "light""#));
