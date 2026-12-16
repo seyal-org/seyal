@@ -219,7 +219,9 @@ impl Runtime {
     pub(crate) fn agent_status_views(&self) -> Vec<(String, String, Value)> {
         let limits = self.report_limits();
         let now = Instant::now();
-        let held: Vec<(String, String, Value)> = self
+        // Ordered by agent name, as `agent.list` is, so two agents on one pane resolve the same
+        // way the panel row does (the later name wins).
+        let mut ordered: Vec<(String, (String, String, Value))> = self
             .agents
             .locked()
             .values()
@@ -229,10 +231,16 @@ impl Runtime {
                         "wait": {"kind": r.wait.as_ref().map(|w| w.to_json(0)["kind"].clone())}}),
                     None => Value::Null,
                 };
-                Some((ag.pane.clone()?, ag.session.clone(), report))
+                Some((
+                    ag.name.clone(),
+                    (ag.pane.clone()?, ag.session.clone(), report),
+                ))
             })
             .collect();
-        held.into_iter()
+        ordered.sort_by(|a, b| a.0.cmp(&b.0));
+        ordered
+            .into_iter()
+            .map(|(_, held)| held)
             .map(|(pane, session, report)| {
                 let exited = self.session(&session).is_none_or(|s| s.has_exited());
                 let view = json!({"process": {"exited": exited}, "report": report});

@@ -25,9 +25,34 @@ pub struct Def {
     pub description: &'static str,
 }
 
-/// Settings only a person may change: the MCP grant, and the two that let Seyal contact a host on
-/// its own (the update check and where it asks). A caller without `approve` cannot set them.
-const CONSENT_KEYS: [&str; 3] = ["mcp.grant", "update.auto_check", "update.release_source"];
+/// Settings only a person may change: the MCP grant; the two that let Seyal contact a host on its
+/// own (the update check and where it asks); and every `timeline.*` key, because each changes
+/// what is recorded or how long it is kept (turning snapshots on exposes past screens, turning
+/// anything off or shrinking the age erases records). A caller without `approve` cannot set or
+/// reset them.
+const CONSENT_KEYS: [&str; 10] = [
+    "mcp.grant",
+    "update.auto_check",
+    "update.release_source",
+    "timeline.states",
+    "timeline.snapshots",
+    "timeline.scope",
+    "timeline.snapshot_interval_secs",
+    "timeline.pane_bytes",
+    "timeline.total_bytes",
+    "timeline.max_age_mins",
+];
+
+/// Refuses a consent key to a caller without `approve`.
+fn require_consent(key: &str) -> Result<(), crate::proto::ErrorBody> {
+    if CONSENT_KEYS.contains(&key) && !crate::access::current().has("approve") {
+        return Err(err(
+            "denied",
+            format!("{key} is the user's opt-in; changing it needs scope approve"),
+        ));
+    }
+    Ok(())
+}
 
 pub const DEFS: &[Def] = &[
     Def {
@@ -1094,15 +1119,7 @@ impl Runtime {
                 validate(d, &a.value).map_err(|e| err("invalid_params", e))?;
                 // Consent switches are a person's: a caller without `approve` (every profile and
                 // token) cannot turn one on, whatever else it may do to settings.
-                if CONSENT_KEYS.contains(&d.key) && !crate::access::current().has("approve") {
-                    return Err(err(
-                        "denied",
-                        format!(
-                            "{} is the user's opt-in; changing it needs scope approve",
-                            d.key
-                        ),
-                    ));
-                }
+                require_consent(d.key)?;
                 let _config_gate = a.config.then(crate::userconfig_edit::gate);
                 let seq = {
                     let mut s = self.settings.locked();
@@ -1191,6 +1208,9 @@ impl Runtime {
                         ));
                     }
                 };
+                for k in &keys {
+                    require_consent(k)?;
+                }
                 if keys.len() > 1 && !a.confirm {
                     return Err(err(
                         "confirmation_required",

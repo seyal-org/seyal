@@ -321,6 +321,10 @@ impl Recorder {
         self.rings.retain(|s, _| live.contains(s));
     }
 
+    pub(crate) fn session_ids(&self) -> Vec<String> {
+        self.rings.keys().cloned().collect()
+    }
+
     pub(crate) fn total_bytes(&self) -> usize {
         self.rings.values().map(Ring::bytes).sum()
     }
@@ -945,6 +949,7 @@ impl Runtime {
         let all = self.timeline_all();
         let views = self.agent_status_views();
         if !all && views.is_empty() {
+            self.end_open_segments_out_of_scope(&cfg, &HashSet::new());
             self.forget_timelines_of_gone_sessions();
             return;
         }
@@ -975,6 +980,7 @@ impl Runtime {
             Vec::new()
         });
         let now = self.timeline.locked().mono_now();
+        let mut visited: HashSet<&str> = HashSet::new();
         for (pane, sid) in &panes {
             let agent = by_location.get(&(pane.as_str(), sid.as_str())).copied();
             if !all && agent.is_none() {
@@ -983,6 +989,7 @@ impl Runtime {
             let Some(session) = self.session(sid) else {
                 continue;
             };
+            visited.insert(sid.as_str());
             let is_remote = remote.contains(sid);
             let pids = if is_remote {
                 (None, None)
@@ -1003,7 +1010,21 @@ impl Runtime {
                 .locked()
                 .observe(&cfg, sid, now, status, view, &mask);
         }
+        let visited: HashSet<String> = visited.into_iter().map(str::to_owned).collect();
+        self.end_open_segments_out_of_scope(&cfg, &visited);
         self.forget_timelines_of_gone_sessions();
+    }
+
+    /// A pane that left the scope (its agent was removed) is no longer looked at, so its open
+    /// segment ends as `unknown` once, instead of claiming a state nobody checks.
+    fn end_open_segments_out_of_scope(&self, cfg: &Config, visited: &HashSet<String>) {
+        let mut rec = self.timeline.locked();
+        let now = rec.mono_now();
+        for session in rec.session_ids() {
+            if !visited.contains(&session) {
+                rec.observe(cfg, &session, now, None, None, &|t| t.to_owned());
+            }
+        }
     }
 
     /// A ring lives as long as its session does, whatever the scope: an agent that finished
@@ -1048,7 +1069,7 @@ impl Runtime {
     fn pane_timeline(self: &Arc<Self>, a: Timeline) -> CallResult {
         let session = self.timeline_session(&a.pane)?;
         let cfg = self.timeline_config();
-        let in_scope = self.timeline_all() || self.agent_session_known(&session);
+        let in_scope = self.timeline_all() || self.agent_in_pane(&a.pane, &session);
         let since = a.since_ms.unwrap_or(0);
         let limit = a.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
         let (now, segments, snapshots, truncated) = {
@@ -1104,16 +1125,8 @@ impl Runtime {
         if a.confirm.as_deref() != Some("clear") {
             return Err(err("confirm_required", "repeat with confirm:\"clear\""));
         }
-        // A grant (an agent's token) cannot erase the record: an agent could otherwise clear
-        // what shows its own pane's history. A person's own connection, which holds no grant
-        // token, or a caller with the approve scope can.
+        self.require_person_for_timeline()?;
         let caller = crate::access::current();
-        if caller.token.is_some() && !caller.has("approve") {
-            return Err(err(
-                "denied",
-                "clearing the timeline needs the approve scope; a grant cannot erase the record",
-            ));
-        }
         if a.all == Some(true) && caller.restricted() {
             return Err(err(
                 "denied",
@@ -1136,13 +1149,34 @@ impl Runtime {
         }
     }
 
-    /// Drops every timeline (`privacy.delete {what:["timeline"]}`).
-    pub(crate) fn timeline_delete(&self) {
-        self.timeline.locked().clear();
+    /// The one rule for erasing the record: a grant (an agent's token) cannot, or an agent could
+    /// clear what shows its own pane's history. A person's own connection, which holds no grant
+    /// token, or a caller with the approve scope can.
+    fn require_person_for_timeline(&self) -> Result<(), crate::proto::ErrorBody> {
+        let caller = crate::access::current();
+        if caller.token.is_some() && !caller.has("approve") {
+            return Err(err(
+                "denied",
+                "erasing the timeline needs the approve scope; a grant cannot erase the record",
+            ));
+        }
+        Ok(())
     }
 
-    fn agent_session_known(&self, session: &str) -> bool {
-        self.agents.locked().values().any(|a| a.session == session)
+    /// Drops every timeline (`privacy.delete {what:["timeline"]}`), under the rule above.
+    pub(crate) fn timeline_delete(&self) -> Result<(), crate::proto::ErrorBody> {
+        self.require_person_for_timeline()?;
+        self.timeline.locked().clear();
+        Ok(())
+    }
+
+    /// The recorder's own condition for the `agents` scope: an agent registered on this pane
+    /// and session.
+    fn agent_in_pane(&self, pane: &str, session: &str) -> bool {
+        self.agents
+            .locked()
+            .values()
+            .any(|a| a.session == session && a.pane.as_deref() == Some(pane))
     }
 }
 

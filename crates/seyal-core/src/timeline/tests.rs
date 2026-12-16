@@ -568,3 +568,75 @@ fn background_comes_from_the_reported_wait_and_nothing_else_changes() {
     );
     assert!(state_of(None, Some(&bg)).is_none());
 }
+
+#[test]
+fn a_pane_that_leaves_the_scope_ends_its_open_segment_as_unknown_once() {
+    let rt = Runtime::new();
+    let ws = rt.call("workspace.create", json!({"name": "w"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace": ws, "argv": ["/bin/sh", "-c", "sleep 30"]}),
+        )
+        .unwrap();
+    let pane = tab["pane"].as_str().unwrap().to_owned();
+    rt.call("pane.report", json!({"pane": pane, "state": "working"}))
+        .unwrap();
+    let states = || -> Vec<String> {
+        let t = rt.call("pane.timeline", json!({"pane": pane})).unwrap();
+        t["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["state"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let wait = |what: &str, f: &dyn Fn() -> bool| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while std::time::Instant::now() < end {
+            if f() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("timed out waiting for {what}");
+    };
+    wait("working", &|| states() == ["working"]);
+    // The agent goes away: the pane is out of scope (`agents`), so nothing checks it again.
+    rt.agents.locked().clear();
+    wait("unknown", &|| states() == ["working", "unknown"]);
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    assert_eq!(
+        states(),
+        ["working", "unknown"],
+        "ended once, not repeatedly"
+    );
+    let t = rt.call("pane.timeline", json!({"pane": pane})).unwrap();
+    assert_eq!(t["recording"]["states"], false, "{t}");
+}
+
+#[test]
+fn two_agents_on_one_pane_resolve_by_name_like_the_panel() {
+    let rt = Runtime::new();
+    let tab = {
+        let ws = rt.call("workspace.create", json!({"name": "w"})).unwrap()["workspace"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        rt.call(
+            "tab.create",
+            json!({"workspace": ws, "argv": ["/bin/sh", "-c", "sleep 30"]}),
+        )
+        .unwrap()
+    };
+    let pane = tab["pane"].as_str().unwrap().to_owned();
+    rt.call("pane.report", json!({"pane": pane, "state": "working"}))
+        .unwrap();
+    let first = rt.agent_status_views();
+    for _ in 0..20 {
+        assert_eq!(rt.agent_status_views(), first);
+    }
+}

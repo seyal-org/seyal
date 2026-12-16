@@ -286,3 +286,140 @@ fn reads_and_clears_are_confined_to_the_callers_targets_and_a_grant_cannot_clear
         .unwrap();
     assert!(all["cleared"].as_u64().unwrap() >= 1, "{all}");
 }
+
+fn grant(scopes: &[&str]) -> seyal_core::access::Caller {
+    seyal_core::access::Caller {
+        token: Some("grant".into()),
+        scopes: scopes.iter().map(|s| s.to_string()).collect(),
+        ..seyal_core::access::Caller::full()
+    }
+}
+
+fn as_caller(
+    rt: &Arc<Runtime>,
+    c: seyal_core::access::Caller,
+    action: &str,
+    p: Value,
+) -> Result<Value, seyal_core::proto::ErrorBody> {
+    seyal_core::access::with_caller(Some(c), || {
+        rt.gate(&seyal_core::access::current(), action, &p)?;
+        rt.call(action, p)
+    })
+}
+
+#[test]
+fn erasing_the_timeline_is_for_a_person_by_either_route() {
+    let rt = Runtime::new();
+    let (pane, _) = pane(&rt, &["/bin/sh", "-c", "sleep 30"]);
+    rt.call("pane.report", json!({"pane": pane, "state": "working"}))
+        .unwrap();
+    until("a segment", || {
+        let t = rt.call("pane.timeline", json!({"pane": pane})).unwrap();
+        (!t["segments"].as_array().unwrap().is_empty()).then_some(())
+    });
+    let clear = json!({"pane": pane, "confirm": "clear"});
+    let delete = json!({"what": ["timeline"], "confirm": "delete"});
+    let no_approve = grant(&["read", "control", "admin"]);
+    for (action, p) in [
+        ("pane.timeline_clear", clear.clone()),
+        ("privacy.delete", delete.clone()),
+    ] {
+        let e = as_caller(&rt, no_approve.clone(), action, p).unwrap_err();
+        assert_eq!(e.code, "denied", "{action} by a grant without approve");
+    }
+    // Refused means nothing was erased.
+    let t = rt.call("pane.timeline", json!({"pane": pane})).unwrap();
+    assert!(!t["segments"].as_array().unwrap().is_empty());
+    // With approve, and as a person (no grant token), both work.
+    let approver = grant(&["read", "control", "admin", "approve"]);
+    assert!(as_caller(&rt, approver, "pane.timeline_clear", clear.clone()).is_ok());
+    assert!(
+        as_caller(
+            &rt,
+            seyal_core::access::Caller::full(),
+            "pane.timeline_clear",
+            clear
+        )
+        .is_ok()
+    );
+    let approver = grant(&["read", "control", "admin", "approve"]);
+    assert!(as_caller(&rt, approver, "privacy.delete", delete.clone()).is_ok());
+    assert!(
+        as_caller(
+            &rt,
+            seyal_core::access::Caller::full(),
+            "privacy.delete",
+            delete
+        )
+        .is_ok()
+    );
+}
+
+#[test]
+fn timeline_settings_are_a_persons_to_change() {
+    let rt = Runtime::new();
+    let no_approve = grant(&["read", "control"]);
+    for key in [
+        "timeline.states",
+        "timeline.snapshots",
+        "timeline.scope",
+        "timeline.snapshot_interval_secs",
+        "timeline.pane_bytes",
+        "timeline.total_bytes",
+        "timeline.max_age_mins",
+    ] {
+        let value = rt.call("settings.get", json!({"key": key})).unwrap()["value"].clone();
+        let other = match &value {
+            Value::Bool(b) => json!(!b),
+            Value::String(_) => json!("all"),
+            v => json!(v.as_i64().unwrap() + 1),
+        };
+        let e = as_caller(
+            &rt,
+            no_approve.clone(),
+            "settings.set",
+            json!({"key": key, "value": other}),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, "denied", "{key}");
+        assert_eq!(
+            rt.call("settings.get", json!({"key": key})).unwrap()["value"],
+            value,
+            "{key} unchanged"
+        );
+        // A person sets it, through the same action.
+        as_caller(
+            &rt,
+            seyal_core::access::Caller::full(),
+            "settings.set",
+            json!({"key": key, "value": other}),
+        )
+        .unwrap();
+        // A grant cannot reset it either.
+        let e = as_caller(
+            &rt,
+            no_approve.clone(),
+            "settings.reset",
+            json!({"key": key}),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, "denied", "reset {key}");
+    }
+    let e = as_caller(
+        &rt,
+        no_approve,
+        "settings.reset",
+        json!({"section": "timeline", "confirm": true}),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "denied");
+    // With approve a grant may.
+    let approver = grant(&["read", "control", "approve"]);
+    as_caller(
+        &rt,
+        approver,
+        "settings.reset",
+        json!({"section": "timeline", "confirm": true}),
+    )
+    .unwrap();
+}

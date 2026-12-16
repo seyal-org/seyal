@@ -235,7 +235,7 @@ impl Runtime {
                                 problems.push(format!("history: {e}"));
                             }
                         }
-                        "timeline" => self.timeline_delete(),
+                        "timeline" => self.timeline_delete()?,
                         "tokens" => {
                             self.call("token.revoke_subject", json!({"subject": "*"}))?;
                         }
