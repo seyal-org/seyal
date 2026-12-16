@@ -127,7 +127,7 @@ version = 1
 # shell_integration = true
 # A plain click on the shell's command line moves its text cursor there (needs the shell integration's prompt marks; never when a program asked for the mouse) (true or false)
 # click_to_move_cursor = true
-# How to paste images: auto -> path (file path), path -> file path, ctrl_v -> control-V in the terminal (one of auto, path, ctrl_v)
+# How to paste images: auto -> file path when the clipboard has an image and no text, path -> file path whenever there is an image, ctrl_v -> never paste an image (one of auto, path, ctrl_v)
 # image_paste = "auto"
 
 [term]
