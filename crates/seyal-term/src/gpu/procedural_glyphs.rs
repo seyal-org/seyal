@@ -1,10 +1,11 @@
 //! Procedural glyph rendering for special characters using real cell metrics.
 //! Glyphs are rasterized into cell-sized bitmaps with line weights derived from cell size.
 
-/// Characters always drawn procedurally, even when the font has a glyph, so they stay uniform.
+/// Characters always drawn procedurally, even when the font has a glyph, so they stay exact.
 pub(crate) fn always_procedural(ch: char) -> bool {
-    // The full block and the shades: a font's own antialiased edges leave seams between cells.
-    matches!(ch, '\u{2588}' | '\u{2591}'..='\u{2593}')
+    // Block elements: a font's antialiased edges leave seams between cells and its half blocks
+    // need not match its full block, so every one is drawn to the exact cell grid.
+    ('\u{2580}'..='\u{259F}').contains(&ch)
 }
 
 /// Generate a cell-sized bitmap for a character that might not be in the font.
@@ -13,6 +14,10 @@ pub(crate) fn always_procedural(ch: char) -> bool {
 pub(crate) fn procedural_glyph(ch: char, cell_width: i32, cell_height: i32) -> Option<Vec<u8>> {
     if cell_width <= 0 || cell_height <= 0 {
         return None;
+    }
+
+    if let Some(pixels) = block_element(ch, cell_width, cell_height) {
+        return Some(pixels);
     }
 
     match ch {
@@ -48,22 +53,6 @@ pub(crate) fn procedural_glyph(ch: char, cell_width: i32, cell_height: i32) -> O
         '\u{2534}' => Some(draw_box_light_top_heavy_bottom(cell_width, cell_height)),
         // Box drawing - heavy top / light bottom
         '\u{252C}' => Some(draw_box_heavy_top_light_bottom(cell_width, cell_height)),
-        // Block elements - full block
-        '\u{2588}' => Some(draw_full_block(cell_width, cell_height)),
-        // Block elements - 3/4 block
-        '\u{2593}' => Some(draw_dark_shade(cell_width, cell_height)),
-        // Block elements - 1/2 block
-        '\u{2592}' => Some(draw_medium_shade(cell_width, cell_height)),
-        // Block elements - 1/4 block
-        '\u{2591}' => Some(draw_light_shade(cell_width, cell_height)),
-        // Block elements - upper 1/8
-        '\u{2594}' => Some(draw_block_upper_1_8(cell_width, cell_height)),
-        // Block elements - lower 1/8
-        '\u{2581}' => Some(draw_block_lower_1_8(cell_width, cell_height)),
-        // Block elements - left 1/2
-        '\u{2590}' => Some(draw_block_right_1_2(cell_width, cell_height)),
-        // Block elements - right 1/2
-        '\u{258F}' => Some(draw_block_left_1_2(cell_width, cell_height)),
         // Powerline arrow right (heavy variant)
         '\u{E0B2}' => Some(draw_powerline_arrow_right_heavy(cell_width, cell_height)),
         // Powerline arrow left (heavy variant)
@@ -569,68 +558,54 @@ fn draw_box_heavy_top_light_bottom(w: i32, h: i32) -> Vec<u8> {
     pixels
 }
 
-fn draw_full_block(w: i32, h: i32) -> Vec<u8> {
-    vec![255; (w * h) as usize]
-}
-
-fn draw_dark_shade(w: i32, h: i32) -> Vec<u8> {
-    // Uniform fill: adjacent cells meet with no dot pattern or seams. The shader mixes procedural
-    // coverage perceptually, so this level reads as a 3/4 mix on light and dark backgrounds.
-    vec![192; (w * h) as usize]
-}
-
-fn draw_medium_shade(w: i32, h: i32) -> Vec<u8> {
-    // Uniform fill at a 1/2 perceptual mix.
-    vec![128; (w * h) as usize]
-}
-
-fn draw_light_shade(w: i32, h: i32) -> Vec<u8> {
-    // Uniform fill at a 1/4 perceptual mix.
-    vec![64; (w * h) as usize]
-}
-
-fn draw_block_upper_1_8(w: i32, h: i32) -> Vec<u8> {
-    let mut pixels = vec![0; (w * h) as usize];
-    let fill_h = h / 8;
-    for y in 0..fill_h {
-        for x in 0..w {
-            pixels[(y as usize) * (w as usize) + (x as usize)] = 255;
+/// U+2580..=U+259F on the exact cell grid. Shades are one flat level (adjacent cells meet with no
+/// dot pattern or seams); the shader mixes procedural coverage perceptually, so 64/128/192 read as
+/// 1/4, 1/2 and 3/4 mixes on light and dark backgrounds. Everything else is filled rectangles
+/// whose edges sit on whole pixels, measured in eighths of the cell.
+fn block_element(ch: char, w: i32, h: i32) -> Option<Vec<u8>> {
+    let cp = ch as u32;
+    if !(0x2580..=0x259F).contains(&cp) {
+        return None;
+    }
+    let mut pixels = vec![0u8; (w * h) as usize];
+    let mut fill = |x0: i32, y0: i32, x1: i32, y1: i32| {
+        let edge = |n: i32, size: i32| (n * size + 4) / 8;
+        let px0 = edge(x0, w);
+        let px1 = edge(x1, w).max(px0 + 1).min(w);
+        let py0 = edge(y0, h);
+        let py1 = edge(y1, h).max(py0 + 1).min(h);
+        for y in py0..py1 {
+            for x in px0..px1 {
+                pixels[(y * w + x) as usize] = 255;
+            }
+        }
+    };
+    let n = cp as i32;
+    match cp {
+        0x2580 => fill(0, 0, 8, 4),
+        0x2581..=0x2587 => fill(0, 8 - (n - 0x2580), 8, 8),
+        0x2588 => fill(0, 0, 8, 8),
+        0x2589..=0x258F => fill(0, 0, 0x2590 - n, 8),
+        0x2590 => fill(4, 0, 8, 8),
+        0x2591 => pixels.fill(64),
+        0x2592 => pixels.fill(128),
+        0x2593 => pixels.fill(192),
+        0x2594 => fill(0, 0, 8, 1),
+        0x2595 => fill(7, 0, 8, 8),
+        // Quadrants U+2596..=U+259F; bit 0 upper left, 1 upper right, 2 lower left, 3 lower right.
+        _ => {
+            const QUADRANTS: [u8; 10] = [
+                0b0100, 0b1000, 0b0001, 0b1101, 0b1001, 0b0111, 0b1011, 0b0010, 0b0110, 0b1110,
+            ];
+            let mask = QUADRANTS[(cp - 0x2596) as usize];
+            for (bit, (x, y)) in [(0, 0), (4, 0), (0, 4), (4, 4)].into_iter().enumerate() {
+                if mask & (1 << bit) != 0 {
+                    fill(x, y, x + 4, y + 4);
+                }
+            }
         }
     }
-    pixels
-}
-
-fn draw_block_lower_1_8(w: i32, h: i32) -> Vec<u8> {
-    let mut pixels = vec![0; (w * h) as usize];
-    let start_y = h * 7 / 8;
-    for y in start_y..h {
-        for x in 0..w {
-            pixels[(y as usize) * (w as usize) + (x as usize)] = 255;
-        }
-    }
-    pixels
-}
-
-fn draw_block_right_1_2(w: i32, h: i32) -> Vec<u8> {
-    let mut pixels = vec![0; (w * h) as usize];
-    let start_x = w / 2;
-    for y in 0..h {
-        for x in start_x..w {
-            pixels[(y as usize) * (w as usize) + (x as usize)] = 255;
-        }
-    }
-    pixels
-}
-
-fn draw_block_left_1_2(w: i32, h: i32) -> Vec<u8> {
-    let mut pixels = vec![0; (w * h) as usize];
-    let fill_w = w / 2;
-    for y in 0..h {
-        for x in 0..fill_w {
-            pixels[(y as usize) * (w as usize) + (x as usize)] = 255;
-        }
-    }
-    pixels
+    Some(pixels)
 }
 
 #[cfg(test)]
@@ -657,17 +632,69 @@ mod tests {
         );
     }
 
+    fn filled(ch: char, w: i32, h: i32) -> Vec<bool> {
+        procedural_glyph(ch, w, h)
+            .unwrap()
+            .into_iter()
+            .map(|p| p == 255)
+            .collect()
+    }
+
     #[test]
-    fn only_shades_override_font_glyphs() {
+    fn every_block_element_is_drawn_and_nothing_else_is_forced() {
+        for cp in 0x2580..=0x259F {
+            let ch = char::from_u32(cp).unwrap();
+            assert!(always_procedural(ch), "{ch:?}");
+            assert_eq!(
+                procedural_glyph(ch, 19, 38).unwrap().len(),
+                19 * 38,
+                "{ch:?}"
+            );
+        }
         assert!(
-            ['\u{2588}', '\u{2591}', '\u{2592}', '\u{2593}']
-                .into_iter()
-                .all(always_procedural)
-        );
-        assert!(
-            !['\u{2580}', '\u{2500}', 'h', '\u{1F600}']
+            !['\u{257F}', '\u{25A0}', '\u{2500}', 'h', '\u{1F600}']
                 .into_iter()
                 .any(always_procedural)
         );
+    }
+
+    #[test]
+    fn partial_blocks_sit_on_whole_pixel_edges_of_the_cell() {
+        let (w, h) = (19, 38);
+        let at = |px: &[bool], x: i32, y: i32| px[(y * w + x) as usize];
+        // Full block covers the cell; the lower half and the right half cover exactly half.
+        assert!(filled('\u{2588}', w, h).iter().all(|p| *p));
+        let lower = filled('\u{2584}', w, h);
+        assert!(!at(&lower, 3, h / 2 - 1) && at(&lower, 3, h / 2) && at(&lower, 3, h - 1));
+        let right = filled('\u{2590}', w, h);
+        assert!(!at(&right, 9, 5) && at(&right, 10, 5) && at(&right, w - 1, 5));
+        // The left eighth is narrow (not a half) and the upper eighth is short.
+        let left = filled('\u{258F}', w, h);
+        assert!(at(&left, 0, 0) && at(&left, 1, 0) && !at(&left, 4, 0));
+        let upper = filled('\u{2594}', w, h);
+        assert!(at(&upper, 0, 0) && at(&upper, 0, 4) && !at(&upper, 0, 6));
+    }
+
+    #[test]
+    fn quadrants_combine_to_the_expected_cells() {
+        let (w, h) = (8, 8);
+        let px = |ch| filled(ch, w, h);
+        let (ul, ur, ll, lr) = (
+            px('\u{2598}'),
+            px('\u{259D}'),
+            px('\u{2596}'),
+            px('\u{2597}'),
+        );
+        let union = |parts: &[&Vec<bool>]| -> Vec<bool> {
+            (0..(w * h) as usize)
+                .map(|i| parts.iter().any(|p| p[i]))
+                .collect()
+        };
+        assert_eq!(px('\u{2599}'), union(&[&ul, &ll, &lr]));
+        assert_eq!(px('\u{259A}'), union(&[&ul, &lr]));
+        assert_eq!(px('\u{259B}'), union(&[&ul, &ur, &ll]));
+        assert_eq!(px('\u{259C}'), union(&[&ul, &ur, &lr]));
+        assert_eq!(px('\u{259E}'), union(&[&ur, &ll]));
+        assert_eq!(px('\u{259F}'), union(&[&ur, &ll, &lr]));
     }
 }

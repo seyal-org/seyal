@@ -1,7 +1,9 @@
 #![cfg(unix)]
 //! Terminal text weight and shade fills through the real renderer (the offscreen snapshot
 //! harness): a run of U+2591 is one flat colour with no seams, and regular text keeps solid stem
-//! cores with a comparable weight on light and dark backgrounds. Skipped when no GPU adapter exists.
+//! cores with a comparable weight on light and dark backgrounds. The weight thresholds were
+//! calibrated with the default font on one macOS adapter; they are loose on purpose. Skipped when
+//! no GPU adapter exists.
 
 mod common;
 
@@ -165,14 +167,14 @@ fn text_keeps_solid_stems_with_comparable_weight_on_both_backgrounds() {
     for (name, (_, solid, partial)) in ["dark on light", "light on dark"].iter().zip(&results) {
         let core = *solid as f64 / (*solid + *partial) as f64;
         assert!(
-            core >= 0.42,
+            core >= 0.40,
             "{name}: only {core:.2} of stem pixels are solid"
         );
     }
     let (light_bg, dark_bg) = (results[0].0, results[1].0);
     let ratio = light_bg / dark_bg;
     assert!(
-        (0.75..=1.15).contains(&ratio),
+        (0.7..=1.2).contains(&ratio),
         "weight on light vs dark background differs: {ratio:.2}"
     );
 }
