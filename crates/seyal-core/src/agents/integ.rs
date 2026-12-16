@@ -157,9 +157,12 @@ fn view_filter(f: &Value) -> Result<Value, crate::proto::ErrorBody> {
     for (k, v) in o {
         let ok = match k.as_str() {
             "kind" | "parent" => v.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 64),
-            "state" => v
-                .as_str()
-                .is_some_and(|s| matches!(s, "idle" | "working" | "blocked" | "done" | "unknown")),
+            "state" => v.as_str().is_some_and(|s| {
+                matches!(
+                    s,
+                    "idle" | "working" | "blocked" | "done" | "failed" | "unknown"
+                )
+            }),
             "label" => v.as_object().is_some_and(|l| {
                 l.len() <= 8
                     && l.iter().all(|(k, v)| {

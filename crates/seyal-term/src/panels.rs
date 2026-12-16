@@ -3,7 +3,7 @@
 //! things sit, what a click means, and how it is drawn. The window's state changes live in
 //! `panel_ctl.rs`.
 
-use super::agent_ui::{Dot, Wait, WaitKind};
+use super::agent_ui::{Dot, Wait, WaitKind, state_text};
 use super::appearance::Status;
 use super::{
     chrome::{ChromeColors, label, name_label, shape},
@@ -601,17 +601,6 @@ pub(super) fn section_of(lines: &[ActLine], index: usize) -> usize {
         .filter(|l| matches!(l, ActLine::Header { .. }))
         .count();
     usize::from(headers > 1)
-}
-
-/// What the state label of an agent says.
-pub(super) fn state_text(state: &str) -> &'static str {
-    match state {
-        "blocked" => "Needs input",
-        "working" => "Working",
-        "done" => "Done",
-        "idle" => "Idle",
-        _ => "Unknown",
-    }
 }
 
 pub(super) fn evidence_text(source: &str) -> &'static str {

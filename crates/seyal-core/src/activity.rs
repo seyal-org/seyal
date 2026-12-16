@@ -588,7 +588,7 @@ impl Runtime {
         // before the cap so the cap never hides what needs attention.
         items.sort_by_key(|x| match (x["state"].as_str(), x["unseen"] == true) {
             (Some("blocked"), _) => 0,
-            (_, true) => 1,
+            (Some("failed"), _) | (_, true) => 1,
             (Some("working"), _) => 2,
             _ => 3,
         });
@@ -687,6 +687,7 @@ pub(crate) fn indicator_with_wait(rt: &Runtime, state: &str, wait: Option<&str>)
         "working" => ("dots", "working"),
         "blocked" => ("diamond", "needs you"),
         "done" => ("check", "done"),
+        "failed" => ("cross", "failed"),
         "idle" => ("ring", "idle"),
         _ => ("dash", "unknown"),
     };

@@ -412,7 +412,8 @@ impl Runtime {
 
     fn x_view_in_session(self: &Arc<Self>, name: &str, expected: Option<&str>) -> CallResult {
         let mut v = self.agent_json(name, true, expected)?;
-        if v["state"] != "blocked" && v["state"] != "done" {
+        // A dead process's last screen says nothing about what it needs now.
+        if v["state"] != "blocked" && !ended(&v) {
             let kind = v["kind"].as_str().unwrap_or("").to_string();
             let text = v["text"].as_str().unwrap_or("").to_string();
             let det = self.x_inner(|i| i.manifest.active.detect(&kind, &text));
@@ -493,6 +494,26 @@ impl Runtime {
         Ok((v, sid))
     }
 
+    /// The state last recorded for this agent's session: set as soon as a report arrives (see
+    /// `note_reported`) and when the state is looked at. `None` before either.
+    pub(crate) fn x_last_state(&self, name: &str, sid: &str) -> Option<crate::agent::State> {
+        use crate::agent::State;
+        let last = self.x_inner(|i| {
+            i.per
+                .get(name)
+                .filter(|p| p.session == sid)
+                .and_then(|p| p.last_state.clone())
+        })?;
+        Some(match last.as_str() {
+            "idle" => State::Idle,
+            "working" => State::Working,
+            "blocked" => State::Blocked,
+            "done" => State::Done,
+            "failed" => State::Failed,
+            _ => State::Unknown,
+        })
+    }
+
     /// Records a state the agent was seen in or reported, and what follows from a turn that
     /// ended (unread mark, turn count, the opt-in checkpoint). Only touches the record of this
     /// exact session: a replaced agent's record is never reset from here.
@@ -507,7 +528,7 @@ impl Runtime {
                 p.unread = false;
             } else if prev.as_deref() != Some(st)
                 && p.saw_work
-                && matches!(st, "idle" | "done" | "blocked")
+                && matches!(st, "idle" | "done" | "blocked" | "failed")
                 && prev.as_deref() == Some("working")
             {
                 p.unread = true;
@@ -538,6 +559,7 @@ impl Runtime {
                 | crate::agent::State::Idle
                 | crate::agent::State::Blocked
                 | crate::agent::State::Done
+                | crate::agent::State::Failed
         ) {
             self.note_state(name, sid, state.to_string_lower());
         }
@@ -842,7 +864,7 @@ impl Runtime {
             } else if quiet && view["state"] == "blocked" {
                 (false, "blocked")
             } else if quiet
-                && view["state"] == "idle"
+                && ready(&view)
                 && crate::agent::observe(view["text"].as_str().unwrap_or_default())
                     == crate::agent::State::Idle
             {
@@ -1014,4 +1036,22 @@ fn git_out_as(
 pub(crate) fn req_str<'a>(p: &'a Value, k: &str) -> Result<&'a str, ErrorBody> {
     p[k].as_str()
         .ok_or_else(|| err("invalid_params", format!("{k} is required")))
+}
+
+/// The agent has finished: it reported `done`, or its process has exited (an exited agent may
+/// read `done` or `failed`; the process is what says it is gone).
+pub(crate) fn ended(view: &Value) -> bool {
+    view["state"] == "done" || view["process"]["exited"] == true
+}
+
+/// The agent is at its prompt and can be given work: idle, or failed while its process still
+/// runs and its screen does not show work (a failed turn, for example an API error, leaves the
+/// prompt usable; the next prompt clears the failure).
+pub(crate) fn ready(view: &Value) -> bool {
+    view["state"] == "idle"
+        || (view["state"] == "failed"
+            && view["process"]["exited"] != true
+            // A failed report is a claim; a screen that shows work means the agent has resumed.
+            && crate::agent::observe(view["text"].as_str().unwrap_or(""))
+                != crate::agent::State::Working)
 }

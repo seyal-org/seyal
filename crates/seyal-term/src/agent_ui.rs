@@ -175,7 +175,8 @@ pub(super) fn clock_text(unix: u64) -> String {
 /// How an agent shows in one small dot, the same everywhere (tab, pane header, sidebar):
 /// hollow = idle, filled grey = working, amber = needs the person (`!` approval, `?` input),
 /// half filled = finished but not looked at yet, a dotted ring = idle with background work,
-/// faint = unknown.
+/// a cross = failed (not a need for the person: it ranks below it), faint = unknown. A state
+/// this window does not know is `Unknown`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Dot {
     Unknown,
@@ -183,6 +184,7 @@ pub(super) enum Dot {
     Background,
     Working,
     Unseen,
+    Failed,
     /// A question or dialog, or a blocked agent that did not say why.
     Blocked,
     Approval,
@@ -200,6 +202,7 @@ impl Dot {
             ("blocked", Some(WaitKind::Approval)) => Dot::Approval,
             ("blocked", _) => Dot::Blocked,
             ("idle", Some(WaitKind::Background)) => Dot::Background,
+            ("failed", _) => Dot::Failed,
             ("working", _) => Dot::Working,
             ("idle" | "done", _) if unseen => Dot::Unseen,
             ("idle" | "done", _) => Dot::Idle,
@@ -218,6 +221,7 @@ impl Dot {
             Dot::Blocked => "needs input",
             Dot::Background => "background",
             Dot::Unseen => "finished",
+            Dot::Failed => "failed",
             Dot::Working => "working",
             Dot::Idle => "idle",
             Dot::Unknown => "unknown",
@@ -238,8 +242,9 @@ impl Ord for Dot {
             Dot::Background => 2,
             Dot::Working => 3,
             Dot::Unseen => 4,
-            Dot::Blocked => 5,
-            Dot::Approval => 6,
+            Dot::Failed => 5,
+            Dot::Blocked => 6,
+            Dot::Approval => 7,
         };
         rank(self).cmp(&rank(other))
     }
@@ -255,6 +260,7 @@ pub(super) fn dot_status(dot: Dot) -> Option<super::appearance::Status> {
         Dot::Background => Some(Status::Background(None)),
         Dot::Working => Some(Status::Working),
         Dot::Unseen => Some(Status::Completed),
+        Dot::Failed => Some(Status::Failed),
         Dot::Idle => Some(Status::Idle),
         Dot::Unknown => None,
     }
@@ -274,6 +280,18 @@ pub(super) fn draw_dot(scene: &mut UiScene, rect: Rect, dot: Dot, colors: Chrome
                 [0; 4],
             );
         }
+    }
+}
+
+/// What the state label of an agent says.
+pub(super) fn state_text(state: &str) -> &'static str {
+    match state {
+        "blocked" => "Needs input",
+        "working" => "Working",
+        "done" => "Done",
+        "failed" => "Failed",
+        "idle" => "Idle",
+        _ => "Unknown",
     }
 }
 

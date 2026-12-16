@@ -1,11 +1,11 @@
 # Why an agent is waiting
 
-`State` (`idle`, `working`, `blocked`, `done`, `unknown`) says whether an agent needs you. A
+`State` (`idle`, `working`, `blocked`, `done`, `failed`, `unknown`) says whether an agent needs you. A
 `wait` object says why, and how much to trust it. It is on `agent.get`, `agent.list`, the
 `agent` of each `panel.state` row, and in the data of `agent.state` events.
 
 ```json
-{"kind": "approval|input|background", "source": "reported|observed",
+{"kind": "approval|input|background|error", "source": "reported|observed",
  "confidence": "high|medium|low", "detail": "Bash", "background": {"count": 2, "types": ["bash"]},
  "since_ms": 4200}
 ```
@@ -15,6 +15,7 @@
 | `approval` | `blocked` | a permission prompt for a tool; `detail` is the tool name |
 | `input` | `blocked` | a question or dialog for you; or a screen-text guess (below) |
 | `background` | `idle` | the turn is over, tasks it started were running; `background` has the count and types, `detail` a short task summary |
+| `error` | `failed` | the agent's turn ended in an error, or its process exited non-zero; `detail` is the error text or `exit <code>` |
 
 - `source: reported` is a claim from the agent or its hooks; `source: observed` is a guess from
   the terminal text. A screen-text guess is only ever `input`, `observed`, `low`, with no
@@ -48,6 +49,62 @@
   again, and are dropped if it has moved on (a quick answer that shows as work on the screen).
   The state and `agent.state` are immediate.
 
+## Failed
+
+`failed` is a terminal state like `done`: something went wrong and the agent is not working on it.
+It is additive. A client that does not know `failed` should treat it as `unknown` (the Term
+does; its `process_status` for the pane row is `failed`, which older Terms already show), and an
+older Core refuses `failed` as a reported state. Three sources:
+
+- **a hook**: Claude's `StopFailure` (a turn ends on an API error) is `failed`; `detail` is the
+  payload's `error_details`, else `error`, cleaned and cut like other details. Codex has no such
+  event, so no row. The table in `crates/seyal-core/src/hooks.rs` is data: add a row with
+  `Out::Failed` for another event.
+- **a report**: `agent.report` / `pane.report` with `state: "failed"`, optionally with
+  `wait: {kind: "error", detail}`. `error` is refused with any other state.
+- **the process**: an agent whose session exits abnormally, while the last state seen was
+  `working`, `blocked` or `failed`, is `failed` (observed, high confidence). The last state is the
+  one recorded when the last report arrived, so a crash right after `working` counts. `detail` is
+  `exit <code>`, or `signal <n>` when a signal ended the process. Not a failure, and still `done`:
+  exit 0, an unknown code, an exit from `idle` or `done`, and an **interrupt**: SIGINT, SIGTERM or
+  SIGHUP, or a wrapper exiting 129, 130 or 143 (128 plus that signal). Any other code or signal,
+  including SIGKILL, is `failed`. The PTY library reports a signalled child as exit code 1 plus
+  the C library's text for the signal, so Core compares that text exactly with this system's own
+  text for SIGHUP, SIGINT and SIGTERM (`strsignal`); any other text is a failure, labelled
+  `signal <n>` only when the text states the number (`Bus error: 10`, `Signal 10`), otherwise with
+  the text itself. The signal mapping was verified on macOS only; the glibc and musl wordings are
+  covered by unit tests of the text, not by a run on Linux. This is the agent's own session: an
+  agent that quits to its shell in a pane leaves the shell running and reports through
+  `SessionEnd`.
+
+It is cleared by a new prompt (`agent.prompt`, which sets the failed report aside for good, so a
+later idle screen does not bring it back), by any later report (working or a hook), or by starting
+a new agent. A failed report lasts past the report TTL, up to the same ceiling as a pending
+approval (`agent.wait_max_secs`, default 900), then the screen decides again; a failure from a
+process exit lasts as long as the session. It does not turn into `working` by itself.
+
+A failed agent whose process is still running is **ready for work**: its prompt is usable (an API
+error ends a turn, not the agent). Handover delivery, queued replies, the mail wake and the
+readiness wait after `agent.start` treat it like `idle` while its screen does not show work, so a
+rate-limit error does not hold them for the ceiling; the next prompt, queued reply or mail wake
+clears the failure. An agent whose process has exited is ended: a
+queued reply to it is refused with "agent has exited" and queued ones are dropped, a delegated
+task to it shows `child_finished_without_result`, and screen detection no longer turns its last
+screen into `blocked`.
+
+`agent.state` is emitted once when the state changes to `failed`. `agent.wait` treats `failed` as
+settled, in its default `until` (idle, blocked, done, failed). **Compatibility:** a caller that
+passes its own `until` without `failed` (for example `["blocked","done","idle"]`) does not return
+for a failed agent and times out; add `failed`. `agent.prompt` with `wait` ends when a started turn
+reaches `failed`. A failure raises a non-blocking alert (kind `failed`, "X failed", no approval
+grace, the finish sound `notify.sound_done`) like `done` does, and an outbound `agent_failed`
+notice when that type is enabled. It is not "needs you": it does not count as blocked in the
+activity counts. The indicator is `cross` / `failed`.
+
+**Notices.** Before `failed` existed, a failed turn read as `idle` and a crashed agent as `done`,
+so a crash raised `agent_done`. Now it raises `agent_failed`; a user who enabled only `agent_done`
+no longer hears of failures and should add `agent_failed` to the notice types (`notify.config`).
+
 ## Reporting a wait
 
 `agent.report` and `pane.report` take an optional `wait: {kind, confidence?, detail?, background?}`.
@@ -65,7 +122,7 @@ table in `crates/seyal-core/src/hooks.rs` maps it. An event with no row changes 
 | claude | `Notification` `permission_prompt` | blocked, approval |
 | claude | `Notification` `elicitation_dialog`, `elicitation_url_dialog` | blocked, input |
 | claude | `Notification` `idle_prompt` | idle |
-| claude | `StopFailure` (a turn ends on an API error) | idle |
+| claude | `StopFailure` (a turn ends on an API error) | failed (`detail` from `error_details` or `error`) |
 | claude | `PermissionDenied` (auto mode refused a tool call; no dialog follows) | working |
 | claude | `Notification` `elicitation_response`, `elicitation_complete` | working |
 | claude | `Notification`, any other type (for example `auth_success`) | no change |
@@ -108,6 +165,7 @@ trust them again with `/hooks`.
   lasts until one of the above.
 - An agent that was killed or crashed back to the shell in a pane whose shell sends no prompt
   marks: only the ceiling ends the wait.
-- The `background_tasks` field of Claude's `Stop` payload and the exact `Interrupt` and
+- The `background_tasks` field of Claude's `Stop` payload, the `error` and `error_details` fields of
+  its `StopFailure` payload and the exact `Interrupt` and
   `SessionEnd` payloads follow the agents' published hook documentation and were not checked
   against a live agent.

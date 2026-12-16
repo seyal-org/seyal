@@ -48,8 +48,10 @@ window side; both have tests).
   tasks it started are still running ("Waiting on background (2)"); the word drops first in
   narrow spaces. Background work does not count as needing you and does not tint or glow the
   pane. A status line such as "since 14:05" shows the time in UTC. The row's `process_status`
-  is `approval` for an agent-reported approval, `awaiting_input` for other blocked reports, and
-  `idle` when the agent is idle, with or without background work (the row's agent `wait` says
+  is `approval` for an agent-reported approval, `awaiting_input` for other blocked reports, `failed` for a failed agent (a cross, accessibility
+  label "Failed", in the pane header, tab, workspace marks and the Agents list; it is not counted as
+  needing you and does not tint the pane as a request, but keeps the Quiet and Full failed edge),
+  and `idle` when the agent is idle, with or without background work (the row's agent `wait` says
   which; see [agent waiting](agent-waiting.md)). Unknown states have no dot. The runtime still
   records shell prompt and command exit states. **Idle** means the shell reached its prompt,
   and **Succeeded** means the preceding command exited with zero. Those states stay out of

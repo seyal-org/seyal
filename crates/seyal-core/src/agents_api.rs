@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use crate::{
     agent::{
-        Agent, Lifetime, Limits, Report, Source, State, WaitIn, command_for, observe, resolve,
-        resolve_at, resume_command, valid_name, wait_for,
+        Agent, Lifetime, Limits, Report, Source, State, WaitIn, command_for, exit_failure, observe,
+        resolve, resolve_at, resume_command, valid_name, wait_for,
     },
     engine::api::{Key, KeyPress, Mods},
     runtime::{CallResult, Runtime, err, params, screen_text},
@@ -135,6 +135,19 @@ impl Runtime {
         }
     }
 
+    /// Sets a failed report aside (a new prompt was sent). Any other report is left alone.
+    pub(crate) fn clear_failed(&self, name: &str) {
+        if let Some(r) = self
+            .agents
+            .locked()
+            .get_mut(name)
+            .and_then(|a| a.report.as_mut())
+            .filter(|r| r.state == State::Failed)
+        {
+            r.set_aside = true;
+        }
+    }
+
     fn agent_session_report(
         &self,
         name: &str,
@@ -178,8 +191,34 @@ impl Runtime {
             self.set_report_aside(name, &sid, at, seq);
         }
         let (st, src) = resolve_at(report.as_ref(), observed, snap.exited, lim, now);
-        let wait = if snap.exited {
+        // An agent process that ended non-zero while it was working or blocked failed. The last
+        // state seen decides, and `Failed` counts, so every later look gives the same answer.
+        let failed_exit = if snap.exited {
+            // What the agent was last known to be doing: the per-agent record is set the moment
+            // a report arrives, so a crash right after "working" is still a failure; the state
+            // the tracker last saw is the fallback.
+            let last = self.x_last_state(name, &sid).or_else(|| {
+                self.agents
+                    .locked()
+                    .get(name)
+                    .filter(|a| a.session == sid)
+                    .map(|a| a.last_state)
+            });
+            let info = session.exit_info();
+            last.and_then(|l| {
+                let (code, signal) = info.as_ref()?;
+                exit_failure(Some(*code), signal.as_deref(), l)
+            })
+        } else {
             None
+        };
+        let (st, src) = if failed_exit.is_some() {
+            (State::Failed, Source::Observed)
+        } else {
+            (st, src)
+        };
+        let wait = if snap.exited {
+            failed_exit
         } else {
             wait_for(report.as_ref(), st, src, now, lim)
         };
@@ -286,6 +325,8 @@ impl Runtime {
                 "prompt contains control characters; use agent.keys for keys",
             ));
         }
+        // A new prompt answers an earlier failure: the failed claim no longer stands.
+        self.clear_failed(&a.agent);
         // Input echo can change the generation without starting a turn.
         if !a.wait {
             s.paste_and_submit_automated(a.text);
@@ -332,7 +373,10 @@ impl Runtime {
             started |= snap.exited
                 || (fresh_observation && matches!(observed, State::Working | State::Blocked))
                 || (src == Source::Reported
-                    && matches!(st, State::Working | State::Blocked | State::Done));
+                    && matches!(
+                        st,
+                        State::Working | State::Blocked | State::Done | State::Failed
+                    ));
             let now = Instant::now();
             let outcome = if snap.exited {
                 Some("exited")
@@ -340,7 +384,7 @@ impl Runtime {
                 Some("cancelled")
             } else if st == State::Blocked {
                 Some("blocked")
-            } else if started && matches!(st, State::Idle | State::Done) {
+            } else if started && matches!(st, State::Idle | State::Done | State::Failed) {
                 Some("settled_after_activity")
             } else if now >= end && started {
                 Some("stalled_working")
@@ -516,9 +560,9 @@ impl Runtime {
             "agent.prompt" => self.prompt_session(p, None),
             "agent.wait" => {
                 let a: Wait = params(p)?;
-                let until = a
-                    .until
-                    .unwrap_or_else(|| vec![State::Idle, State::Blocked, State::Done]);
+                let until = a.until.unwrap_or_else(|| {
+                    vec![State::Idle, State::Blocked, State::Done, State::Failed]
+                });
                 let all = a.mode.as_deref() == Some("all");
                 if a.agents.is_empty() {
                     return Err(err("invalid_params", "agents must not be empty"));
