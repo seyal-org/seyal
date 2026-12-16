@@ -57,12 +57,17 @@ pub(super) fn status(
         // Read the current report directly. Agent activity also shows screen-text heuristics,
         // which cannot establish an approval, waiting state or completion.
         if agent["process"]["exited"] == false && agent["report"]["stale"] == false {
+            // The report's own wait says why; without one the old values apply.
+            let wait = agent["report"]["wait"]["kind"].as_str();
             return Some((
-                match agent["report"]["state"].as_str()? {
-                    "working" => "working",
-                    "blocked" => "awaiting_input",
-                    "done" => "completed",
-                    "idle" => "idle",
+                match (agent["report"]["state"].as_str()?, wait) {
+                    ("working", _) => "working",
+                    ("blocked", Some("approval")) => "approval",
+                    ("blocked", _) => "awaiting_input",
+                    ("done", _) => "completed",
+                    // Background work is in the row's `wait`; this old field stays `idle` so a
+                    // client that predates waits still shows the agent as idle.
+                    ("idle", _) => "idle",
                     _ => return None,
                 },
                 "agent_report",
@@ -80,4 +85,40 @@ pub(super) fn status(
         _ => return None,
     };
     Some((lifecycle, "shell_integration"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_report_decides_the_status_unless_it_is_stale() {
+        let got = |report: Value, exited: bool| {
+            let agent = json!({"process": {"exited": exited}, "report": report});
+            status(ShellPhase::Running, None, false, Some(&agent), false)
+        };
+        let reported = Some("agent_report");
+        for (state, wait, want) in [
+            ("blocked", None, "awaiting_input"),
+            ("blocked", Some("input"), "awaiting_input"),
+            ("blocked", Some("approval"), "approval"),
+            ("idle", None, "idle"),
+            ("idle", Some("background"), "idle"),
+            ("working", None, "working"),
+            ("done", None, "completed"),
+        ] {
+            let report =
+                json!({"state": state, "stale": false, "wait": wait.map(|k| json!({"kind": k}))});
+            assert_eq!(
+                got(report, false),
+                reported.map(|r| (want, r)),
+                "{state} {wait:?}"
+            );
+        }
+        // A stale report (the library marks an old pending approval as still fresh) or an exited
+        // process shows nothing from the report.
+        assert_eq!(got(json!({"state": "working", "stale": true}), false), None);
+        assert_eq!(got(json!({"state": "blocked", "stale": false}), true), None);
+    }
 }

@@ -165,6 +165,8 @@ impl Runtime {
             ));
         }
         env.extend(extra_env.iter().cloned());
+        // Before the shell integration rewrites an empty argv (bash gets a command line).
+        let login_shell = argv.is_empty();
         let argv = self
             .child_setup(id, argv, &mut env, pane)
             .inspect_err(|_| {
@@ -177,7 +179,7 @@ impl Runtime {
             .collect();
         let wake = self.session_wake.locked().clone();
         let bell = Arc::clone(&self.screens.bell);
-        let s = Session::spawn_themed(
+        let mut s = Session::spawn_themed(
             argv,
             cols.unwrap_or(80),
             rows.unwrap_or(24),
@@ -197,6 +199,7 @@ impl Runtime {
             self.drop_session_env(id);
             err("spawn_failed", e.to_string())
         })?;
+        s.set_login_shell(login_shell);
         // Re-check the cap where we insert, so concurrent creates cannot exceed it.
         let mut m = self.sessions.locked();
         if m.len() >= MAX_SESSIONS && !m.contains_key(id) {

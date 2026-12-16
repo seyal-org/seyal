@@ -350,7 +350,7 @@ impl Runtime {
                     rows.push(json!({"kind": "workspace", "id": w["workspace"], "text": fill(name, "", tabs, "workspace", "local"),
                         "active": w["active"], "collapsed": w["collapsed"], "slot": w["slot"], "color": w["color"]}));
                 }
-                let agents: Vec<(String, String, String)> = self
+                let agents: Vec<(String, String, String, Option<&'static str>)> = self
                     .agents
                     .locked()
                     .values()
@@ -359,14 +359,15 @@ impl Runtime {
                             a.name.clone(),
                             a.last_state.to_string_lower().to_string(),
                             a.kind.clone(),
+                            a.last_wait.map(|w| w.as_str()),
                         )
                     })
                     .collect();
                 let mut agents = agents;
                 agents.sort();
-                for (name, state, kind) in agents {
+                for (name, state, kind, wait) in agents {
                     rows.push(json!({"kind": "agent", "id": name, "text": fill(&name, &state, 0, &kind, "local"),
-                        "indicator": crate::activity::indicator(self, &state)}));
+                        "indicator": crate::activity::indicator_with_wait(self, &state, wait)}));
                 }
                 Ok(
                     json!({"state": self.setting_str("ui.sidebar"), "width": self.setting_int("ui.sidebar_width"),

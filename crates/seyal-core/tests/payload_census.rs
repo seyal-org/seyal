@@ -652,6 +652,14 @@ const NOT_WAITING: &[(&str, &str)] = &[
         "agent.start",
         "ready_timeout_ms is at most 60 s, inside the 120 s base reply deadline",
     ),
+    (
+        "agent.report",
+        "`wait` is why the agent waits (a field of the report), not a blocking wait; the call returns at once",
+    ),
+    (
+        "pane.report",
+        "`wait` is why the agent waits (a field of the report), not a blocking wait; the call returns at once",
+    ),
 ];
 
 #[test]

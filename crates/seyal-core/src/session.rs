@@ -136,6 +136,9 @@ pub struct Session {
     /// Tells the engine thread to stop even when its queue is full (a `Stop` message would not fit).
     stop: Arc<std::sync::atomic::AtomicBool>,
     threads: Vec<JoinHandle<()>>,
+    /// The child is the user's login shell (started with no argv), which sends prompt marks;
+    /// any other child may print marks of its own, and that says nothing about a shell.
+    login_shell: bool,
 }
 
 /// A copy of the screen and the generation it belongs to.
@@ -208,7 +211,7 @@ impl Session {
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
         let spawned = pty::spawn(argv, cols, rows, cwd, env)?;
-        Self::from_spawned(spawned, cols, rows, &[], theme, wake)
+        Self::from_spawned(spawned, argv.is_empty(), cols, rows, &[], theme, wake)
     }
 
     /// Takes over a running child's terminal received from a predecessor daemon. `replay` is VT
@@ -223,6 +226,7 @@ impl Session {
     ) -> Result<Session> {
         Self::from_spawned(
             pty::adopt(fd, pid, cols, rows)?,
+            false,
             cols,
             rows,
             replay,
@@ -241,6 +245,7 @@ impl Session {
 
     fn from_spawned(
         spawned: pty::Spawned,
+        login_shell: bool,
         cols: u16,
         rows: u16,
         replay: &[u8],
@@ -321,6 +326,7 @@ impl Session {
             closing,
             stop,
             threads: vec![reader_thread, engine_thread],
+            login_shell,
         })
     }
 
@@ -411,6 +417,27 @@ impl Session {
         let child = self.child.locked().process_id();
         let foreground = self.pty.locked().foreground();
         (child, foreground)
+    }
+
+    /// Records whether the child is the login shell: decided from the request's argv, before the
+    /// shell integration rewrites an empty argv into a command line (bash gets `--rcfile`).
+    pub(crate) fn set_login_shell(&mut self, yes: bool) {
+        self.login_shell = yes;
+    }
+
+    /// Whether the login shell this session started is at its prompt with no foreground job, as
+    /// its own prompt marks say. False for any other child (a program that prints a prompt mark
+    /// is not a shell) and when the phase is unknown, so it is only ever evidence that a program
+    /// run from the shell has ended.
+    pub(crate) fn shell_at_prompt(&self) -> bool {
+        if !self.login_shell {
+            return false;
+        }
+        let (phase, exit) = self.process_evidence();
+        let (child, foreground) = self.pids();
+        exit.is_none()
+            && matches!(phase, ShellPhase::Prompt | ShellPhase::Completed(_))
+            && foreground.is_some_and(|g| u32::try_from(g).ok() == child)
     }
 
     /// Command phase from the same publication as the latest screen, and any reaped child exit.
