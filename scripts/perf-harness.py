@@ -667,6 +667,76 @@ def load(path):
     return d
 
 
+# ---- A/B: the standing qualification of a change against its base ------------------------------
+def merge_runs(docs):
+    """One result from several rounds on the same tree: samples and warm-ups are concatenated, invalid launches
+    are unioned, and a round in which a row failed is kept as an invalid entry (the good rounds still count, but
+    the row is marked INCOMPLETE, never silently averaged)."""
+    out = {"meta": dict(docs[0]["meta"]), "workloads": {}}
+    ok, other, failures = {}, {}, {}
+    for d in docs:
+        for name, row in d["workloads"].items():
+            if row["status"] == "ok":
+                have = ok.setdefault(name, {**row, "samples": [], "warmup": [], "invalid_samples": []})
+                have["samples"] += row["samples"]
+                have["warmup"] += row.get("warmup", [])
+                have["invalid_samples"] += row.get("invalid_samples", [])
+            elif row["status"] == "failed":
+                failures.setdefault(name, []).append(row.get("reason", "failed"))
+                other.setdefault(name, row)
+            else:
+                other.setdefault(name, row)
+    for name, row in other.items():
+        if name not in ok:
+            out["workloads"][name] = row
+    for name, row in ok.items():
+        extra = [{"round_failed": reason} for reason in failures.get(name, [])]
+        merged = make_row(name, row["unit"], row["owner"], row["samples"], warm=row["warmup"], note=row.get("note"))
+        invalid = row["invalid_samples"] + extra
+        if invalid:
+            merged["invalid_samples"] = invalid
+            merged["note"] = "INCOMPLETE: invalid launches or failed rounds excluded. " + (merged.get("note") or "")
+        out["workloads"][name] = merged
+    return out
+
+
+def cmd_ab(a):
+    """Run base and candidate trees interleaved (the order alternates each round so machine drift hits both),
+    merge the rounds and compare. Report only: the 10% investigation trigger is not a gate."""
+    import shlex
+    trees = {"base": os.path.abspath(a.base), "cand": os.path.abspath(a.cand)}
+    for name, t in trees.items():
+        if not os.path.exists(os.path.join(t, "target", "release", "seyal-term")):
+            sys.exit(f"{name}: {t}/target/release/seyal-term is not built (build both trees with the same toolchain, locked, release)")
+    out = os.path.abspath(a.out or os.path.join(trees["cand"], "target", "perf", f"ab-{time.strftime('%Y%m%dT%H%M%S')}"))
+    os.makedirs(out, exist_ok=True)
+    runs = {"base": [], "cand": []}
+    load = []
+    for r in range(a.rounds):
+        for name in (("base", "cand") if r % 2 == 0 else ("cand", "base")):
+            f = os.path.join(out, f"{name}.{r}.json")
+            load.append(round(os.getloadavg()[0], 1))
+            cmd = [sys.executable, "-I", os.path.abspath(__file__), "run", "--tree", trees[name], "--only", a.only, "--samples", str(a.samples),
+                   "--warmup", str(a.warmup), "--out", f, *shlex.split(a.run_args)]
+            p = subprocess.run(cmd, capture_output=True, text=True)
+            if not os.path.exists(f):
+                sys.exit(f"{name} round {r} produced no result:\n{p.stdout[-600:]}\n{p.stderr[-600:]}")
+            runs[name].append(json.load(open(f)))
+    docs = {n: merge_runs(d) for n, d in runs.items()}
+    for n, d in docs.items():
+        d["meta"]["rounds"] = a.rounds
+        d["meta"]["load_1m_before_each_run"] = load
+        with open(os.path.join(out, f"{n}.json"), "w") as f:
+            json.dump(d, f, indent=1)
+    rows, mism = compare(docs["base"], docs["cand"], a.threshold)
+    report = render_compare(rows, mism, a.threshold)
+    report += f"\n\nrounds={a.rounds} samples/round={a.samples} workloads={a.only} load(1m) before each run: {load}\nbase={docs['base']['meta']['commit'][:12]} cand={docs['cand']['meta']['commit'][:12]}\nraw: {out}"
+    with open(os.path.join(out, "report.md"), "w") as f:
+        f.write(report + "\n")
+    print(report)
+    return 3 if mism else (1 if a.fail_on_regression and any(x["verdict"] == "investigate" for x in rows) else 0)
+
+
 # ---- self-test (deterministic) ----------------------------------------------------------------
 def selftest():
     fails = []
@@ -728,6 +798,16 @@ def selftest():
                                              "power": None, "rustc": "r", "cargo_lock_sha256": "0" * 64, "tree_dirty_tracked": 0, "gpu": {}, "refresh_hz": None},
                                    "workloads": base["workloads"]}), "report renders")
     check(json.loads(json.dumps(base)) == base, "results round-trip as JSON")
+    # A/B merging: rounds concatenate, invalid launches are kept, a failed round is not averaged away
+    r1, r2 = doc([10.0, 11.0]), doc([12.0, 13.0])
+    r2["workloads"]["lat"]["invalid_samples"] = [{"launch": 0, "reason": "occluded"}]
+    m = merge_runs([r1, r2])["workloads"]["lat"]
+    check(m["n"] == 4 and m["p50"] == 11.0 and m["invalid_samples"] and "INCOMPLETE" in m["note"], "A/B rounds merge, invalid launches stay visible")
+    r3 = doc([1.0]); r3["workloads"]["lat"] = failed("p", "stalled")
+    for order in ([r1, r3], [r3, r1]):
+        mm = merge_runs(order)["workloads"]["lat"]
+        check(mm["status"] == "ok" and mm["n"] == 2 and mm["invalid_samples"] == [{"round_failed": "stalled"}], "a failed round neither erases the good ones nor goes unmarked")
+    check(merge_runs([r3, r3])["workloads"]["lat"]["status"] == "failed", "all rounds failed stays failed")
     # trace integrity: damaged or compromised traces are reported, never silently counted
     import tempfile
     def trace_of(*lines, tail=""):
@@ -782,6 +862,13 @@ def main():
     r.add_argument("--service-sessions", type=int, default=4, help="extra running sessions in the window_service active scenario")
     r.add_argument("--settle-seconds", type=float, default=3.0, help="wait after first content before idle sampling (window workload)")
     r.add_argument("--inject-slowdown", type=float, default=0.0, help="percent extra work in the synthetic workload (harness validation)")
+    ab = sub.add_parser("ab", help="interleaved base-vs-candidate measurement of two built trees (the UI-change gate)")
+    ab.add_argument("--base", required=True); ab.add_argument("--cand", required=True)
+    ab.add_argument("--only", default="window", help="workloads, comma list (window, window_service, ...)")
+    ab.add_argument("--rounds", type=int, default=4); ab.add_argument("--samples", type=int, default=6); ab.add_argument("--warmup", type=int, default=1)
+    ab.add_argument("--run-args", default="", help="extra arguments for each `run`, e.g. '--idle-seconds 4'")
+    ab.add_argument("--threshold", type=float, default=10.0); ab.add_argument("--out")
+    ab.add_argument("--fail-on-regression", action="store_true", help="exit 1 on 'investigate' (off by default: report only)")
     c = sub.add_parser("compare"); c.add_argument("base"); c.add_argument("cand"); c.add_argument("--threshold", type=float, default=10.0)
     c.add_argument("--fail-on-regression", action="store_true", help="exit 1 on 'investigate' (off by default: report only)")
     rp = sub.add_parser("report"); rp.add_argument("result")
@@ -789,6 +876,8 @@ def main():
     a = p.parse_args()
     if a.cmd == "run":
         return cmd_run(a)
+    if a.cmd == "ab":
+        return cmd_ab(a)
     if a.cmd == "selftest":
         return selftest()
     if a.cmd == "report":
