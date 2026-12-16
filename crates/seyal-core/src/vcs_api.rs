@@ -56,6 +56,8 @@ fn ge(e: String) -> crate::proto::ErrorBody {
     match e.split_once(": ") {
         Some(("untrusted_ownership", m)) => err("untrusted_ownership", m),
         Some(("excluded_overwrite", m)) => err("excluded_overwrite", m),
+        Some(("checkpoint_root_mismatch", m)) => err("checkpoint_root_mismatch", m),
+        Some(("checkpoint_root_unproven", m)) => err("checkpoint_root_unproven", m),
         _ => err("git_failed", e),
     }
 }
@@ -67,7 +69,7 @@ fn need<'a>(v: &'a Option<String>, what: &str) -> Result<&'a str, crate::proto::
 
 /// Agents working in `path` right now (their process sits inside it): writers a restore must not race.
 fn active_writers(rt: &Arc<Runtime>, path: &std::path::Path) -> Vec<String> {
-    let Ok(dir) = std::fs::canonicalize(path) else {
+    let Ok(dir) = vcs::root_of(path).or_else(|_| std::fs::canonicalize(path)) else {
         return vec![];
     };
     crate::agents::attrib::agent_places(rt)

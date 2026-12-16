@@ -527,11 +527,13 @@ pub struct Preview {
 /// What restoring `id` would do, without doing it: files written, files removed, and ignored
 /// files that exist now and would be overwritten.
 pub fn restore_preview(path: &Path, id: &str) -> R<Preview> {
-    let target = cp_commit(path, id)?;
-    let target_tree = git(path, &["rev-parse", &format!("{target}^{{tree}}")], None)?;
-    let current = snapshot_tree(path)?;
+    let root = crate::vcs::root_of(path).map_err(|e| e.to_string())?;
+    let target = cp_commit(&root, id)?;
+    crate::vcs::check_same_root(&root, &target).map_err(|e| e.to_string())?;
+    let target_tree = git(&root, &["rev-parse", &format!("{target}^{{tree}}")], None)?;
+    let current = snapshot_tree(&root)?;
     let out = git(
-        path,
+        &root,
         &[
             "diff",
             "--name-status",
@@ -553,8 +555,8 @@ pub fn restore_preview(path: &Path, id: &str) -> R<Preview> {
     }
     let excluded_conflicts: Vec<String> = write
         .iter()
-        .filter(|f| path.join(f).exists())
-        .filter(|f| git(path, &["check-ignore", "-q", "--no-index", f], None).is_ok())
+        .filter(|f| root.join(f).exists())
+        .filter(|f| git(&root, &["check-ignore", "-q", "--no-index", f], None).is_ok())
         .cloned()
         .collect();
     Ok(Preview {

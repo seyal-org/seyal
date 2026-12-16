@@ -32,6 +32,8 @@ pub const ERROR_CODES: &[&str] = &[
     "stale_ref",
     "transport_error",
     "excluded_overwrite",
+    "checkpoint_root_mismatch",
+    "checkpoint_root_unproven",
     "nothing_to_verify",
     "untrusted_ownership",
     "handoff_failed",

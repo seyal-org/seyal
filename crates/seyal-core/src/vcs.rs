@@ -163,16 +163,44 @@ pub fn changes(path: &Path, baseline: Option<&str>) -> R<Changes> {
     })
 }
 
+/// The top level of the working tree that contains `path`, canonical. Every checkpoint step runs
+/// here, so git's root-relative paths are never joined to a subdirectory.
+pub(crate) fn root_of(path: &Path) -> std::io::Result<PathBuf> {
+    let top = git(path, &["rev-parse", "--show-toplevel"], None).map_err(io_err)?;
+    std::fs::canonicalize(&top)
+}
+
+fn io_err(e: impl Into<String>) -> std::io::Error {
+    std::io::Error::other(e.into())
+}
+
+/// A private index file in the git directory, removed when dropped (on every path).
+struct TempIndex(PathBuf);
+
+impl TempIndex {
+    fn new(gitdir: &Path, kind: &str) -> Self {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let idx = gitdir.join(format!("seyal-{kind}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_file(&idx);
+        TempIndex(idx)
+    }
+}
+
+impl Drop for TempIndex {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// A tree of the full working directory (tracked + untracked, honoring ignores), built in a
 /// private index so the user's index is untouched.
 pub(crate) fn snapshot_tree(path: &Path) -> R<String> {
-    let gitdir = PathBuf::from(git(path, &["rev-parse", "--absolute-git-dir"], None)?);
-    let idx = gitdir.join(format!("seyal-index-{}", std::process::id()));
-    let _ = std::fs::remove_file(&idx);
-    let r =
-        git(path, &["add", "-A"], Some(&idx)).and_then(|_| git(path, &["write-tree"], Some(&idx)));
-    let _ = std::fs::remove_file(&idx);
-    r
+    let root = root_of(path).map_err(|e| e.to_string())?;
+    let gitdir = PathBuf::from(git(&root, &["rev-parse", "--absolute-git-dir"], None)?);
+    let idx = TempIndex::new(&gitdir, "index");
+    git(&root, &["add", "-A"], Some(&idx.0))?;
+    git(&root, &["write-tree"], Some(&idx.0))
 }
 
 pub fn checkpoint_create(path: &Path, label: &str) -> R<String> {
@@ -185,22 +213,24 @@ pub fn checkpoint_create_noted(path: &Path, label: &str, note: &str) -> R<String
     if !valid(label) {
         return Err("label must be [A-Za-z0-9_-]{1,64}".into());
     }
-    let tree = snapshot_tree(path)?;
-    let parent = git(path, &["rev-parse", "HEAD"], None)?;
+    let root = root_of(path).map_err(|e| e.to_string())?;
+    let root_text = root.to_string_lossy().into_owned();
+    let gitdir = git(&root, &["rev-parse", "--absolute-git-dir"], None)?;
+    if root_text.contains('\n') || gitdir.contains('\n') {
+        return Err("repository path contains a newline".into());
+    }
+    let tree = snapshot_tree(&root)?;
+    let parent = git(&root, &["rev-parse", "HEAD"], None)?;
     let commit = git(
-        path,
-        &[
-            "commit-tree",
-            &tree,
-            "-p",
-            &parent,
-            "-m",
-            &if note.is_empty() {
-                format!("seyal checkpoint {label}")
-            } else {
-                format!("seyal checkpoint {label}\n\n{note}")
-            },
-        ],
+        &root,
+        &["commit-tree", &tree, "-p", &parent, "-m", &{
+            let mut m = format!("seyal checkpoint {label}\n\n");
+            if !note.is_empty() {
+                m.push_str(&format!("{note}\n\n"));
+            }
+            m.push_str(&format!("{ROOT_KEY}{root_text}\n{GITDIR_KEY}{gitdir}"));
+            m
+        }],
         None,
     )?;
     let stamp = std::time::SystemTime::now()
@@ -209,7 +239,7 @@ pub fn checkpoint_create_noted(path: &Path, label: &str, note: &str) -> R<String
         .unwrap_or(0);
     let id = format!("{label}-{stamp}");
     git(
-        path,
+        &root,
         &["update-ref", &format!("refs/seyal/cp/{id}"), &commit],
         None,
     )?;
@@ -229,25 +259,95 @@ pub fn checkpoint_list(path: &Path) -> R<Vec<String>> {
     Ok(out.lines().map(String::from).collect())
 }
 
+const ROOT_KEY: &str = "Seyal-Root: ";
+const GITDIR_KEY: &str = "Seyal-Git-Dir: ";
+
+/// Refuses a checkpoint taken in a different working tree. A checkpoint made before the root was
+/// recorded is accepted only when the repository has a single working tree, which proves it.
+pub(crate) fn check_same_root(root: &Path, commit: &str) -> std::io::Result<()> {
+    let msg = git(root, &["log", "-1", "--format=%B", commit], None).map_err(io_err)?;
+    let field = |key: &str| msg.lines().find_map(|l| l.strip_prefix(key));
+    let Some(recorded) = field(ROOT_KEY) else {
+        let n = git(root, &["worktree", "list", "--porcelain"], None)
+            .map_err(io_err)?
+            .lines()
+            .filter(|l| l.starts_with("worktree "))
+            .count();
+        return if n == 1 {
+            Ok(())
+        } else {
+            Err(io_err(
+                "checkpoint_root_unproven: this checkpoint does not record its working tree and the repository has several; refusing to restore it",
+            ))
+        };
+    };
+    let gitdir = git(root, &["rev-parse", "--absolute-git-dir"], None).map_err(io_err)?;
+    if Path::new(recorded) != root
+        || field(GITDIR_KEY).is_some_and(|g| Path::new(g) != Path::new(&gitdir))
+    {
+        return Err(io_err(format!(
+            "checkpoint_root_mismatch: this checkpoint was taken in {recorded}, not {}; refusing to restore it here",
+            root.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Removes `rel` (a root-relative path from a checkpoint diff) only if it resolves inside `root`.
+/// Directories are never removed, and a symlink is removed itself, never followed.
+fn remove_inside(root: &Path, rel: &str) -> std::io::Result<()> {
+    use std::path::Component;
+    let rel_path = Path::new(rel);
+    if rel.is_empty()
+        || !rel_path
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+    {
+        return Err(io_err(format!(
+            "refusing to remove path outside the repository: {rel}"
+        )));
+    }
+    let full = root.join(rel_path);
+    let (Some(parent), Some(name)) = (full.parent(), full.file_name()) else {
+        return Ok(());
+    };
+    let Ok(parent) = std::fs::canonicalize(parent) else {
+        return Ok(());
+    };
+    if !parent.starts_with(root) {
+        return Err(io_err(format!(
+            "refusing to remove path outside the repository: {rel}"
+        )));
+    }
+    let target = parent.join(name);
+    match std::fs::symlink_metadata(&target) {
+        Ok(m) if !m.is_dir() => std::fs::remove_file(&target),
+        _ => Ok(()),
+    }
+}
+
 /// Restores the working directory to a checkpoint. A safety checkpoint of the current state is
 /// taken first and returned, so a restore is itself undoable.
 pub fn checkpoint_restore(path: &Path, id: &str) -> R<String> {
     if !valid(id) {
         return Err("invalid id".into());
     }
-    let target = git(path, &["rev-parse", &format!("refs/seyal/cp/{id}")], None)
+    let root = root_of(path).map_err(|e| e.to_string())?;
+    let target = git(&root, &["rev-parse", &format!("refs/seyal/cp/{id}")], None)
         .map_err(|_| format!("no checkpoint {id}"))?;
-    let safety = checkpoint_create(path, "pre-restore")?;
+    check_same_root(&root, &target).map_err(|e| e.to_string())?;
+    let safety = checkpoint_create(&root, "pre-restore")?;
     let current = git(
-        path,
+        &root,
         &["rev-parse", &format!("refs/seyal/cp/{safety}")],
         None,
     )?;
     // Files that exist now but not in the target are removed; everything else is rewritten.
     let added = git(
-        path,
+        &root,
         &[
             "diff",
+            "-z",
             "--name-only",
             "--no-renames",
             "--diff-filter=A",
@@ -256,16 +356,13 @@ pub fn checkpoint_restore(path: &Path, id: &str) -> R<String> {
         ],
         None,
     )?;
-    for f in added.lines() {
-        let _ = std::fs::remove_file(path.join(f));
+    for f in added.split('\0').filter(|f| !f.is_empty()) {
+        remove_inside(&root, f).map_err(|e| e.to_string())?;
     }
-    let gitdir = PathBuf::from(git(path, &["rev-parse", "--absolute-git-dir"], None)?);
-    let idx = gitdir.join(format!("seyal-restore-{}", std::process::id()));
-    let _ = std::fs::remove_file(&idx);
-    let r = git(path, &["read-tree", &target], Some(&idx))
-        .and_then(|_| git(path, &["checkout-index", "-a", "-f"], Some(&idx)));
-    let _ = std::fs::remove_file(&idx);
-    r?;
+    let gitdir = PathBuf::from(git(&root, &["rev-parse", "--absolute-git-dir"], None)?);
+    let idx = TempIndex::new(&gitdir, "restore");
+    git(&root, &["read-tree", &target], Some(&idx.0))?;
+    git(&root, &["checkout-index", "-a", "-f"], Some(&idx.0))?;
     Ok(safety)
 }
 
@@ -372,6 +469,135 @@ mod tests {
             "a renamed file must not survive restore"
         );
         assert!(!w.path.join("c.txt").exists());
+        let _ = crate::test_support::remove_own(r);
+    }
+
+    fn commit_all(d: &Path) {
+        git(d, &["add", "-A"], None).unwrap();
+        git(
+            d,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "more",
+            ],
+            None,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn restore_from_subdirectory_deletes_only_what_the_checkpoint_added() {
+        let r = repo();
+        fs::create_dir_all(r.join("sub")).unwrap();
+        fs::write(r.join("sub/x.txt"), "x\n").unwrap();
+        fs::write(r.join(".gitignore"), "sub/secret.env\n").unwrap();
+        commit_all(&r);
+        let cp = checkpoint_create(&r, "base").unwrap();
+        fs::write(r.join("secret.env"), "agent\n").unwrap();
+        fs::write(r.join("sub/secret.env"), "mine\n").unwrap();
+        checkpoint_restore(&r.join("sub"), &cp).unwrap();
+        assert!(
+            r.join("sub/secret.env").exists(),
+            "an ignored file in the subdirectory must survive"
+        );
+        assert!(
+            !r.join("secret.env").exists(),
+            "the file the agent added at the root is removed"
+        );
+        let _ = crate::test_support::remove_own(r);
+    }
+
+    #[test]
+    fn parallel_snapshots_each_produce_a_complete_tree() {
+        let r = repo();
+        for i in 0..300 {
+            fs::write(r.join(format!("f{i}.txt")), format!("{i}\n")).unwrap();
+        }
+        let want = snapshot_tree(&r).unwrap();
+        let trees: Vec<R<String>> = std::thread::scope(|s| {
+            let hs: Vec<_> = (0..8)
+                .map(|_| s.spawn(|| (0..4).map(|_| snapshot_tree(&r)).collect::<Vec<_>>()))
+                .collect();
+            hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        for t in trees {
+            assert_eq!(t.unwrap(), want);
+        }
+        let _ = crate::test_support::remove_own(r);
+    }
+
+    #[test]
+    fn restore_refuses_a_checkpoint_from_another_worktree() {
+        let r = repo();
+        let w = worktree_create(&r, "other", None).unwrap();
+        fs::write(w.path.join("only-in-w.txt"), "w\n").unwrap();
+        let cp = checkpoint_create(&w.path, "inw").unwrap();
+        let e = checkpoint_restore(&r, &cp).unwrap_err();
+        assert!(e.starts_with("checkpoint_root_mismatch"), "{e}");
+        assert!(!r.join("only-in-w.txt").exists());
+        let e = worktree::restore_preview(&r, &cp).err().unwrap();
+        assert!(e.starts_with("checkpoint_root_mismatch"), "{e}");
+        // The same worktree still restores.
+        checkpoint_restore(&w.path, &cp).unwrap();
+        let _ = crate::test_support::remove_own(r);
+    }
+
+    #[test]
+    fn checkpoint_without_a_recorded_root_needs_a_single_worktree() {
+        let r = repo();
+        let legacy = |d: &Path| {
+            let tree = snapshot_tree(d).unwrap();
+            let head = git(d, &["rev-parse", "HEAD"], None).unwrap();
+            let c = git(
+                d,
+                &[
+                    "commit-tree",
+                    &tree,
+                    "-p",
+                    &head,
+                    "-m",
+                    "seyal checkpoint old",
+                ],
+                None,
+            )
+            .unwrap();
+            git(d, &["update-ref", "refs/seyal/cp/old-1", &c], None).unwrap();
+        };
+        legacy(&r);
+        checkpoint_restore(&r, "old-1").unwrap();
+        let w = worktree_create(&r, "second", None).unwrap();
+        let e = checkpoint_restore(&w.path, "old-1").unwrap_err();
+        assert!(e.starts_with("checkpoint_root_unproven"), "{e}");
+        let _ = crate::test_support::remove_own(r);
+    }
+
+    #[test]
+    fn removal_stays_inside_the_root() {
+        let r = repo();
+        let root = fs::canonicalize(&r).unwrap();
+        let outside = root
+            .parent()
+            .unwrap()
+            .join(format!("out-{}", std::process::id()));
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("victim.txt"), "v").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+        assert!(remove_inside(&root, "link/victim.txt").is_err());
+        assert!(remove_inside(&root, "../victim.txt").is_err());
+        assert!(remove_inside(&root, "/etc/hosts").is_err());
+        assert!(outside.join("victim.txt").exists());
+        fs::write(root.join("mine.txt"), "m").unwrap();
+        remove_inside(&root, "mine.txt").unwrap();
+        assert!(!root.join("mine.txt").exists());
+        // A symlink as the last component is removed itself, not followed.
+        remove_inside(&root, "link").unwrap();
+        assert!(outside.join("victim.txt").exists());
+        let _ = crate::test_support::remove_own(&outside);
         let _ = crate::test_support::remove_own(r);
     }
 
