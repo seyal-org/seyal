@@ -320,9 +320,15 @@ fn the_palette_lists_every_tab_and_agent_as_an_action() {
     assert_eq!(tab["run"]["params"]["tab"], tabs[1].as_str());
     app.base_actions = vec![json!({"name":"base","description":"","params":"{}"})];
     app.reset_palette_items();
-    assert_eq!(app.actions.len(), 1 + extras.len());
+    // Order: the base actions, the appearance entries, then the tab and agent extras.
+    assert!(
+        app.actions.len() > 1 + extras.len(),
+        "appearance entries are listed too"
+    );
     assert_eq!(app.filtered.len(), app.actions.len());
     assert_eq!(app.actions[0]["name"], "base");
+    let tail = &app.actions[app.actions.len() - extras.len()..];
+    assert_eq!(tail, extras.as_slice());
 }
 
 #[test]
@@ -421,9 +427,10 @@ fn clicking_the_sidebar_focuses_panes_adds_a_workspace_and_takes_the_keyboard() 
 
     // Blank sidebar space takes the keyboard for the sidebar.
     app.panels.focus = None;
+    // The heading beside the add button: the label strip now overlaps the first row.
     app.pointer = (
-        f64::from(layout.label[0] + 1.0),
-        f64::from(layout.label[1] + 1.0),
+        f64::from(layout.header[0] + 1.0),
+        f64::from(layout.header[1] + 1.0),
     );
     assert!(app.panel_click_at_pointer());
     assert_eq!(app.panels.focus, Some(PanelFocus::Sidebar));
