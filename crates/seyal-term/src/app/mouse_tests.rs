@@ -654,14 +654,6 @@ fn dragging_across_cells_selects_exactly_that_text() {
         screen_text_of(a).matches("0123456789abcdef").count() >= 2
     });
     let (col, row) = find_on_screen(&app, &pane, "0123456789abcdef").expect("output row");
-    for y in 0..30u16 {
-        let _ = app.rt.call(
-            "session.select",
-            json!({"session":session,"select":{"Start":{"x":col+2,"y":y,"unit":"Word"}}}),
-        );
-        std::thread::sleep(Duration::from_millis(60));
-    }
-    std::thread::sleep(Duration::from_millis(300));
     mv!(app, cell_point(&app, &pane, col + 2, row));
     press(&mut app);
     assert_eq!(app.selecting.as_deref(), Some(session.as_str()));

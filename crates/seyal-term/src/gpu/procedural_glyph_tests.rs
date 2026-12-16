@@ -212,3 +212,14 @@ fn corners_and_cross_are_visible_at_one_pixel_weight() {
         assert!(Bitmap::of(ch, 9, 18).ink() > 0, "{ch:?} is blank at 9x18");
     }
 }
+
+#[test]
+#[ignore = "known defect: U+258F (left one-eighth block) is drawn as a left half block"]
+fn the_left_one_eighth_block_covers_one_eighth_of_the_width() {
+    let (w, h) = (16, 16);
+    assert_eq!(
+        Bitmap::of('\u{258F}', w, h).ink(),
+        ((w / 8) * h) as usize,
+        "U+258F must cover exactly the leftmost eighth of the cell"
+    );
+}

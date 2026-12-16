@@ -256,3 +256,57 @@ fn a_user_key_sequence_runs_its_action_and_escape_cancels_a_started_one() {
     app.refresh_layout();
     assert_eq!(app.active_workspace_name(), "Chained");
 }
+
+fn font_setting_of(app: &App) -> f32 {
+    app.font_size
+}
+
+#[test]
+fn a_shifted_symbol_runs_the_command_of_its_unshifted_key() {
+    // Shift turns `=` into `+`: the key's logical value differs from its bare value, and the
+    // default table is keyed by the bare one.
+    let sock = serve_for_window_tests(Runtime::new());
+    let mut app = window_on(&sock);
+    let before = font_setting_of(&app);
+    app.modifiers = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER | ModifiersState::SHIFT
+    } else {
+        ModifiersState::CONTROL | ModifiersState::SHIFT
+    };
+    app.handle_key(&KeyInput {
+        logical: WinitKey::Character("+".into()),
+        bare: WinitKey::Character("=".into()),
+        text: None,
+        repeat: false,
+    });
+    app.modifiers = ModifiersState::empty();
+    assert!(
+        font_setting_of(&app) > before,
+        "Shift+= did not enlarge the font"
+    );
+}
+
+#[test]
+fn a_held_down_user_chord_runs_its_action_once_not_on_every_repeat() {
+    let sock = serve_for_window_tests(Runtime::new());
+    let mut app = window_on(&sock);
+    app.user_bindings = vec![
+        json!({"default":false,"chord":"ctrl+alt+k","action":"workspace.create","params":{"name":"Once","focus":true}}),
+    ];
+    let key = WinitKey::Character("k".into());
+    app.modifiers = ModifiersState::CONTROL | ModifiersState::ALT;
+    // An auto-repeat event is ignored by the key-sequence layer.
+    app.handle_key(&KeyInput {
+        logical: key.clone(),
+        bare: key.clone(),
+        text: None,
+        repeat: true,
+    });
+    app.refresh_layout();
+    assert_ne!(app.active_workspace_name(), "Once");
+    // The first, non-repeat press runs it.
+    app.handle_key(&input(key, None));
+    app.modifiers = ModifiersState::empty();
+    app.refresh_layout();
+    assert_eq!(app.active_workspace_name(), "Once");
+}

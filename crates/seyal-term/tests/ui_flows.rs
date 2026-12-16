@@ -97,6 +97,7 @@ fn overlays_change_what_the_window_draws_and_escape_restores_it() {
             shell_pane("overlay-base"),
             json!({"assert_pane_text":{"pane":0,"contains":"overlay-base"}}),
             shot("plain.png"),
+            shot("plain-again.png"),
             json!({"key":palette}),
             shot("palette.png"),
             json!({"key":"Escape"}),
@@ -108,6 +109,12 @@ fn overlays_change_what_the_window_draws_and_escape_restores_it() {
         return;
     };
     let plain = bytes(&dir.join("plain.png"));
+    // With nothing changed two frames are identical, so a different frame below is the overlay.
+    assert_eq!(
+        plain,
+        bytes(&dir.join("plain-again.png")),
+        "frames are not stable"
+    );
     assert_ne!(plain, bytes(&dir.join("palette.png")), "palette not drawn");
     assert_ne!(
         plain,
