@@ -1,7 +1,7 @@
 # Font Discovery — CoreText/fontconfig resolution
 
 ## Overview
-Terminal font selection must match how native terminals (Ghostty, cmux) resolve fonts from the user's config. Currently we use fontdb's exact/normalised family matching against system fonts. This is too simplistic: it doesn't leverage the OS cascade for missing glyphs, doesn't handle full/PostScript name aliases correctly, and doesn't respect system font substitution.
+Terminal font selection must match how native terminals resolve fonts from the user's config. Currently we use fontdb's exact/normalised family matching against system fonts. This is too simplistic: it doesn't leverage the OS cascade for missing glyphs, doesn't handle full/PostScript name aliases correctly, and doesn't respect system font substitution.
 
 ## Decision
 - **macOS**: Use CoreText (CTFontDescriptor) to resolve by family/full/PostScript name, with the OS automatic cascade for glyphs we lack (via `kCTFontCascadeListAttribute`).

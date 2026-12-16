@@ -38,7 +38,7 @@ their dev server and agents to keep going. Both are legitimate, so it is a choic
   fallback; Windows later with the Windows adapter. The design task measures dependency cost first.
 
 ## System restart (no change of principle, made explicit in the UI)
-A reboot ends every process: the kernel stops them, for tmux and Herdr too. Seyal does not start
+A reboot ends every process: the kernel stops them, for tmux too. Seyal does not start
 at login unless the person opts in (`seyald --print-unit systemd|launchd` prints a unit today;
 an opt-in "Start at login" toggle belongs to ACT-025). When Seyal next starts:
 - the layout returns with fresh login shells in the saved folders, each pane labelled "restored;

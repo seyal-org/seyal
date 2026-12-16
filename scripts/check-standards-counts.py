@@ -231,21 +231,37 @@ def measure(root):
 
 
 def text_problems(root):
-    """No home-directory path in the docs (`/Users/Shared/` is a system path and allowed); no use of
-    the one product name the project has already had to scrub from source (a check for that name
-    only, not for products in general; review catches the rest)."""
+    """No home-directory path in the docs (`/Users/Shared/` is a system path and allowed); no name from
+    the private denylist in source. The denylist is data kept outside the repository: a file named by
+    `SEYAL_NAME_DENYLIST`, one case-insensitive term per line (blank lines and `#` comments ignored).
+    Without it the name check is skipped; review catches the rest."""
     errs = []
     for p in sorted(Path(root).glob("docs/**/*.md")):
         for n, line in enumerate(p.read_text().splitlines(), 1):
             if re.search(r"/Users/(?!Shared/)[A-Za-z0-9._-]+/|/home/[a-z][A-Za-z0-9._-]*/", line):
                 errs.append(f"{p.relative_to(root)}:{n}: a home-directory path; use a placeholder such as <repository>")
-    for p in sorted(Path(root).glob("crates/seyal-*/**/*.rs")):
-        if "target" in p.parts:
-            continue
-        for n, line in enumerate(p.read_text().splitlines(), 1):
-            if re.search(r"herdr", line, re.I):
-                errs.append(f"{p.relative_to(root)}:{n}: names a product (herdr) that only docs may name")
+    terms = denylist()
+    if terms:
+        pattern = re.compile("|".join(re.escape(x) for x in terms), re.I)
+        for p in sorted(Path(root).glob("crates/seyal-*/**/*.rs")):
+            if "target" in p.parts:
+                continue
+            for n, line in enumerate(p.read_text().splitlines(), 1):
+                if pattern.search(line):
+                    errs.append(f"{p.relative_to(root)}:{n}: names a product on the private denylist")
     return errs
+
+
+def denylist():
+    """Terms from the file named by `SEYAL_NAME_DENYLIST`; empty when it is unset or unreadable."""
+    path = os.environ.get("SEYAL_NAME_DENYLIST")
+    if not path:
+        return []
+    try:
+        lines = Path(path).read_text().splitlines()
+    except OSError:
+        return []
+    return [x.strip() for x in lines if x.strip() and not x.lstrip().startswith("#")]
 
 
 def listing(root):
@@ -418,11 +434,15 @@ def self_test():
         assert any("result-string shrank" in e for e in problems(root))
         (root / "docs/x.md").write_text("cd /Users/someone/proj\n")
         (root / "docs/y.md").write_text("see /Users/Shared/x\n")
-        (root / "crates/seyal-core/src/c.rs").write_text("// like Herdr\n")
+        (root / "crates/seyal-core/src/c.rs").write_text("// like Example Product\n")
+        deny = root / "denylist.txt"
+        deny.write_text("# private terms\nexample product\n")
+        os.environ["SEYAL_NAME_DENYLIST"] = str(deny)
         assert len(text_problems(root)) == 2, text_problems(root)
         (root / "docs/x.md").write_text("cd <repository>/proj\n")
         (root / "crates/seyal-core/src/c.rs").write_text("// like others\n")
         assert text_problems(root) == []
+        del os.environ["SEYAL_NAME_DENYLIST"]
         (root / "docs/rust-standards.md").write_text("no markers")
         assert len(problems(root)) == 3
     print("self-test ok: growth, shrinkage, a missing marker, code after cfg(test) items and noise are handled")

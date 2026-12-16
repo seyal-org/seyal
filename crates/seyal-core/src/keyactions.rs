@@ -1,4 +1,4 @@
-//! Actions behind the everyday keys (keys and mouse parity): font zoom, broadcast for a whole
+//! Actions behind the everyday keys (keys and mouse): font zoom, broadcast for a whole
 //! tab, scrolling by line/page/end, and jumping to the agent that wants a person. A client binds
 //! keys to these; nothing here is UI-only, so a script or agent can do the same.
 

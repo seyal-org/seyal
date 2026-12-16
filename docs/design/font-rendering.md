@@ -1,15 +1,15 @@
-# Font Rendering Parity — cmux vs Seyal
+# Font rendering quality
 
 ## Original rendering observation
-The comparison terminal showed sharper stroke edges. Seyal’s text appeared softer and approximately 1–2% taller per line.
+A native reference render showed sharper stroke edges. Seyal’s text appeared softer and approximately 1–2% taller per line.
 
-Both rendered with JetBrainsMono Nerd Font 16, Ghostty config.
+Both rendered with JetBrainsMono Nerd Font 16 and the same Ghostty-format config.
 
 ## Identified Rendering Factors
 
 ### 1. Cell Metrics Rounding
 **Current**: `line = ascent + descent + leading; cell_height = (line * line_height).round()`  
-**Ghostty approach**: Likely rounds ascent/descent/leading individually first, then sums  
+**Typical native approach**: Likely rounds ascent/descent/leading individually first, then sums  
 **Impact**: Can add 2-4% extra height if intermediate values round up  
 **Status**: Previous commit (adbb9b6) addressed this; verify if still issues remain
 
@@ -39,7 +39,7 @@ Both rendered with JetBrainsMono Nerd Font 16, Ghostty config.
 - Disable hinting and re-render (modify atlas.rs line 74-77)
 - Compare sharpness in before/after crops
 - Check if hinting is causing the "softer" appearance
-- Ghostty may use lighter hinting or no hinting
+- Native renderers may use lighter hinting or no hinting
 
 ### 4. Rasterization Format
 **Current**: `Format::Alpha` (8-bit grayscale coverage)  
@@ -53,12 +53,12 @@ Both rendered with JetBrainsMono Nerd Font 16, Ghostty config.
 
 ### 5. Text Gamma and Blending
 **Current**: sRGB→linear conversion in shader (instances.rs line 120-133)  
-**Ghostty approach**: May use text gamma correction for weight matching  
+**Typical native approach**: May use text gamma correction for weight matching  
 **Impact**: Dark-on-light text can appear thin, light-on-dark can appear thick without gamma
 
 **Testing methodology**:
 - Render light text on dark vs dark text on light backgrounds
-- Compare stroke weight between cmux and Seyal
+- Compare stroke weight between the reference render and Seyal
 - If asymmetrical, adjust gamma curve in shader fragment program
 
 ### 6. HiDPI Scale Handling
@@ -69,10 +69,10 @@ Both rendered with JetBrainsMono Nerd Font 16, Ghostty config.
 **Testing methodology**:
 - Render at scale 1, 2, 3 and compare physical pixel counts
 - Verify: glyph bitmap width at scale 2 ≈ 2× scale 1 width
-- Check if cmux uses same scaling approach
+- Check that the reference render uses the same scaling approach
 
 ### 7. Font-Thicken (macOS)
-**Ghostty**: May apply subtle weight boost on macOS for readability  
+**Native terminals**: May apply subtle weight boost on macOS for readability  
 **Impact**: Text appears slightly bolder  
 
 **Testing methodology**:
@@ -106,9 +106,9 @@ For each factor tested:
 6. Measure pixel dimensions if possible
 
 ### Success Criteria
-- Text sharpness matches cmux (crisp edges, not blurry)
+- Text sharpness is comparable to the reference render (crisp edges, not blurry)
 - Cell height matches expected value (no extra leading)
-- Text weight matches cmux (not too light or too heavy)
+- Text weight is comparable to the reference render (not too light or too heavy)
 - No visible distortion or misalignment
 
 ## Implementation Priority

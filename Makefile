@@ -54,7 +54,7 @@ check:
 	@$(ZIG) env LOCKED=1 sh scripts/check-independence.sh
 	@$(ZIG) cargo clippy --release --locked -p seyal-term --no-default-features -- -D warnings
 	@python3 -I scripts/supply-chain.py static
-	@python3 -I scripts/check-ci-parity.py --self-test >/dev/null && python3 -I scripts/check-ci-parity.py
+	@python3 -I scripts/check-ci-coverage.py --self-test >/dev/null && python3 -I scripts/check-ci-coverage.py
 	@python3 -I scripts/check-standards-counts.py --self-test >/dev/null && python3 -I scripts/check-standards-counts.py
 
 load-runs:

@@ -12,7 +12,7 @@ Use the issue and PR for evidence. Update `docs/status.md` only when product sta
 - Modules and bins over new crates. No speculative SDK/web/mobile/plugin packages. Stack (ADR-0001): wgpu + winit custom cell renderer + libghostty-vt. GPUI is not used.
 
 ## Rules
-- Build an original, coherent native terminal experience. Prioritize real customer workflows and the approved Seyal design over feature-count parity; do not copy another product's interface, code, assets or branding. Keep external product research private. Translate useful lessons into original requirements and verifiable outcomes.
+- Build an original, coherent native terminal experience. Prioritize real customer workflows and the approved Seyal design over feature count; do not copy another product's interface, code, assets or branding. Keep external product research private. Translate useful lessons into original requirements and verifiable outcomes.
 - No hardcoded assumptions about the user's environment (tool names, wrapper commands, fonts, shells, paths, themes, key bindings): every such list is data — a documented default plus a setting or manifest the user can extend or override, discovered from the system where possible (installed fonts, PATH, Ghostty config). Public users run different tools than the author.
 - Keep ordinary decisions in the PR. Write a short design note only for consequential changes to authority, compatibility or recovery. Preserve existing behavior or explain intentional changes.
 - Preserve real PTY behavior; terminal output, escapes, plugins, remote input are untrusted.

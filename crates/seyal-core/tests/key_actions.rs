@@ -1,4 +1,4 @@
-//! Keys and mouse parity: the actions behind font zoom, tab broadcast, scrolling and the jump.
+//! Keys and mouse: the actions behind font zoom, tab broadcast, scrolling and the jump.
 mod common;
 
 use serde_json::json;

@@ -2,14 +2,11 @@
 
 **Goal.** Supporting a new agent CLI is a data file plus recorded fixtures. No kind name in Rust.
 
-## Reference findings (Herdr fc0f99a, read-only source study)
-- Detection: one versioned TOML per agent (22), rules with priority, screen region, `contains`/`any`/
-  `not`/`line_regex`, aliases; one engine. Good model; we keep ours data-driven too.
-- Integration: closed enum of 17 targets, per-agent install/uninstall functions and result types,
-  per-agent hook script (sh/ps1/js/ts): ~12k lines of Rust (5k tests) + ~4.5k of scripts. Every script ends in the same socket report.
-- Hooks are trusted for state per agent/version only: Copilot, Droid, Qoder, Devin report session id
-  only, "state remains screen-detected because hooks do not cover every permission cancellation and
-  user interrupt". Claude/Codex hooks also report `transcript_path`.
+## Design constraints
+- Detection: one versioned TOML per agent, rules with priority, screen region, `contains`/`any`/
+  `not`/`line_regex`, aliases; one engine. Detection stays data-driven.
+- Integration: a closed enum of targets with per-agent install/uninstall code and hook scripts grows without bound. Every script ends in the same socket report, so one mechanism-based installer suffices.
+- Hooks are trusted for state per agent/version only: for some agents hooks report the session id only, because hooks do not cover every permission cancellation and user interrupt, so state stays screen-detected. Claude/Codex hooks also report `transcript_path`.
 - No file-change or worktree reporting from hooks.
 
 ## Today in Seyal (to be replaced)

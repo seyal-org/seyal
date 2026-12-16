@@ -1,6 +1,6 @@
 # Customer docs research
 
-Reviewed 2026-12-15. The inventory follows English product documentation routes from the [cmux docs index](https://cmux.com/llms.txt) and [Herdr TUI sitemap](https://herdr.dev/sitemap-0.xml), including their same-site documentation cross-links, preview guides, and linked release notes. It covers 155 fetched cmux routes and 45 fetched Herdr TUI routes, including the Herdr agent guide. The cmux index’s “How cmux Stays Responsive” entry returned 404. The [Herdr app guide](https://herdr.dev/guide/), [bundled agent guide](https://github.com/herdrdev/herdr-app/blob/master/defaults/AGENTS.md), [Core guide](https://herdr.dev/core/), and [mobile guide](https://herdr.dev/mobile/) cover the newer app separately. Marketing pages, translated duplicates, and gallery entries are outside the docs inventory.
+Reviewed 2026-12-15. The inventory covers the English public documentation workflows that users of agent-aware terminal workspaces need: getting started, layouts, agents, notifications, worktrees and review, headless operation, configuration and extension. Marketing pages, translated duplicates, and gallery entries are outside the inventory. Research sources are kept private.
 
 | Workflow | Seyal coverage |
 | --- | --- |
