@@ -360,6 +360,14 @@ impl App {
         self.workspace_name_caret += insertion.len();
     }
 
+    pub(super) fn run_palette_entry(&mut self, index: usize) {
+        if let Some(action) = self.filtered.get(index) {
+            let name = action["name"].as_str().unwrap_or("").to_owned();
+            let spec = action["params"].as_str().unwrap_or("{}").to_owned();
+            self.start_palette_action(name, &spec);
+        }
+    }
+
     pub(super) fn start_palette_action(&mut self, name: String, spec: &str) {
         match name.as_str() {
             "workspace.create" => return self.new_workspace(),

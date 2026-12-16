@@ -208,12 +208,20 @@ impl App {
                         action["name"]
                             .as_str()
                             .is_some_and(|name| name.starts_with(prefix))
-                            || prefix == "settings." && action["run"]["action"] == "settings.set"
+                            || prefix == "settings."
+                                && matches!(
+                                    action["run"]["action"].as_str(),
+                                    Some("settings.set" | "theme.apply")
+                                )
                     });
                 }
                 if prefix == "settings." {
-                    self.filtered
-                        .sort_by_key(|action| action["run"]["action"] != "settings.set");
+                    self.filtered.sort_by_key(|action| {
+                        !matches!(
+                            action["run"]["action"].as_str(),
+                            Some("settings.set" | "theme.apply")
+                        )
+                    });
                 }
                 self.selected = 0;
                 self.set_overlay(Overlay::Palette);
@@ -460,6 +468,22 @@ impl App {
         if self.overlay == Overlay::Confirm {
             self.confirm_click();
             return;
+        }
+        if self.overlay == Overlay::Palette && self.pending_action.is_none() {
+            let [_, _, width, height] = self.geometry().viewport;
+            let [x, y] = self.logical_pointer();
+            let (progress, opening) = self.popover_progress(Instant::now());
+            if opening
+                && let Some(index) = super::popover::palette_hit(
+                    self,
+                    width,
+                    height,
+                    [x, y + POPOVER_TRAVEL * (1.0 - progress)],
+                )
+            {
+                self.run_palette_entry(index);
+                return;
+            }
         }
         if self.begin_sidebar_drag() || self.activate_toolbar_at_pointer() {
             return;

@@ -388,11 +388,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             } else if key.eq_ignore_ascii_case("Approval") {
                 app.set_overlay(Overlay::Attention);
             } else if key.eq_ignore_ascii_case("Enter") && app.overlay == Overlay::Palette {
-                if let Some(action) = app.filtered.get(app.selected) {
-                    let name = action["name"].as_str().unwrap_or("").to_owned();
-                    let spec = action["params"].as_str().unwrap_or("{}").to_owned();
-                    app.start_palette_action(name, &spec);
-                }
+                app.run_palette_entry(app.selected);
             } else if key.eq_ignore_ascii_case("CopyMode") {
                 app.copy_mode = true;
                 app.force_dirty = true;

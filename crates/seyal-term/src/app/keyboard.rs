@@ -697,10 +697,8 @@ impl App {
                 WinitKey::Named(NamedKey::Enter) => {
                     if self.pending_action.is_some() {
                         self.accept_param_field();
-                    } else if let Some(a) = self.filtered.get(self.selected) {
-                        let name = a["name"].as_str().unwrap_or("").to_owned();
-                        let spec = a["params"].as_str().unwrap_or("{}").to_owned();
-                        self.start_palette_action(name, &spec);
+                    } else {
+                        self.run_palette_entry(self.selected);
                     }
                 }
                 WinitKey::Named(NamedKey::ArrowDown) => {

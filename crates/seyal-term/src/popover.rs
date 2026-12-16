@@ -28,16 +28,14 @@ struct Colors {
 
 impl Colors {
     fn for_app(app: &App) -> Self {
-        let bg = app.current_theme.background;
-        let light =
-            299 * u32::from(bg.0) + 587 * u32::from(bg.1) + 114 * u32::from(bg.2) >= 128_000;
-        if light {
+        let chrome = app.chrome_colors();
+        if !chrome.dark {
             Self {
-                surface: [251, 252, 254, 255],
-                border: [220, 225, 232, 255],
-                inset: [238, 241, 246, 255],
-                primary: [29, 36, 48, 255],
-                muted: [82, 95, 114, 255],
+                surface: chrome.surface,
+                border: chrome.border,
+                inset: chrome.canvas,
+                primary: chrome.text,
+                muted: chrome.muted,
                 blue: [29, 94, 195, 255],
                 on_blue: [255; 4],
                 on_blue_muted: [226, 239, 255, 255],
@@ -47,11 +45,11 @@ impl Colors {
             }
         } else {
             Self {
-                surface: [40, 43, 52, 255],
-                border: [62, 65, 75, 255],
-                inset: [29, 31, 38, 255],
-                primary: [238, 240, 245, 255],
-                muted: [158, 166, 182, 255],
+                surface: chrome.surface,
+                border: chrome.border,
+                inset: chrome.canvas,
+                primary: chrome.text,
+                muted: chrome.muted,
                 blue: [125, 177, 250, 255],
                 on_blue: [18, 31, 50, 255],
                 on_blue_muted: [31, 49, 75, 255],
@@ -250,18 +248,42 @@ fn row_color(scene: &mut UiScene, rect: UiRect, selected: bool, colors: &Colors)
     }
 }
 
-fn draw_palette(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
-    const TOP: f32 = 76.0;
-    const FOOT: f32 = 28.0;
-    let capacity = row_capacity(height, TOP + FOOT, 10);
+const PALETTE_TOP: f32 = 76.0;
+const PALETTE_FOOT: f32 = 28.0;
+
+fn palette_layout(app: &App, width: f32, height: f32) -> (Panel, usize, usize, f32) {
+    let capacity = row_capacity(height, PALETTE_TOP + PALETTE_FOOT, 10);
     let (first, count) = palette_window(app.filtered.len(), app.selected, capacity);
     let visible = if app.filtered.is_empty() {
         capacity.min(1)
     } else {
         count
     };
-    let bottom = TOP + visible as f32 * ROW;
-    let panel = Panel::centered(width, height, 640.0, bottom + FOOT);
+    let bottom = PALETTE_TOP + visible as f32 * ROW;
+    (
+        Panel::centered(width, height, 640.0, bottom + PALETTE_FOOT),
+        first,
+        count,
+        bottom,
+    )
+}
+
+pub(super) fn palette_hit(
+    app: &App,
+    width: f32,
+    height: f32,
+    pointer: super::scene::Point,
+) -> Option<usize> {
+    let (panel, first, count, _) = palette_layout(app, width, height);
+    (0..count)
+        .find(|index| {
+            super::scene::contains(panel.band(PALETTE_TOP + *index as f32 * ROW, ROW), pointer)
+        })
+        .map(|index| first + index)
+}
+
+fn draw_palette(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
+    let (panel, first, count, bottom) = palette_layout(app, width, height);
     panel.draw(scene, colors);
     heading(scene, panel.band(0.0, 25.0), "Actions", colors);
     input(
@@ -272,10 +294,10 @@ fn draw_palette(app: &App, scene: &mut UiScene, width: f32, height: f32, colors:
         "Filter actions…",
         colors,
     );
-    if app.filtered.is_empty() && visible > 0 {
+    if app.filtered.is_empty() && bottom > PALETTE_TOP {
         text(
             scene,
-            inset(panel.band(TOP, ROW), GUTTER, 0.0),
+            inset(panel.band(PALETTE_TOP, ROW), GUTTER, 0.0),
             "No matching actions",
             colors.muted,
             13.0,
@@ -283,7 +305,7 @@ fn draw_palette(app: &App, scene: &mut UiScene, width: f32, height: f32, colors:
         );
     }
     for (index, action) in app.filtered.iter().enumerate().skip(first).take(count) {
-        let rect = panel.band(TOP + (index - first) as f32 * ROW, ROW);
+        let rect = panel.band(PALETTE_TOP + (index - first) as f32 * ROW, ROW);
         let selected = index == app.selected;
         let primary = row_color(scene, rect, selected, colors);
         let muted = if selected {
@@ -297,7 +319,10 @@ fn draw_palette(app: &App, scene: &mut UiScene, width: f32, height: f32, colors:
         } else {
             0.0
         };
-        let setting_preset = action["run"]["action"] == "settings.set";
+        let setting_preset = matches!(
+            action["run"]["action"].as_str(),
+            Some("settings.set" | "theme.apply")
+        );
         let name_width = if setting_preset {
             (label[2] - hint).max(0.0)
         } else {
