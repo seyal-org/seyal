@@ -398,11 +398,12 @@ impl Raster<'_> {
             ellipsize_middle: text.ellipsize_middle,
         };
         // Shaping depends only on the key (the face is fixed per renderer), so a rebuild with
-        // unchanged text reuses it. Caret text changes on every keystroke and is shaped fresh.
+        // unchanged text reuses it. Caret text changes on every keystroke and long lines are
+        // unbounded in size; both are shaped fresh.
         let mut uncached;
-        let entry = if caret_text {
+        let entry = if caret_text || line.len() > ShapeCache::MAX_LINE {
             uncached = ShapedText {
-                buffer: shape_line(self.fonts, &attrs, size, width, &key, true),
+                buffer: shape_line(self.fonts, &attrs, size, width, &key, caret_text),
                 natural: None,
             };
             &mut uncached
@@ -536,6 +537,9 @@ struct ShapeCache {
 
 impl ShapeCache {
     const CAPACITY: usize = 1024;
+    /// Longer lines (an agent's long command in an approval, say) are shaped fresh: with the
+    /// entry cap alone, many long untrusted strings could hold a lot of memory.
+    const MAX_LINE: usize = 256;
 
     fn entry(&mut self, key: ShapeKey, shape: impl FnOnce() -> ShapedText) -> &mut ShapedText {
         if !self.entries.contains_key(&key) && self.entries.len() >= Self::CAPACITY {
