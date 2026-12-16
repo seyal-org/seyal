@@ -72,6 +72,37 @@ impl Version {
         (version.day >= 1 && version.day <= days).then_some(version)
     }
 
+    /// The UTC calendar date of a Unix time (days since 1970-01-01, civil-from-days).
+    fn from_unix(seconds: u64) -> Option<Self> {
+        let days = i64::try_from(seconds / 86_400).ok()? + 719_468;
+        let era = days.div_euclid(146_097);
+        let day_of_era = days.rem_euclid(146_097);
+        let year_of_era =
+            (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+        let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+        let shifted_month = (5 * day_of_year + 2) / 153;
+        let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+        let month = if shifted_month < 10 {
+            shifted_month + 3
+        } else {
+            shifted_month - 9
+        };
+        let year = year_of_era + era * 400 + i64::from(month <= 2);
+        Some(Self {
+            year: u16::try_from(year).ok()?,
+            month: u8::try_from(month).ok()?,
+            day: u8::try_from(day).ok()?,
+        })
+    }
+
+    /// Today's date in UTC, or None when the clock is unusable.
+    fn today() -> Option<Self> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        Self::from_unix(now.as_secs())
+    }
+
     /// The release this binary was built as, from `SEYAL_RELEASE` at build time. A development
     /// build has none, and then no comparison is made.
     pub(super) fn running() -> Option<Self> {
@@ -121,6 +152,13 @@ impl Fetch for Http {
             .timeout_global(Some(TIMEOUT))
             .http_status_as_error(false)
             .https_only(true)
+            // The system's TLS and trust store: no bundled crypto or root list.
+            .tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .provider(ureq::tls::TlsProvider::NativeTls)
+                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                    .build(),
+            )
             .build()
             .into();
         let mut response = agent
@@ -199,33 +237,96 @@ pub(super) fn check(
     Ok(Notice { latest, running })
 }
 
+/// Whether the automatic check has not run today. An unreadable or future date counts as not run,
+/// so a bad stored value never switches the check off for good.
+pub(super) fn due(last_check: &str, today: Version) -> bool {
+    Version::parse(last_check) != Some(today)
+}
+
 /// The reply of a finished check, in the shape the window and `--ctl` read.
-pub(super) fn reply(result: Result<Notice, Error>) -> Value {
-    match result {
+pub(super) fn reply(result: Result<Notice, Error>, automatic: bool) -> Value {
+    let mut value = match result {
         Ok(notice) => json!({"newer": notice.newer(), "text": notice.text()}),
         Err(error) => {
             json!({"error": {"code": "update_check_failed", "message": error.to_string()}})
         }
-    }
+    };
+    value["automatic"] = json!(automatic);
+    value
+}
+
+/// `seyal-term --ctl update.latest ['{"source":"https://…"}']`: the same check from a script or an
+/// agent. Core's `--ctl` makes no network calls, so Term answers this one itself. Returns the
+/// printed reply and whether the check succeeded (the exit status).
+pub(super) fn ctl(fetch: &dyn Fetch, params: Option<&str>) -> (Value, bool) {
+    let parsed: Result<Value, _> = params.map_or(Ok(json!({})), serde_json::from_str);
+    let source = match &parsed {
+        Ok(value) => value["source"]
+            .as_str()
+            .unwrap_or(DEFAULT_SOURCE)
+            .to_owned(),
+        Err(_) => {
+            let error =
+                json!({"code": "invalid_params", "message": "params must be a JSON object"});
+            return (json!({"error": error}), false);
+        }
+    };
+    let value = reply(check(fetch, &source, Version::running()), false);
+    let ok = value.get("error").is_none();
+    (value, ok)
 }
 
 impl App {
     /// Starts a check off the UI thread; the answer arrives as `ActionComplete`.
     pub(super) fn start_update_check(&mut self) {
+        self.begin_update_check(false);
+    }
+
+    /// On start: if the user turned `update.auto_check` on and it has not run today, check once.
+    /// The day is recorded first, so a slow or failing check is not retried on every start. It
+    /// only ever shows the banner for a newer release; nothing else is said.
+    pub(super) fn start_automatic_update_check(&mut self) {
+        if self.proxy.is_none() || self.snapshot_mode {
+            return;
+        }
+        let setting =
+            |app: &Self, key: &str| app.call("settings.get", json!({"key": key}))["value"].clone();
+        if setting(self, "update.auto_check") != true {
+            return;
+        }
+        let Some(today) = Version::today() else {
+            return;
+        };
+        if !due(
+            setting(self, "update.last_check").as_str().unwrap_or(""),
+            today,
+        ) {
+            return;
+        }
+        self.call(
+            "settings.set",
+            json!({"key": "update.last_check", "value": today.to_string()}),
+        );
+        self.begin_update_check(true);
+    }
+
+    fn begin_update_check(&mut self, automatic: bool) {
         let source = self.update_source();
         let Some(proxy) = self.proxy.clone() else {
-            let value = reply(check(&Http, &source, Version::running()));
+            let value = reply(check(&Http, &source, Version::running()), automatic);
             self.after_action(ACTION, &value);
             return;
         };
-        self.toast("Checking for updates…");
+        if !automatic {
+            self.toast("Checking for updates…");
+        }
         let spawned = std::thread::Builder::new()
             .name("update-check".into())
             .spawn(move || {
-                let value = reply(check(&Http, &source, Version::running()));
+                let value = reply(check(&Http, &source, Version::running()), automatic);
                 let _ = proxy.send_event(UserEvent::ActionComplete(ACTION.to_owned(), value));
             });
-        if spawned.is_err() {
+        if spawned.is_err() && !automatic {
             self.toast("Could not start the update check");
         }
     }
@@ -246,6 +347,9 @@ impl App {
             self.update_notice = value["text"].as_str().map(str::to_owned);
         } else if value.get("error").is_none() {
             self.update_notice = None;
+        }
+        if value["automatic"] == true {
+            return;
         }
         match (value["text"].as_str(), value["error"]["message"].as_str()) {
             (Some(text), _) => self.toast(text),
@@ -405,6 +509,55 @@ mod tests {
             assert_eq!(check(&fake, source, None).unwrap_err(), Error::BadSource);
         }
         assert!(fake.1.borrow().is_empty(), "nothing was requested");
+    }
+
+    #[test]
+    fn unix_time_maps_to_the_utc_calendar_date() {
+        let date = |seconds| Version::from_unix(seconds).map(|v| v.to_string());
+        assert_eq!(date(0).as_deref(), Some("1970.01.01"));
+        assert_eq!(date(86_399).as_deref(), Some("1970.01.01"));
+        assert_eq!(date(86_400).as_deref(), Some("1970.01.02"));
+        assert_eq!(date(951_782_400).as_deref(), Some("2000.02.29"));
+        assert_eq!(date(1_798_675_200).as_deref(), Some("2026.12.31"));
+        assert_eq!(date(1_798_675_199).as_deref(), Some("2026.12.30"));
+    }
+
+    #[test]
+    fn the_automatic_check_is_due_once_a_day_and_survives_a_bad_stored_date() {
+        let today = v("2026.12.16");
+        assert!(due("", today));
+        assert!(due("garbage", today));
+        assert!(due("2026.12.15", today));
+        assert!(
+            due("2027.01.01", today),
+            "a date in the future is not 'ran today'"
+        );
+        assert!(!due("2026.12.16", today));
+    }
+
+    #[test]
+    fn ctl_answers_with_the_same_reply_and_an_exit_status() {
+        let fake = Fake::answering(r#"{"tag_name":"v2026.12.20"}"#);
+        let (value, ok) = ctl(&fake, None);
+        assert!(ok);
+        assert!(value["text"].is_string());
+        assert_eq!(*fake.1.borrow(), [DEFAULT_SOURCE]);
+
+        let (_, ok) = ctl(&fake, Some(r#"{"source":"https://example.test/latest"}"#));
+        assert!(ok);
+        assert_eq!(fake.1.borrow()[1], "https://example.test/latest");
+
+        let (value, ok) = ctl(&fake, Some(r#"{"source":"http://example.test"}"#));
+        assert!(!ok);
+        assert_eq!(value["error"]["code"], "update_check_failed");
+        let (value, ok) = ctl(&fake, Some("not json"));
+        assert!(!ok);
+        assert_eq!(value["error"]["code"], "invalid_params");
+        assert_eq!(
+            fake.1.borrow().len(),
+            2,
+            "a bad address or params asks nothing"
+        );
     }
 
     #[test]

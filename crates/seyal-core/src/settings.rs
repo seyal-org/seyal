@@ -465,6 +465,24 @@ pub const DEFS: &[Def] = &[
         description: "Latest automatic Claude and Codex MCP registration result",
     },
     Def {
+        key: "update.auto_check",
+        kind: Kind::Bool,
+        default: || json!(false),
+        description: "At most once a day on start, look for a newer Seyal release (one request to the release source, no identifier sent). Off unless you turn it on; \"update: check for updates\" in the palette checks on request",
+    },
+    Def {
+        key: "update.release_source",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "https address of the latest-release document the update check reads. Empty uses the project's GitHub releases (see docs/config.md)",
+    },
+    Def {
+        key: "update.last_check",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "UTC date (YYYY.MM.DD) of the latest automatic update check; it keeps the check to once a day",
+    },
+    Def {
         key: "browser.executable",
         kind: Kind::Text,
         default: || json!(""),

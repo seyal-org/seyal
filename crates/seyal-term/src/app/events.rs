@@ -98,6 +98,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             });
         }
+        self.start_automatic_update_check();
         #[cfg(feature = "embedded")]
         if self
             .rt
