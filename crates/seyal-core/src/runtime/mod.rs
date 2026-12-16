@@ -456,6 +456,7 @@ impl Runtime {
                 tick = tick.wrapping_add(1);
                 if tick.is_multiple_of(5) {
                     runtime.track_agent_states();
+                    crate::events::alerts::release_due(&runtime);
                 }
                 // Probed here, with no lock held, so session creation never starts the process.
                 if tick.is_multiple_of(100) {

@@ -413,6 +413,17 @@ impl Session {
         (child, foreground)
     }
 
+    /// Whether the shell this session started is at its prompt with no foreground job, as its own
+    /// prompt marks say. Without shell integration the phase is unknown and this is false, so it
+    /// is only ever evidence that a program in the pane has ended.
+    pub(crate) fn shell_at_prompt(&self) -> bool {
+        let (phase, exit) = self.process_evidence();
+        let (child, foreground) = self.pids();
+        exit.is_none()
+            && matches!(phase, ShellPhase::Prompt | ShellPhase::Completed(_))
+            && foreground.is_some_and(|g| u32::try_from(g).ok() == child)
+    }
+
     /// Command phase from the same publication as the latest screen, and any reaped child exit.
     pub(crate) fn process_evidence(&self) -> (ShellPhase, Option<u32>) {
         let state = self.shared.0.locked();

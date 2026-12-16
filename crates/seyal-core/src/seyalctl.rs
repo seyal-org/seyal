@@ -379,15 +379,14 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             let Some(m) = crate::hooks::map_event(kind, event, &payload) else {
                 return Ok(());
             };
-            let mut c = connect(&socket);
+            // The hook runs before the agent's dialog: a stuck daemon must not hold it up, and
+            // nothing is printed (some agents put a hook's output in front of the model).
+            let mut c = connect_with(&socket, Some(HOOK_REPLY_TIMEOUT));
             return match c.call(
                 "pane.report",
                 serde_json::json!({"pane": pane, "state": m.state, "wait": m.wait}),
             ) {
-                Ok(v) => {
-                    println!("{v}");
-                    Ok(())
-                }
+                Ok(_) => Ok(()),
                 Err(e) => {
                     let msg = e.to_string();
                     eprintln!("{msg}");
@@ -493,7 +492,15 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
     }
 }
 
+/// How long `agent hook` waits for the daemon to answer.
+const HOOK_REPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 fn connect(socket: &std::path::Path) -> Client {
+    connect_with(socket, None)
+}
+
+/// `connect`, with a fixed reply timeout from the first call on (`None`: the client's default).
+fn connect_with(socket: &std::path::Path, reply: Option<std::time::Duration>) -> Client {
     let mut c = Client::connect(socket).unwrap_or_else(|e| {
         eprintln!(
             "cannot reach seyald at {}: {e} (start it with `seyald`)",
@@ -501,6 +508,9 @@ fn connect(socket: &std::path::Path) -> Client {
         );
         std::process::exit(3)
     });
+    if reply.is_some() {
+        let _ = c.set_reply_timeout(reply);
+    }
     // Inside a pane: the pane's own token limits this connection to that pane and session.
     if let Some(token) = std::env::var_os("SEYAL_PANE_TOKEN").and_then(|t| t.into_string().ok())
         && let Err(e) = c.call("core.auth", serde_json::json!({"token": token}))

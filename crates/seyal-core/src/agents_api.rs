@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use crate::{
     agent::{
-        Agent, Lifetime, Report, Source, State, WaitIn, command_for, observe, resolve, resolve_at,
-        resume_command, valid_name, wait_for,
+        Agent, Lifetime, Limits, Report, Source, State, WaitIn, command_for, observe, resolve,
+        resolve_at, resume_command, valid_name, wait_for,
     },
     engine::api::{Key, KeyPress, Mods},
     runtime::{CallResult, Runtime, err, params, screen_text},
@@ -95,6 +95,15 @@ struct Rep {
 }
 
 impl Runtime {
+    /// How long reports last now: the report TTL and the ceiling for a pending approval.
+    pub(crate) fn report_limits(&self) -> Limits {
+        let secs = self.setting_int("agent.wait_max_secs").clamp(60, 86_400) as u64;
+        Limits {
+            ttl: report_ttl(),
+            wait_max: Duration::from_secs(secs),
+        }
+    }
+
     fn agent_session_report(
         &self,
         name: &str,
@@ -122,12 +131,15 @@ impl Runtime {
         let (sid, report) = self.agent_session_report(name, expected)?;
         let snap = self.get(&sid)?.snapshot();
         let text = screen_text(&snap.screen);
-        let (now, ttl) = (Instant::now(), report_ttl());
-        let (st, src) = resolve_at(report.as_ref(), observe(&text), snap.exited, ttl, now);
+        let (now, lim) = (Instant::now(), self.report_limits());
+        // A shell back at its prompt (known from its own prompt marks) means the agent in the
+        // pane is gone, so whatever it last reported no longer holds.
+        let report = report.filter(|_| !self.get(&sid).is_ok_and(|s| s.shell_at_prompt()));
+        let (st, src) = resolve_at(report.as_ref(), observe(&text), snap.exited, lim, now);
         let wait = if snap.exited {
             None
         } else {
-            wait_for(report.as_ref(), st, src, now, ttl)
+            wait_for(report.as_ref(), st, src, now, lim)
         };
         let kind = wait.as_ref().map(|w| w.kind);
         let mut a = self.agents.locked();
@@ -192,7 +204,7 @@ impl Runtime {
         // A pending approval or question stays fresh past the TTL (see `Report::is_fresh`).
         v["report"] = match &ag.report {
             Some(r) => json!({"state": r.state, "seq": r.seq, "age_secs": r.at.elapsed().as_secs(),
-                "stale": !r.is_fresh(Instant::now(), report_ttl()), "ttl_secs": report_ttl().as_secs(),
+                "stale": !r.is_fresh(Instant::now(), self.report_limits()), "ttl_secs": report_ttl().as_secs(),
                 "wait": r.wait.as_ref().map(|w| w.to_json(r.at.elapsed().as_millis() as u64))}),
             None => Value::Null,
         };
@@ -263,7 +275,7 @@ impl Runtime {
             } else {
                 observe(&text)
             };
-            let (st, src) = resolve(report.as_ref(), observed, snap.exited, report_ttl());
+            let (st, src) = resolve(report.as_ref(), observed, snap.exited, self.report_limits());
             let fresh_observation =
                 snap.generation > previous_generation && observed != previous_observed;
             previous_generation = snap.generation;

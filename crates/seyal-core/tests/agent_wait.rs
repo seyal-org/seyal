@@ -361,3 +361,217 @@ fn ok_start(rt: &Arc<Runtime>) {
     )
     .unwrap();
 }
+
+#[test]
+fn hooks_that_end_a_wait_clear_it_and_an_idle_row_keeps_background_in_wait() {
+    let (rt, sock) = start();
+    let pane = new_pane(&rt);
+    let run = |kind: &str, event: &str, payload: Value| {
+        let (code, text) = hook(&sock, &pane, kind, event, payload.to_string().as_bytes());
+        assert_eq!(code, 0, "{kind} {event}: {text}");
+    };
+    let blocked = |rt: &Arc<Runtime>| agent(rt, &pane).unwrap()["state"] == "blocked";
+    for (kind, event, payload) in [
+        ("claude", "Interrupt", json!({})),
+        ("claude", "SessionEnd", json!({})),
+        ("codex", "Interrupt", json!({})),
+        ("codex", "SessionEnd", json!({})),
+        (
+            "claude",
+            "Notification",
+            json!({"notification_type": "elicitation_response"}),
+        ),
+        (
+            "claude",
+            "Notification",
+            json!({"notification_type": "elicitation_complete"}),
+        ),
+    ] {
+        run("claude", "PermissionRequest", json!({"tool_name": "Bash"}));
+        assert!(blocked(&rt), "{kind} {event}");
+        run(kind, event, payload);
+        let a = agent(&rt, &pane).unwrap();
+        assert_ne!(a["state"], "blocked", "{kind} {event} did not end the wait");
+        assert!(a["wait"].is_null(), "{kind} {event}: {a}");
+    }
+    // Elicitation answers mean the agent is working again.
+    assert_eq!(agent(&rt, &pane).unwrap()["state"], "working");
+
+    // Background work: the old `process_status` field stays idle; the new information is in `wait`.
+    run(
+        "claude",
+        "Stop",
+        json!({"background_tasks": [{"type": "bash", "status": "running"}]}),
+    );
+    let s = rt.call("panel.state", json!({})).unwrap();
+    let row = s["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["pane"] == pane.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(row["process_status"], "idle");
+    assert_eq!(row["agent"]["wait"]["kind"], "background");
+}
+
+#[test]
+fn a_shell_back_at_its_prompt_ends_a_pending_approval() {
+    let (rt, _) = start();
+    // The pane's own shell marks (OSC 133) say whether a program is running in it.
+    let start_agent = |name: &str, mark: &str| {
+        let script = format!("printf '\\033]133;{mark}\\007READY-{name}\\n'; sleep 60");
+        rt.call(
+            "agent.start",
+            json!({"name": name, "kind": "standin", "placement": "tab", "argv": ["/bin/sh", "-c", script]}),
+        )
+        .unwrap();
+        rt.call(
+            "agent.report",
+            json!({"agent": name, "state": "blocked", "wait": {"kind": "approval", "detail": "Bash"}}),
+        )
+        .unwrap();
+    };
+    start_agent("running", "C");
+    start_agent("atprompt", "A");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let g = rt.call("agent.get", json!({"agent": "atprompt"})).unwrap();
+        if g["state"] != "blocked" {
+            assert!(g["wait"].is_null(), "{g}");
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "still blocked at its prompt: {g}"
+        );
+        thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // The agent whose program is running in the shell keeps its approval (its screen has been
+    // printed, so its marks were read before this look).
+    let g = rt.call("agent.get", json!({"agent": "running"})).unwrap();
+    assert!(g["text"].as_str().unwrap().contains("READY-running"), "{g}");
+    assert_eq!(
+        (g["state"].as_str(), g["wait"]["kind"].as_str()),
+        (Some("blocked"), Some("approval"))
+    );
+}
+
+#[test]
+fn a_reported_approval_alerts_only_after_the_grace_and_not_if_answered_first() {
+    let (rt, sock) = start();
+    let (quick, slow) = (new_pane(&rt), new_pane(&rt));
+    let alerts = |rt: &Arc<Runtime>| {
+        rt.call("alert.list", json!({})).unwrap()["alerts"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let run = |pane: &str, event: &str, payload: Value| {
+        let (code, text) = hook(&sock, pane, "claude", event, payload.to_string().as_bytes());
+        assert_eq!(code, 0, "{text}");
+    };
+    // Answered at once: never alerts, though the state was blocked for a moment.
+    run(&quick, "PermissionRequest", json!({"tool_name": "Bash"}));
+    assert_eq!(agent(&rt, &quick).unwrap()["state"], "blocked");
+    run(&quick, "Interrupt", json!({}));
+    assert_eq!(agent(&rt, &quick).unwrap()["state"], "idle");
+    assert!(alerts(&rt).is_empty(), "{:?}", alerts(&rt));
+    // Left waiting: the alert comes after the grace (a lower bound; the tick delivers it).
+    let begun = std::time::Instant::now();
+    run(&slow, "PermissionRequest", json!({"tool_name": "Bash"}));
+    assert_eq!(agent(&rt, &slow).unwrap()["state"], "blocked");
+    assert!(alerts(&rt).is_empty(), "alerted with no grace");
+    let deadline = begun + std::time::Duration::from_secs(30);
+    let got = loop {
+        let a = alerts(&rt);
+        if !a.is_empty() {
+            break a;
+        }
+        assert!(std::time::Instant::now() < deadline, "never alerted");
+        thread::sleep(std::time::Duration::from_millis(100));
+    };
+    assert!(
+        begun.elapsed() >= std::time::Duration::from_secs(5),
+        "{:?}",
+        begun.elapsed()
+    );
+    assert_eq!((got.len(), got[0]["kind"].as_str()), (1, Some("request")));
+}
+
+#[test]
+fn a_hook_with_no_daemon_or_a_stuck_one_fails_fast_and_prints_nothing() {
+    let dir = std::env::temp_dir().join(format!("syhook-fail-{}", std::process::id()));
+    let _ = common::remove_own(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let ctl = |sock: &std::path::Path| {
+        let begun = std::time::Instant::now();
+        let o = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+            .env("SEYAL_SOCKET", sock)
+            .env("SEYAL_PANE", "p1")
+            .env_remove("SEYAL_PANE_TOKEN")
+            .args(["agent", "hook", "claude", "PermissionRequest"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        (o, begun.elapsed())
+    };
+    // No daemon: an error on stderr, nothing on stdout, and the installed command still exits 0.
+    let absent = dir.join("none.sock");
+    let (o, _) = ctl(&absent);
+    assert_ne!(o.status.code(), Some(0));
+    assert!(o.stdout.is_empty());
+    let installed = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(format!(
+            "SEYAL_CLI='{}' SEYAL_SOCKET='{}' SEYAL_PANE=p1 sh -c '[ -z \"$SEYAL_CLI\" ] || \"$SEYAL_CLI\" agent hook claude PermissionRequest >/dev/null 2>&1 || true'",
+            env!("CARGO_BIN_EXE_seyalctl"),
+            absent.display()
+        ))
+        .stdin(Stdio::null())
+        .status()
+        .unwrap();
+    assert_eq!(installed.code(), Some(0));
+    // A daemon that accepts and never answers: the hook gives up in seconds, not two minutes.
+    let stuck = dir.join("stuck.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&stuck).unwrap();
+    let held = thread::spawn(move || {
+        let conns: Vec<_> = listener.incoming().take(1).collect();
+        thread::sleep(std::time::Duration::from_secs(20));
+        drop(conns);
+    });
+    let (o, took) = ctl(&stuck);
+    assert_ne!(o.status.code(), Some(0));
+    assert!(o.stdout.is_empty());
+    assert!(took < std::time::Duration::from_secs(15), "{took:?}");
+    drop(held);
+}
+
+#[test]
+fn the_ceiling_is_a_validated_setting_and_a_zero_background_count_is_refused() {
+    let (rt, _) = start();
+    assert_eq!(
+        rt.call("settings.get", json!({"key": "agent.wait_max_secs"}))
+            .unwrap()["value"],
+        900
+    );
+    for bad in [json!(59), json!(86_401), json!("long")] {
+        assert!(
+            rt.call(
+                "settings.set",
+                json!({"key": "agent.wait_max_secs", "value": bad})
+            )
+            .is_err()
+        );
+    }
+    rt.call(
+        "settings.set",
+        json!({"key": "agent.wait_max_secs", "value": 600}),
+    )
+    .unwrap();
+    ok_start(&rt);
+    let e = rt
+        .call("agent.report", json!({"agent": "w", "state": "idle", "wait": {"kind": "background", "background": {"count": 0, "types": []}}}))
+        .unwrap_err();
+    assert_eq!(e.code, "invalid_params");
+}

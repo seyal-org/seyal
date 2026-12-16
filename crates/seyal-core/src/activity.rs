@@ -376,8 +376,10 @@ impl Runtime {
     /// longer exist are dropped.
     pub(crate) fn track_agent_states(self: &Arc<Self>) {
         self.poll_reports();
-        let ttl = crate::agents_api::report_ttl();
-        let live: Vec<(String, String, Option<Instant>)> = self
+        let lim = self.report_limits();
+        /// (when the agent's report was made, whether it no longer counts)
+        type Aged = Option<(Instant, bool)>;
+        let live: Vec<(String, String, Aged)> = self
             .agents
             .locked()
             .values()
@@ -385,17 +387,19 @@ impl Runtime {
                 (
                     a.name.clone(),
                     a.session.clone(),
-                    a.report.as_ref().map(|r| r.at),
+                    a.report
+                        .as_ref()
+                        .map(|r| (r.at, !r.is_fresh(Instant::now(), lim))),
                 )
             })
             .collect();
-        for (name, session, report_at) in &live {
+        for (name, session, report) in &live {
             let Ok(s) = self.get(session) else { continue };
             let now = Obs {
                 session: session.clone(),
                 generation: s.generation(),
-                report_at: *report_at,
-                report_expired: report_at.is_some_and(|t| t.elapsed() > ttl),
+                report_at: report.map(|r| r.0),
+                report_expired: report.is_some_and(|r| r.1),
                 exited: s.has_exited(),
             };
             let changed = self

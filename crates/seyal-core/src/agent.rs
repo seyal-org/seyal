@@ -151,6 +151,14 @@ impl WaitIn {
                 "background belongs to a wait of kind background",
             ));
         }
+        if self.kind == WaitKind::Background
+            && self.background.as_ref().is_some_and(|b| b.count == 0)
+        {
+            return Err(crate::runtime::err(
+                "invalid_params",
+                "a background wait needs a count of at least 1",
+            ));
+        }
         let clean = |s: &str, max: usize| {
             let wide = crate::agents::sanitize(s, 1024, false);
             crate::agents::sanitize(&mask(&wide), max, false)
@@ -301,14 +309,24 @@ pub struct Report {
     pub wait: Option<Wait>,
 }
 
+/// How long reports last: `ttl` for any report, `wait_max` for a pending approval or question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub ttl: Duration,
+    pub wait_max: Duration,
+}
+
 impl Report {
-    /// Whether this report still decides the state at `now`. A report expires after `ttl` so an
-    /// agent that crashed cannot show "working" for ever. A pending approval or question is the
-    /// exception: nothing the agent could send later would be missing, because the next thing it
-    /// reports (or its exit) replaces it, so it stays until then.
-    pub fn is_fresh(&self, now: Instant, ttl: Duration) -> bool {
-        now.saturating_duration_since(self.at) <= ttl
-            || (self.state == State::Blocked
+    /// Whether this report still decides the state at `now`. A report expires after `lim.ttl`
+    /// so an agent that crashed cannot show "working" for ever. A pending approval or question
+    /// lasts longer, up to `lim.wait_max`: the agent may take minutes to answer it, but nothing
+    /// tells us when it was answered or abandoned (an interrupt, a quit and an answered dialog
+    /// each leave it unchanged unless a hook reports them), so the stickiness is always bounded.
+    pub fn is_fresh(&self, now: Instant, lim: Limits) -> bool {
+        let age = now.saturating_duration_since(self.at);
+        age <= lim.ttl
+            || (age <= lim.wait_max
+                && self.state == State::Blocked
                 && self
                     .wait
                     .as_ref()
@@ -322,9 +340,9 @@ pub fn resolve(
     report: Option<&Report>,
     observed: State,
     exited: bool,
-    ttl: Duration,
+    lim: Limits,
 ) -> (State, Source) {
-    resolve_at(report, observed, exited, ttl, Instant::now())
+    resolve_at(report, observed, exited, lim, Instant::now())
 }
 
 /// `resolve` at a given time, so tests need not sleep.
@@ -332,7 +350,7 @@ pub fn resolve_at(
     report: Option<&Report>,
     observed: State,
     exited: bool,
-    ttl: Duration,
+    lim: Limits,
     now: Instant,
 ) -> (State, Source) {
     if exited {
@@ -342,7 +360,7 @@ pub fn resolve_at(
         return (State::Blocked, Source::Observed);
     }
     match report {
-        Some(r) if r.is_fresh(now, ttl) => (r.state, Source::Reported),
+        Some(r) if r.is_fresh(now, lim) => (r.state, Source::Reported),
         _ => (observed, Source::Observed),
     }
 }
@@ -355,10 +373,10 @@ pub fn wait_for(
     state: State,
     source: Source,
     now: Instant,
-    ttl: Duration,
+    lim: Limits,
 ) -> Option<Wait> {
     let reported = report
-        .filter(|r| r.is_fresh(now, ttl) && r.state == state)
+        .filter(|r| r.is_fresh(now, lim) && r.state == state)
         .and_then(|r| r.wait.clone())
         .filter(|w| Wait::fits(w.kind, state));
     if reported.is_some() {
@@ -446,7 +464,7 @@ mod tests {
             at: Instant::now(),
             wait: None,
         };
-        let ttl = Duration::from_secs(30);
+        let ttl = limits(30);
         assert_eq!(
             resolve(Some(&r), State::Idle, false, ttl),
             (State::Working, Source::Reported)
@@ -466,6 +484,48 @@ mod tests {
         assert_eq!(
             resolve(Some(&stale), State::Idle, false, ttl),
             (State::Idle, Source::Observed)
+        );
+    }
+
+    fn limits(ttl_secs: u64) -> Limits {
+        Limits {
+            ttl: Duration::from_secs(ttl_secs),
+            wait_max: Duration::from_secs(900),
+        }
+    }
+
+    /// A pending approval or question sticks, but only up to the ceiling, then the screen
+    /// decides again: an interrupt, a quit or an answered dialog that nothing reported cannot
+    /// leave "needs you" showing for ever.
+    #[test]
+    fn a_pending_wait_is_bounded_by_the_ceiling() {
+        let (lim, now) = (limits(120), Instant::now());
+        let ago = |secs| now - Duration::from_secs(secs);
+        for kind in [WaitKind::Approval, WaitKind::Input] {
+            let r = |secs| report(State::Blocked, Some(kind), ago(secs));
+            assert_eq!(
+                resolve_at(Some(&r(899)), State::Idle, false, lim, now).0,
+                State::Blocked
+            );
+            assert_eq!(
+                resolve_at(Some(&r(900)), State::Idle, false, lim, now).0,
+                State::Blocked
+            );
+            assert_eq!(
+                resolve_at(Some(&r(901)), State::Idle, false, lim, now),
+                (State::Idle, Source::Observed)
+            );
+            assert!(wait_for(Some(&r(901)), State::Idle, Source::Observed, now, lim).is_none());
+        }
+        // A shorter ceiling is honoured; it never shortens below the plain TTL.
+        let short = Limits {
+            wait_max: Duration::from_secs(60),
+            ..lim
+        };
+        let r = report(State::Blocked, Some(WaitKind::Approval), ago(100));
+        assert_eq!(
+            resolve_at(Some(&r), State::Idle, false, short, now).0,
+            State::Blocked
         );
     }
 
@@ -492,11 +552,11 @@ mod tests {
     /// The clock is injected: `now` is a fixed instant and reports are dated before it.
     #[test]
     fn a_pending_approval_outlives_the_ttl_but_working_and_background_do_not() {
-        let ttl = Duration::from_secs(120);
+        let ttl = limits(120);
         let now = Instant::now();
         let ago = |secs| now - Duration::from_secs(secs);
         for kind in [WaitKind::Approval, WaitKind::Input] {
-            let old = report(State::Blocked, Some(kind), ago(3600));
+            let old = report(State::Blocked, Some(kind), ago(600));
             assert_eq!(
                 resolve_at(Some(&old), State::Idle, false, ttl, now),
                 (State::Blocked, Source::Reported)
@@ -534,7 +594,7 @@ mod tests {
             resolve_at(Some(&next), State::Idle, false, ttl, now),
             (State::Working, Source::Reported)
         );
-        let old = report(State::Blocked, Some(WaitKind::Approval), ago(3600));
+        let old = report(State::Blocked, Some(WaitKind::Approval), ago(600));
         assert_eq!(
             resolve_at(Some(&old), State::Idle, true, ttl, now),
             (State::Done, Source::Observed)
@@ -543,7 +603,7 @@ mod tests {
 
     #[test]
     fn a_wait_comes_from_the_report_or_is_a_low_confidence_observed_guess() {
-        let (ttl, now) = (Duration::from_secs(120), Instant::now());
+        let (ttl, now) = (limits(120), Instant::now());
         let r = report(State::Blocked, Some(WaitKind::Approval), now);
         let w = wait_for(Some(&r), State::Blocked, Source::Observed, now, ttl).unwrap();
         assert_eq!((w.kind, w.source), (WaitKind::Approval, Source::Reported));

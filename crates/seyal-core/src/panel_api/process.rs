@@ -65,7 +65,8 @@ pub(super) fn status(
                     ("blocked", Some("approval")) => "approval",
                     ("blocked", _) => "awaiting_input",
                     ("done", _) => "completed",
-                    ("idle", Some("background")) => "background",
+                    // Background work is in the row's `wait`; this old field stays `idle` so a
+                    // client that predates waits still shows the agent as idle.
                     ("idle", _) => "idle",
                     _ => return None,
                 },
@@ -103,7 +104,7 @@ mod tests {
             ("blocked", Some("input"), "awaiting_input"),
             ("blocked", Some("approval"), "approval"),
             ("idle", None, "idle"),
-            ("idle", Some("background"), "background"),
+            ("idle", Some("background"), "idle"),
             ("working", None, "working"),
             ("done", None, "completed"),
         ] {

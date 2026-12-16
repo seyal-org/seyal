@@ -24,9 +24,16 @@
 - `agent.state` is emitted when the pair (state, wait kind) changes, so approval turning into a
   question is announced. `state` stays as it was for clients that ignore `wait`.
 - `agent.wait` is unchanged: `idle` with background work still counts as settled.
-- A pending approval or question stays until the agent reports something else or exits. Other
-  reports (working, background) expire after the report TTL (120 s by default)
-  so a crashed agent does not show "working" for ever.
+- Any report expires after the report TTL (120 s by default), so a crashed agent does not show
+  "working" for ever. A pending approval or question lasts longer, up to the ceiling
+  `agent.wait_max_secs` (default 900, range 60 to 86400), because a person may take minutes to
+  answer. It is not forever: nothing reports an answered dialog unless a hook does. It ends
+  sooner when the agent reports anything else (see the hook table), when the pane's shell is
+  seen back at its prompt (only where the shell sends prompt marks; otherwise unknown and not
+  used), or when the agent exits. `agent.wait` uses the same rule, so it returns at once for a
+  pending approval (blocked is a settled target) and stops doing so when the claim lapses.
+- Alerts and outbound notices for a hook-reported approval wait about 6 s and are dropped if the
+  agent has moved on (a quick answer, an auto-allow). The state and `agent.state` are immediate.
 
 ## Reporting a wait
 
@@ -45,14 +52,22 @@ table in `crates/seyal-core/src/hooks.rs` maps it. An event with no row changes 
 | claude | `Notification` `permission_prompt` | blocked, approval |
 | claude | `Notification` `elicitation_dialog`, `elicitation_url_dialog` | blocked, input |
 | claude | `Notification` `idle_prompt` | idle |
+| claude | `Notification` `elicitation_response`, `elicitation_complete` | working |
 | claude | `Notification`, any other type (for example `auth_success`) | no change |
 | claude, codex | `PermissionRequest` | blocked, approval (`detail` = `tool_name`) |
 | claude | `Stop` with unfinished `background_tasks` | idle, background (count, types) |
 | claude, codex | `Stop` otherwise | idle |
+| claude, codex | `Interrupt` (the user ends a turn; no `Stop` follows) | idle |
+| claude, codex | `SessionEnd` (the agent quits to the shell) | idle |
 
 Installing again upgrades an older install in place; uninstall removes only our entries.
 `integration.hook_install` (report-file hooks) uses `PermissionRequest` for blocked and removes the
 old `Notification` entry.
+
+After an upgrade, hooks installed by an older Seyal keep working as they did, but an older
+`$SEYAL_CLI` does not know `agent hook` and fails silently (the hook ends in `|| true`): update
+the CLI and reinstall the hooks. Codex marks changed hooks for review and skips them until you
+trust them again with `/hooks`.
 
 ## What cannot be detected
 
@@ -66,3 +81,14 @@ old `Notification` entry.
   never more than a low-confidence `input`.
 - Hook event names and payloads are the agents' own and can change; unknown types and events are
   ignored, not guessed.
+- When an approval is answered and the agent keeps working. `PermissionRequest` fires before the
+  dialog and nothing reports the answer (a `PostToolUse` hook would, at the cost of a process per
+  tool call; it is not installed). The wait ends at the agent's next report, `Stop`, `Interrupt`
+  or `SessionEnd`, or at the ceiling, so it can show for a while after it was answered.
+- A `PermissionRequest` also fires when a user hook auto-allows or auto-denies; the wait then
+  lasts until one of the above.
+- An agent that was killed or crashed back to the shell in a pane whose shell sends no prompt
+  marks: only the ceiling ends the wait.
+- The `background_tasks` field of Claude's `Stop` payload and the exact `Interrupt` and
+  `SessionEnd` payloads follow the agents' published hook documentation and were not checked
+  against a live agent.

@@ -46,6 +46,8 @@ const KINDS: &[Kind] = &[
             ("Notification", HOOK),
             ("PermissionRequest", HOOK),
             ("Stop", HOOK),
+            ("Interrupt", HOOK),
+            ("SessionEnd", HOOK),
             ("SubagentStart", "subagent start"),
             ("SubagentStop", "subagent stop"),
         ],
@@ -57,6 +59,8 @@ const KINDS: &[Kind] = &[
             ("UserPromptSubmit", "working"),
             ("PermissionRequest", HOOK),
             ("Stop", HOOK),
+            ("Interrupt", HOOK),
+            ("SessionEnd", HOOK),
         ],
     },
 ];
@@ -66,6 +70,8 @@ const KINDS: &[Kind] = &[
 enum Out {
     /// Blocked, waiting for this kind of answer. `detail` names the payload field to show.
     Blocked(WaitKind, Option<&'static str>),
+    /// The agent is working again (a question was answered).
+    Working,
     /// The turn is over. With `background`, the payload field listing tasks that may still run.
     Idle { background: Option<&'static str> },
 }
@@ -96,6 +102,16 @@ const RULES: &[Rule] = &[
         )),
         out: Out::Blocked(WaitKind::Input, None),
     },
+    // A dialog was answered or dismissed: the agent carries on.
+    Rule {
+        agent: "claude",
+        event: "Notification",
+        when: Some((
+            "notification_type",
+            &["elicitation_response", "elicitation_complete"],
+        )),
+        out: Out::Working,
+    },
     // The turn is over and the agent waits for the next prompt.
     Rule {
         agent: "claude",
@@ -116,6 +132,32 @@ const RULES: &[Rule] = &[
         out: Out::Idle {
             background: Some("background_tasks"),
         },
+    },
+    // A user interrupt ends the turn without a Stop, and the session ending leaves the pane at
+    // its shell: either way nothing is pending any more.
+    Rule {
+        agent: "claude",
+        event: "Interrupt",
+        when: None,
+        out: Out::Idle { background: None },
+    },
+    Rule {
+        agent: "claude",
+        event: "SessionEnd",
+        when: None,
+        out: Out::Idle { background: None },
+    },
+    Rule {
+        agent: "codex",
+        event: "Interrupt",
+        when: None,
+        out: Out::Idle { background: None },
+    },
+    Rule {
+        agent: "codex",
+        event: "SessionEnd",
+        when: None,
+        out: Out::Idle { background: None },
     },
     Rule {
         agent: "codex",
@@ -165,6 +207,10 @@ pub fn map_event(agent: &str, event: &str, payload: &Value) -> Option<Mapped> {
             })
     })?;
     Some(match rule.out {
+        Out::Working => Mapped {
+            state: State::Working,
+            wait: None,
+        },
         Out::Blocked(kind, detail) => Mapped {
             state: State::Blocked,
             wait: Some(wait_json(
@@ -513,6 +559,10 @@ mod tests {
         }
         // The turn is over: idle, with no wait.
         assert_eq!(note("idle_prompt"), Some((State::Idle, None)));
+        // A dialog that was answered or dismissed: the agent is working again.
+        for ty in ["elicitation_response", "elicitation_complete"] {
+            assert_eq!(note(ty), Some((State::Working, None)), "{ty}");
+        }
         // Everything else says nothing about state.
         for ty in ["auth_success", "something_new", ""] {
             assert_eq!(note(ty), None, "{ty}");
@@ -800,24 +850,25 @@ mod tests {
     }
 
     #[test]
-    fn installed_files_are_owner_only() {
+    fn installed_files_are_owner_only_and_an_existing_mode_is_kept() {
         use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         let h = tmp("mode");
         go(&h, "claude", true, true);
-        let mode = std::fs::metadata(h.join(".claude/settings.json"))
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o077, 0, "{mode:o}");
-        // An existing file keeps the owner's choice of mode.
-        let f = h.join(".codex/hooks.json");
-        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-        std::fs::write(&f, "{}").unwrap();
-        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
-        go(&h, "codex", true, true);
-        assert_eq!(
-            std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
+        assert_eq!(mode(&h.join(".claude/settings.json")) & 0o077, 0);
+        // An existing file keeps the owner's own choice, whatever it is.
+        for (file, agent, preset) in [
+            (".codex/hooks.json", "codex", 0o644),
+            (".codex/hooks.json", "codex", 0o600),
+        ] {
+            let f = h.join(file);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(&f, "{}").unwrap();
+            std::fs::set_permissions(&f, std::fs::Permissions::from_mode(preset)).unwrap();
+            go(&h, agent, true, true);
+            assert_eq!(mode(&f), preset);
+            go(&h, agent, false, true);
+            assert_eq!(mode(&f), preset);
+        }
     }
 }

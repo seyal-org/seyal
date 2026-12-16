@@ -577,6 +577,12 @@ pub const DEFS: &[Def] = &[
         description: "How long a reported agent state overrides observation",
     },
     Def {
+        key: "agent.wait_max_secs",
+        kind: Kind::Int(60, 86_400),
+        default: || json!(900),
+        description: "The longest a reported approval or question keeps an agent blocked when no hook reports it answered",
+    },
+    Def {
         key: "agent.human_grace_secs",
         kind: Kind::Int(0, 60),
         default: || json!(3),
