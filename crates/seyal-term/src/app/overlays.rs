@@ -39,7 +39,7 @@ impl App {
         self.set_overlay(Overlay::None);
         self.overlay = Overlay::None;
         self.popover_transition = None;
-        let mut tab = json!({"name":"Terminal"});
+        let mut tab = json!({});
         if self.snapshot_mode {
             tab["argv"] = json!(["/bin/sh", "-i"]);
         }
@@ -67,21 +67,83 @@ impl App {
         self.ask_sidebar_name("workspace.rename", "name", json!({"workspace":id}), name);
     }
 
-    pub(super) fn rename_pane_at(&mut self, id: &str) {
-        let Some(title) = self.panels.navigator.iter().find_map(|row| match row {
-            panels::NavigatorRow::Pane(pane) if pane.id == id => Some(pane.title.clone()),
-            _ => None,
-        }) else {
+    pub(super) fn change_workspace_color(&mut self, id: &str) {
+        let Some(workspace) = self.last_layout["model"]["workspaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|workspace| workspace["id"] == id)
+        else {
             return;
         };
-        let title = self.last_layout["model"]["panes"]
+        let initial = workspace["color"].as_str().unwrap_or_default().to_owned();
+        let mut params = json!({"workspace":id,"color":""});
+        if self.saves_portable_preferences("workspace.defaults") {
+            params["config"] = json!(true);
+        }
+        self.ask_sidebar_name("workspace.defaults", "color", params, initial);
+        self.param_fields[0].optional = true;
+    }
+
+    pub(super) fn rename_pane_at(&mut self, id: &str) {
+        let Some(pane) = self.last_layout["model"]["panes"]
             .as_array()
             .into_iter()
             .flatten()
             .find(|pane| pane["id"] == id)
-            .and_then(|pane| pane["title_override"].as_str())
-            .map_or(title, str::to_owned);
+        else {
+            return;
+        };
+        let title = pane["title_override"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| {
+                self.panels.navigator.iter().find_map(|row| match row {
+                    panels::NavigatorRow::Pane(pane) if pane.id == id => Some(pane.title.clone()),
+                    _ => None,
+                })
+            })
+            .or_else(|| {
+                pane["title"]
+                    .as_str()
+                    .filter(|title| *title != id)
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "Terminal".into());
         self.ask_sidebar_name("pane.title", "title", json!({"pane":id}), title);
+    }
+
+    pub(super) fn rename_tab_at(&mut self, id: &str) {
+        let Some((index, tab)) = self.last_layout["model"]["workspaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|workspace| {
+                workspace["tabs"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+            })
+            .find(|(_, tab)| tab["id"] == id)
+        else {
+            return;
+        };
+        let title = tabstrip::tab_title(tab, index);
+        self.ask_sidebar_name("tab.rename", "name", json!({"tab":id}), title);
+    }
+
+    pub(super) fn rename_focused(&mut self, action: &str, params: &Value) -> bool {
+        if !params.is_null() && !params.as_object().is_some_and(|params| params.is_empty()) {
+            return false;
+        }
+        match action {
+            "workspace.rename" => self.rename_workspace_prompt(),
+            "tab.rename" => self.rename_tab_at(&self.tab.clone()),
+            "pane.title" => self.rename_pane_at(&self.focused.clone()),
+            _ => return false,
+        }
+        true
     }
 
     #[cfg(test)]
@@ -108,17 +170,43 @@ impl App {
     }
     pub(super) fn renaming_sidebar_item(&self) -> bool {
         self.overlay == Overlay::Palette
-            && (self.pending_action.as_deref() == Some("workspace.rename")
-                || self.pending_action.as_deref() == Some("pane.title")
-                    && self.param_values.contains_key("pane")
-                    && self.param_fields.len() == 1)
+            && self.param_fields.len() == 1
+            && match self.pending_action.as_deref() {
+                Some("workspace.rename") => self.param_values.contains_key("workspace"),
+                Some("workspace.defaults") => self.editing_workspace_color(),
+                Some("tab.rename") => self.param_values.contains_key("tab"),
+                Some("pane.title") => self.param_values.contains_key("pane"),
+                _ => false,
+            }
+    }
+
+    pub(super) fn editing_workspace_color(&self) -> bool {
+        self.pending_action.as_deref() == Some("workspace.defaults")
+            && self
+                .param_fields
+                .first()
+                .is_some_and(|field| field.name == "color")
+            && self.param_values.contains_key("workspace")
+    }
+
+    pub(super) fn sidebar_edit_can_apply(&self) -> bool {
+        let value = self.query.trim();
+        if self.editing_workspace_color() {
+            value.is_empty() || appearance::hex_color(value).is_some()
+        } else {
+            !value.is_empty()
+        }
     }
 
     pub(super) fn sidebar_rename_labels(&self) -> (&'static str, &'static str) {
-        if self.pending_action.as_deref() == Some("pane.title") {
-            ("Rename Pane", "Pane name")
-        } else {
-            ("Rename Workspace", "Workspace name")
+        match self.pending_action.as_deref() {
+            Some("workspace.defaults") => (
+                "Change Workspace Color",
+                "Hex color (#RRGGBB). Leave blank to reset.",
+            ),
+            Some("pane.title") => ("Rename Pane", "Pane name"),
+            Some("tab.rename") => ("Rename Tab", "Tab name"),
+            _ => ("Rename Workspace", "Workspace name"),
         }
     }
 
@@ -139,7 +227,7 @@ impl App {
 
     pub(super) fn finish_workspace_rename(&mut self, accept: bool) {
         if accept {
-            if self.query.trim().is_empty() {
+            if !self.sidebar_edit_can_apply() {
                 self.selected = 0;
                 self.force_dirty = true;
                 self.sync();
@@ -272,10 +360,21 @@ impl App {
         self.workspace_name_caret += insertion.len();
     }
 
+    pub(super) fn run_palette_entry(&mut self, index: usize) {
+        if let Some(action) = self.filtered.get(index) {
+            let name = action["name"].as_str().unwrap_or("").to_owned();
+            let spec = action["params"].as_str().unwrap_or("{}").to_owned();
+            self.start_palette_action(name, &spec);
+        }
+    }
+
     pub(super) fn start_palette_action(&mut self, name: String, spec: &str) {
         match name.as_str() {
             "workspace.create" => return self.new_workspace(),
-            "workspace.rename" => return self.rename_workspace_prompt(),
+            "workspace.rename" | "tab.rename" | "pane.title" => {
+                self.rename_focused(&name, &Value::Null);
+                return;
+            }
             "workspace.close" => {
                 return self.confirm_action(
                     "workspace.close",
@@ -466,7 +565,18 @@ impl App {
         }
         if self.param_index >= self.param_fields.len() {
             if let Some(name) = self.pending_action.take() {
-                let values = Value::Object(std::mem::take(&mut self.param_values));
+                let mut values = Value::Object(std::mem::take(&mut self.param_values));
+                // Saving a visual setting from the UI follows the same path as a preset.
+                if matches!(name.as_str(), "settings.set" | "settings.reset")
+                    && values["client"].is_null()
+                    && values["config"].is_null()
+                    && self.saves_portable_preferences(&name)
+                    && values["key"].as_str().is_some_and(|key| {
+                        self.call("settings.get", json!({"key":key}))["portable"] == true
+                    })
+                {
+                    values["config"] = json!(true);
+                }
                 let values = agent_ui::shape_params(&name, values);
                 self.launch_action(name, values);
             }

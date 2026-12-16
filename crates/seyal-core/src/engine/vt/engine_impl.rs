@@ -334,9 +334,26 @@ impl Engine for VtEngine {
         for (slot, colour) in palette.0.iter_mut().zip(theme.ansi) {
             *slot = c(colour);
         }
+        let mut preserve = PaletteMask::new();
+        for (&index, &colour) in theme.palette.indexed.range(16..) {
+            let index = PaletteIndex(index);
+            palette.set(index, c(colour));
+            preserve.set(index);
+        }
+        let background = c(theme.background);
+        let foreground = c(theme.foreground);
+        if theme.palette.generate {
+            palette = Palette::generate(
+                Some(&palette),
+                Some(&preserve),
+                background,
+                foreground,
+                theme.palette.harmonious,
+            );
+        }
         self.terminal
-            .set_default_fg_color(Some(c(theme.foreground)))?
-            .set_default_bg_color(Some(c(theme.background)))?
+            .set_default_fg_color(Some(foreground))?
+            .set_default_bg_color(Some(background))?
             .set_default_cursor_color(Some(c(theme.cursor)))?
             .set_default_color_palette(Some(palette))?;
         // The snapshot keeps the old palette until something else changes.

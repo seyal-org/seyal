@@ -5,7 +5,13 @@ use super::*;
 impl Runtime {
     pub(super) fn modes_arms(self: &Arc<Self>, method: &str, p: Value) -> Result<Flow, ErrorBody> {
         let out = match method {
-            "layout.get" => return answer(Self::layout_json(&self.model.locked())),
+            "layout.get" => {
+                let mut layout = Self::layout_json(&self.model.locked());
+                if let Some(workspaces) = layout["model"]["workspaces"].as_array_mut() {
+                    self.apply_workspace_color_view(workspaces);
+                }
+                return answer(layout);
+            }
             "layout.template.cycle" => {
                 #[derive(Deserialize)]
                 struct A {

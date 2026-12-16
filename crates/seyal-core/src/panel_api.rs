@@ -1,9 +1,10 @@
 //! Accessors for the window's information panels: what the sidebar lists (a row per pane with
-//! its folder, git branch and agent) and the pager pane that shows one file's diff. Both are
+//! its folder, git branch, foreground process and agent) and the pager pane that shows one file's diff. Both are
 //! built from existing actions and observed state; nothing here is a claim.
 
 use crate::sync::LockExt;
 use std::{
+    collections::{HashMap, HashSet},
     io::Write,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
@@ -14,14 +15,17 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
+    activity::process_snapshot,
     proto::ErrorBody,
     runtime::{ActionSpec, CallResult, Runtime, err, params},
 };
 
+mod process;
+
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "panel.state",
-        description: "What the sidebar shows: a row per pane of the active workspace (folder, git branch, agent state with whether it was observed or claimed), the focused pane's directory and repository, and the activity view. The process table is read only when processes is true, or when omitted and the sidebar is shown",
+        description: "Rows for panes in workspace and tab order, the focused pane, and activity. Each row may have a foreground process label and a separate lifecycle status with a source. processes:false skips process-table inspection; by default background processes are included while the sidebar is shown",
         scope: "read",
         params: "{processes?}",
     },
@@ -43,7 +47,6 @@ pub(crate) fn handles(m: &str) -> bool {
     SPECS.iter().any(|s| s.name == m)
 }
 
-const MAX_ROWS: usize = 100;
 /// Longest diff text handed to the pager.
 const MAX_VIEW: usize = 1 << 20;
 
@@ -190,76 +193,151 @@ impl Runtime {
     }
 
     fn panel_state(self: &Arc<Self>, a: StateArgs) -> CallResult {
-        let (focus, tab, tab_ids) = {
+        let (focus, tab, active_workspace, pane_ids) = {
             let m = self.model.locked();
             let ws = m.workspaces.get(m.active_workspace);
             let tab = ws.and_then(|w| w.tabs.get(w.active_tab));
-            let mut ids: Vec<(String, String, String)> = Vec::new();
-            for w in ws.into_iter() {
+            let mut ids = Vec::new();
+            for w in &m.workspaces {
                 for t in &w.tabs {
                     let mut panes = Vec::new();
                     if let Some(r) = &t.root {
                         r.panes(&mut panes);
                     }
                     for pane in panes {
-                        ids.push((pane, t.id.clone(), t.name.clone()));
+                        ids.push((pane, t.id.clone(), t.name.clone(), w.id.clone()));
                     }
                 }
             }
             (
                 tab.and_then(|t| t.focus.clone()),
                 tab.map(|t| t.id.clone()),
+                ws.map(|w| w.id.clone()),
                 ids,
             )
         };
         let titles = self.pane_titles(None)?;
+        let by_pane: HashMap<_, _> = titles
+            .iter()
+            .filter_map(|t| Some((t["pane"].as_str()?, t)))
+            .collect();
+        let remote_sessions: HashSet<_> = self
+            .st
+            .meta
+            .locked()
+            .iter()
+            .filter(|(_, metadata)| metadata.host.is_some())
+            .map(|(session, _)| session.clone())
+            .collect();
         let agents = self
             .call("agent.list", json!({}))
             .ok()
             .and_then(|v| v.as_array().cloned())
             .unwrap_or_default();
-        let mut rows = Vec::new();
-        for (pane, tab_id, tab_name) in tab_ids.into_iter().take(MAX_ROWS) {
-            let Some(t) = titles.iter().find(|t| t["pane"] == pane) else {
+        let agents_by_location: HashMap<_, _> = agents
+            .iter()
+            .filter_map(|a| Some(((a["pane"].as_str()?, a["session"].as_str()?), a)))
+            .collect();
+        let approvals = self.panes_awaiting_approval();
+        let inspect = a.processes.unwrap_or(true);
+        let background = a
+            .processes
+            .unwrap_or_else(|| self.setting_str("ui.sidebar") != "hidden");
+        let snapshot = (inspect && (!pane_ids.is_empty() || background))
+            .then(process_snapshot)
+            .flatten();
+        let table = snapshot.as_ref().map(|rows| rows.as_slice());
+        let members = std::cell::OnceCell::new();
+        let mut repositories = HashMap::new();
+        let mut rows = Vec::with_capacity(pane_ids.len());
+        for (pane, tab_id, tab_name, workspace) in pane_ids {
+            let Some(t) = by_pane.get(pane.as_str()) else {
                 continue;
             };
             // What the shell reported, else (for a local program) where its process is.
             let sid = t["session"].as_str().unwrap_or("");
-            let remote = self
-                .st
-                .meta
-                .locked()
-                .get(sid)
-                .is_some_and(|m| m.host.is_some());
+            let remote = remote_sessions.contains(sid);
+            let session = self.session(sid);
             // Only the process-verified directory is trusted to find a repository (SEC-F19-01):
             // what the shell reports is output, so a program could point this at any clone.
-            let verified = self
-                .session(sid)
+            let verified = session
+                .as_ref()
                 .filter(|_| !remote)
-                .and_then(|s| crate::runtime::state::verified_cwd(&s));
+                .and_then(|s| crate::runtime::state::verified_cwd(s));
             let cwd = verified
                 .clone()
                 .or_else(|| t["cwd"].as_str().map(String::from));
-            let repo = verified.as_deref().and_then(|c| repo_of(Path::new(c)));
+            let repo = if let Some(path) =
+                verified.filter(|_| active_workspace.as_deref() == Some(workspace.as_str()))
+            {
+                repositories
+                    .entry(path.clone())
+                    .or_insert_with(|| repo_of(Path::new(&path)))
+                    .as_ref()
+            } else {
+                None
+            };
             let folder = cwd
                 .as_deref()
                 .and_then(|c| Path::new(c).file_name())
                 .map(|n| n.to_string_lossy().into_owned());
-            let agent = agents.iter().find(|a| a["pane"] == pane).map(|a| {
+            let pane_agent = agents_by_location.get(&(pane.as_str(), sid)).copied();
+            let agent = pane_agent.map(|a| {
                 json!({"agent": a["agent"], "state": a["state"], "source": a["source"],
                     "message": a["reported_message"], "state_secs": a["state_secs"]})
             });
-            rows.push(json!({"pane": pane, "session": t["session"], "tab": tab_id, "tab_name": tab_name,
+            let mut row = json!({"pane": pane, "session": t["session"], "workspace": workspace,
+                "tab": tab_id, "tab_name": tab_name,
                 "title": t["title"], "cwd": cwd, "folder": folder,
                 "repo": repo.as_ref().map(|(r, _)| r.display().to_string()),
                 "branch": repo.as_ref().map(|(_, b)| b), "focused": focus.as_deref() == Some(pane.as_str()),
-                "agent": agent}));
+                "agent": agent});
+            if let Some(session) = session {
+                let (child, foreground) = if remote { (None, None) } else { session.pids() };
+                if inspect
+                    && let Some(name) = foreground
+                        .and_then(|group| {
+                            process::foreground_name(group, || {
+                                members
+                                    .get_or_init(|| {
+                                        process::foreground_members(
+                                            table
+                                                .into_iter()
+                                                .flatten()
+                                                .filter(|row| {
+                                                    row.pgid > 0 && !row.stat.starts_with('Z')
+                                                })
+                                                .map(|row| (row.pgid, row.pid)),
+                                        )
+                                    })
+                                    .get(&group)
+                                    .copied()
+                            })
+                        })
+                        .map(|name| crate::activity::plain(&name, 120))
+                        .filter(|name| !name.trim().is_empty())
+                {
+                    row["process"] = json!(name);
+                }
+                let (shell, exit) = session.process_evidence();
+                let foreground_job =
+                    foreground.is_some_and(|group| u32::try_from(group).ok() != child);
+                let approval = !approvals.is_empty() && approvals.contains(&(pane, sid.to_owned()));
+                if let Some((status, source)) = process::status(
+                    shell,
+                    exit.filter(|_| !remote),
+                    foreground_job,
+                    pane_agent,
+                    approval,
+                ) {
+                    row["process_status"] = json!(status);
+                    row["process_status_source"] = json!(source);
+                }
+            }
+            rows.push(row);
         }
         let focused = rows.iter().find(|r| r["focused"] == true).cloned();
-        let processes = a
-            .processes
-            .unwrap_or_else(|| self.setting_str("ui.sidebar") != "hidden");
-        let activity = self.activity_view(&agents, processes);
+        let activity = self.activity_view_with_table(&agents, background.then_some(table));
         Ok(json!({"tab": tab, "focused": focused, "rows": rows, "activity": activity}))
     }
 

@@ -103,6 +103,7 @@ runtime_modules! {
     pub mod themes;
     pub mod untargeted;
     pub mod userconfig;
+    mod userconfig_edit;
     pub mod vcs;
     mod vcs_api;
     pub mod work;

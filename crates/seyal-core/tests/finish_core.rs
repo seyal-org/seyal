@@ -1672,7 +1672,7 @@ fn themes_save_preview_revert_apply_and_follow_the_appearance() {
     let _ = common::remove_own(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let r = Runtime::with_state(Some(dir.join("layout.json")));
-    let text = fixtures().remove(0).1;
+    let text = fixtures().remove(1).1 + "palette = 0xff=#123456\n";
     let saved = ok(
         &r,
         "theme.import",
@@ -1700,10 +1700,7 @@ fn themes_save_preview_revert_apply_and_follow_the_appearance() {
     let before = ok(&r, "theme.resolve", json!({}))["theme"].clone();
     ok(&r, "theme.preview", json!({"name": "ocean"}));
     assert!(events(&r, "theme.preview").len() == 1);
-    assert_eq!(
-        ok(&r, "theme.resolve", json!({}))["theme"]["background"],
-        json!([0x11, 0x22, 0x33])
-    );
+    assert_eq!(ok(&r, "theme.resolve", json!({}))["theme"], saved["theme"]);
     assert_eq!(
         ok(&r, "settings.get", json!({"key": "term.theme"}))["value"],
         "auto",
@@ -3968,7 +3965,7 @@ fn sidebar_rows_follow_templates_and_interface_options_are_client_scoped_and_val
             rows["width"].as_i64(),
             rows["text_size"].as_i64()
         ),
-        (Some("expanded"), Some(28), Some(13))
+        (Some("expanded"), Some(32), Some(12))
     );
     let list = rows["rows"].as_array().unwrap();
     assert!(
@@ -4024,7 +4021,7 @@ fn sidebar_rows_follow_templates_and_interface_options_are_client_scoped_and_val
     );
     assert_eq!(
         ok(&r, "sidebar.rows", json!({}))["text_size"],
-        13,
+        12,
         "another client is unaffected"
     );
     ok(
@@ -4038,11 +4035,10 @@ fn sidebar_rows_follow_templates_and_interface_options_are_client_scoped_and_val
         json!({"key": "ui.pinch_zoom", "value": true}),
     );
     assert_eq!(ok(&r, "sidebar.rows", json!({}))["swipe"], "tabs");
-    assert_eq!(
-        ok(&r, "settings.list", json!({"section": "ui"}))
-            .as_array()
-            .unwrap()
-            .len(),
-        7
-    );
+    let options = ok(&r, "settings.list", json!({"section": "ui"}));
+    let options = options.as_array().unwrap();
+    assert!(options.iter().all(|option| option["section"] == "ui"));
+    for key in ["ui.sidebar_mode", "ui.appearance", "ui.pane_header"] {
+        assert!(options.iter().any(|option| option["key"] == key), "{key}");
+    }
 }

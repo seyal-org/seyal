@@ -167,9 +167,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "theme.apply",
-        "Make a built-in or saved theme the chosen theme",
+        "Make a built-in or saved theme the chosen theme. Save a built-in, automatic or shell choice in TOML with config:true.",
         "control",
-        "{name}",
+        "{name, config?:bool}",
     ),
     spec(
         "theme.resolve",
@@ -550,50 +550,8 @@ impl Runtime {
 /// `cd`, so nothing legitimate needs it. `None` when the process's directory cannot be read.
 /// This is the only directory to decide where to run, read or save anything.
 pub fn verified_cwd(s: &crate::session::Session) -> Option<String> {
-    let actual = std::fs::canonicalize(process_cwd(s.pids().0?)?).ok()?;
+    let actual = std::fs::canonicalize(crate::platform::process::cwd(s.pids().0?)?).ok()?;
     Some(actual.to_string_lossy().into_owned())
-}
-
-#[cfg(target_os = "linux")]
-fn process_cwd(pid: u32) -> Option<String> {
-    std::fs::read_link(format!("/proc/{pid}/cwd"))
-        .ok()
-        .map(|p| p.to_string_lossy().into_owned())
-}
-
-#[cfg(target_os = "macos")]
-fn process_cwd(pid: u32) -> Option<String> {
-    // SAFETY: an all-zero proc_vnodepathinfo is a valid value (integers and byte arrays only).
-    let mut info: libc::proc_vnodepathinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_vnodepathinfo>() as libc::c_int;
-    // SAFETY: proc_pidinfo writes at most `size` bytes through the pointer, and `info` is a live
-    // local of exactly that size.
-    let n = unsafe {
-        libc::proc_pidinfo(
-            pid as libc::c_int,
-            libc::PROC_PIDVNODEPATHINFO,
-            0,
-            (&raw mut info).cast(),
-            size,
-        )
-    };
-    if n != size {
-        return None;
-    }
-    let bytes: Vec<u8> = info
-        .pvi_cdir
-        .vip_path
-        .iter()
-        .flatten()
-        .take_while(|&&c| c != 0)
-        .map(|&c| c as u8)
-        .collect();
-    String::from_utf8(bytes).ok()
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn process_cwd(_pid: u32) -> Option<String> {
-    None
 }
 
 /// The client that made the current call ("local" for in-process callers).
@@ -611,7 +569,7 @@ mod cwd_tests {
     #[test]
     fn a_process_directory_is_read_from_the_system() {
         let here = std::env::current_dir().unwrap().canonicalize().unwrap();
-        let got = super::process_cwd(std::process::id()).expect("own cwd");
+        let got = crate::platform::process::cwd(std::process::id()).expect("own cwd");
         assert_eq!(std::path::PathBuf::from(got).canonicalize().unwrap(), here);
     }
 }

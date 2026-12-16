@@ -5,6 +5,8 @@ mod accessibility;
 mod accessibility_tests;
 #[path = "agent_ui.rs"]
 mod agent_ui;
+#[path = "appearance.rs"]
+mod appearance;
 #[path = "approval.rs"]
 mod approval;
 #[path = "backend.rs"]
@@ -14,6 +16,9 @@ mod backend;
 mod bench;
 #[path = "chrome.rs"]
 mod chrome;
+#[cfg(test)]
+#[path = "app/command_tests.rs"]
+mod command_tests;
 #[path = "commands.rs"]
 mod commands;
 #[cfg(test)]
@@ -21,6 +26,9 @@ mod commands;
 mod compat_tests;
 #[path = "app/compose.rs"]
 mod compose;
+#[cfg(test)]
+#[path = "app/compose_tests.rs"]
+mod compose_tests;
 #[path = "confirm.rs"]
 mod confirm;
 #[path = "damage.rs"]
@@ -43,6 +51,9 @@ mod gpu;
 mod health_banner;
 #[path = "input.rs"]
 mod input;
+#[cfg(test)]
+#[path = "app/key_tests.rs"]
+mod key_tests;
 #[path = "app/keyboard.rs"]
 mod keyboard;
 #[path = "keys.rs"]
@@ -53,6 +64,9 @@ mod launch;
 mod links;
 #[path = "app/mouse.rs"]
 mod mouse;
+#[cfg(test)]
+#[path = "app/mouse_tests.rs"]
+mod mouse_tests;
 #[cfg(feature = "embedded")]
 #[path = "notify.rs"]
 mod notify;
@@ -62,6 +76,9 @@ mod overlays;
 mod palette;
 #[path = "panel_ctl.rs"]
 mod panel_ctl;
+#[cfg(test)]
+#[path = "app/panel_tests.rs"]
+mod panel_tests;
 #[path = "panels.rs"]
 mod panels;
 #[path = "popover.rs"]
@@ -90,6 +107,7 @@ mod wake;
 #[path = "windows.rs"]
 mod windows;
 use self::accessibility::*;
+use self::appearance::Appearance;
 use self::backend::Backend;
 #[cfg(feature = "embedded")]
 use self::bench::{run_bench, screen_contains};
@@ -293,6 +311,7 @@ struct App {
     pane_drag_start: Option<Point>,
     pane_drag_moved: bool,
     resize_drag: Option<DividerDrag>,
+    sidebar_drag: Option<panel_ctl::SidebarDrag>,
     resize_preview: Option<(DividerAxis, f32)>,
     last_divider_click: Option<(String, Instant)>,
     drop_preview: Option<(String, String)>,
@@ -310,6 +329,8 @@ struct App {
     agent_status: HashMap<String, (String, String, String)>,
     /// Handovers between agents, for the cards in the workspace corner.
     handovers: Value,
+    appearance: Appearance,
+    os_dark: bool,
     current_theme: Theme,
     /// `term.theme = shell`: sessions get no palette of ours (the chrome still needs colours).
     shell_palette: bool,
@@ -329,6 +350,7 @@ struct App {
     window_focused: bool,
     window_occluded: bool,
     viewport_size: (u32, u32),
+    initial_window_size: (u32, u32),
     snapshot_mode: bool,
     scale: f32,
     dismissed_approvals: HashSet<String>,
@@ -465,6 +487,7 @@ impl App {
             pane_drag_start: None,
             pane_drag_moved: false,
             resize_drag: None,
+            sidebar_drag: None,
             resize_preview: None,
             last_divider_click: None,
             drop_preview: None,
@@ -478,6 +501,8 @@ impl App {
             agents_dirty: false,
             agent_status: HashMap::new(),
             handovers: Value::Null,
+            appearance: Appearance::default(),
+            os_dark: true,
             current_theme: Theme::seyal_dark(),
             shell_palette: false,
             themed_sessions: HashSet::new(),
@@ -496,6 +521,7 @@ impl App {
             window_focused: true,
             window_occluded: false,
             viewport_size: (1280, 800),
+            initial_window_size: (900, 600),
             snapshot_mode: false,
             scale: 1.0,
             dismissed_approvals: HashSet::new(),
@@ -621,10 +647,7 @@ impl App {
                 .as_str()
                 .unwrap_or("")
                 .into();
-            let _ = self.call(
-                "tab.create",
-                json!({"workspace":self.workspace,"name":"Terminal"}),
-            );
+            let _ = self.call("tab.create", json!({"workspace":self.workspace}));
         } else {
             // A service restored its shells itself; only panes without a live one get a fresh shell.
             let live: HashSet<String> = if self.rt.is_remote() {
@@ -782,7 +805,10 @@ impl App {
                 self.refresh_agent_status();
                 layout_changed = true;
             }
-            if e["kind"] == "settings.changed" {
+            if matches!(
+                e["kind"].as_str(),
+                Some("settings.changed" | "theme.preview" | "theme.reverted")
+            ) {
                 self.settings();
             }
             if e["kind"] == "config.reloaded" {
@@ -1045,6 +1071,7 @@ impl App {
             self.cell,
             self.overlay == Overlay::Work,
         )
+        .with_appearance(self.appearance)
         .with_panels(self.panel_plan())
     }
 
@@ -1054,7 +1081,7 @@ impl App {
     }
 
     fn new_tab(&mut self) {
-        let mut params = json!({"workspace":self.workspace, "name":"Terminal"});
+        let mut params = json!({"workspace":self.workspace});
         if self.snapshot_mode {
             params["argv"] = json!(["/bin/sh", "-i"]);
         }
@@ -1077,10 +1104,22 @@ fn should_notify_agent_transition(previous: Option<&str>, next: &str, focused: b
     !focused && previous != Some(next) && matches!(next, "blocked" | "done")
 }
 
+impl App {
+    fn active_workspace_color(&self, colors: chrome::ChromeColors) -> gpu::UiColor {
+        active_workspace(&self.last_layout)
+            .and_then(|workspace| workspace["color"].as_str())
+            .and_then(appearance::hex_color)
+            .or_else(|| {
+                self.last_layout["model"]["active_workspace"]
+                    .as_u64()
+                    .map(|index| colors.workspace_color(index as usize))
+            })
+            .unwrap_or(colors.focus)
+    }
+}
+
 fn display_cwd(path: &str) -> String {
-    if let Ok(home) = std::env::var("HOME")
-        && let Ok(relative) = std::path::Path::new(path).strip_prefix(&home)
-    {
+    if let Some(relative) = tabstrip::home_relative_path(path) {
         return if relative.as_os_str().is_empty() {
             "~".into()
         } else {
@@ -1112,13 +1151,14 @@ struct WindowLink {
     _bridge: SnapshotSocket,
 }
 
-fn active_workspace_tabs(layout: &Value) -> Vec<Value> {
-    layout["model"]["workspaces"]
-        .as_array()
-        .and_then(|workspaces| {
-            workspaces.get(layout["model"]["active_workspace"].as_u64().unwrap_or(0) as usize)
-        })
+fn active_workspace(layout: &Value) -> Option<&Value> {
+    let model = &layout["model"];
+    let active = model["active_workspace"].as_u64().unwrap_or(0) as usize;
+    model["workspaces"].as_array()?.get(active)
+}
+
+fn active_workspace_tabs(layout: &Value) -> &[Value] {
+    active_workspace(layout)
         .and_then(|workspace| workspace["tabs"].as_array())
-        .cloned()
-        .unwrap_or_default()
+        .map_or(&[], Vec::as_slice)
 }

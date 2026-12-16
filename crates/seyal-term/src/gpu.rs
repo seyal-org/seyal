@@ -20,6 +20,9 @@ mod frame;
 mod images_gpu;
 #[path = "gpu/instances.rs"]
 mod instances;
+#[cfg(test)]
+#[path = "gpu/procedural_glyph_tests.rs"]
+mod procedural_glyph_tests;
 #[path = "gpu/procedural_glyphs.rs"]
 mod procedural_glyphs;
 #[path = "gpu/shader.rs"]

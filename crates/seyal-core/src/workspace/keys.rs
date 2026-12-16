@@ -15,6 +15,9 @@ const DEFAULTS: &[(&str, &str)] = &[
     ("ctrl+shift+w", "pane.close"),
     ("ctrl+shift+d", "pane.split"),
     ("ctrl+shift+z", "pane.zoom"),
+    ("ctrl+shift+f2", "pane.title"),
+    ("ctrl+shift+f3", "tab.rename"),
+    ("ctrl+shift+f4", "workspace.rename"),
 ];
 const NAMED: &[&str] = &[
     "enter",

@@ -174,7 +174,7 @@ fn keymap_inspection_exposes_effective_bindings_and_conflicts() {
     assert!(conflicts["conflicts"].as_array().is_some());
 }
 
-fn serve_for_window_tests(rt: Arc<Runtime>) -> std::path::PathBuf {
+pub(super) fn serve_for_window_tests(rt: Arc<Runtime>) -> std::path::PathBuf {
     static SERVICES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let dir = crate::test_support::root().join(format!(
         "win{}-{}",
@@ -193,7 +193,7 @@ fn serve_for_window_tests(rt: Arc<Runtime>) -> std::path::PathBuf {
     panic!("service did not start");
 }
 
-fn screen_text_of(app: &App) -> String {
+pub(super) fn screen_text_of(app: &App) -> String {
     app.screen
         .as_ref()
         .map(|screen| {
@@ -211,7 +211,7 @@ fn screen_text_of(app: &App) -> String {
         .unwrap_or_default()
 }
 
-fn window_on(sock: &std::path::Path) -> App {
+pub(super) fn window_on(sock: &std::path::Path) -> App {
     static WINDOWS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = WINDOWS.fetch_add(1, Ordering::Relaxed);
     let remote =
@@ -223,7 +223,7 @@ fn window_on(sock: &std::path::Path) -> App {
     app
 }
 
-fn render_until(app: &mut App, marker: &str) {
+pub(super) fn render_until(app: &mut App, marker: &str) {
     let end = Instant::now() + Duration::from_secs(10);
     while Instant::now() < end {
         app.force_dirty = true;
@@ -342,8 +342,9 @@ fn logical_hit_testing_matches_padded_card_at_two_scales() {
             false,
         );
         let pane = geometry.pane(rect);
-        assert!(contains(pane.card, [544.0, 52.0]));
-        assert!(!contains(pane.card, [543.0, 52.0]));
+        let header_y = scene::GRID_TOP + 16.0;
+        assert!(contains(pane.card, [541.0, header_y]));
+        assert!(!contains(pane.card, [540.0, header_y]));
         assert_eq!(
             geometry.terminal_cell(
                 &pane,
@@ -684,7 +685,7 @@ fn app_with_tabs(count: usize) -> App {
 }
 
 #[test]
-fn the_top_bar_is_slim_and_has_no_workspace_dropdown() {
+fn the_top_bar_is_slim_and_the_tab_strip_sits_above_the_panes() {
     const { assert!(scene::TITLE_HEIGHT <= 36.0) };
     let app = app_with_tabs(2);
     let toolbar = Toolbar::new(&app, 1200.0);
@@ -693,8 +694,15 @@ fn the_top_bar_is_slim_and_has_no_workspace_dropdown() {
         !(0..1200).any(|x| matches!(toolbar.hit([x as f32, 17.0]), Some(Tool::Sessions))),
         "the workspace dropdown is gone"
     );
+    let geometry = app.geometry();
+    let [x, y, w, h] = geometry.tab_strip();
+    assert_eq!(y, scene::TABS_TOP);
+    assert_eq!(y + h, geometry.workspace[1]);
+    assert_eq!(geometry.left_panel.unwrap()[1], scene::TITLE_HEIGHT);
     for (rect, _) in toolbar.tab_slots() {
-        assert!(rect[1] + rect[3] <= scene::TITLE_HEIGHT);
+        assert_eq!(rect[1], y);
+        assert_eq!(rect[3], h);
+        assert!(rect[0] >= x && rect[0] + rect[2] <= x + w);
     }
 }
 
@@ -716,7 +724,7 @@ fn the_active_tab_has_a_close_button_and_inactive_ones_only_on_hover() {
     // The new-tab button follows the last tab.
     let last = slots[2].0;
     assert!(matches!(
-        toolbar.hit([last[0] + last[2] + 16.0, 17.0]),
+        toolbar.hit([last[0] + last[2] + 16.0, last[1] + last[3] / 2.0]),
         Some(Tool::NewTab)
     ));
 }
@@ -730,7 +738,7 @@ fn many_tabs_keep_a_minimum_width_and_overflow_into_a_list() {
     assert!(slots.iter().all(|(r, _)| r[2] >= tabstrip::TAB_MIN_WIDTH));
     let last = slots[slots.len() - 1].0;
     assert!(matches!(
-        toolbar.hit([last[0] + last[2] + 15.0, 17.0]),
+        toolbar.hit([last[0] + last[2] + 15.0, last[1] + last[3] / 2.0]),
         Some(Tool::Sessions)
     ));
 }
@@ -783,7 +791,7 @@ fn empty_tabs_are_only_reaped_when_another_tab_remains() {
 }
 
 /// A runtime with one workspace and `count` tabs, each with one idle pane.
-fn app_with_real_tabs(count: usize) -> (App, Vec<String>) {
+pub(super) fn app_with_real_tabs(count: usize) -> (App, Vec<String>) {
     let mut app = App::with_runtime(None, Runtime::new());
     let ws = app.call("workspace.create", json!({"name":"W"}))["workspace"]
         .as_str()
@@ -806,7 +814,7 @@ fn app_with_real_tabs(count: usize) -> (App, Vec<String>) {
 
 fn pane_of_tab(app: &App, tab: &str) -> Option<String> {
     active_workspace_tabs(&app.last_layout)
-        .into_iter()
+        .iter()
         .find(|t| t["id"] == tab)
         .and_then(|t| t["root"]["pane"].as_str().map(str::to_owned))
 }
@@ -843,23 +851,18 @@ fn sidebar_expands_independent_workspaces_and_reveals_a_pane_directly() {
 
     app.panels.focus = Some(panels::PanelFocus::Sidebar);
     assert!(app.panel_key(&WinitKey::Named(NamedKey::Home)));
-    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowLeft)));
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowRight)));
     assert_eq!(app.workspace, second);
     assert_eq!(app.focused, other_pane);
     assert_eq!(
         app.panels.navigator_len(),
-        3,
-        "only the first workspace collapsed"
+        6,
+        "both workspaces are open while only the active tab is expanded"
     );
     assert_eq!(app.panels.sidebar_sel, 0);
-    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowRight)));
-    assert_eq!(
-        app.panels.navigator_len(),
-        5,
-        "both workspaces can be expanded"
-    );
-
     assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowRight)));
     assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
     let pane = app.last_layout["model"]["workspaces"][0]["tabs"][1]["root"]["pane"].clone();
     app.action("pane.title", json!({"pane":pane,"title":"Build log"}));
@@ -875,7 +878,7 @@ fn sidebar_expands_independent_workspaces_and_reveals_a_pane_directly() {
         .0
         .rows
         .iter()
-        .find(|(_, i)| *i == 2)
+        .find(|(_, i)| *i == 3)
         .unwrap()
         .0;
     app.pointer = (f64::from(target[0] + 4.0), f64::from(target[1] + 4.0));
@@ -924,6 +927,7 @@ fn workspace_context_menu_targets_an_inactive_workspace_with_the_same_name() {
 
     open(&mut app);
     app.workspace_menu_key(&WinitKey::Named(NamedKey::ArrowDown));
+    app.workspace_menu_key(&WinitKey::Named(NamedKey::ArrowDown));
     app.workspace_menu_key(&WinitKey::Named(NamedKey::Enter));
     let card = app.confirm.as_ref().unwrap();
     assert_eq!(card.subject, "2026");
@@ -935,7 +939,12 @@ fn workspace_context_menu_targets_an_inactive_workspace_with_the_same_name() {
     open(&mut app);
     let menu = app.panels.workspace_menu.as_ref().unwrap();
     let [_, _, w, h] = app.geometry().viewport;
-    let delete = panels::workspace_menu_layout(menu.anchor, w, h, &menu.actions).1[1];
+    let choice = menu
+        .actions
+        .iter()
+        .position(|action| *action == panels::SidebarMenuAction::CloseWorkspace)
+        .unwrap();
+    let delete = panels::workspace_menu_layout(menu.anchor, w, h, &menu.actions).1[choice];
     app.pointer = (f64::from(delete[0] + 2.0), f64::from(delete[1] + 2.0));
     app.left_press();
     assert!(app.overlay == Overlay::Confirm);
@@ -956,6 +965,10 @@ fn pane_context_menu_renames_the_clicked_pane_without_switching_workspaces() {
     let (mut app, tabs) = app_with_real_tabs(2);
     app.viewport_size = (1200, 720);
     app.action("tab.activate", json!({"tab":tabs[0]}));
+    app.action(
+        "workspace.collapse",
+        json!({"workspace":app.workspace, "tab":tabs[1], "collapsed":false}),
+    );
     let focused = app.focused.clone();
     let target = pane_of_tab(&app, &tabs[1]).unwrap();
     let geometry = app.geometry().left_panel.unwrap();
@@ -1012,7 +1025,12 @@ fn workspace_context_menu_includes_id_and_only_a_configured_directory() {
     ));
     assert_eq!(
         app.panels.workspace_menu.as_ref().unwrap().actions,
-        [RenameWorkspace, CloseWorkspace, CopyWorkspaceId]
+        [
+            RenameWorkspace,
+            ChangeWorkspaceColor,
+            CloseWorkspace,
+            CopyWorkspaceId
+        ]
     );
     app.finish_workspace_menu(None);
 
@@ -1029,6 +1047,7 @@ fn workspace_context_menu_includes_id_and_only_a_configured_directory() {
         app.panels.workspace_menu.as_ref().unwrap().actions,
         [
             RenameWorkspace,
+            ChangeWorkspaceColor,
             CloseWorkspace,
             CopyWorkspaceId,
             RevealDirectory

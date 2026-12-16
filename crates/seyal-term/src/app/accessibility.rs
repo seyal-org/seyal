@@ -9,8 +9,7 @@ pub(super) struct AccessiblePane {
     pub(super) title: String,
     /// The title of the tab holding the pane.
     pub(super) tab: String,
-    /// The agent in the pane: its name and state words, if one runs there.
-    pub(super) agent: Option<String>,
+    pub(super) process_description: Option<String>,
 }
 /// The side panels and the tab strip, as a screen reader sees them.
 #[derive(Clone, Copy)]
@@ -24,7 +23,7 @@ pub(super) struct AccessibleTab {
     pub(super) key: String,
     pub(super) label: String,
     pub(super) selected: bool,
-    pub(super) agent: Option<&'static str>,
+    pub(super) status: Option<&'static str>,
 }
 /// Node ids of the tab strip (below the pane id range, clear of the panels' ranges).
 const A11Y_TABS: u64 = 0x7000_C000;
@@ -41,6 +40,7 @@ const A11Y_NAVIGATION_LIMIT: u64 = 1 << 32;
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum NavigationTarget {
     Workspace(String),
+    Tab(String),
     Pane(String),
 }
 
@@ -103,6 +103,8 @@ pub(super) enum AccessibleOverlay<'a> {
         labels: (&'a str, &'a str),
         name: &'a str,
         selected: usize,
+        action: &'static str,
+        enabled: bool,
     },
 }
 pub(super) fn accessibility_tree(
@@ -129,7 +131,7 @@ pub(super) fn accessibility_tree(
         zoomed,
         title,
         tab,
-        agent,
+        process_description,
     } in panes
     {
         let base = ids.pane_base(name);
@@ -151,8 +153,8 @@ pub(super) fn accessibility_tree(
         if *zoomed {
             state.push("Zoomed".to_owned());
         }
-        if let Some(agent) = agent {
-            state.push(format!("Agent {}", safe_text(agent, 120)));
+        if let Some(process) = process_description {
+            state.push(safe_text(process, 160));
         }
         pane.set_description(state.join(". "));
         let row_ids: Vec<_> = (0..screen.rows.len())
@@ -276,6 +278,8 @@ pub(super) fn accessibility_tree(
             labels,
             name,
             selected,
+            action,
+            enabled,
         } => {
             let dialog_id = NodeId(11);
             let input_id = NodeId(12);
@@ -290,8 +294,8 @@ pub(super) fn accessibility_tree(
             cancel.set_label("Cancel");
             cancel.add_action(Action::Click);
             let mut rename = Node::new(Role::Button);
-            rename.set_label("Rename");
-            if name.trim().is_empty() {
+            rename.set_label(action);
+            if !enabled {
                 rename.set_disabled();
             } else {
                 rename.add_action(Action::Click);
@@ -310,6 +314,7 @@ pub(super) fn accessibility_tree(
             let mut menu = Node::new(Role::Menu);
             menu.set_label(match context.target {
                 NavigationTarget::Workspace(_) => "Workspace actions",
+                NavigationTarget::Tab(_) => "Tab actions",
                 NavigationTarget::Pane(_) => "Pane actions",
             });
             let options: Vec<_> = context
@@ -400,8 +405,8 @@ pub(super) fn accessibility_tree(
             let mut node = Node::new(Role::Tab);
             node.set_label(safe_text(&tab.label, 120));
             node.set_selected(tab.selected);
-            if let Some(agent) = tab.agent {
-                node.set_description(format!("Agent {agent}"));
+            if let Some(status) = tab.status {
+                node.set_description(status);
             }
             node.add_action(Action::Click);
             nodes.push((id, node));
@@ -467,41 +472,61 @@ impl AccessibilityIds {
     pub(super) fn navigation_panel(
         &mut self,
         state: &panels::PanelsState,
+        appearance: Appearance,
     ) -> panels::AccessiblePanel {
         let mut previous = std::mem::take(&mut self.navigation);
         let mut rows = vec![(A11Y_NEW_WORKSPACE.0, "New workspace".into(), false)];
         for row in &state.navigator {
             let (target, text, active) = match row {
                 panels::NavigatorRow::Workspace(w) => {
-                    let expansion = if w.expanded { "expanded" } else { "collapsed" };
-                    let mut name = format!("Workspace {}, {expansion}", w.name);
-                    if let Some(detail) = state.workspace_detail(w) {
+                    let overview = state.tree_depth == panels::TreeDepth::Workspaces;
+                    let mut name = format!("Workspace {}", w.name);
+                    if !overview {
+                        name.push_str(if w.expanded {
+                            ", expanded"
+                        } else {
+                            ", collapsed"
+                        });
+                    }
+                    if appearance.show_cwd
+                        && let Some(detail) = state.workspace_detail(w)
+                    {
                         name.push_str(&format!(", {detail}"));
                     }
-                    if let Some(dot) = state.workspace_attention(&w.id) {
-                        name.push_str(&format!(", agent {}", dot.word()));
+                    if appearance.show_status
+                        && let Some(status) = w.status
+                    {
+                        name.push_str(&format!(", {}", status.label()));
                     }
                     (NavigationTarget::Workspace(w.id.clone()), name, w.active)
                 }
+                panels::NavigatorRow::Tab(tab) => {
+                    let state = if tab.expanded {
+                        "expanded"
+                    } else {
+                        "collapsed"
+                    };
+                    (
+                        row.target(),
+                        format!("Tab {}, {state}, {} panes", tab.title, tab.pane_count),
+                        tab.active,
+                    )
+                }
                 panels::NavigatorRow::Pane(pane) => {
-                    let mut name = format!("{}, workspace {}", pane.title, pane.workspace);
-                    if let Some(row) = state.rows.iter().find(|row| row.pane == pane.id) {
-                        if row.folder != pane.title {
+                    let title = pane.label(appearance.show_cwd);
+                    let mut name = format!("{title}, workspace {}", pane.workspace);
+                    if let Some(row) = state.pane_metadata(&pane.id) {
+                        if let Some(process) =
+                            row.process_description(appearance.show_process, appearance.show_status)
+                        {
+                            name.push_str(&format!(", {process}"));
+                        }
+                        if appearance.show_cwd && row.folder != title && pane.has_custom_title {
                             name.push_str(&format!(", {}", row.folder));
                         }
                         if let Some(branch) = &row.branch {
                             name.push_str(&format!(", branch {branch}"));
                         }
-                        if let Some(agent) = &row.agent {
-                            name.push_str(&format!(
-                                ", agent {} {}, {}",
-                                agent.name,
-                                panels::state_text(&agent.state).to_lowercase(),
-                                panels::evidence_text(&agent.source).to_lowercase()
-                            ));
-                        }
-                    } else if let Some(dot) = state.dot_for(&pane.id) {
-                        name.push_str(&format!(", agent {}", dot.word()));
                     }
                     (NavigationTarget::Pane(pane.id.clone()), name, pane.focused)
                 }

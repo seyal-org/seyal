@@ -861,3 +861,34 @@ fn pane_transfers_and_mode_restores_keep_each_live_pane_once() {
     expected.sort_unstable();
     assert_eq!(ids, expected);
 }
+
+#[test]
+fn explicit_tab_names_remain_custom_even_when_they_look_automatic() {
+    let rt = Runtime::new();
+    let workspace = rt
+        .call("workspace.create", json!({"name": "Tabs"}))
+        .unwrap()["workspace"]
+        .clone();
+    for name in ["Terminal", "Shell", "~"] {
+        rt.call(
+            "tab.create",
+            json!({"workspace": workspace, "name": name, "argv": ["/bin/cat"]}),
+        )
+        .unwrap();
+    }
+    rt.call(
+        "tab.create",
+        json!({"workspace": workspace, "argv": ["/bin/cat"]}),
+    )
+    .unwrap();
+
+    let layout = rt.call("layout.get", json!({})).unwrap();
+    let tabs = layout["model"]["workspaces"][0]["tabs"].as_array().unwrap();
+    for (tab, name) in tabs.iter().zip(["Terminal", "Shell", "~"]) {
+        assert_eq!(tab["name"], name);
+        assert_eq!(tab["name_is_custom"], true);
+    }
+    assert_eq!(tabs.len(), 4);
+    assert_eq!(tabs[3]["name"], "tab");
+    assert!(tabs[3].get("name_is_custom").is_none());
+}

@@ -118,6 +118,9 @@ fn flatten<'a>(
     depth: usize,
 ) {
     for (k, v) in table.iter() {
+        if prefix.is_empty() && k.get_ref().as_ref() == crate::userconfig_edit::WORKSPACE_COLORS {
+            continue;
+        }
         let key = if prefix.is_empty() {
             k.get_ref().as_ref().to_string()
         } else {
@@ -192,6 +195,7 @@ pub fn parse(text: &str) -> Parsed {
     let mut out = Parsed {
         values: BTreeMap::new(),
         keys: vec![],
+        workspace_colors: BTreeMap::new(),
         problems: vec![],
         fatal: false,
     };
@@ -213,6 +217,37 @@ pub fn parse(text: &str) -> Parsed {
                 .push(problem(line, "", e.message().to_string()));
         }
         return out;
+    }
+    use crate::userconfig_edit::WORKSPACE_COLORS;
+    for (key, value) in doc.get_ref().iter() {
+        if key.get_ref().as_ref() != WORKSPACE_COLORS {
+            continue;
+        }
+        let DeValue::Table(table) = value.get_ref() else {
+            out.problems.push(problem(
+                line_of(text, key.span().start),
+                WORKSPACE_COLORS,
+                "expected a table of workspace names and hex colours",
+            ));
+            continue;
+        };
+        for (key, value) in table.iter() {
+            let name: &str = key.get_ref().as_ref();
+            let valid_name = crate::layout::check_name(name).is_ok();
+            if let DeValue::String(color) = value.get_ref()
+                && valid_name
+                && crate::settings::is_rgb_hex(color.as_ref())
+            {
+                out.workspace_colors
+                    .insert(name.to_owned(), color.as_ref().to_owned());
+            } else {
+                out.problems.push(problem(
+                    line_of(text, key.span().start),
+                    format!("{WORKSPACE_COLORS}.{name}"),
+                    "expected a workspace name and a #RRGGBB colour",
+                ));
+            }
+        }
     }
     let mut entries = vec![];
     flatten(text, "", doc.get_ref(), &mut entries, 0);
@@ -288,6 +323,8 @@ fn kind_hint(k: &Kind) -> String {
         Kind::Bool => "true or false".into(),
         Kind::Int(a, b) => format!("whole number {a} to {b}"),
         Kind::Text => "text".into(),
+        Kind::Color => "an RGB hex colour or empty text".into(),
+        Kind::ColorPalette => "four comma-separated RGB hex colours".into(),
         Kind::Choice(c) => format!("one of {}", c.join(", ")),
     }
 }

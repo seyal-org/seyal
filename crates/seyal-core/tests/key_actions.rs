@@ -180,12 +180,22 @@ fn break_out_moves_a_pane_to_its_own_tab_and_keeps_the_session() {
             .clone()
     };
     let before = session_of(&b);
-    let out = rt.call("pane.break_out", json!({"pane":b})).unwrap();
+    let out = rt
+        .call("pane.break_out", json!({"pane":b, "name":"Shell"}))
+        .unwrap();
     let new_tab = out["tab"].as_str().unwrap();
     assert_ne!(new_tab, tab);
     assert_eq!(session_of(&b), before);
     let layout = rt.call("layout.get", json!({})).unwrap();
     assert_eq!(layout["rects"][new_tab].as_array().unwrap().len(), 1);
+    let created = layout["model"]["workspaces"][0]["tabs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tab| tab["id"] == new_tab)
+        .unwrap();
+    assert_eq!(created["name"], "Shell");
+    assert_eq!(created["name_is_custom"], true);
     assert_eq!(layout["rects"][tab.as_str()].as_array().unwrap().len(), 1);
     assert_eq!(layout["rects"][tab.as_str()][0]["pane"], a);
     // The new tab is the shown one, and a lone pane cannot be broken out again.

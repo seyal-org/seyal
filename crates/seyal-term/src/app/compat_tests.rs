@@ -108,7 +108,7 @@ fn every_interactive_accessibility_node_has_a_role_and_a_text_name_and_state_is_
             zoomed: true,
             title: "Shell".into(),
             tab: "Terminal".into(),
-            agent: Some("claude working".into()),
+            process_description: Some("Process claude · Working (agent report)".into()),
         },
         AccessiblePane {
             id: "pane-2".into(),
@@ -117,7 +117,7 @@ fn every_interactive_accessibility_node_has_a_role_and_a_text_name_and_state_is_
             zoomed: false,
             title: "Shell".into(),
             tab: "Terminal".into(),
-            agent: None,
+            process_description: None,
         },
     ];
     let actions = [

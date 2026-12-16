@@ -21,7 +21,7 @@ use libghostty_vt::{
     render::{CellIterator, CursorVisualStyle, RowIterator},
     screen::{CellWide, GridRef, Screen as ActiveScreen, TrackedGridRef},
     selection::{FormatOptions, SelectLineOptions, SelectWordOptions, Selection},
-    style::{Palette, RgbColor, Underline},
+    style::{Palette, PaletteIndex, PaletteMask, RgbColor, Underline},
     terminal::{
         ConformanceLevel, CursorStyle, DeviceAttributeFeature, DeviceAttributes, DeviceType, Mode,
         Point, PointCoordinate, PointSpace, PrimaryDeviceAttributes, ScrollViewport,
@@ -31,7 +31,17 @@ use libghostty_vt::{
 
 use super::marks;
 
-use marks::{Event, Scanner};
+use marks::{Event, Scanner, ShellPhase};
+
+pub(crate) fn parse_color(value: &str) -> Option<Rgb> {
+    let rgb = RgbColor::parse(value).ok()?;
+    Some(Rgb(rgb.r, rgb.g, rgb.b))
+}
+
+pub(crate) fn parse_palette_entry(value: &str) -> Option<(u8, Rgb)> {
+    let (index, rgb) = Palette::parse_palette_entry(value).ok()?;
+    Some((index.0, Rgb(rgb.r, rgb.g, rgb.b)))
+}
 
 /// Prompts remembered per pane; older ones stop being jump targets.
 const MAX_PROMPTS: usize = 1000;
@@ -72,6 +82,7 @@ pub struct VtEngine {
     status: Vec<String>,
     last_exit: Option<i32>,
     commands_finished: u64,
+    shell_phase: ShellPhase,
     /// Columns and rows, and the pixels in a cell, which images are sized by.
     grid: (u16, u16),
     cell_px: (u32, u32),
@@ -209,6 +220,7 @@ impl VtEngine {
             status: Vec::new(),
             last_exit: None,
             commands_finished: 0,
+            shell_phase: ShellPhase::Unknown,
         })
     }
 
@@ -220,14 +232,24 @@ impl VtEngine {
                     self.status.push(body);
                 }
             }
-            Event::PromptStart => self.prompt_start(),
+            Event::PromptStart => {
+                if !matches!(self.shell_phase, ShellPhase::Completed(_)) {
+                    self.shell_phase = ShellPhase::Prompt;
+                }
+                self.prompt_start();
+            }
             Event::InputStart => self.input_start(),
             Event::OutputStart => {
+                self.shell_phase = ShellPhase::Running;
                 if let Some(p) = self.prompts.last_mut() {
                     p.ran = true;
                 }
             }
             Event::CommandEnd(code) => {
+                // D also appears without C when shell integration only marks completion.
+                self.shell_phase = ShellPhase::Completed(code);
+                // Retain the historical prompt/exit API convention for code-less marks.
+                let code = code.unwrap_or(0);
                 self.last_exit = Some(code);
                 self.commands_finished += 1;
                 if let Some(p) = self.prompts.last_mut().filter(|p| p.exit.is_none()) {
@@ -235,6 +257,10 @@ impl VtEngine {
                 }
             }
         }
+    }
+
+    pub(crate) fn shell_phase(&self) -> ShellPhase {
+        self.shell_phase
     }
 
     fn prompt_start(&mut self) {

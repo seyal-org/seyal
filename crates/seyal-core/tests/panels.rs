@@ -4,6 +4,7 @@ mod common;
 use serde_json::json;
 use seyal_core::runtime::Runtime;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 fn git(dir: &std::path::Path, args: &[&str]) {
     let status = Command::new("git")
@@ -67,6 +68,138 @@ fn panel_state_lists_a_row_per_pane_with_folder_branch_and_agent() {
         dir.file_name().unwrap().to_str().unwrap()
     );
     let _ = common::remove_own(dir);
+}
+
+fn wait_for_row(
+    rt: &std::sync::Arc<Runtime>,
+    pane: &str,
+    ready: impl Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let state = rt.call("panel.state", json!({})).unwrap();
+        let rows = state["rows"].as_array().unwrap();
+        if let Some(row) = rows.iter().find(|r| r["pane"] == pane)
+            && ready(row)
+        {
+            return row.clone();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "pane {pane} never became ready: {rows:?}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn foreground_executables_are_visible_across_workspaces_without_inventing_activity() {
+    let rt = Runtime::new();
+    let create = |workspace: &str, executable: &str| {
+        let workspace = rt
+            .call(
+                "workspace.create",
+                json!({"name": workspace, "focus": true}),
+            )
+            .unwrap()["workspace"]
+            .clone();
+        rt.call(
+            "tab.create",
+            json!({"workspace": workspace, "argv": [executable]}),
+        )
+        .unwrap()
+    };
+    let first = create("First", "/bin/cat");
+    let second = create("Second", "/bin/bash");
+    let first_pane = first["pane"].as_str().unwrap();
+    let second_pane = second["pane"].as_str().unwrap();
+    let row = wait_for_row(&rt, first_pane, |r| r["process"] == "cat");
+    assert_eq!(row["focused"], false);
+    assert!(
+        row.get("process_status").is_none(),
+        "existence is not activity: {row}"
+    );
+    let row = wait_for_row(&rt, second_pane, |r| r["process"] == "bash");
+    assert_eq!(row["focused"], true);
+
+    let shell = rt.session(second["session"].as_str().unwrap()).unwrap();
+    shell.write_raw(b"/bin/sleep 30\n".to_vec());
+    wait_for_row(&rt, second_pane, |r| r["process"] == "sleep");
+    shell.write_raw(vec![3]); // interrupt the foreground process group
+    wait_for_row(&rt, second_pane, |r| r["process"] == "bash");
+
+    let off = rt.call("panel.state", json!({"processes": false})).unwrap();
+    assert!(
+        off["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r.get("process").is_none())
+    );
+}
+
+#[test]
+fn shell_marks_distinguish_work_from_code_less_completion_and_failure() {
+    let rt = Runtime::new();
+    let workspace = rt
+        .call("workspace.create", json!({"name": "Shell"}))
+        .unwrap()["workspace"]
+        .clone();
+    // Advance each mark through real PTY input so every transition can be observed separately.
+    let script = r#"printf '\033]133;A\007'; read -r _;
+printf '\033]133;C\007'; read -r _;
+printf '\033]133;D;7\007\033]133;A\007'; read -r _;
+printf '\033]133;C\007'; read -r _;
+printf '\033]133;D\007\033]133;A\007'; read -r _"#;
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace": workspace, "argv": ["/bin/sh", "-c", script]}),
+        )
+        .unwrap();
+    let pane = tab["pane"].as_str().unwrap();
+    let shell = rt.session(tab["session"].as_str().unwrap()).unwrap();
+    let status = |expected: &str| {
+        let row = wait_for_row(&rt, pane, |r| r["process_status"] == expected);
+        assert_eq!(row["process_status_source"], "shell_integration");
+    };
+    status("idle");
+    for phase in ["running", "failed", "running", "completed"] {
+        shell.write_raw(vec![b'\n']);
+        status(phase);
+    }
+}
+
+#[test]
+fn pane_status_uses_agent_reports_instead_of_terminal_screen_keywords() {
+    let rt = Runtime::new();
+    let agent = rt
+        .call(
+            "agent.start",
+            json!({"name": "worker", "kind": "standin", "placement": "tab",
+                "argv": ["/bin/sh", "-c", "printf '%s\\n' 'allow this'; read -r _"]}),
+        )
+        .unwrap();
+    let pane = agent["pane"].as_str().unwrap();
+    let row = wait_for_row(&rt, pane, |r| r["agent"]["state"] == "blocked");
+    assert!(
+        row.get("process_status").is_none(),
+        "screen text produced status: {row}"
+    );
+
+    for (reported, expected) in [
+        ("working", "working"),
+        ("blocked", "awaiting_input"),
+        ("done", "completed"),
+    ] {
+        rt.call(
+            "agent.report",
+            json!({"agent": "worker", "state": reported}),
+        )
+        .unwrap();
+        let row = wait_for_row(&rt, pane, |r| r["process_status"] == expected);
+        assert_eq!(row["process_status_source"], "agent_report");
+    }
 }
 
 #[test]

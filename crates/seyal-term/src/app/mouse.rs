@@ -55,8 +55,11 @@ impl App {
         if self.overlay == Overlay::WorkspaceMenu {
             self.workspace_menu_hover();
         }
-        let toolbar_changed = if old[1] < TITLE_HEIGHT || new[1] < TITLE_HEIGHT {
-            let toolbar = Toolbar::new(self, self.geometry().viewport[2]);
+        let geometry = self.geometry();
+        let strip = geometry.tab_strip();
+        let over_toolbar = |point: Point| point[1] < TITLE_HEIGHT || contains(strip, point);
+        let toolbar_changed = if over_toolbar(old) || over_toolbar(new) {
+            let toolbar = Toolbar::new(self, geometry.viewport[2]);
             toolbar.hit(old) != toolbar.hit(new)
         } else {
             false
@@ -186,10 +189,40 @@ impl App {
                 }
                 self.force_dirty = true;
             }
-            Tool::Palette => {
-                self.query.clear();
+            Tool::Palette | Tool::Connections | Tool::Settings => {
+                let prefix = match tool {
+                    Tool::Connections => "host.",
+                    Tool::Settings => "settings.",
+                    _ => "",
+                };
+                self.query = if prefix == "settings." {
+                    "settings"
+                } else {
+                    prefix
+                }
+                .to_owned();
                 self.pending_action = None;
                 self.reset_palette_items();
+                if !prefix.is_empty() {
+                    self.filtered.retain(|action| {
+                        action["name"]
+                            .as_str()
+                            .is_some_and(|name| name.starts_with(prefix))
+                            || prefix == "settings."
+                                && matches!(
+                                    action["run"]["action"].as_str(),
+                                    Some("settings.set" | "theme.apply")
+                                )
+                    });
+                }
+                if prefix == "settings." {
+                    self.filtered.sort_by_key(|action| {
+                        !matches!(
+                            action["run"]["action"].as_str(),
+                            Some("settings.set" | "theme.apply")
+                        )
+                    });
+                }
                 self.selected = 0;
                 self.set_overlay(Overlay::Palette);
                 self.force_dirty = true;
@@ -306,8 +339,9 @@ impl App {
         if !self.pane_drag_moved {
             return;
         }
-        self.drop_preview = if point[1] < TITLE_HEIGHT {
-            match Toolbar::new(self, self.geometry().viewport[2]).hit(point) {
+        let geometry = self.geometry();
+        self.drop_preview = if point[1] < TITLE_HEIGHT || contains(geometry.tab_strip(), point) {
+            match Toolbar::new(self, geometry.viewport[2]).hit(point) {
                 Some(Tool::Tab(tab)) => Some((tab.clone(), "tab".into())),
                 // The empty part of the title bar and the new-tab button.
                 None | Some(Tool::NewTab) => Some((String::new(), "newtab".into())),
@@ -435,7 +469,23 @@ impl App {
             self.confirm_click();
             return;
         }
-        if self.activate_toolbar_at_pointer() {
+        if self.overlay == Overlay::Palette && self.pending_action.is_none() {
+            let [_, _, width, height] = self.geometry().viewport;
+            let [x, y] = self.logical_pointer();
+            let (progress, opening) = self.popover_progress(Instant::now());
+            if opening
+                && let Some(index) = super::popover::palette_hit(
+                    self,
+                    width,
+                    height,
+                    [x, y + POPOVER_TRAVEL * (1.0 - progress)],
+                )
+            {
+                self.run_palette_entry(index);
+                return;
+            }
+        }
+        if self.begin_sidebar_drag() || self.activate_toolbar_at_pointer() {
             return;
         }
         if !matches!(self.overlay, Overlay::None | Overlay::Work) {
@@ -516,6 +566,10 @@ impl App {
         if self.overlay == Overlay::Confirm {
             self.confirm_hover();
         }
+        if self.sidebar_drag.is_some() {
+            self.update_sidebar_drag();
+            return;
+        }
         if self.tab_drag.is_some() {
             self.update_tab_drag();
         } else if self.resize_drag.is_some() {
@@ -525,7 +579,12 @@ impl App {
         } else if self.hover_link.is_some() || self.link_modifier_held() {
             self.update_hover_link();
         } else if let Some(window) = &self.window {
-            let icon = match self.divider_at_pointer().map(|hit| hit.axis) {
+            let axis = if self.sidebar_resize_at_pointer() {
+                Some(DividerAxis::Vertical)
+            } else {
+                self.divider_at_pointer().map(|hit| hit.axis)
+            };
+            let icon = match axis {
                 Some(DividerAxis::Vertical) => winit::window::CursorIcon::ColResize,
                 Some(DividerAxis::Horizontal) => winit::window::CursorIcon::RowResize,
                 None => winit::window::CursorIcon::Default,
@@ -688,6 +747,10 @@ impl App {
 
 impl App {
     pub(super) fn left_release(&mut self) {
+        if self.sidebar_drag.is_some() {
+            self.end_sidebar_drag(true);
+            return;
+        }
         if self.tab_drag.is_some() {
             self.finish_tab_drag();
             return;

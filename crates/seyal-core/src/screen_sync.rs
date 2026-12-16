@@ -46,9 +46,9 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "session.theme",
-        description: "Set a terminal's default colours (what programs see when they ask); theme:null restores the engine default",
+        description: "Set a terminal's default colours (what programs see when they ask); a missing or null theme restores the engine default",
         scope: "input",
-        params: "{session, theme:{foreground,background,cursor,accent,ansi:[16 x [r,g,b]]}|null}",
+        params: "{session, theme?:{foreground,background,cursor,accent,ansi:[16 x [r,g,b]],palette?}}",
     },
 ];
 

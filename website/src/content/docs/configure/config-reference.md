@@ -10,7 +10,15 @@ Run `seyal --ctl settings.list` to inspect runtime values and `seyal --ctl confi
 | Area | Key | Use |
 | --- | --- | --- |
 | Text | `term.font_size` | Set the terminal's font size. |
-| Theme | `term.theme` | Choose `auto`, `dark`, `light`, or `shell`. |
+| Terminal theme | `term.theme` | Choose `auto`, `dark`, `light`, or `shell`. Default is `auto`. |
+| App appearance | `ui.appearance` | Choose `system`, `light`, or `dark`. Default is `system`. |
+| App palettes | `ui.light_palette`, `ui.dark_palette` | Choose `light` or `sand` for light appearance and `graphite` or `aurora` for dark appearance. |
+| Sidebar view | `ui.sidebar_mode` | Choose `workspaces`, `tabs`, or `panes`. Each level includes its parent rows. Default is `panes`. |
+| Sidebar size | `ui.sidebar_width`, `ui.sidebar_padding`, `ui.sidebar_spacing` | Expanded width in cells, horizontal padding, and vertical row gap. Padding and gap use logical points. |
+| Workspace colors | `ui.workspace_colors`, `[workspace_colors]` | Set four comma-separated hex colors for the default swatches. Assign a custom hex color under its exact workspace name in the separate table. |
+| Pane header | `ui.pane_header`, `ui.show_pane_header` | Choose `minimal` for one line, `compact` for two lines, or `detailed` for three lines. To hide the headers, set visibility to `false`. |
+| Pane details | `ui.show_pane_cwd`, `ui.show_process`, `ui.show_process_icon`, `ui.show_pane_status` | Toggle the working directory, process name, process icon, and verified status. |
+| Pane spacing | `ui.pane_gap`, `ui.pane_padding` | Set the gap between panes and the padding around terminal text in logical points. |
 | Panels | `ui.right_panel` | Pick `auto`, `hidden`, `changes`, or `files`. |
 | File browsing | `files.roots` | Control which directories the file panel may browse. |
 | Browser | `browser.executable` | Set the Chromium-family browser path or executable name. |

@@ -10,7 +10,8 @@ description: "Find the default shortcuts and inspect your effective bindings."
 | Split right / down | Cmd+D / Cmd+Shift+D |
 | Search terminal scrollback | Cmd+F |
 | Open the action palette | Cmd+Shift+P |
-| Toggle the pane sidebar | Cmd+Backslash |
+| Toggle the workspace sidebar | Cmd+Backslash |
+| Rename the pane / tab / workspace | Ctrl+Shift+F2 / Ctrl+Shift+F3 / Ctrl+Shift+F4 |
 | Show changes / files | Cmd+Shift+G / Cmd+Shift+O |
 | Jump to a blocked agent | Cmd+J |
 | Inspect effective shortcuts | Cmd+? |
@@ -24,7 +25,7 @@ Click a pane to focus it. Drag to select text, then press **Cmd+C**. When a term
 
 ## Use the action palette
 
-Press **Cmd+Shift+P**, type an action name, move with the arrow keys, and press **Enter**. Press **Esc** to leave the palette. Actions can prompt for parameters or show a confirmation card.
+Press **Cmd+Shift+P**, type an action name, move with the arrow keys, and press **Enter**. Press **Esc** to leave the palette. Actions can prompt for parameters or show a confirmation card. Search for **Sidebar**, **Appearance**, **Terminal Theme**, or **Pane Headers** to change the corresponding [layout](/terminal/layout/) or [appearance](/configure/configuration/#change-the-theme) setting.
 
 ## Inspect and customize
 
