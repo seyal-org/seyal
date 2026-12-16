@@ -887,37 +887,90 @@ fn a_chevron_is_drawn_only_on_rows_that_have_children() {
 
 #[test]
 fn panel_rows_read_approval_input_and_background_and_ignore_unknown_values() {
-    let row = |status: &str, wait: Value| {
+    let row = |status: &str, state: &str, wait: Value| {
         json!({"rows":[{"pane":"p1","process_status":status,
             "process_status_source":"agent_report",
-            "agent":{"agent":"a","state":"blocked","wait":wait}}]})
+            "agent":{"agent":"a","state":state,"wait":wait}}]})
     };
     let first = |state: Value| pane_rows(&state).remove(0);
-    let ask = first(row("approval", json!({"kind":"approval","detail":"Bash"})));
+    let ask = first(row(
+        "approval",
+        "blocked",
+        json!({"kind":"approval","detail":"Bash"}),
+    ));
     assert_eq!(ask.agent_status(), Some(Status::Approval));
-    let question = first(row("awaiting_input", json!({"kind":"input"})));
+    let question = first(row("awaiting_input", "blocked", json!({"kind":"input"})));
     assert_eq!(question.agent_status(), Some(Status::AwaitingInput));
+    // Core keeps process_status "idle" for background work; the wait says why.
     let background = first(row(
-        "background",
-        json!({"kind":"background","background":{"count":2,"types":["bash"]},"since_ms":60000}),
+        "idle",
+        "idle",
+        json!({"kind":"background","source":"reported","confidence":"medium",
+            "background":{"count":2,"types":["bash"]},"since_ms":60000}),
     ));
     assert_eq!(background.agent_status(), Some(Status::Background(Some(2))));
     assert_eq!(
         background.process_description(false, true).unwrap()[..32].to_owned(),
         "Waiting on background (2) since "
     );
-    // Without a count (older Core, or a guess) the word stands alone.
-    let plain = first(row("background", Value::Null));
+    // A literal "background" status is still accepted; a missing count leaves the word alone.
+    let plain = first(row("background", "idle", Value::Null));
     assert_eq!(plain.agent_status(), Some(Status::Background(None)));
     assert_eq!(
         plain.process_description(false, true).as_deref(),
         Some("Waiting on background (agent report)")
     );
+    // Idle without a background wait, or with a wait of another kind, stays idle.
+    assert_eq!(
+        first(row("idle", "idle", Value::Null)).agent_status(),
+        Some(Status::Idle)
+    );
+    assert_eq!(
+        first(row("idle", "idle", json!({"kind":"someday"}))).agent_status(),
+        Some(Status::Idle)
+    );
+    // A background wait does not change a state that is not idle.
+    let bg = json!({"kind":"background","background":{"count":3}});
+    assert_eq!(
+        first(row("working", "working", bg.clone())).agent_status(),
+        Some(Status::Working)
+    );
+    assert_eq!(
+        first(row("awaiting_input", "blocked", bg)).agent_status(),
+        Some(Status::AwaitingInput)
+    );
     // A status or wait kind from a newer Core shows nothing rather than a wrong state.
-    assert_eq!(first(row("someday", Value::Null)).agent_status(), None);
-    let newer = first(row("awaiting_input", json!({"kind":"someday"})));
+    assert_eq!(
+        first(row("someday", "idle", Value::Null)).agent_status(),
+        None
+    );
+    let newer = first(row("awaiting_input", "blocked", json!({"kind":"someday"})));
     assert_eq!(newer.wait, None);
     assert_eq!(newer.agent_status(), Some(Status::AwaitingInput));
+}
+
+#[test]
+fn a_background_wait_reaches_the_pane_header_tab_and_workspace_dots() {
+    let rows = pane_rows(&json!({"rows":[{"pane":"p1","tab":"t1","workspace":"w1",
+        "process_status":"idle","process_status_source":"agent_report",
+        "agent":{"agent":"a","state":"idle",
+            "wait":{"kind":"background","background":{"count":2,"types":["bash"]}}}}]}));
+    let mut state = PanelsState::new();
+    state.replace_pane_rows(rows.clone());
+    let background = Some(Status::Background(Some(2)));
+    // The pane header and its edge read the row's status.
+    assert_eq!(
+        state.pane_metadata("p1").and_then(PaneRow::agent_status),
+        background
+    );
+    // The tab dot.
+    assert_eq!(state.tab_status("t1"), background);
+    // The workspace dots, which fold the rows' statuses.
+    assert_eq!(
+        navigator::dot_states(rows.iter().filter_map(PaneRow::agent_status)),
+        [Status::Background(None)]
+    );
+    assert!(!Status::Background(Some(2)).needs_you());
 }
 
 #[test]

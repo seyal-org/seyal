@@ -409,8 +409,21 @@ impl ChromeColors {
             Status::AwaitingInput | Status::Approval => 1,
             Status::Running | Status::Succeeded | Status::Completed => 2,
             Status::Failed => 3,
-            Status::Idle | Status::Background(_) => 4,
+            Status::Idle => 4,
+            Status::Background(_) => return self.background_mark(),
         }]
+    }
+
+    /// The colour of the background-work ring and dots: the idle colour, darkened or lightened
+    /// toward the theme's muted text colour until it reaches 3:1 (non-text graphics) against the
+    /// chrome surfaces it is drawn on. A theme whose idle colour already does keeps it.
+    pub(super) fn background_mark(self) -> UiColor {
+        let idle = self.statuses[4];
+        let surfaces = [self.pane_header, self.sidebar, self.surface, self.bar];
+        (0..=20u16)
+            .map(|step| tint(idle, self.muted, step * 5))
+            .find(|c| surfaces.iter().all(|s| contrast(*c, *s) >= 3.0))
+            .unwrap_or(self.muted)
     }
 }
 
@@ -507,6 +520,24 @@ pub(super) fn hex_color(value: &str) -> Option<UiColor> {
     let hex = value.trim().strip_prefix('#')?;
     (hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(())?;
     u32::from_str_radix(hex, 16).ok().map(color)
+}
+
+fn luminance(c: UiColor) -> f32 {
+    let lin = |v: u8| {
+        let v = f32::from(v) / 255.0;
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+}
+
+/// WCAG contrast ratio of two colours.
+fn contrast(a: UiColor, b: UiColor) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 fn tint(base: UiColor, accent: UiColor, amount: u16) -> UiColor {
@@ -642,5 +673,51 @@ mod tests {
         assert_eq!(colors.sidebar_muted, SAND.sidebar_muted);
         assert_eq!(colors.workspace_color(5), color(0x223344));
         assert_eq!(colors.status_color(Status::Failed), color(0xcc0000));
+    }
+
+    #[test]
+    fn the_background_mark_keeps_three_to_one_contrast_on_every_surface_in_every_theme() {
+        for (os_dark, sand, aurora) in [
+            (false, false, false),
+            (false, true, false),
+            (true, false, false),
+            (true, false, true),
+        ] {
+            let appearance = Appearance {
+                sand,
+                aurora,
+                ..Appearance::default()
+            };
+            let colors = appearance.colors(os_dark, false);
+            let mark = colors.status_color(Status::Background(None));
+            for surface in [
+                colors.pane_header,
+                colors.sidebar,
+                colors.surface,
+                colors.bar,
+            ] {
+                assert!(
+                    contrast(mark, surface) >= 3.0,
+                    "{os_dark} {sand} {aurora}: {:.2}",
+                    contrast(mark, surface)
+                );
+            }
+        }
+        // A theme whose idle grey is already readable keeps it untouched.
+        let dark = Appearance::default().colors(true, false);
+        assert_eq!(
+            dark.status_color(Status::Background(None)),
+            dark.status_color(Status::Idle)
+        );
+        // The light idle grey is too faint as a thin mark, so the background mark is darker.
+        let light = Appearance {
+            mode: Mode::Light,
+            ..Appearance::default()
+        }
+        .colors(false, false);
+        assert_ne!(
+            light.status_color(Status::Background(None)),
+            light.status_color(Status::Idle)
+        );
     }
 }

@@ -42,10 +42,15 @@ window side; both have tests).
 - **Pane labels.** The first line shows the pane's name or path. The second line shows the
   foreground executable, such as `zsh` or `node`. Hover over a pane row for the full directory.
   When an agent reports a state, the pane's status text and dot reflect it. Amber means the
-  agent needs input or approval, blue means working, green means success, red means failure,
-  and grey means the agent reported idle. The row's `process_status` is `approval` for an
-  agent-reported approval, `awaiting_input` for other blocked reports, and `idle` when the agent is idle, with or
-  without background work (the row's agent `wait` says which; see [agent waiting](agent-waiting.md)). Unknown states have no dot. The runtime still
+  agent needs you: a `!` mark is an approval ("Awaiting approval") and a `?` mark is a
+  question ("Needs input"). Blue means working, green means success, red means failure, and
+  grey means the agent reported idle. A dotted, muted ring means the turn is over but background
+  tasks it started are still running ("Waiting on background (2)"); the word drops first in
+  narrow spaces. Background work does not count as needing you and does not tint or glow the
+  pane. A status line such as "since 14:05" shows the time in UTC. The row's `process_status`
+  is `approval` for an agent-reported approval, `awaiting_input` for other blocked reports, and
+  `idle` when the agent is idle, with or without background work (the row's agent `wait` says
+  which; see [agent waiting](agent-waiting.md)). Unknown states have no dot. The runtime still
   records shell prompt and command exit states. **Idle** means the shell reached its prompt,
   and **Succeeded** means the preceding command exited with zero. Those states stay out of
   ordinary shell and tool labels. Agents and Background remain global.

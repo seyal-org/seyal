@@ -229,14 +229,25 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 folder,
                 agent,
                 process: opt(&row["process"], 128),
-                status: match row["process_status"].as_str().and_then(Status::parse) {
+                status: {
                     // The count of tasks comes from the agent's wait, not the status word.
-                    Some(Status::Background(_)) => Some(Status::Background(
-                        wait.as_ref()
-                            .filter(|w| w.kind == WaitKind::Background)
-                            .and_then(|w| w.background),
-                    )),
-                    other => other,
+                    let count = wait
+                        .as_ref()
+                        .filter(|w| w.kind == WaitKind::Background)
+                        .and_then(|w| w.background)
+                        .filter(|n| *n >= 1);
+                    match row["process_status"].as_str().and_then(Status::parse) {
+                        Some(Status::Background(_)) => Some(Status::Background(count)),
+                        // Core keeps `idle` for background work and says why only in the wait.
+                        Some(Status::Idle)
+                            if wait
+                                .as_ref()
+                                .is_some_and(|w| w.kind == WaitKind::Background) =>
+                        {
+                            Some(Status::Background(count))
+                        }
+                        other => other,
+                    }
                 },
                 status_source: opt(&row["process_status_source"], 32),
                 wait,
