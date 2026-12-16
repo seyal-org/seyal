@@ -22,6 +22,9 @@ pub(super) fn make_instance(
     if c.flags & SELECTED != 0 {
         (bg, fg) = selection_colors(default_bg);
     }
+    if c.flags & (SELECTED | FAINT) == FAINT {
+        fg = faint_fg(fg, bg);
+    }
     CellInstance {
         rect: [x as f32 * cell.0, y as f32 * cell.1, cell.0, cell.1],
         background: rgba(bg, 1.0),
@@ -30,6 +33,13 @@ pub(super) fn make_instance(
         flags: c.flags as u32,
         transform: [0.0, 0.0, 1.0, 1.0],
     }
+}
+
+/// Foreground of faint text: half strength, blended toward the cell background so it
+/// dims on light and dark themes alike and stays opaque.
+pub(super) fn faint_fg(fg: Rgb, bg: Rgb) -> Rgb {
+    let mix = |f: u8, b: u8| (u16::from(f) + u16::from(b)).div_ceil(2) as u8;
+    Rgb(mix(fg.0, bg.0), mix(fg.1, bg.1), mix(fg.2, bg.2))
 }
 
 pub(super) fn blank_instance(bg: Rgb) -> CellInstance {

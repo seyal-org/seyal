@@ -29,7 +29,7 @@ fn test_glyph_bitmap_respects_cell_bounds() {
 #[test]
 fn test_line_weight_formula() {
     // Line weight should be at least 1, scale with cell height
-    // Formula: max(1, cell_h / 14)
+    // Formula: max(1, round(cell_h * 0.05))
     let src = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/gpu/procedural_glyphs.rs"),
     )
@@ -40,11 +40,11 @@ fn test_line_weight_formula() {
         "Should have line_weight function"
     );
     assert!(
-        src.contains("cell_h / 14"),
-        "Line weight formula should use cell_h/14"
+        src.contains("cell_h as f32 * 0.05"),
+        "Line weight formula should be 5% of the cell height"
     );
     assert!(
-        src.contains(".max(1"),
+        src.contains("max(1,"),
         "Line weight should have minimum of 1"
     );
 }

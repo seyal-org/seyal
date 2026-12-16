@@ -17,6 +17,8 @@ pub const WIDE: u8 = 16;
 pub const SELECTED: u8 = 32;
 /// A cell that is part of an OSC 8 hyperlink; `Engine::hyperlink_at` has the address.
 pub const HYPERLINK: u8 = 64;
+/// Faint (SGR 2): the foreground is drawn at reduced strength.
+pub const FAINT: u8 = 128;
 
 /// One grid cell with colours already resolved (inverse and palette applied).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

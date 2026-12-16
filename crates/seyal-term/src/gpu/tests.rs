@@ -139,6 +139,30 @@ fn instance_builder_preserves_cell_geometry_and_selection_colors() {
 }
 
 #[test]
+fn faint_foreground_is_lighter_on_light_and_darker_on_dark_backgrounds() {
+    let luma = |c: Rgb| u32::from(c.0) + u32::from(c.1) + u32::from(c.2);
+    for (fg, bg) in [
+        (Rgb(20, 20, 20), Rgb(250, 250, 250)),
+        (Rgb(230, 230, 230), Rgb(10, 10, 10)),
+    ] {
+        let cell = |flags| Cell {
+            text: "a".into(),
+            fg,
+            bg,
+            flags,
+        };
+        let plain = make_instance(0, 0, (8.0, 16.0), &cell(0), bg);
+        let faint = make_instance(0, 0, (8.0, 16.0), &cell(FAINT), bg);
+        assert_eq!(plain.foreground, rgba(fg, 1.0));
+        let dimmed = faint_fg(fg, bg);
+        assert_eq!(faint.foreground, rgba(dimmed, 1.0));
+        // Closer to the background than the plain foreground, roughly half way.
+        let gap = |c: Rgb| luma(c).abs_diff(luma(bg));
+        assert!(gap(dimmed) < gap(fg) && gap(dimmed).abs_diff(gap(fg) / 2) <= 3);
+    }
+}
+
+#[test]
 fn pixel_scene_composites_with_positioned_terminal_on_gpu() {
     let (mut painter, adapter, hardware) = match pollster::block_on(create_headless()) {
         Ok(gpu) => gpu,

@@ -42,7 +42,7 @@ impl Bitmap {
 /// The shade characters: drawn as one flat coverage level, not a dot pattern.
 const SHADES: [char; 3] = ['\u{2591}', '\u{2592}', '\u{2593}'];
 
-/// The glyphs the ignored defect test below covers.
+/// The glyphs that were once blank at one-pixel weight.
 const KNOWN_BLANK: [char; 5] = ['\u{250C}', '\u{2510}', '\u{2514}', '\u{2518}', '\u{253C}'];
 
 #[test]
@@ -51,12 +51,7 @@ fn every_handled_glyph_fills_exactly_one_cell_with_ink_at_several_sizes() {
         for &ch in HANDLED {
             let glyph = procedural_glyph(ch, w, h).expect("handled");
             assert_eq!(glyph.len(), (w * h) as usize, "{ch:?} at {w}x{h}");
-            // Only the light corners and the cross are blank at one-pixel weight (see the
-            // ignored test); every other glyph must draw ink at every size.
-            let weight_sensitive = KNOWN_BLANK.contains(&ch);
-            if h >= 28 || !weight_sensitive {
-                assert!(glyph.iter().any(|&p| p > 0), "{ch:?} at {w}x{h} is blank");
-            }
+            assert!(glyph.iter().any(|&p| p > 0), "{ch:?} at {w}x{h} is blank");
             // Shades are flat coverage levels; every other glyph is a 0/255 mask.
             if !SHADES.contains(&ch) {
                 assert!(
@@ -103,6 +98,18 @@ fn heavy_lines_are_thicker_than_light_ones() {
 }
 
 #[test]
+fn light_line_is_two_pixels_at_a_42_pixel_cell() {
+    let h = Bitmap::of('\u{2500}', 20, 42);
+    let rows = (0..h.h).filter(|&y| h.row_ink(y) == h.w).count();
+    assert_eq!(rows, 2);
+    let v = Bitmap::of('\u{2502}', 20, 42);
+    assert_eq!((0..v.w).filter(|&x| v.col_ink(x) == v.h).count(), 2);
+    // A 1x cell of the same font gets a single pixel.
+    let one = Bitmap::of('\u{2500}', 10, 21);
+    assert_eq!((0..one.h).filter(|&y| one.row_ink(y) == one.w).count(), 1);
+}
+
+#[test]
 fn line_weight_grows_with_the_cell_height() {
     let thin = Bitmap::of('\u{2500}', 10, 28);
     let thick = Bitmap::of('\u{2500}', 10, 56);
@@ -115,27 +122,27 @@ fn corners_reach_toward_the_two_edges_they_join() {
     let (w, h) = (14, 28);
     // Top-left corner: ink goes right and down from the centre, never up or left.
     let tl = Bitmap::of('\u{250C}', w, h);
-    assert!(tl.on(w - 1, h / 2 - 1) && tl.on(w / 2, h - 1));
-    assert!(!tl.on(0, h / 2 - 1) && !tl.on(w / 2, 0));
+    assert!(tl.on(w - 1, h / 2) && tl.on(w / 2, h - 1));
+    assert!(!tl.on(0, h / 2) && !tl.on(w / 2, 0));
     // Top-right: left and down.
     let tr = Bitmap::of('\u{2510}', w, h);
-    assert!(tr.on(0, h / 2 - 1) && tr.on(w / 2, h - 1));
-    assert!(!tr.on(w - 1, h / 2 - 1) && !tr.on(w / 2, 0));
+    assert!(tr.on(0, h / 2) && tr.on(w / 2, h - 1));
+    assert!(!tr.on(w - 1, h / 2) && !tr.on(w / 2, 0));
     // Bottom-left: right and up.
     let bl = Bitmap::of('\u{2514}', w, h);
-    assert!(bl.on(w - 1, h / 2 - 1) && bl.on(w / 2, 0));
-    assert!(!bl.on(0, h / 2 - 1) && !bl.on(w / 2, h - 1));
+    assert!(bl.on(w - 1, h / 2) && bl.on(w / 2, 0));
+    assert!(!bl.on(0, h / 2) && !bl.on(w / 2, h - 1));
     // Bottom-right: left and up.
     let br = Bitmap::of('\u{2518}', w, h);
-    assert!(br.on(0, h / 2 - 1) && br.on(w / 2, 0));
-    assert!(!br.on(w - 1, h / 2 - 1) && !br.on(w / 2, h - 1));
+    assert!(br.on(0, h / 2) && br.on(w / 2, 0));
+    assert!(!br.on(w - 1, h / 2) && !br.on(w / 2, h - 1));
 }
 
 #[test]
 fn the_cross_reaches_all_four_edges() {
     let (w, h) = (14, 28);
     let cross = Bitmap::of('\u{253C}', w, h);
-    assert!(cross.on(0, h / 2 - 1) && cross.on(w - 1, h / 2 - 1));
+    assert!(cross.on(0, h / 2) && cross.on(w - 1, h / 2));
     assert!(cross.on(w / 2, 0) && cross.on(w / 2, h - 1));
     assert!(!cross.on(0, 0) && !cross.on(w - 1, h - 1));
 }
@@ -217,11 +224,9 @@ fn the_branch_symbol_has_a_centre_dot_and_stays_inside_the_cell() {
     assert!(Bitmap::of('\u{E0A0}', 2, 3).ink() > 0);
 }
 
-/// At the common 18-pixel cell the stroke weight is one pixel, and the corner and cross
-/// glyphs draw their strokes with a range that is empty at that weight, so they come out
-/// blank. This pins the intended behaviour; it fails until the production code is fixed.
+/// A one-pixel stroke must still draw: the corner and cross glyphs once used a range that is
+/// empty at that weight.
 #[test]
-#[ignore = "known defect: weight-1 corner and cross glyphs are blank"]
 fn corners_and_cross_are_visible_at_one_pixel_weight() {
     for ch in KNOWN_BLANK {
         assert!(Bitmap::of(ch, 9, 18).ink() > 0, "{ch:?} is blank at 9x18");
