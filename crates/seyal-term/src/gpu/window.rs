@@ -96,7 +96,7 @@ impl WindowGpu {
         animation: FrameAnimation,
         profiler: &mut FrameProfiler,
     ) -> Result<(), String> {
-        let drawn = std::time::Instant::now();
+        let drawn = crate::trace::enabled().then(std::time::Instant::now);
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
@@ -161,7 +161,9 @@ impl WindowGpu {
         profiler.present_begin();
         self.painter.queue().present(frame);
         profiler.present_end();
-        crate::trace::frame_presented(drawn.elapsed().as_micros());
+        if let Some(drawn) = drawn {
+            crate::trace::frame_presented(drawn);
+        }
         if replacement.is_some() {
             self.last_frame = replacement;
         }
