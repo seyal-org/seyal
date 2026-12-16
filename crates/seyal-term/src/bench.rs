@@ -270,35 +270,23 @@ fn ui_overhead(
 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn sample_process_usage(interval: Duration) -> Result<(f64, u64), String> {
-    use std::mem::MaybeUninit;
-    fn usage() -> Result<libc::rusage, String> {
-        let mut value = MaybeUninit::<libc::rusage>::uninit();
-        // SAFETY: `value` is valid for writes of one rusage; getrusage initializes it on success.
-        let result = unsafe { libc::getrusage(libc::RUSAGE_SELF, value.as_mut_ptr()) };
-        if result != 0 {
-            return Err(std::io::Error::last_os_error().to_string());
-        }
-        // SAFETY: successful getrusage initialized the complete structure above.
-        Ok(unsafe { value.assume_init() })
-    }
-    #[allow(
-        clippy::unnecessary_cast,
-        reason = "timeval field widths vary by platform"
-    )]
-    fn micros(t: libc::timeval) -> i64 {
-        t.tv_sec as i64 * 1_000_000 + t.tv_usec as i64
-    }
-    let before = usage()?;
+    use nix::sys::{
+        resource::{UsageWho, getrusage},
+        time::TimeValLike,
+    };
+    let cpu_micros = |u: &nix::sys::resource::Usage| {
+        u.user_time().num_microseconds() + u.system_time().num_microseconds()
+    };
+    let before = getrusage(UsageWho::RUSAGE_SELF).map_err(|e| e.to_string())?;
     std::thread::sleep(interval);
-    let after = usage()?;
-    let elapsed = (micros(after.ru_utime) - micros(before.ru_utime) + micros(after.ru_stime)
-        - micros(before.ru_stime)) as f64;
+    let after = getrusage(UsageWho::RUSAGE_SELF).map_err(|e| e.to_string())?;
+    let elapsed = (cpu_micros(&after) - cpu_micros(&before)) as f64;
     let percent = elapsed / (interval.as_secs_f64() * 1_000_000.0) * 100.0;
     // macOS reports bytes and Linux reports KiB.
     #[cfg(target_os = "macos")]
-    let rss = after.ru_maxrss as u64;
+    let rss = after.max_rss() as u64;
     #[cfg(target_os = "linux")]
-    let rss = after.ru_maxrss as u64 * 1024;
+    let rss = after.max_rss() as u64 * 1024;
     Ok((percent, rss))
 }
 

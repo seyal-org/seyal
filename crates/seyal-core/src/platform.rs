@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 
 pub(crate) mod process;
+pub(crate) mod sys;
 
 /// The operating system families Seyal has platform-specific code for. Every OS-specific action
 /// matches on this, so a platform with no implementation (`Other`) is an explicit arm that reports

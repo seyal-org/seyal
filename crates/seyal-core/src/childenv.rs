@@ -101,12 +101,10 @@ pub fn own_group(c: &mut Command) -> &mut Command {
 /// Kills the child's whole process group (see [`own_group`]), then reaps the child. Call it only
 /// for a child that has not been reaped (`try_wait` returned `None` or was never called).
 pub fn kill_group(child: &mut std::process::Child) {
-    // SAFETY: plain kill(2) on the negative pid of the group `own_group` made. The child is not
-    // reaped yet (the caller's contract), so even an exited leader still holds its pid as a
-    // zombie and the group id cannot have been given to anyone else. No memory effects.
-    unsafe {
-        libc::kill(-(child.id() as i32), libc::SIGKILL);
-    }
+    // Signals the group `own_group` made. The child is not reaped yet (the caller's contract),
+    // so even an exited leader still holds its pid as a zombie and the group id cannot have been
+    // given to anyone else.
+    let _ = crate::platform::sys::signal_group(child.id() as i32, rustix::process::Signal::KILL);
     let _ = child.kill();
     let _ = child.wait();
 }

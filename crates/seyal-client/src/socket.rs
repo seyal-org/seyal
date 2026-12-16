@@ -72,8 +72,7 @@ pub fn candidates_in(env: &Env) -> Vec<PathBuf> {
 pub fn candidates() -> Vec<PathBuf> {
     candidates_in(&Env {
         var: &|k| std::env::var_os(k),
-        // SAFETY: getuid has no preconditions.
-        uid: unsafe { libc::getuid() },
+        uid: nix::unistd::getuid().as_raw(),
         macos: cfg!(target_os = "macos"),
         run_user_root: PathBuf::from("/run/user"),
         is_dir: &|p| p.is_dir(),
@@ -137,32 +136,16 @@ pub fn discover() -> Discovery {
 /// The OS user at the other end of `conn`, when the system can say.
 #[cfg(target_os = "linux")]
 fn peer_uid(conn: &UnixStream) -> Option<u32> {
-    use std::os::fd::AsRawFd;
-    let mut cred = libc::ucred {
-        pid: 0,
-        uid: 0,
-        gid: 0,
-    };
-    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-    // SAFETY: valid fd; `cred`/`len` are valid for writes and `len` matches the buffer size.
-    let rc = unsafe {
-        libc::getsockopt(
-            conn.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&mut cred as *mut libc::ucred).cast(),
-            &mut len,
-        )
-    };
-    (rc == 0).then_some(cred.uid)
+    nix::sys::socket::getsockopt(conn, nix::sys::socket::sockopt::PeerCredentials)
+        .ok()
+        .map(|cred| cred.uid())
 }
 
 #[cfg(target_os = "macos")]
 fn peer_uid(conn: &UnixStream) -> Option<u32> {
-    use std::os::fd::AsRawFd;
-    let (mut uid, mut gid): (libc::uid_t, libc::gid_t) = (0, 0);
-    // SAFETY: valid fd and out-pointers for the duration of the call.
-    (unsafe { libc::getpeereid(conn.as_raw_fd(), &mut uid, &mut gid) } == 0).then_some(uid)
+    nix::sys::socket::getsockopt(conn, nix::sys::socket::sockopt::LocalPeerCred)
+        .ok()
+        .map(|cred| cred.uid())
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -178,8 +161,7 @@ pub fn peer_is(conn: &UnixStream, uid: u32) -> bool {
 /// Connects to a socket only if its directory is ours and the process serving it runs as this
 /// user: a socket another user planted (or took over) is refused before anything is sent.
 pub fn connect_verified(sock: &Path) -> io::Result<UnixStream> {
-    // SAFETY: getuid has no preconditions.
-    connect_verified_as(sock, unsafe { libc::getuid() })
+    connect_verified_as(sock, nix::unistd::getuid().as_raw())
 }
 
 /// [`connect_verified`] for an explicit user (what a test uses to stand in for a socket served
@@ -214,8 +196,7 @@ pub fn check_dir(sock: &Path) -> io::Result<()> {
     if !meta.is_dir() {
         return bail(format!("{} is not a directory", dir.display()));
     }
-    // SAFETY: getuid has no preconditions.
-    if meta.uid() != unsafe { libc::getuid() } {
+    if meta.uid() != nix::unistd::getuid().as_raw() {
         return bail(format!("{} is not owned by you", dir.display()));
     }
     if meta.mode() & 0o022 != 0 {

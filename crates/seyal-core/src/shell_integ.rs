@@ -66,8 +66,7 @@ fn kind_of(shell: &str) -> Option<Kind> {
 static INSTALL: Mutex<()> = Mutex::new(());
 
 fn uid() -> u32 {
-    // SAFETY: getuid has no preconditions.
-    unsafe { libc::getuid() }
+    crate::platform::sys::uid()
 }
 
 /// A directory we own, not a link, with no group/other access.
@@ -138,8 +137,7 @@ fn trusted_for_probe(shell: &str) -> bool {
     let Ok(m) = std::fs::metadata(p) else {
         return false;
     };
-    // SAFETY: geteuid has no preconditions.
-    let me = unsafe { libc::geteuid() };
+    let me = crate::platform::sys::euid();
     p.is_absolute()
         && m.is_file()
         && m.mode() & 0o111 != 0

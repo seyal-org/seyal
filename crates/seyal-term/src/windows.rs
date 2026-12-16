@@ -107,8 +107,7 @@ fn own_socket(path: &std::path::Path) -> Result<(), ErrorBody> {
     seyal_client::socket::check_dir(path).map_err(|e| error("invalid_params", e.to_string()))?;
     let meta = std::fs::symlink_metadata(path)
         .map_err(|e| error("invalid_params", format!("window socket: {e}")))?;
-    // SAFETY: getuid has no preconditions.
-    if !meta.file_type().is_socket() || meta.uid() != unsafe { libc::getuid() } {
+    if !meta.file_type().is_socket() || meta.uid() != nix::unistd::getuid().as_raw() {
         return Err(error(
             "invalid_params",
             "window socket must be your own socket",
