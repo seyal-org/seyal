@@ -279,23 +279,23 @@ impl GlyphAtlas {
         } = cell;
         // The terminal grid draws block elements itself, on exact cell edges. Text laid out by the
         // UI places glyphs on a baseline, so it keeps the font's glyph (or the fallback below).
-        if exact_cells
-            && super::procedural_glyphs::always_procedural(ch)
-            && let Some(pixels) =
-                super::procedural_glyphs::procedural_glyph(ch, cell_width, cell_height)
-        {
+        if exact_cells && super::procedural_glyphs::always_procedural(ch) {
             let size_key = (ch, cell_width, cell_height);
             if let Some(glyph) = self.exact.get(&size_key) {
                 return Ok(*glyph);
             }
-            let glyph = self.upload_procedural_glyph(
-                queue,
-                &pixels,
-                cell_width as u32,
-                cell_height as u32,
-            )?;
-            self.exact.insert(size_key, glyph);
-            return Ok(glyph);
+            if let Some(pixels) =
+                super::procedural_glyphs::procedural_glyph(ch, cell_width, cell_height)
+            {
+                let glyph = self.upload_procedural_glyph(
+                    queue,
+                    &pixels,
+                    cell_width as u32,
+                    cell_height as u32,
+                )?;
+                self.exact.insert(size_key, glyph);
+                return Ok(glyph);
+            }
         }
         if let Some(glyph) = self.entries.get(&key) {
             return Ok(*glyph);
