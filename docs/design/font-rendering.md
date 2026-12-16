@@ -154,7 +154,8 @@ Decisions:
   left alone, because the reference renders light-on-dark text heavier than dark-on-light.
 - Drawings the renderer makes itself (box drawing and powerline when the font lacks them, and
   every block element) skip the sharpening and use a perceptual mix, so a 25% shade reads as
-  25% on either background. A font's own glyph for those characters is a normal font glyph.
+  25% on either background. When the font supplies box drawing or powerline glyphs themselves,
+  those are normal font glyphs and get the sharpening.
 - All of U+2580..259F is always drawn by the renderer, never taken from the font: a font's
   antialiased `█` leaves seams between cells at 1x, and mixing a procedural `█` with the
   font's half blocks would mismatch heights when `line_height` is not 1.0. This also corrects
@@ -165,8 +166,9 @@ Decisions:
   renderer, not the reference (its window renders at this display's 2x): dark-on-light ink
   473 -> 450 with solid pixels 27 -> 112, light-on-dark ink 453 -> 603. The third row of the
   image is not like-for-like: the reference recolours the green text on its own, so only the
-  bold segment is quantified (bold ink is still about 15% above the reference, as before).
-- Bold is about 15% heavier than the reference in both old and new renderings (face
-  selection, not coverage); not changed here.
+  bold segment is quantified. Bold is about 15% heavier than the reference in both the old and
+  new renderings (face selection, not coverage); not changed here.
+- Light-on-dark text at 1x is about a third heavier than before; the reference itself renders
+  light-on-dark about 20% heavier than dark-on-light at 2x, so this was kept.
 - `tests/text_weight.rs` pins flat shade and block fills at 1x and solid stem cores and
   light/dark weight balance at 2x on a real adapter (skipped without one).

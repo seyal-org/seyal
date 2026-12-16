@@ -570,10 +570,14 @@ fn block_element(ch: char, w: i32, h: i32) -> Option<Vec<u8>> {
     let mut pixels = vec![0u8; (w * h) as usize];
     let mut fill = |x0: i32, y0: i32, x1: i32, y1: i32| {
         let edge = |n: i32, size: i32| (n * size + 4) / 8;
-        let px0 = edge(x0, w);
-        let px1 = edge(x1, w).max(px0 + 1).min(w);
-        let py0 = edge(y0, h);
-        let py1 = edge(y1, h).max(py0 + 1).min(h);
+        // At least one pixel, kept inside the cell even when the edge lands on its far side.
+        let spans = |a: i32, b: i32, size: i32| {
+            let (lo, hi) = (edge(a, size), edge(b, size).min(size));
+            let hi = hi.max(lo + 1).min(size);
+            (hi - 1).min(lo)..hi
+        };
+        let (xs, ys) = (spans(x0, x1, w), spans(y0, y1, h));
+        let (px0, px1, py0, py1) = (xs.start, xs.end, ys.start, ys.end);
         for y in py0..py1 {
             for x in px0..px1 {
                 pixels[(y * w + x) as usize] = 255;
@@ -676,6 +680,14 @@ mod tests {
     }
 
     #[test]
+    fn thin_edges_stay_inside_tiny_cells() {
+        // The lower eighth and right eighth would round to the cell's far edge; keep one pixel.
+        for (ch, w, h) in [('\u{2581}', 8, 4), ('\u{2595}', 4, 8), ('\u{2594}', 8, 2)] {
+            assert!(filled(ch, w, h).iter().any(|p| *p), "{ch:?} in {w}x{h}");
+        }
+    }
+
+    #[test]
     fn quadrants_combine_to_the_expected_cells() {
         let (w, h) = (8, 8);
         let px = |ch| filled(ch, w, h);
@@ -690,6 +702,12 @@ mod tests {
                 .map(|i| parts.iter().any(|p| p[i]))
                 .collect()
         };
+        // Each single quadrant sits in its own corner of the cell.
+        let at = |p: &Vec<bool>, x: i32, y: i32| p[(y * w + x) as usize];
+        assert!(at(&ul, 0, 0) && !at(&ul, 7, 7) && !at(&ul, 7, 0) && !at(&ul, 0, 7));
+        assert!(at(&ur, 7, 0) && !at(&ur, 0, 7) && !at(&ur, 0, 0));
+        assert!(at(&ll, 0, 7) && !at(&ll, 7, 0) && !at(&ll, 7, 7));
+        assert!(at(&lr, 7, 7) && !at(&lr, 0, 0) && !at(&lr, 0, 7));
         assert_eq!(px('\u{2599}'), union(&[&ul, &ll, &lr]));
         assert_eq!(px('\u{259A}'), union(&[&ul, &lr]));
         assert_eq!(px('\u{259B}'), union(&[&ul, &ur, &ll]));
