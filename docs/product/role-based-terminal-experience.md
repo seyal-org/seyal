@@ -33,7 +33,7 @@ Examples are illustrative usage scenarios, not product limits, measured deployme
 | Cloud/infrastructure engineer | aws, az, gcloud, terraform/tofu, helm, kubectl, vault | Several accounts/subscriptions/projects, 10–20 terminal sessions | Scoped environment settings, named cloud and tool configuration, auth renewal, explicit workspace/backends and safe switching |
 | Database/data engineer | psql, mysql, redis-cli, Python, dbt, migration tools, jq | Several read-only and development database connections, query and migration panes | Profiles with secret references, clear target/database identity, reusable task layouts, output capture under consent |
 | Network/security engineer | SSH to network appliances, dig, traceroute, tcpdump, ip, nmap in authorized environments, log analysis | Many saved devices and simultaneous monitoring sessions | Host grouping, host identity, optional scratch panes, safe broadcast membership, scoped diagnostics and redacted evidence |
-| AI developer/technical lead | Claude Code, Codex, other CLI agents, git worktree, tests, gh, MCP | Multiple projects, 10–20 agents/subagents and many ordinary terminals | Retain another product-like orchestration, parent/child topology, attention and approval inbox, task delivery and receipts, direct terminal takeovers, worktree isolation and evidence |
+| AI developer/technical lead | Claude Code, Codex, other CLI agents, git worktree, tests, gh, MCP | Multiple projects, 10–20 agents/subagents and many ordinary terminals | Retain orchestration, parent/child topology, attention and approval inbox, task delivery and receipts, direct terminal takeovers, worktree isolation and evidence |
 
 Roles are examples of how the same capabilities compose. Users must be able to mix any role, tool, custom command, or layout in a session.
 
@@ -152,7 +152,7 @@ The following proposed IDs supplement the existing inventory. Existing entries i
 | EXP-014 | P1 | Named or temporary incident workspaces support pin/zoom, real exit status, timestamped output bookmarks, scoped cross-pane search and restore previous layout. Record data source and opt-in retention/export. | CORE-025, CORE-029, MUX-010, MUX-046, WORK-017, SCRIPT-025 |
 | EXP-015 | P1 | Optional Terraform/OpenTofu, database, container/VM and custom integrations discover safe metadata (workspace, DB, execution location) using user tools. Never implicitly run provisioning, migration, privileged operations or an untrusted hook. | ACT-031, SCRIPT-013–018, REMOTE-009 |
 | EXP-016 | P0 | Scope managed actions, user/agent permissions and multi-input membership to explicit target identities; display target before consequential operation; profile criticality does not establish authorization. Reject spoofed status/identity, unauthorized cross-profile actions and secrets in outputs. Raw PTY same-user limits remain documented. | MUX-047–048, AGT-013–017, REMOTE-009, SEC-005–006 |
-| EXP-017 | P0 | Preserve current another product-like orchestration across profile/workspace/host changes, including agent/subagent parentage, task delivery, input/wait/cancel, attention, worktrees, direct terminal focus, evidence, cleanup and recovery. Agent tree lists all eligible agents with filtering/scrolling; no fabricated progress. | AGT-001–051, ACT-026–028, WORK-020 |
+| EXP-017 | P0 | Preserve current orchestration across profile/workspace/host changes, including agent/subagent parentage, task delivery, input/wait/cancel, attention, worktrees, direct terminal focus, evidence, cleanup and recovery. Agent tree lists all eligible agents with filtering/scrolling; no fabricated progress. | AGT-001–051, ACT-026–028, WORK-020 |
 | EXP-018 | P2 | User-controlled profile export/import of versioned non-secret data; reject unsupported versions or invalid references and never autoexecute commands on import. Settings and profile edits require no app restart where safe. | SCRIPT-012–014, ACT-024, SEC-006 |
 | EXP-019 | P0 | Scale qualification across real roles and viewport sizes; 1/4/16/50 panes, 24 tabs, 20 agents and 100 saved hosts as initial workloads, not maximums. Search/list overflow, focus, switching and background sessions remain functional under stress; measure RSS, CPU, input latency and idle redraw, report genuine resource ceilings. | MUX-046, ACT-032, AGT-022–024, SEC-009–010, SEC-012–014, SEC-019 |
 | EXP-020 | P0 | All profile/connection/context actions use the shared action registry and typed errors, including scoped targets, permission checks, cancellation and events. GUI/CLI/MCP tests verify protocol compatibility and independent review. | ACT-001–004, SCRIPT-001–007, REMOTE-028 |
@@ -188,8 +188,6 @@ Record local verification by risk per PR. At milestone close qualify the complet
 - [Microsoft AKS kubelogin authentication](https://learn.microsoft.com/en-us/azure/aks/kubelogin-authentication) — existing exec-plugin authentication modes.
 - [OpenSSH ssh_config](https://man.openbsd.org/ssh_config) — host aliases, connection configuration and ProxyJump.
 - [Google Cloud named configurations](https://docs.cloud.google.com/sdk/gcloud/reference/topic/configurations) — configuration-based context switching.
-- [another product session rail](https://example.invalid/) and [another product](https://example.invalid/) — scalable navigation and layouts.
-- [another product features](https://example.invalid/) and [another product window/tab documentation](https://example.invalid/) — multiplexing and layout precedents. another product and another product references remain in the existing PRD. Independently design implementation and UI; no copying proprietary assets.
 
 ## Appendix A. All 310 inherited feature requirements
 
@@ -201,7 +199,7 @@ This appendix includes every original backlog row, with its stable ID, requireme
 | ID | Requirement | Priority | Original disposition | Acceptance criteria |
 |---|---|---|---|---|
 | CORE-001 | PTY ownership | P0 | Evaluate/adopt or implement | Start a login shell with a real PTY; confirm job control, resize signals and terminal modes. |
-| CORE-002 | Windows console adapter | P2 | Planned parity / platform qualification | ConPTY/OpenConsole fixtures preserve input and output; publish platform limits. |
+| CORE-002 | Windows console adapter | P2 | Planned platform qualification | ConPTY/OpenConsole fixtures preserve input and output; publish platform limits. |
 | CORE-003 | Terminal emulation | P0 | Evaluate/adopt or implement | Run VT conformance fixtures including cursor movement, erase, modes, colors and alternate screen. |
 | CORE-004 | GPU/native rendering | P0 | Evaluate/adopt or implement | Measure native client input latency, CPU and memory with streaming output; choose engine after spike. |
 | CORE-005 | TUI passthrough | P0 | Evaluate/adopt or implement | Vim, Neovim, htop, tmux and an interactive SSH session remain usable; overlays do not alter PTY bytes. |
@@ -232,7 +230,7 @@ This appendix includes every original backlog row, with its stable ID, requireme
 | CORE-030 | Render backpressure | P0 | Evaluate/adopt or implement | Flood PTY output and slow clients; bounded queues, fair input and recoverable snapshots. |
 | CORE-031 | Multifocus copy mode | P1 | Planned implementation / qualification | Search selected panes with independent cursors; show match counts; copy only matching selections in stable order as text, Markdown or JSON. |
 | CORE-032 | Terminal hints | P1 | Planned implementation / qualification | Keyboard labels identify visible URLs, paths and hashes; select copies exact text; URL opening requires user intent. |
-| CORE-033 | Sixel placement and fallback | P2 | Planned parity / platform qualification | Clip sixel to owning pane; test hosts without graphics and enforce image memory bounds. |
+| CORE-033 | Sixel placement and fallback | P2 | Planned platform qualification | Clip sixel to owning pane; test hosts without graphics and enforce image memory bounds. |
 | CORE-034 | Synchronized output | P1 | Planned implementation / qualification | Honor supported synchronized-update sequences with bounded time and memory; recover on malformed sequences. |
 | CORE-035 | Host color negotiation | P1 | Planned implementation / qualification | Query supported outer-terminal colors and follow theme switches without overriding explicit child colors. |
 | CORE-036 | Shared paste buffers | P1 | Planned implementation / qualification | Named and rolling unnamed buffers with byte/count caps, ownership and deletion; redact sensitive content and do not expose buffers across unauthorized clients. |
@@ -272,7 +270,7 @@ This appendix includes every original backlog row, with its stable ID, requireme
 | MUX-028 | File/path insertion | P1 | Evaluate/adopt or implement | Browse/select path or upload file/photo explicitly; insert escaped path rather than autoexecute. |
 | MUX-029 | Directory navigation | P1 | Evaluate/adopt or implement | Open shell in selected path with correct host scope and cwd inheritance policy. |
 | MUX-030 | Window title and icons | P1 | Evaluate/adopt or implement | Configure title tokens, manual overrides and reset; retain titles across reconnect. |
-| MUX-031 | another product floating header double-click | P1 | Deferred | Double-click header expands the same floating PTY and toggles back to prior geometry; no process restart. |
+| MUX-031 | Floating header double-click | P1 | Deferred | Double-click header expands the same floating PTY and toggles back to prior geometry; no process restart. |
 | MUX-032 | Focus follows pointer | P1 | Planned implementation / qualification | Optional pointer-focus policy; keyboard focus remains deterministic; overlays and dragging do not steal input unexpectedly. |
 | MUX-033 | Explicit window-management mode | P0 | Evaluate/adopt or implement | Mode switch clearly indicated; printable keys and bare Escape reach child in terminal mode; management keys never leak into child. |
 | MUX-034 | BSP insertion schemes | P1 | Planned implementation / qualification | Test spiral, alternating, longest-side and aspect-sensitive insertion; preserve existing ratios and process IDs. |
@@ -313,26 +311,26 @@ This appendix includes every original backlog row, with its stable ID, requireme
 | ACT-016 | Keymap inspection | P1 | Evaluate/adopt or implement | Show effective bindings, source and unavailable actions; provide export and interactive help. |
 | ACT-017 | Context menus | P1 | Evaluate/adopt or implement | Mouse actions for pane/tab/session; application right-click configurable and frame menu preserved. |
 | ACT-018 | Toolbar and headers | P1 | Evaluate/adopt or implement | Top/left/right toolbar; always/hover/hidden; configurable buttons and shortcut hints. |
-| ACT-019 | Tab appearance | P2 | Planned parity / platform qualification | Fill available width, icon count/color and shell icon tint; preserve user layout. |
-| ACT-020 | Pane appearance | P2 | Planned parity / platform qualification | Compact/comfortable density, padding X/Y, program-color padding/header, active border and inactive dimming. |
+| ACT-019 | Tab appearance | P2 | Planned platform qualification | Fill available width, icon count/color and shell icon tint; preserve user layout. |
+| ACT-020 | Pane appearance | P2 | Planned platform qualification | Compact/comfortable density, padding X/Y, program-color padding/header, active border and inactive dimming. |
 | ACT-021 | Sidebar options | P1 | Evaluate/adopt or implement | Optional collapsed/expanded spaces/agents view, width persistence, text size, swipe toggle and row templates. |
-| ACT-022 | Themes | P1 | Evaluate/adopt or implement | Light/dark auto switch, standard/custom palettes, import supported Ghostty/iTerm themes with validation. |
+| ACT-022 | Themes | P1 | Evaluate/adopt or implement | Light/dark auto switch, standard/custom palettes, import supported third-party themes with validation. |
 | ACT-023 | Reduced motion and gestures | P1 | Evaluate/adopt or implement | Animation off and accessible indicators; trackpad gestures configurable. |
 | ACT-024 | Settings search and reset | P1 | Evaluate/adopt or implement | Search by action/name, deep-link sections, per-value reset, preserve scroll position and validate config. |
-| ACT-025 | Window preferences | P2 | Planned parity / platform qualification | Restore size/position, display changes, launch behavior, Dock/menu bar visibility and tiling manager compatibility. |
+| ACT-025 | Window preferences | P2 | Planned platform qualification | Restore size/position, display changes, launch behavior, Dock/menu bar visibility and tiling manager compatibility. |
 | ACT-026 | Agent status indicators | P1 | Evaluate/adopt or implement | Shape/text as well as color; optional animation and mute; never encode state by color alone. |
 | ACT-027 | Notifications and sound | P1 | Evaluate/adopt or implement | In-app/system/outer terminal/off, delay, position, per-agent mute, distinct done/request sounds, click target. |
 | ACT-028 | Notification suppression | P1 | Evaluate/adopt or implement | Suppress focused-tab and subagent noise; deduplicate delivery and honor unread states. |
-| ACT-029 | Mobile client interactions | P2 | Planned parity / platform qualification | Hardware shortcuts, touch selection, key bar, sticky modifiers, gestures, pane overview and split resize. |
-| ACT-030 | Mobile handoff and OS actions | P3 | Planned parity / platform qualification | Authorized device handoff, Shortcuts/Siri/Spotlight equivalent where available; no hidden action authorization. |
+| ACT-029 | Mobile client interactions | P2 | Planned platform qualification | Hardware shortcuts, touch selection, key bar, sticky modifiers, gestures, pane overview and split resize. |
+| ACT-030 | Mobile handoff and OS actions | P3 | Planned platform qualification | Authorized device handoff, Shortcuts/Siri/Spotlight equivalent where available; no hidden action authorization. |
 | ACT-031 | Application launcher | P1 | Planned implementation / qualification | Discover executables and trusted desktop entries; launch argv directly, never concatenate untrusted entry as shell code; distinguish GUI from terminal launch. |
 | ACT-032 | Optional session rail | P1 | Planned implementation / qualification | Toggle host/session/pane/file/agent projections; hide rail without changing PTY ownership; filter and navigate with keyboard. |
 | ACT-033 | Option explorer and live settings | P1 | Planned implementation / qualification | Browse typed options, defaults, scope and validation; distinguish client-local and session-shared changes; edit safely without restart where supported. |
-| ACT-034 | Keymap presets and diagnostics | P1 | Planned implementation / qualification | Offer compatible tmux/another product-style presets, key explanation and conflict doctor; unsupported chords reported, not silently swallowed. |
-| ACT-035 | Theme picker and imports | P1 | Planned implementation / qualification | Live preview and revert; import supported Kitty, Ghostty, another product and another product formats; verify color mapping. |
+| ACT-034 | Keymap presets and diagnostics | P1 | Planned implementation / qualification | Offer compatible tmux-style presets, key explanation and conflict doctor; unsupported chords reported, not silently swallowed. |
+| ACT-035 | Theme picker and imports | P1 | Planned implementation / qualification | Live preview and revert; import supported third-party terminal theme formats; verify color mapping. |
 | ACT-036 | Glyph sets and terminal depth fallback | P1 | Planned implementation / qualification | Choose border glyph sets and render readable chrome in 16/256/truecolor modes; no glyph dependency for operation. |
-| ACT-037 | Custom dock components | P2 | Planned parity / platform qualification | Optional event/poll/stream-driven components with bounded refresh and subprocess output; no mandatory dashboard. |
-| ACT-038 | Showkeys and spotlight | P2 | Planned parity / platform qualification | Optional demonstration overlay and focused-region dimming; suppress passwords and sensitive input; toggle without modifying child bytes. |
+| ACT-037 | Custom dock components | P2 | Planned platform qualification | Optional event/poll/stream-driven components with bounded refresh and subprocess output; no mandatory dashboard. |
+| ACT-038 | Showkeys and spotlight | P2 | Planned platform qualification | Optional demonstration overlay and focused-region dimming; suppress passwords and sensitive input; toggle without modifying child bytes. |
 
 ### Agent lifecycle, orchestration and integrations
 
@@ -375,7 +373,7 @@ This appendix includes every original backlog row, with its stable ID, requireme
 | AGT-035 | Agent preset selection | P1 | Planned implementation / qualification | Pick installed harness, model, effort, permission mode and host; validate supported options; never silently weaken approvals. |
 | AGT-036 | Agent status disabled mode | P1 | Planned implementation / qualification | Disable agent features without disabling terminal, PTY or jobs; no background agent hooks when disabled. |
 | AGT-037 | Agent conversation thread | P1 | Planned implementation / qualification | Render supported prompts, replies, edits and commands with source labels; fallback recap for unsupported harness; preserve raw session. |
-| AGT-038 | Context usage reporting | P2 | Planned parity / platform qualification | Show context size/limit only when adapter reports valid values; unknown otherwise; never estimate tokens from screen text. |
+| AGT-038 | Context usage reporting | P2 | Planned platform qualification | Show context size/limit only when adapter reports valid values; unknown otherwise; never estimate tokens from screen text. |
 | AGT-039 | Agent inbox grouping | P1 | Planned implementation / qualification | Group needs input, review-ready, working, idle, settled and snoozed; keep observed status distinct from unread state. |
 | AGT-040 | Settle and mark unread | P1 | Planned implementation / qualification | Explicit human settle and unread restore; record who acted and synchronize across authorized clients; no implicit task acceptance. |
 | AGT-041 | Queued agent replies | P1 | Planned implementation / qualification | Queue replies for busy agents only through supported adapter; never inject into blocked or unknown program; report delivery separately. |
@@ -388,7 +386,7 @@ This appendix includes every original backlog row, with its stable ID, requireme
 | AGT-048 | Turn checkpoints | P1 | Planned implementation / qualification | Snapshot tracked and eligible untracked files at observed turn boundary using private refs and temporary index; leave HEAD/index untouched; disclose exclusions. |
 | AGT-049 | Checkpoint diff and restore | P1 | Planned implementation / qualification | Compare checkpoints and preview restore; create safety snapshot; refuse active writers or overwrite of excluded files unless separately resolved; verify undo. |
 | AGT-050 | Worktree shipping preview | P1 | Planned implementation / qualification | Commit/push/PR actions show exact revision, branch, remote and changes; enforce repo hooks/policy and explicit authorization; no force or automatic merge. |
-| AGT-051 | Local merge conflict recovery | P2 | Planned parity / platform qualification | Refuse dirty or mismatched base checkout; test fast-forward/squash/conflict abort without unrelated file loss; separate merge authorization. |
+| AGT-051 | Local merge conflict recovery | P2 | Planned platform qualification | Refuse dirty or mismatched base checkout; test fast-forward/squash/conflict abort without unrelated file loss; separate merge authorization. |
 
 ### Hosts, transport and remote interaction
 
@@ -400,27 +398,27 @@ This appendix includes every original backlog row, with its stable ID, requireme
 | REMOTE-004 | SSH bridge for headless CLI | P1 | Evaluate/adopt or implement | Route explicit host-scoped API requests over SSH without shell interpolation; reject unsupported commands. |
 | REMOTE-005 | Keepalive and connection reuse | P1 | Evaluate/adopt or implement | Respect user keepalive settings and optional private control socket; allow disabling managed SSH configuration. |
 | REMOTE-006 | Remote authentication recovery | P1 | Evaluate/adopt or implement | Expose actionable auth/network/version errors; retry only safe connections, never silently replay a write. |
-| REMOTE-007 | Tailscale connectivity | P2 | Planned parity / platform qualification | Optional existing tailnet, pairing and device revoke; evaluate embedded transport separately, no forced vendor. |
+| REMOTE-007 | Tailscale connectivity | P2 | Planned platform qualification | Optional existing tailnet, pairing and device revoke; evaluate embedded transport separately, no forced vendor. |
 | REMOTE-008 | Unix socket and SSH-forwarded socket | P1 | Evaluate/adopt or implement | Use permissions-protected local sockets and explicitly forwarded socket addresses; reject unsafe exposure. |
 | REMOTE-009 | Remote identity and policy | P0 | Evaluate/adopt or implement | Authenticate principal/device and enforce session access; revoke connected devices and outstanding grants. |
-| REMOTE-010 | Multi-user server modes | P2 | Planned parity / platform qualification | Personal server first; separately qualify shared-account and login/per-user modes with explicit trust boundaries. |
-| REMOTE-011 | Port discovery | P2 | Planned parity / platform qualification | Enumerate bound TCP ports and process owner when OS permits; distinguish missing capability from no ports. |
-| REMOTE-012 | Local/reverse port forwarding | P2 | Planned parity / platform qualification | List/open/close forwards with direction, bind scope, owner and conflict handling; default loopback. |
-| REMOTE-013 | Port sharing and reconnect cleanup | P2 | Planned parity / platform qualification | Explicit external exposure; recover stale owned forwards or close them; never claim a port was secured without verification. |
-| REMOTE-014 | SSH agent forwarding | P2 | Planned parity / platform qualification | Explicit opt-in per session, local key retention, revoke/close socket; explain remote signing risk. |
-| REMOTE-015 | Open remote URLs/files locally | P2 | Planned parity / platform qualification | Authorized target client, explicit path/URL, safe localhost forwarding; prevent automatic opens from untrusted output. |
-| REMOTE-016 | Remote file transfer | P2 | Planned parity / platform qualification | Explicit destination, path escaping, size limits and integrity check; no unsolicited upload or overwrite. |
-| REMOTE-017 | Cross-device clipboard | P2 | Planned parity / platform qualification | Consent and policy for read/write, direction and host; OSC clipboard requests cannot silently exfiltrate. |
-| REMOTE-018 | Mobile/desktop reconnect | P2 | Planned parity / platform qualification | Network switch and sleep recover with stale view label; no duplicate processes or actions. |
+| REMOTE-010 | Multi-user server modes | P2 | Planned platform qualification | Personal server first; separately qualify shared-account and login/per-user modes with explicit trust boundaries. |
+| REMOTE-011 | Port discovery | P2 | Planned platform qualification | Enumerate bound TCP ports and process owner when OS permits; distinguish missing capability from no ports. |
+| REMOTE-012 | Local/reverse port forwarding | P2 | Planned platform qualification | List/open/close forwards with direction, bind scope, owner and conflict handling; default loopback. |
+| REMOTE-013 | Port sharing and reconnect cleanup | P2 | Planned platform qualification | Explicit external exposure; recover stale owned forwards or close them; never claim a port was secured without verification. |
+| REMOTE-014 | SSH agent forwarding | P2 | Planned platform qualification | Explicit opt-in per session, local key retention, revoke/close socket; explain remote signing risk. |
+| REMOTE-015 | Open remote URLs/files locally | P2 | Planned platform qualification | Authorized target client, explicit path/URL, safe localhost forwarding; prevent automatic opens from untrusted output. |
+| REMOTE-016 | Remote file transfer | P2 | Planned platform qualification | Explicit destination, path escaping, size limits and integrity check; no unsolicited upload or overwrite. |
+| REMOTE-017 | Cross-device clipboard | P2 | Planned platform qualification | Consent and policy for read/write, direction and host; OSC clipboard requests cannot silently exfiltrate. |
+| REMOTE-018 | Mobile/desktop reconnect | P2 | Planned platform qualification | Network switch and sleep recover with stale view label; no duplicate processes or actions. |
 | REMOTE-019 | Transport prioritization | P0 | Evaluate/adopt or implement | Control/input remains responsive during bulk output; bounded streams and flow control. |
 | REMOTE-020 | Version negotiation | P0 | Evaluate/adopt or implement | Advertise protocol/features, reject incompatible operations, provide upgrade guidance. |
 | REMOTE-021 | Cross-host session and pane composition | P1 | Planned implementation / qualification | One client can attach remote session or individual panes on different hosts; titles and operations retain exact execution host. |
 | REMOTE-022 | Host setup and discovery | P1 | Planned implementation / qualification | Validate SSH host trust, remote install/setup, link test and optional tailnet discovery; no surprise installation or authorization. |
-| REMOTE-023 | Resumable verified file copy | P2 | Planned parity / platform qualification | Restart interrupted transfer from verified offset; hash final bytes; constrain target path and prevent unapproved overwrite. |
-| REMOTE-024 | SSH service mode | P2 | Planned parity / platform qualification | Opt-in SSH server with public key auth, persistent or ephemeral sessions; no unauthenticated public listener by default. |
-| REMOTE-025 | Browser terminal client | P2 | Planned parity / platform qualification | Separate optional web client; authentication, origin checks and explicit session target; closing browser does not kill daemon. |
-| REMOTE-026 | TRP transport evaluation | P2 | Planned parity / platform qualification | Evaluate QUIC with TLS/TCP fallback and pinned peer keys against SSH; expose reconnect and revocation; qualify exact version before enabling. |
-| REMOTE-027 | Slow-link rendering experiments | P2 | Planned parity / platform qualification | Evaluate latest-screen synchronization and speculative echo separately; clearly mark prediction, reconcile server echo and disclose skipped history. |
+| REMOTE-023 | Resumable verified file copy | P2 | Planned platform qualification | Restart interrupted transfer from verified offset; hash final bytes; constrain target path and prevent unapproved overwrite. |
+| REMOTE-024 | SSH service mode | P2 | Planned platform qualification | Opt-in SSH server with public key auth, persistent or ephemeral sessions; no unauthenticated public listener by default. |
+| REMOTE-025 | Browser terminal client | P2 | Planned platform qualification | Separate optional web client; authentication, origin checks and explicit session target; closing browser does not kill daemon. |
+| REMOTE-026 | TRP transport evaluation | P2 | Planned platform qualification | Evaluate QUIC with TLS/TCP fallback and pinned peer keys against SSH; expose reconnect and revocation; qualify exact version before enabling. |
+| REMOTE-027 | Slow-link rendering experiments | P2 | Planned platform qualification | Evaluate latest-screen synchronization and speculative echo separately; clearly mark prediction, reconcile server echo and disclose skipped history. |
 | REMOTE-028 | Scoped device/agent tokens | P1 | Planned implementation / qualification | Issue limited-expiry grants tied to identity/session/verbs; reject escalation, wrong target, expired or revoked token. |
 
 ### Persistence, recovery and process supervision
@@ -433,7 +431,7 @@ This appendix includes every original backlog row, with its stable ID, requireme
 | STATE-004 | Cold restart | P0 | Evaluate/adopt or implement | Recreate layout/new shell; clearly label dead original processes; never claim PID continuity. |
 | STATE-005 | Native agent resume | P1 | Evaluate/adopt or implement | Resume only supported session references with explicit trust and existing credentials; show failure honestly. |
 | STATE-006 | Program resume protocol | P1 | Evaluate/adopt or implement | Evaluate OSC 7577; only allow trusted executable, cwd and constrained args; validate identity and expiry. |
-| STATE-007 | Detection-based resume rules | P2 | Planned parity / platform qualification | Opt-in allowlisted commands without protocol reports, keep/drop permitted flags and explicit replacement executable. |
+| STATE-007 | Detection-based resume rules | P2 | Planned platform qualification | Opt-in allowlisted commands without protocol reports, keep/drop permitted flags and explicit replacement executable. |
 | STATE-008 | Resume safety | P0 | Evaluate/adopt or implement | Do not restart arbitrary destructive commands from terminal output; fail closed on ambiguity; distinguish requested vs resumed. |
 | STATE-009 | Live upgrade/handoff | P1 | Evaluate/adopt or implement | Qualify platform-specific live handoff separately from stop/restart; warn when processes will end. Distinguish supported live upgrade from cold restart; verify PID and output continuity. |
 | STATE-010 | Server stop/restart controls | P0 | Evaluate/adopt or implement | Stop, restart, if-idle, discard/restore-off with explicit destructive confirmation and clear status. |
@@ -443,7 +441,7 @@ This appendix includes every original backlog row, with its stable ID, requireme
 | STATE-014 | Cancellation and process tree | P0 | Evaluate/adopt or implement | Graceful signal then configured escalation to owned process tree; report survivors/uncertain state. |
 | STATE-015 | Job detach and log retrieval | P0 | Proposed extension | Continue managed job without GUI; bounded logs, timestamps, retrieval and explicit retention. |
 | STATE-016 | Background summary | P1 | Proposed extension | Show running, waiting, failed, finished with elapsed time and source; no invented percentages/ETA. |
-| STATE-017 | Scheduling | P2 | Planned parity / platform qualification | Timer/periodic triggers persisted only where promised; catch-up and overlap policies explicit, secrets never stored in plain logs. |
+| STATE-017 | Scheduling | P2 | Planned platform qualification | Timer/periodic triggers persisted only where promised; catch-up and overlap policies explicit, secrets never stored in plain logs. |
 | STATE-018 | Event ordering and recovery | P0 | Evaluate/adopt or implement | Monotonic per-host sequence, gap detection and snapshot resync; duplicate events are idempotent. |
 | STATE-019 | Upgrade state compatibility | P0 | Evaluate/adopt or implement | Schema version, migration, backup and rollback; compatibility test old/new client and server. |
 | STATE-020 | Standalone runtime mode | P1 | Planned implementation / qualification | Run without persistent daemon when selected; explain loss of live detachment; do not create duplicate default daemon. |
@@ -464,10 +462,10 @@ This appendix includes every original backlog row, with its stable ID, requireme
 | SCRIPT-005 | Explicit resource targeting | P0 | Evaluate/adopt or implement | Require host/session/pane identifiers for remote or mutating actions; reject ambiguous labels. |
 | SCRIPT-006 | Send input and run distinction | P0 | Evaluate/adopt or implement | Raw send vs submit vs managed argv execution have separate semantics and acknowledgements. |
 | SCRIPT-007 | Snapshot and event subscription | P0 | Evaluate/adopt or implement | Filter session/all events by capability; reconnect/resync on gaps; bounded subscribers. |
-| SCRIPT-008 | Lua custom actions | P2 | Planned parity / platform qualification | Evaluate Lua vs other scripting host; schemas, invocation context, timeout and bounded recursion. |
-| SCRIPT-009 | Lua/API helpers | P2 | Planned parity / platform qualification | Equivalent call/invoke/JSON/exec helpers with explicit host scope and typed result. |
-| SCRIPT-010 | Script timers and event handlers | P2 | Planned parity / platform qualification | Schedule after/every, subscribe/unsubscribe, stop after timeout and handle callback errors. |
-| SCRIPT-011 | Script argument and origin | P2 | Planned parity / platform qualification | Accept typed key=value/JSON/stdin/file inputs, explicit origin; no untrusted interpolation. |
+| SCRIPT-008 | Lua custom actions | P2 | Planned platform qualification | Evaluate Lua vs other scripting host; schemas, invocation context, timeout and bounded recursion. |
+| SCRIPT-009 | Lua/API helpers | P2 | Planned platform qualification | Equivalent call/invoke/JSON/exec helpers with explicit host scope and typed result. |
+| SCRIPT-010 | Script timers and event handlers | P2 | Planned platform qualification | Schedule after/every, subscribe/unsubscribe, stop after timeout and handle callback errors. |
+| SCRIPT-011 | Script argument and origin | P2 | Planned platform qualification | Accept typed key=value/JSON/stdin/file inputs, explicit origin; no untrusted interpolation. |
 | SCRIPT-012 | Config format and validation | P0 | Evaluate/adopt or implement | Versioned readable config, default print, validate, origin/provenance, hot reload atomic last-good fallback. |
 | SCRIPT-013 | Plugin manifest | P1 | Evaluate/adopt or implement | Declare ID/version/platforms/actions/entrypoints/events and permissions; reject incompatible manifest. |
 | SCRIPT-014 | Plugin install/link/unlink | P1 | Evaluate/adopt or implement | Review source and capabilities, pin revision, disable/enable/unlink; no surprise execution on install. |
@@ -476,16 +474,16 @@ This appendix includes every original backlog row, with its stable ID, requireme
 | SCRIPT-017 | Plugin event hooks | P1 | Evaluate/adopt or implement | Filter event names, bounded execution/concurrency, prevent recursive storms and isolate failures. |
 | SCRIPT-018 | Plugin config/state paths | P1 | Evaluate/adopt or implement | Per-plugin directories with ownership, migrations and explicit cleanup; no false sandbox claim. |
 | SCRIPT-019 | Plugin logs | P1 | Evaluate/adopt or implement | List recent action/hook log status, bounded stdout/stderr and redaction. |
-| SCRIPT-020 | Marketplace | P3 | Planned parity / platform qualification | Evaluate discovery and signed distribution; treat publication roadmap separately from shipped features. |
-| SCRIPT-021 | Block plugins | P3 | Planned parity / platform qualification | Investigate documented block creator interfaces; do not claim another product plugin parity until API and lifecycle verified. |
-| SCRIPT-022 | Tape workflow language | P2 | Planned parity / platform qualification | Parse versioned replayable actions with typed targets, waits, error handling and dry-run; untrusted tapes cannot auto-execute. |
-| SCRIPT-023 | Tape recording | P2 | Planned parity / platform qualification | Record explicit selected interactions and timing into editable script; pause/redact secrets and confirm replay before execution. |
+| SCRIPT-020 | Marketplace | P3 | Planned platform qualification | Evaluate discovery and signed distribution; treat publication roadmap separately from shipped features. |
+| SCRIPT-021 | Block plugins | P3 | Planned platform qualification | Investigate documented block creator interfaces; claim nothing beyond the verified API and lifecycle. |
+| SCRIPT-022 | Tape workflow language | P2 | Planned platform qualification | Parse versioned replayable actions with typed targets, waits, error handling and dry-run; untrusted tapes cannot auto-execute. |
+| SCRIPT-023 | Tape recording | P2 | Planned platform qualification | Record explicit selected interactions and timing into editable script; pause/redact secrets and confirm replay before execution. |
 | SCRIPT-024 | Pane screenshots | P1 | Planned implementation / qualification | Export authorized pane as PNG, SVG, ANSI, HTML or plain text; sanitize HTML and enforce size caps. |
 | SCRIPT-025 | Pane log capture | P1 | Planned implementation / qualification | Opt-in bounded output logs separate from shell history; retention controls and secret-aware access; no invisible recording. |
 | SCRIPT-026 | Version-matched agent skill | P1 | Planned implementation / qualification | Expose installed-version commands and errors through CLI skill topics; avoid stale examples; no arbitrary external instructions executed. |
-| SCRIPT-027 | another product compatibility adapter | P2 | Planned parity / platform qualification | Map workspace/tab/pane and status semantics; advertise only supported verbs; return explicit unsupported errors; contract-test consumers. |
-| SCRIPT-028 | tmux compatibility shim | P2 | Planned parity / platform qualification | Evaluate supported tmux verbs for existing agent teams and scripts; detect unsupported flags, preserve explicit target and enforce same permissions. |
-| SCRIPT-029 | another product integration action bridge | P2 | Planned parity / platform qualification | Evaluate documented action/keymap bridge, optional backend and topology synchronization; transactional config install/uninstall and version checks; label experimental. |
+| SCRIPT-027 | Multiplexer socket compatibility adapter | P2 | Planned platform qualification | Map workspace/tab/pane and status semantics; advertise only supported verbs; return explicit unsupported errors; contract-test consumers. |
+| SCRIPT-028 | tmux compatibility shim | P2 | Planned platform qualification | Evaluate supported tmux verbs for existing agent teams and scripts; detect unsupported flags, preserve explicit target and enforce same permissions. |
+| SCRIPT-029 | External action bridge | P2 | Planned platform qualification | Evaluate documented action/keymap bridge, optional backend and topology synchronization; transactional config install/uninstall and version checks; label experimental. |
 
 ### Security, performance, accessibility and release engineering
 
@@ -512,7 +510,7 @@ This appendix includes every original backlog row, with its stable ID, requireme
 | SEC-019 | Platform qualification | P0 | Evaluate/adopt or implement | Publish supported client/server OS matrix with exact tests; unsupported capabilities are disabled, not simulated. |
 | SEC-020 | Agent control verb grants | P0 | Evaluate/adopt or implement | Separate read, input, task, admin and other scoped privileges; cross-pane and cross-host denied by default unless granted; same checks through every adapter. |
 | SEC-021 | Git execution trust boundary | P0 | Evaluate/adopt or implement | Do not execute untrusted repository hooks, filters or config implicitly; explicit trusted policy; never bypass required project hooks to publish work. |
-| SEC-022 | Optional native desktop client spike | P2 | Planned parity / platform qualification | Qualify native client or embedding only against actual shipped release; do not promise preview guios functionality. |
+| SEC-022 | Optional native desktop client spike | P2 | Planned platform qualification | Qualify native client or embedding only against actual shipped release; do not promise preview guios functionality. |
 
 ### Differentiation: work records and headless applications
 
@@ -530,9 +528,9 @@ This appendix includes every original backlog row, with its stable ID, requireme
 | WORK-010 | API/MCP adapters | P2 | Proposed extension | Discover and call authorized tools; capability negotiation, timeout and typed result; no unsupported guarantees. |
 | WORK-011 | Structured result viewer | P2 | Proposed extension | Raw output plus validated JSON/table/diff/artifact views; do not mutate stdout or pipeline semantics. |
 | WORK-012 | MCP Apps host investigation | P3 | Proposed extension | Sandbox interactive UI with narrowly authorized bridge and no ambient credentials; qualify against official specification. |
-| WORK-013 | Human request API | P2 | Planned parity / platform qualification | Headless app can request input/selection/decision; exact-once response, timeout, cancel and no-client behavior. |
+| WORK-013 | Human request API | P2 | Planned platform qualification | Headless app can request input/selection/decision; exact-once response, timeout, cancel and no-client behavior. |
 | WORK-014 | Cross-agent handoff | P2 | Proposed extension | Transfer selected scoped context and evidence; no automatic credential/history sharing. |
-| WORK-015 | Workflow composition | P3 | Planned parity / platform qualification | Compose explicit operations with dependencies, typed outputs, partial failures and safe retry; no graph for unrelated work. |
+| WORK-015 | Workflow composition | P3 | Planned platform qualification | Compose explicit operations with dependencies, typed outputs, partial failures and safe retry; no graph for unrelated work. |
 | WORK-016 | Artifact indexing | P2 | Proposed extension | Register actual files with host/path/hash/media type, access control and retention; avoid claiming remote files accessible locally. |
 | WORK-017 | Search and history | P2 | Proposed extension | Search work, sessions, commands, outputs and artifacts under retention/access rules; no mandatory AI indexing. |
 | WORK-018 | Uncertain outcome | P0 | Proposed extension | Distinguish transport error, queued input, running, exit, cancelled, unknown and verified outcome; no blind retry of mutations. |
@@ -543,12 +541,12 @@ This appendix includes every original backlog row, with its stable ID, requireme
 | WORK-023 | Repository-wide task federation | P1 | Planned implementation / qualification | Normalize repository identity cautiously; owner host arbitrates cross-host claims; partition shows unknown, not duplicate assignment. |
 | WORK-024 | Independent verification command | P1 | Planned implementation / qualification | Human-configured verification runs on target worktree with timeout, captured exit/output and exact revision; failed verification returns task for correction. |
 | WORK-025 | Task dispatch manual and pull | P1 | Planned implementation / qualification | Manual default; pull offers eligible next task only after explicit completion, not mere turn end; no dispatch to blocked agents. |
-| WORK-026 | Automatic task dispatch | P2 | Planned parity / platform qualification | Opt-in auto starts worktree/agent from approved preset; per-host and total caps, ask-first exclusion, partial launch cleanup and no silent restart of in-progress work. |
+| WORK-026 | Automatic task dispatch | P2 | Planned platform qualification | Opt-in auto starts worktree/agent from approved preset; per-host and total caps, ask-first exclusion, partial launch cleanup and no silent restart of in-progress work. |
 | WORK-027 | Dispatch safety switches | P1 | Planned implementation / qualification | Pause, quiet hours, consecutive failure cutoff and provider-limit stop; persist policy, require authorized resume and never answer approvals. |
 | WORK-028 | Task attachment storage | P1 | Planned implementation / qualification | Store content by hash with byte/count quotas and authorization; accept bytes not arbitrary daemon paths; preview typed content safely, support download and GC. |
 | WORK-029 | Task history and board event subscription | P1 | Planned implementation / qualification | Expose claims, stage, verify, attachment and release events to CLI/API and GUI; explicit ordering and replay recovery. |
 | WORK-030 | Task ready-to-publish surface | P1 | Planned implementation / qualification | Show commit, push and open-PR separately from merge; bind confirmation to immutable revision and destination; observe remote outcome independently. |
 | WORK-031 | Inbox dismiss and snooze | P1 | Planned implementation / qualification | Dismiss or snooze informational events, restore unread; never snooze away an active approval or required human response; preserve audit record. |
-| WORK-032 | Inbox phone notifications | P2 | Planned parity / platform qualification | Opt-in paired notifications only for allowed event types; redact sensitive payloads; avoid duplicate delivery, route to authenticated exact request. |
+| WORK-032 | Inbox phone notifications | P2 | Planned platform qualification | Opt-in paired notifications only for allowed event types; redact sensitive payloads; avoid duplicate delivery, route to authenticated exact request. |
 
 **Inventory reconciliation:** 310 inherited requirements captured, across the nine original areas, plus 20 proposed EXP requirements. Existing CSV IDs, dependencies, priorities and status are unchanged.

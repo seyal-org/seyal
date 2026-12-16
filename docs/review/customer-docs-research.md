@@ -1,6 +1,6 @@
 # Customer docs research
 
-Reviewed 2026-12-15. The inventory follows English product documentation routes from the [another product docs index](https://example.invalid/) and [another product TUI sitemap](https://example.invalid/), including their same-site documentation cross-links, preview guides, and linked release notes. It covers 155 fetched another product routes and 45 fetched another product TUI routes, including the another product agent guide. The another product index’s “How another product Stays Responsive” entry returned 404. The [another product app guide](https://example.invalid/), [bundled agent guide](https://example.invalid/), [Core guide](https://example.invalid/), and [mobile guide](https://example.invalid/) cover the newer app separately. Marketing pages, translated duplicates, and gallery entries are outside the docs inventory.
+Reviewed 2026-12-15. The inventory covers the English public documentation workflows that users of agent-aware terminal workspaces need: getting started, layouts, agents, notifications, worktrees and review, headless operation, configuration and extension. Marketing pages, translated duplicates, and gallery entries are outside the inventory. Research sources are kept private.
 
 | Workflow | Seyal coverage |
 | --- | --- |

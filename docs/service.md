@@ -1,4 +1,4 @@
-# Service and window (parity items 1 and 6)
+# Service and window
 
 `seyal-term` has two roles in one binary.
 

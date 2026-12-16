@@ -30,7 +30,7 @@ latency-sensitive in-process callback appears; it would be a separate, optional 
 
 ## Not decided here
 - **Block plugins (SCRIPT-021)**: no verified block-creator interface exists to build against;
-  deferred, no parity claimed.
+  deferred, no compatibility claimed.
 - **Native agent protocols (AGT-020)**: ACP and vendor APIs were considered; the report channel
   (`SEYAL_AGENT_REPORT`, JSON lines) plus `adapter.negotiate` is what is implemented. A native
   adapter would sit beside it and must negotiate prompt, events, turn ids, cancel and approvals.
