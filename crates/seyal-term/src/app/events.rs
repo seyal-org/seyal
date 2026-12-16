@@ -522,9 +522,11 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::RedrawRequested => self.draw(),
             WindowEvent::Occluded(occluded) => {
                 self.window_occluded = occluded;
-                if occluded {
-                    trace::mark("window_occluded");
-                }
+                trace::mark(if occluded {
+                    "window_occluded"
+                } else {
+                    "window_unoccluded"
+                });
                 if !occluded && let Some(w) = &self.window {
                     w.request_redraw();
                 }

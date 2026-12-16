@@ -367,6 +367,7 @@ def read_trace(path):
     if complete:
         lines.pop()
     dropped = occluded = 0
+    seen = []
     for n, text in enumerate(lines):
         try:
             r = json.loads(text)
@@ -387,15 +388,22 @@ def read_trace(path):
             dropped += r["count"] if isinstance(r.get("count"), int) and r["count"] > 0 else 1
         elif ev == "trace_capped":
             out["problems"].append("trace reached its size cap")
-        elif ev == "surface_occluded":
-            occluded += 1
+        elif ev in ("surface_occluded", "window_occluded", "window_unoccluded"):
+            seen.append((ev, t))
         out["events"].setdefault(ev, t)
+    # A brief occlusion while the window is being created is normal (a skipped first draw, then
+    # window_unoccluded, then content). One that is never resolved, or that happens once there is
+    # content on screen, is a window nobody could see.
+    first = out["events"].get("first_shell_content")
+    if seen and seen[-1][0] != "window_unoccluded":
+        occluded += 1
+    occluded += sum(1 for ev, t in seen if ev != "window_unoccluded" and first is not None and t > first)
     if out["epoch_ns"] is None:
         out["problems"].append("no process_start")
     if dropped:
         out["problems"].append(f"{dropped} trace record(s) dropped")
     if occluded:
-        out["problems"].append(f"window surface was occluded ({occluded} frame(s) skipped): display asleep or window covered")
+        out["problems"].append(f"window was occluded ({occluded} occlusion event(s)): display asleep, other Space or window covered")
     return out
 
 
@@ -619,6 +627,11 @@ def selftest():
     check(any("cap" in p for p in trace_of(ps, '{"t_us":9,"ev":"trace_capped"}')["problems"]), "trace_capped is a problem")
     check(any("dropped" in p for p in trace_of(ps, '{"t_us":9,"ev":"dropped_records","count":3}')["problems"]), "dropped records are a problem")
     check(any("occluded" in p for p in trace_of(ps, '{"t_us":9,"ev":"surface_occluded"}')["problems"]), "an occluded surface is a problem")
+    check(any("occluded" in p for p in trace_of(ps, '{"t_us":9,"ev":"window_occluded"}')["problems"]), "ending occluded is a problem")
+    check(not trace_of(ps, '{"t_us":2,"ev":"surface_occluded"}', '{"t_us":3,"ev":"window_unoccluded"}', '{"t_us":9,"ev":"first_shell_content"}')["problems"], "a skipped first draw resolved by window_unoccluded is tolerated")
+    check(any("occluded" in p for p in trace_of(ps, '{"t_us":2,"ev":"surface_occluded"}', '{"t_us":9,"ev":"first_shell_content"}')["problems"]), "an unresolved skipped draw is a problem")
+    check(not trace_of(ps, '{"t_us":2,"ev":"window_occluded"}', '{"t_us":3,"ev":"window_unoccluded"}', '{"t_us":9,"ev":"first_shell_content"}')["problems"], "a brief occlusion while the window is created is tolerated")
+    check(any("occluded" in p for p in trace_of(ps, '{"t_us":5,"ev":"first_shell_content"}', '{"t_us":9,"ev":"window_occluded"}', '{"t_us":12,"ev":"window_unoccluded"}')["problems"]), "occlusion after first content is a problem")
     check(any("process_start" in p for p in trace_of('{"t_us":9,"ev":"present"}')["problems"]), "a trace without process_start is a problem")
     check(any("malformed" in p for p in trace_of(ps, '{"ev":"trace_capped"}', '{"t_us":9,"ev":"present"}')["problems"]), "an event without t_us is malformed, not a crash")
     inv = doc(noise(100)); inv["workloads"]["lat"]["invalid_samples"] = [{"launch": 1, "reason": "x"}]
