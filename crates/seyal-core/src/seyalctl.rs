@@ -335,7 +335,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             let rest: Vec<String> = args.skip(1).collect();
             let (Some(state), Some(pane)) = (rest.first(), std::env::var("SEYAL_PANE").ok()) else {
                 eprintln!(
-                    "usage: seyalctl agent report <working|idle|blocked|done> [message]  (run inside a Seyal pane)"
+                    "usage: seyalctl agent report <working|idle|blocked|done|failed> [message]  (run inside a Seyal pane)"
                 );
                 std::process::exit(2);
             };

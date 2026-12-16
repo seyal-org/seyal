@@ -5,7 +5,7 @@
 //! timeout and a concurrency cap. Core makes no network call itself: whatever the command does is
 //! the user's choice and runs with their privileges.
 //!
-//! Only allowed types are ever sent (`approval`, `agent_blocked`, `agent_done`, `job_finished`).
+//! Only allowed types are ever sent (`approval`, `agent_blocked`, `agent_done`, `agent_failed`, `job_finished`).
 //! A notice carries a generic title, the type, the id of the exact request/agent/job (so the
 //! receiving side can open exactly that item through an authenticated client), and one short
 //! redacted line. Terminal output, request `detail` and parameters are never included. Each
@@ -31,7 +31,13 @@ use crate::{
     runtime::{ActionSpec, CallResult, Runtime, err},
 };
 
-pub const TYPES: &[&str] = &["approval", "agent_blocked", "agent_done", "job_finished"];
+pub const TYPES: &[&str] = &[
+    "approval",
+    "agent_blocked",
+    "agent_done",
+    "agent_failed",
+    "job_finished",
+];
 const MAX_RUNNING: usize = 4;
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_SEEN: usize = 512;
@@ -41,7 +47,7 @@ static RUNNING: AtomicUsize = AtomicUsize::new(0);
 pub const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "notify.config",
-        description: "Show or set outbound notifications (opt-in, off by default): enabled, types (approval, agent_blocked, agent_done, job_finished), provider {kind:'command', argv:[absolute path, ...]}. Core makes no network call; the command receives one JSON notice on stdin",
+        description: "Show or set outbound notifications (opt-in, off by default): enabled, types (approval, agent_blocked, agent_done, agent_failed, job_finished), provider {kind:'command', argv:[absolute path, ...]}. Core makes no network call; the command receives one JSON notice on stdin",
         scope: "admin",
         params: "{enabled?, types?:[string], provider?:{kind:'command', argv:[string]}|null}",
     },
@@ -250,6 +256,7 @@ fn classify(rt: &Runtime, ev: &Event) -> Option<(&'static str, String, String, S
             let (t, title) = match ev.data["state"].as_str()? {
                 "blocked" => ("agent_blocked", "An agent is blocked"),
                 "done" => ("agent_done", "An agent finished"),
+                "failed" => ("agent_failed", "An agent failed"),
                 _ => return None,
             };
             Some((t, id.clone(), t.into(), title.into(), format!("agent {id}")))

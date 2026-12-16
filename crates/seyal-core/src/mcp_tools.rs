@@ -249,12 +249,12 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "seyal_agent_wait",
         how: How::Direct("agent.wait"),
-        description: "Wait for one or more agents to reach a state (default idle, blocked or done).",
+        description: "Wait for one or more agents to reach a state (default idle, blocked, done or failed).",
         schema: || {
             obj(
                 json!({
                     "agents": strs("Agent names."),
-                    "until": {"type": "array", "items": {"type": "string", "enum": ["idle", "working", "blocked", "done", "unknown"]}, "description": "States that satisfy the wait."},
+                    "until": {"type": "array", "items": {"type": "string", "enum": ["idle", "working", "blocked", "done", "failed", "unknown"]}, "description": "States that satisfy the wait."},
                     "mode": {"type": "string", "enum": ["any", "all"], "description": "Wait for any or all agents."},
                     "timeout_ms": i("Maximum wait in milliseconds."),
                 }),

@@ -545,6 +545,7 @@ fn report_state(v: &Value) -> State {
         Some("working") => State::Working,
         Some("blocked") => State::Blocked,
         Some("done") => State::Done,
+        Some("failed") => State::Failed,
         _ => State::Unknown,
     }
 }

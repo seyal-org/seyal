@@ -56,7 +56,7 @@ enum Msg {
     /// The output side of the PTY ended (the child may still be running).
     Eof,
     /// The child was reaped with this exit code (sent after `Eof`; see `reap_after_eof`).
-    ChildExited(u32),
+    ChildExited(u32, Option<String>),
     Key(KeyPress),
     Paste(String),
     /// Paste text and submit (send Enter key) as one atomic operation.
@@ -109,6 +109,8 @@ struct Shared {
     eof: bool,
     /// The child's exit code once it was reaped.
     exit: Option<u32>,
+    /// The description of the signal that ended the child, when one did (bounded).
+    exit_signal: Option<String>,
     bell: bool,
     /// OSC 52 writes waiting for the runtime's clipboard policy (bounded by the engine).
     clipboard: Vec<String>,
@@ -653,15 +655,24 @@ impl Session {
     /// from the post-EOF reap (`reap_after_eof`) or, for a child that exited before its output
     /// ended, from one non-blocking check here.
     pub fn exit_code(&self) -> Option<u32> {
-        if let Some(code) = self.shared.0.locked().exit {
-            return Some(code);
+        self.exit_info().map(|(code, _)| code)
+    }
+
+    /// The exit code and, when a signal ended the child, its description (the code is then 1:
+    /// the PTY library reports a signalled child that way). `None` while it runs.
+    pub fn exit_info(&self) -> Option<(u32, Option<String>)> {
+        {
+            let s = self.shared.0.locked();
+            if let Some(code) = s.exit {
+                return Some((code, s.exit_signal.clone()));
+            }
         }
         self.child
             .locked()
             .try_wait()
             .ok()
             .flatten()
-            .map(|s| s.exit_code())
+            .map(|s| (s.exit_code(), s.signal().map(bounded_signal)))
     }
 
     /// Ends the child and the session's threads without waiting for them: the child is killed
@@ -698,6 +709,11 @@ impl Drop for Session {
     }
 }
 
+/// A signal description from the PTY library, cut to a short bound.
+fn bounded_signal(s: &str) -> String {
+    s.chars().take(40).collect()
+}
+
 /// How many non-blocking child checks the post-EOF reap loop has made in this process (a test
 /// observes that idle polling stays bounded).
 pub static REAP_CHECKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -716,7 +732,10 @@ fn reap_after_eof(
     loop {
         REAP_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if let Some(status) = child.locked().try_wait().ok().flatten() {
-            let _ = out.send(Msg::ChildExited(status.exit_code()));
+            let _ = out.send(Msg::ChildExited(
+                status.exit_code(),
+                status.signal().map(bounded_signal),
+            ));
             return;
         }
         if closing.load(std::sync::atomic::Ordering::Relaxed) {
@@ -784,8 +803,11 @@ fn run(
                     eof = true;
                     dirty = true;
                 }
-                Msg::ChildExited(code) => {
-                    shared.0.locked().exit = Some(code);
+                Msg::ChildExited(code, signal) => {
+                    let mut s = shared.0.locked();
+                    s.exit = Some(code);
+                    s.exit_signal = signal;
+                    drop(s);
                     eof = true; // publish now, not after a held-back repaint
                     dirty = true;
                 }

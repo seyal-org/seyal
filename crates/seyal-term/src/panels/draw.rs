@@ -7,7 +7,7 @@ pub(super) fn is_light(colors: ChromeColors) -> bool {
 
 pub(super) fn state_color(state: &str, colors: ChromeColors) -> UiColor {
     match state {
-        "blocked" => colors.danger,
+        "blocked" | "failed" => colors.danger,
         "working" => colors.text,
         _ => colors.muted,
     }

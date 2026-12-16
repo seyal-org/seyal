@@ -249,7 +249,7 @@ impl Runtime {
             }
             (inval, per.stopped_since)
         });
-        let exited = v["state"] == "done" || !occupant_alive;
+        let exited = crate::agents::ended(&v) || !occupant_alive;
         let lifecycle = if exited {
             "exited"
         } else if main_stopped {

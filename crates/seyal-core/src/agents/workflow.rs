@@ -202,7 +202,7 @@ impl Runtime {
                 None
             }
         });
-        let reason = if v["state"] != "idle" {
+        let reason = if !crate::agents::ready(&v) {
             Some(match v["state"].as_str() {
                 Some("blocked") => "blocked",
                 Some("working") => "busy",
@@ -221,6 +221,8 @@ impl Runtime {
                 format!("[seyal] new agent mail #{id}: read it with agent.mail_read\r")
                     .into_bytes(),
             );
+            // A line submitted to the agent answers an earlier failure like any prompt.
+            self.clear_failed(to);
         }
         self.x_per(to, sid, |per| {
             per.wake_budget -= 1;
@@ -303,7 +305,7 @@ impl Runtime {
                 ),
             ));
         }
-        if v["state"] == "done" {
+        if crate::agents::ended(&v) {
             return Err(err("conflict", "agent has exited"));
         }
         let r = self.x_per(name, &sid, |per| {
@@ -362,8 +364,7 @@ impl Runtime {
                 });
                 continue;
             };
-            let state = v["state"].as_str().unwrap_or("unknown");
-            if state == "done" {
+            if crate::agents::ended(&v) {
                 self.x_per(&n, &sid, |p| {
                     p.queue
                         .iter_mut()
@@ -373,10 +374,11 @@ impl Runtime {
                 continue;
             }
             remaining = true;
+            let ready = crate::agents::ready(&v);
             let Ok(s) = self.get(&sid) else { continue };
             let human_busy = s.human_idle().is_some_and(|d| d < HUMAN_GRACE);
             let text = self.x_per(&n, &sid, |p| {
-                if state != "idle" || human_busy || p.holder.is_some() {
+                if !ready || human_busy || p.holder.is_some() {
                     return None;
                 }
                 let q = p.queue.iter_mut().find(|q| q.status == "queued")?;
@@ -386,6 +388,8 @@ impl Runtime {
             });
             if let Some((id, t)) = text {
                 s.write_raw(format!("{t}\r").into_bytes());
+                // A reply typed to the agent answers an earlier failure like any prompt.
+                self.clear_failed(&n);
                 self.emit(
                     "agent.reply_delivered",
                     json!({"agent": n, "id": id, "delivery": "written_to_terminal"}),
@@ -588,7 +592,7 @@ impl Runtime {
                     }
                 });
                 let free = match st.as_deref() {
-                    None | Some("done") => true,
+                    None | Some("done" | "failed") => true,
                     Some("idle") => saw_now,
                     _ => false,
                 };

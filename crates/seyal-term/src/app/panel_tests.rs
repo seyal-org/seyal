@@ -390,6 +390,32 @@ fn the_bell_lists_blocked_agents_first_and_jumping_focuses_one() {
 }
 
 #[test]
+fn a_failed_agent_counts_for_the_bell_after_the_blocked_ones() {
+    assert!(should_notify_agent_transition(
+        Some("working"),
+        "failed",
+        false
+    ));
+    let (mut app, _) = app_with_real_tabs(1);
+    for name in ["broken", "waiting"] {
+        app.call(
+            "agent.start",
+            json!({"name":name,"kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"split"}),
+        );
+    }
+    app.call("agent.report", json!({"agent":"broken","state":"failed"}));
+    app.call("agent.report", json!({"agent":"waiting","state":"blocked"}));
+    app.refresh_agent_status();
+    assert_eq!(app.attention_count(), 2);
+    let names: Vec<String> = app
+        .bell_items()
+        .iter()
+        .map(|a| a["agent"].as_str().unwrap_or("").to_owned())
+        .collect();
+    assert_eq!(names, ["waiting", "broken"]);
+}
+
+#[test]
 fn clicking_the_sidebar_focuses_panes_adds_a_workspace_and_takes_the_keyboard() {
     let mut app = panel_app(1);
     assert_eq!(app.panels.rows.len(), 2);

@@ -297,3 +297,37 @@ pub fn adopt(fd: std::os::fd::OwnedFd, pid: i32, cols: u16, rows: u16) -> Result
         child: Box::new(adopted::Adopted(pid)),
     })
 }
+
+/// The text the PTY library gives for a child ended by `signal`: the library formats it with the
+/// C library's `strsignal`, and building the status the same way it does gives the identical
+/// wording on this system with no foreign call here.
+#[cfg(unix)]
+pub(crate) fn signal_text(signal: i32) -> Option<String> {
+    use std::os::unix::process::ExitStatusExt;
+    // A wait status whose low bits are the signal number says "killed by that signal".
+    let status = std::process::ExitStatus::from_raw(signal);
+    portable_pty::ExitStatus::from(status)
+        .signal()
+        .map(str::to_owned)
+}
+
+/// Whether `description` (the text for the signal that ended a child, as the PTY library passes
+/// it on) is exactly the text of SIGHUP, SIGINT or SIGTERM on this system. An exact comparison
+/// with this system's own wording: a different text, another system's wording, or a signal that
+/// merely looks similar never matches.
+#[cfg(unix)]
+pub(crate) fn is_interrupt_signal(description: &str) -> bool {
+    [libc::SIGHUP, libc::SIGINT, libc::SIGTERM]
+        .into_iter()
+        .any(|signal| signal_text(signal).as_deref() == Some(description))
+}
+
+#[cfg(not(unix))]
+pub(crate) fn signal_text(_signal: i32) -> Option<String> {
+    None
+}
+
+#[cfg(not(unix))]
+pub(crate) fn is_interrupt_signal(_description: &str) -> bool {
+    false
+}
