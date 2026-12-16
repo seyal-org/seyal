@@ -231,6 +231,11 @@ fn portable_settings_and_named_swatches_preserve_a_symlinked_toml() {
     ok(
         &r,
         "workspace.defaults",
+        json!({"workspace":one,"color":"#abcdef"}),
+    );
+    ok(
+        &r,
+        "workspace.defaults",
         json!({"workspace":one,"color":"#123456","config":true}),
     );
     let other = Runtime::with_state(Some(d.join("another-state").join("layout.json")));
@@ -249,13 +254,72 @@ fn portable_settings_and_named_swatches_preserve_a_symlinked_toml() {
         "#123456"
     );
 
+    let swatch = |r: &Arc<Runtime>, id: &Value| {
+        ok(r, "workspace.get", json!({"workspace":id}))["workspace"]["color"].clone()
+    };
+    assert_eq!(
+        swatch(&r, &one),
+        "#123456",
+        "portable writes clear the old local override"
+    );
+    ok(
+        &other,
+        "workspace.defaults",
+        json!({"workspace":two,"color":"#654321"}),
+    );
+    assert_eq!(swatch(&other, &two), "#654321");
+    assert_eq!(
+        ok(&other, "layout.get", json!({}))["model"]["workspaces"][0]["color"],
+        "#654321"
+    );
+
     ok(
         &r,
-        "workspace.defaults",
-        json!({"workspace":one,"color":"","config":true}),
+        "workspace.rename",
+        json!({"workspace":one,"name":"Renamed"}),
     );
+    assert!(
+        swatch(&r, &one).is_null(),
+        "the TOML entry follows the name"
+    );
+    ok(&r, "workspace.rename", json!({"workspace":one,"name":name}));
+    assert_eq!(swatch(&r, &one), "#123456");
+
+    drop(r);
+    let r = Runtime::with_state(Some(d.join("layout.json")));
+    assert!(
+        swatch(&r, &one).is_null(),
+        "no copy of a portable swatch is persisted in layout"
+    );
+    ok(&r, "config.reload", json!({}));
+    assert_eq!(swatch(&r, &one), "#123456");
+    let mut edited: toml_edit::DocumentMut = fs::read_to_string(&target).unwrap().parse().unwrap();
+    edited["workspace_colors"]
+        .as_table_mut()
+        .unwrap()
+        .remove(name);
+    fs::write(&target, edited.to_string()).unwrap();
+    ok(&r, "config.reload", json!({}));
     ok(&other, "config.reload", json!({}));
-    assert!(ok(&other, "workspace.get", json!({"workspace":two}))["workspace"]["color"].is_null());
+    assert!(
+        swatch(&r, &one).is_null(),
+        "deleting the entry restores the default"
+    );
+    assert_eq!(
+        swatch(&other, &two),
+        "#654321",
+        "another layout keeps its local override"
+    );
+
+    ok(
+        &other,
+        "workspace.defaults",
+        json!({"workspace":two,"color":"","config":true}),
+    );
+    assert!(
+        swatch(&other, &two).is_null(),
+        "the portable reset also clears the selected layout override"
+    );
     ok(
         &r,
         "settings.reset",

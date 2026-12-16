@@ -185,7 +185,9 @@ impl Runtime {
             return;
         }
         for row in rows {
-            if let Some(color) = row["name"].as_str().and_then(|name| colors.get(name)) {
+            if row["color"].is_null()
+                && let Some(color) = row["name"].as_str().and_then(|name| colors.get(name))
+            {
                 row["color"] = json!(color);
             }
         }

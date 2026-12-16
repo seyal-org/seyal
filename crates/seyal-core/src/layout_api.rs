@@ -511,7 +511,9 @@ impl Runtime {
                     w.env = env;
                 }
                 if let Some(color) = a.color {
-                    w.color = (!color.is_empty()).then_some(color);
+                    // Portable colours are owned by TOML. Clearing the selected workspace's
+                    // older local value lets the named preference take effect immediately.
+                    w.color = (!a.config && !color.is_empty()).then_some(color);
                 }
                 drop(model);
                 changed(Value::Null)
