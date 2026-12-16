@@ -56,8 +56,9 @@ impl App {
         self.panels.sidebar_width = (cells * (174.0 / 28.0)).round();
         self.panels.sidebar_metrics = super::panels::SidebarMetrics {
             padding: number(self, "ui.sidebar_padding", 7.0),
-            spacing: number(self, "ui.sidebar_spacing", 4.0),
+            spacing: number(self, "ui.sidebar_spacing", 7.0),
             text: self.appearance.metrics.sidebar_title_size(),
+            overview: false,
         };
         self.panels.pref = RightPref::parse(&setting(self, "ui.right_panel"));
         self.panels.mode = if self.panels.pref == RightPref::Files {

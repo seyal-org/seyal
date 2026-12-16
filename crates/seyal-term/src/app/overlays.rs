@@ -80,7 +80,7 @@ impl App {
         self.ask_sidebar_name(
             "workspace.defaults",
             "color",
-            json!({"workspace":id,"color":""}),
+            json!({"workspace":id,"color":"","config":!self.snapshot_mode}),
             initial,
         );
         self.param_fields[0].optional = true;

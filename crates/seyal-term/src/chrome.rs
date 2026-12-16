@@ -484,9 +484,6 @@ impl Toolbar {
             };
             button(scene, rect, kind, hot || selected, colors);
         }
-        let panes = app.last_layout["model"]["panes"]
-            .as_array()
-            .map_or(&[][..], Vec::as_slice);
         let workspace_color = app.active_workspace_color(colors);
         for (rect, index, tab) in &self.tabs {
             let [x, y, w, h] = *rect;
@@ -497,19 +494,6 @@ impl Toolbar {
                 .and_then(|id| app.panels.tab_status(id))
                 .filter(|_| app.appearance.show_status);
             let title = tab_title(tab, *index);
-            let directory = app
-                .appearance
-                .show_cwd
-                .then(|| {
-                    super::tabstrip::shared_directory(&tab["root"], &|id| {
-                        app.panels
-                            .pane_metadata(id)
-                            .and_then(|row| row.cwd.as_deref())
-                            .or_else(|| panes.iter().find(|pane| pane["id"] == id)?["cwd"].as_str())
-                    })
-                })
-                .flatten()
-                .map(|path| super::panels::plain(&super::display_cwd(path), 256));
             let drop = app
                 .drop_preview
                 .as_ref()
@@ -523,9 +507,14 @@ impl Toolbar {
                     if drop { colors.accent } else { NONE },
                 );
             }
-            if active {
-                shape(scene, [x, y, w, 2.0], 1.0, workspace_color, NONE);
-            }
+            let border = colors.workspace_border(workspace_color, active);
+            let [edge, thickness] = if active {
+                [y, (colors.metrics.border * 2.0).min(h)]
+            } else {
+                let thickness = colors.metrics.border.min(h);
+                [y + h - thickness, thickness]
+            };
+            shape(scene, [x, edge, w, thickness], 0.0, border, NONE);
             if let Some(status) = status {
                 shape(
                     scene,
@@ -551,31 +540,14 @@ impl Toolbar {
             } else {
                 8.0
             };
-            let text_width = (w - 26.0 - reserve).max(0.0);
-            let title_height = if directory.is_some() { h * 0.55 } else { h };
             label(
                 scene,
-                [x + 26.0, y, text_width, title_height],
+                [x + 26.0, y, (w - 26.0 - reserve).max(0.0), h],
                 &title,
                 colors.metrics.text_size,
-                if active { colors.text } else { colors.muted },
+                colors.text,
                 active,
             );
-            if let Some(directory) = directory {
-                label(
-                    scene,
-                    [
-                        x + 26.0,
-                        y + title_height - 1.0,
-                        text_width,
-                        h - title_height,
-                    ],
-                    &directory,
-                    (colors.metrics.text_size - 2.0).max(8.0),
-                    colors.muted,
-                    false,
-                );
-            }
         }
         for &(rect, ref tool) in &self.controls {
             if matches!(tool, Tool::TabClose(_)) {

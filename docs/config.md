@@ -28,7 +28,10 @@ outside the terminal colour import. [Ghostty colour option reference](https://gh
 `ui.workspace_colors` and the `ui.status_*` keys to override the supplied colours.
 Right-click a workspace and choose **Change Color…** to set an individual workspace swatch.
 See [workspace navigation](panels.md) for labels, status colours and rename shortcuts.
-`ui.pane_header` selects `minimal`, `compact` or `detailed`. Use `ui.show_pane_cwd`, `ui.show_process`,
+`ui.pane_header` selects `minimal`, `compact` or `detailed`. The command palette calls these
+**Pane Headers: Single Line**, **Pane Headers: Two Lines** and **Pane Headers: Three Lines**.
+Use **Show Pane Headers** or **Hide Pane Headers** to set `ui.show_pane_header`.
+Use `ui.show_pane_cwd`, `ui.show_process`,
 `ui.show_pane_status` and `ui.show_process_icon` for directory, foreground executable, agent status,
 and process icon visibility.
 Use `ui.text_size`, `ui.sidebar_width`, `ui.sidebar_padding`, `ui.sidebar_spacing`, `ui.pane_padding`,

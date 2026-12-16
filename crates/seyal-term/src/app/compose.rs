@@ -164,7 +164,7 @@ impl App {
                 } else {
                     snap.screen.background
                 }),
-                (view.pane == self.focused).then_some(pane_focus_color),
+                Some(colors.workspace_border(pane_focus_color, view.pane == self.focused)),
             );
             let model_pane = self.last_layout["model"]["panes"]
                 .as_array()
@@ -211,7 +211,7 @@ impl App {
                 },
                 colors,
             );
-            if self.broadcasting(&view.pane) {
+            if self.appearance.show_header && self.broadcasting(&view.pane) {
                 chrome::broadcast_badge(&mut underlay, pane.header, colors);
             }
             failed_marks::draw(&mut underlay, pane.content, ch, &snap.screen.marks);
@@ -478,9 +478,20 @@ impl App {
                 colors,
             );
         } else if self.appearance.show_cwd
-            && let Some(rect) = geometry.left_panel
-            && contains(rect, pointer)
-            && let Some((row, cwd)) = self.panels.pane_directory_at(rect, pointer)
+            && let Some((row, cwd)) = geometry
+                .left_panel
+                .filter(|rect| contains(*rect, pointer))
+                .and_then(|rect| self.panels.pane_directory_at(rect, pointer))
+                .or_else(|| {
+                    let (view, pane, point) = self.pane_at(pointer)?;
+                    if !contains(pane.header, point) {
+                        return None;
+                    }
+                    Some((
+                        pane.header,
+                        self.panels.pane_metadata(&view.pane)?.cwd.as_deref()?,
+                    ))
+                })
         {
             chrome::header_tooltip(
                 &mut chrome,

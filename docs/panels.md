@@ -22,10 +22,13 @@ window side; both have tests).
   such as **Workspace 2**. Right-click a workspace to rename or close it, copy its ID, reveal its configured local folder, or choose **Change Color…**. Enter a hex colour such as `#0f887b` and choose **Apply**. Clear the field and apply to restore the palette colour. Seyal saves the override and uses it on the workspace swatch, active tab stripe, and focused pane outline. Right-click a tab or pane to rename it. The default shortcuts are
   Ctrl+Shift+F2 for a pane, Ctrl+Shift+F3 for a tab and Ctrl+Shift+F4 for a workspace. Closing uses
   the existing confirmation with the affected workspace and shell count.
-- **Tab labels.** Tabs with automatic names use **Terminal 1**, **Terminal 2**, and so on in
-  workspace order. Tabs show their directory below the name when every pane in the tab is known
-  to share it. With mixed directories, each pane shows its own path in the sidebar. Custom names
-  remain in place across restarts and directory or process changes.
+- **Sidebar depth.** Press Cmd+Shift+P on macOS or Ctrl+Shift+P on Linux and search for
+  **Sidebar: Workspaces Only**, **Sidebar: Workspaces and Tabs**, or **Sidebar: Workspaces, Tabs and Panes**.
+  Workspaces-only rows show the directory, branch and verified agent status where available.
+  Drag the sidebar's right edge to resize it.
+- **Tab labels.** Automatic names use **Terminal 1**, **Terminal 2**, and so on in workspace order.
+  Custom names persist across restarts. Directory details belong to panes. Drag the upper tab
+  strip to reorder tabs.
 - **Pane labels.** The first line shows the pane's name or path. The second line shows the
   foreground executable, such as `zsh` or `node`. Hover over a pane row for the full directory.
   When an agent reports a state, the pane's status text and dot reflect it. Amber means the

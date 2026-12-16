@@ -147,9 +147,13 @@ impl Geometry {
         let card = [card_x, card_y, card_w, card_h];
         let control_rows = PANE_CONTROL_COUNT.div_ceil(pane_control_columns(card_w));
         let first_line = HEADER_HEIGHT.max(self.appearance.metrics.text_size + 5.0);
-        let header_height = first_line
-            + (control_rows - 1) as f32 * PANE_CONTROL_SIZE
-            + self.appearance.header_lines() as f32 * self.appearance.header_detail_height();
+        let header_height = if self.appearance.show_header {
+            first_line
+                + (control_rows - 1) as f32 * PANE_CONTROL_SIZE
+                + self.appearance.header_lines() as f32 * self.appearance.header_detail_height()
+        } else {
+            0.0
+        };
         let padding = self.appearance.metrics.pane_padding;
         let header = [card_x, card_y, card_w, card_h.min(header_height)];
         let origin = [

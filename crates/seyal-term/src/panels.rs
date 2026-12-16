@@ -118,6 +118,7 @@ pub(super) struct AgentChip {
 pub(super) struct PaneRow {
     pub pane: String,
     pub tab: String,
+    pub workspace: String,
     pub title: String,
     pub folder: String,
     pub cwd: Option<String>,
@@ -196,6 +197,7 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
             });
             Some(PaneRow {
                 tab: opt(&row["tab"], 64).unwrap_or_default(),
+                workspace: opt(&row["workspace"], 64).unwrap_or_default(),
                 cwd: opt(&row["cwd"], 4096),
                 repo: opt(&row["repo"], 4096),
                 branch: opt(&row["branch"], 80),
@@ -232,6 +234,8 @@ fn place(x: &Value) -> Option<Place> {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct AgentNode {
     pub name: String,
+    pub title: String,
+    pub message: Option<String>,
     pub dot: Dot,
     pub parent: Option<String>,
     pub place: Option<Place>,
@@ -276,6 +280,27 @@ impl Activity {
     }
 }
 
+pub(super) fn agent_display_name(name: &str, kind: Option<&str>) -> String {
+    let Some(kind) = kind.filter(|kind| !kind.is_empty()) else {
+        return plain(name, 48);
+    };
+    let generated = name
+        .strip_prefix(kind)
+        .and_then(|suffix| suffix.strip_prefix('-'))
+        .is_some_and(|hex| !hex.is_empty() && hex.bytes().all(|c| c.is_ascii_hexdigit()));
+    if !generated {
+        return plain(name, 48);
+    }
+    let kind = plain(kind, 48);
+    let mut chars = kind.chars();
+    chars
+        .next()
+        .into_iter()
+        .flat_map(char::to_uppercase)
+        .chain(chars)
+        .collect()
+}
+
 pub(super) fn parse_activity(state: &Value) -> Activity {
     let a = &state["activity"];
     let agents: Vec<AgentNode> = a["agents"]
@@ -283,8 +308,11 @@ pub(super) fn parse_activity(state: &Value) -> Activity {
         .into_iter()
         .flatten()
         .filter_map(|x| {
+            let name = opt(&x["agent"], 48)?;
             Some(AgentNode {
-                name: opt(&x["agent"], 48)?,
+                title: agent_display_name(&name, x["kind"].as_str()),
+                name,
+                message: opt(&x["message"], 160).filter(|text| !text.trim().is_empty()),
                 dot: Dot::of(x["state"].as_str().unwrap_or(""), x["unseen"] == true),
                 parent: opt(&x["parent"], 48),
                 unseen: x["unseen"] == true,
@@ -331,6 +359,7 @@ pub(super) enum ActLine {
     },
     Agent {
         name: String,
+        message: Option<String>,
         dot: Dot,
         depth: u8,
         place: Option<Place>,
@@ -411,7 +440,8 @@ fn agent_items(act: &Activity) -> Vec<ActLine> {
     }
     for (g, d) in order {
         out.push(ActLine::Agent {
-            name: g.name.clone(),
+            name: g.title.clone(),
+            message: g.message.clone(),
             dot: g.dot,
             depth: d,
             place: g.place.clone(),
@@ -1075,18 +1105,21 @@ impl PanelsState {
     }
 
     pub(super) fn workspace_detail(&self, workspace: &WorkspaceRow) -> Option<String> {
-        if workspace.active
-            && let Some(row) = self.focused_row()
-            && let Some(branch) = &row.branch
-        {
-            return Some(format!("{} · {branch}", row.folder));
-        }
-        workspace.directory.as_ref().map(|path| {
-            if super::tabstrip::is_home_path(path) {
-                "Home".into()
-            } else {
-                shorten_path(path, 36)
-            }
+        let pane = workspace
+            .focused_pane
+            .as_deref()
+            .and_then(|id| self.pane_metadata(id));
+        let directory = pane
+            .and_then(|row| row.cwd.as_deref())
+            .or(workspace.directory.as_deref())?;
+        let directory = if super::tabstrip::is_home_path(directory) {
+            "Home".into()
+        } else {
+            shorten_path(&super::display_cwd(directory), 48)
+        };
+        Some(match pane.and_then(|row| row.branch.as_deref()) {
+            Some(branch) => format!("{directory} · {branch}"),
+            None => directory,
         })
     }
 
@@ -1110,12 +1143,16 @@ impl PanelsState {
         let (agents, bg) = (self.agents_open, self.bg_open);
         let hide_background = self.activity.background.is_empty();
         let show_activity = !self.activity.agents.is_empty() || !hide_background;
+        let metrics = SidebarMetrics {
+            overview: self.tree_depth == TreeDepth::Workspaces,
+            ..self.sidebar_metrics
+        };
         let layout = sidebar_layout_with(
             [x, y, width, height],
             self.navigator_len(),
             self.sidebar_first,
             show_activity,
-            self.sidebar_metrics,
+            metrics,
         );
         let fit = (layout.activity[3] / ACT_LINE).floor() as usize;
         if fit == 0 {
@@ -1329,12 +1366,15 @@ pub(super) fn accessible_activity(act: &Activity) -> Vec<(String, Option<Place>)
     let mut out = vec![];
     for g in &act.agents {
         out.push((
-            format!("Agents: {}, {}", g.name, g.dot.word()),
+            match &g.message {
+                Some(message) => format!("Agents: {}, {}, {message}", g.title, g.dot.word()),
+                None => format!("Agents: {}, {}", g.title, g.dot.word()),
+            },
             g.place.clone(),
         ));
         for kind in &g.subagents {
             out.push((
-                format!("Agents: {}, subagent {kind}", g.name),
+                format!("Agents: {}, subagent {kind}", g.title),
                 g.place.clone(),
             ));
         }

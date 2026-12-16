@@ -1,4 +1,4 @@
-//! Tab strip helpers: tab labels, shared directories and fixed strip dimensions.
+//! Tab strip labels and fixed strip dimensions.
 
 use serde_json::Value;
 
@@ -70,22 +70,6 @@ pub(crate) fn tab_title(tab: &Value, index: usize) -> String {
         .map_or_else(|| format!("Terminal {}", index + 1), str::to_owned)
 }
 
-/// A tab directory is useful only when every pane is known to share it.
-pub(super) fn shared_directory<'a>(
-    node: &Value,
-    cwd: &impl Fn(&str) -> Option<&'a str>,
-) -> Option<&'a str> {
-    if let Some(pane) = node["pane"].as_str() {
-        return cwd(pane).filter(|path| !path.is_empty());
-    }
-    if node["type"] != "split" {
-        return None;
-    }
-    let left = shared_directory(&node["a"], cwd)?;
-    let right = shared_directory(&node["b"], cwd)?;
-    (left == right).then_some(left)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,24 +84,6 @@ mod tests {
         assert_eq!(
             tab_title(&json!({"name":"Shell","name_is_custom":true}), 1),
             "Shell"
-        );
-    }
-
-    #[test]
-    fn a_tab_only_shows_a_directory_shared_by_all_panes() {
-        let split = json!({"type":"split","a":{"pane":"p1"},"b":{"pane":"p2"}});
-        assert_eq!(shared_directory(&split, &|_| Some("/work")), Some("/work"));
-        assert_eq!(
-            shared_directory(&split, &|id| Some(if id == "p1" {
-                "/work"
-            } else {
-                "/src"
-            })),
-            None
-        );
-        assert_eq!(
-            shared_directory(&split, &|id| (id == "p1").then_some("/work")),
-            None
         );
     }
 }

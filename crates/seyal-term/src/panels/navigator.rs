@@ -16,6 +16,8 @@ pub(in crate::app) struct WorkspaceRow {
     pub color: Option<super::UiColor>,
     pub tab_count: usize,
     pub active_tab: Option<String>,
+    pub focused_pane: Option<String>,
+    pub status: Option<Status>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -23,7 +25,6 @@ pub(in crate::app) struct TabRow {
     pub id: String,
     pub workspace: String,
     pub title: String,
-    pub directory: Option<String>,
     pub active: bool,
     pub expanded: bool,
     pub pane_count: usize,
@@ -117,6 +118,19 @@ pub(in crate::app) fn navigator_rows(
         .iter()
         .map(|pane| (pane.pane.as_str(), pane))
         .collect();
+    let mut workspace_statuses = HashMap::new();
+    if depth == TreeDepth::Workspaces {
+        for row in panes {
+            if let Some(status) = row.agent_status() {
+                let current = workspace_statuses
+                    .entry(row.workspace.as_str())
+                    .or_insert(status);
+                if status.priority() > current.priority() {
+                    *current = status;
+                }
+            }
+        }
+    }
     let active_workspace = model["active_workspace"].as_u64().unwrap_or(0);
     let mut out = Vec::new();
     let mut kept = HashMap::new();
@@ -148,6 +162,11 @@ pub(in crate::app) fn navigator_rows(
             index: workspace_index,
             color: workspace_color,
             tab_count: tabs.len(),
+            focused_pane: tabs
+                .get(active_tab)
+                .and_then(|tab| tab["focus"].as_str())
+                .map(str::to_owned),
+            status: workspace_statuses.get(id).copied(),
             active_tab: tabs
                 .get(active_tab)
                 .and_then(|tab| tab["id"].as_str())
@@ -187,8 +206,6 @@ pub(in crate::app) fn navigator_rows(
                 id: tab_id.to_owned(),
                 workspace: id.to_owned(),
                 title: tabstrip::tab_title(tab, index),
-                directory: tabstrip::shared_directory(&tab["root"], &directory)
-                    .map(|path| plain(&crate::app::display_cwd(path), 256)),
                 active: selected,
                 expanded: tab_expanded,
                 pane_count: ids.len(),

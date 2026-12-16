@@ -458,6 +458,7 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
         .map(|i| PaneRow {
             pane: format!("p{i}"),
             tab: "t1".into(),
+            workspace: "w1".into(),
             title: "t".into(),
             folder: "f".into(),
             cwd: None,
@@ -610,4 +611,43 @@ fn only_agents_with_verified_lifecycle_signals_receive_status_dots() {
     assert_eq!(pane_rows(&state)[0].agent_status(), None);
     state["rows"][0]["process_status_source"] = json!("runtime_approval");
     assert_eq!(pane_rows(&state)[0].agent_status(), Some(Status::Approval));
+}
+
+#[test]
+fn workspace_overview_projects_paths_and_verified_status_without_opening_branches() {
+    let layout = json!({"model": {
+        "panes": [{"id":"p2"}],
+        "workspaces":[{"id":"w1","name":"Development",
+            "tabs":[{"id":"t3","root":{"pane":"p2"},"focus":"p2"}]}]
+    }});
+    let panel = json!({"rows":[{
+        "workspace":"w1","tab":"t3","pane":"p2","cwd":"/projects/app","branch":"topic",
+        "agent":{"agent":"reviewer","state":"blocked"},
+        "process_status":"awaiting_input","process_status_source":"agent_report"
+    }], "activity": {"agents":[{
+        "agent":"assistant-49e5","kind":"assistant","state":"blocked",
+        "message":"Review the layout","workspace":"w1","tab":"t3","pane":"p2"
+    }]}});
+    let mut state = PanelsState::new();
+    state.tree_depth = TreeDepth::Workspaces;
+    state.replace_pane_rows(pane_rows(&panel));
+    state.activity = parse_activity(&panel);
+    state.navigator = navigator_rows(
+        &layout,
+        &state.rows,
+        state.tree_depth,
+        &mut Default::default(),
+    );
+    let [NavigatorRow::Workspace(workspace)] = &state.navigator[..] else {
+        panic!("workspace-only mode exposed children");
+    };
+    assert_eq!(
+        state.workspace_detail(workspace).as_deref(),
+        Some("/projects/app · topic")
+    );
+    assert_eq!(workspace.status, Some(Status::AwaitingInput));
+    let accessible = accessible_activity(&state.activity);
+    assert!(accessible[0].0.contains("Assistant"));
+    assert!(accessible[0].0.contains("Review the layout"));
+    assert!(!accessible[0].0.contains("49e5"));
 }

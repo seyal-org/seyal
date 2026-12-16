@@ -42,7 +42,7 @@ version = 1
 # Horizontal workspace navigator padding in logical points (whole number 0 to 24)
 # sidebar_padding = 7
 # Space between workspace navigator rows in logical points (whole number 0 to 20)
-# sidebar_spacing = 4
+# sidebar_spacing = 7
 # Text size of interface text (sidebar, tabs, popovers) in points (whole number 8 to 32)
 # text_size = 12
 # Application appearance independently of the terminal palette (one of system, light, dark)
@@ -66,6 +66,7 @@ version = 1
 # Colour for verified idle state (an RGB hex colour or empty text)
 # status_idle = "#97a2b6"
 # Pane-header density (one of minimal, compact, detailed)
+# show_pane_header = true
 # pane_header = "minimal"
 # Show the working directory in pane details (true or false)
 # show_pane_cwd = true

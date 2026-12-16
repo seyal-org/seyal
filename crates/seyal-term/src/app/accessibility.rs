@@ -479,10 +479,24 @@ impl AccessibilityIds {
         for row in &state.navigator {
             let (target, text, active) = match row {
                 panels::NavigatorRow::Workspace(w) => {
-                    let expansion = if w.expanded { "expanded" } else { "collapsed" };
-                    let mut name = format!("Workspace {}, {expansion}", w.name);
-                    if let Some(detail) = state.workspace_detail(w) {
+                    let overview = state.tree_depth == panels::TreeDepth::Workspaces;
+                    let mut name = format!("Workspace {}", w.name);
+                    if !overview {
+                        name.push_str(if w.expanded {
+                            ", expanded"
+                        } else {
+                            ", collapsed"
+                        });
+                    }
+                    if appearance.show_cwd
+                        && let Some(detail) = state.workspace_detail(w)
+                    {
                         name.push_str(&format!(", {detail}"));
+                    }
+                    if appearance.show_status
+                        && let Some(status) = w.status
+                    {
+                        name.push_str(&format!(", {}", status.label()));
                     }
                     (NavigationTarget::Workspace(w.id.clone()), name, w.active)
                 }
@@ -492,12 +506,11 @@ impl AccessibilityIds {
                     } else {
                         "collapsed"
                     };
-                    let mut name = format!("Tab {}, {state}, {} panes", tab.title, tab.pane_count);
-                    if let Some(directory) = tab.directory.as_ref().filter(|_| appearance.show_cwd)
-                    {
-                        name.push_str(&format!(", {directory}"));
-                    }
-                    (row.target(), name, tab.active)
+                    (
+                        row.target(),
+                        format!("Tab {}, {state}, {} panes", tab.title, tab.pane_count),
+                        tab.active,
+                    )
                 }
                 panels::NavigatorRow::Pane(pane) => {
                     let title = pane.label(appearance.show_cwd);

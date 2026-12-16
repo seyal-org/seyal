@@ -10,14 +10,16 @@ pub(in crate::app) struct SidebarMetrics {
     pub padding: f32,
     pub spacing: f32,
     pub text: f32,
+    pub overview: bool,
 }
 
 impl Default for SidebarMetrics {
     fn default() -> Self {
         Self {
             padding: 7.0,
-            spacing: 4.0,
+            spacing: 7.0,
             text: 14.0,
+            overview: false,
         }
     }
 }
@@ -55,7 +57,11 @@ pub(in crate::app) fn sidebar_layout_with(
 ) -> SidebarLayout {
     let [x, y, w, h] = rect;
     let pad = metrics.padding;
-    let row_height = metrics.text * 2.0 + 4.0;
+    let row_height = if metrics.overview {
+        metrics.text * 3.0 + 7.0
+    } else {
+        metrics.text * 2.0 + 6.0
+    };
     let pitch = row_height + metrics.spacing;
     let heading_height = SIDEBAR_HEADING_HEIGHT.max(metrics.text + 8.0);
     let rows_top = y + heading_height + 5.0;

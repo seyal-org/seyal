@@ -108,6 +108,7 @@ pub(super) struct Appearance {
     statuses: [UiColor; 5],
     pub metrics: Metrics,
     pub header: HeaderDensity,
+    pub show_header: bool,
     pub show_cwd: bool,
     pub show_process: bool,
     pub show_process_icon: bool,
@@ -125,6 +126,7 @@ impl Default for Appearance {
             statuses: [0x3662e3, 0xcc7c2e, 0x4ca154, 0xca3a31, 0x97a2b6].map(color),
             metrics: Metrics::default(),
             header: HeaderDensity::Minimal,
+            show_header: true,
             show_cwd: true,
             show_process: true,
             show_process_icon: false,
@@ -197,6 +199,7 @@ impl Appearance {
                 Some("detailed") => HeaderDensity::Detailed,
                 _ => HeaderDensity::Minimal,
             },
+            show_header: enabled("ui.show_pane_header", defaults.show_header),
             show_cwd: enabled("ui.show_pane_cwd", defaults.show_cwd),
             show_process: enabled("ui.show_process", defaults.show_process),
             show_process_icon: enabled("ui.show_process_icon", defaults.show_process_icon),
@@ -298,13 +301,21 @@ impl ChromeColors {
         self.workspaces[index % self.workspaces.len()]
     }
 
+    pub(super) fn workspace_border(self, workspace: UiColor, focused: bool) -> UiColor {
+        if focused {
+            workspace
+        } else {
+            tint(self.border, workspace, if self.dark { 39 } else { 26 })
+        }
+    }
+
     pub(super) fn status_color(self, status: Status) -> UiColor {
         self.statuses[match status {
             Status::Working => 0,
             Status::AwaitingInput | Status::Approval => 1,
-            Status::Running | Status::Succeeded => 2,
+            Status::Running | Status::Succeeded | Status::Completed => 2,
             Status::Failed => 3,
-            Status::Completed | Status::Idle => 4,
+            Status::Idle => 4,
         }]
     }
 }
@@ -331,11 +342,11 @@ const LIGHT: Palette = Palette {
     bar: color(0xeaedf2),
     surface: color(0xffffff),
     border: color(0xd9dfe7),
-    text: color(0x364153),
-    muted: color(0x677389),
+    text: color(0x293447),
+    muted: color(0x515e74),
     sidebar: color(0xf2f4f8),
     sidebar_text: color(0x0d0d0d),
-    sidebar_muted: color(0x5d5d5d),
+    sidebar_muted: color(0x485367),
     selection: color(0xdee7f8),
     workspace_selection: color(0xe2e9f6),
     accent: color(0x3662e3),
@@ -348,16 +359,16 @@ const GRAPHITE: Palette = Palette {
     bar: color(0x242a33),
     surface: color(0x191c22),
     border: color(0x373a41),
-    text: color(0xdee4ee),
-    muted: color(0xa8b3c7),
+    text: color(0xe7edf6),
+    muted: color(0xb7c3d6),
     sidebar: color(0x242a33),
-    sidebar_text: color(0xdee4ee),
-    sidebar_muted: color(0xa8b3c7),
+    sidebar_text: color(0xe7edf6),
+    sidebar_muted: color(0xb7c3d6),
     selection: color(0x38455d),
     workspace_selection: color(0x323e50),
     accent: color(0x8aa9f9),
     focus: color(0x8aa9f9),
-    pane_header: color(0x191c22),
+    pane_header: color(0x222730),
 };
 
 const SAND: Palette = Palette {
@@ -391,7 +402,7 @@ const AURORA: Palette = Palette {
     workspace_selection: color(0x294046),
     accent: color(0x68d1bf),
     focus: color(0x68d1bf),
-    pane_header: color(0x131c27),
+    pane_header: color(0x192535),
 };
 
 const fn color(hex: u32) -> UiColor {
