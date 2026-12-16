@@ -56,6 +56,9 @@ mod launch;
 mod links;
 #[path = "app/mouse.rs"]
 mod mouse;
+#[cfg(test)]
+#[path = "app/mouse_tests.rs"]
+mod mouse_tests;
 #[cfg(feature = "embedded")]
 #[path = "notify.rs"]
 mod notify;
