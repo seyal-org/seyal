@@ -126,3 +126,36 @@ For each factor tested:
 - Before/after crops should be saved to docs/design/ for reference
 - Changes may accumulate: fixing height might make blur more visible
 - Final verification: render all three scales (1, 2, 3) and compare with reference
+
+## Result: text weight and shade fills (issue #131)
+
+![Reference terminal (top), before (middle), after (bottom), 2x, same font and colours](font-weight-131.png)
+
+Method: the same script printed in a reference terminal window and in the snapshot harness
+(`seyal-term --snapshot --scale 2`, Apple M5 Pro, Metal) with the same installed font file,
+size, colours and display scale. Ink = per-pixel share of the foreground-to-background red
+channel over the same 17 cells; "solid" = at least 90% ink, "partial" = 10% to 90%.
+
+| 2x, "the minimum width" | ink | solid | partial |
+|---|---|---|---|
+| dark on light: reference | 1913 | 1299 | 1280 |
+| dark on light: before | 1973 | 1005 | 1830 |
+| dark on light: after | 1950 | 1338 | 1264 |
+| light on dark: reference | 2310 | 1699 | 1276 |
+| light on dark: before | 1938 | 1022 | 1680 |
+| light on dark: after | 2273 | 1577 | 1135 |
+
+Decisions:
+- Total weight was already close; the difference was edge softness. Smootherstep on coverage
+  restores solid stem cores. One variable at a time: hinting off made it worse (923 solid), so
+  hinting stays on. A steeper plain S-curve overshoots weight; smoothstep alone left stems
+  softer than the reference.
+- Dark foregrounds get a small linear-light lift (0.4 * c * (1 - c)); light foregrounds are
+  left alone, because the reference renders light-on-dark text heavier than dark-on-light.
+- Cell-exact drawings (shades, blocks, box drawing) skip the sharpening and use a perceptual
+  mix so a 25% shade reads as 25% on either background. U+2588 and U+2591..2593 are always
+  drawn by the renderer: a font's antialiased `█` leaves seams at 1x.
+- Bold is about 15% heavier than the reference in both old and new renderings (face
+  selection, not coverage); not changed here.
+- `tests/text_weight.rs` pins flat shade and block fills at 1x and solid stem cores and
+  light/dark weight balance at 2x on a real adapter (skipped without one).

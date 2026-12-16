@@ -3,7 +3,8 @@
 
 /// Characters always drawn procedurally, even when the font has a glyph, so they stay uniform.
 pub(crate) fn always_procedural(ch: char) -> bool {
-    matches!(ch, '\u{2591}'..='\u{2593}')
+    // The full block and the shades: a font's own antialiased edges leave seams between cells.
+    matches!(ch, '\u{2588}' | '\u{2591}'..='\u{2593}')
 }
 
 /// Generate a cell-sized bitmap for a character that might not be in the font.
@@ -573,17 +574,18 @@ fn draw_full_block(w: i32, h: i32) -> Vec<u8> {
 }
 
 fn draw_dark_shade(w: i32, h: i32) -> Vec<u8> {
-    // Uniform 3/4 coverage: adjacent cells fill evenly with no dot pattern or seams.
+    // Uniform fill: adjacent cells meet with no dot pattern or seams. The shader mixes procedural
+    // coverage perceptually, so this level reads as a 3/4 mix on light and dark backgrounds.
     vec![192; (w * h) as usize]
 }
 
 fn draw_medium_shade(w: i32, h: i32) -> Vec<u8> {
-    // Uniform 1/2 coverage: adjacent cells fill evenly with no dot pattern or seams.
+    // Uniform fill at a 1/2 perceptual mix.
     vec![128; (w * h) as usize]
 }
 
 fn draw_light_shade(w: i32, h: i32) -> Vec<u8> {
-    // Uniform 1/4 coverage: adjacent cells fill evenly with no dot pattern or seams.
+    // Uniform fill at a 1/4 perceptual mix.
     vec![64; (w * h) as usize]
 }
 
@@ -648,17 +650,22 @@ mod tests {
         };
         let (light, medium, dark) = (level('\u{2591}'), level('\u{2592}'), level('\u{2593}'));
         assert!(0 < light && light < medium && medium < dark && dark < 255);
+        assert_eq!(
+            (light, medium, dark),
+            (64, 128, 192),
+            "1/4, 1/2 and 3/4 of full coverage"
+        );
     }
 
     #[test]
     fn only_shades_override_font_glyphs() {
         assert!(
-            ['\u{2591}', '\u{2592}', '\u{2593}']
+            ['\u{2588}', '\u{2591}', '\u{2592}', '\u{2593}']
                 .into_iter()
                 .all(always_procedural)
         );
         assert!(
-            !['\u{2588}', '\u{2500}', 'h', '\u{1F600}']
+            !['\u{2580}', '\u{2500}', 'h', '\u{1F600}']
                 .into_iter()
                 .any(always_procedural)
         );
