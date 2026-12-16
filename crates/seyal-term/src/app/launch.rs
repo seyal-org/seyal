@@ -200,6 +200,7 @@ pub(super) fn connect_to_service(
             let _ = stopped.send_event(UserEvent::ServiceStopped);
         },
     );
+    trace::mark("remote_connected");
     #[cfg_attr(
         not(feature = "embedded"),
         allow(unused_mut, reason = "only the embedded bridge sets the window link")

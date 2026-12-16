@@ -82,6 +82,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.setup_layout();
         self.settings();
         self.sync();
+        trace::mark("layout_ready");
         #[cfg(feature = "embedded")]
         if let Backend::Local(local) = &self.rt {
             let server_rt = local.clone();
