@@ -911,7 +911,16 @@ fn status_chip(
     let ring = 13.0_f32.min(h);
     let color = colors.status_color(status);
     let top = y + (h - ring) * 0.5;
-    shape(scene, [x, top, ring, ring], ring * 0.5, NONE, color);
+    // A running command is a solid disc and a working agent a ring with a dot, so the two
+    // differ by shape even when the word is dropped.
+    let solid = matches!(status, Status::Running);
+    shape(
+        scene,
+        [x, top, ring, ring],
+        ring * 0.5,
+        if solid { color } else { NONE },
+        color,
+    );
     match status_glyph(status) {
         Some(glyph) => scene.text(UiText {
             rect: [x, top, ring, ring],
@@ -922,6 +931,7 @@ fn status_chip(
             align_center: true,
             ..Default::default()
         }),
+        None if solid => {}
         None => {
             let dot = 4.0;
             shape(
@@ -941,7 +951,7 @@ fn status_chip(
             [x + ring + 4.0, y, word_width + 2.0, h],
             word,
             size,
-            color,
+            colors.text,
             true,
         );
         ring + 4.0 + word_width + 8.0
@@ -981,7 +991,7 @@ fn pane_detail(
         );
         x += width + 5.0;
     }
-    if let Some(status) = status.filter(|_| right - x >= 14.0 && h >= 13.0) {
+    if let Some(status) = status.filter(|_| right - x >= 14.0 && h >= 9.0) {
         x += status_chip(scene, [x, y, right - x, h], status, detail_size, colors);
     }
     if appearance.show_process_icon && process.is_some() && h >= 12.0 && right - x >= 17.0 {
@@ -1177,5 +1187,57 @@ mod tests {
         // One row of four controls only when the title keeps at least ~96px beside them.
         assert_eq!(pane_control_columns(192.0), 4);
         assert_eq!(pane_control_columns(191.0), 2);
+    }
+}
+
+#[cfg(test)]
+mod status_chip_tests {
+    use super::*;
+
+    #[test]
+    fn every_status_has_a_distinct_non_colour_cue() {
+        let all = [
+            Status::Working,
+            Status::AwaitingInput,
+            Status::Succeeded,
+            Status::Failed,
+            Status::Idle,
+        ];
+        let glyphs: Vec<_> = all.iter().map(|s| status_glyph(*s)).collect();
+        for (i, a) in glyphs.iter().enumerate() {
+            for b in &glyphs[i + 1..] {
+                assert_ne!(a, b);
+            }
+        }
+        // Approval reads like awaiting input; running is a solid disc, not a glyph.
+        assert_eq!(
+            status_glyph(Status::Approval),
+            status_glyph(Status::AwaitingInput)
+        );
+        assert_eq!(status_glyph(Status::Running), None);
+    }
+
+    #[test]
+    fn the_chip_fits_small_rows_and_drops_the_word_before_the_mark() {
+        let colors = crate::app::appearance::Appearance::default().colors(true, false);
+        let mut scene = UiScene::default();
+        let narrow = status_chip(
+            &mut scene,
+            [0.0, 0.0, 20.0, 11.0],
+            Status::Failed,
+            10.0,
+            colors,
+        );
+        assert!(narrow <= 20.0);
+        assert!(!scene.texts().iter().any(|t| t.text == "Failed"));
+        let mut wide = UiScene::default();
+        status_chip(
+            &mut wide,
+            [0.0, 0.0, 120.0, 11.0],
+            Status::Failed,
+            10.0,
+            colors,
+        );
+        assert!(wide.texts().iter().any(|t| t.text == "Failed"));
     }
 }

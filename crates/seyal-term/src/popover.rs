@@ -285,7 +285,7 @@ pub(super) fn palette_hit(
 /// The title a palette row shows. A registry name such as `session.send_text` reads as
 /// "Session · Send text"; the name itself still drives search and is what scripts use. Names
 /// that are already words (presets, sidebar entries) are shown as they are.
-fn action_title(name: &str) -> std::borrow::Cow<'_, str> {
+pub(super) fn action_title(name: &str) -> std::borrow::Cow<'_, str> {
     if name.contains(' ') || !name.contains('.') {
         return std::borrow::Cow::Borrowed(name);
     }

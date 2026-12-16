@@ -338,7 +338,7 @@ impl ChromeColors {
             _ => None,
         };
         match urgent {
-            Some(color) => (color, weight.max(1.5)),
+            Some(color) => (color, if focused { 2.5 } else { 1.5 }),
             None if focused => (self.text, weight),
             None => (self.border, weight),
         }
@@ -502,7 +502,7 @@ mod tests {
         );
         assert_eq!(
             colors.pane_edge(Some(Status::AwaitingInput), true, quiet),
-            (amber, 2.0)
+            (amber, 2.5)
         );
         assert_eq!(
             colors.pane_edge(Some(Status::Failed), false, quiet).0,
