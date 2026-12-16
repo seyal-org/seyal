@@ -25,6 +25,11 @@ the extracted release archive before publishing. The GitHub release contains
 `Seyal-2026.12.15-darwin-arm64.app.zip` and `seyal.rb`, which pins the archive
 by tag and SHA-256. Keep tags and published archives fixed after release.
 
+The workflow builds the bundle with `SEYAL_BUNDLE_VERSION` set to the date, and
+`scripts/bundle-mac.sh` passes it to the compiler as `SEYAL_RELEASE`. The binary's
+update check compares itself with the latest release by that date, so a bundle
+built without it never offers an upgrade.
+
 ## Publish the cask
 
 Copy the release's `seyal.rb` to `Casks/seyal.rb` in the

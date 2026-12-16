@@ -7,6 +7,11 @@ cd "$(dirname "$0")/.."
 [ "$(uname -s)" = Darwin ] || { echo "bundle is macOS only" >&2; exit 1; }
 app=${1:-target/Seyal.app}
 ver=${SEYAL_BUNDLE_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' crates/seyal-term/Cargo.toml | head -1)}
+# A tagged release tells the binary which release it is (the update check compares against it).
+# Without a date version (a development bundle) the binary has none and is never told to upgrade.
+case "${SEYAL_BUNDLE_VERSION:-}" in
+    [0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]) export SEYAL_RELEASE="$SEYAL_BUNDLE_VERSION" ;;
+esac
 cargo build --release --locked -p seyal-term
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"

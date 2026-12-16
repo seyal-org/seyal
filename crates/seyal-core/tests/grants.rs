@@ -1013,3 +1013,56 @@ fn the_opt_in_cut_off_survives_a_later_restrict_and_ends_when_a_token_takes_over
         "the token is the grant now"
     );
 }
+
+#[test]
+fn only_a_person_can_switch_on_the_update_check_or_point_it_elsewhere() {
+    let rt = Runtime::new();
+    let sock = serve(rt.clone());
+    let t = issue(&rt, json!({"scopes": ["read", "control"]}));
+    let mut agent = Client::connect(&sock).unwrap();
+    assert_eq!(
+        code(&mut agent, "core.auth", json!({"token": t["token"]})),
+        "ok"
+    );
+    for (key, value) in [
+        ("update.auto_check", json!(true)),
+        (
+            "update.release_source",
+            json!("https://example.test/latest"),
+        ),
+    ] {
+        assert_eq!(
+            code(
+                &mut agent,
+                "settings.set",
+                json!({"key": key, "value": value})
+            ),
+            "denied",
+            "{key}"
+        );
+    }
+    assert_eq!(
+        rt.call("settings.get", json!({"key": "update.auto_check"}))
+            .unwrap()["value"],
+        false
+    );
+    // The record of the last check is not a preference, so it is not a consent switch.
+    assert_eq!(
+        code(
+            &mut agent,
+            "settings.set",
+            json!({"key": "update.last_check_status", "value": "2026.12.16"})
+        ),
+        "ok"
+    );
+    // The person (an untokened connection holding approve) can.
+    let mut me = Client::connect(&sock).unwrap();
+    assert_eq!(
+        code(
+            &mut me,
+            "settings.set",
+            json!({"key": "update.auto_check", "value": true})
+        ),
+        "ok"
+    );
+}

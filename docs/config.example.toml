@@ -180,6 +180,12 @@ version = 1
 # On start, register Seyal's MCP server with installed agent CLIs (Claude, Codex) (true or false)
 # auto_register = true
 
+[update]
+# At most once a day on start, look for a newer Seyal release (one request to the release source, no identifier sent). Off unless you turn it on; "update: check for updates" in the palette checks on request (true or false)
+# auto_check = false
+# https address of the latest-release document the update check reads. Empty uses the project's GitHub releases (see docs/config.md) (text)
+# release_source = ""
+
 [browser]
 # Browser the agent browser runs: a program name on PATH or a full path to any Chromium-family browser. Empty finds one (see docs/config.md) (text)
 # executable = ""
