@@ -32,7 +32,8 @@ Development = "#439288"
 ```
 
 The colour entry matches the exact workspace name on each machine. Right-click a workspace and choose
-**Change Color…** to save the entry. Clear the field and apply to reset it.
+**Change Color…** to save the entry. Clear the field and apply to reset it. A colour set only in local
+layout state through the API takes priority until you change that workspace's colour in the window.
 
 **Keys**: `[keys] split_right = "cmd+d"`, or `"none"` to switch the name's core default off. A name is an action id or one
 of the short names listed in the example file. Sequences use spaces (`"ctrl+b d"`). Precedence: default < file < `keys.bind`.

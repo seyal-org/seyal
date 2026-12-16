@@ -75,7 +75,13 @@ fn draw_workspace(
     if workspace.active {
         shape(scene, [x + 1.0, y + 5.0, 2.5, h - 10.0], 1.25, swatch, NONE);
     }
-    shape(scene, [x + 10.0, mid - 5.5, 13.0, 11.0], 3.0, swatch, NONE);
+    shape(
+        scene,
+        [x + 10.0, mid - 5.5, 13.0, 11.0],
+        3.0,
+        swatch,
+        colors.border,
+    );
     let layout = workspace_row_layout(
         [x, y, w, title_height],
         workspace.tab_count,

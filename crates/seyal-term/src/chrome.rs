@@ -528,11 +528,7 @@ impl Toolbar {
                     scene,
                     [x + 15.0, y + h * 0.5],
                     Icon::Terminal,
-                    if active {
-                        workspace_color
-                    } else {
-                        colors.muted
-                    },
+                    if active { colors.accent } else { colors.muted },
                 );
             }
             let reserve = if active || hot {
@@ -763,11 +759,7 @@ pub(super) fn header(
     let pointer = app.pane_pointer(view, &pane, app.logical_pointer());
     let zoomed = app.zoomed(&view.pane);
     let mut right = x + w - 8.0;
-    let color = if focused {
-        app.active_workspace_color(colors)
-    } else {
-        colors.muted
-    };
+    let color = if focused { colors.accent } else { colors.muted };
     for (rect, control) in header_buttons(bounds) {
         right = right.min(rect[0] - 4.0);
         if matches!(app.overlay, Overlay::None | Overlay::Work) && contains(rect, pointer) {
