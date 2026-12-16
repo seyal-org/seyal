@@ -169,6 +169,28 @@ struct StateArgs {
     processes: Option<bool>,
 }
 
+/// The status a pane's header shows, from the session's own evidence. The timeline recorder calls
+/// this too, so a recorded state can never disagree with the header. `pids` is
+/// `Session::pids()`, passed in because the panel already reads it for the foreground name.
+pub(crate) fn lifecycle_status(
+    session: &crate::session::Session,
+    remote: bool,
+    pids: (Option<u32>, Option<i32>),
+    agent: Option<&Value>,
+    approval: bool,
+) -> Option<(&'static str, &'static str)> {
+    let (child, foreground) = pids;
+    let (shell, exit) = session.process_evidence();
+    let foreground_job = foreground.is_some_and(|group| u32::try_from(group).ok() != child);
+    process::status(
+        shell,
+        exit.filter(|_| !remote),
+        foreground_job,
+        agent,
+        approval,
+    )
+}
+
 #[derive(Deserialize)]
 struct Toggle {
     panel: String,
@@ -318,17 +340,10 @@ impl Runtime {
                 {
                     row["process"] = json!(name);
                 }
-                let (shell, exit) = session.process_evidence();
-                let foreground_job =
-                    foreground.is_some_and(|group| u32::try_from(group).ok() != child);
                 let approval = !approvals.is_empty() && approvals.contains(&(pane, sid.to_owned()));
-                if let Some((status, source)) = process::status(
-                    shell,
-                    exit.filter(|_| !remote),
-                    foreground_job,
-                    pane_agent,
-                    approval,
-                ) {
+                if let Some((status, source)) =
+                    lifecycle_status(&session, remote, (child, foreground), pane_agent, approval)
+                {
                     row["process_status"] = json!(status);
                     row["process_status_source"] = json!(source);
                 }

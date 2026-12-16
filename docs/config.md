@@ -90,6 +90,8 @@ proxy). Profiles are private and deleted on close; background update/telemetry t
 **Hooks**: `seyal-term --ctl hook install|uninstall claude|codex [--yes]` (`hooks.install/uninstall`, scope admin) edits
 `~/.claude/settings.json` / `~/.codex/hooks.json`. Without `--yes` it prints the diff only. First edit keeps
 `<file>.before-seyal`; idempotent; uninstall removes only entries ending in `# seyal-hook`. Hooks run
+`timeline.states` (default on), `timeline.snapshots` (default off), `timeline.scope`, `timeline.snapshot_interval_secs`, `timeline.pane_bytes`, `timeline.total_bytes` and `timeline.max_age_mins` control the in-memory [pane timeline](timeline.md); screen snapshots are opt-in.
+
 `$SEYAL_CLI agent report <state>` (prompt submit) or `$SEYAL_CLI agent hook <kind> <event>` (notifications, permission requests, stop: the hook JSON on stdin says why the agent waits, see [agent waiting](agent-waiting.md)); `seyalctl agent report <working|idle|blocked|done>` exists and a pane's shell gets `SEYAL_CLI` when `seyalctl` is found. Installing again upgrades an older install.
 The Codex event names are unverified against a live Codex.
 

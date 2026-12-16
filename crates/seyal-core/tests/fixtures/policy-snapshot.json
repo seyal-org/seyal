@@ -304,6 +304,7 @@
     "pane.retile": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=targeted targets=[pane:pane,target:pane] approvable=true schedulable=true",
     "pane.reveal": "scope=control effect=mutate sens=normal idem=once cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
     "pane.rotate_split": "scope=control effect=mutate sens=normal idem=once cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
+    "pane.snapshot_at": "scope=read effect=observe sens=content idem=safe cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
     "pane.split": "scope=control effect=execute sens=normal idem=once cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
     "pane.split_auto": "scope=control effect=execute sens=normal idem=once cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
     "pane.split_preselect": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true",
@@ -311,6 +312,8 @@
     "pane.subagent": "scope=input effect=mutate sens=normal idem=once cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
     "pane.swap": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=targeted targets=[a:pane,b:pane] approvable=true schedulable=true",
     "pane.terminate": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
+    "pane.timeline": "scope=read effect=observe sens=normal idem=safe cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
+    "pane.timeline_clear": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
     "pane.title": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
     "pane.titles": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "pane.zoom": "scope=control effect=mutate sens=normal idem=once cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
@@ -534,5 +537,5 @@
     "worktree.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "worktree.remove": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true"
   },
-  "policy_revision": 5
+  "policy_revision": 6
 }

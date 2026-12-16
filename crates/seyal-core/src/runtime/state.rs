@@ -197,7 +197,7 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "privacy.delete",
-        "Delete stored data: any of settings, layout, jobs (their logs too, including ones set aside as corrupt), history, tokens, keybindings, work_records, receipts, tasks, artifacts, attachments (files too). Needs confirm:\"delete\". Answers {deleted, failed:[{what, problems}], complete}: an item that could not be fully removed is in failed, never in deleted",
+        "Delete stored data: any of settings, layout, jobs (their logs too, including ones set aside as corrupt), history, timeline (the in-memory pane timeline), tokens, keybindings, work_records, receipts, tasks, artifacts, attachments (files too). Needs confirm:\"delete\". Answers {deleted, failed:[{what, problems}], complete}: an item that could not be fully removed is in failed, never in deleted",
         "admin",
         "{what:[string], confirm}",
     ),

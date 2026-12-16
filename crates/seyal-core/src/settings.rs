@@ -595,6 +595,48 @@ pub const DEFS: &[Def] = &[
         description: "Automation waits this long after a person last typed",
     },
     Def {
+        key: "timeline.states",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Record each pane's state changes (working, needs you, failed, done, idle, background) in memory for pane.timeline; no screen content, nothing is written to disk",
+    },
+    Def {
+        key: "timeline.snapshots",
+        kind: Kind::Bool,
+        default: || json!(false),
+        description: "Opt in: also keep masked screen snapshots in memory (never on disk, empty after a restart) for pane.snapshot_at; taken at state changes, at exit and at most every snapshot_interval_secs while the screen changes",
+    },
+    Def {
+        key: "timeline.scope",
+        kind: Kind::Choice(&["agents", "all"]),
+        default: || json!("agents"),
+        description: "Which panes the timeline records: those with an agent, or every pane",
+    },
+    Def {
+        key: "timeline.snapshot_interval_secs",
+        kind: Kind::Int(2, 300),
+        default: || json!(10),
+        description: "Fewest seconds between two interval snapshots of one pane",
+    },
+    Def {
+        key: "timeline.pane_bytes",
+        kind: Kind::Int(65_536, 268_435_456),
+        default: || json!(4_194_304),
+        description: "Most memory one pane's timeline may use in bytes; the oldest snapshots go first",
+    },
+    Def {
+        key: "timeline.total_bytes",
+        kind: Kind::Int(262_144, 2_147_483_648),
+        default: || json!(33_554_432),
+        description: "Most memory all timelines together may use in bytes; the oldest snapshots go first",
+    },
+    Def {
+        key: "timeline.max_age_mins",
+        kind: Kind::Int(1, 1440),
+        default: || json!(60),
+        description: "Minutes a state segment or snapshot is kept",
+    },
+    Def {
         key: "term.bell",
         kind: Kind::Choice(&["visual", "audio", "both", "none"]),
         default: || json!("visual"),

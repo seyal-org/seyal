@@ -156,6 +156,7 @@ pub struct Runtime {
     /// name `ps` gave it. Reading the name forks `ps`, so it is read again only when the first two change.
     detect_names: Mutex<HashMap<String, (i32, String, String)>>,
     observed_agents: Mutex<std::collections::HashMap<String, String>>,
+    pub(crate) timeline: Mutex<crate::timeline::Recorder>,
 }
 
 #[derive(Clone)]
@@ -433,6 +434,7 @@ impl Runtime {
             last_auto_detect: Mutex::new(Instant::now()),
             detect_names: Mutex::new(HashMap::new()),
             observed_agents: Mutex::new(HashMap::new()),
+            timeline: Mutex::default(),
         });
         {
             let st = rt.st.persist.locked();
@@ -457,6 +459,9 @@ impl Runtime {
                 if tick.is_multiple_of(5) {
                     runtime.track_agent_states();
                     crate::events::alerts::release_due(&runtime);
+                    crate::runtime::state::contain(&runtime, "pane timeline", || {
+                        runtime.track_timeline()
+                    });
                 }
                 // Probed here, with no lock held, so session creation never starts the process.
                 if tick.is_multiple_of(100) {

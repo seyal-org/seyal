@@ -99,6 +99,7 @@ runtime_modules! {
     pub(crate) mod store_writer;
     pub mod system_theme;
     pub mod termnav;
+    mod timeline;
     pub mod terminal;
     pub mod themes;
     pub mod untargeted;
