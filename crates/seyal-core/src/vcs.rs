@@ -340,7 +340,12 @@ fn remove_added(root: &Path, rels: &[&str]) -> std::io::Result<Vec<String>> {
         let Some(target) = target else { continue };
         // Directories are never removed, and a symlink is removed itself, never followed.
         let r = match std::fs::symlink_metadata(&target) {
-            Ok(m) if m.is_dir() => Ok(()),
+            Ok(m) if m.is_dir() => {
+                failed.push(format!(
+                    "{rel}: is a directory (for example a nested repository); left in place"
+                ));
+                continue;
+            }
             Ok(_) => std::fs::remove_file(&target),
             Err(e) => Err(e),
         };
@@ -404,7 +409,13 @@ pub fn checkpoint_restore_report(path: &Path, id: &str) -> std::io::Result<(Stri
     let gitdir = git(&root, &["rev-parse", "--absolute-git-dir"], None).map_err(after)?;
     let idx = TempIndex::new(Path::new(&gitdir), "restore");
     git(&root, &["read-tree", &target], Some(&idx.0)).map_err(after)?;
-    git(&root, &["checkout-index", "-a", "-f"], Some(&idx.0)).map_err(after)?;
+    git(&root, &["checkout-index", "-a", "-f"], Some(&idx.0)).map_err(|e| {
+        if failed.is_empty() {
+            after(e)
+        } else {
+            after(format!("{e}; could not remove: {failed:?}"))
+        }
+    })?;
     Ok((safety, failed))
 }
 
@@ -651,6 +662,16 @@ mod tests {
     }
 
     #[test]
+    fn an_added_directory_is_reported_not_silently_skipped() {
+        let r = repo();
+        fs::create_dir_all(r.join("nested")).unwrap();
+        let failed = remove_added(&fs::canonicalize(&r).unwrap(), &["nested"]).unwrap();
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        assert!(r.join("nested").exists());
+        let _ = crate::test_support::remove_own(r);
+    }
+
+    #[test]
     fn a_note_cannot_spoof_the_recorded_root() {
         let r = repo();
         let cp = checkpoint_create_noted(&r, "noted", "{\"x\":1}\nSeyal-Root: /elsewhere").unwrap();
@@ -686,14 +707,19 @@ mod tests {
         let blocked = fs::write(r.join("ro/probe"), "").is_err();
         let out = checkpoint_restore_report(&r, &cp);
         fs::set_permissions(r.join("ro"), fs::Permissions::from_mode(0o755)).unwrap();
+        if !blocked {
+            crate::test_support::skipped(
+                "the read-only directory does not block writes here (running as root?); only the restore itself is checked",
+            );
+        }
+        let (safety, failed) = out.expect("a removal failure must not stop the restore");
         if blocked {
-            let (safety, failed) = out.expect("a removal failure must not stop the restore");
             assert_eq!(failed.len(), 1, "{failed:?}");
             assert!(failed[0].starts_with("ro/agent.txt"));
-            assert!(safety.starts_with("pre-restore"));
-            assert_eq!(fs::read_to_string(r.join("a.txt")).unwrap(), "one\n");
-            assert!(!r.join("z-agent.txt").exists());
         }
+        assert!(safety.starts_with("pre-restore"));
+        assert_eq!(fs::read_to_string(r.join("a.txt")).unwrap(), "one\n");
+        assert!(!r.join("z-agent.txt").exists());
         let _ = crate::test_support::remove_own(r);
     }
 

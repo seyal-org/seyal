@@ -567,6 +567,10 @@ pub fn restore_preview(path: &Path, id: &str) -> R<Preview> {
     })
 }
 
+fn matches_tree(now: R<String>, want: &str) -> bool {
+    now.is_ok_and(|t| t == want)
+}
+
 /// Restores after refusing unresolved overwrites of ignored files, then verifies the working
 /// tree equals the checkpoint. Returns (safety checkpoint, verified, files that could not be removed).
 pub fn restore_checked(
@@ -587,6 +591,23 @@ pub fn restore_checked(
     }
     let (safety, failed) =
         crate::vcs::checkpoint_restore_report(path, id).map_err(|e| e.to_string())?;
-    let after = snapshot_tree(path)?;
-    Ok((safety, after == pv.target_tree, failed))
+    // The tree has already changed: a failed check is reported as not verified, never as an error
+    // that would hide the safety checkpoint.
+    Ok((
+        safety,
+        matches_tree(snapshot_tree(path), &pv.target_tree),
+        failed,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_tree;
+
+    #[test]
+    fn a_failed_verification_counts_as_not_verified() {
+        assert!(matches_tree(Ok("t".into()), "t"));
+        assert!(!matches_tree(Ok("u".into()), "t"));
+        assert!(!matches_tree(Err("git failed".into()), "t"));
+    }
 }
