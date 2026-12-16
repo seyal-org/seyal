@@ -146,17 +146,16 @@ impl Runtime {
                 "the active config.conf is legacy; migrate it to config.toml before saving appearance preferences",
             ));
         }
-        use crate::userconfig_edit::{stamp, write};
-        let before = stamp(&path);
-        let parsed = write(&path, section, key, value)?;
-        if before.is_some() {
+        let edit = crate::userconfig_edit::write(&path, section, key, value)?;
+        if edit.before.is_some() {
             let mut loaded = self.sx.config_stamp.locked();
-            if *loaded == before {
+            if *loaded == edit.before {
                 // This was a targeted edit to the loaded file. A watcher reload would
                 // reapply unrelated TOML keys over their in-memory overrides.
-                *loaded = stamp(&path);
+                *loaded = edit.after;
             }
         }
+        let parsed = edit.parsed;
         if section == crate::userconfig_edit::WORKSPACE_COLORS {
             self.apply_workspace_colors(parsed.workspace_colors);
         } else {
