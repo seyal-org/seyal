@@ -120,6 +120,21 @@ impl Runtime {
         }
     }
 
+    /// Marks the agent's report as no longer holding, if it is still the one that was judged
+    /// (same time and sequence): a report that arrived meanwhile is never touched.
+    fn set_report_aside(&self, name: &str, sid: &str, at: Instant, seq: u64) {
+        if let Some(r) = self
+            .agents
+            .locked()
+            .get_mut(name)
+            .filter(|a| a.session == sid)
+            .and_then(|a| a.report.as_mut())
+            .filter(|r| r.at == at && r.seq == seq)
+        {
+            r.set_aside = true;
+        }
+    }
+
     fn agent_session_report(
         &self,
         name: &str,
@@ -151,6 +166,7 @@ impl Runtime {
         let text = screen_text(&snap.screen);
         let (now, lim) = (Instant::now(), self.report_limits());
         let observed = observe(&text);
+        let identity = report.as_ref().map(|r| (r.at, r.seq));
         let (report, ended) = report_in_force(
             session.shell_at_prompt(),
             report,
@@ -158,6 +174,9 @@ impl Runtime {
             snap.generation,
             now,
         );
+        if ended && let Some((at, seq)) = identity {
+            self.set_report_aside(name, &sid, at, seq);
+        }
         let (st, src) = resolve_at(report.as_ref(), observed, snap.exited, lim, now);
         let wait = if snap.exited {
             None
@@ -487,6 +506,7 @@ impl Runtime {
                     at: Instant::now(),
                     wait,
                     screen_gen,
+                    set_aside: false,
                 });
                 drop(ag);
                 // A turn that starts and ends between two samples still counts.

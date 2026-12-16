@@ -448,8 +448,120 @@ fn until<T>(what: &str, secs: u64, mut f: impl FnMut() -> Option<T>) -> T {
     }
 }
 
+/// A pane running the login shell (`$SHELL`): a claim made while it sits at its prompt is gone,
+/// stays gone when a program then runs in it, and a claim made while a program runs there stands.
+fn login_shell_clears_and_stays_cleared() {
+    let (rt, _) = start();
+    let ws = rt.call("workspace.create", json!({"name": "sh"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let claim = |pane: &str| {
+        rt.call(
+            "pane.report",
+            json!({"pane": pane, "state": "blocked", "wait": {"kind": "approval", "detail": "Bash"}}),
+        )
+        .unwrap()["agent"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let idle = rt.call("tab.create", json!({"workspace": ws})).unwrap();
+    let (idle_pane, idle_session) = (
+        idle["pane"].as_str().unwrap().to_owned(),
+        idle["session"].as_str().unwrap().to_owned(),
+    );
+    let name = claim(&idle_pane);
+    until("the shell's prompt ends the claim", 20, || {
+        let g = rt.call("agent.get", json!({"agent": name})).unwrap();
+        (g["state"] != "blocked" && g["wait"].is_null() && g["report"]["stale"] == true)
+            .then_some(())
+    });
+    // The panel row agrees: no status from a report that no longer holds.
+    let row = |pane: &str| {
+        let s = rt.call("panel.state", json!({})).unwrap();
+        s["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["pane"] == pane)
+            .unwrap()
+            .clone()
+    };
+    assert!(row(&idle_pane).get("process_status").is_none());
+    // A program now runs in that shell (the shell is no longer at its prompt): the dead agent's
+    // claim does not come back.
+    rt.session(&idle_session)
+        .unwrap()
+        .write_raw(b"/bin/sleep 61\n".to_vec());
+    until("sleep in the foreground", 20, || {
+        (row(&idle_pane)["process"] == "sleep").then_some(())
+    });
+    for _ in 0..8 {
+        let g = rt.call("agent.get", json!({"agent": name})).unwrap();
+        assert!(
+            g["state"] != "blocked" && g["wait"].is_null(),
+            "the claim came back: {g}"
+        );
+        assert!(row(&idle_pane).get("process_status").is_none());
+        thread::sleep(std::time::Duration::from_millis(250));
+    }
+
+    // A claim made while a program runs in the shell stands.
+    let busy = rt.call("tab.create", json!({"workspace": ws})).unwrap();
+    let (busy_pane, busy_session) = (
+        busy["pane"].as_str().unwrap().to_owned(),
+        busy["session"].as_str().unwrap().to_owned(),
+    );
+    rt.session(&busy_session)
+        .unwrap()
+        .write_raw(b"/bin/sleep 62\n".to_vec());
+    until("sleep in the foreground", 20, || {
+        (row(&busy_pane)["process"] == "sleep").then_some(())
+    });
+    let name = claim(&busy_pane);
+    let g = rt.call("agent.get", json!({"agent": name})).unwrap();
+    assert_eq!(
+        (g["state"].as_str(), g["wait"]["kind"].as_str()),
+        (Some("blocked"), Some("approval")),
+        "{g}"
+    );
+}
+
 #[test]
-fn a_prompt_mark_printed_by_an_agent_does_not_end_its_wait_but_a_login_shell_at_its_prompt_does() {
+fn a_login_shell_back_at_its_prompt_ends_a_wait_for_good() {
+    login_shell_clears_and_stays_cleared();
+}
+
+/// bash: the shell integration turns its empty argv into a command line (`--rcfile`), which
+/// must not stop it counting as the login shell. The same test again in a child process whose
+/// `SHELL` is bash (no environment is changed in this one).
+#[test]
+fn the_same_holds_for_bash_whose_command_line_the_shell_integration_rewrites() {
+    let bash = std::path::Path::new("/bin/bash");
+    if !bash.exists() {
+        common::skipped("no /bin/bash");
+        return;
+    }
+    let o = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "a_login_shell_back_at_its_prompt_ends_a_wait_for_good",
+            "--test-threads=1",
+        ])
+        .env("SHELL", bash)
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        o.status.success() && out.contains("1 passed"),
+        "{out}{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+}
+
+#[test]
+fn a_prompt_mark_printed_by_an_agent_does_not_end_its_wait() {
     let (rt, _) = start();
     // The session's child is the agent itself; its own prompt mark proves nothing about a shell.
     start_waiting(&rt, "prog", "printf '\\033]133;A\\007READY\\n'; sleep 60");
@@ -462,77 +574,26 @@ fn a_prompt_mark_printed_by_an_agent_does_not_end_its_wait_but_a_login_shell_at_
         (Some("blocked"), Some("approval")),
         "{g}"
     );
-
-    // A real login shell: its marks are its own. At its prompt a claim from before is gone ...
-    let ws = rt.call("workspace.create", json!({"name": "sh"})).unwrap()["workspace"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let idle = rt.call("tab.create", json!({"workspace": ws})).unwrap();
-    let idle_pane = idle["pane"].as_str().unwrap().to_owned();
-    let claim = |pane: &str| {
-        rt.call(
-            "pane.report",
-            json!({"pane": pane, "state": "blocked", "wait": {"kind": "approval", "detail": "Bash"}}),
-        )
-        .unwrap()["agent"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    let name = claim(&idle_pane);
-    until("the shell's prompt ends the claim", 20, || {
-        let g = rt.call("agent.get", json!({"agent": name})).unwrap();
-        (g["state"] != "blocked" && g["wait"].is_null() && g["report"]["stale"] == true)
-            .then_some(())
-    });
-    // ... and the panel row agrees: no status from a report that no longer holds.
-    let s = rt.call("panel.state", json!({})).unwrap();
-    let row = s["rows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["pane"] == idle_pane.as_str())
-        .unwrap()
-        .clone();
-    assert!(row.get("process_status").is_none(), "{row}");
-
-    // ... while a program running in the shell keeps its claim.
-    let busy = rt.call("tab.create", json!({"workspace": ws})).unwrap();
-    let (busy_pane, busy_session) = (
-        busy["pane"].as_str().unwrap().to_owned(),
-        busy["session"].as_str().unwrap().to_owned(),
-    );
-    rt.session(&busy_session)
-        .unwrap()
-        .write_raw(b"/bin/sleep 61\n".to_vec());
-    until("sleep in the foreground", 20, || {
-        let s = rt.call("panel.state", json!({})).unwrap();
-        s["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|r| r["pane"] == busy_pane.as_str() && r["process"] == "sleep")
-            .then_some(())
-    });
-    let name = claim(&busy_pane);
-    let g = rt.call("agent.get", json!({"agent": name})).unwrap();
-    assert_eq!(
-        (g["state"].as_str(), g["wait"]["kind"].as_str()),
-        (Some("blocked"), Some("approval")),
-        "{g}"
-    );
 }
 
 #[test]
-fn a_quick_answer_seen_on_the_screen_ends_the_wait_and_drops_the_alert_with_no_hook() {
+fn a_quick_answer_seen_on_the_screen_ends_the_wait_for_good_and_drops_the_alert_with_no_hook() {
     let (rt, _) = start();
-    let go = std::env::temp_dir().join(format!("syanswer-{}", std::process::id()));
-    let _ = common::remove_own(&go);
-    // The "agent" waits at no prompt, then its output resumes as it does after an Allow.
+    let dir = std::env::temp_dir();
+    let (go, idle) = (
+        dir.join(format!("syanswer-{}", std::process::id())),
+        dir.join(format!("syidle-{}", std::process::id())),
+    );
+    for f in [&go, &idle] {
+        let _ = common::remove_own(f);
+    }
+    // The "agent" waits at no prompt, resumes working as it does after an Allow, then finishes
+    // (its output goes quiet and reads idle) without ever sending a hook.
     let script = format!(
-        "while [ ! -e '{}' ]; do sleep 0.1; done; printf 'Working (esc to interrupt)\\n'; sleep 60",
-        go.display()
+        "while [ ! -e '{}' ]; do sleep 0.1; done; printf 'Working (esc to interrupt)\\n'; \
+         while [ ! -e '{}' ]; do sleep 0.1; done; seq 1 40; printf 'all done\\n'; sleep 60",
+        go.display(),
+        idle.display()
     );
     start_waiting(&rt, "quick", &script);
     assert_eq!(
@@ -562,9 +623,38 @@ fn a_quick_answer_seen_on_the_screen_ends_the_wait_and_drops_the_alert_with_no_h
         "{g}"
     );
     assert!(g["wait"].is_null() && g["report"]["stale"] == true, "{g}");
-    // The supervisor's next looks would have released the alert; it was dropped instead.
-    thread::sleep(std::time::Duration::from_millis(1500));
+    // The work finishes and the screen reads idle: the old approval must not come back.
+    std::fs::write(&idle, "x").unwrap();
+    until("the screen goes idle", 10, || {
+        let g = rt.call("agent.get", json!({"agent": "quick"})).unwrap();
+        (g["text"].as_str().unwrap().contains("all done") && g["state"] == "idle").then_some(())
+    });
+    // Time for the supervisor's own looks (and the alert release) to run.
+    for _ in 0..8 {
+        let g = rt.call("agent.get", json!({"agent": "quick"})).unwrap();
+        assert!(
+            g["state"] != "blocked" && g["wait"].is_null(),
+            "the approval came back: {g}"
+        );
+        assert!(g["report"]["stale"] == true);
+        thread::sleep(std::time::Duration::from_millis(250));
+    }
     assert!(alerts(&rt).is_empty(), "{:?}", alerts(&rt));
+    let blocked = state_events(&rt)
+        .iter()
+        .filter(|e| e["agent"] == "quick" && e["state"] == "blocked")
+        .count();
+    assert_eq!(blocked, 1, "announced blocked again");
+    // A report that arrives later is not wiped by the earlier clearing.
+    rt.call(
+        "agent.report",
+        json!({"agent": "quick", "state": "blocked", "wait": {"kind": "approval"}}),
+    )
+    .unwrap();
+    assert_eq!(
+        rt.call("agent.get", json!({"agent": "quick"})).unwrap()["state"],
+        "blocked"
+    );
 }
 
 #[test]
@@ -652,18 +742,38 @@ fn a_hook_with_no_daemon_or_a_stuck_one_fails_fast_and_prints_nothing() {
         .status()
         .unwrap();
     assert_eq!(installed.code(), Some(0));
-    // A daemon that accepts and never answers: the hook gives up in seconds, not two minutes.
+    // A daemon that answers the pane's authentication after 1.5 s and then never answers the
+    // report: one 2 s deadline covers both, so the hook is done in about 2 s, not 3.5 or 4.
     let stuck = dir.join("stuck.sock");
     let listener = std::os::unix::net::UnixListener::bind(&stuck).unwrap();
     let held = thread::spawn(move || {
-        let conns: Vec<_> = listener.incoming().take(1).collect();
-        thread::sleep(std::time::Duration::from_secs(20));
-        drop(conns);
+        let (mut conn, _) = listener.accept().unwrap();
+        let first = seyal_protocol::frame::read_frame_typed(&mut conn).unwrap();
+        thread::sleep(std::time::Duration::from_millis(1500));
+        if let Some(seyal_protocol::frame::Frame::Request(r)) = first {
+            let reply = seyal_protocol::frame::Response::success(r.id, json!({}));
+            let _ = seyal_protocol::frame::write_frame(&mut conn, &reply);
+        }
+        let _ = seyal_protocol::frame::read_frame_typed(&mut conn); // the report: never answered
+        thread::sleep(std::time::Duration::from_secs(10));
     });
-    let (o, took) = ctl(&stuck);
+    let begun = std::time::Instant::now();
+    let o = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+        .env("SEYAL_SOCKET", &stuck)
+        .env("SEYAL_PANE", "p1")
+        .env("SEYAL_PANE_TOKEN", "t")
+        .args(["agent", "hook", "claude", "PermissionRequest"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let took = begun.elapsed();
     assert_ne!(o.status.code(), Some(0));
     assert!(o.stdout.is_empty());
-    assert!(took < std::time::Duration::from_secs(15), "{took:?}");
+    let (low, high) = (
+        std::time::Duration::from_millis(1800),
+        std::time::Duration::from_millis(3200),
+    );
+    assert!(took >= low && took < high, "{took:?}");
     drop(held);
 }
 

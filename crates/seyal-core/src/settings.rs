@@ -586,7 +586,7 @@ pub const DEFS: &[Def] = &[
         key: "agent.hook_post_tool",
         kind: Kind::Bool,
         default: || json!(false),
-        description: "Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; reinstall hooks after changing it)",
+        description: "Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it)",
     },
     Def {
         key: "agent.human_grace_secs",

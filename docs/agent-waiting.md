@@ -28,14 +28,18 @@
   "working" for ever. A pending approval or question lasts longer, up to the ceiling
   `agent.wait_max_secs` (default 900, range 60 to 86400), because a person may take minutes to
   answer. Nothing reports an answer by itself, so what ends a pending approval or question is:
-  - **the screen**: after 6 s, a screen newer than the report that `observe` reads as working
-    (work marks, no prompt text) ends it. The state is then the observed one, the report counts
-    as stale, and the wait is gone. A screen that still shows the prompt, or nothing, does not;
+  - **the screen** (approvals only): after 6 s, a screen newer than the report that `observe`
+    reads as working (work marks, no prompt text) ends it. The report is then set aside for good:
+    it counts as stale, the state is the observed one and the wait is gone, and it does not come
+    back when the screen later reads idle. A report that arrives afterwards is a new one. A screen
+    that still shows the prompt, or nothing, does not end it. A question is not ended by the
+    screen (a spinner can sit beside its dialog); its own hook ends it;
   - **the next hook**: any other report (working, idle) replaces it, including `PostToolUse`
     when `agent.hook_post_tool` is on, `Stop`, `Interrupt`, `SessionEnd` and elicitation answers;
-  - **the shell**: the pane's login shell seen back at its prompt with no foreground job (from
-    its own prompt marks; not used when the pane's program is not a login shell, or the shell
-    sends no marks);
+  - **the shell**: the pane's login shell (zsh, bash or fish with shell integration) seen back
+    at its prompt with no foreground job, from its own prompt marks. The report is set aside for
+    good, so a program started in the shell later does not bring the dead agent's claim back. Not
+    used when the pane's program is not a login shell, or the shell sends no marks;
   - **exit** of the agent's session, or **the ceiling**.
   `agent.wait` uses the same rule, so it returns at once for a pending approval (blocked is a
   settled target) and stops doing so when the claim lapses. The pane row's `process_status`
@@ -61,6 +65,8 @@ table in `crates/seyal-core/src/hooks.rs` maps it. An event with no row changes 
 | claude | `Notification` `permission_prompt` | blocked, approval |
 | claude | `Notification` `elicitation_dialog`, `elicitation_url_dialog` | blocked, input |
 | claude | `Notification` `idle_prompt` | idle |
+| claude | `StopFailure` (a turn ends on an API error) | idle |
+| claude | `PermissionDenied` (auto mode refused a tool call; no dialog follows) | working |
 | claude | `Notification` `elicitation_response`, `elicitation_complete` | working |
 | claude | `Notification`, any other type (for example `auth_success`) | no change |
 | claude, codex | `PermissionRequest` | blocked, approval (`detail` = `tool_name`) |
@@ -93,7 +99,9 @@ trust them again with `/hooks`.
   ignored, not guessed.
 - That an approval was answered. `PermissionRequest` fires before the dialog and nothing reports
   the answer. `agent.hook_post_tool` (default off) installs a `PostToolUse` hook that does, at the
-  cost of one process per tool call (reinstall hooks after changing it). Without it, an answer
+  cost of one process per tool call (reinstall hooks after changing it). It does not say which
+  tool finished, so a parallel read-only tool, or a subagent's tool, finishing while the main
+  dialog is still open also ends the wait early. Without it, an answer
   ends the wait only when the screen shows work (6 s or more later; not if the agent's output
   looks idle or unknown), at the next report, or at the ceiling.
 - A `PermissionRequest` also fires when a user hook auto-allows or auto-denies; the wait then

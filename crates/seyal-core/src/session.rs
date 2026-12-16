@@ -419,6 +419,12 @@ impl Session {
         (child, foreground)
     }
 
+    /// Records whether the child is the login shell: decided from the request's argv, before the
+    /// shell integration rewrites an empty argv into a command line (bash gets `--rcfile`).
+    pub(crate) fn set_login_shell(&mut self, yes: bool) {
+        self.login_shell = yes;
+    }
+
     /// Whether the login shell this session started is at its prompt with no foreground job, as
     /// its own prompt marks say. False for any other child (a program that prints a prompt mark
     /// is not a shell) and when the phase is unknown, so it is only ever evidence that a program

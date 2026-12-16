@@ -217,7 +217,7 @@ version = 1
 # report_ttl_secs = 120
 # The longest a reported approval or question keeps an agent blocked when no hook reports it answered (whole number 60 to 86400)
 # wait_max_secs = 900
-# Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; reinstall hooks after changing it) (true or false)
+# Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it) (true or false)
 # hook_post_tool = false
 # Automation waits this long after a person last typed (whole number 0 to 60)
 # human_grace_secs = 3

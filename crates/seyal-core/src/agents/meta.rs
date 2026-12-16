@@ -530,6 +530,7 @@ impl Runtime {
                 at: Instant::now(),
                 wait,
                 screen_gen,
+                set_aside: false,
             });
             drop(agents);
             self.note_reported(name, sid, state);

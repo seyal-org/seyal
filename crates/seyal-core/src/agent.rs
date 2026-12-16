@@ -309,6 +309,10 @@ pub struct Report {
     pub wait: Option<Wait>,
     /// The screen generation when the report arrived: only later screens can show what followed.
     pub screen_gen: u64,
+    /// The pane showed this report no longer holds (an approval answered, the shell back at its
+    /// prompt). Set once, under the agents lock, so a later screen that reads idle cannot bring
+    /// it back; a newer report replaces the whole record.
+    pub set_aside: bool,
 }
 
 /// How long a hook-reported approval or question must stand before the screen may end it, and
@@ -329,6 +333,9 @@ impl Report {
     /// tells us when it was answered or abandoned (an interrupt, a quit and an answered dialog
     /// each leave it unchanged unless a hook reports them), so the stickiness is always bounded.
     pub fn is_fresh(&self, now: Instant, lim: Limits) -> bool {
+        if self.set_aside {
+            return false;
+        }
         let age = now.saturating_duration_since(self.at);
         age <= lim.ttl
             || (age <= lim.wait_max
@@ -346,11 +353,13 @@ impl Report {
     /// prompt text). Nothing reports an answer, so this is the only way a quick Allow ends it
     /// before the next hook. The wait then goes with the report; the state is the observed one.
     pub fn answered_on_screen(&self, observed: State, generation: u64, now: Instant) -> bool {
+        // Only approvals: a question ends with its own hook, and a spinner can sit beside an open
+        // dialog.
         self.state == State::Blocked
             && self
                 .wait
                 .as_ref()
-                .is_some_and(|w| matches!(w.kind, WaitKind::Approval | WaitKind::Input))
+                .is_some_and(|w| w.kind == WaitKind::Approval)
             && observed == State::Working
             && generation > self.screen_gen
             && now.saturating_duration_since(self.at) >= WAIT_GRACE
@@ -487,6 +496,7 @@ mod tests {
             at: Instant::now(),
             wait: None,
             screen_gen: 0,
+            set_aside: false,
         };
         let ttl = limits(30);
         assert_eq!(
@@ -560,8 +570,9 @@ mod tests {
         let r = |secs| report(State::Blocked, Some(WaitKind::Approval), ago(secs));
         // Working on a newer screen, past the grace: answered.
         assert!(r(7).answered_on_screen(State::Working, 6, now));
+        // A question is not ended by the screen: its dialog may sit beside a spinner.
         assert!(
-            report(State::Blocked, Some(WaitKind::Input), ago(7)).answered_on_screen(
+            !report(State::Blocked, Some(WaitKind::Input), ago(7)).answered_on_screen(
                 State::Working,
                 6,
                 now
@@ -584,6 +595,19 @@ mod tests {
         assert!(!report(State::Blocked, None, ago(7)).answered_on_screen(State::Working, 6, now));
     }
 
+    #[test]
+    fn a_report_set_aside_is_never_fresh_again() {
+        let (lim, now) = (limits(120), Instant::now());
+        let mut r = report(State::Blocked, Some(WaitKind::Approval), now);
+        assert!(r.is_fresh(now, lim));
+        r.set_aside = true;
+        assert!(!r.is_fresh(now, lim));
+        assert_eq!(
+            resolve_at(Some(&r), State::Idle, false, lim, now),
+            (State::Idle, Source::Observed)
+        );
+    }
+
     fn reported(kind: WaitKind) -> Wait {
         Wait {
             kind,
@@ -602,6 +626,7 @@ mod tests {
             at,
             wait: wait.map(reported),
             screen_gen: 5,
+            set_aside: false,
         }
     }
 

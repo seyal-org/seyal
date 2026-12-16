@@ -53,6 +53,8 @@ const KINDS: &[Kind] = &[
             ("Interrupt", HOOK),
             ("SessionEnd", HOOK),
             ("PostToolUse", HOOK),
+            ("StopFailure", HOOK),
+            ("PermissionDenied", HOOK),
             ("SubagentStart", "subagent start"),
             ("SubagentStop", "subagent stop"),
         ],
@@ -149,6 +151,20 @@ const RULES: &[Rule] = &[
     Rule {
         agent: "codex",
         event: "PostToolUse",
+        when: None,
+        out: Out::Working,
+    },
+    // Claude only: a turn that ends on an API error sends no `Stop`, and an auto-mode denial means
+    // no dialog is coming: the agent carries on with the refusal.
+    Rule {
+        agent: "claude",
+        event: "StopFailure",
+        when: None,
+        out: Out::Idle { background: None },
+    },
+    Rule {
+        agent: "claude",
+        event: "PermissionDenied",
         when: None,
         out: Out::Working,
     },

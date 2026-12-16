@@ -451,3 +451,78 @@ fn raise(rt: &Runtime, ev: &Event) {
     drop(st);
     rt.emit("alert.new", alert);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn blocked(rt: &Arc<Runtime>, name: &str) -> Event {
+        rt.call(
+            "agent.start",
+            json!({"name": name, "kind": "standin", "placement": "tab", "argv": ["/bin/sh", "-c", "sleep 60"]}),
+        )
+        .unwrap();
+        rt.call(
+            "agent.report",
+            json!({"agent": name, "state": "blocked", "wait": {"kind": "approval"}}),
+        )
+        .unwrap();
+        rt.call("agent.get", json!({"agent": name})).unwrap();
+        Event {
+            seq: 1,
+            kind: "agent.state".into(),
+            data: json!({"agent": name, "state": "blocked",
+                "wait": {"kind": "approval", "source": "reported"}}),
+        }
+    }
+
+    /// The approval's event arrived `APPROVAL_GRACE` ago and is waiting to be released.
+    fn due(rt: &Runtime, ev: &Event, name: &str) {
+        let old = Instant::now() - APPROVAL_GRACE - Duration::from_secs(1);
+        rt.alerts
+            .locked()
+            .pending
+            .insert(name.into(), (old, ev.clone()));
+    }
+
+    #[test]
+    fn a_due_approval_that_is_still_pending_raises_its_alert() {
+        let rt = Runtime::new();
+        let ev = blocked(&rt, "a");
+        due(&rt, &ev, "a");
+        release_due(&rt);
+        let st = rt.alerts.locked();
+        assert_eq!(st.list.len(), 1);
+        assert!(st.pending.is_empty());
+    }
+
+    /// Release looks at the agent again itself: here the approval was answered by a report that
+    /// no event has announced, so nothing but that look can drop the alert.
+    #[test]
+    fn a_due_approval_that_was_answered_is_dropped_without_an_event() {
+        let rt = Runtime::new();
+        let ev = blocked(&rt, "b");
+        rt.call("agent.report", json!({"agent": "b", "state": "working"}))
+            .unwrap();
+        due(&rt, &ev, "b");
+        release_due(&rt);
+        let st = rt.alerts.locked();
+        assert!(st.list.is_empty(), "{:?}", st.list);
+        assert!(st.pending.is_empty());
+    }
+
+    #[test]
+    fn an_approval_still_inside_its_grace_is_kept_for_later() {
+        let rt = Runtime::new();
+        let ev = blocked(&rt, "c");
+        rt.alerts
+            .locked()
+            .pending
+            .insert("c".into(), (Instant::now(), ev));
+        release_due(&rt);
+        let st = rt.alerts.locked();
+        assert!(st.list.is_empty());
+        assert_eq!(st.pending.len(), 1);
+    }
+}
