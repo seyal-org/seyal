@@ -14,6 +14,9 @@ mod backend;
 mod bench;
 #[path = "chrome.rs"]
 mod chrome;
+#[cfg(test)]
+#[path = "app/command_tests.rs"]
+mod command_tests;
 #[path = "commands.rs"]
 mod commands;
 #[cfg(test)]
@@ -21,6 +24,9 @@ mod commands;
 mod compat_tests;
 #[path = "app/compose.rs"]
 mod compose;
+#[cfg(test)]
+#[path = "app/compose_tests.rs"]
+mod compose_tests;
 #[path = "confirm.rs"]
 mod confirm;
 #[path = "damage.rs"]
@@ -68,6 +74,9 @@ mod overlays;
 mod palette;
 #[path = "panel_ctl.rs"]
 mod panel_ctl;
+#[cfg(test)]
+#[path = "app/panel_tests.rs"]
+mod panel_tests;
 #[path = "panels.rs"]
 mod panels;
 #[path = "popover.rs"]

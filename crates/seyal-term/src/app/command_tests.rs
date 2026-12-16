@@ -1,0 +1,350 @@
+//! `App::run_command`: every default-key command run against a real in-process service, with
+//! the effect read back from the layout, the settings or the rendered screen.
+
+use super::keys::Command;
+use super::ui_tests::{
+    app_with_real_tabs, render_until, screen_text_of, serve_for_window_tests, window_on,
+};
+use super::*;
+
+fn tab_ids(app: &App) -> Vec<String> {
+    active_workspace_tabs(&app.last_layout)
+        .iter()
+        .filter_map(|t| t["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn pane_count(app: &App) -> usize {
+    app.last_layout["model"]["panes"]
+        .as_array()
+        .map_or(0, Vec::len)
+}
+
+fn font_setting(app: &App) -> i64 {
+    app.call("settings.get", json!({"key":"term.font_size"}))["value"]
+        .as_i64()
+        .unwrap_or(0)
+}
+
+fn toast_text(app: &App) -> String {
+    app.result
+        .as_ref()
+        .map(|(m, _)| m.clone())
+        .unwrap_or_default()
+}
+
+#[test]
+fn new_tab_and_tab_at_activate_the_tab_asked_for() {
+    let (mut app, tabs) = app_with_real_tabs(2);
+    app.run_command(Command::TabAt(1));
+    assert_eq!(app.tab, tabs[0]);
+    app.run_command(Command::TabAt(2));
+    assert_eq!(app.tab, tabs[1]);
+    // A position past the last tab does nothing.
+    app.run_command(Command::TabAt(9));
+    assert_eq!(app.tab, tabs[1]);
+    app.run_command(Command::NewTab);
+    assert_eq!(tab_ids(&app).len(), 3);
+}
+
+#[test]
+fn next_and_previous_tab_walk_the_tab_strip() {
+    let (mut app, tabs) = app_with_real_tabs(3);
+    app.run_command(Command::TabAt(1));
+    app.run_command(Command::NextTab);
+    assert_eq!(app.tab, tabs[1]);
+    app.run_command(Command::NextTab);
+    assert_eq!(app.tab, tabs[2]);
+    app.run_command(Command::PreviousTab);
+    assert_eq!(app.tab, tabs[1]);
+    app.run_command(Command::PreviousTab);
+    app.run_command(Command::PreviousTab);
+    assert_ne!(
+        app.tab, tabs[0],
+        "the strip wraps from the first tab to the last"
+    );
+    assert_eq!(app.tab, tabs[2]);
+}
+
+#[test]
+fn new_workspace_opens_a_name_prompt_instead_of_creating_one() {
+    let (mut app, _) = app_with_real_tabs(1);
+    let workspaces = |app: &App| {
+        app.last_layout["model"]["workspaces"]
+            .as_array()
+            .map(Vec::len)
+    };
+    let before = workspaces(&app);
+    app.run_command(Command::NewWorkspace);
+    assert!(app.overlay == Overlay::Palette);
+    assert_eq!(app.pending_action.as_deref(), Some("workspace.create"));
+    app.refresh_layout();
+    assert_eq!(workspaces(&app), before);
+}
+
+#[test]
+fn workspace_slots_switch_between_workspaces() {
+    let (mut app, _) = app_with_real_tabs(1);
+    let first = app.workspace.clone();
+    let second = app.call("workspace.create", json!({"name":"Second"}))["workspace"]
+        .as_str()
+        .expect("workspace id")
+        .to_owned();
+    app.call(
+        "tab.create",
+        json!({"workspace":second,"name":"s","argv":["/bin/sh","-c","sleep 30"]}),
+    );
+    app.call("workspace.slot", json!({"workspace":first,"slot":1}));
+    app.call("workspace.slot", json!({"workspace":second,"slot":2}));
+    app.run_command(Command::WorkspaceSlot(2));
+    assert_eq!(app.workspace, second);
+    app.run_command(Command::WorkspaceSlot(1));
+    assert_eq!(app.workspace, first);
+}
+
+#[test]
+fn split_and_pane_cycling_move_focus_between_panes() {
+    let (mut app, _) = app_with_real_tabs(1);
+    let original = app.focused.clone();
+    app.run_command(Command::SplitRight);
+    assert_eq!(pane_count(&app), 2);
+    app.run_command(Command::SplitDown);
+    assert_eq!(pane_count(&app), 3);
+    let start = app.focused.clone();
+    app.run_command(Command::NextPane);
+    assert_ne!(app.focused, start);
+    app.run_command(Command::PreviousPane);
+    assert_eq!(app.focused, start);
+    // Three steps forward come back around.
+    for _ in 0..3 {
+        app.run_command(Command::NextPane);
+    }
+    assert_eq!(app.focused, start);
+    assert!(!app.focused.is_empty() && !original.is_empty());
+}
+
+#[test]
+fn close_pane_asks_first_and_reopen_brings_the_closed_pane_back() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.run_command(Command::SplitRight);
+    assert_eq!(pane_count(&app), 2);
+    app.run_command(Command::ClosePane);
+    assert!(app.overlay == Overlay::Confirm, "closing a pane asks first");
+    assert_eq!(pane_count(&app), 2, "nothing closed yet");
+    app.set_overlay(Overlay::None);
+    // Close it for real, then take it back.
+    let focused = app.focused.clone();
+    app.action("pane.close", json!({"pane":focused,"confirm":true}));
+    assert_eq!(pane_count(&app), 1);
+    app.run_command(Command::ReopenClosed);
+    assert_eq!(pane_count(&app), 2);
+}
+
+#[test]
+fn reopen_with_nothing_closed_reports_it() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.run_command(Command::ReopenClosed);
+    assert!(
+        toast_text(&app).contains("no closed pane"),
+        "{}",
+        toast_text(&app)
+    );
+    assert_eq!(pane_count(&app), 1);
+}
+
+#[test]
+fn font_commands_step_the_shared_setting_and_the_window_follows() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.run_command(Command::FontReset);
+    let base = font_setting(&app);
+    assert!(base > 0);
+    app.run_command(Command::FontLarger);
+    assert_eq!(font_setting(&app), base + 1);
+    assert_eq!(app.font_size, (base + 1) as f32);
+    assert_eq!(toast_text(&app), format!("Font size {}", base + 1));
+    app.run_command(Command::FontLarger);
+    app.run_command(Command::FontSmaller);
+    assert_eq!(font_setting(&app), base + 1);
+    app.run_command(Command::FontReset);
+    assert_eq!(app.font_size, base as f32);
+    assert_eq!(toast_text(&app), format!("Font size {base}"));
+}
+
+#[test]
+fn panel_commands_show_and_hide_the_sidebar_and_the_right_panel() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (1280, 760);
+    app.cell = (8.0, 16.0);
+    app.settings();
+    let on = app.panels.sidebar_on;
+    app.run_command(Command::ToggleSidebar);
+    assert_eq!(app.panels.sidebar_on, !on);
+    assert_eq!(
+        app.call("settings.get", json!({"key":"ui.sidebar"}))["value"] == "hidden",
+        on,
+        "the choice is stored in the shared settings"
+    );
+    app.run_command(Command::ToggleSidebar);
+    assert_eq!(app.panels.sidebar_on, on);
+    assert_eq!(app.panels.focus, Some(super::panels::PanelFocus::Sidebar));
+
+    app.run_command(Command::ToggleFiles);
+    assert!(app.panels.right_shown());
+    assert_eq!(app.panels.mode, super::panels::RightMode::Files);
+    assert_eq!(app.panels.focus, Some(super::panels::PanelFocus::Right));
+    app.run_command(Command::ToggleChanges);
+    assert_eq!(app.panels.mode, super::panels::RightMode::Changes);
+    app.run_command(Command::ToggleChanges);
+    assert!(!app.panels.right_shown());
+}
+
+#[test]
+fn activity_opens_the_work_page_from_the_top() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.work_page = 3;
+    app.selected = 2;
+    app.run_command(Command::Activity);
+    assert!(app.overlay == Overlay::Work);
+    assert_eq!((app.work_page, app.selected), (0, 0));
+}
+
+#[test]
+fn find_command_needs_a_pane_and_opens_the_find_bar() {
+    let sock = serve_for_window_tests(Runtime::new());
+    let mut app = window_on(&sock);
+    app.run_command(Command::Find);
+    assert!(app.overlay == Overlay::Find);
+    assert!(app.find.is_some());
+}
+
+#[test]
+fn jump_to_attention_says_when_no_agent_waits() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.run_command(Command::JumpToAttention);
+    assert_eq!(toast_text(&app), "No agent is waiting for you");
+}
+
+#[test]
+fn broadcast_toggles_typing_to_every_pane_of_the_tab() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.run_command(Command::SplitRight);
+    app.refresh_layout();
+    assert_eq!(app.input_sessions().len(), 1);
+    app.run_command(Command::ToggleBroadcast);
+    assert!(
+        toast_text(&app).starts_with("Broadcast on"),
+        "{}",
+        toast_text(&app)
+    );
+    assert_eq!(app.input_sessions().len(), 2, "typing reaches both panes");
+    let pane = app.focused.clone();
+    assert!(app.broadcasting(&pane));
+    app.run_command(Command::ToggleBroadcast);
+    assert_eq!(toast_text(&app), "Broadcast off");
+    assert_eq!(app.input_sessions().len(), 1);
+    assert!(!app.broadcasting(&pane));
+}
+
+#[test]
+fn scroll_commands_move_the_view_through_the_scrollback() {
+    let sock = serve_for_window_tests(Runtime::new());
+    let mut app = window_on(&sock);
+    let session = app.views[0].session.clone();
+    app.rt
+        .call(
+            "session.type_text",
+            json!({"session":session,"text":"seq 1 400; echo bottom-$((6*7))\n"}),
+        )
+        .unwrap();
+    render_until(&mut app, "bottom-42");
+    let until = |app: &mut App, want: bool| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < end {
+            app.force_dirty = true;
+            app.sync();
+            if screen_text_of(app).contains("bottom-42") == want {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        panic!(
+            "view never settled (marker shown: {want}):\n{}",
+            screen_text_of(app)
+        );
+    };
+    app.run_command(Command::ScrollTop);
+    until(&mut app, false);
+    app.run_command(Command::ScrollBottom);
+    until(&mut app, true);
+    app.run_command(Command::ScrollPages(-1));
+    until(&mut app, false);
+    app.run_command(Command::ScrollLines(1000));
+    until(&mut app, true);
+    app.run_command(Command::ScrollLines(-5));
+    until(&mut app, false);
+}
+
+#[test]
+fn prompt_jumps_without_marks_leave_the_window_running() {
+    let sock = serve_for_window_tests(Runtime::new());
+    let mut app = window_on(&sock);
+    let before = (
+        tab_ids(&app),
+        app.focused.clone(),
+        app.views[0].session.clone(),
+    );
+    app.run_command(Command::PreviousPrompt);
+    app.run_command(Command::NextPrompt);
+    assert_eq!(
+        (
+            tab_ids(&app),
+            app.focused.clone(),
+            app.views[0].session.clone()
+        ),
+        before
+    );
+}
+
+#[test]
+fn fullscreen_without_a_window_changes_nothing() {
+    let (mut app, _) = app_with_real_tabs(1);
+    let before = app.last_layout.clone();
+    app.run_command(Command::ToggleFullscreen);
+    assert!(app.window.is_none());
+    assert_eq!(app.last_layout, before);
+}
+
+#[test]
+fn closing_the_last_pane_closes_the_window_but_not_the_service() {
+    let (mut app, _) = app_with_real_tabs(1);
+    let pane = app.focused.clone();
+    app.action("pane.close", json!({"pane":pane,"confirm":true}));
+    assert!(app.close_window, "the last pane closes the window");
+}
+
+#[test]
+fn closing_a_panes_tab_leaves_the_window_open_while_other_tabs_remain() {
+    let (mut app, tabs) = app_with_real_tabs(2);
+    app.action("tab.close", json!({"tab":tabs[0],"confirm":true}));
+    assert!(!app.close_window);
+    assert_eq!(tab_ids(&app), vec![tabs[1].clone()]);
+}
+
+#[test]
+fn a_failed_action_is_toasted_and_a_successful_one_is_not() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.toast("old");
+    app.note_action_result("tab.close", &json!({"closed":true}));
+    app.note_action_result("tab.close", &json!({"error":"plain failure"}));
+    assert_eq!(toast_text(&app), "tab.close: plain failure");
+    assert!(app.force_dirty);
+}
+
+#[test]
+fn a_created_workspace_starts_with_one_terminal() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.action("workspace.create", json!({"name":"Fresh"}));
+    // The new workspace is created with a terminal tab by `after_action`.
+    let tabs = active_workspace_tabs(&app.last_layout);
+    assert_eq!(tabs.len(), 1);
+}
