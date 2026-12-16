@@ -1342,9 +1342,21 @@ impl App {
     /// Opens the palette with every action, tab and agent.
     pub(super) fn reset_palette_items(&mut self) {
         let mut all = self.base_actions.clone();
-        all.extend(appearance_palette_entries(
-            self.action_accepts_param("settings.set", "config"),
-        ));
+        let portable_settings = self.action_accepts_param("settings.set", "config");
+        let portable_themes = self.action_accepts_param("theme.apply", "config");
+        let legacy_settings =
+            (!portable_settings).then(|| self.call("settings.list", json!({"section":"ui"})));
+        all.extend(
+            appearance_palette_entries(portable_settings, portable_themes).filter(|preset| {
+                let key = &preset["run"]["params"]["key"];
+                key.is_null()
+                    || legacy_settings.as_ref().is_none_or(|settings| {
+                        settings
+                            .as_array()
+                            .is_some_and(|rows| rows.iter().any(|row| row["key"] == *key))
+                    })
+            }),
+        );
         all.extend(self.palette_extras());
         self.actions = all;
         self.filtered = self.actions.clone();

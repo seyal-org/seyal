@@ -257,12 +257,36 @@ fn appearance_commands_filter_and_apply_their_typed_settings() {
         assert!(super::super::palette::action_matches(entry, label));
         assert_eq!(
             entry["run"]["params"]["config"].as_bool(),
-            app.action_accepts_param("settings.set", "config")
+            app.action_accepts_param(entry["run"]["action"].as_str().unwrap(), "config")
                 .then_some(true),
         );
         app.open_palette_for(label);
         assert_eq!(app.call("settings.get", json!({"key":key}))["value"], value);
     }
+}
+
+#[test]
+fn a_palette_preset_runs_when_its_visible_row_is_clicked() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    app.viewport_size = (1200, 720);
+    app.setup_layout();
+    app.reset_palette_items();
+    app.filtered
+        .retain(|entry| entry["name"] == "Sidebar: Workspaces Only");
+    app.set_overlay(Overlay::Palette);
+    app.popover_transition = None;
+    app.pointer = (600.0, 385.0);
+    assert_eq!(
+        super::super::popover::palette_hit(&app, 1200.0, 720.0, [600.0, 385.0]),
+        Some(0)
+    );
+    app.left_press();
+    assert_eq!(
+        app.call("settings.get", json!({"key":"ui.sidebar_mode"}))["value"],
+        "workspaces"
+    );
+    assert!(app.overlay == Overlay::None);
 }
 
 #[test]

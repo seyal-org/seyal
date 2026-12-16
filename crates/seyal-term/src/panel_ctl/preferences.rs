@@ -1,7 +1,10 @@
 use serde_json::{Value, json};
 
 /// Discoverable aliases for the same typed settings used by every client.
-pub(super) fn appearance_palette_entries(portable: bool) -> impl Iterator<Item = Value> {
+pub(super) fn appearance_palette_entries(
+    portable_settings: bool,
+    portable_themes: bool,
+) -> impl Iterator<Item = Value> {
     [
         (
             "Sidebar: Workspaces Only",
@@ -57,6 +60,15 @@ pub(super) fn appearance_palette_entries(portable: bool) -> impl Iterator<Item =
     ]
     .into_iter()
     .map(move |(name, key, value)| {
+        let run = if key == "term.theme" {
+            let mut params = json!({"name":value});
+            if portable_themes {
+                params["config"] = json!(true);
+            }
+            json!({"action":"theme.apply","params":params})
+        } else {
+            json!({"action":"settings.set","params":appearance_setting_params(key, value, portable_settings)})
+        };
         json!({
             "name":name,
             "description": match key {
@@ -66,7 +78,7 @@ pub(super) fn appearance_palette_entries(portable: bool) -> impl Iterator<Item =
                 _ => format!("Settings · {key}"),
             },
             "params":"{}",
-            "run":{"action":"settings.set","params":appearance_setting_params(key, value, portable)}
+            "run":run
         })
     })
 }
