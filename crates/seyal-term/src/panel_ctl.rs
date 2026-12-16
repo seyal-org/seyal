@@ -1340,6 +1340,12 @@ impl App {
                 "run": {"action":"agent.focus","params":{"agent":agent["agent"]}},
             }));
         }
+        out.push(json!({
+            "name": "update: check for updates",
+            "description": "Look for a newer Seyal release (update.latest)",
+            "params": "{}",
+            "run": {"action": super::update::ACTION, "params": {}},
+        }));
         out
     }
 

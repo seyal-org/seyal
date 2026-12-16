@@ -34,6 +34,9 @@ nix = { version = "0.28", default-features = false, features = ["process", "reso
 arboard = "3.7"
 notify-rust = "4.19"
 png = "0.18.1"
+# The opt-in release check (src/update.rs): one bounded GET, no cookies. native-tls uses the
+# system TLS and trust store (Security.framework; OpenSSL on Linux, so CI installs libssl-dev).
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

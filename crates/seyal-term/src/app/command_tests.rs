@@ -348,3 +348,103 @@ fn a_created_workspace_starts_with_one_terminal() {
     let tabs = active_workspace_tabs(&app.last_layout);
     assert_eq!(tabs.len(), 1);
 }
+
+#[test]
+fn the_palette_offers_the_update_check_and_runs_it_in_term() {
+    let (app, _) = app_with_real_tabs(1);
+    let extras = app.palette_extras();
+    let entry = extras
+        .iter()
+        .find(|e| e["name"] == "update: check for updates")
+        .expect("the update check is in the palette");
+    assert_eq!(entry["run"]["action"], update::ACTION);
+}
+
+#[test]
+fn a_newer_release_stays_on_the_banner_and_an_up_to_date_check_clears_it() {
+    let (mut app, _) = app_with_real_tabs(1);
+    let newer = update::reply(
+        Ok(update::Notice {
+            latest: update::Version::parse("2026.12.20").unwrap(),
+            running: update::Version::parse("2026.12.16"),
+        }),
+        false,
+    );
+    app.after_action(update::ACTION, &newer);
+    let notice = app.update_notice.clone().expect("a banner notice");
+    assert!(notice.contains("2026.12.20") && notice.contains("brew upgrade --cask seyal"));
+    assert_eq!(toast_text(&app), notice);
+
+    let current = update::reply(
+        Ok(update::Notice {
+            latest: update::Version::parse("2026.12.16").unwrap(),
+            running: update::Version::parse("2026.12.16"),
+        }),
+        false,
+    );
+    app.after_action(update::ACTION, &current);
+    assert_eq!(app.update_notice, None);
+    assert_eq!(toast_text(&app), "Seyal 2026.12.16 is up to date");
+}
+
+#[test]
+fn a_failed_check_is_a_toast_and_leaves_an_earlier_offer_alone() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.update_notice = Some("old".into());
+    let failed = update::reply(Err(update::Error::Timeout), false);
+    assert_eq!(failed["error"]["code"], "update_check_failed");
+    app.after_action(update::ACTION, &failed);
+    assert_eq!(
+        toast_text(&app),
+        "Update check failed: the release server did not answer in time"
+    );
+    assert_eq!(
+        app.update_notice.as_deref(),
+        Some("old"),
+        "a failed check says nothing about an offer already shown"
+    );
+}
+
+#[test]
+fn an_automatic_check_shows_a_newer_release_and_is_silent_otherwise() {
+    let (mut app, _) = app_with_real_tabs(1);
+    let newer = |text: &str| {
+        update::reply(
+            Ok(update::Notice {
+                latest: update::Version::parse(text).unwrap(),
+                running: update::Version::parse("2026.12.16"),
+            }),
+            true,
+        )
+    };
+    app.after_action(update::ACTION, &newer("2026.12.16"));
+    assert_eq!(toast_text(&app), "", "up to date says nothing");
+    app.after_action(
+        update::ACTION,
+        &update::reply(Err(update::Error::Network), true),
+    );
+    assert_eq!(toast_text(&app), "", "a failure says nothing");
+    assert_eq!(app.update_notice, None);
+    app.after_action(update::ACTION, &newer("2026.12.20"));
+    assert!(
+        app.update_notice
+            .as_deref()
+            .is_some_and(|n| n.contains("2026.12.20"))
+    );
+    assert_eq!(toast_text(&app), "", "the banner, not a toast");
+}
+
+#[test]
+fn the_automatic_check_stays_off_until_the_setting_is_on() {
+    let (mut app, _) = app_with_real_tabs(1);
+    assert_eq!(
+        app.call("settings.get", json!({"key":"update.auto_check"}))["value"],
+        false
+    );
+    app.start_automatic_update_check();
+    assert_eq!(
+        app.call("settings.get", json!({"key":"update.last_check_status"}))["value"],
+        "",
+        "nothing ran, so no day was recorded"
+    );
+}

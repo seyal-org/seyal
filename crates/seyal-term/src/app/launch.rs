@@ -58,6 +58,19 @@ pub(crate) fn run() {
             }
             return;
         }
+        if args.first().is_some_and(|arg| arg == "--ctl")
+            && args.get(1).is_some_and(|arg| arg == update::ACTION)
+        {
+            let (value, ok) = update::ctl(&update::Http, args.get(2).map(String::as_str));
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&value).unwrap_or_default()
+            );
+            if !ok {
+                std::process::exit(2);
+            }
+            return;
+        }
         if args.first().is_some_and(|arg| arg == "--ctl") {
             if let Err(error) = seyal_core::seyalctl::run(args[1..].to_vec()) {
                 eprintln!("seyalctl failed: {error:#}");
