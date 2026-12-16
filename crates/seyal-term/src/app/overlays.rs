@@ -557,7 +557,18 @@ impl App {
         }
         if self.param_index >= self.param_fields.len() {
             if let Some(name) = self.pending_action.take() {
-                let values = Value::Object(std::mem::take(&mut self.param_values));
+                let mut values = Value::Object(std::mem::take(&mut self.param_values));
+                // Saving a visual setting from the UI follows the same path as a preset.
+                if matches!(name.as_str(), "settings.set" | "settings.reset")
+                    && values["client"].is_null()
+                    && values["config"].is_null()
+                    && self.action_accepts_param(&name, "config")
+                    && values["key"].as_str().is_some_and(|key| {
+                        self.call("settings.get", json!({"key":key}))["portable"] == true
+                    })
+                {
+                    values["config"] = json!(true);
+                }
                 let values = agent_ui::shape_params(&name, values);
                 self.launch_action(name, values);
             }

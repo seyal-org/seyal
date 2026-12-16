@@ -9,6 +9,31 @@ last good settings. The runtime polls the file every 2 s; "Reload configuration"
 `seyal-term --ctl config init | check | print [--changed] | path | reload` (`check` exits 1 on problems; init/check/path
 work with no app running). Actions: `config.init/check/print/path/issues/reload`. Term shows the first problem as a note.
 
+Window appearance and terminal theme palette commands, sidebar resizing, and edits to portable visual
+settings in the Settings palette save to the active TOML file. Back up or Stow that file. If it is a
+symlink, Seyal edits the destination and keeps the link. CLI and MCP clients can opt in with
+`settings.set {key, value, config:true}` for a portable key. The `settings.get` response exposes
+`portable`. An active legacy `config.conf` remains readable. Move its settings to `config.toml` to
+save appearance from the window.
+
+```toml
+version = 1
+
+[ui]
+appearance = "system"
+sidebar_mode = "workspaces"
+sidebar_spacing = 7
+pane_header = "minimal"
+show_pane_header = true
+pane_gap = 2
+
+[workspace_colors]
+Development = "#439288"
+```
+
+The colour entry matches the exact workspace name on each machine. Right-click a workspace and choose
+**Change Color…** to save the entry. Clear the field and apply to reset it.
+
 **Keys**: `[keys] split_right = "cmd+d"`, or `"none"` to switch the name's core default off. A name is an action id or one
 of the short names listed in the example file. Sequences use spaces (`"ctrl+b d"`). Precedence: default < file < `keys.bind`.
 Limit: Term's fixed leader shortcuts (docs/term-keys.md) are not in the registry, so `"none"` cannot disable them.
