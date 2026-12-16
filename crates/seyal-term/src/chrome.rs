@@ -100,7 +100,6 @@ pub(super) enum Icon {
     ChevronRight,
     ChevronDown,
     Attention,
-    Palette,
     Search,
     Settings,
     PanelRight,
@@ -177,14 +176,6 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
             }
             dot(scene, 0.0, 0.0, 1.1);
         }
-        Icon::Palette => label(
-            scene,
-            [x - 7.0, y - 10.0, 16.0, 20.0],
-            "⌘",
-            14.0,
-            color,
-            false,
-        ),
         Icon::Search => {
             shape(scene, [x - 5.0, y - 5.0, 8.5, 8.5], 4.25, NONE, color);
             diagonal(scene, 2.0, 2.0, 5.0, 5.0);
@@ -496,7 +487,7 @@ impl Toolbar {
                     });
                     continue;
                 }
-                Tool::Palette => Icon::Palette,
+                Tool::Palette => Icon::Search,
                 Tool::Panel => Icon::PanelRight,
                 Tool::NewTab => Icon::Add,
                 Tool::Tab(_) | Tool::TabClose(_) => continue,

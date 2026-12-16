@@ -574,3 +574,21 @@ impl IntoLogical for (f64, f64) {
         [self.0 as f32, self.1 as f32]
     }
 }
+
+#[test]
+fn the_tab_strip_and_toolbar_list_only_the_selected_workspaces_tabs() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.last_layout = json!({"model":{"active_workspace":1,"workspaces":[
+        {"id":"w1","name":"One","tabs":[{"id":"a1","name":"alpha"},{"id":"a2","name":"beta"}]},
+        {"id":"w2","name":"Two","tabs":[{"id":"b1","name":"gamma"}]}
+    ],"panes":[]}});
+    let tabs = active_workspace_tabs(&app.last_layout);
+    assert_eq!(tabs.len(), 1);
+    assert_eq!(tabs[0]["id"], "b1");
+    app.last_layout["model"]["active_workspace"] = json!(0);
+    let ids: Vec<_> = active_workspace_tabs(&app.last_layout)
+        .iter()
+        .map(|tab| tab["id"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    assert_eq!(ids, ["a1", "a2"]);
+}

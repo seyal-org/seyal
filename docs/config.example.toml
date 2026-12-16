@@ -75,6 +75,8 @@ version = 1
 # show_process = true
 # Show a process icon beside process metadata (true or false)
 # show_process_icon = false
+# Pane state signals: classic shows only the header status, quiet also marks panes that need you or failed (one of classic, quiet)
+# pane_signals = "quiet"
 # Padding between pane edges and terminal text in logical points (whole number 0 to 24)
 # pane_padding = 10
 # Spacing between split panes in logical points (whole number 0 to 16)

@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::ui_tests::app_with_real_tabs;
 use serde_json::json;
+use seyal_core::runtime::Runtime;
 
 fn drawn(app: &App, width: f32, height: f32) -> Vec<String> {
     let mut scene = UiScene::default();
@@ -35,7 +36,7 @@ fn has(texts: &[String], wanted: &str) -> bool {
 }
 
 fn bare_app() -> App {
-    App::with_runtime(None, seyal_core::runtime::Runtime::new())
+    App::with_runtime(None, Runtime::new())
 }
 
 fn actions(names: &[&str]) -> Vec<Value> {
