@@ -92,7 +92,11 @@ fn every_kind_follows_the_same_lifecycle_approval_and_exit_rules() {
         );
         until(&format!("{kind} answered"), 15, || {
             let t = ok(&r, "agent.read", json!({"agent": n, "redact": false}));
-            t["text"].as_str().unwrap_or("").contains("GOT:y").then_some(())
+            t["text"]
+                .as_str()
+                .unwrap_or("")
+                .contains("GOT:y")
+                .then_some(())
         });
         ok(&r, "agent.close", json!({"agent": n}));
 
@@ -119,10 +123,16 @@ fn inventory_lists_manifest_defined_agents_and_bob_without_claiming_qualificatio
     );
     ok(&r, "agent.manifest_load", json!({"json": CUSTOM}));
     let after = rows(&ok(&r, "integration.inventory", json!({})));
-    let custom = after.iter().find(|h| h["kind"] == "customx").expect("customx listed");
+    let custom = after
+        .iter()
+        .find(|h| h["kind"] == "customx")
+        .expect("customx listed");
     assert_eq!(custom["source"], "manifest");
     assert_eq!(custom["installed"], true, "sh is on PATH: {custom}");
-    let bob = after.iter().find(|h| h["kind"] == "bob").expect("bob listed");
+    let bob = after
+        .iter()
+        .find(|h| h["kind"] == "bob")
+        .expect("bob listed");
     assert_eq!(bob["source"], "builtin");
     assert!(
         after.iter().all(|h| h["qualified"] == false),
