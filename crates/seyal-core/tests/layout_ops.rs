@@ -994,3 +994,53 @@ fn the_only_workspace_is_never_closed_by_a_pane_close() {
     assert!(reply["closed_workspace"].is_null());
     assert_eq!(workspace_names(&rt), ["solo"]);
 }
+
+/// Closes a split pane of `ws`'s first tab (so it can be undone) and returns the kept pane.
+fn close_a_split_of(rt: &std::sync::Arc<Runtime>, kept: &str) {
+    let split = rt
+        .call(
+            "pane.split",
+            json!({"pane":kept,"dir":"right","argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    rt.call("pane.close", json!({"pane":split["pane"],"confirm":true}))
+        .unwrap();
+}
+
+#[test]
+fn closing_a_workspace_forgets_the_undo_entries_of_its_vanished_tabs() {
+    for via_workspace_close in [false, true] {
+        let rt = Runtime::new();
+        let (_, older_kept) = workspace_with_pane(&rt, "older");
+        let older_split = rt
+            .call(
+                "pane.split",
+                json!({"pane":older_kept,"dir":"right","argv":["/bin/sh","-c","sleep 30"]}),
+            )
+            .unwrap()["pane"]
+            .clone();
+        rt.call("pane.close", json!({"pane":older_split,"confirm":true}))
+            .unwrap();
+        let (doomed, only) = workspace_with_pane(&rt, "doomed");
+        close_a_split_of(&rt, &only);
+        if via_workspace_close {
+            rt.call(
+                "workspace.close",
+                json!({"workspace":doomed,"confirm":true}),
+            )
+            .unwrap();
+        } else {
+            rt.call(
+                "pane.close",
+                json!({"pane":only,"confirm":true,"close_empty_workspace":true}),
+            )
+            .unwrap();
+        }
+        // The newest undo entry belonged to the vanished tab: reopening restores the older one
+        // instead of failing on the missing tab and blocking it.
+        let reopened = rt
+            .call("pane.reopen", json!({}))
+            .unwrap_or_else(|e| panic!("reopen failed ({via_workspace_close}): {}", e.message));
+        assert_eq!(reopened["pane"], older_split, "{reopened}");
+    }
+}

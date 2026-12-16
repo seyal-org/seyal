@@ -930,7 +930,7 @@ impl App {
                                     row,
                                     workspace.tab_count,
                                     self.panels.sidebar_metrics.text,
-                                    true,
+                                    workspace.tab_count > 0,
                                 )
                                 .disclosure;
                                 chevron[2] >= 10.0 && contains(chevron, point)
@@ -941,8 +941,8 @@ impl App {
                                 self.click_workspace_row(i);
                             }
                         }
-                        Some(NavigatorRow::Tab(_)) if tree == TreeDepth::Panes => {
-                            if offset < super::panels::TAB_DISCLOSURE_END {
+                        Some(NavigatorRow::Tab(tab)) if tree == TreeDepth::Panes => {
+                            if tab.pane_count > 0 && offset < super::panels::TAB_DISCLOSURE_END {
                                 self.toggle_tab_disclosure(i);
                             } else {
                                 self.click_tab_row(i);

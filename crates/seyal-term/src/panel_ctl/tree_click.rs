@@ -68,7 +68,7 @@ impl App {
         self.activate_sidebar_row(index);
         // A row click hands the keyboard to the terminal pane it selects, expanded or not.
         self.panels.focus = None;
-        if repeat || self.panels.tree_depth == TreeDepth::Workspaces {
+        if repeat {
             return;
         }
         let collapse = if was_active { expanded } else { false };

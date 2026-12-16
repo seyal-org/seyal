@@ -110,7 +110,7 @@ pub(super) fn draw_workspace(
         [x, y, w, title_height],
         workspace.tab_count,
         title_size,
-        !overview,
+        !overview && workspace.tab_count > 0,
     );
     if layout.disclosure[2] >= 10.0 {
         disclosure(
@@ -359,7 +359,7 @@ pub(in crate::app) fn draw_sidebar(
                     child_chip(scene, r, colors);
                 }
                 highlight(scene, r, false, keyed, pointer, colors, colors.surface);
-                if state.tree_depth == TreeDepth::Panes {
+                if state.tree_depth == TreeDepth::Panes && tab.pane_count > 0 {
                     disclosure(
                         scene,
                         x + SIDEBAR_CHEVRON,

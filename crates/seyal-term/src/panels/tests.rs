@@ -829,3 +829,48 @@ fn a_short_activity_list_sits_on_the_bottom_edge() {
     assert_eq!(short.activity[1] + short.activity[3], bottom);
     assert_eq!(layout.pinned(9).activity[3], 4.0 * ACT_LINE);
 }
+
+#[test]
+fn a_chevron_is_drawn_only_on_rows_that_have_children() {
+    use crate::app::appearance::Appearance;
+    let colors = Appearance::default().colors(true, false);
+    let rect = [0.0, 0.0, 180.0, 40.0];
+    let state = PanelsState::new();
+    let row = |tabs: usize| WorkspaceRow {
+        id: "w".into(),
+        name: "Work".into(),
+        directory: None,
+        active: false,
+        expanded: true,
+        index: 0,
+        color: None,
+        tab_count: tabs,
+        active_tab: None,
+        focused_pane: None,
+        status: None,
+        states: Vec::new(),
+    };
+    let in_chevron_column = |tabs: usize| {
+        let mut scene = UiScene::default();
+        draw::draw_workspace(
+            &mut scene,
+            rect,
+            &row(tabs),
+            &state,
+            &Appearance::default(),
+            colors,
+        );
+        // The chevron column is left of the icon (ROW_ICON_X).
+        scene
+            .shapes()
+            .iter()
+            .filter(|s| s.rect[0] + s.rect[2] <= ROW_ICON_X - 6.0)
+            .count()
+    };
+    assert_eq!(
+        in_chevron_column(0),
+        0,
+        "a workspace with no tabs has no chevron"
+    );
+    assert!(in_chevron_column(2) > 0, "a workspace with tabs has one");
+}

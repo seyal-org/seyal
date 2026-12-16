@@ -195,9 +195,15 @@ impl Runtime {
                         "workspace.close requires confirm:true",
                     ));
                 }
-                let (panes, sessions) = {
+                let (panes, sessions, tabs) = {
                     let mut m = self.model.locked();
                     let sess: Vec<String> = m.panes.iter().map(|p| p.session.clone()).collect();
+                    let tabs: Vec<String> = m
+                        .workspaces
+                        .iter()
+                        .filter(|w| w.id == a.workspace)
+                        .flat_map(|w| w.tabs.iter().map(|t| t.id.clone()))
+                        .collect();
                     let gone = m.close_workspace(&a.workspace).map_err(le)?;
                     let keep: Vec<String> = m.panes.iter().map(|p| p.session.clone()).collect();
                     (
@@ -205,8 +211,10 @@ impl Runtime {
                         sess.into_iter()
                             .filter(|s| !keep.contains(s))
                             .collect::<Vec<_>>(),
+                        tabs,
                     )
                 };
+                self.forget_undo_in_tabs(&tabs);
                 if !a.keep_sessions {
                     for s in &sessions {
                         self.end_session(s);

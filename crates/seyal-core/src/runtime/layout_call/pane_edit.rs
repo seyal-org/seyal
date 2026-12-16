@@ -370,7 +370,7 @@ impl Runtime {
                     .and_then(|v| v.as_u64())
                     .unwrap_or(10)
                     .min(300);
-                let (sid, empty, closed, closed_workspace) = {
+                let (sid, empty, closed, closed_workspace, workspace_tabs) = {
                     let mut model = self.model.locked();
                     let pane = model
                         .panes
@@ -398,6 +398,11 @@ impl Runtime {
                         .find(|w| w.tabs.iter().any(|t| t.id == tab_id))
                         .map(|w| w.id.clone());
                     let (sid, empty) = model.close_pane(&a.pane).map_err(le)?;
+                    let workspace_tabs = workspace
+                        .as_ref()
+                        .and_then(|id| model.workspaces.iter().find(|w| &w.id == id))
+                        .map(|w| w.tabs.iter().map(|t| t.id.clone()).collect::<Vec<_>>())
+                        .unwrap_or_default();
                     let closed_workspace = (a.close_empty_workspace && empty)
                         .then(|| workspace.and_then(|id| model.close_workspace_if_empty(&id)))
                         .flatten();
@@ -421,8 +426,13 @@ impl Runtime {
                                 expires: Instant::now() + Duration::from_secs(retention),
                             }),
                         closed_workspace,
+                        workspace_tabs,
                     )
                 };
+                if closed_workspace.is_some() {
+                    // Earlier undo entries from this workspace point at tabs that are gone.
+                    self.forget_undo_in_tabs(&workspace_tabs);
+                }
                 if retention == 0 || closed_workspace.is_some() {
                     self.end_session(&sid);
                 } else if let Some(closed) = closed {
