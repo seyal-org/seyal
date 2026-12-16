@@ -39,9 +39,7 @@ impl SnapshotSocket {
 
     fn bind(runtime: Arc<Runtime>, requested: Option<PathBuf>) -> Result<Self, String> {
         let private_dir = if requested.is_none() {
-            let path = std::env::temp_dir().join(format!("seyal-frame-{}", std::process::id()));
-            create_private_dir(&path)?;
-            Some(path)
+            Some(create_private_dir(&std::env::temp_dir())?)
         } else {
             None
         };
@@ -82,37 +80,33 @@ impl SnapshotSocket {
     }
 }
 
-/// Make the 0700 directory named for this process. Drop removes it, but a killed or crashed
-/// window cannot, and process ids are reused: the leftover then made a later window with the
-/// same id exit at start ("File exists"). Ids are unique among live processes, so a directory
-/// with this one's id is stale; reclaim it only if it is a real private directory.
+/// Make a new 0700 directory for this window's socket. Drop removes it, but a killed or crashed
+/// window cannot, and process ids are reused: a name made from the id alone then collided with
+/// the leftover and the new window exited at start ("File exists"). The name carries a time
+/// nonce and a collision just tries the next one, so nothing is reclaimed or deleted.
 #[cfg(feature = "embedded")]
-fn create_private_dir(path: &Path) -> Result<(), String> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-    let make = || std::fs::DirBuilder::new().mode(0o700).create(path);
-    match make() {
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            let stale = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-            // The temp directory is sticky or per-user, so a directory other users planted cannot
-            // be emptied by us; a private mode and a real directory is what Drop would have left.
-            if !stale.is_dir() || stale.mode() & 0o077 != 0 {
-                return Err(error.to_string());
-            }
-            for entry in std::fs::read_dir(path)
-                .map_err(|e| e.to_string())?
-                .flatten()
-            {
-                let kind = entry.file_type().map_err(|e| e.to_string())?;
-                if kind.is_dir() {
-                    return Err(format!("unexpected directory in {}", path.display()));
-                }
-                std::fs::remove_file(entry.path()).map_err(|e| e.to_string())?;
-            }
-            std::fs::remove_dir(path).map_err(|e| e.to_string())?;
-            make().map_err(|e| e.to_string())
+fn create_private_dir(base: &Path) -> Result<PathBuf, String> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    create_private_dir_with(base, nanos..nanos + 16)
+}
+
+#[cfg(feature = "embedded")]
+fn create_private_dir_with(
+    base: &Path,
+    nonces: impl Iterator<Item = u128>,
+) -> Result<PathBuf, String> {
+    use std::os::unix::fs::DirBuilderExt;
+    for nonce in nonces {
+        let path = base.join(format!("seyal-frame-{}-{nonce:x}", std::process::id()));
+        match std::fs::DirBuilder::new().mode(0o700).create(&path) {
+            Ok(()) => return Ok(path),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.to_string()),
         }
-        other => other.map_err(|error| error.to_string()),
     }
+    Err("no free private directory name".into())
 }
 
 #[cfg(feature = "embedded")]
@@ -301,32 +295,44 @@ fn encode_png(
 
 #[cfg(all(test, feature = "embedded"))]
 mod stale_dir_tests {
-    use super::create_private_dir;
+    use super::create_private_dir_with;
 
     fn scratch(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("seyal-stale-test-{}-{name}", std::process::id()))
+        let dir =
+            std::env::temp_dir().join(format!("seyal-frame-test-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir(&dir);
+        std::fs::create_dir(&dir).expect("scratch");
+        dir
     }
 
     #[test]
-    fn a_directory_left_by_a_killed_window_is_reclaimed() {
-        let dir = scratch("reclaim");
-        create_private_dir(&dir).expect("first");
-        std::fs::write(dir.join("runtime.sock"), b"").expect("leftover");
-        create_private_dir(&dir).expect("reclaimed");
-        assert!(std::fs::read_dir(&dir).expect("dir").next().is_none());
-        std::fs::remove_dir(&dir).expect("cleanup");
+    fn a_leftover_directory_does_not_stop_the_next_window() {
+        let base = scratch("collide");
+        let leftover = create_private_dir_with(&base, 7..8).expect("leftover");
+        std::fs::write(leftover.join("runtime.sock"), b"").expect("socket");
+        let fresh = create_private_dir_with(&base, 7..9).expect("fresh");
+        assert_ne!(fresh, leftover);
+        assert!(
+            leftover.join("runtime.sock").exists(),
+            "the leftover is not touched"
+        );
+        assert!(
+            create_private_dir_with(&base, 7..9).is_err(),
+            "names run out"
+        );
+        std::fs::remove_file(leftover.join("runtime.sock")).expect("rm");
+        std::fs::remove_dir(&leftover).expect("rm");
+        std::fs::remove_dir(&fresh).expect("rm");
+        std::fs::remove_dir(&base).expect("rm");
     }
 
     #[test]
-    fn a_non_private_directory_is_left_alone() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = scratch("shared");
-        std::fs::create_dir(&dir).expect("make");
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("mode");
-        std::fs::write(dir.join("keep"), b"x").expect("file");
-        assert!(create_private_dir(&dir).is_err());
-        assert!(dir.join("keep").exists());
-        std::fs::remove_file(dir.join("keep")).expect("rm");
-        std::fs::remove_dir(&dir).expect("cleanup");
+    fn the_directory_is_private() {
+        use std::os::unix::fs::MetadataExt;
+        let base = scratch("mode");
+        let dir = create_private_dir_with(&base, 1..2).expect("dir");
+        assert_eq!(std::fs::metadata(&dir).expect("meta").mode() & 0o777, 0o700);
+        std::fs::remove_dir(&dir).expect("rm");
+        std::fs::remove_dir(&base).expect("rm");
     }
 }
