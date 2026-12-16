@@ -579,7 +579,7 @@ impl Toolbar {
     }
 }
 
-/// The 2 pt stripe along the top of a tab, in the workspace colour: full strength on the
+/// The stripe along the top of a tab (see `stripe_thickness`), in the workspace colour: full strength on the
 /// active tab and the same colour dimmed on the others.
 fn tab_stripe(
     tab: Rect,
@@ -589,7 +589,7 @@ fn tab_stripe(
 ) -> (Rect, UiColor) {
     let [x, y, w, h] = tab;
     (
-        [x, y, w, TAB_STRIPE.min(h)],
+        [x, y, w, stripe_thickness(colors).min(h)],
         colors.workspace_border(workspace, active),
     )
 }
@@ -978,7 +978,11 @@ pub(super) fn header(
     );
 }
 
-const TAB_STRIPE: f32 = 2.0;
+/// The tab stripe is two border widths (2 pt at the default width of 1), so it follows
+/// `ui.border_width` but never gets thinner than 2 pt.
+fn stripe_thickness(colors: ChromeColors) -> f32 {
+    (colors.metrics.border * 2.0).max(2.0)
+}
 pub(super) const STATUS_RING: f32 = 13.0;
 
 /// The glyph a status shows inside its ring, so state is never colour alone. A working agent

@@ -48,8 +48,17 @@ fn tabs_show_the_active_workspaces_tabs_with_a_two_point_workspace_stripe_each()
 
 #[test]
 fn an_all_working_header_draws_no_ring_halo_or_glow() {
+    working_header_stays_calm(appearance::PaneSignals::Quiet);
+}
+
+#[test]
+fn an_all_working_header_stays_calm_with_full_signals_too() {
+    working_header_stays_calm(appearance::PaneSignals::Full);
+}
+
+fn working_header_stays_calm(signals: appearance::PaneSignals) {
     let mut app = super::ui_tests::app_with_tabs(1);
-    app.appearance.signals = appearance::PaneSignals::Quiet;
+    app.appearance.signals = signals;
     let colors = app.appearance.colors(true, false);
     let view = PaneView {
         pane: "p0".into(),
