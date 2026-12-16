@@ -700,7 +700,10 @@ impl GpuPainter {
                             &mut self.swash_cache,
                             shaped.cache_key,
                             shaped.ch,
-                            (self.cell_px.0.ceil() as i32, self.cell_px.1.ceil() as i32),
+                            CellFit {
+                                size: (self.cell_px.0.ceil() as i32, self.cell_px.1.ceil() as i32),
+                                exact: true,
+                            },
                         ) {
                             Ok(glyph) => glyph,
                             Err(error) => {

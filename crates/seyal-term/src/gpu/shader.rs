@@ -16,16 +16,26 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f3
 @fragment fn fs_main(i: Out) -> @location(0) vec4<f32> {
   if ((i.flags & 2147483648u) != 0u) {
     if ((i.flags & 1073741824u) != 0u) { let color = textureSample(color_atlas, atlas_sampler, i.uv); let linear = select(pow((color.rgb + vec3(0.055)) / 1.055, vec3(2.4)), color.rgb / 12.92, color.rgb <= vec3(0.04045)); return vec4(linear, color.a * i.fg.a); }
-    let coverage = textureSample(coverage_atlas, atlas_sampler, i.uv).r;
-    // Blending happens in linear light, which thins dark-on-light text and fattens the reverse.
-    // Remap coverage so the result matches a gamma-2 blend against the likely opposite background.
+    let raw = textureSample(coverage_atlas, atlas_sampler, i.uv).r;
     let f = dot(i.fg.rgb, vec3(0.2126, 0.7152, 0.0722));
-    let b = 1.0 - smoothstep(0.1, 0.4, f);
-    // Closed form of ((mix(sb, sf, c))^2 - b) / (f - b) with the (sf - sb) factor cancelled, so it
-    // has no singularity where f meets b. Maps 0 to 0 and 1 to 1.
-    let sb = sqrt(b);
-    let sf = sqrt(f);
-    let alpha = clamp(coverage * (2.0 * sb + (sf - sb) * coverage) / (sf + sb), 0.0, 1.0);
+    var alpha: f32;
+    if ((i.flags & 268435456u) != 0u) {
+      // Our own cell-exact drawings (shades, boxes, blocks): a level of 0.25 must look like a 25%
+      // mix on either polarity, so match a gamma-2 blend against the likely opposite background.
+      // Closed form with no singularity (the divisor is always positive); maps 0 to 0 and 1 to 1.
+      let b = 1.0 - smoothstep(0.1, 0.4, f);
+      let sb = sqrt(b);
+      let sf = sqrt(f);
+      alpha = clamp(raw * (2.0 * sb + (sf - sb) * raw) / (sf + sb), 0.0, 1.0);
+    } else {
+      // Smootherstep steepens edge coverage so stems keep solid cores and thinner fringes, like a
+      // platform rasteriser's edge contrast. It fixes 0, 0.5 and 1, so total ink barely changes.
+      let coverage = raw * raw * raw * (raw * (raw * 6.0 - 15.0) + 10.0);
+      // Blending happens in linear light, which thins dark-on-light text. Lift dark foregrounds by
+      // 0.4 * c * (1 - c) (tuned against a platform rasteriser, see docs/design/font-rendering.md),
+      // fading to plain coverage as the foreground gets brighter.
+      alpha = mix(coverage * (1.0 + 0.4 * (1.0 - coverage)), coverage, smoothstep(0.1, 0.4, f));
+    }
     return vec4(i.fg.rgb, i.fg.a * alpha);
   }
   if ((i.flags & 536870912u) != 0u && i.local.x > 0.14 && i.local.x < 0.86 && i.local.y > 0.14 && i.local.y < 0.86) { discard; }

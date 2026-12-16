@@ -314,3 +314,70 @@ fn approval_text_is_measured_at_start_up_and_a_cut_row_is_reported() {
     painter.render_rgba(size, &screen).unwrap();
     assert!(painter.approval_clipped(), "a cut approval row is reported");
 }
+
+#[test]
+fn block_glyphs_follow_the_cell_size_and_the_ui_keeps_baseline_glyphs() {
+    let (mut painter, _adapter, _hardware) = match pollster::block_on(create_headless()) {
+        Ok(gpu) => gpu,
+        Err(error) => {
+            crate::test_support::skipped(&format!("block glyph size GPU test: {error}"));
+            return;
+        }
+    };
+    let block = |text: &str| Cell {
+        text: text.into(),
+        fg: Rgb(255, 255, 255),
+        bg: Rgb(0, 0, 0),
+        flags: 0,
+    };
+    let key = painter.shape_cluster(&block("\u{2588}"), false).unwrap()[0].cache_key;
+    let draw = |painter: &mut GpuPainter, size: (i32, i32), exact: bool, ch: char| {
+        painter
+            .glyph_atlas
+            .rasterize(
+                &painter.queue,
+                &mut painter.font_system,
+                &mut painter.swash_cache,
+                key,
+                ch,
+                CellFit { size, exact },
+            )
+            .unwrap()
+    };
+    // A line-height change keeps the font size, so the atlas is not rebuilt: each block glyph must
+    // still come out at the cell size it was asked for, never the size it was first drawn at.
+    let tall = draw(&mut painter, (10, 22), true, '\u{2588}');
+    let short = draw(&mut painter, (10, 18), true, '\u{2588}');
+    assert_eq!((tall.width, tall.height), (10, 22));
+    assert_eq!((short.width, short.height), (10, 18));
+    assert_eq!(draw(&mut painter, (10, 22), true, '\u{2588}').height, 22);
+    // Text the UI lays out on a baseline never takes the cell-aligned drawing while the font has
+    // the glyph; the Find bar caret is one of these.
+    let ui_key = painter.shape_cluster(&block("\u{258f}"), false).unwrap()[0].cache_key;
+    let font_has_it = painter
+        .font_system
+        .get_font(ui_key.font_id, ui_key.font_weight)
+        .is_some_and(|f| f.as_swash().charmap().map('\u{258f}') != 0);
+    let caret = painter
+        .glyph_atlas
+        .rasterize(
+            &painter.queue,
+            &mut painter.font_system,
+            &mut painter.swash_cache,
+            ui_key,
+            '\u{258f}',
+            CellFit {
+                size: (10, 22),
+                exact: false,
+            },
+        )
+        .unwrap();
+    eprintln!(
+        "font has U+258F: {font_has_it}, caret procedural: {}",
+        caret.procedural
+    );
+    assert_eq!(
+        caret.procedural, !font_has_it,
+        "the UI path draws it itself only when the font has no glyph"
+    );
+}

@@ -49,7 +49,10 @@ pub(super) fn glyph_instance(x: f32, y: f32, glyph: AtlasGlyph, fg: Rgb) -> Cell
         background: [0.0; 4],
         foreground: rgba(fg, 1.0),
         uv: glyph.uv,
-        flags: (1 << 31) | if glyph.color { 1 << 30 } else { 0 },
+        flags: (1 << 31)
+            | if glyph.color { 1 << 30 } else { 0 }
+            // Cell-exact drawings keep their coverage levels as perceptual mixes (see the shader).
+            | if glyph.procedural { 1 << 28 } else { 0 },
         transform: [0.0, 0.0, 1.0, 1.0],
     }
 }

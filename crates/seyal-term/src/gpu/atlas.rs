@@ -28,6 +28,14 @@ pub(super) struct AtlasGlyph {
     pub(super) procedural: bool,
 }
 
+/// The cell a glyph is drawn into. `exact` means the terminal grid: renderer-drawn block elements
+/// fill the cell. Text the UI lays out on a baseline passes `false` and keeps the font's glyphs.
+#[derive(Clone, Copy)]
+pub(super) struct CellFit {
+    pub(super) size: (i32, i32),
+    pub(super) exact: bool,
+}
+
 #[derive(Debug)]
 pub(super) enum AtlasError {
     Full,
@@ -56,6 +64,9 @@ pub(super) struct GlyphAtlas {
     pub(super) color_view: wgpu::TextureView,
     pub(super) sampler: wgpu::Sampler,
     pub(super) entries: HashMap<CacheKey, AtlasGlyph>,
+    /// Renderer-drawn block glyphs by character and cell size, so a cell-size change (line height,
+    /// font size) draws new ones instead of reusing a bitmap of the old size.
+    pub(super) exact: HashMap<(char, i32, i32), AtlasGlyph>,
     pub(super) coverage_shelf: Shelf,
     pub(super) color_shelf: Shelf,
     pub(super) bitmap_scale: ScaleContext,
@@ -103,7 +114,6 @@ impl GlyphAtlas {
     fn upload_procedural_glyph(
         &mut self,
         queue: &wgpu::Queue,
-        key: CacheKey,
         pixels: &[u8],
         width: u32,
         height: u32,
@@ -144,7 +154,6 @@ impl GlyphAtlas {
             height,
             color: false,
         };
-        self.entries.insert(key, glyph);
         Ok(glyph)
     }
 
@@ -187,6 +196,7 @@ impl GlyphAtlas {
             color_view,
             sampler,
             entries: HashMap::new(),
+            exact: HashMap::new(),
             coverage_shelf: shelf(),
             color_shelf: shelf(),
             bitmap_scale: ScaleContext::new(),
@@ -214,6 +224,7 @@ impl GlyphAtlas {
 
     pub(super) fn clear(&mut self, queue: &wgpu::Queue) {
         self.entries.clear();
+        self.exact.clear();
         self.generation += 1;
         self.coverage_shelf = Shelf {
             x: 1,
@@ -260,8 +271,32 @@ impl GlyphAtlas {
         swash_cache: &mut SwashCache,
         key: CacheKey,
         ch: char,
-        (cell_width, cell_height): (i32, i32),
+        cell: CellFit,
     ) -> Result<AtlasGlyph, AtlasError> {
+        let CellFit {
+            size: (cell_width, cell_height),
+            exact: exact_cells,
+        } = cell;
+        // The terminal grid draws block elements itself, on exact cell edges. Text laid out by the
+        // UI places glyphs on a baseline, so it keeps the font's glyph (or the fallback below).
+        if exact_cells && super::procedural_glyphs::always_procedural(ch) {
+            let size_key = (ch, cell_width, cell_height);
+            if let Some(glyph) = self.exact.get(&size_key) {
+                return Ok(*glyph);
+            }
+            if let Some(pixels) =
+                super::procedural_glyphs::procedural_glyph(ch, cell_width, cell_height)
+            {
+                let glyph = self.upload_procedural_glyph(
+                    queue,
+                    &pixels,
+                    cell_width as u32,
+                    cell_height as u32,
+                )?;
+                self.exact.insert(size_key, glyph);
+                return Ok(glyph);
+            }
+        }
         if let Some(glyph) = self.entries.get(&key) {
             return Ok(*glyph);
         }
@@ -271,17 +306,18 @@ impl GlyphAtlas {
         let font_has_glyph = font_system
             .get_font(key.font_id, key.font_weight)
             .is_some_and(|f| f.as_swash().charmap().map(ch) != 0);
-        if (!font_has_glyph || super::procedural_glyphs::always_procedural(ch))
+        if !font_has_glyph
             && let Some(proc_pixels) =
                 super::procedural_glyphs::procedural_glyph(ch, cell_width, cell_height)
         {
-            return self.upload_procedural_glyph(
+            let glyph = self.upload_procedural_glyph(
                 queue,
-                key,
                 &proc_pixels,
                 cell_width as u32,
                 cell_height as u32,
-            );
+            )?;
+            self.entries.insert(key, glyph);
+            return Ok(glyph);
         }
         let cached = swash_cache.get_image(font_system, key).clone();
         let fallback;
