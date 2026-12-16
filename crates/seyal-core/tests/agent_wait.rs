@@ -14,7 +14,8 @@ use serde_json::{Value, json};
 use seyal_core::{runtime::Runtime, server};
 
 fn start() -> (Arc<Runtime>, PathBuf) {
-    let sock = common::unique_socket("agent-wait");
+    // The pid keeps this test's socket apart from the one the child process of the bash test makes.
+    let sock = common::unique_socket(&format!("agent-wait-{}", std::process::id()));
     let rt = Runtime::new();
     let (r, s) = (rt.clone(), sock.clone());
     thread::spawn(move || server::serve(r, &s).unwrap());
@@ -742,14 +743,14 @@ fn a_hook_with_no_daemon_or_a_stuck_one_fails_fast_and_prints_nothing() {
         .status()
         .unwrap();
     assert_eq!(installed.code(), Some(0));
-    // A daemon that answers the pane's authentication after 1.5 s and then never answers the
-    // report: one 2 s deadline covers both, so the hook is done in about 2 s, not 3.5 or 4.
+    // A daemon that answers the pane's authentication after 1.9 s and then never answers the
+    // report: one 2 s deadline covers both, so the hook is done in about 2 s, not 3.9 or 4.
     let stuck = dir.join("stuck.sock");
     let listener = std::os::unix::net::UnixListener::bind(&stuck).unwrap();
     let held = thread::spawn(move || {
         let (mut conn, _) = listener.accept().unwrap();
         let first = seyal_protocol::frame::read_frame_typed(&mut conn).unwrap();
-        thread::sleep(std::time::Duration::from_millis(1500));
+        thread::sleep(std::time::Duration::from_millis(1900));
         if let Some(seyal_protocol::frame::Frame::Request(r)) = first {
             let reply = seyal_protocol::frame::Response::success(r.id, json!({}));
             let _ = seyal_protocol::frame::write_frame(&mut conn, &reply);
@@ -771,7 +772,7 @@ fn a_hook_with_no_daemon_or_a_stuck_one_fails_fast_and_prints_nothing() {
     assert!(o.stdout.is_empty());
     let (low, high) = (
         std::time::Duration::from_millis(1800),
-        std::time::Duration::from_millis(3200),
+        std::time::Duration::from_millis(3600),
     );
     assert!(took >= low && took < high, "{took:?}");
     drop(held);

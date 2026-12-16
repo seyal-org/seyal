@@ -31,7 +31,7 @@
   - **the screen** (approvals only): after 6 s, a screen newer than the report that `observe`
     reads as working (work marks, no prompt text) ends it. The report is then set aside for good:
     it counts as stale, the state is the observed one and the wait is gone, and it does not come
-    back when the screen later reads idle. A report that arrives afterwards is a new one. A screen
+    back when the screen later reads idle. A report that arrives afterwards is a new one. The screen is read by the tracker about every 500 ms, so a working stretch shorter than one tick after the grace can be missed (the approval then holds until a hook or the ceiling). A screen
     that still shows the prompt, or nothing, does not end it. A question is not ended by the
     screen (a spinner can sit beside its dialog); its own hook ends it;
   - **the next hook**: any other report (working, idle) replaces it, including `PostToolUse`

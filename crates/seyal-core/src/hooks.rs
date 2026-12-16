@@ -714,6 +714,17 @@ mod tests {
                         | Out::Working
                 ))
         );
+        // Claude-only events: rows for claude, none for codex.
+        assert_eq!(
+            map("claude", "StopFailure", json!({})),
+            Some((State::Idle, None))
+        );
+        assert_eq!(
+            map("claude", "PermissionDenied", json!({})),
+            Some((State::Working, None))
+        );
+        assert_eq!(map("codex", "StopFailure", json!({})), None);
+        assert_eq!(map("codex", "PermissionDenied", json!({})), None);
         assert_eq!(map("vim", "Stop", json!({})), None);
         assert_eq!(map("claude", "SessionStart", json!({})), None);
     }
