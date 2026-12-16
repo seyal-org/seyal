@@ -892,3 +892,182 @@ fn explicit_tab_names_remain_custom_even_when_they_look_automatic() {
     assert_eq!(tabs[3]["name"], "tab");
     assert!(tabs[3].get("name_is_custom").is_none());
 }
+
+fn workspace_names(rt: &std::sync::Arc<Runtime>) -> Vec<String> {
+    rt.call("layout.get", json!({})).unwrap()["model"]["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["name"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// A workspace with one tab holding one pane: (workspace id, pane id).
+fn workspace_with_pane(rt: &std::sync::Arc<Runtime>, name: &str) -> (String, String) {
+    let ws = rt.call("workspace.create", json!({"name":name})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    (ws, tab["pane"].as_str().unwrap().to_owned())
+}
+
+#[test]
+fn closing_a_last_pane_can_close_only_its_own_empty_workspace() {
+    let rt = Runtime::new();
+    // An empty workspace made on purpose, and one that keeps a pane.
+    rt.call("workspace.create", json!({"name":"deliberately-empty"}))
+        .unwrap();
+    workspace_with_pane(&rt, "keep");
+    // Without the flag the workspace keeps its empty tab, as before.
+    let (_, lone) = workspace_with_pane(&rt, "lone");
+    let plain = rt
+        .call("pane.close", json!({"pane":lone,"confirm":true}))
+        .unwrap();
+    assert!(plain["closed_workspace"].is_null());
+    assert!(workspace_names(&rt).contains(&"lone".to_owned()));
+    // With it, only the pane's own workspace goes; the unrelated empty one stays.
+    let (_, lone) = workspace_with_pane(&rt, "lone2");
+    let reply = rt
+        .call(
+            "pane.close",
+            json!({"pane":lone,"confirm":true,"close_empty_workspace":true}),
+        )
+        .unwrap();
+    assert!(reply["closed_workspace"].is_string());
+    let names = workspace_names(&rt);
+    assert!(!names.contains(&"lone2".to_owned()));
+    assert!(names.contains(&"deliberately-empty".to_owned()));
+    assert!(names.contains(&"keep".to_owned()));
+    // Nothing is retained to reopen once the workspace is gone.
+    assert_eq!(reply["retained_secs"], 0);
+    // (The earlier plain close is still undoable; this pane is not.)
+    let reopened = rt.call("pane.reopen", json!({}));
+    assert!(reopened.is_ok_and(|r| r["pane"] != lone));
+}
+
+#[test]
+fn a_workspace_that_keeps_another_pane_is_not_closed_by_a_pane_close() {
+    let rt = Runtime::new();
+    let (ws, first) = workspace_with_pane(&rt, "two-tabs");
+    rt.call(
+        "tab.create",
+        json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
+    )
+    .unwrap();
+    let reply = rt
+        .call(
+            "pane.close",
+            json!({"pane":first,"confirm":true,"close_empty_workspace":true}),
+        )
+        .unwrap();
+    assert!(reply["closed_workspace"].is_null());
+    assert!(workspace_names(&rt).contains(&"two-tabs".to_owned()));
+}
+
+#[test]
+fn the_only_workspace_is_never_closed_by_a_pane_close() {
+    let rt = Runtime::new();
+    let (_, pane) = workspace_with_pane(&rt, "solo");
+    // Drop every other workspace so this one is the last.
+    let layout = rt.call("layout.get", json!({})).unwrap();
+    for w in layout["model"]["workspaces"].as_array().unwrap() {
+        if w["name"] != "solo" {
+            rt.call(
+                "workspace.close",
+                json!({"workspace":w["id"],"confirm":true}),
+            )
+            .unwrap();
+        }
+    }
+    let reply = rt
+        .call(
+            "pane.terminate",
+            json!({"pane":pane,"confirm":true,"close_empty_workspace":true}),
+        )
+        .unwrap();
+    assert!(reply["closed_workspace"].is_null());
+    assert_eq!(workspace_names(&rt), ["solo"]);
+}
+
+/// Closes a split pane of `ws`'s first tab (so it can be undone) and returns the kept pane.
+fn close_a_split_of(rt: &std::sync::Arc<Runtime>, kept: &str) {
+    let split = rt
+        .call(
+            "pane.split",
+            json!({"pane":kept,"dir":"right","argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    rt.call("pane.close", json!({"pane":split["pane"],"confirm":true}))
+        .unwrap();
+}
+
+#[test]
+fn closing_a_workspace_forgets_the_undo_entries_of_its_vanished_tabs() {
+    for via_workspace_close in [false, true] {
+        let rt = Runtime::new();
+        let (_, older_kept) = workspace_with_pane(&rt, "older");
+        let older_split = rt
+            .call(
+                "pane.split",
+                json!({"pane":older_kept,"dir":"right","argv":["/bin/sh","-c","sleep 30"]}),
+            )
+            .unwrap()["pane"]
+            .clone();
+        rt.call("pane.close", json!({"pane":older_split,"confirm":true}))
+            .unwrap();
+        let (doomed, only) = workspace_with_pane(&rt, "doomed");
+        close_a_split_of(&rt, &only);
+        if via_workspace_close {
+            rt.call(
+                "workspace.close",
+                json!({"workspace":doomed,"confirm":true}),
+            )
+            .unwrap();
+        } else {
+            rt.call(
+                "pane.close",
+                json!({"pane":only,"confirm":true,"close_empty_workspace":true}),
+            )
+            .unwrap();
+        }
+        // The newest undo entry belonged to the vanished tab: reopening restores the older one
+        // instead of failing on the missing tab and blocking it.
+        let reopened = rt
+            .call("pane.reopen", json!({}))
+            .unwrap_or_else(|e| panic!("reopen failed ({via_workspace_close}): {}", e.message));
+        assert_eq!(reopened["pane"], older_split, "{reopened}");
+    }
+}
+
+#[test]
+fn closing_a_tab_forgets_the_undo_entries_that_pointed_at_it() {
+    let rt = Runtime::new();
+    let (older, older_kept) = workspace_with_pane(&rt, "older");
+    let split = rt
+        .call(
+            "pane.split",
+            json!({"pane":older_kept,"dir":"right","argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap()["pane"]
+        .clone();
+    rt.call("pane.close", json!({"pane":split,"confirm":true}))
+        .unwrap();
+    // A second tab whose split pane is closed (undoable), then the whole tab is closed.
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace":older,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    close_a_split_of(&rt, tab["pane"].as_str().unwrap());
+    rt.call("tab.close", json!({"tab":tab["tab"],"confirm":true}))
+        .unwrap();
+    let reopened = rt.call("pane.reopen", json!({})).unwrap();
+    assert_eq!(reopened["pane"], split, "{reopened}");
+}

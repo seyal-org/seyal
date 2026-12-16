@@ -43,6 +43,8 @@ fn sidebar_width(cells: f32) -> f32 {
 
 #[path = "panel_ctl/preferences.rs"]
 mod preferences;
+#[path = "panel_ctl/tree_click.rs"]
+mod tree_click;
 use preferences::{appearance_palette_entries, appearance_setting_params};
 
 impl App {
@@ -588,36 +590,6 @@ impl App {
         self.sync();
     }
 
-    fn toggle_workspace_disclosure(&mut self, index: usize) {
-        if let Some(NavigatorRow::Workspace(workspace)) = self.panels.navigator.get(index) {
-            let params = json!({"workspace":workspace.id,"collapsed":workspace.expanded});
-            self.panels.sidebar_sel = index;
-            self.panels.focus = Some(PanelFocus::Sidebar);
-            self.action("workspace.collapse", params);
-        }
-    }
-
-    fn toggle_tab_disclosure(&mut self, index: usize) {
-        if self.panels.tree_depth != TreeDepth::Panes {
-            return;
-        }
-        if let Some(NavigatorRow::Tab(tab)) = self.panels.navigator.get(index) {
-            self.panels.sidebar_sel = index;
-            self.panels.focus = Some(PanelFocus::Sidebar);
-            if tab.persistent_disclosure {
-                let params =
-                    json!({"workspace":tab.workspace, "tab":tab.id, "collapsed":tab.expanded});
-                self.action("workspace.collapse", params);
-            } else {
-                // An older daemon would ignore the tab argument and fold the whole workspace.
-                self.panels
-                    .tab_disclosure
-                    .insert(tab.id.clone(), !tab.expanded);
-                self.refresh_navigator();
-            }
-        }
-    }
-
     /// Takes the person to a pane: its workspace and tab first, then the pane itself, shown
     /// even when another pane is zoomed over it.
     pub(super) fn goto_place(&mut self, place: &Place) {
@@ -948,27 +920,33 @@ impl App {
                         .find(|(_, index)| *index == i)
                         .map(|(row, _)| *row);
                     let offset = row.map_or(f32::INFINITY, |row| point[0] - row[0]);
+                    let tree = self.panels.tree_depth;
                     match self.panels.navigator.get(i) {
                         Some(NavigatorRow::Workspace(workspace))
-                            if self.panels.tree_depth != TreeDepth::Workspaces
-                                && row.is_some_and(|row| {
-                                    let disclosure = super::panels::workspace_row_layout(
-                                        row,
-                                        workspace.tab_count,
-                                        self.panels.sidebar_metrics.text,
-                                        true,
-                                    )
-                                    .disclosure;
-                                    disclosure[2] >= 10.0 && contains(disclosure, point)
-                                }) =>
+                            if tree != TreeDepth::Workspaces =>
                         {
-                            self.toggle_workspace_disclosure(i);
+                            let on_chevron = row.is_some_and(|row| {
+                                let chevron = super::panels::workspace_row_layout(
+                                    row,
+                                    workspace.tab_count,
+                                    self.panels.sidebar_metrics.text,
+                                    workspace.tab_count > 0,
+                                )
+                                .disclosure;
+                                chevron[2] >= 10.0 && contains(chevron, point)
+                            });
+                            if on_chevron {
+                                self.toggle_workspace_disclosure(i);
+                            } else {
+                                self.click_workspace_row(i);
+                            }
                         }
-                        Some(NavigatorRow::Tab(_))
-                            if self.panels.tree_depth == TreeDepth::Panes
-                                && offset < super::panels::TAB_DISCLOSURE_END =>
-                        {
-                            self.toggle_tab_disclosure(i);
+                        Some(NavigatorRow::Tab(tab)) if tree == TreeDepth::Panes => {
+                            if tab.pane_count > 0 && offset < super::panels::TAB_DISCLOSURE_END {
+                                self.toggle_tab_disclosure(i);
+                            } else {
+                                self.click_tab_row(i);
+                            }
                         }
                         _ => self.activate_sidebar_row(i),
                     }

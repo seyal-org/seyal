@@ -626,3 +626,49 @@ fn spawned_processes_do_not_inherit_the_socket_path() {
         "the probe must actually run: {text}"
     );
 }
+
+#[test]
+fn a_pane_limited_caller_cannot_close_a_workspace_through_pane_close() {
+    let rt = Runtime::new();
+    let ws = rt.call("workspace.create", json!({"name":"w"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    rt.call("workspace.create", json!({"name":"other","focus":true}))
+        .unwrap();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
+        .unwrap();
+    let (pane, session) = (
+        tab["pane"].as_str().unwrap().to_owned(),
+        tab["session"].as_str().unwrap().to_owned(),
+    );
+    let sock = serve(rt.clone());
+    let mut c = Client::connect(&sock).unwrap();
+    c.call(
+        "core.restrict",
+        json!({"target":{"sessions":[session],"panes":[pane.clone()]}}),
+    )
+    .unwrap();
+    for method in ["pane.close", "pane.terminate"] {
+        assert!(
+            denied(
+                &mut c,
+                method,
+                json!({"pane":pane,"confirm":true,"close_empty_workspace":true})
+            ),
+            "{method} with close_empty_workspace must be denied"
+        );
+    }
+    let layout = rt.call("layout.get", json!({})).unwrap();
+    assert!(layout.to_string().contains(&pane), "the pane is untouched");
+    // Without the flag the declared target is enough, and the workspace stays.
+    c.call("pane.close", json!({"pane":pane,"confirm":true}))
+        .unwrap();
+    let layout = rt.call("layout.get", json!({})).unwrap();
+    let names = layout["model"]["workspaces"].to_string();
+    assert!(names.contains("\"w\""), "{names}");
+}

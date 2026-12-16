@@ -173,6 +173,18 @@ impl App {
             self.create_tab(params);
             return;
         }
+        if matches!(name, "pane.close" | "pane.terminate")
+            && let Some(id) = value["closed_workspace"].as_str()
+        {
+            let closed = self.last_layout["model"]["workspaces"]
+                .as_array()
+                .and_then(|all| all.iter().find(|w| w["id"] == id))
+                .and_then(|w| w["name"].as_str());
+            self.toast(match closed {
+                Some(name) => format!("Closed workspace {name}; reopen is unavailable"),
+                None => "Closed the emptied workspace; reopen is unavailable".to_owned(),
+            });
+        }
         if self.snapshot_mode
             || !matches!(
                 name,

@@ -208,7 +208,7 @@ fn ui_overhead(
         geometry.card,
         colors,
         chrome::rgb(screen.background),
-        Some((colors.workspace_color(0), 1.0)),
+        Some(colors.workspace_color(0)),
     );
     let pane = PaneView {
         pane: app.focused.clone(),

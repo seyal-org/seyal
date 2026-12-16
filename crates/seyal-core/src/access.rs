@@ -182,6 +182,9 @@ pub fn is_classified(method: &str) -> bool {
 fn widening(method: &str) -> &'static [&'static str] {
     match method {
         "history.save" | "history.clear" => &["all"],
+        // Closing an emptied workspace is what `workspace.close` does, so a caller limited to
+        // panes may not ask for it.
+        "pane.close" | "pane.terminate" => &["close_empty_workspace"],
         _ => &[],
     }
 }

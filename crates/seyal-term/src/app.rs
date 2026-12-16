@@ -303,6 +303,8 @@ struct App {
     selecting: Option<String>,
     mouse_drag: Option<(String, CoreMouseButton)>,
     pane_drag: Option<String>,
+    /// The last sidebar row body that was clicked, to treat a double click as one toggle.
+    last_row_click: Option<(Instant, String)>,
     /// The pane drag started from the pane's content (modifier drag), not its header.
     content_drag: bool,
     /// A link under the press that opens when the press turns out to be a click.
@@ -489,6 +491,7 @@ impl App {
             selecting: None,
             mouse_drag: None,
             pane_drag: None,
+            last_row_click: None,
             content_drag: false,
             pending_link: None,
             find: None,
@@ -1092,7 +1095,21 @@ impl App {
             self.overlay == Overlay::Work,
         )
         .with_appearance(self.appearance)
+        .with_window_inset(self.window_inset())
         .with_panels(self.panel_plan())
+    }
+
+    /// The grid's side margin: only where the system rounds the window, and not in full screen.
+    fn window_inset(&self) -> f32 {
+        let fullscreen = self
+            .window
+            .as_ref()
+            .is_some_and(|w| w.fullscreen().is_some());
+        if cfg!(target_os = "macos") && !fullscreen {
+            self.appearance.metrics.window_inset
+        } else {
+            0.0
+        }
     }
 
     fn activate_tab(&mut self, id: &str) {

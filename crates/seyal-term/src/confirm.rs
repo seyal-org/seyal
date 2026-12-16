@@ -222,6 +222,14 @@ pub(crate) fn describe(
                 (None, true) => "Its shell is killed now.".to_owned(),
                 (None, false) => "The shell in this pane will end.".to_owned(),
             };
+            // Core closes the workspace only if this empties it; say so before it happens.
+            let detail = if params["close_empty_workspace"] == true {
+                format!(
+                    "{detail} If it is the last pane of its workspace and another workspace remains, the workspace closes too."
+                )
+            } else {
+                detail
+            };
             (
                 if terminate {
                     "Terminate pane?"
@@ -437,6 +445,17 @@ mod tests {
 
     fn running(session: &str) -> Option<String> {
         (session == "s1").then(|| "cargo".to_owned())
+    }
+
+    #[test]
+    fn a_pane_close_that_may_close_the_workspace_says_so() {
+        let text =
+            |params: Value| describe("pane.close", &params, &layout(), &running, &no_impact).detail;
+        assert!(!text(json!({"pane":"p1"})).contains("workspace"));
+        assert!(
+            text(json!({"pane":"p1","close_empty_workspace":true}))
+                .contains("workspace closes too")
+        );
     }
 
     #[test]

@@ -2,17 +2,26 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn workspace_count_and_disclosure_have_separate_space_at_supported_sizes() {
+fn the_chevron_leads_the_row_and_never_overlaps_the_icon_title_or_count() {
     let rect = [7.0, 40.0, 160.0, 32.0];
     for (count, size) in [(100, 12.0), (10, 32.0)] {
         let compact = workspace_row_layout(rect, count, size, false);
         let expanded = workspace_row_layout(rect, count, size, true);
-        assert_eq!(compact.title[0], expanded.title[0]);
+        assert_eq!(compact.title, expanded.title);
         assert_eq!(compact.count, expanded.count);
-        assert!(expanded.disclosure[2] >= 20.0);
-        assert!(expanded.title[0] + expanded.title[2] < expanded.disclosure[0]);
-        assert!(expanded.disclosure[0] + expanded.disclosure[2] <= expanded.count[0]);
+        assert_eq!(
+            compact.disclosure[2], 0.0,
+            "a row that cannot expand has no chevron"
+        );
+        let chevron = expanded.disclosure;
+        assert!(chevron[2] >= 18.0);
+        // Leading edge: the chevron ends before the icon, which ends before the title.
+        assert!(chevron[0] + chevron[2] <= rect[0] + ROW_ICON_X - 7.0 + 0.01);
+        assert!(rect[0] + ROW_ICON_X + 7.5 <= expanded.title[0]);
+        assert!(expanded.title[0] + expanded.title[2] < expanded.count[0]);
     }
+    // Tab rows sit one indent in and use the same offsets, so the columns line up.
+    assert_eq!(sidebar_layout::ROW_CHEVRON_X, SIDEBAR_CHEVRON);
 }
 
 #[test]
@@ -706,4 +715,162 @@ fn agent_context_never_repeats_a_part() {
     );
     assert_eq!(agent_context(None, Some("api")).as_deref(), Some("api"));
     assert_eq!(agent_context(None, None), None);
+}
+
+#[test]
+fn workspace_dots_show_one_dot_per_distinct_state_and_none_for_idle() {
+    use navigator::dot_states;
+    assert!(dot_states([]).is_empty());
+    assert!(dot_states([Status::Idle, Status::Completed, Status::Succeeded]).is_empty());
+    // Approval folds into needs-you and running into working; order is most urgent first.
+    assert_eq!(
+        dot_states([
+            Status::Working,
+            Status::Approval,
+            Status::Idle,
+            Status::AwaitingInput,
+            Status::Running,
+            Status::Failed,
+        ]),
+        [Status::AwaitingInput, Status::Failed, Status::Working]
+    );
+    assert_eq!(
+        dot_states([Status::Failed, Status::Failed]),
+        [Status::Failed]
+    );
+}
+
+#[test]
+fn activity_sections_become_one_card_each_with_a_gap_between() {
+    let header = |agents| ActLine::Header {
+        agents,
+        count: 1,
+        open: true,
+        alert: 0,
+    };
+    let agent = || ActLine::Agent {
+        name: "a".into(),
+        message: None,
+        dot: Dot::Working,
+        depth: 0,
+        place: None,
+    };
+    let lines = [header(true), agent(), header(false), agent()];
+    let spans: Vec<(usize, Rect)> = (0..4)
+        .map(|i| (i, [0.0, i as f32 * 32.0, 100.0, 30.0]))
+        .collect();
+    let cards = draw::act_cards(&lines, &spans);
+    assert_eq!(cards.len(), 2);
+    assert_eq!(cards[0], [0.0, 0.0, 100.0, 62.0 - 4.0]);
+    assert_eq!(cards[1], [0.0, 64.0, 100.0, 62.0 + 3.0]);
+    assert!(cards[0][1] + cards[0][3] < cards[1][1]);
+}
+
+#[test]
+fn a_workspace_row_draws_an_open_folder_when_expanded_and_a_closed_one_when_collapsed() {
+    use crate::app::appearance::Appearance;
+    use crate::app::chrome::{Icon, icon};
+    let colors = Appearance::default().colors(true, false);
+    let colour = [54, 98, 227, 255];
+    let row = |expanded: bool| WorkspaceRow {
+        id: "w".into(),
+        name: "Work".into(),
+        directory: None,
+        active: false,
+        expanded,
+        index: 0,
+        color: Some(colour),
+        tab_count: 1,
+        active_tab: None,
+        focused_pane: None,
+        status: None,
+        states: Vec::new(),
+    };
+    let rect = [0.0, 0.0, 180.0, 40.0];
+    let state = PanelsState::new();
+    let drawn = |expanded: bool| {
+        let mut scene = UiScene::default();
+        draw::draw_workspace(
+            &mut scene,
+            rect,
+            &row(expanded),
+            &state,
+            &Appearance::default(),
+            colors,
+        );
+        scene.shapes().into_iter().cloned().collect::<Vec<_>>()
+    };
+    let glyph = |kind| {
+        let mut scene = UiScene::default();
+        icon(&mut scene, [ROW_ICON_X, 20.0], kind, colour);
+        scene.shapes().into_iter().cloned().collect::<Vec<_>>()
+    };
+    let (open, closed) = (glyph(Icon::FolderOpen), glyph(Icon::FolderClosed));
+    assert!(open != closed, "the two folders look different");
+    assert!(
+        open.iter()
+            .chain(&closed)
+            .all(|s| s.fill[..3] == colour[..3])
+    );
+    let (expanded, collapsed) = (drawn(true), drawn(false));
+    assert!(open.iter().all(|shape| expanded.contains(shape)));
+    assert!(closed.iter().all(|shape| collapsed.contains(shape)));
+    assert!(!closed.iter().all(|shape| expanded.contains(shape)));
+    assert!(!open.iter().all(|shape| collapsed.contains(shape)));
+}
+
+#[test]
+fn a_short_activity_list_sits_on_the_bottom_edge() {
+    let mut layout = sidebar_layout([0.0, 0.0, 200.0, 600.0], 1, 0);
+    layout.activity = [7.0, 400.0, 186.0, 4.0 * ACT_LINE];
+    let bottom = layout.activity[1] + layout.activity[3];
+    let short = layout.clone().pinned(2);
+    assert_eq!(short.activity[3], 2.0 * ACT_LINE);
+    assert_eq!(short.activity[1] + short.activity[3], bottom);
+    assert_eq!(layout.pinned(9).activity[3], 4.0 * ACT_LINE);
+}
+
+#[test]
+fn a_chevron_is_drawn_only_on_rows_that_have_children() {
+    use crate::app::appearance::Appearance;
+    let colors = Appearance::default().colors(true, false);
+    let rect = [0.0, 0.0, 180.0, 40.0];
+    let state = PanelsState::new();
+    let row = |tabs: usize| WorkspaceRow {
+        id: "w".into(),
+        name: "Work".into(),
+        directory: None,
+        active: false,
+        expanded: true,
+        index: 0,
+        color: None,
+        tab_count: tabs,
+        active_tab: None,
+        focused_pane: None,
+        status: None,
+        states: Vec::new(),
+    };
+    let in_chevron_column = |tabs: usize| {
+        let mut scene = UiScene::default();
+        draw::draw_workspace(
+            &mut scene,
+            rect,
+            &row(tabs),
+            &state,
+            &Appearance::default(),
+            colors,
+        );
+        // The chevron column is left of the icon (ROW_ICON_X).
+        scene
+            .shapes()
+            .iter()
+            .filter(|s| s.rect[0] + s.rect[2] <= ROW_ICON_X - 6.0)
+            .count()
+    };
+    assert_eq!(
+        in_chevron_column(0),
+        0,
+        "a workspace with no tabs has no chevron"
+    );
+    assert!(in_chevron_column(2) > 0, "a workspace with tabs has one");
 }

@@ -270,6 +270,9 @@ impl Runtime {
                 }
             }
             "pane.close" => {
+                if p["close_empty_workspace"] == true {
+                    return denied("a pane token may not close a workspace");
+                }
                 let target = p["pane"].as_str()?;
                 let model = self.model.locked();
                 let child = model.panes.iter().find(|p| p.id == target)?;

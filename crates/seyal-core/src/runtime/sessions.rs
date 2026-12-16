@@ -248,6 +248,27 @@ impl Runtime {
         }
     }
 
+    /// Drops the undo entries of panes that were closed out of `tabs`, which no longer exist, and
+    /// ends their kept sessions. Without this a later `pane.reopen` would fail on the missing tab
+    /// and hold back older entries until they expire.
+    pub(super) fn forget_undo_in_tabs(&self, tabs: &[String]) {
+        let gone = {
+            let mut queue = self.undo_closed.locked();
+            let mut ids = Vec::new();
+            queue.retain(|c| {
+                let drop = tabs.contains(&c.tab);
+                if drop {
+                    ids.push(c.pane.session.clone());
+                }
+                !drop
+            });
+            ids
+        };
+        for id in &gone {
+            self.end_session(id);
+        }
+    }
+
     pub(super) fn expire_closed(&self) {
         let now = Instant::now();
         let expired = {
