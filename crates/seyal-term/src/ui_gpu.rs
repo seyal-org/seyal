@@ -336,6 +336,7 @@ struct Raster<'a> {
     fonts: &'a mut cosmic_text::FontSystem,
     swash: &'a mut cosmic_text::SwashCache,
     family: Option<&'a str>,
+    shapes: &'a mut ShapeCache,
     retry_atlas: bool,
     reported_error: bool,
     must_fit_clipped: bool,
@@ -388,49 +389,53 @@ impl Raster<'_> {
             } else {
                 Weight::NORMAL
             });
-        let mut buffer = Buffer::new(self.fonts, Metrics::new(size, size * 1.2));
-        buffer.set_wrap(Wrap::None);
-        if text.caret_index.is_some() {
-            buffer.set_size(None, None);
+        let caret_text = text.caret_index.is_some();
+        let key = ShapeKey {
+            text: line.to_owned(),
+            size_bits: size.to_bits(),
+            width_bits: width.to_bits(),
+            semibold: text.weight,
+            ellipsize_middle: text.ellipsize_middle,
+        };
+        // Shaping depends only on the key (the face is fixed per renderer), so a rebuild with
+        // unchanged text reuses it. Caret text changes on every keystroke and is shaped fresh.
+        let mut uncached;
+        let entry = if caret_text {
+            uncached = ShapedText {
+                buffer: shape_line(self.fonts, &attrs, size, width, &key, true),
+                natural: None,
+            };
+            &mut uncached
         } else {
-            let limit = EllipsizeHeightLimit::Lines(1);
-            buffer.set_ellipsize(if text.ellipsize_middle {
-                Ellipsize::Middle(limit)
-            } else {
-                Ellipsize::End(limit)
-            });
-            buffer.set_size(Some(width), None);
-        }
-        // Explicit left alignment gives every run the same physical origin,
-        // including right-to-left text. Right alignment uses measured width.
-        buffer.set_text(
-            line,
-            &attrs,
-            Shaping::Advanced,
-            Some(cosmic_text::Align::Left),
-        );
-        buffer.shape_until_scroll(self.fonts, false);
+            self.shapes.entry(key.clone(), || ShapedText {
+                buffer: shape_line(self.fonts, &attrs, size, width, &key, false),
+                natural: None,
+            })
+        };
         if text.must_fit {
             // The same text shaped without the ellipsis: wider than the room means the renderer
             // cut it (any excess is cut, so no tolerance beyond rounding).
-            let mut probe = Buffer::new(self.fonts, Metrics::new(size, size * 1.2));
-            probe.set_wrap(Wrap::None);
-            probe.set_size(Some(1.0e6), None);
-            probe.set_text(
-                line,
-                &attrs,
-                Shaping::Advanced,
-                Some(cosmic_text::Align::Left),
-            );
-            probe.shape_until_scroll(self.fonts, false);
-            let natural = probe
-                .layout_runs()
-                .map(|r| r.line_w)
-                .fold(0.0_f32, f32::max);
+            let natural = *entry.natural.get_or_insert_with(|| {
+                let mut probe = Buffer::new(self.fonts, Metrics::new(size, size * 1.2));
+                probe.set_wrap(Wrap::None);
+                probe.set_size(Some(1.0e6), None);
+                probe.set_text(
+                    line,
+                    &attrs,
+                    Shaping::Advanced,
+                    Some(cosmic_text::Align::Left),
+                );
+                probe.shape_until_scroll(self.fonts, false);
+                probe
+                    .layout_runs()
+                    .map(|r| r.line_w)
+                    .fold(0.0_f32, f32::max)
+            });
             if natural > width + 0.01 {
                 self.must_fit_clipped = true;
             }
         }
+        let buffer = &entry.buffer;
         let mut caret_x = clip[0];
         if let Some(run) = buffer.layout_runs().next() {
             let caret = run
@@ -452,7 +457,7 @@ impl Raster<'_> {
             let origin_y = clip[1] + (clip[3] - run.line_height) * 0.5 - run.line_top + run.line_y;
             for glyph in run.glyphs {
                 let physical = glyph.physical((origin_x, origin_y), 1.0);
-                let ch = line.chars().nth(glyph.start).unwrap_or('\0');
+                let ch = char_at_byte(line, glyph.start);
                 let font_size_pt = f32::from_bits(physical.cache_key.font_size_bits);
                 let cell_width = (font_size_pt * 0.6).ceil() as i32;
                 let cell_height = (font_size_pt * 1.2).ceil() as i32;
@@ -506,9 +511,84 @@ impl Raster<'_> {
     }
 }
 
+/// Everything that changes how a UI string shapes and lays out. The face is fixed per
+/// `UiRenderer` (which owns the cache) and scale only enters through `size_bits`/`width_bits`.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ShapeKey {
+    text: String,
+    size_bits: u32,
+    width_bits: u32,
+    semibold: bool,
+    ellipsize_middle: bool,
+}
+
+struct ShapedText {
+    buffer: Buffer,
+    /// Width of the text shaped without ellipsis, measured on first `must_fit` use.
+    natural: Option<f32>,
+}
+
+/// Bounded cache of shaped UI text; cleared when full.
+#[derive(Default)]
+struct ShapeCache {
+    entries: std::collections::HashMap<ShapeKey, ShapedText>,
+}
+
+impl ShapeCache {
+    const CAPACITY: usize = 1024;
+
+    fn entry(&mut self, key: ShapeKey, shape: impl FnOnce() -> ShapedText) -> &mut ShapedText {
+        if !self.entries.contains_key(&key) && self.entries.len() >= Self::CAPACITY {
+            self.entries.clear();
+        }
+        self.entries.entry(key).or_insert_with(shape)
+    }
+}
+
+fn shape_line(
+    fonts: &mut cosmic_text::FontSystem,
+    attrs: &Attrs,
+    size: f32,
+    width: f32,
+    key: &ShapeKey,
+    caret_text: bool,
+) -> Buffer {
+    let mut buffer = Buffer::new(fonts, Metrics::new(size, size * 1.2));
+    buffer.set_wrap(Wrap::None);
+    if caret_text {
+        buffer.set_size(None, None);
+    } else {
+        let limit = EllipsizeHeightLimit::Lines(1);
+        buffer.set_ellipsize(if key.ellipsize_middle {
+            Ellipsize::Middle(limit)
+        } else {
+            Ellipsize::End(limit)
+        });
+        buffer.set_size(Some(width), None);
+    }
+    // Explicit left alignment gives every run the same physical origin, including
+    // right-to-left text. Right alignment uses measured width.
+    buffer.set_text(
+        &key.text,
+        attrs,
+        Shaping::Advanced,
+        Some(cosmic_text::Align::Left),
+    );
+    buffer.shape_until_scroll(fonts, false);
+    buffer
+}
+
+/// The char starting at byte offset `start` (glyph starts are byte offsets), '\0' if none.
+fn char_at_byte(line: &str, start: usize) -> char {
+    line.get(start..)
+        .and_then(|rest| rest.chars().next())
+        .unwrap_or('\0')
+}
+
 pub(super) struct UiRenderer {
     pipeline: wgpu::RenderPipeline,
     family: Option<String>,
+    shapes: ShapeCache,
     underlay: SceneBuffer,
     foreground: SceneBuffer,
 }
@@ -560,6 +640,7 @@ impl UiRenderer {
         Self {
             pipeline,
             family,
+            shapes: ShapeCache::default(),
             underlay: SceneBuffer::default(),
             foreground: SceneBuffer::default(),
         }
@@ -599,6 +680,7 @@ impl UiRenderer {
             fonts,
             swash,
             family: self.family.as_deref(),
+            shapes: &mut self.shapes,
             retry_atlas,
             reported_error: false,
             must_fit_clipped: false,
@@ -786,5 +868,129 @@ mod advance_bound {
             em <= ADVANCE_EM,
             "{family}: {c:?} is {em:.3} em (size {size}, semibold {semibold}), over the {ADVANCE_EM} em the approval layout assumes"
         );
+    }
+}
+
+#[cfg(test)]
+mod shape_cache {
+    use super::*;
+    use cosmic_text::FontSystem;
+
+    fn fonts() -> Option<FontSystem> {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        if system_ui_family(&db).is_none() {
+            crate::test_support::skipped("no UI font face found on this machine");
+            return None;
+        }
+        Some(FontSystem::new_with_locale_and_db("en-US".to_owned(), db))
+    }
+
+    fn key(text: &str, size: f32, width: f32, semibold: bool, middle: bool) -> ShapeKey {
+        ShapeKey {
+            text: text.to_owned(),
+            size_bits: size.to_bits(),
+            width_bits: width.to_bits(),
+            semibold,
+            ellipsize_middle: middle,
+        }
+    }
+
+    fn shape(fonts: &mut FontSystem, k: &ShapeKey) -> ShapedText {
+        let attrs = Attrs::new()
+            .family(Family::SansSerif)
+            .weight(if k.semibold {
+                Weight::SEMIBOLD
+            } else {
+                Weight::NORMAL
+            });
+        let size = f32::from_bits(k.size_bits);
+        let width = f32::from_bits(k.width_bits);
+        ShapedText {
+            buffer: shape_line(fonts, &attrs, size, width, k, false),
+            natural: None,
+        }
+    }
+
+    fn glyphs(shaped: &ShapedText) -> Vec<(usize, u32, u32)> {
+        shaped
+            .buffer
+            .layout_runs()
+            .flat_map(|run| run.glyphs.iter())
+            .map(|g| (g.start, g.x.to_bits(), g.w.to_bits()))
+            .collect()
+    }
+
+    #[test]
+    fn glyph_start_is_a_byte_offset() {
+        let line = "aé漢b";
+        assert_eq!(char_at_byte(line, 0), 'a');
+        assert_eq!(char_at_byte(line, 1), 'é');
+        assert_eq!(char_at_byte(line, 3), '漢');
+        assert_eq!(char_at_byte(line, 6), 'b');
+        // Inside a char, past the end, or empty: no char.
+        assert_eq!(char_at_byte(line, 2), '\0');
+        assert_eq!(char_at_byte(line, 7), '\0');
+        assert_eq!(char_at_byte("", 0), '\0');
+    }
+
+    #[test]
+    fn glyph_chars_match_their_cluster_for_non_ascii_text() {
+        let Some(mut fonts) = fonts() else { return };
+        let k = key("héllo wörld ✓", 14.0, 1000.0, false, false);
+        let shaped = shape(&mut fonts, &k);
+        for run in shaped.buffer.layout_runs() {
+            for glyph in run.glyphs {
+                let ch = char_at_byte(&k.text, glyph.start);
+                assert_ne!(ch, '\0', "glyph at byte {}", glyph.start);
+                assert_eq!(Some(ch), k.text[glyph.start..glyph.end].chars().next());
+            }
+        }
+    }
+
+    #[test]
+    fn a_hit_returns_the_same_shaping_as_a_miss() {
+        let Some(mut fonts) = fonts() else { return };
+        let mut cache = ShapeCache::default();
+        let k = key("Workspace · naïve", 13.0, 90.0, true, false);
+        let miss = glyphs(cache.entry(k.clone(), || shape(&mut fonts, &k)));
+        let hit = glyphs(cache.entry(k.clone(), || panic!("must not reshape on a hit")));
+        assert_eq!(miss, hit);
+        assert_eq!(miss, glyphs(&shape(&mut fonts, &k)));
+        assert_eq!(cache.entries.len(), 1);
+    }
+
+    #[test]
+    fn keys_do_not_collide() {
+        let Some(mut fonts) = fonts() else { return };
+        let text = "a fairly long workspace title that needs eliding";
+        let base = key(text, 13.0, 80.0, false, false);
+        let variants = [
+            key(text, 13.0, 120.0, false, false),
+            key(text, 13.0, 80.0, false, true),
+            key(text, 14.0, 80.0, false, false),
+            key(text, 13.0, 80.0, true, false),
+            key("another title", 13.0, 80.0, false, false),
+        ];
+        let mut cache = ShapeCache::default();
+        let base_glyphs = glyphs(cache.entry(base.clone(), || shape(&mut fonts, &base)));
+        for variant in &variants {
+            let fresh = glyphs(&shape(&mut fonts, variant));
+            let cached = glyphs(cache.entry(variant.clone(), || shape(&mut fonts, variant)));
+            assert_eq!(cached, fresh);
+            assert_ne!(cached, base_glyphs, "variant collided with the base key");
+        }
+        assert_eq!(cache.entries.len(), variants.len() + 1);
+    }
+
+    #[test]
+    fn the_cache_stays_bounded() {
+        let Some(mut fonts) = fonts() else { return };
+        let mut cache = ShapeCache::default();
+        for i in 0..(ShapeCache::CAPACITY * 2 + 3) {
+            let k = key(&format!("row {i}"), 12.0, 200.0, false, false);
+            cache.entry(k.clone(), || shape(&mut fonts, &k));
+            assert!(cache.entries.len() <= ShapeCache::CAPACITY);
+        }
     }
 }
