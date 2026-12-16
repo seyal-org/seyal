@@ -46,6 +46,30 @@ pub(super) fn label(
     color: UiColor,
     weight: bool,
 ) {
+    label_with(scene, rect, text, size, color, weight, false);
+}
+
+/// A label that elides its middle, for names whose end tells them apart.
+pub(super) fn name_label(
+    scene: &mut UiScene,
+    rect: Rect,
+    text: &str,
+    size: f32,
+    color: UiColor,
+    weight: bool,
+) {
+    label_with(scene, rect, text, size, color, weight, true);
+}
+
+fn label_with(
+    scene: &mut UiScene,
+    rect: Rect,
+    text: &str,
+    size: f32,
+    color: UiColor,
+    weight: bool,
+    ellipsize_middle: bool,
+) {
     if rect[2] > 0.0 && rect[3] > 0.0 && !text.is_empty() {
         scene.text(UiText {
             rect,
@@ -53,6 +77,7 @@ pub(super) fn label(
             color,
             size,
             weight,
+            ellipsize_middle,
             ..Default::default()
         });
     }
@@ -375,7 +400,7 @@ impl Toolbar {
             true,
         );
         shape(scene, geometry.tab_strip(), 0.0, colors.bar, NONE);
-        draw_status_line(scene, app, geometry.status_line(), colors);
+        draw_bottom_margin(scene, geometry.status_line(), colors);
         if app.snapshot_mode {
             for (index, fill) in [[255, 95, 87, 255], [254, 188, 46, 255], [40, 200, 64, 255]]
                 .into_iter()
@@ -536,7 +561,7 @@ impl Toolbar {
             } else {
                 8.0
             };
-            label(
+            name_label(
                 scene,
                 [x + 26.0, y, (w - 26.0 - reserve).max(0.0), h],
                 &title,
@@ -562,30 +587,13 @@ impl Toolbar {
     }
 }
 
-fn draw_status_line(scene: &mut UiScene, app: &App, bounds: Rect, colors: ChromeColors) {
+/// Fills the margin under the pane grid with the chrome colour. The window has no status row:
+/// the pane count is on the workspace row.
+fn draw_bottom_margin(scene: &mut UiScene, bounds: Rect, colors: ChromeColors) {
     let [x, y, w, h] = bounds;
-    if w <= 24.0 || h < 14.0 {
-        return;
+    if w > 0.0 && h > 0.0 {
+        shape(scene, [x, y, w, h], 0.0, colors.sidebar, NONE);
     }
-    shape(scene, [x, y, w, h], 0.0, colors.sidebar, NONE);
-    let panes = app.views.len();
-    let label_size = (colors.metrics.text_size - 2.0).max(8.0);
-    label(
-        scene,
-        [x + 10.0, y, w * 0.5 - 10.0, h],
-        &format!("{panes} pane{}", if panes == 1 { "" } else { "s" }),
-        label_size,
-        colors.muted,
-        false,
-    );
-    scene.text(UiText {
-        rect: [x + w * 0.5, y, w * 0.5 - 10.0, h],
-        text: format!("UTF-8 · {} pt", app.font_size),
-        size: label_size,
-        color: colors.muted,
-        align_right: true,
-        ..Default::default()
-    });
 }
 
 fn title_start(app: &App) -> f32 {
@@ -1056,7 +1064,9 @@ mod tests {
 
     #[test]
     fn header_density_changes_content_height_without_moving_the_controls() {
-        let geometry = Geometry::new((733, 450), 1.0, (8.0, 16.0), false);
+        // 457 pt leaves an even grid height under the 6 pt bottom margin, so a half-height pane
+        // lands on a whole point.
+        let geometry = Geometry::new((733, 457), 1.0, (8.0, 16.0), false);
         let mut appearance = super::super::appearance::Appearance::default();
         let mut buttons = None;
         let mut header_heights = Vec::new();

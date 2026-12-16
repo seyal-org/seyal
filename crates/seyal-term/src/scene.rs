@@ -5,7 +5,8 @@ pub(super) type Point = [f32; 2];
 
 pub(super) const TITLE_HEIGHT: f32 = 34.0;
 const TAB_STRIP_HEIGHT: f32 = 31.0;
-const STATUS_HEIGHT: f32 = 21.0;
+/// Empty margin under the pane grid; the window shows no status row.
+const BOTTOM_MARGIN: f32 = 6.0;
 pub(super) const TABS_TOP: f32 = TITLE_HEIGHT;
 pub(super) const GRID_TOP: f32 = TABS_TOP + TAB_STRIP_HEIGHT;
 pub(super) const HEADER_HEIGHT: f32 = 29.0;
@@ -60,7 +61,7 @@ impl Geometry {
         let viewport = [0.0, 0.0, width, height];
         let area_height = (height - TITLE_HEIGHT).max(0.0);
         let grid_top = GRID_TOP.min(height);
-        let grid_height = (height - STATUS_HEIGHT - grid_top).max(0.0);
+        let grid_height = (height - BOTTOM_MARGIN - grid_top).max(0.0);
         let sidebar = activity.then(|| {
             let w = if width >= 300.0 {
                 (width * 0.30).clamp(150.0, 266.0)

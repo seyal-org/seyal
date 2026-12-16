@@ -243,7 +243,8 @@ fn sidebar_rows_fit_and_hit_test() {
     let rect = [8.0, 52.0, 220.0, 500.0];
     let layout = sidebar_layout(rect, 30, 0);
     assert!(layout.visible >= 5 && layout.visible < 30);
-    assert_eq!(layout.rows.len(), layout.visible);
+    // One slot is held back for the pinned workspace row once the list scrolls.
+    assert_eq!(layout.rows.len(), layout.visible + 1);
     for (r, _) in &layout.rows {
         assert!(r[0] >= rect[0] && r[0] + r[2] <= rect[0] + rect[2]);
         assert!(
@@ -264,6 +265,46 @@ fn sidebar_rows_fit_and_hit_test() {
             .rows
             .is_empty()
     );
+}
+
+#[test]
+fn a_scrolled_list_keeps_its_workspace_row_pinned_and_every_row_reachable() {
+    let rect = [8.0, 52.0, 220.0, 500.0];
+    // Row 0 is a workspace; rows 1..30 belong to it. Row 12 is a second workspace.
+    let owner = |index: usize| match index {
+        0 | 12 => None,
+        i if i < 12 => Some(0),
+        _ => Some(12),
+    };
+    let layout =
+        |first| sidebar_layout_with(rect, 30, first, false, SidebarMetrics::default(), &owner);
+    // At the top nothing is pinned: the list starts at its first row.
+    assert_eq!(layout(0).rows[0].1, 0);
+    // Scrolled into the first workspace's rows, that workspace stays in the first slot and
+    // the next slot is the first scrolled row.
+    let scrolled = layout(5);
+    assert_eq!(scrolled.rows[0].1, 0);
+    assert_eq!(scrolled.rows[1].1, 5);
+    // The pinned row is hit-testable at its own rectangle.
+    let (pinned, _) = scrolled.rows[0];
+    assert_eq!(
+        sidebar_hit(&scrolled, [pinned[0] + 4.0, pinned[1] + 4.0]),
+        Some(SidebarHit::Row(0))
+    );
+    // Rows of the second workspace pin that workspace instead.
+    assert_eq!(layout(15).rows[0].1, 12);
+    // Scrolled to the end, the last row is on screen and still has its workspace above it.
+    let end = layout(usize::MAX);
+    assert_eq!(end.rows[0].1, 12);
+    assert_eq!(end.rows.last().unwrap().1, 29);
+    // Every row is on screen in some scroll position, so none is unreachable.
+    let mut seen = [false; 30];
+    for first in 0..30 {
+        for (_, index) in layout(first).rows {
+            seen[index] = true;
+        }
+    }
+    assert!(seen.iter().all(|&shown| shown), "{seen:?}");
 }
 
 #[test]
@@ -404,8 +445,8 @@ fn dots_say_what_state_means() {
 #[test]
 fn workspace_and_activity_viewports_share_height_independently_of_content() {
     let rect = [0.0, 0.0, 240.0, 600.0];
-    let sparse = sidebar_layout_with(rect, 1, 0, true, SidebarMetrics::default());
-    let crowded = sidebar_layout_with(rect, 500, 499, true, SidebarMetrics::default());
+    let sparse = sidebar_layout_with(rect, 1, 0, true, SidebarMetrics::default(), &|_| None);
+    let crowded = sidebar_layout_with(rect, 500, 499, true, SidebarMetrics::default(), &|_| None);
     assert_eq!(sparse.activity, crowded.activity);
     assert!(crowded.visible >= 2);
     assert_eq!(crowded.rows.last().unwrap().1, 499);

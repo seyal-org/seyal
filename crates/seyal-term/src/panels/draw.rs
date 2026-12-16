@@ -97,7 +97,7 @@ fn draw_workspace(
             colors.sidebar_muted,
         );
     }
-    label(
+    name_label(
         scene,
         layout.title,
         &workspace.name,
@@ -309,7 +309,7 @@ pub(in crate::app) fn draw_sidebar(
                 let status = tab.status.filter(|_| appearance.show_status);
                 let inset = if status.is_some() { 17.0 } else { 7.0 };
                 let count = tab.pane_count.to_string();
-                label(
+                name_label(
                     scene,
                     [x + 36.0, y, w - 49.0 - inset, h],
                     &tab.title,
@@ -398,18 +398,16 @@ pub(in crate::app) fn draw_sidebar(
             }
         );
         if hot || urgent || keyed {
+            // An urgent agent gets a tinted row, not an outline: the outline read as a text field.
+            // The status dot and the words on the row carry the state without colour.
+            let mut tint = colors.status_color(Status::AwaitingInput);
+            tint[3] = 24;
             shape(
                 scene,
                 r,
                 7.0,
-                if hot || keyed { colors.surface } else { NONE },
-                if keyed {
-                    colors.accent
-                } else if urgent {
-                    colors.status_color(Status::AwaitingInput)
-                } else {
-                    NONE
-                },
+                if hot || keyed { colors.surface } else { tint },
+                if keyed { colors.accent } else { NONE },
             );
         }
         match line {

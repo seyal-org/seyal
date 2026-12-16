@@ -43,17 +43,29 @@ pub(in crate::app) const ACT_LINE: f32 = 32.0;
 
 #[cfg(test)]
 pub(in crate::app) fn sidebar_layout(rect: Rect, row_count: usize, first: usize) -> SidebarLayout {
-    sidebar_layout_with(rect, row_count, first, false, SidebarMetrics::default())
+    sidebar_layout_with(
+        rect,
+        row_count,
+        first,
+        false,
+        SidebarMetrics::default(),
+        &|_| None,
+    )
 }
 
 /// Reserve the activity viewport based on window height so the divider stays in place as
 /// workspaces and agents are added, removed, or collapsed.
+///
+/// A list longer than its window keeps one slot for the workspace that owns the first scrolled
+/// row (`owner` maps a row to it), so tabs and panes never lose their workspace. `visible` is
+/// then the number of rows that scroll, one less than the slots.
 pub(in crate::app) fn sidebar_layout_with(
     rect: Rect,
     row_count: usize,
     first: usize,
     show_activity: bool,
     metrics: SidebarMetrics,
+    owner: &dyn Fn(usize) -> Option<usize>,
 ) -> SidebarLayout {
     let [x, y, w, h] = rect;
     let pad = metrics.padding;
@@ -91,10 +103,20 @@ pub(in crate::app) fn sidebar_layout_with(
     };
     let act_h = activity_lines * ACT_LINE;
     let act_top = bottom - act_h;
-    let visible = ((act_top - gap - rows_top) / pitch).floor().max(0.0) as usize;
+    let slots = ((act_top - gap - rows_top) / pitch).floor().max(0.0) as usize;
+    let visible = if row_count > slots {
+        slots.saturating_sub(1).max(1).min(slots)
+    } else {
+        slots
+    };
     let first = first.min(row_count.saturating_sub(visible));
-    let rows = (first..row_count)
-        .take(visible)
+    let pinned = (first > 0 && visible < slots)
+        .then(|| owner(first).filter(|&workspace| workspace < first))
+        .flatten();
+    let indexes = pinned
+        .into_iter()
+        .chain((first..row_count).take(slots - usize::from(pinned.is_some())));
+    let rows = indexes
         .enumerate()
         .map(|(i, index)| {
             (
