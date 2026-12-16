@@ -123,7 +123,7 @@ pub(crate) const SPECS: &[ActionSpec] = &[
         name: "workspace.defaults",
         description: "Set the workspace swatch (#RRGGBB or empty to reset) and the start directory or environment of new shells",
         scope: "control",
-        params: "{workspace, cwd?, env?:object, color?}",
+        params: "{workspace, cwd?, env?:object, color?, config?:bool}",
     },
 ];
 
@@ -178,6 +178,8 @@ struct A {
     pane: Option<String>,
     name: Option<String>,
     color: Option<String>,
+    #[serde(default)]
+    config: bool,
     direction: Option<String>,
     dir: Option<String>,
     icon: Option<String>,
@@ -215,17 +217,19 @@ impl Runtime {
             Ok(out)
         };
         match m {
-            "workspace.list" => Ok(json!(self.model.locked().workspace_summaries())),
+            "workspace.list" => Ok(json!(self.workspace_color_summaries())),
             "workspace.get" => {
                 let id = need(a.workspace, "workspace")?;
                 let model = self.model.locked();
-                let w = model
+                let mut workspace = model
                     .workspace_summaries()
                     .into_iter()
                     .find(|w| w["workspace"] == id.as_str())
                     .ok_or_else(|| err("not_found", format!("no workspace {id}")))?;
                 let tabs = model.tab_summaries(Some(&id)).map_err(le)?;
-                Ok(json!({"workspace": w, "tabs": tabs}))
+                drop(model);
+                self.apply_workspace_color_view(std::slice::from_mut(&mut workspace));
+                Ok(json!({"workspace": workspace, "tabs": tabs}))
             }
             "workspace.rename" => {
                 let (id, name) = (need(a.workspace, "workspace")?, need(a.name, "name")?);
@@ -340,7 +344,7 @@ impl Runtime {
                             .to_string()
                     };
                 let mut rows = Vec::new();
-                for w in self.model.locked().workspace_summaries() {
+                for w in self.workspace_color_summaries() {
                     let name = w["name"].as_str().unwrap_or("");
                     let tabs = w["tabs"].as_u64().unwrap_or(0) as usize;
                     rows.push(json!({"kind": "workspace", "id": w["workspace"], "text": fill(name, "", tabs, "workspace", "local"),
@@ -475,6 +479,29 @@ impl Runtime {
                         ));
                     }
                 }
+                let _config_gate = if a.config {
+                    use crate::userconfig_edit::{WORKSPACE_COLORS, gate};
+                    let color = a
+                        .color
+                        .as_ref()
+                        .filter(|_| a.cwd.is_none() && a.env.is_none())
+                        .ok_or_else(|| {
+                            err(
+                                "invalid_params",
+                                "config:true saves a workspace colour only",
+                            )
+                        })?;
+                    let gate = gate();
+                    let name = self.model.locked().ws_mut(&id).map_err(le)?.name.clone();
+                    self.edit_toml(
+                        WORKSPACE_COLORS,
+                        &name,
+                        (!color.is_empty()).then(|| toml_edit::value(color.as_str())),
+                    )?;
+                    Some(gate)
+                } else {
+                    None
+                };
                 let mut model = self.model.locked();
                 let w = model.ws_mut(&id).map_err(le)?;
                 if a.cwd.is_some() {
@@ -491,6 +518,12 @@ impl Runtime {
             }
             other => Err(err("unknown_method", format!("no action {other}"))),
         }
+    }
+
+    fn workspace_color_summaries(&self) -> Vec<Value> {
+        let mut summaries = self.model.locked().workspace_summaries();
+        self.apply_workspace_color_view(&mut summaries);
+        summaries
     }
 
     /// What each pane's header shows, and why.

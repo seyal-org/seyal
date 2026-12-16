@@ -849,6 +849,8 @@ struct Set {
     key: String,
     value: Value,
     client: Option<String>,
+    #[serde(default)]
+    config: bool,
 }
 #[derive(Deserialize, Default)]
 struct Query {
@@ -867,6 +869,8 @@ struct Reset {
     all: bool,
     client: Option<String>,
     #[serde(default)]
+    config: bool,
+    #[serde(default)]
     confirm: bool,
 }
 
@@ -878,13 +882,26 @@ fn row(d: &Def, s: &Settings, client: Option<&str>) -> Value {
     let (value, source) = s.get_for(d.key, client).unwrap_or((json!(null), "default"));
     let section = d.key.split('.').next().unwrap_or("");
     json!({"key": d.key, "value": value, "default": (d.default)(), "description": d.description,
-        "section": section, "scope": scope_of(d.key), "source": source,
+        "section": section, "scope": scope_of(d.key), "source": source, "portable": scope_of(d.key) == "client",
         "changed": value != (d.default)(), "deep_link": format!("settings:{}", d.key),
         "type": match d.kind { Kind::Bool => json!("bool"), Kind::Int(a, b) => json!({"int": [a, b]}), Kind::Text | Kind::Color | Kind::ColorPalette => json!("text"), Kind::Choice(c) => json!({"choice": c}) }})
 }
 
 fn self_get(st: &Settings, key: &str) -> Value {
     st.get(key).unwrap_or(Value::Null)
+}
+
+fn portable_key<'a>(
+    key: &'a str,
+    client: Option<&str>,
+) -> Result<(&'a str, &'a str), crate::proto::ErrorBody> {
+    if client.is_some() || scope_of(key) != "client" {
+        return Err(err(
+            "invalid_params",
+            "config:true saves a visual setting for all clients; omit client",
+        ));
+    }
+    Ok(key.split_once('.').expect("registered visual setting"))
 }
 
 impl Runtime {
@@ -994,6 +1011,19 @@ impl Runtime {
                         "mcp.grant is the user's opt-in; changing it needs scope approve",
                     ));
                 }
+                let _config_gate = if a.config {
+                    let (section, key) = portable_key(d.key, a.client.as_deref())?;
+                    let gate = crate::userconfig_edit::gate();
+                    crate::runtime::refuse_if_handed_off(&self.settings.locked().store.frozen)?;
+                    self.edit_toml(
+                        section,
+                        key,
+                        Some(crate::userconfig_edit::setting_value(&a.value)),
+                    )?;
+                    Some(gate)
+                } else {
+                    None
+                };
                 let seq = {
                     let mut s = self.settings.locked();
                     crate::runtime::refuse_if_handed_off(&s.store.frozen)?;
@@ -1081,6 +1111,21 @@ impl Runtime {
                         ),
                     ));
                 }
+                let _config_gate = if a.config {
+                    let [full_key] = keys.as_slice() else {
+                        return Err(err(
+                            "invalid_params",
+                            "config:true resets one visual setting at a time",
+                        ));
+                    };
+                    let (section, key) = portable_key(full_key, a.client.as_deref())?;
+                    let gate = crate::userconfig_edit::gate();
+                    crate::runtime::refuse_if_handed_off(&self.settings.locked().store.frozen)?;
+                    self.edit_toml(section, key, None)?;
+                    Some(gate)
+                } else {
+                    None
+                };
                 let seq = {
                     let mut s = self.settings.locked();
                     crate::runtime::refuse_if_handed_off(&s.store.frozen)?;

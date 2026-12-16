@@ -38,6 +38,7 @@ pub struct Parsed {
     /// key -> (value, line)
     pub values: BTreeMap<String, (Value, usize)>,
     pub keys: Vec<FileKey>,
+    pub workspace_colors: BTreeMap<String, String>,
     pub problems: Vec<Problem>,
     /// Nothing may be applied (a syntax error, or a legacy file with any problem).
     pub fatal: bool,
@@ -84,6 +85,7 @@ pub(crate) fn parse(text: &str) -> Parsed {
     let mut out = Parsed {
         values: BTreeMap::new(),
         keys: vec![],
+        workspace_colors: BTreeMap::new(),
         problems: vec![],
         fatal: false,
     };

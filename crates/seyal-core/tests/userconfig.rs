@@ -181,3 +181,126 @@ fn theme_setting_auto_follows_shell_applies_none_and_explicit_choices_win() {
         (json!("file"), json!([1, 2, 3]))
     );
 }
+
+#[test]
+fn portable_settings_and_named_swatches_preserve_a_symlinked_toml() {
+    use std::{fs, os::unix::fs::symlink, path::PathBuf};
+
+    let (r, d) = setup("portable");
+    let path = ok(&r, "config.path", json!({}))["path"]
+        .as_str()
+        .map(PathBuf::from)
+        .unwrap();
+    assert!(path.starts_with(common::root()));
+    let target = d.join("preferences.toml");
+    fs::write(&target, "# Dotfiles\nversion = 1\n[ui]\nappearance = 'dark' # keep this\n[term]\nfont_size = 18\n[keys]\nsplit_right = \"cmd+d\"\n").unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    symlink(&target, &path).unwrap();
+    ok(&r, "config.reload_if_changed", json!({}));
+    ok(
+        &r,
+        "settings.set",
+        json!({"key":"term.font_size","value":20}),
+    );
+    ok(
+        &r,
+        "settings.set",
+        json!({"key":"ui.appearance","value":"light","config":true}),
+    );
+    assert_eq!(fs::read_link(&path).unwrap(), target);
+    let saved = fs::read_to_string(&target).unwrap();
+    assert!(saved.contains("# Dotfiles"));
+    assert!(saved.contains(r#"appearance = "light" # keep this"#));
+    assert!(saved.contains("font_size = 18"));
+    assert!(saved.contains(r#"split_right = "cmd+d""#));
+    assert_eq!(
+        ok(&r, "config.reload_if_changed", json!({}))["changed"],
+        false
+    );
+    assert_eq!(
+        ok(&r, "settings.get", json!({"key":"term.font_size"}))["value"],
+        20
+    );
+    assert_eq!(
+        ok(&r, "settings.get", json!({"key":"ui.appearance"}))["value"],
+        "light"
+    );
+
+    let name = "Frontend.v2";
+    let one = ok(&r, "workspace.create", json!({"name":name}))["workspace"].clone();
+    ok(
+        &r,
+        "workspace.defaults",
+        json!({"workspace":one,"color":"#123456","config":true}),
+    );
+    let other = Runtime::with_state(Some(d.join("another-state").join("layout.json")));
+    ok(&other, "config.reload", json!({}));
+    let two = ok(&other, "workspace.create", json!({"name":name}))["workspace"].clone();
+    assert_eq!(
+        ok(&other, "workspace.get", json!({"workspace":two}))["workspace"]["color"],
+        "#123456"
+    );
+    assert_eq!(
+        ok(&other, "layout.get", json!({}))["model"]["workspaces"][0]["color"],
+        "#123456"
+    );
+    assert_eq!(
+        ok(&other, "config.check", json!({}))["workspace_colors"][name],
+        "#123456"
+    );
+
+    ok(
+        &r,
+        "workspace.defaults",
+        json!({"workspace":one,"color":"","config":true}),
+    );
+    ok(&other, "config.reload", json!({}));
+    assert!(ok(&other, "workspace.get", json!({"workspace":two}))["workspace"]["color"].is_null());
+    ok(
+        &r,
+        "settings.reset",
+        json!({"key":"ui.appearance","config":true}),
+    );
+    assert_eq!(
+        ok(&r, "settings.get", json!({"key":"ui.appearance"}))["value"],
+        "system"
+    );
+    assert!(
+        !fs::read_to_string(&target)
+            .unwrap()
+            .contains("appearance =")
+    );
+    assert_eq!(
+        r.call(
+            "settings.set",
+            json!({"key":"ui.appearance","value":"dark","client":"local","config":true})
+        )
+        .unwrap_err()
+        .code,
+        "invalid_params"
+    );
+    assert_eq!(
+        r.call(
+            "settings.set",
+            json!({"key":"mcp.grant","value":false,"config":true})
+        )
+        .unwrap_err()
+        .code,
+        "invalid_params"
+    );
+    fs::write(&target, "[ui\n").unwrap();
+    assert_eq!(
+        r.call(
+            "settings.set",
+            json!({"key":"ui.appearance","value":"dark","config":true})
+        )
+        .unwrap_err()
+        .code,
+        "invalid_params"
+    );
+    assert_eq!(
+        ok(&r, "settings.get", json!({"key":"ui.appearance"}))["value"],
+        "system"
+    );
+    assert_eq!(fs::read_to_string(&target).unwrap(), "[ui\n");
+}

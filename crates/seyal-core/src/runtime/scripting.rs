@@ -67,6 +67,8 @@ pub struct State {
     pub(crate) captures: Mutex<HashMap<String, capture::Active>>,
     /// setting key -> (file, line) for values the config file set.
     pub(crate) config_keys: crate::lockrank::Ranked<BTreeMap<String, (String, usize)>>,
+    /// Name-based workspace swatches from the active TOML.
+    pub(crate) workspace_colors: Mutex<BTreeMap<String, String>>,
     /// (path, mtime ns, length, inode) of the config file last read by `config.reload_if_changed`.
     pub(crate) config_stamp: Mutex<Option<(String, u128, u64, u64)>>,
     /// Problems found by the latest config reload (`config.issues`).
@@ -81,7 +83,7 @@ impl State {
         let mut out = vec![];
         crate::unpoison!(out, "buffers" => self.buffers, "copy_modes" => self.modes,
             "recorders" => self.recorders, "captures" => self.captures,
-            "config_keys" => self.config_keys, "config_issues" => self.config_issues, "shutdown" => self.shutdown);
+            "config_keys" => self.config_keys, "workspace_colors" => self.workspace_colors, "config_issues" => self.config_issues, "shutdown" => self.shutdown);
         out
     }
 
@@ -97,6 +99,7 @@ impl State {
                 crate::lockrank::rank::CONFIG_KEYS,
                 "sx.config_keys",
             ),
+            workspace_colors: Mutex::default(),
             config_stamp: Mutex::default(),
             config_issues: Mutex::default(),
             started: Instant::now(),

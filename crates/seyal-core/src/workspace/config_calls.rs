@@ -127,6 +127,71 @@ impl Runtime {
             .collect();
     }
 
+    pub(crate) fn edit_toml(
+        &self,
+        section: &str,
+        key: &str,
+        value: Option<toml_edit::Item>,
+    ) -> Result<(), ErrorBody> {
+        if !crate::access::current().has("approve") {
+            return Err(err(
+                "denied",
+                "writing the user's TOML preferences needs scope approve",
+            ));
+        }
+        let (path, _) = self.config_path(&json!({}))?;
+        if !crate::userconfig::is_toml(&path) {
+            return Err(err(
+                "invalid_params",
+                "the active config.conf is legacy; migrate it to config.toml before saving appearance preferences",
+            ));
+        }
+        use crate::userconfig_edit::{stamp, write};
+        let before = stamp(&path);
+        let parsed = write(&path, section, key, value)?;
+        if before.is_some() {
+            let mut loaded = self.sx.config_stamp.locked();
+            if *loaded == before {
+                // This was a targeted edit to the loaded file. A watcher reload would
+                // reapply unrelated TOML keys over their in-memory overrides.
+                *loaded = stamp(&path);
+            }
+        }
+        if section == crate::userconfig_edit::WORKSPACE_COLORS {
+            self.apply_workspace_colors(parsed.workspace_colors);
+        } else {
+            let full_key = format!("{section}.{key}");
+            let mut keys = self.sx.config_keys.locked();
+            if let Some((_, line)) = parsed.values.get(&full_key) {
+                keys.insert(full_key, (path.display().to_string(), *line));
+            } else {
+                keys.remove(&full_key);
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_workspace_colors(&self, colors: BTreeMap<String, String>) {
+        let mut current = self.sx.workspace_colors.locked();
+        if *current != colors {
+            *current = colors;
+            drop(current);
+            self.emit("workspace.changed", json!({"action": "config.reload"}));
+        }
+    }
+
+    pub(crate) fn apply_workspace_color_view(&self, rows: &mut [Value]) {
+        let colors = self.sx.workspace_colors.locked();
+        if colors.is_empty() {
+            return;
+        }
+        for row in rows {
+            if let Some(color) = row["name"].as_str().and_then(|name| colors.get(name)) {
+                row["color"] = json!(color);
+            }
+        }
+    }
+
     pub(crate) fn config_call(self: &Arc<Self>, m: &str, p: &Value) -> CallResult {
         let parse = |t: &str, toml: bool| {
             if toml {
@@ -188,6 +253,7 @@ impl Runtime {
                 Ok(
                     json!({"ok": r.problems.is_empty(), "source": src, "errors": r.problems.iter().map(|x| x.json()).collect::<Vec<_>>(),
                     "values": r.values.iter().map(|(k, (v, l))| (k.clone(), json!({"value": v, "line": l}))).collect::<BTreeMap<_, _>>(),
+                    "workspace_colors": r.workspace_colors,
                     "keys": r.keys.iter().map(|k| json!({"name": k.name, "chord": k.chord, "action": k.action, "line": k.line})).collect::<Vec<_>>()}),
                 )
             }
@@ -225,13 +291,16 @@ impl Runtime {
                     .collect();
                 let (path, _) = self.config_path(&json!({}))?;
                 let only = p["changed"] == true;
+                let workspace_colors = self.sx.workspace_colors.locked().clone();
                 Ok(
-                    json!({"path": path.display().to_string(), "settings": rows.into_iter().filter(|r| !only || r["source"] != "default").collect::<Vec<_>>(), "keys": keys}),
+                    json!({"path": path.display().to_string(), "settings": rows.into_iter().filter(|r| !only || r["source"] != "default").collect::<Vec<_>>(), "keys": keys, "workspace_colors": workspace_colors}),
                 )
             }
             "config.reload" => {
+                let _gate = crate::userconfig_edit::gate();
                 let Some((t, src, toml)) = self.config_text(p)? else {
                     self.remember_issues("", &[]);
+                    self.apply_workspace_colors(BTreeMap::new());
                     return Ok(json!({"applied": false, "missing": true, "changed": [],
                         "note": "no config file; defaults apply"}));
                 };
@@ -270,6 +339,7 @@ impl Runtime {
                     .keys
                     .locked()
                     .set_config(&entries, &self.key_prefixes());
+                self.apply_workspace_colors(r.workspace_colors);
                 self.emit("keys.changed", json!({"action": "config.reload"}));
                 self.emit(
                     "config.reloaded",
@@ -278,7 +348,6 @@ impl Runtime {
                 Ok(json!({"applied": true, "source": src, "changed": changed, "errors": errors}))
             }
             "config.reload_if_changed" => {
-                use std::os::unix::fs::MetadataExt;
                 let (wanted, default) = self.config_path(p)?;
                 if !wanted.exists() {
                     return Ok(json!({"changed": false, "applied": false, "missing": true}));
@@ -288,16 +357,8 @@ impl Runtime {
                 } else {
                     self.authorize_read(&wanted.to_string_lossy())?
                 };
-                let stamp = match std::fs::metadata(&path) {
-                    Ok(m) => (
-                        path.display().to_string(),
-                        m.mtime() as u128 * 1_000_000_000 + m.mtime_nsec() as u128,
-                        m.len(),
-                        m.ino(),
-                    ),
-                    Err(_) => {
-                        return Ok(json!({"changed": false, "applied": false, "missing": true}));
-                    }
+                let Some(stamp) = crate::userconfig_edit::stamp(&path) else {
+                    return Ok(json!({"changed": false, "applied": false, "missing": true}));
                 };
                 if self.sx.config_stamp.locked().as_ref() == Some(&stamp) {
                     return Ok(json!({"changed": false, "applied": false}));

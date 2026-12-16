@@ -1,0 +1,207 @@
+//! Explicit preference edits keep the user's TOML and its comments in place.
+
+use std::{
+    fs,
+    io::{self, Read},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard},
+};
+
+use serde_json::Value;
+use toml_edit::{DocumentMut, Item, TableLike, value};
+
+use crate::{proto::ErrorBody, runtime::err, workspace::config};
+
+pub(crate) const WORKSPACE_COLORS: &str = "workspace_colors";
+
+/// Keep a reload from applying an older snapshot after a live preference edit.
+pub(crate) fn gate() -> MutexGuard<'static, ()> {
+    static GATE: Mutex<()> = Mutex::new(());
+    GATE.lock().unwrap_or_else(crate::sync::recover)
+}
+
+fn resolve(path: &Path) -> io::Result<PathBuf> {
+    match fs::symlink_metadata(path) {
+        // Preserve a dotfile symlink when the atomic write replaces its target.
+        Ok(_) => path.canonicalize(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let Some((parent, file)) = path.parent().zip(path.file_name()) else {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "missing config filename",
+                ));
+            };
+            crate::private::create_dir(parent)?;
+            Ok(parent.canonicalize()?.join(file))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn read(path: &Path) -> io::Result<(String, u32)> {
+    let file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((String::new(), 0o600)),
+        Err(e) => return Err(e),
+    };
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() > config::MAX_BYTES as u64 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "config must be a regular file of at most 64 KiB",
+        ));
+    }
+    let mut text = String::new();
+    file.take(config::MAX_BYTES as u64 + 1)
+        .read_to_string(&mut text)?;
+    if text.len() > config::MAX_BYTES {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "config exceeds 64 KiB",
+        ));
+    }
+    Ok((text, meta.permissions().mode() & 0o777))
+}
+
+fn replace(table: &mut dyn TableLike, key: &str, update: Option<Item>) {
+    match update {
+        None => {
+            table.remove(key);
+        }
+        Some(mut item) => {
+            if let Some(old) = table.get_mut(key) {
+                if let (Some(old_value), Some(new_value)) = (old.as_value(), item.as_value_mut()) {
+                    *new_value.decor_mut() = old_value.decor().clone();
+                }
+                *old = item;
+            } else {
+                table.insert(key, item);
+            }
+        }
+    }
+}
+
+pub(crate) fn setting_value(input: &Value) -> Item {
+    match input {
+        Value::Bool(boolean) => value(*boolean),
+        Value::Number(number) => value(number.as_i64().expect("validated integer setting")),
+        Value::String(text) => value(text.as_str()),
+        _ => unreachable!("validated TOML setting"),
+    }
+}
+
+pub(crate) fn stamp(path: &Path) -> Option<(String, u128, u64, u64)> {
+    let meta = fs::metadata(path).ok()?;
+    Some((
+        path.display().to_string(),
+        meta.mtime() as u128 * 1_000_000_000 + meta.mtime_nsec() as u128,
+        meta.len(),
+        meta.ino(),
+    ))
+}
+
+pub(crate) fn write(
+    path: &Path,
+    section: &str,
+    key: &str,
+    update: Option<Item>,
+) -> Result<config::Parsed, ErrorBody> {
+    let io_error = |e: io::Error| err("io", format!("{}: {e}", path.display()));
+    let target = resolve(path).map_err(io_error)?;
+    // The separate lock stays on the same inode when the TOML file is replaced. Distinct state
+    // directories can share this config, including through symlinks.
+    let mut lock_name = std::ffi::OsString::from(".");
+    lock_name.push(target.file_name().expect("resolved config filename"));
+    lock_name.push(".seyal-lock");
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(target.with_file_name(lock_name))
+        .map_err(io_error)?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) => {
+            return Err(err(
+                "busy",
+                "the TOML file is being edited by another Seyal process",
+            ));
+        }
+        Err(fs::TryLockError::Error(error)) => return Err(io_error(error)),
+    }
+    let (source, mode) = read(&target).map_err(io_error)?;
+    let mut document: DocumentMut = source
+        .parse()
+        .map_err(|e| err("invalid_params", format!("{}: {e}", path.display())))?;
+    let previous = crate::userconfig::parse(&source);
+    if previous.fatal {
+        return Err(err(
+            "invalid_params",
+            "the TOML file contains a syntax or version error",
+        ));
+    }
+    if source.is_empty() && update.is_some() {
+        document["version"] = value(config::VERSION);
+    }
+    if section != WORKSPACE_COLORS {
+        // A literal dotted key at the top level is already understood by the config reader.
+        let dotted = format!("{section}.{key}");
+        if document.contains_key(&dotted) {
+            if document
+                .get(section)
+                .and_then(Item::as_table_like)
+                .is_some_and(|table| table.contains_key(key))
+            {
+                return Err(err(
+                    "invalid_params",
+                    format!("config defines {section}.{key} more than once"),
+                ));
+            }
+            replace(document.as_table_mut(), &dotted, update);
+            return commit(path, &target, &source, mode, document);
+        }
+    }
+    if document.contains_key(section) || update.is_some() {
+        if !document.contains_key(section) {
+            document[section] = Item::Table(toml_edit::Table::new());
+        }
+        let table = document[section]
+            .as_table_like_mut()
+            .ok_or_else(|| err("invalid_params", format!("{section} must be a TOML table")))?;
+        replace(table, key, update);
+    }
+    commit(path, &target, &source, mode, document)
+}
+
+fn commit(
+    path: &Path,
+    target: &Path,
+    source: &str,
+    mode: u32,
+    document: DocumentMut,
+) -> Result<config::Parsed, ErrorBody> {
+    let text = document.to_string();
+    let parsed = crate::userconfig::parse(&text);
+    if parsed.fatal {
+        return Err(err(
+            "invalid_params",
+            "the updated TOML exceeds 64 KiB or is invalid",
+        ));
+    }
+    if text != source {
+        let io_error = |e: io::Error| err("io", format!("{}: {e}", path.display()));
+        if resolve(path).map_err(io_error)? != target || read(target).map_err(io_error)?.0 != source
+        {
+            return Err(err("busy", "the TOML file changed during the edit; retry"));
+        }
+        crate::private::write_durable_mode(target, text.as_bytes(), mode).map_err(io_error)?;
+    }
+    Ok(parsed)
+}
