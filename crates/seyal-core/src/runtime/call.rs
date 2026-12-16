@@ -581,6 +581,7 @@ impl Runtime {
             }
             m if crate::layout_api::handles(m) => self.layout_ext_call(m, p),
             m if crate::activity::handles(m) => self.activity_call(m, p),
+            m if crate::timeline::handles(m) => self.timeline_call(m, p),
             m if crate::panel_api::handles(m) => self.panel_call(m, p),
             m if crate::termnav::handles(m) => self.termnav_call(m, p),
             m if crate::browser::handles(m) => self.browser_call(m, p),

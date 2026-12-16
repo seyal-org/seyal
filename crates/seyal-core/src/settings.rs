@@ -25,9 +25,34 @@ pub struct Def {
     pub description: &'static str,
 }
 
-/// Settings only a person may change: the MCP grant, and the two that let Seyal contact a host on
-/// its own (the update check and where it asks). A caller without `approve` cannot set them.
-const CONSENT_KEYS: [&str; 3] = ["mcp.grant", "update.auto_check", "update.release_source"];
+/// Settings only a person may change: the MCP grant; the two that let Seyal contact a host on its
+/// own (the update check and where it asks); and every `timeline.*` key, because each changes
+/// what is recorded or how long it is kept (turning snapshots on exposes past screens, turning
+/// anything off or shrinking the age erases records). A caller without `approve` cannot set or
+/// reset them.
+const CONSENT_KEYS: [&str; 10] = [
+    "mcp.grant",
+    "update.auto_check",
+    "update.release_source",
+    "timeline.states",
+    "timeline.snapshots",
+    "timeline.scope",
+    "timeline.snapshot_interval_secs",
+    "timeline.pane_bytes",
+    "timeline.total_bytes",
+    "timeline.max_age_mins",
+];
+
+/// Refuses a consent key to a caller without `approve`.
+pub(crate) fn require_consent(key: &str) -> Result<(), crate::proto::ErrorBody> {
+    if CONSENT_KEYS.contains(&key) && !crate::access::current().has("approve") {
+        return Err(err(
+            "denied",
+            format!("{key} is the user's opt-in; changing it needs scope approve"),
+        ));
+    }
+    Ok(())
+}
 
 pub const DEFS: &[Def] = &[
     Def {
@@ -595,6 +620,48 @@ pub const DEFS: &[Def] = &[
         description: "Automation waits this long after a person last typed",
     },
     Def {
+        key: "timeline.states",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Record each pane's state changes (working, needs you, failed, done, idle, background with an agent's reported wait, unknown when the header shows none) in memory for pane.timeline; no screen content, nothing is written to disk",
+    },
+    Def {
+        key: "timeline.snapshots",
+        kind: Kind::Bool,
+        default: || json!(false),
+        description: "Opt in: also keep masked screen snapshots in memory (never on disk, empty after a restart) for pane.snapshot_at, readable by any caller allowed to read the pane for as long as timeline.max_age_mins; taken at state changes, at exit and at most every snapshot_interval_secs while the screen changes",
+    },
+    Def {
+        key: "timeline.scope",
+        kind: Kind::Choice(&["agents", "all"]),
+        default: || json!("agents"),
+        description: "Which panes the timeline records: those with an agent, or every pane",
+    },
+    Def {
+        key: "timeline.snapshot_interval_secs",
+        kind: Kind::Int(2, 300),
+        default: || json!(10),
+        description: "Fewest seconds between two interval snapshots of one pane",
+    },
+    Def {
+        key: "timeline.pane_bytes",
+        kind: Kind::Int(65_536, 268_435_456),
+        default: || json!(4_194_304),
+        description: "Most memory one pane's timeline may use in bytes, counting the last screen it holds (estimated) and its state segments; the oldest snapshots go first",
+    },
+    Def {
+        key: "timeline.total_bytes",
+        kind: Kind::Int(262_144, 2_147_483_648),
+        default: || json!(33_554_432),
+        description: "Most memory all timelines together may use in bytes, counted the same way; the oldest snapshots go first, then held screens, then old segments (each pane keeps one)",
+    },
+    Def {
+        key: "timeline.max_age_mins",
+        kind: Kind::Int(1, 1440),
+        default: || json!(60),
+        description: "Minutes a state segment or snapshot is kept",
+    },
+    Def {
         key: "term.bell",
         kind: Kind::Choice(&["visual", "audio", "both", "none"]),
         default: || json!("visual"),
@@ -952,6 +1019,15 @@ fn portable_key<'a>(
 }
 
 impl Runtime {
+    /// For `privacy.delete {what:["settings"]}`, which resets every stored value: each consent
+    /// key with a stored value is checked as `settings.reset` would, before anything is deleted.
+    pub(crate) fn require_consent_for_stored_settings(
+        &self,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        let stored: Vec<String> = self.settings.locked().values.keys().cloned().collect();
+        stored.iter().try_for_each(|k| require_consent(k))
+    }
+
     pub(crate) fn settings_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
         match method {
             "settings.list" => {
@@ -1052,15 +1128,7 @@ impl Runtime {
                 validate(d, &a.value).map_err(|e| err("invalid_params", e))?;
                 // Consent switches are a person's: a caller without `approve` (every profile and
                 // token) cannot turn one on, whatever else it may do to settings.
-                if CONSENT_KEYS.contains(&d.key) && !crate::access::current().has("approve") {
-                    return Err(err(
-                        "denied",
-                        format!(
-                            "{} is the user's opt-in; changing it needs scope approve",
-                            d.key
-                        ),
-                    ));
-                }
+                require_consent(d.key)?;
                 let _config_gate = a.config.then(crate::userconfig_edit::gate);
                 let seq = {
                     let mut s = self.settings.locked();
@@ -1149,6 +1217,9 @@ impl Runtime {
                         ));
                     }
                 };
+                for k in &keys {
+                    require_consent(k)?;
+                }
                 if keys.len() > 1 && !a.confirm {
                     return Err(err(
                         "confirmation_required",

@@ -164,6 +164,7 @@ const METADATA_METHODS: &[&str] = &[
     "workspace.get",
     "handoff.verify",
     "pane.titles",
+    "pane.timeline",
     "resource.sessions",
     "job.log",
 ];
@@ -193,6 +194,7 @@ const SCREEN_METHODS: &[&str] = &[
     "checkpoint.diff",
     "compat.read",
     "history.get",
+    "pane.snapshot_at",
     "thread.get",
     "handoff.snapshot",
     "review.summary",
