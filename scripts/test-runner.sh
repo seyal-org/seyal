@@ -48,7 +48,9 @@ stop_ours() {
 }
 trap 'stop_ours; exit 130' INT TERM # the EXIT trap above then removes the root
 rc=0
-HOME="$root/h" TMPDIR="$root" SEYAL_TEST_ROOT="$root" XDG_RUNTIME_DIR="$root/run" XDG_DATA_HOME="$root/data" \
+# ZDOTDIR is where zsh looks for its startup files instead of HOME, so an inherited one would
+# make a shell started by a test read the caller's real configuration. It follows HOME here.
+HOME="$root/h" ZDOTDIR="$root/h" TMPDIR="$root" SEYAL_TEST_ROOT="$root" XDG_RUNTIME_DIR="$root/run" XDG_DATA_HOME="$root/data" \
 XDG_STATE_HOME="$root/state" XDG_CONFIG_HOME="$root/cfg" XDG_CACHE_HOME="$root/cache" \
 SEYAL_STATE_DIR="$root/state" SEYAL_SOCKET="$root/run/core.sock" \
     "$@" || rc=$?
