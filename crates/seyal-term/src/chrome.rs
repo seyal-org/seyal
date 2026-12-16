@@ -1,7 +1,7 @@
 use super::{
     App, Overlay, PaneView, Value, active_workspace_tabs,
     appearance::{HeaderDensity, PaneSignals, Status},
-    gpu::{UiColor, UiScene, UiShape, UiText},
+    gpu::{Motion, UiColor, UiScene, UiShape, UiText},
     scene::{
         HEADER_HEIGHT, PANE_CONTROL_COUNT, PANE_CONTROL_SIZE, Point, Rect, TITLE_HEIGHT, contains,
         pane_control_columns,
@@ -698,6 +698,53 @@ pub(super) fn header_tooltip(
     );
 }
 
+/// A soft ring just inside a pane's edge for a pane that needs you or failed, when full pane
+/// signals are on. Inside, because the gap between panes leaves no room outside. The one that
+/// needs you pulses (on the GPU, within the motion budget); a failure holds still. Drawn after
+/// the card and header so it lies over their fills.
+pub(super) fn signal_halo(
+    scene: &mut UiScene,
+    app: &App,
+    card: Rect,
+    status: Option<Status>,
+    colors: ChromeColors,
+) {
+    let signals = app.appearance.signals;
+    let (state, wanted) = match status {
+        Some(Status::AwaitingInput | Status::Approval) => (Status::AwaitingInput, Motion::Pulse),
+        Some(Status::Failed) => (Status::Failed, Motion::None),
+        _ => return,
+    };
+    if signals != PaneSignals::Full || card[2] <= 0.0 || card[3] <= 0.0 {
+        return;
+    }
+    let mut ring = colors.status_color(state);
+    ring[3] = 120;
+    let inset = colors.metrics.border * 2.0;
+    let width = 2.0;
+    if card[2] <= 2.0 * (inset + width) || card[3] <= 2.0 * (inset + width) {
+        return;
+    }
+    scene.shape(UiShape {
+        rect: [
+            card[0] + inset,
+            card[1] + inset,
+            card[2] - 2.0 * inset,
+            card[3] - 2.0 * inset,
+        ],
+        fill: NONE,
+        border: ring,
+        border_width: Some(width),
+        radii: [(colors.metrics.pane_radius - inset).max(0.0); 4],
+        motion: if wanted == Motion::None {
+            Motion::None
+        } else {
+            app.signal_motion(signals, wanted)
+        },
+        ..Default::default()
+    });
+}
+
 pub(super) fn card(
     scene: &mut UiScene,
     bounds: Rect,
@@ -757,15 +804,21 @@ pub(super) fn header(
         radii: [radius, radius, 0.0, 0.0],
         ..Default::default()
     });
-    if signals == PaneSignals::Quiet
+    if signals != PaneSignals::Classic
         && matches!(shown_status, Some(Status::Working | Status::Running))
     {
-        // A static line while the program works: it says "busy" without drawing the eye.
+        // A line while the program works: it says "busy" without drawing the eye. Full signals
+        // sweep a light along a working agent's line (on the GPU); otherwise it is still.
         let line = shown_status.unwrap_or(Status::Working);
         scene.shape(UiShape {
             rect: [x + border, y + border, w - 2.0 * border, 2.0],
             fill: colors.status_color(line),
             radii: [radius, radius, 0.0, 0.0],
+            motion: if line == Status::Working {
+                app.signal_motion(signals, Motion::Sweep)
+            } else {
+                Motion::None
+            },
             ..Default::default()
         });
     }
@@ -1196,6 +1249,7 @@ mod tests {
 #[cfg(test)]
 mod status_chip_tests {
     use super::*;
+    use seyal_core::runtime::Runtime;
 
     #[test]
     fn every_status_has_a_distinct_non_colour_cue() {
@@ -1261,5 +1315,34 @@ mod status_chip_tests {
             colors,
         );
         assert!(!short.texts().iter().any(|t| t.text == "Failed"));
+    }
+
+    #[test]
+    fn the_signal_ring_lies_inside_the_card_and_only_for_full_signals() {
+        let mut app = App::with_runtime(None, Runtime::new());
+        let colors = crate::app::appearance::Appearance::default().colors(true, false);
+        let card = [100.0, 50.0, 200.0, 120.0];
+        let mut count = |signals: PaneSignals, status: Status| {
+            app.appearance.signals = signals;
+            let mut scene = UiScene::default();
+            signal_halo(&mut scene, &app, card, Some(status), colors);
+            scene
+                .shapes()
+                .into_iter()
+                .map(|s| s.rect)
+                .collect::<Vec<_>>()
+        };
+        for signals in [PaneSignals::Classic, PaneSignals::Quiet] {
+            assert!(count(signals, Status::Failed).is_empty());
+        }
+        assert!(count(PaneSignals::Full, Status::Working).is_empty());
+        let rects = count(PaneSignals::Full, Status::Failed);
+        assert_eq!(rects.len(), 1);
+        let [x, y, w, h] = rects[0];
+        assert!(x >= card[0] && y >= card[1], "starts inside the card");
+        assert!(
+            x + w <= card[0] + card[2] && y + h <= card[1] + card[3],
+            "ends inside it"
+        );
     }
 }

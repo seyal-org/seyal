@@ -43,7 +43,7 @@ pub(super) const POPOVER_TRAVEL: f32 = 10.0;
 pub(crate) use images_gpu::{ImageDraw, ImageKey};
 use images_gpu::{ImagePainter, TEXTURE_CACHE_BYTES};
 use ui_gpu::UiRenderer;
-pub(crate) use ui_gpu::{UiColor, UiRect, UiScene, UiShape, UiText};
+pub(crate) use ui_gpu::{Motion, UiColor, UiRect, UiScene, UiShape, UiText};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -104,6 +104,8 @@ pub(super) struct FrameAnimation {
     pub pane_progress: f32,
     pub popover_progress: f32,
     pub popover_opening: bool,
+    /// Seconds on the looping frame clock that drives signal motion (zero when none runs).
+    pub clock: f32,
 }
 
 /// A font name reduced to letters and digits, so "JetBrainsMono Nerd Font", "jetbrains mono nerd
@@ -823,6 +825,7 @@ impl GpuPainter {
                 pane_progress: 1.0,
                 popover_progress: 1.0,
                 popover_opening: true,
+                clock: 0.0,
             },
         )
     }
@@ -848,7 +851,7 @@ impl GpuPainter {
                     animation.pane_progress.clamp(0.0, 1.0),
                     animation.popover_progress.clamp(0.0, 1.0),
                     if animation.popover_opening { 1.0 } else { 0.0 },
-                    0.0,
+                    animation.clock,
                 ],
             }),
         );

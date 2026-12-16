@@ -381,3 +381,78 @@ fn block_glyphs_follow_the_cell_size_and_the_ui_keeps_baseline_glyphs() {
         "the UI path draws it itself only when the font has no glyph"
     );
 }
+
+/// A sweeping light and a pulse are driven by the frame clock alone: the same scene drawn at
+/// two clock values differs on the GPU, with no change to the scene or a rebuild.
+#[test]
+fn signal_motion_is_driven_by_the_frame_clock_on_the_gpu() {
+    use super::Motion;
+    let (mut painter, _, _) = match pollster::block_on(create_headless()) {
+        Ok(gpu) => gpu,
+        Err(error) => {
+            crate::test_support::skipped(&format!("signal motion GPU test: {error}"));
+            return;
+        }
+    };
+    let size = (100, 40);
+    painter.resize(size.0, size.1, 1.0, 2, 1);
+    let screen = Screen::default();
+    let mut ui = UiScene::default();
+    ui.shape(UiShape {
+        rect: [0.0, 4.0, 100.0, 8.0],
+        fill: [255, 255, 255, 255],
+        motion: Motion::Sweep,
+        ..UiShape::default()
+    });
+    ui.shape(UiShape {
+        rect: [0.0, 20.0, 100.0, 8.0],
+        fill: [255, 255, 255, 255],
+        motion: Motion::Pulse,
+        ..UiShape::default()
+    });
+    painter.set_ui(&ui, 1.0);
+    let mut frame = |clock: f32| {
+        let target = FrameTexture::new(&painter, size, false);
+        painter
+            .render_animated(
+                &target.view,
+                None,
+                &screen,
+                true,
+                FrameAnimation {
+                    cursor_transform: [0.0, 0.0, 1.0, 1.0, 1.0],
+                    pane_progress: 1.0,
+                    popover_progress: 1.0,
+                    popover_opening: true,
+                    clock,
+                },
+            )
+            .unwrap();
+        target
+            .readback(&painter.device, &painter.queue)
+            .unwrap()
+            .pixels()
+            .unwrap()
+    };
+    let at = |rgba: &[u8], x: u32, y: u32| rgba[((y * size.0 + x) * 4) as usize];
+    // Sweep: the light is at the left edge at clock 0 and the middle at clock 1.
+    let start = frame(0.0);
+    let middle = frame(1.0);
+    assert!(
+        at(&start, 3, 8) > at(&start, 50, 8) + 60,
+        "light starts at the left"
+    );
+    assert!(
+        at(&middle, 50, 8) > at(&middle, 3, 8) + 60,
+        "light moves to the middle"
+    );
+    // Pulse: brightest a quarter period in (0.3125 s), dimmest at three quarters.
+    let high = at(&frame(0.3125), 50, 24);
+    let low = at(&frame(0.9375), 50, 24);
+    assert!(
+        high > low + 40,
+        "pulse varies with the clock: {high} vs {low}"
+    );
+    // Same clock, same pixels: nothing else changes the frame.
+    assert_eq!(frame(0.3125), frame(0.3125));
+}
