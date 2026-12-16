@@ -12,19 +12,25 @@ Use the issue and PR for evidence. Update `docs/status.md` only when product sta
 - Modules and bins over new crates. No speculative SDK/web/mobile/plugin packages. Stack (ADR-0001): wgpu + winit custom cell renderer + libghostty-vt. GPUI is not used.
 
 ## Rules
-- The backlog/PRD feature list and the reference products are INSPIRATION, not a spec to copy: Seyal designs each feature natively and coherently (another product is the UI reference for native feel: tabs, splits, floating panes, popover action palette; never copy its code or assets). Prefer a smaller, polished surface over checklist parity.
+- Build an original, coherent native terminal experience. Prioritize real customer workflows and the approved Seyal design over feature-count parity; do not copy another product's interface, code, assets or branding. Keep external product research private. Translate useful lessons into original requirements and verifiable outcomes.
 - No hardcoded assumptions about the user's environment (tool names, wrapper commands, fonts, shells, paths, themes, key bindings): every such list is data — a documented default plus a setting or manifest the user can extend or override, discovered from the system where possible (installed fonts, PATH, Ghostty config). Public users run different tools than the author.
 - Keep ordinary decisions in the PR. Write a short design note only for consequential changes to authority, compatibility or recovery. Preserve existing behavior or explain intentional changes.
 - Preserve real PTY behavior; terminal output, escapes, plugins, remote input are untrusted.
 - Safe Rust; document `unsafe` invariants. Bounded buffers, explicit errors, clean shutdown. Minimal deps; check licenses. No mocks/placeholders in production code.
-- Do not copy proprietary another product code/assets. Respect licenses.
-- Performance target: competitive with Ghostty, another product, another product, Kitty on the same hardware; measure, don't assume.
+- Respect third-party licenses and asset provenance. Only use original or authorized design assets.
+- Performance target: excellent native responsiveness and resource use on matched hardware; measure against the qualified baseline and privately chosen independent benchmarks, don't assume.
 - Pure Rust: no Swift/Objective-C source. Platform APIs only via Rust crates (wgpu, winit, objc2 bindings).
-- Never name other products (competitors, reference projects) in source code, comments, identifiers, config keys, UI strings or tests. Only docs/ADRs may. The `libghostty-vt` dependency name is the sole exception.
+- Do not mention competing or reference products in new tracked design guidance, source code, comments, identifiers, config keys, UI strings, tests, or public issues/PRs. Existing technical dependency names, protocol names and genuine supported integrations remain valid where necessary; do not misrepresent them. Preserve historical evidence rather than silently rewriting it.
 - Animation: renderer-driven, GPU-interpolated, only while active (idle = zero frames), honors reduced-motion setting, never delays PTY I/O or input.
 - Never claim GPU qualification without a hardware adapter; record the blocker and continue.
 - No credentials or personal data in tracked files.
 - Keep domain state private and give each resource one owner. Check dependencies before adding abstractions.
+
+## Product design and visual quality
+
+For user-facing UI, UX, theme, typography, layout, onboarding, or customer website work, use the [Seyal UI design skill](.agents/skills/seyal-ui-design/SKILL.md) in planning, implementation and review. The [approved workspace design](docs/design/approved-workspace-ui.md) is the current visual contract for desktop chrome; read the relevant behavior and settings docs and inspect current implementation before proposing changes. External design skills are optional supplemental craft guidance, not product requirements. Do not invent a new visual direction or override approved controls, architecture, safety, terminal behavior, or performance to satisfy generic aesthetic advice. Obtain owner approval for material design departures.
+
+Review actual rendered evidence with matching dimensions and fixture; use [native scenes and live captures](docs/screens/README.md) for the terminal or actual production build and browser captures for the website. Record before/after screenshots, interaction checks, exact candidate, limitations and skips; do not claim visual, accessibility, hardware or live-agent qualification from code review or screenshots alone. Never refresh reference images to hide defects. Keep test state isolated and screenshot samples synthetic or explicitly authorized and redacted.
 
 ## Delivery
 
