@@ -54,6 +54,7 @@ keyactions.rs workspace
 settings.rs workspace
 themes.rs workspace
 userconfig.rs workspace
+userconfig_edit.rs workspace
 runtime/layout_call workspace
 runtime/sessions.rs workspace
 runtime/hints.rs workspace
