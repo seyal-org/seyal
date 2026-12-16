@@ -674,3 +674,69 @@ fn the_palette_lists_the_turn_on_action() {
         "{names:?}"
     );
 }
+
+/// A service with the rewind actions, and a log of what reached the window.
+fn service_with_rewind() -> (std::path::PathBuf, Arc<Mutex<Vec<Value>>>) {
+    let rt = Runtime::new();
+    let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let log = Arc::clone(&seen);
+    rewind_ui::register_rewind(&rt, move |params| {
+        log.lock().unwrap().push(params);
+        Ok(())
+    })
+    .unwrap();
+    // A person opts the agent profile in, as it does with `mcp.grant`.
+    rt.call("settings.set", json!({"key":"mcp.grant","value":true}))
+        .unwrap();
+    (super::ui_tests::serve_for_window_tests(rt), seen)
+}
+
+fn agent(sock: &std::path::Path) -> seyal_client::Client {
+    let mut client = seyal_client::Client::connect(sock).unwrap();
+    client
+        .call_checked("core.restrict", json!({"profile":"mcp"}))
+        .unwrap()
+        .unwrap();
+    client
+}
+
+#[test]
+fn an_agent_profile_cannot_turn_screen_history_on_but_a_person_can() {
+    let (sock, seen) = service_with_rewind();
+    let denied = agent(&sock)
+        .call_checked("ui.rewind_history", json!({}))
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(denied.code, "denied", "{}", denied.message);
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "nothing reached the window"
+    );
+    // A person's own connection (no profile narrowing) may.
+    seyal_client::Client::connect(&sock)
+        .unwrap()
+        .call_checked("ui.rewind_history", json!({}))
+        .unwrap()
+        .unwrap();
+    assert_eq!(seen.lock().unwrap()[0], json!({"history": true}));
+}
+
+#[test]
+fn ui_rewind_is_control_scoped_and_cannot_carry_the_history_switch() {
+    let (sock, seen) = service_with_rewind();
+    let described = |sock: &std::path::Path, name: &str| {
+        seyal_client::Client::connect(sock)
+            .unwrap()
+            .call_checked("actions.describe", json!({"action": name}))
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(described(&sock, "ui.rewind")["scope"], "control");
+    assert_eq!(described(&sock, "ui.rewind_history")["scope"], "approve");
+    // An agent with `control` may open rewind, but an extra `history` parameter is dropped.
+    agent(&sock)
+        .call_checked("ui.rewind", json!({"pane":"p1","on":true,"history":true}))
+        .unwrap()
+        .unwrap();
+    assert_eq!(seen.lock().unwrap()[0], json!({"pane":"p1","on":true}));
+}

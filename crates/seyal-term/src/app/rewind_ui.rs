@@ -412,7 +412,11 @@ pub(super) fn register_rewind(
     let dispatch = Arc::new(dispatch);
     let history = Arc::clone(&dispatch);
     runtime.register_untargeted_action(spec(), move |params| {
-        dispatch(params)?;
+        // Only what the action declares goes on: `history` is the other action's, and a caller
+        // of this one (an agent among them) must not reach it from here.
+        let pane = params["pane"].as_str().map(str::to_owned);
+        let on = params["on"].as_bool();
+        dispatch(json!({"pane": pane, "on": on}))?;
         Ok(json!({"requested": true}))
     })?;
     runtime.register_untargeted_action(history_spec(), move |_| {
@@ -427,7 +431,10 @@ pub(super) fn history_spec() -> seyal_core::runtime::ActionSpec {
     seyal_core::runtime::ActionSpec {
         name: HISTORY_ACTION,
         description: "Turn on screen history: keep masked screens of panes in memory so rewind can show them (sets timeline.snapshots; off by default because screens can hold secrets)",
-        scope: "control",
+        // A setting that decides whether screen content is recorded is a person's choice:
+        // agent profiles hold no `approve` scope, so only the person's own connection (the
+        // button, the palette, the CLI) can call it, as the consent keys themselves require.
+        scope: "approve",
         params: "{}",
     }
 }
@@ -437,7 +444,10 @@ pub(super) fn spec() -> seyal_core::runtime::ActionSpec {
     seyal_core::runtime::ActionSpec {
         name: ACTION,
         description: "Toggle rewind for a pane in the terminal window: a scrub bar over the pane's recorded states and, when timeline.snapshots is on, its past screens. Read-only: the live terminal keeps running and typing is held back until rewind is left",
-        scope: "read",
+        // `control`, not `read`: it changes what the person sees and holds their typing. Not
+        // `approve`: a caller with `control` can already type into or close the pane, so this
+        // adds no reach, and Esc always leaves.
+        scope: "control",
         params: "{pane?, on?}",
     }
 }

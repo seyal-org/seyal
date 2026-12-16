@@ -8,7 +8,7 @@ A scrub bar for one pane, over what [the pane timeline](timeline.md) recorded. I
 |---|---|---|
 | Rewind the focused pane | ⌘⇧R | Ctrl+Alt+R |
 
-Ctrl+Shift+R stays the split rotation on Linux, and ⌥← stays the shell's word-left. The same command is the window action `ui.rewind {pane?, on?}` (command palette, `seyalctl`, MCP), so a script can open and close it. Esc or the same key leaves; the live view returns at once.
+Ctrl+Shift+R stays the split rotation on Linux, and ⌥← stays the shell's word-left. The same command is the window action `ui.rewind {pane?, on?}` (command palette, `seyalctl`, MCP), so a script can open and close it. It needs the `control` scope: it changes what the person sees and holds their typing, but a caller with `control` can already type into or close the pane, and Esc always leaves. Esc or the same key leaves; the live view returns at once.
 
 `keys.bind` cannot take `ui.rewind` yet: Core's key registry accepts only its own built-in actions, not window actions a client registers. Until it does, the default chord above is the only key.
 
@@ -34,7 +34,9 @@ When the handle sits at or after a kept screen, Term asks `pane.snapshot_at` for
 
 States are recorded by default; screens are not (`timeline.snapshots`, off). With it off the bar still shows the states, the body is empty (no screen is made up) and the line under the bar reads `Screen history is off · turn on timeline.snapshots to see past screens`, with a **Turn on** button. The command palette has the same as `ui.rewind_history`.
 
-Turning it on sets `timeline.snapshots` to true through the ordinary `settings.set`, from the person's own connection (the consent rule allows a person and refuses an agent's grant). Term tells the person: screens are kept in memory only, secrets are masked (best effort), for `timeline.max_age_mins` (60 by default); turn it off with the same setting. Screens recorded before that do not exist, so the bar fills as time passes. The default is not changed. If the service has no settings action, the control is greyed with a message; a refusal is shown as it was given.
+Turning it on sets `timeline.snapshots` to true through the ordinary `settings.set`, from the person's own connection (see below for who may call the action). Term tells the person: screens are kept in memory only, secrets are masked (best effort), for `timeline.max_age_mins` (60 by default); turn it off with the same setting. Screens recorded before that do not exist, so the bar fills as time passes. The default is not changed.
+
+The action `ui.rewind_history` needs the `approve` scope, which agent profiles (including `mcp`) do not hold, so an agent cannot call it; this matches the consent rule for every `timeline.*` setting. The button and the palette are the person's. `ui.rewind` carries no such switch: any parameter beyond `pane` and `on` is dropped before it reaches the window. If the service has no settings action, the control is greyed with a message; a refusal is shown as it was given.
 
 ## Other messages
 
