@@ -1,5 +1,6 @@
 [
   {"action":"settings.set","params":{"key":"term.theme","value":"light"}},
+  {"action":"settings.set","params":{"key":"ui.appearance","value":"light"}},
   {"type":"text","session":"focused","text":"clear; printf 'Light theme on this Mac\\n'\n"},
   {"wait_ms":180},
   {"action":"session.select","params":{"session":"focused","select":{"Start":{"x":1,"y":0,"unit":"Line"}}}},

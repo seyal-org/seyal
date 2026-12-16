@@ -9,14 +9,62 @@ last good settings. The runtime polls the file every 2 s; "Reload configuration"
 `seyal-term --ctl config init | check | print [--changed] | path | reload` (`check` exits 1 on problems; init/check/path
 work with no app running). Actions: `config.init/check/print/path/issues/reload`. Term shows the first problem as a note.
 
+Window appearance and terminal theme palette commands, sidebar resizing, and edits to portable visual
+settings in the Settings palette save to the active TOML file. Back up or Stow that file. If it is a
+symlink, Seyal edits the destination and keeps the link. CLI and MCP clients can opt in with
+`settings.set {key, value, config:true}` for a portable key. The `settings.get` response exposes
+`portable`. An active legacy `config.conf` remains readable. Move its settings to `config.toml` to
+save appearance from the window.
+
+```toml
+version = 1
+
+[ui]
+appearance = "system"
+sidebar_mode = "workspaces"
+sidebar_spacing = 7
+pane_header = "minimal"
+show_pane_header = true
+pane_gap = 2
+
+[workspace_colors]
+Development = "#439288"
+```
+
+The colour entry matches the exact workspace name on each machine. Right-click a workspace and choose
+**Change Color…** to save the entry. Clear the field and apply to reset it. A colour set only in local
+layout state through the API takes priority until you change that workspace's colour in the window.
+
 **Keys**: `[keys] split_right = "cmd+d"`, or `"none"` to switch the name's core default off. A name is an action id or one
 of the short names listed in the example file. Sequences use spaces (`"ctrl+b d"`). Precedence: default < file < `keys.bind`.
 Limit: Term's fixed leader shortcuts (docs/term-keys.md) are not in the registry, so `"none"` cannot disable them.
 
 **Theme**: `term.theme = "auto"` (default) follows Ghostty's config (`theme = light:X,dark:Y`, theme files, colour lines),
 else the system appearance (macOS `defaults`, GNOME `gsettings`); Term reports its window appearance and reacts to changes.
-`dark`/`light` are built in; `shell` applies no palette of ours. `term.theme_file` overrides. Default ANSI palettes are
-tested for 4.5:1 contrast on the default background.
+`dark` and `light` are built in. `shell` uses the terminal engine's defaults. Set `term.theme_file` to a theme file
+in any format accepted by `theme.import`. Default ANSI palettes are tested for 4.5:1 contrast on the default background.
+
+Ghostty-format colour files support RGB foreground, background and cursor, named colours, all 256 palette indices,
+and `palette-generate` / `palette-harmonious` through the pinned libghostty-vt 0.2.2 API. Explicit palette entries
+take precedence over generated ones. Cursor colours that depend on the cell and other UI-specific options are
+outside the terminal colour import. [Ghostty colour option reference](https://ghostty.org/docs/config/reference#palette)
+
+**Appearance** is independent of the terminal palette. Set `ui.appearance` to `system`, `light` or `dark`.
+`ui.light_palette` selects Light or Sand. `ui.dark_palette` selects Graphite or Aurora. Use `ui.accent`,
+`ui.workspace_colors` and the `ui.status_*` keys to override the supplied colours.
+Right-click a workspace and choose **Change Color…** to set an individual workspace swatch.
+See [workspace navigation](panels.md) for labels, status colours and rename shortcuts.
+`ui.pane_header` selects `minimal`, `compact` or `detailed`. The command palette calls these
+**Pane Headers: Single Line**, **Pane Headers: Two Lines** and **Pane Headers: Three Lines**.
+Use **Show Pane Headers** or **Hide Pane Headers** to set `ui.show_pane_header`.
+Use `ui.show_pane_cwd`, `ui.show_process`,
+`ui.show_pane_status` and `ui.show_process_icon` for directory, foreground executable, agent status,
+and process icon visibility.
+Use `ui.text_size`, `ui.sidebar_width`, `ui.sidebar_padding`, `ui.sidebar_spacing`, `ui.pane_padding`,
+`ui.pane_gap`, `ui.border_width`, `ui.corner_radius` and `ui.pane_radius` to adjust the interface.
+Use `term.font_size` to size the terminal text. A program can suppress its own ANSI colours when
+its environment sets `NO_COLOR`. Seyal displays the colours the program emits. `--window-size WIDTHxHEIGHT` starts the window at a specific size
+in logical points.
 
 **Colour queries**: OSC 10/11/12/4 are answered by the VT engine from the active theme (bounded, junk ignored). New
 sessions get the theme before the program's first byte, plus `COLORFGBG` (vim reads it; vim does not query this terminal).

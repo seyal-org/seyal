@@ -1,6 +1,8 @@
 //! Screen, cell and key types shared by the service and clients (re-exported as
 //! `seyal_core::engine::api`).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -255,9 +257,8 @@ pub struct WheelEvent {
     pub mods: Mods,
 }
 
-/// The terminal's own colours: what text, backgrounds and the sixteen ANSI
-/// colours look like unless a program says otherwise.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The terminal's default colours, before any overrides from the application running in it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Theme {
     pub foreground: Rgb,
     pub background: Rgb,
@@ -265,19 +266,41 @@ pub struct Theme {
     /// For Seyal's own highlights, such as the focused pane's border.
     pub accent: Rgb,
     pub ansi: [Rgb; 16],
+    #[serde(default, skip_serializing_if = "ExtendedPalette::is_default")]
+    pub palette: ExtendedPalette,
+}
+
+/// Optional 256-colour overrides. Older themes leave the extended palette at its defaults.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtendedPalette {
+    /// Explicit overrides of palette indices 16 through 255.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub indexed: BTreeMap<u8, Rgb>,
+    /// Generate unset extended colours from the theme's ANSI and default colours.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub generate: bool,
+    /// Interpolate from the background to the foreground in light as well as dark themes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub harmonious: bool,
+}
+
+impl ExtendedPalette {
+    fn is_default(&self) -> bool {
+        !self.generate && !self.harmonious && self.indexed.is_empty()
+    }
 }
 
 impl Theme {
-    /// Dark navy, with soft colours that stay readable on it.
+    /// The built-in dark terminal colours.
     pub fn seyal_dark() -> Theme {
         let c = |hex: u32| Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
         Theme {
-            foreground: c(0xe6e8f5),
-            background: c(0x0f1120),
+            foreground: c(0xdee4ee),
+            background: c(0x191c22),
             cursor: c(0xc9c4ff),
             accent: c(0x8f86ff),
             ansi: [
-                c(0x7a81a6),
+                c(0x7a82a6),
                 c(0xff7b8e),
                 c(0x6fd49a),
                 c(0xffb454),
@@ -294,6 +317,7 @@ impl Theme {
                 c(0x7fe3d6),
                 c(0xe6e8f5),
             ],
+            palette: ExtendedPalette::default(),
         }
     }
 }
@@ -303,7 +327,7 @@ impl Theme {
     pub fn seyal_light() -> Theme {
         let c = |hex: u32| Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
         Theme {
-            foreground: c(0x161a2b),
+            foreground: c(0x364153),
             background: c(0xffffff),
             cursor: c(0x4a3df0),
             accent: c(0x4a3df0),
@@ -325,6 +349,7 @@ impl Theme {
                 c(0x128479),
                 c(0x707588),
             ],
+            palette: ExtendedPalette::default(),
         }
     }
 }

@@ -4,6 +4,7 @@
 //! `panel_ctl.rs`.
 
 use super::agent_ui::Dot;
+use super::appearance::Status;
 use super::{
     chrome::{ChromeColors, label, shape},
     gpu::{UiColor, UiScene},
@@ -16,7 +17,15 @@ use serde_json::{Value, json};
 mod draw;
 #[path = "panels/navigator.rs"]
 mod navigator;
-pub(super) use navigator::{NavigatorRow, WorkspaceRow, navigator_rows};
+#[path = "panels/sidebar_layout.rs"]
+mod sidebar_layout;
+pub(super) use navigator::{NavigatorRow, TreeDepth, WorkspaceRow, navigator_rows};
+#[cfg(test)]
+use sidebar_layout::sidebar_layout;
+pub(super) use sidebar_layout::{
+    ACT_LINE, SidebarHit, SidebarMetrics, sidebar_hit, workspace_row_layout,
+};
+use sidebar_layout::{SidebarLayout, sidebar_layout_with};
 #[cfg(test)]
 #[path = "panels/tests.rs"]
 mod tests;
@@ -27,8 +36,10 @@ pub(super) const SIDEBAR_MIN_WINDOW: f32 = 700.0;
 pub(super) const RIGHT_MIN_WINDOW: f32 = 980.0;
 const NONE: UiColor = [0; 4];
 
-const SIDEBAR_ROW: f32 = 32.0;
-const SIDEBAR_PITCH: f32 = 35.0;
+const SIDEBAR_DEPTH_INSET: f32 = 8.0;
+const SIDEBAR_CHEVRON: f32 = 10.0;
+const SIDEBAR_FOOTER: f32 = 21.0;
+pub(super) const TAB_DISCLOSURE_END: f32 = 21.0 + SIDEBAR_DEPTH_INSET;
 const LIST_ROW: f32 = 22.0;
 const DIFF_LINE: f32 = 15.0;
 const MAX_DIFF_LINES: usize = 4000;
@@ -70,10 +81,10 @@ pub(super) struct PanelPlan {
     pub right: f32,
 }
 
-pub(super) fn plan(window_width: f32, sidebar: bool, right: bool) -> PanelPlan {
+pub(super) fn plan(window_width: f32, sidebar: bool, right: bool, sidebar_width: f32) -> PanelPlan {
     PanelPlan {
         left: if sidebar && window_width >= SIDEBAR_MIN_WINDOW {
-            (window_width * 0.22).clamp(190.0, 252.0)
+            sidebar_width.min(window_width * 0.45)
         } else {
             0.0
         },
@@ -107,6 +118,7 @@ pub(super) struct AgentChip {
 pub(super) struct PaneRow {
     pub pane: String,
     pub tab: String,
+    pub workspace: String,
     pub title: String,
     pub folder: String,
     pub cwd: Option<String>,
@@ -114,6 +126,41 @@ pub(super) struct PaneRow {
     pub branch: Option<String>,
     pub focused: bool,
     pub agent: Option<AgentChip>,
+    pub process: Option<String>,
+    pub status: Option<Status>,
+    pub status_source: Option<String>,
+}
+
+impl PaneRow {
+    pub(super) fn agent_status(&self) -> Option<Status> {
+        self.agent.as_ref()?;
+        match self.status_source.as_deref() {
+            Some("agent_report" | "runtime_approval" | "session_exit") => self.status,
+            _ => None,
+        }
+    }
+
+    pub(super) fn process_description(
+        &self,
+        show_process: bool,
+        show_status: bool,
+    ) -> Option<String> {
+        let process = self.process.as_deref().filter(|_| show_process);
+        let status = self.agent_status().filter(|_| show_status).map(|status| {
+            let source = match self.status_source.as_deref() {
+                Some("agent_report") => "agent report",
+                Some("runtime_approval") => "runtime approval request",
+                Some("session_exit") => "session exit",
+                _ => return status.label().to_owned(),
+            };
+            format!("{} ({source})", status.label())
+        });
+        match (process, status) {
+            (Some(process), Some(status)) => Some(format!("Process {process} · {status}")),
+            (Some(process), None) => Some(format!("Process {process}")),
+            (None, status) => status,
+        }
+    }
 }
 
 /// Keeps printable text only: what a terminal wrote may not carry controls into a label.
@@ -150,6 +197,7 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
             });
             Some(PaneRow {
                 tab: opt(&row["tab"], 64).unwrap_or_default(),
+                workspace: opt(&row["workspace"], 64).unwrap_or_default(),
                 cwd: opt(&row["cwd"], 4096),
                 repo: opt(&row["repo"], 4096),
                 branch: opt(&row["branch"], 80),
@@ -158,6 +206,9 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 title,
                 folder,
                 agent,
+                process: opt(&row["process"], 128),
+                status: row["process_status"].as_str().and_then(Status::parse),
+                status_source: opt(&row["process_status_source"], 32),
             })
         })
         .collect()
@@ -183,6 +234,8 @@ fn place(x: &Value) -> Option<Place> {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct AgentNode {
     pub name: String,
+    pub title: String,
+    pub message: Option<String>,
     pub dot: Dot,
     pub parent: Option<String>,
     pub place: Option<Place>,
@@ -227,6 +280,27 @@ impl Activity {
     }
 }
 
+pub(super) fn agent_display_name(name: &str, kind: Option<&str>) -> String {
+    let Some(kind) = kind.filter(|kind| !kind.is_empty()) else {
+        return plain(name, 48);
+    };
+    let generated = name
+        .strip_prefix(kind)
+        .and_then(|suffix| suffix.strip_prefix('-'))
+        .is_some_and(|hex| !hex.is_empty() && hex.bytes().all(|c| c.is_ascii_hexdigit()));
+    if !generated {
+        return plain(name, 48);
+    }
+    let kind = plain(kind, 48);
+    let mut chars = kind.chars();
+    chars
+        .next()
+        .into_iter()
+        .flat_map(char::to_uppercase)
+        .chain(chars)
+        .collect()
+}
+
 pub(super) fn parse_activity(state: &Value) -> Activity {
     let a = &state["activity"];
     let agents: Vec<AgentNode> = a["agents"]
@@ -234,8 +308,11 @@ pub(super) fn parse_activity(state: &Value) -> Activity {
         .into_iter()
         .flatten()
         .filter_map(|x| {
+            let name = opt(&x["agent"], 48)?;
             Some(AgentNode {
-                name: opt(&x["agent"], 48)?,
+                title: agent_display_name(&name, x["kind"].as_str()),
+                name,
+                message: opt(&x["message"], 160).filter(|text| !text.trim().is_empty()),
                 dot: Dot::of(x["state"].as_str().unwrap_or(""), x["unseen"] == true),
                 parent: opt(&x["parent"], 48),
                 unseen: x["unseen"] == true,
@@ -282,6 +359,7 @@ pub(super) enum ActLine {
     },
     Agent {
         name: String,
+        message: Option<String>,
         dot: Dot,
         depth: u8,
         place: Option<Place>,
@@ -362,7 +440,8 @@ fn agent_items(act: &Activity) -> Vec<ActLine> {
     }
     for (g, d) in order {
         out.push(ActLine::Agent {
-            name: g.name.clone(),
+            name: g.title.clone(),
+            message: g.message.clone(),
             dot: g.dot,
             depth: d,
             place: g.place.clone(),
@@ -673,110 +752,14 @@ pub(super) fn keep_visible(first: usize, selected: usize, visible: usize, len: u
     first.min(len.saturating_sub(visible))
 }
 
-// ----------------------------------------------------------------- layout
-
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct SidebarLayout {
-    pub header: Rect,
-    pub add: Rect,
-    pub label: Rect,
-    /// (rect, index into the rows) of the rows that are visible.
-    pub rows: Vec<(Rect, usize)>,
-    pub visible: usize,
-    /// Where the activity lines go; `lines` of them fit.
-    pub activity: Rect,
-}
-
-/// Height of one activity line.
-pub(super) const ACT_LINE: f32 = 32.0;
-
-#[cfg(test)]
-pub(super) fn sidebar_layout(rect: Rect, row_count: usize, first: usize) -> SidebarLayout {
-    sidebar_layout_with(rect, row_count, first, false)
-}
-
-/// Reserve the activity viewport based on window height so the divider stays in place as
-/// workspaces and agents are added, removed, or collapsed.
-pub(super) fn sidebar_layout_with(
-    rect: Rect,
-    row_count: usize,
-    first: usize,
-    show_activity: bool,
-) -> SidebarLayout {
-    let [x, y, w, h] = rect;
-    let pad = 11.0;
-    let inner = (w - 2.0 * pad).max(0.0);
-    let header = [x + pad, y + 8.0, (inner - 34.0).max(0.0), 32.0];
-    let add = [x + w - pad - 30.0, y + 8.0, 30.0, 32.0];
-    let label = [x + pad, y + 43.0, inner, 13.0];
-    let bottom = y + h - 8.0;
-    let compact_top = y + 46.0;
-    let range_top = y + 57.0;
-    let gap = 14.0;
-    let room = (bottom - range_top - gap).max(0.0);
-    let activity_lines = if show_activity {
-        let preferred = ((room * 0.4) / ACT_LINE).floor().max(3.0);
-        let available = ((room - SIDEBAR_PITCH) / ACT_LINE).floor().max(0.0);
-        preferred.min(available)
-    } else {
-        0.0
-    };
-    let act_h = activity_lines * ACT_LINE;
-    let act_top = bottom - act_h;
-    let capacity = |top: f32| ((act_top - gap - top) / SIDEBAR_PITCH).floor().max(0.0) as usize;
-    let rows_top = if row_count > capacity(compact_top) || row_count == 0 {
-        range_top
-    } else {
-        compact_top
-    };
-    let visible = capacity(rows_top);
-    let first = first.min(row_count.saturating_sub(visible));
-    let rows = (first..row_count)
-        .take(visible)
-        .enumerate()
-        .map(|(i, index)| {
-            (
-                [
-                    x + pad,
-                    rows_top + i as f32 * SIDEBAR_PITCH,
-                    inner,
-                    SIDEBAR_ROW,
-                ],
-                index,
-            )
-        })
-        .collect();
-    SidebarLayout {
-        header,
-        add,
-        label,
-        rows,
-        visible,
-        activity: [x + pad, act_top, inner, act_h],
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SidebarHit {
-    Row(usize),
-    NewWorkspace,
-}
-
-pub(super) fn sidebar_hit(layout: &SidebarLayout, point: Point) -> Option<SidebarHit> {
-    layout
-        .rows
-        .iter()
-        .find(|(r, _)| contains(*r, point))
-        .map(|(_, i)| SidebarHit::Row(*i))
-        .or_else(|| contains(layout.add, point).then_some(SidebarHit::NewWorkspace))
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SidebarMenuAction {
     RenameWorkspace,
+    ChangeWorkspaceColor,
     CloseWorkspace,
     CopyWorkspaceId,
     RevealDirectory,
+    RenameTab,
     RenamePane,
 }
 
@@ -784,10 +767,12 @@ impl SidebarMenuAction {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::RenameWorkspace => "Rename Workspace…",
+            Self::ChangeWorkspaceColor => "Change Color…",
             Self::CloseWorkspace => "Close Workspace…",
             Self::CopyWorkspaceId => "Copy Workspace ID",
             Self::RevealDirectory if cfg!(target_os = "macos") => "Show in Finder",
             Self::RevealDirectory => "Show in File Manager",
+            Self::RenameTab => "Rename Tab…",
             Self::RenamePane => "Rename Pane…",
         }
     }
@@ -976,10 +961,16 @@ impl FilesView {
 
 pub(super) struct PanelsState {
     pub sidebar_on: bool,
+    pub tree_depth: TreeDepth,
+    pub sidebar_width: f32,
+    pub sidebar_metrics: SidebarMetrics,
+    pub tab_disclosure: std::collections::HashMap<String, bool>,
     pub workspace_menu: Option<SidebarMenu>,
     pub pref: RightPref,
     pub mode: RightMode,
     pub rows: Vec<PaneRow>,
+    pane_indices: std::collections::HashMap<String, usize>,
+    tab_statuses: std::collections::HashMap<String, Status>,
     pub navigator: Vec<NavigatorRow>,
     pub activity: Activity,
     pub agents_open: bool,
@@ -1016,10 +1007,16 @@ impl PanelsState {
     pub(crate) fn new() -> Self {
         Self {
             sidebar_on: true,
+            tree_depth: TreeDepth::Panes,
+            sidebar_width: 199.0,
+            sidebar_metrics: SidebarMetrics::default(),
+            tab_disclosure: Default::default(),
             workspace_menu: None,
             pref: RightPref::Auto,
             mode: RightMode::Changes,
             rows: Vec::new(),
+            pane_indices: Default::default(),
+            tab_statuses: Default::default(),
             navigator: Vec::new(),
             activity: Activity::default(),
             agents_open: true,
@@ -1059,45 +1056,71 @@ impl PanelsState {
         self.navigator.len()
     }
 
+    pub(super) fn replace_pane_rows(&mut self, rows: Vec<PaneRow>) {
+        self.pane_indices.clear();
+        self.tab_statuses.clear();
+        for (index, row) in rows.iter().enumerate() {
+            self.pane_indices.insert(row.pane.clone(), index);
+            if let Some(status) = row.agent_status() {
+                let current = self.tab_statuses.entry(row.tab.clone()).or_insert(status);
+                if current.priority() <= status.priority() {
+                    *current = status;
+                }
+            }
+        }
+        self.rows = rows;
+    }
+
+    pub(super) fn pane_metadata(&self, pane: &str) -> Option<&PaneRow> {
+        self.pane_indices
+            .get(pane)
+            .and_then(|&index| self.rows.get(index))
+    }
+
+    pub(super) fn tab_status(&self, tab: &str) -> Option<Status> {
+        self.tab_statuses.get(tab).copied()
+    }
+
     pub(super) fn navigator_focus(&self) -> usize {
         self.navigator
             .iter()
             .rposition(|row| match row {
                 NavigatorRow::Workspace(workspace) => workspace.active,
+                NavigatorRow::Tab(tab) => tab.active,
                 NavigatorRow::Pane(pane) => pane.focused,
             })
             .unwrap_or(0)
     }
 
-    pub(super) fn workspace_detail(&self, workspace: &WorkspaceRow) -> Option<String> {
-        if workspace.active
-            && let Some(row) = self.focused_row()
-            && let Some(branch) = &row.branch
-        {
-            return Some(format!("{} · {branch}", row.folder));
+    pub(super) fn pane_directory_at(&self, rect: Rect, pointer: Point) -> Option<(Rect, &str)> {
+        let layout = self.activity_view(rect).0;
+        let &(row, index) = layout
+            .rows
+            .iter()
+            .find(|(row, _)| contains(*row, pointer))?;
+        match self.navigator.get(index)? {
+            NavigatorRow::Pane(pane) => Some((row, pane.cwd.as_deref()?)),
+            _ => None,
         }
-        workspace.directory.as_ref().map(|path| {
-            if super::tabstrip::is_home_path(path) {
-                "Home".into()
-            } else {
-                shorten_path(path, 36)
-            }
-        })
     }
 
-    pub(super) fn workspace_attention(&self, workspace: &str) -> Option<Dot> {
-        let mut attention = None;
-        for agent in &self.activity.agents {
-            let Some(place) = agent.place.as_ref().filter(|p| p.workspace == workspace) else {
-                continue;
-            };
-            match self.dot_for(&place.pane) {
-                Some(Dot::Blocked) => return Some(Dot::Blocked),
-                Some(Dot::Unseen) => attention = Some(Dot::Unseen),
-                _ => {}
-            }
-        }
-        attention
+    pub(super) fn workspace_detail(&self, workspace: &WorkspaceRow) -> Option<String> {
+        let pane = workspace
+            .focused_pane
+            .as_deref()
+            .and_then(|id| self.pane_metadata(id));
+        let directory = pane
+            .and_then(|row| row.cwd.as_deref())
+            .or(workspace.directory.as_deref())?;
+        let directory = if super::tabstrip::is_home_path(directory) {
+            "Home".into()
+        } else {
+            shorten_path(&super::display_cwd(directory), 48)
+        };
+        Some(match pane.and_then(|row| row.branch.as_deref()) {
+            Some(branch) => format!("{directory} · {branch}"),
+            None => directory,
+        })
     }
 
     /// The sidebar layout and the activity lines that fit in it.
@@ -1111,9 +1134,26 @@ impl PanelsState {
         &self,
         rect: Rect,
     ) -> (SidebarLayout, Vec<ActLine>, [usize; 2]) {
+        let [x, y, width, height] = rect;
+        let height = if self.tree_depth == TreeDepth::Workspaces {
+            (height - SIDEBAR_FOOTER).max(0.0)
+        } else {
+            height
+        };
         let (agents, bg) = (self.agents_open, self.bg_open);
         let hide_background = self.activity.background.is_empty();
-        let layout = sidebar_layout_with(rect, self.navigator_len(), self.sidebar_first, true);
+        let show_activity = !self.activity.agents.is_empty() || !hide_background;
+        let metrics = SidebarMetrics {
+            overview: self.tree_depth == TreeDepth::Workspaces,
+            ..self.sidebar_metrics
+        };
+        let layout = sidebar_layout_with(
+            [x, y, width, height],
+            self.navigator_len(),
+            self.sidebar_first,
+            show_activity,
+            metrics,
+        );
         let fit = (layout.activity[3] / ACT_LINE).floor() as usize;
         if fit == 0 {
             return (layout, Vec::new(), [0, 0]);
@@ -1326,12 +1366,15 @@ pub(super) fn accessible_activity(act: &Activity) -> Vec<(String, Option<Place>)
     let mut out = vec![];
     for g in &act.agents {
         out.push((
-            format!("Agents: {}, {}", g.name, g.dot.word()),
+            match &g.message {
+                Some(message) => format!("Agents: {}, {}, {message}", g.title, g.dot.word()),
+                None => format!("Agents: {}, {}", g.title, g.dot.word()),
+            },
             g.place.clone(),
         ));
         for kind in &g.subagents {
             out.push((
-                format!("Agents: {}, subagent {kind}", g.name),
+                format!("Agents: {}, subagent {kind}", g.title),
                 g.place.clone(),
             ));
         }

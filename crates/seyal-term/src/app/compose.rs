@@ -96,7 +96,8 @@ impl App {
         let (width, height) = self.viewport_size;
         let geometry = self.geometry();
         let [_, _, logical_width, logical_height] = geometry.viewport;
-        let colors = ChromeColors::new(self.current_theme.background, self.os_high_contrast);
+        let colors = self.chrome_colors();
+        let pane_focus_color = self.active_workspace_color(colors);
         let mut underlay = UiScene::default();
         let mut chrome = UiScene::default();
         chrome::shape(&mut underlay, geometry.viewport, 0.0, colors.canvas, [0; 4]);
@@ -124,17 +125,11 @@ impl App {
         let mut cell_transforms = vec![identity; cols * rows];
         let mut cell_offsets = vec![None; cols * rows];
         // Only the title of the tab holding the panes; the tab list is built when a reader asks.
-        let active_tab_title = {
-            let layout_panes = self.last_layout["model"]["panes"]
-                .as_array()
-                .map_or(&[][..], Vec::as_slice);
-            active_workspace_tabs(&self.last_layout)
-                .iter()
-                .find(|tab| tab["id"] == self.tab.as_str())
-                .map_or_else(String::new, |tab| {
-                    tabstrip::tab_title(tab, layout_panes, Some(self.focused.as_str()))
-                })
-        };
+        let active_tab_title = active_workspace_tabs(&self.last_layout)
+            .iter()
+            .enumerate()
+            .find(|(_, tab)| tab["id"] == self.tab.as_str())
+            .map_or_else(String::new, |(index, tab)| tabstrip::tab_title(tab, index));
         for view in &self.views {
             let Some((screen, generation)) = self.rt.screen(&view.session) else {
                 continue;
@@ -142,7 +137,7 @@ impl App {
             if !self.themed_sessions.contains(&view.session)
                 && self.set_session_theme(
                     &view.session,
-                    (!self.shell_palette).then_some(self.current_theme),
+                    (!self.shell_palette).then(|| self.current_theme.clone()),
                 )
             {
                 self.themed_sessions.insert(view.session.clone());
@@ -169,33 +164,25 @@ impl App {
                 } else {
                     snap.screen.background
                 }),
-                view.pane == self.focused,
+                Some(colors.workspace_border(pane_focus_color, view.pane == self.focused)),
             );
             let model_pane = self.last_layout["model"]["panes"]
                 .as_array()
                 .and_then(|panes| panes.iter().find(|pane| pane["id"] == view.pane));
+            let metadata = self.panels.pane_metadata(&view.pane);
+            let process = metadata.and_then(|row| row.process.as_deref());
+            let status = metadata.and_then(panels::PaneRow::agent_status);
+            let cwd = metadata
+                .and_then(|row| row.cwd.as_deref())
+                .or(snap.screen.cwd.as_deref())
+                .or_else(|| model_pane.and_then(|pane| pane["cwd"].as_str()));
+            let directory_name = cwd
+                .filter(|_| self.appearance.show_cwd)
+                .map(tabstrip::cwd_name);
             let title = model_pane
                 .and_then(|pane| pane["title_override"].as_str())
-                .or_else(|| {
-                    (!snap.screen.title.is_empty() && !self.snapshot_mode)
-                        .then_some(snap.screen.title.as_str())
-                })
-                .or_else(|| {
-                    model_pane
-                        .and_then(|pane| pane["title"].as_str())
-                        .filter(|title| !title.is_empty() && *title != "terminal")
-                })
-                .unwrap_or("Shell");
-            let agent = self.panels.dot_for(&view.pane).map(|dot| {
-                let name = self
-                    .panels
-                    .rows
-                    .iter()
-                    .find(|row| row.pane == view.pane)
-                    .and_then(|row| row.agent.as_ref())
-                    .map_or("agent", |agent| agent.name.as_str());
-                format!("{name} {}", dot.word())
-            });
+                .or(directory_name.as_deref())
+                .unwrap_or("Terminal");
             accessible_panes.push(AccessiblePane {
                 id: view.pane.clone(),
                 screen: Arc::clone(&snap.screen),
@@ -203,27 +190,28 @@ impl App {
                 zoomed: self.zoomed(&view.pane),
                 title: title.to_owned(),
                 tab: active_tab_title.clone(),
-                agent,
+                process_description: metadata.and_then(|row| {
+                    row.process_description(
+                        self.appearance.show_process,
+                        self.appearance.show_status,
+                    )
+                }),
             });
-            let cwd = if self.snapshot_mode {
-                Some("~")
-            } else {
-                snap.screen
-                    .cwd
-                    .as_deref()
-                    .or_else(|| model_pane.and_then(|pane| pane["cwd"].as_str()))
-            };
-            let cwd = cwd.map(display_cwd);
+            let cwd = cwd.map(display_cwd).filter(|path| path != title);
             chrome::header(
                 &mut underlay,
                 self,
                 view,
                 pane.header,
-                title,
-                cwd.as_deref(),
+                chrome::HeaderText {
+                    title,
+                    cwd: cwd.as_deref(),
+                    process,
+                    status,
+                },
                 colors,
             );
-            if self.broadcasting(&view.pane) {
+            if self.appearance.show_header && self.broadcasting(&view.pane) {
                 chrome::broadcast_badge(&mut underlay, pane.header, colors);
             }
             failed_marks::draw(&mut underlay, pane.content, ch, &snap.screen.marks);
@@ -352,7 +340,7 @@ impl App {
             let [r, g, b, _] = colors.accent;
             chrome::shape(
                 &mut chrome,
-                [0.0, 0.0, logical_width, TITLE_HEIGHT - 3.0],
+                geometry.tab_strip(),
                 0.0,
                 [r, g, b, 40],
                 colors.accent,
@@ -379,7 +367,13 @@ impl App {
                 } else {
                     rect[0] - 3.0
                 };
-                chrome::shape(&mut chrome, [x, 8.0, 3.0, 34.0], 1.5, colors.accent, [0; 4]);
+                chrome::shape(
+                    &mut chrome,
+                    [x, rect[1], 3.0, rect[3]],
+                    1.5,
+                    colors.accent,
+                    [0; 4],
+                );
             }
         }
         if let Some(link) = &self.hover_link
@@ -422,7 +416,14 @@ impl App {
         }
         let pointer = self.logical_pointer();
         if let Some(rect) = geometry.left_panel {
-            panels::draw_sidebar(&mut chrome, rect, &self.panels, pointer, colors);
+            panels::draw_sidebar(
+                &mut chrome,
+                rect,
+                &self.panels,
+                pointer,
+                colors,
+                &self.appearance,
+            );
         }
         if let Some(rect) = geometry.right_panel {
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
@@ -473,6 +474,29 @@ impl App {
                     control.label(self.zoomed(pane)),
                     control.shortcut()
                 ),
+                geometry.viewport,
+                colors,
+            );
+        } else if self.appearance.show_cwd
+            && let Some((row, cwd)) = geometry
+                .left_panel
+                .filter(|rect| contains(*rect, pointer))
+                .and_then(|rect| self.panels.pane_directory_at(rect, pointer))
+                .or_else(|| {
+                    let (view, pane, point) = self.pane_at(pointer)?;
+                    if !contains(pane.header, point) {
+                        return None;
+                    }
+                    Some((
+                        pane.header,
+                        self.panels.pane_metadata(&view.pane)?.cwd.as_deref()?,
+                    ))
+                })
+        {
+            chrome::header_tooltip(
+                &mut chrome,
+                row,
+                &display_cwd(cwd),
                 geometry.viewport,
                 colors,
             );
@@ -603,26 +627,24 @@ impl App {
             geometry.right_panel.is_some(),
         );
         if geometry.left_panel.is_some() {
-            panel_nodes.insert(0, ids.navigation_panel(&self.panels));
+            panel_nodes.insert(0, ids.navigation_panel(&self.panels, self.appearance));
         } else {
             ids.clear_navigation();
         }
-        let layout_panes = self.last_layout["model"]["panes"]
-            .as_array()
-            .map_or(&[][..], Vec::as_slice);
         let accessible_tabs: Vec<AccessibleTab> = active_workspace_tabs(&self.last_layout)
             .iter()
-            .filter_map(|tab| {
+            .enumerate()
+            .filter_map(|(index, tab)| {
                 let selected = tab["id"] == self.tab.as_str();
                 Some(AccessibleTab {
                     key: tab["id"].as_str()?.to_owned(),
-                    label: tabstrip::tab_title(
-                        tab,
-                        layout_panes,
-                        selected.then_some(self.focused.as_str()),
-                    ),
+                    label: tabstrip::tab_title(tab, index),
                     selected,
-                    agent: chrome::tab_agent_dot(self, tab).map(agent_ui::Dot::word),
+                    status: self
+                        .panels
+                        .tab_status(tab["id"].as_str()?)
+                        .filter(|_| self.appearance.show_status)
+                        .map(super::appearance::Status::label),
                 })
             })
             .collect();
@@ -635,6 +657,12 @@ impl App {
                 Overlay::Palette if self.renaming_sidebar_item() => {
                     AccessibleOverlay::WorkspaceRename {
                         labels: self.sidebar_rename_labels(),
+                        action: if self.editing_workspace_color() {
+                            "Apply"
+                        } else {
+                            "Rename"
+                        },
+                        enabled: self.sidebar_edit_can_apply(),
                         name: &self.query,
                         selected: self.selected,
                     }

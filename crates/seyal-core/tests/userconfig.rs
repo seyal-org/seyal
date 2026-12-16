@@ -181,3 +181,293 @@ fn theme_setting_auto_follows_shell_applies_none_and_explicit_choices_win() {
         (json!("file"), json!([1, 2, 3]))
     );
 }
+
+#[test]
+fn portable_settings_and_named_swatches_preserve_a_symlinked_toml() {
+    use std::{fs, os::unix::fs::symlink, path::PathBuf};
+
+    let (r, d) = setup("portable");
+    let path = ok(&r, "config.path", json!({}))["path"]
+        .as_str()
+        .map(PathBuf::from)
+        .unwrap();
+    assert!(path.starts_with(common::root()));
+    let target = d.join("preferences.toml");
+    fs::write(&target, "# Dotfiles\nversion = 1\n[ui]\nappearance = 'dark' # keep this\n[term]\nfont_size = 18\n[keys]\nsplit_right = \"cmd+d\"\n").unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    symlink(&target, &path).unwrap();
+    ok(&r, "config.reload_if_changed", json!({}));
+    ok(
+        &r,
+        "settings.set",
+        json!({"key":"term.font_size","value":20}),
+    );
+    ok(
+        &r,
+        "settings.set",
+        json!({"key":"ui.appearance","value":"light","config":true}),
+    );
+    assert_eq!(fs::read_link(&path).unwrap(), target);
+    let saved = fs::read_to_string(&target).unwrap();
+    assert!(saved.contains("# Dotfiles"));
+    assert!(saved.contains(r#"appearance = "light" # keep this"#));
+    assert!(saved.contains("font_size = 18"));
+    assert!(saved.contains(r#"split_right = "cmd+d""#));
+    assert_eq!(
+        ok(&r, "config.reload_if_changed", json!({}))["changed"],
+        false
+    );
+    assert_eq!(
+        ok(&r, "settings.get", json!({"key":"term.font_size"}))["value"],
+        20
+    );
+    assert_eq!(
+        ok(&r, "settings.get", json!({"key":"ui.appearance"}))["value"],
+        "light"
+    );
+
+    let name = "Frontend.v2";
+    let one = ok(&r, "workspace.create", json!({"name":name}))["workspace"].clone();
+    ok(
+        &r,
+        "workspace.defaults",
+        json!({"workspace":one,"color":"#abcdef"}),
+    );
+    ok(
+        &r,
+        "workspace.defaults",
+        json!({"workspace":one,"color":"#123456","config":true}),
+    );
+    let other = Runtime::with_state(Some(d.join("another-state").join("layout.json")));
+    ok(&other, "config.reload", json!({}));
+    let two = ok(&other, "workspace.create", json!({"name":name}))["workspace"].clone();
+    assert_eq!(
+        ok(&other, "workspace.get", json!({"workspace":two}))["workspace"]["color"],
+        "#123456"
+    );
+    assert_eq!(
+        ok(&other, "layout.get", json!({}))["model"]["workspaces"][0]["color"],
+        "#123456"
+    );
+    assert_eq!(
+        ok(&other, "config.check", json!({}))["workspace_colors"][name],
+        "#123456"
+    );
+
+    let swatch = |r: &Arc<Runtime>, id: &Value| {
+        ok(r, "workspace.get", json!({"workspace":id}))["workspace"]["color"].clone()
+    };
+    assert_eq!(
+        swatch(&r, &one),
+        "#123456",
+        "portable writes clear the old local override"
+    );
+    ok(
+        &other,
+        "workspace.defaults",
+        json!({"workspace":two,"color":"#654321"}),
+    );
+    assert_eq!(swatch(&other, &two), "#654321");
+    assert_eq!(
+        ok(&other, "layout.get", json!({}))["model"]["workspaces"][0]["color"],
+        "#654321"
+    );
+
+    ok(
+        &r,
+        "workspace.rename",
+        json!({"workspace":one,"name":"Renamed"}),
+    );
+    assert!(
+        swatch(&r, &one).is_null(),
+        "the TOML entry follows the name"
+    );
+    ok(&r, "workspace.rename", json!({"workspace":one,"name":name}));
+    assert_eq!(swatch(&r, &one), "#123456");
+
+    drop(r);
+    let r = Runtime::with_state(Some(d.join("layout.json")));
+    assert!(
+        swatch(&r, &one).is_null(),
+        "no copy of a portable swatch is persisted in layout"
+    );
+    ok(&r, "config.reload", json!({}));
+    assert_eq!(swatch(&r, &one), "#123456");
+    let mut edited: toml_edit::DocumentMut = fs::read_to_string(&target).unwrap().parse().unwrap();
+    edited["workspace_colors"]
+        .as_table_mut()
+        .unwrap()
+        .remove(name);
+    fs::write(&target, edited.to_string()).unwrap();
+    ok(&r, "config.reload", json!({}));
+    ok(&other, "config.reload", json!({}));
+    assert!(
+        swatch(&r, &one).is_null(),
+        "deleting the entry restores the default"
+    );
+    assert_eq!(
+        swatch(&other, &two),
+        "#654321",
+        "another layout keeps its local override"
+    );
+
+    ok(
+        &other,
+        "workspace.defaults",
+        json!({"workspace":two,"color":"","config":true}),
+    );
+    assert!(
+        swatch(&other, &two).is_null(),
+        "the portable reset also clears the selected layout override"
+    );
+    ok(
+        &r,
+        "settings.reset",
+        json!({"key":"ui.appearance","config":true}),
+    );
+    assert_eq!(
+        ok(&r, "settings.get", json!({"key":"ui.appearance"}))["value"],
+        "system"
+    );
+    assert!(
+        !fs::read_to_string(&target)
+            .unwrap()
+            .contains("appearance =")
+    );
+    assert_eq!(
+        r.call(
+            "settings.set",
+            json!({"key":"ui.appearance","value":"dark","client":"local","config":true})
+        )
+        .unwrap_err()
+        .code,
+        "invalid_params"
+    );
+    assert_eq!(
+        r.call(
+            "settings.set",
+            json!({"key":"mcp.grant","value":false,"config":true})
+        )
+        .unwrap_err()
+        .code,
+        "invalid_params"
+    );
+    let mut control = seyal_core::access::Caller::full();
+    control.scopes.retain(|scope| scope != "approve");
+    let before = fs::read(&target).unwrap();
+    let denied = seyal_core::access::with_caller(Some(control), || {
+        r.call(
+            "workspace.defaults",
+            json!({"workspace":one,"color":"#334455","config":true}),
+        )
+    })
+    .unwrap_err();
+    assert_eq!(denied.code, "denied");
+    assert_eq!(fs::read(&target).unwrap(), before);
+
+    portable_theme_clears_other_choices(&r, &d, &target);
+
+    fs::write(&target, "[ui\n").unwrap();
+    assert_eq!(
+        r.call(
+            "settings.set",
+            json!({"key":"ui.appearance","value":"dark","config":true})
+        )
+        .unwrap_err()
+        .code,
+        "invalid_params"
+    );
+    assert_eq!(
+        ok(&r, "settings.get", json!({"key":"ui.appearance"}))["value"],
+        "system"
+    );
+    assert_eq!(fs::read_to_string(&target).unwrap(), "[ui\n");
+    fs::write(
+        &target,
+        r##"[ui]
+appearance = "light"
+[keys]
+split_right = "cmd+d"
+[workspace_colors]
+"Frontend.v2" = "#112233"
+"##,
+    )
+    .unwrap();
+    ok(&r, "config.reload_if_changed", json!({}));
+    assert_eq!(swatch(&r, &one), "#112233");
+    assert_eq!(
+        ok(&r, "settings.get", json!({"key":"ui.appearance"}))["value"],
+        "light"
+    );
+    assert_eq!(binding(&r, "cmd+d").unwrap()["action"], "pane.split");
+    common::remove_own(&path).unwrap();
+    let reset = ok(&r, "config.reload_if_changed", json!({}));
+    assert_eq!(reset["changed"], true);
+    assert_eq!(reset["missing"], true);
+    assert!(swatch(&r, &one).is_null());
+    assert_eq!(
+        ok(&r, "settings.get", json!({"key":"ui.appearance"}))["value"],
+        "system"
+    );
+    assert!(binding(&r, "cmd+d").is_none());
+    assert_eq!(
+        ok(&r, "config.reload_if_changed", json!({}))["changed"],
+        false
+    );
+    ok(
+        &r,
+        "workspace.defaults",
+        json!({"workspace":one,"color":"#334455","config":true}),
+    );
+    assert_eq!(swatch(&r, &one), "#334455");
+    common::remove_own(&path).unwrap();
+    assert_eq!(
+        ok(&r, "config.reload_if_changed", json!({}))["changed"],
+        true
+    );
+    assert!(swatch(&r, &one).is_null());
+}
+
+fn portable_theme_clears_other_choices(
+    r: &Arc<Runtime>,
+    directory: &std::path::Path,
+    config: &std::path::Path,
+) {
+    let file = directory.join("imported.conf");
+    std::fs::write(&file, "foreground = #123456\nbackground = #654321\n").unwrap();
+    let set = |key: &str, value: Value| {
+        ok(
+            r,
+            "settings.set",
+            json!({"key":key,"value":value,"config":true}),
+        );
+    };
+    let current = |r: &Arc<Runtime>| ok(r, "theme.resolve", json!({"appearance":"dark"}));
+    set("term.theme_file", json!(file));
+    assert_eq!(current(r)["source"], "file");
+    set("term.theme_mode", json!("auto"));
+    assert_eq!(current(r)["source"], "saved");
+    ok(r, "theme.preview", json!({"name":"dark"}));
+    assert_eq!(current(r)["source"], "preview");
+    ok(r, "theme.apply", json!({"name":"light","config":true}));
+    let applied = current(r);
+    assert_eq!(applied["mode"], "fixed");
+    assert_eq!(applied["source"], "setting");
+    assert_eq!(applied["theme"]["background"], json!([255, 255, 255]));
+    let saved = std::fs::read_to_string(config).unwrap();
+    assert!(saved.contains(r#"theme = "light""#));
+    assert!(saved.contains(r#"theme_mode = "fixed""#));
+    assert!(!saved.contains("theme_file"));
+    assert!(saved.contains(r#"split_right = "cmd+d""#));
+
+    let fresh = Runtime::with_state(Some(directory.join("fresh-theme").join("layout.json")));
+    ok(&fresh, "config.reload", json!({}));
+    assert_eq!(current(&fresh), applied);
+    ok(r, "theme.apply", json!({"name":"shell","config":true}));
+    assert_eq!(current(r)["source"], "shell");
+    ok(r, "theme.apply", json!({"name":"auto","config":true}));
+    assert!(matches!(
+        current(r)["source"].as_str(),
+        Some("system" | "terminal-config")
+    ));
+}

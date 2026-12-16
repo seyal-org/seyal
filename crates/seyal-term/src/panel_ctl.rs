@@ -7,9 +7,10 @@ use super::{
     accessibility::NavigationTarget,
     panels::{
         ACT_LINE, ActClick, ActLine, NavigatorRow, PanelFocus, PanelPlan, Place, RightHit,
-        RightMode, RightPref, SidebarHit, accessible_activity, activity_hit, goto_actions,
-        join_path, keep_visible, navigator_rows, pane_rows, parent_of, parse_activity,
-        parse_changes, parse_entries, plan, right_hit, right_layout, section_of, sidebar_hit,
+        RightMode, RightPref, SidebarHit, TreeDepth, accessible_activity, activity_hit,
+        goto_actions, join_path, keep_visible, navigator_rows, pane_rows, parent_of,
+        parse_activity, parse_changes, parse_entries, plan, right_hit, right_layout, section_of,
+        sidebar_hit,
     },
     scene::contains,
 };
@@ -24,13 +25,119 @@ const REFRESH_HIDDEN: Duration = Duration::from_secs(10);
 /// Without any terminal output the changes are read again this rarely.
 const REFRESH_IDLE: Duration = Duration::from_secs(60);
 
+// Keep the width setting in cells for compatibility with saved preferences.
+const SIDEBAR_CELL_WIDTH: f32 = 174.0 / 28.0;
+const SIDEBAR_MIN_CELLS: f32 = 12.0;
+const SIDEBAR_MAX_CELLS: f32 = 80.0;
+const SIDEBAR_RESIZE_TARGET: f32 = 4.0;
+
+pub(super) struct SidebarDrag {
+    origin: f32,
+    start_width: f32,
+    preview_width: f32,
+}
+
+fn sidebar_width(cells: f32) -> f32 {
+    (cells * SIDEBAR_CELL_WIDTH).round()
+}
+
+#[path = "panel_ctl/preferences.rs"]
+mod preferences;
+use preferences::{appearance_palette_entries, appearance_setting_params};
+
 impl App {
+    pub(super) fn action_accepts_param(&self, method: &str, param: &str) -> bool {
+        self.base_actions
+            .iter()
+            .find(|action| action["name"] == method)
+            .and_then(|action| action["args"].as_array())
+            .is_some_and(|args| args.iter().any(|arg| arg["name"] == param))
+    }
+
+    pub(super) fn saves_portable_preferences(&self, method: &str) -> bool {
+        !self.snapshot_mode && self.action_accepts_param(method, "config")
+    }
+
     pub(super) fn panel_plan(&self) -> PanelPlan {
         plan(
             self.viewport_size.0 as f32 / self.scale,
             self.panels.sidebar_on,
             self.panels.right_shown(),
+            self.sidebar_drag
+                .as_ref()
+                .map_or(self.panels.sidebar_width, |drag| drag.preview_width),
         )
+    }
+
+    pub(super) fn sidebar_resize_at_pointer(&self) -> bool {
+        if self.overlay != Overlay::None {
+            return false;
+        }
+        let geometry = self.geometry();
+        let Some([x, _, width, _]) = geometry.left_panel else {
+            return false;
+        };
+        let [px, py] = self.logical_pointer();
+        py >= geometry.workspace[1]
+            && py < geometry.viewport[3]
+            && (px - x - width).abs() <= SIDEBAR_RESIZE_TARGET
+    }
+
+    pub(super) fn begin_sidebar_drag(&mut self) -> bool {
+        if !self.sidebar_resize_at_pointer() {
+            return false;
+        }
+        let width = self.panel_plan().left;
+        self.sidebar_drag = Some(SidebarDrag {
+            origin: self.logical_pointer()[0],
+            start_width: width,
+            preview_width: width,
+        });
+        if let Some(window) = &self.window {
+            window.set_cursor(winit::window::CursorIcon::ColResize);
+        }
+        true
+    }
+
+    pub(super) fn update_sidebar_drag(&mut self) {
+        let before = self.panel_plan();
+        let pointer = self.logical_pointer()[0];
+        let Some(drag) = &mut self.sidebar_drag else {
+            return;
+        };
+        drag.preview_width = (drag.start_width + pointer - drag.origin).clamp(
+            sidebar_width(SIDEBAR_MIN_CELLS),
+            sidebar_width(SIDEBAR_MAX_CELLS),
+        );
+        if self.panels_resized(before) {
+            self.sync();
+        }
+    }
+
+    pub(super) fn end_sidebar_drag(&mut self, save: bool) {
+        let before = self.panel_plan();
+        let Some(drag) = self.sidebar_drag.take() else {
+            return;
+        };
+        if save && before.left > 0.0 && before.left != drag.start_width {
+            let cells = (before.left / SIDEBAR_CELL_WIDTH)
+                .round()
+                .clamp(SIDEBAR_MIN_CELLS, SIDEBAR_MAX_CELLS) as u32;
+            let params = appearance_setting_params(
+                "ui.sidebar_width",
+                json!(cells),
+                self.saves_portable_preferences("settings.set"),
+            );
+            match self.rt.call("settings.set", params) {
+                Ok(_) => self.panels.sidebar_width = sidebar_width(cells as f32),
+                Err(error) => self.toast(error.message),
+            }
+        }
+        if let Some(window) = &self.window {
+            window.set_cursor(winit::window::CursorIcon::Default);
+        }
+        self.panels_resized(before);
+        self.sync();
     }
 
     /// Reads `ui.sidebar` and `ui.right_panel`; true when what is shown changed.
@@ -43,12 +150,30 @@ impl App {
                 .to_owned()
         };
         self.panels.sidebar_on = setting(self, "ui.sidebar") != "hidden";
+        let old_depth = self.panels.tree_depth;
+        self.panels.tree_depth = TreeDepth::parse(&setting(self, "ui.sidebar_mode"));
+        let number = |app: &Self, key: &str, default: f32| {
+            app.call("settings.get", json!({"key":key}))["value"]
+                .as_f64()
+                .map_or(default, |n| n as f32)
+        };
+        let cells = number(self, "ui.sidebar_width", 32.0);
+        self.panels.sidebar_width = sidebar_width(cells);
+        self.panels.sidebar_metrics = super::panels::SidebarMetrics {
+            padding: number(self, "ui.sidebar_padding", 7.0),
+            spacing: number(self, "ui.sidebar_spacing", 7.0),
+            text: self.appearance.metrics.sidebar_title_size(),
+            overview: false,
+        };
         self.panels.pref = RightPref::parse(&setting(self, "ui.right_panel"));
         self.panels.mode = if self.panels.pref == RightPref::Files {
             RightMode::Files
         } else {
             RightMode::Changes
         };
+        if self.panels.tree_depth != old_depth {
+            self.refresh_navigator();
+        }
         self.panels_resized(before)
     }
 
@@ -59,8 +184,8 @@ impl App {
             self.cell_offsets.clear();
             self.pane_sizes.clear();
             self.generation.clear();
+            self.force_dirty = true;
         }
-        self.force_dirty = true;
         changed
     }
 
@@ -113,7 +238,7 @@ impl App {
                 self.force_dirty = true;
             }
             if rows != self.panels.rows {
-                self.panels.rows = rows;
+                self.panels.replace_pane_rows(rows);
                 self.force_dirty = true;
             }
         }
@@ -166,9 +291,20 @@ impl App {
 
     /// Projects the current layout using the pane metadata already available to the window.
     pub(super) fn refresh_navigator(&mut self) {
-        let navigator = navigator_rows(&self.last_layout, &self.panels.rows);
+        let navigator = navigator_rows(
+            &self.last_layout,
+            &self.panels.rows,
+            self.panels.tree_depth,
+            &mut self.panels.tab_disclosure,
+        );
         let changed = navigator != self.panels.navigator;
+        let mut following_focus = false;
         if changed {
+            let old_focus = self
+                .panels
+                .navigator
+                .get(self.panels.navigator_focus())
+                .map(NavigatorRow::target);
             let selection = if self.panels.focus == Some(PanelFocus::Sidebar) {
                 let index = self.panels.sidebar_sel;
                 if let Some(row) = self.panels.navigator.get(index) {
@@ -181,11 +317,17 @@ impl App {
             };
             self.panels.navigator = navigator;
             self.panels.sidebar_sel = selection.unwrap_or_else(|| self.panels.navigator_focus());
+            following_focus = old_focus
+                != self
+                    .panels
+                    .navigator
+                    .get(self.panels.sidebar_sel)
+                    .map(NavigatorRow::target);
             self.force_dirty = true;
         } else if self.panels.focus != Some(PanelFocus::Sidebar) {
             self.panels.sidebar_sel = self.panels.navigator_focus();
         }
-        if changed
+        if (following_focus || changed && self.panels.focus == Some(PanelFocus::Sidebar))
             && self.panels.sidebar_sel < self.panels.navigator_len()
             && let Some(rect) = self.geometry().left_panel
         {
@@ -196,6 +338,16 @@ impl App {
                 visible,
                 self.panels.navigator_len(),
             );
+            if following_focus && self.panels.focus != Some(PanelFocus::Sidebar) {
+                let selected = self.panels.sidebar_sel;
+                if let Some(workspace) = self.panels.navigator[..=selected]
+                    .iter()
+                    .rposition(|row| matches!(row, NavigatorRow::Workspace(_)))
+                    && selected - workspace < visible
+                {
+                    self.panels.sidebar_first = self.panels.sidebar_first.min(workspace);
+                }
+            }
         }
     }
 
@@ -408,11 +560,7 @@ impl App {
             .panels
             .navigator
             .iter()
-            .position(|row| match (row, &target) {
-                (NavigatorRow::Workspace(row), NavigationTarget::Workspace(id)) => &row.id == id,
-                (NavigatorRow::Pane(row), NavigationTarget::Pane(id)) => &row.id == id,
-                _ => false,
-            });
+            .position(|row| row.target() == target);
         if let Some(index) = index {
             self.activate_sidebar_row(index);
         }
@@ -421,27 +569,14 @@ impl App {
     pub(super) fn activate_sidebar_row(&mut self, index: usize) {
         match self.panels.navigator.get(index) {
             Some(NavigatorRow::Workspace(w)) => {
-                let id = w.id.clone();
-                let collapsed = w.expanded;
-                self.action(
-                    "workspace.collapse",
-                    json!({"workspace":id,"collapsed":collapsed}),
-                );
-                if let Some(index) = self
-                    .panels
-                    .navigator
-                    .iter()
-                    .position(|row| matches!(row, NavigatorRow::Workspace(w) if w.id == id))
-                    && let Some(rect) = self.geometry().left_panel
-                {
-                    self.panels.sidebar_sel = index;
-                    self.panels.sidebar_first = keep_visible(
-                        self.panels.sidebar_first,
-                        index,
-                        self.panels.activity_view(rect).0.visible,
-                        self.panels.navigator_len(),
-                    );
+                if let Some(tab) = w.active_tab.clone() {
+                    self.focus_tab(tab, None);
+                } else {
+                    self.action("workspace.activate", json!({"workspace":w.id}));
                 }
+            }
+            Some(NavigatorRow::Tab(tab)) => {
+                self.focus_tab(tab.id.clone(), None);
             }
             Some(NavigatorRow::Pane(pane)) => {
                 let id = pane.id.clone();
@@ -451,6 +586,36 @@ impl App {
             None => return,
         }
         self.sync();
+    }
+
+    fn toggle_workspace_disclosure(&mut self, index: usize) {
+        if let Some(NavigatorRow::Workspace(workspace)) = self.panels.navigator.get(index) {
+            let params = json!({"workspace":workspace.id,"collapsed":workspace.expanded});
+            self.panels.sidebar_sel = index;
+            self.panels.focus = Some(PanelFocus::Sidebar);
+            self.action("workspace.collapse", params);
+        }
+    }
+
+    fn toggle_tab_disclosure(&mut self, index: usize) {
+        if self.panels.tree_depth != TreeDepth::Panes {
+            return;
+        }
+        if let Some(NavigatorRow::Tab(tab)) = self.panels.navigator.get(index) {
+            self.panels.sidebar_sel = index;
+            self.panels.focus = Some(PanelFocus::Sidebar);
+            if tab.persistent_disclosure {
+                let params =
+                    json!({"workspace":tab.workspace, "tab":tab.id, "collapsed":tab.expanded});
+                self.action("workspace.collapse", params);
+            } else {
+                // An older daemon would ignore the tab argument and fold the whole workspace.
+                self.panels
+                    .tab_disclosure
+                    .insert(tab.id.clone(), !tab.expanded);
+                self.refresh_navigator();
+            }
+        }
     }
 
     /// Takes the person to a pane: its workspace and tab first, then the pane itself, shown
@@ -587,13 +752,27 @@ impl App {
             return;
         }
         let anchor = self.logical_pointer();
-        let target = self.geometry().left_panel.and_then(|rect| {
-            let layout = self.panels.activity_view(rect).0;
-            let SidebarHit::Row(index) = sidebar_hit(&layout, anchor)? else {
-                return None;
-            };
-            self.panels.navigator.get(index).map(NavigatorRow::target)
-        });
+        let geometry = self.geometry();
+        let target = geometry
+            .left_panel
+            .and_then(|rect| {
+                let layout = self.panels.activity_view(rect).0;
+                let SidebarHit::Row(index) = sidebar_hit(&layout, anchor)? else {
+                    return None;
+                };
+                self.panels.navigator.get(index).map(NavigatorRow::target)
+            })
+            .or_else(|| {
+                super::chrome::Toolbar::new(self, geometry.viewport[2])
+                    .tab_slots()
+                    .into_iter()
+                    .find(|(rect, _)| contains(*rect, anchor))
+                    .map(|(_, tab)| NavigationTarget::Tab(tab))
+            })
+            .or_else(|| {
+                let (view, pane, point) = self.pane_at(anchor)?;
+                contains(pane.header, point).then(|| NavigationTarget::Pane(view.pane.clone()))
+            });
         if let Some(target) = target {
             self.show_sidebar_menu(target, anchor);
         } else if self.overlay == Overlay::WorkspaceMenu {
@@ -618,12 +797,18 @@ impl App {
         use super::panels::{SidebarMenu, SidebarMenuAction::*};
         let actions = match &target {
             NavigationTarget::Workspace(id) => {
-                let mut actions = vec![RenameWorkspace, CloseWorkspace, CopyWorkspaceId];
+                let mut actions = vec![
+                    RenameWorkspace,
+                    ChangeWorkspaceColor,
+                    CloseWorkspace,
+                    CopyWorkspaceId,
+                ];
                 if cfg!(unix) && self.workspace_directory(id).is_some() {
                     actions.push(RevealDirectory);
                 }
                 actions
             }
+            NavigationTarget::Tab(_) => vec![RenameTab],
             NavigationTarget::Pane(_) => vec![RenamePane],
         };
         self.panels.workspace_menu = Some(SidebarMenu {
@@ -708,6 +893,9 @@ impl App {
         {
             match (action, menu.target) {
                 (RenameWorkspace, NavigationTarget::Workspace(id)) => self.rename_workspace_at(&id),
+                (ChangeWorkspaceColor, NavigationTarget::Workspace(id)) => {
+                    self.change_workspace_color(&id)
+                }
                 (CloseWorkspace, NavigationTarget::Workspace(id)) => {
                     self.confirm_action("workspace.close", "workspace", &id)
                 }
@@ -729,6 +917,7 @@ impl App {
                         self.toast(super::links::reveal_directory(path));
                     }
                 }
+                (RenameTab, NavigationTarget::Tab(id)) => self.rename_tab_at(&id),
                 (RenamePane, NavigationTarget::Pane(id)) => self.rename_pane_at(&id),
                 _ => {}
             }
@@ -752,7 +941,38 @@ impl App {
                 return true;
             }
             match sidebar_hit(&layout, point) {
-                Some(SidebarHit::Row(i)) => self.activate_sidebar_row(i),
+                Some(SidebarHit::Row(i)) => {
+                    let row = layout
+                        .rows
+                        .iter()
+                        .find(|(_, index)| *index == i)
+                        .map(|(row, _)| *row);
+                    let offset = row.map_or(f32::INFINITY, |row| point[0] - row[0]);
+                    match self.panels.navigator.get(i) {
+                        Some(NavigatorRow::Workspace(workspace))
+                            if self.panels.tree_depth != TreeDepth::Workspaces
+                                && row.is_some_and(|row| {
+                                    let disclosure = super::panels::workspace_row_layout(
+                                        row,
+                                        workspace.tab_count,
+                                        self.panels.sidebar_metrics.text,
+                                        true,
+                                    )
+                                    .disclosure;
+                                    disclosure[2] >= 10.0 && contains(disclosure, point)
+                                }) =>
+                        {
+                            self.toggle_workspace_disclosure(i);
+                        }
+                        Some(NavigatorRow::Tab(_))
+                            if self.panels.tree_depth == TreeDepth::Panes
+                                && offset < super::panels::TAB_DISCLOSURE_END =>
+                        {
+                            self.toggle_tab_disclosure(i);
+                        }
+                        _ => self.activate_sidebar_row(i),
+                    }
+                }
                 Some(SidebarHit::NewWorkspace) => self.new_workspace(),
                 _ => self.panels.focus = Some(PanelFocus::Sidebar),
             }
@@ -973,13 +1193,27 @@ impl App {
                 let index = self.panels.sidebar_sel;
                 let expand = *named == NamedKey::ArrowRight;
                 match self.panels.navigator.get(index) {
-                    Some(NavigatorRow::Workspace(w)) if w.expanded != expand => {
-                        self.activate_sidebar_row(index);
+                    Some(NavigatorRow::Workspace(w))
+                        if self.panels.tree_depth != TreeDepth::Workspaces
+                            && w.expanded != expand =>
+                    {
+                        self.toggle_workspace_disclosure(index);
                     }
-                    Some(NavigatorRow::Pane(_)) if !expand => {
-                        if let Some(parent) = self.panels.navigator[..index]
-                            .iter()
-                            .rposition(|row| matches!(row, NavigatorRow::Workspace(_)))
+                    Some(NavigatorRow::Tab(tab))
+                        if tab.expanded != expand && self.panels.tree_depth == TreeDepth::Panes =>
+                    {
+                        self.toggle_tab_disclosure(index);
+                    }
+                    Some(NavigatorRow::Pane(_) | NavigatorRow::Tab(_)) if !expand => {
+                        let pane = matches!(self.panels.navigator[index], NavigatorRow::Pane(_));
+                        if let Some(parent) =
+                            self.panels.navigator[..index].iter().rposition(|row| {
+                                if pane {
+                                    matches!(row, NavigatorRow::Tab(_))
+                                } else {
+                                    matches!(row, NavigatorRow::Workspace(_))
+                                }
+                            })
                         {
                             self.panels.sidebar_sel = parent;
                         }
@@ -1073,14 +1307,14 @@ impl App {
     /// The palette's entries for the tabs and agents there are right now: each runs a Core action.
     pub(super) fn palette_extras(&self) -> Vec<Value> {
         let mut out = Vec::new();
-        for tab in super::active_workspace_tabs(&self.last_layout) {
-            let (Some(id), name) = (
-                tab["id"].as_str(),
-                tab["name"].as_str().unwrap_or("Terminal"),
-            ) else {
+        for (index, tab) in super::active_workspace_tabs(&self.last_layout)
+            .iter()
+            .enumerate()
+        {
+            let Some(id) = tab["id"].as_str() else {
                 continue;
             };
-            let name = super::panels::plain(name, 60);
+            let name = super::panels::plain(&super::tabstrip::tab_title(tab, index), 60);
             out.push(json!({
                 "name": format!("tab: {name}"),
                 "description": format!("Switch to the tab {name} (tab.activate)"),
@@ -1112,6 +1346,22 @@ impl App {
     /// Opens the palette with every action, tab and agent.
     pub(super) fn reset_palette_items(&mut self) {
         let mut all = self.base_actions.clone();
+        let portable_settings = self.action_accepts_param("settings.set", "config");
+        let portable_themes = self.saves_portable_preferences("theme.apply");
+        let legacy_settings =
+            (!portable_settings).then(|| self.call("settings.list", json!({"section":"ui"})));
+        all.extend(
+            appearance_palette_entries(portable_settings && !self.snapshot_mode, portable_themes)
+                .filter(|preset| {
+                    let key = &preset["run"]["params"]["key"];
+                    key.is_null()
+                        || legacy_settings.as_ref().is_none_or(|settings| {
+                            settings
+                                .as_array()
+                                .is_some_and(|rows| rows.iter().any(|row| row["key"] == *key))
+                        })
+                }),
+        );
         all.extend(self.palette_extras());
         self.actions = all;
         self.filtered = self.actions.clone();
@@ -1195,197 +1445,5 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use seyal_core::runtime::Runtime;
-    use std::process::Command;
-
-    fn repo(tag: &str) -> std::path::PathBuf {
-        let dir = std::fs::canonicalize(crate::test_support::root())
-            .unwrap()
-            .join(format!("seyal-panel-ui-{tag}-{}", std::process::id()));
-        let _ = crate::test_support::remove_own(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let git = |args: &[&str]| {
-            assert!(
-                Command::new("git")
-                    .current_dir(&dir)
-                    .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
-                    .args(args)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
-        };
-        git(&["init", "-q", "-b", "work"]);
-        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
-        git(&["add", "."]);
-        git(&["commit", "-q", "-m", "first"]);
-        std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
-        dir
-    }
-
-    fn app_in(dir: &std::path::Path) -> App {
-        let mut app = App::with_runtime(None, Runtime::new());
-        app.snapshot_mode = true;
-        app.viewport_size = (1280, 760);
-        app.cell = (8.0, 16.0);
-        app.setup_layout();
-        let pane = app.focused.clone();
-        let script = format!("cd {} && sleep 30", dir.display());
-        app.rt
-            .call(
-                "pane.restore",
-                json!({"pane":pane,"argv":["/bin/sh","-c",script],"cols":80,"rows":24}),
-            )
-            .unwrap();
-        app.call("files.roots", json!({"set":[dir]}));
-        app.refresh_layout();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while app
-            .panels
-            .focused_row()
-            .and_then(|r| r.branch.as_ref())
-            .is_none()
-            && Instant::now() < deadline
-        {
-            std::thread::sleep(Duration::from_millis(50));
-            app.refresh_panels();
-        }
-        app
-    }
-
-    #[test]
-    fn panels_shrink_the_grid_show_changes_and_browse_without_running_anything() {
-        let dir = repo("grid");
-        let mut app = app_in(&dir);
-        let row = app
-            .panels
-            .focused_row()
-            .expect("a focused pane row")
-            .clone();
-        assert_eq!(row.branch.as_deref(), Some("work"));
-        assert_eq!(row.folder, dir.file_name().unwrap().to_string_lossy());
-
-        // The sidebar is on by default and gives the grid less room; hiding it gives it back.
-        let with_sidebar = app.geometry().workspace;
-        assert!(app.geometry().left_panel.is_some() && with_sidebar[0] > 100.0);
-        app.toggle_panel("right");
-        app.panels.focus = None;
-        assert!(app.geometry().right_panel.is_none());
-        let sidebar_only = app.geometry().workspace;
-        assert!(
-            sidebar_only[2] > with_sidebar[2],
-            "closing the right panel gives its room back"
-        );
-        app.set_panel("right", true, false);
-        app.toggle_panel("sidebar");
-        assert!(app.geometry().left_panel.is_none());
-        assert_eq!(app.geometry().workspace[0], 8.0);
-        assert_eq!(
-            app.panels.focus, None,
-            "closing a panel leaves the keyboard alone"
-        );
-        app.toggle_panel("sidebar");
-        assert_eq!(app.panels.focus, Some(PanelFocus::Sidebar));
-        app.panels.focus = None;
-
-        // The repository has a change, so the right panel shows by itself (auto).
-        app.panels.changes_at = None;
-        app.refresh_panels();
-        assert_eq!(app.panels.changes.files.len(), 1);
-        assert_eq!(app.panels.changes.files[0].status, 'M');
-        assert!(app.panels.right_shown() && app.geometry().right_panel.is_some());
-        assert_eq!(app.geometry().workspace[2], with_sidebar[2]);
-        app.toggle_panel("right");
-        assert!(app.geometry().right_panel.is_none(), "the command hides it");
-
-        // Enter on a changed file opens its diff in a new pane.
-        let panes = |app: &App| app.last_layout["model"]["panes"].as_array().unwrap().len();
-        let before = panes(&app);
-        app.set_panel("changes", true, true);
-        app.panel_key(&WinitKey::Named(NamedKey::Enter));
-        assert_eq!(panes(&app), before + 1, "the diff pane");
-
-        // The explorer lists the folder; Enter on a file types its name and does not run it.
-        app.action("pane.focus", json!({"pane":row.pane}));
-        app.set_panel("files", true, true);
-        assert_eq!(app.panels.files.dir, dir.to_string_lossy());
-        assert!(app.panels.files.entries.iter().any(|e| e.name == "a.txt"));
-        assert!(app.panels.files.entries.iter().all(|e| e.name != ".git"));
-        let at = app
-            .panels
-            .files
-            .entries
-            .iter()
-            .position(|e| e.name == "a.txt")
-            .unwrap();
-        app.panels.files.selected = at + usize::from(app.panels.files.has_parent());
-        app.panel_key(&WinitKey::Named(NamedKey::Enter));
-        assert_eq!(
-            app.panels.focus, None,
-            "the terminal has the keyboard again"
-        );
-        let session = app.active_session().unwrap().to_owned();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        let typed = loop {
-            let seen = app
-                .rt
-                .screen(&session)
-                .is_some_and(|(screen, _)| super::super::screen_contains(&screen, "a.txt"));
-            if seen || Instant::now() > deadline {
-                break seen;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        };
-        assert!(typed, "the file name was typed into the terminal");
-        let _ = crate::test_support::remove_own(dir);
-    }
-
-    #[test]
-    fn panes_cwd_and_git_root_are_authorized_by_default_other_folders_can_be_allowed() {
-        let dir = repo("auth");
-        let mut app = app_in(&dir);
-
-        // Open files panel; the pane's cwd should be authorized automatically
-        app.panels.files.origin.clear();
-        app.set_panel("files", true, true);
-        assert!(
-            !app.panels.files.denied,
-            "pane's cwd should be authorized by default"
-        );
-        assert!(app.panels.files.entries.iter().any(|e| e.name == "a.txt"));
-
-        // Navigate to a folder that's not authorized (outside pane cwd and git root)
-        let unauthorized =
-            dir.with_file_name(format!("seyal-panel-ui-other-{}", std::process::id()));
-        std::fs::create_dir_all(&unauthorized).unwrap();
-        std::fs::write(unauthorized.join("other.txt"), "").unwrap();
-
-        // Clear roots to test the allow flow
-        app.call("files.roots", json!({"set":[]}));
-        app.panels
-            .files
-            .origin
-            .clone_from(&unauthorized.to_string_lossy().to_string());
-        app.load_files(unauthorized.to_string_lossy().to_string());
-        assert!(app.panels.files.denied && app.panels.files.entries.is_empty());
-
-        // Press Enter to allow
-        app.panel_key(&WinitKey::Named(NamedKey::Enter));
-        assert!(
-            !app.panels.files.denied,
-            "folder should be allowed after pressing Enter"
-        );
-        assert!(
-            app.panels
-                .files
-                .entries
-                .iter()
-                .any(|e| e.name == "other.txt")
-        );
-
-        let _ = crate::test_support::remove_own(dir);
-        let _ = crate::test_support::remove_own(&unauthorized);
-    }
-}
+#[path = "panel_ctl/tests.rs"]
+mod tests;

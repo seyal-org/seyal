@@ -11,9 +11,9 @@
   {"key":"Cmd+3"},
   {"snapshot":"docs/screens/keys/tab-3.png"},
   {"key":"Cmd+Shift+T"},
-  {"mouse":"down","x":260,"y":25},
-  {"mouse":"move","x":330,"y":25},
+  {"mouse":"down","x":300,"y":49},
+  {"mouse":"move","x":465,"y":49},
   {"snapshot":"docs/screens/keys/tab-drag.png"},
-  {"mouse":"up","x":330,"y":25},
+  {"mouse":"up","x":465,"y":49},
   {"snapshot":"docs/screens/keys/tab-dragged.png"}
 ]

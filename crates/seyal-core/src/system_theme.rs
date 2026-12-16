@@ -5,7 +5,10 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::engine::api::{Rgb, Theme};
+use crate::engine::api::Theme;
+
+pub(crate) mod colors;
+pub(crate) use colors::follow_config;
 
 const MAX_FILE: u64 = 256 * 1024;
 
@@ -139,15 +142,6 @@ fn pairs(text: &str) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
-fn colour(v: &str) -> Option<Rgb> {
-    let v = v.trim().trim_start_matches('#');
-    if v.len() != 6 || !v.chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    let n = |i: usize| u8::from_str_radix(&v[i..i + 2], 16).ok();
-    Some(Rgb(n(0)?, n(2)?, n(4)?))
-}
-
 /// The user's terminal-config font settings, if a config exists.
 pub fn ghostty_font_settings() -> FontSettings {
     read_config()
@@ -198,55 +192,26 @@ pub fn resolve(
     dark: bool,
     theme_file: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Theme> {
-    let mut theme = if dark {
+    let base = if dark {
         Theme::seyal_dark()
     } else {
         Theme::seyal_light()
     };
-    let mut found = false;
-    let mut apply = |text: &str, theme: &mut Theme| {
-        for (k, v) in pairs(text) {
-            found |= match k {
-                "background" => colour(v).map(|c| theme.background = c).is_some(),
-                "foreground" => colour(v).map(|c| theme.foreground = c).is_some(),
-                "cursor-color" => colour(v).map(|c| theme.cursor = c).is_some(),
-                "palette" => match v.split_once('=') {
-                    Some((i, c)) => match (i.trim().parse::<usize>(), colour(c)) {
-                        (Ok(i), Some(c)) if i < 16 => {
-                            theme.ansi[i] = c;
-                            true
-                        }
-                        _ => false,
-                    },
-                    None => false,
-                },
-                _ => false,
-            };
-        }
-    };
     // The named theme first, so the config's own lines override it.
-    if let Some((_, v)) = pairs(config).filter(|(k, _)| *k == "theme").last() {
-        let wanted = if dark { "dark" } else { "light" };
-        let name = v
-            .split(',')
-            .filter_map(|part| match part.split_once(':') {
-                Some((mode, name)) => (mode.trim() == wanted).then_some(name.trim()),
-                None => Some(part.trim()),
-            })
-            .next();
-        if let Some(text) = name.and_then(theme_file) {
-            apply(&text, &mut theme);
-        }
-    }
-    apply(config, &mut theme);
-    if !found {
-        return None;
-    }
-    theme.accent = theme.ansi[4];
-    if theme.cursor == Theme::seyal_dark().cursor || theme.cursor == Theme::seyal_light().cursor {
-        theme.cursor = theme.foreground;
-    }
-    Some(theme)
+    let wanted = if dark { "dark" } else { "light" };
+    let named = pairs(config)
+        .filter(|(key, _)| *key == "theme")
+        .last()
+        .and_then(|(_, value)| {
+            value
+                .split(',')
+                .find_map(|part| match part.split_once(':') {
+                    Some((mode, name)) => (mode.trim() == wanted).then_some(name.trim()),
+                    None => Some(part.trim()),
+                })
+        })
+        .and_then(theme_file);
+    follow_config(base, config, named.as_deref())
 }
 
 /// The theme to follow now. `dark` is the appearance a client reports; without one the system
@@ -264,11 +229,11 @@ pub fn detect(dark: Option<bool>) -> (Theme, Source, bool) {
         && *key == dark
         && at.elapsed() < Duration::from_secs(2)
     {
-        return *v;
+        return v.clone();
     }
     let v = detect_now(dark);
     if let Ok(mut g) = CACHE.lock() {
-        *g = Some((Instant::now(), dark, v));
+        *g = Some((Instant::now(), dark, v.clone()));
     }
     v
 }
@@ -296,19 +261,26 @@ pub fn detect_fonts() -> FontSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::api::Rgb;
 
     #[test]
     fn a_named_light_theme_wins_and_config_lines_override_it() {
         let files = |n: &str| {
             (n == "Paper").then(|| {
-                "background = #fafafa\nforeground = 222222\npalette = 4=#0000ff\n".to_owned()
+                "background = #fafafa\nforeground = 222222\n\
+                 palette = 4=#0000ff\npalette = 255=#223344\npalette-generate = true"
+                    .to_owned()
             })
         };
-        let cfg = "theme = light:Paper,dark:Night\nforeground = #111111\n";
+        let cfg = "theme = light:Paper,dark:Night\nforeground = #111111\n\
+                   palette = 0xff=#123456\ncursor-color = #c9c4ff";
         let t = resolve(cfg, false, &files).unwrap();
         assert_eq!(t.background, Rgb(0xfa, 0xfa, 0xfa));
         assert_eq!(t.foreground, Rgb(0x11, 0x11, 0x11));
         assert_eq!(t.ansi[4], Rgb(0, 0, 255));
+        assert_eq!(t.palette.indexed[&255], Rgb(0x12, 0x34, 0x56));
+        assert!(t.palette.generate);
+        assert_eq!(t.cursor, Theme::seyal_dark().cursor);
         // The dark half names a theme that is not there: only the config's own line applies.
         let d = resolve(cfg, true, &files).unwrap();
         assert_eq!(d.background, Theme::seyal_dark().background);

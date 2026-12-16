@@ -205,6 +205,7 @@ impl Model {
             .find(|t| t.id == id)
             .ok_or_else(|| LayoutError::NotFound(format!("no tab {id}")))?;
         t.name = name.into();
+        t.name_is_custom = true;
         Ok(())
     }
 
@@ -546,7 +547,9 @@ impl Model {
     }
 
     pub fn toggle_workspace(&mut self, id: &str, collapsed: bool) -> R<()> {
-        self.ws_mut(id)?.collapsed = collapsed;
+        let workspace = self.ws_mut(id)?;
+        workspace.collapsed = collapsed;
+        workspace.disclosure_set = true;
         Ok(())
     }
 
@@ -693,7 +696,12 @@ impl Model {
     /// Moves a pane out of its tab into a new tab of the same workspace, keeping its session
     /// running. A pane that is alone in its tab has nowhere to be moved out of.
     pub fn break_out_pane(&mut self, pane: &str, name: &str) -> R<String> {
-        check_name(name)?;
+        self.break_out_pane_with_name(pane, Some(name))
+    }
+
+    pub(crate) fn break_out_pane_with_name(&mut self, pane: &str, name: Option<&str>) -> R<String> {
+        let title = name.unwrap_or("Terminal");
+        check_name(title)?;
         let wi = self
             .workspaces
             .iter()
@@ -720,7 +728,9 @@ impl Model {
         }
         let id = self.id("t");
         let ws = &mut self.workspaces[wi];
-        ws.tabs.push(Tab::blank(id.clone(), name));
+        let mut tab = Tab::blank(id.clone(), title);
+        tab.name_is_custom = name.is_some();
+        ws.tabs.push(tab);
         let index = ws.tabs.len() - 1;
         if let Err(e) = self.move_pane(pane, &id) {
             self.workspaces[wi].tabs.pop();

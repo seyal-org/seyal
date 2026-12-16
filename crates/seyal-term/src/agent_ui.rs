@@ -106,11 +106,6 @@ impl Dot {
         }
     }
 
-    /// The more urgent of two (for a tab holding several agents).
-    pub(crate) fn max(self, other: Dot) -> Dot {
-        if other > self { other } else { self }
-    }
-
     pub(crate) fn word(self) -> &'static str {
         match self {
             Dot::Blocked => "needs you",
@@ -142,7 +137,7 @@ impl Ord for Dot {
 
 pub(super) fn dot_color(dot: Dot, colors: ChromeColors) -> UiColor {
     match dot {
-        Dot::Blocked => colors.danger,
+        Dot::Blocked => colors.status_color(super::appearance::Status::AwaitingInput),
         Dot::Unseen => colors.accent,
         _ => colors.muted,
     }

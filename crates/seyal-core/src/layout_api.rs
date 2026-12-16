@@ -3,7 +3,7 @@
 //! like every other layout action.
 
 use crate::sync::LockExt;
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -19,7 +19,7 @@ const MAX_ENV: usize = 32;
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "workspace.list",
-        description: "Workspaces with name, tab count, active tab, collapsed state, quick slot and start directory",
+        description: "Workspaces with name, colour, tab count, active tab, collapsed state, quick slot and start directory",
         scope: "read",
         params: "{}",
     },
@@ -121,9 +121,9 @@ pub(crate) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "workspace.defaults",
-        description: "Set the directory and environment new shells in a workspace start with",
+        description: "Set the workspace swatch (#RRGGBB or empty to reset) and the start directory or environment of new shells. Save just the swatch by workspace name with config:true.",
         scope: "control",
-        params: "{workspace, cwd?, env?:object}",
+        params: "{workspace, cwd?, env?:object, color?, config?:bool}",
     },
 ];
 
@@ -177,6 +177,9 @@ struct A {
     tab: Option<String>,
     pane: Option<String>,
     name: Option<String>,
+    color: Option<String>,
+    #[serde(default)]
+    config: bool,
     direction: Option<String>,
     dir: Option<String>,
     icon: Option<String>,
@@ -214,17 +217,19 @@ impl Runtime {
             Ok(out)
         };
         match m {
-            "workspace.list" => Ok(json!(self.model.locked().workspace_summaries())),
+            "workspace.list" => Ok(json!(self.workspace_color_summaries())),
             "workspace.get" => {
                 let id = need(a.workspace, "workspace")?;
                 let model = self.model.locked();
-                let w = model
+                let mut workspace = model
                     .workspace_summaries()
                     .into_iter()
                     .find(|w| w["workspace"] == id.as_str())
                     .ok_or_else(|| err("not_found", format!("no workspace {id}")))?;
                 let tabs = model.tab_summaries(Some(&id)).map_err(le)?;
-                Ok(json!({"workspace": w, "tabs": tabs}))
+                drop(model);
+                self.apply_workspace_color_view(std::slice::from_mut(&mut workspace));
+                Ok(json!({"workspace": workspace, "tabs": tabs}))
             }
             "workspace.rename" => {
                 let (id, name) = (need(a.workspace, "workspace")?, need(a.name, "name")?);
@@ -267,10 +272,7 @@ impl Runtime {
                 let tab = self
                     .model
                     .locked()
-                    .break_out_pane(
-                        &need(a.pane, "pane")?,
-                        a.name.as_deref().unwrap_or("Terminal"),
-                    )
+                    .break_out_pane_with_name(&need(a.pane, "pane")?, a.name.as_deref())
                     .map_err(le)?;
                 changed(json!({"tab": tab}))
             }
@@ -342,11 +344,11 @@ impl Runtime {
                             .to_string()
                     };
                 let mut rows = Vec::new();
-                for w in self.model.locked().workspace_summaries() {
+                for w in self.workspace_color_summaries() {
                     let name = w["name"].as_str().unwrap_or("");
                     let tabs = w["tabs"].as_u64().unwrap_or(0) as usize;
                     rows.push(json!({"kind": "workspace", "id": w["workspace"], "text": fill(name, "", tabs, "workspace", "local"),
-                        "active": w["active"], "collapsed": w["collapsed"], "slot": w["slot"]}));
+                        "active": w["active"], "collapsed": w["collapsed"], "slot": w["slot"], "color": w["color"]}));
                 }
                 let agents: Vec<(String, String, String)> = self
                     .agents
@@ -444,6 +446,12 @@ impl Runtime {
             }
             "workspace.defaults" => {
                 let id = need(a.workspace, "workspace")?;
+                if let Some(color) = &a.color
+                    && !color.is_empty()
+                    && !crate::settings::is_rgb_hex(color)
+                {
+                    return Err(err("invalid_params", "color must be #RRGGBB or empty"));
+                }
                 if let Some(c) = &a.cwd
                     && !(std::path::Path::new(c).is_absolute() && std::path::Path::new(c).is_dir())
                 {
@@ -471,6 +479,31 @@ impl Runtime {
                         ));
                     }
                 }
+                let _config_gate = if a.config {
+                    use crate::userconfig_edit::{WORKSPACE_COLORS, gate};
+                    let color = a
+                        .color
+                        .as_ref()
+                        .filter(|_| a.cwd.is_none() && a.env.is_none())
+                        .ok_or_else(|| {
+                            err(
+                                "invalid_params",
+                                "config:true saves a workspace colour only",
+                            )
+                        })?;
+                    let gate = gate();
+                    let name = self.model.locked().ws_mut(&id).map_err(le)?.name.clone();
+                    self.edit_toml(
+                        WORKSPACE_COLORS,
+                        &[(
+                            &name,
+                            (!color.is_empty()).then(|| toml_edit::value(color.as_str())),
+                        )],
+                    )?;
+                    Some(gate)
+                } else {
+                    None
+                };
                 let mut model = self.model.locked();
                 let w = model.ws_mut(&id).map_err(le)?;
                 if a.cwd.is_some() {
@@ -479,11 +512,22 @@ impl Runtime {
                 if let Some(env) = a.env {
                     w.env = env;
                 }
+                if let Some(color) = a.color {
+                    // Portable colours are owned by TOML. Clearing the selected workspace's
+                    // older local value lets the named preference take effect immediately.
+                    w.color = (!a.config && !color.is_empty()).then_some(color);
+                }
                 drop(model);
                 changed(Value::Null)
             }
             other => Err(err("unknown_method", format!("no action {other}"))),
         }
+    }
+
+    fn workspace_color_summaries(&self) -> Vec<Value> {
+        let mut summaries = self.model.locked().workspace_summaries();
+        self.apply_workspace_color_view(&mut summaries);
+        summaries
     }
 
     /// What each pane's header shows, and why.
@@ -496,40 +540,39 @@ impl Runtime {
                 t
             }
         };
-        let (panes, names): (Vec<_>, std::collections::HashMap<String, String>) = {
+        let panes: Vec<_> = {
             let m = self.model.locked();
-            let wanted: Option<Vec<String>> = match tab {
-                Some(t) => {
-                    let tab = m.tab_ref(t).map_err(le)?;
-                    let mut ids = Vec::new();
-                    if let Some(r) = &tab.root {
-                        r.panes(&mut ids);
+            if let Some(id) = tab {
+                m.tab_ref(id).map_err(le)?;
+            }
+            let mut names = HashMap::new();
+            let mut ids = Vec::new();
+            for w in &m.workspaces {
+                for t in w.tabs.iter().filter(|t| tab.is_none_or(|id| t.id == id)) {
+                    if let Some(root) = &t.root {
+                        root.panes(&mut ids);
+                        names.extend(
+                            ids.drain(..)
+                                .map(|id| (id, (w.name.as_str(), t.name.as_str()))),
+                        );
                     }
-                    Some(ids)
                 }
-                None => None,
-            };
-            let names = m
-                .workspaces
+            }
+            m.panes
                 .iter()
-                .flat_map(|w| {
-                    w.tabs
-                        .iter()
-                        .map(move |t| (t.id.clone(), format!("{}\u{1f}{}", w.name, t.name)))
+                .filter_map(|p| {
+                    let location = names.get(&p.id).copied();
+                    if tab.is_some() && location.is_none() {
+                        return None;
+                    }
+                    let (workspace, tab) = location.unwrap_or_default();
+                    Some((p.clone(), workspace.to_owned(), tab.to_owned()))
                 })
-                .collect();
-            (
-                m.panes
-                    .iter()
-                    .filter(|p| wanted.as_ref().is_none_or(|w| w.contains(&p.id)))
-                    .map(|p| (p.clone(), m.tab_id_of_pane(&p.id)))
-                    .collect(),
-                names,
-            )
+                .collect()
         };
         let meta = self.st.meta.locked().clone();
         let mut out = Vec::new();
-        for (p, tab_id) in panes {
+        for (p, ws, tb) in panes {
             let screen = self.session(&p.session).map(|s| s.snapshot().screen);
             let title = screen.as_ref().map(|s| s.title.clone()).unwrap_or_default();
             let cwd = screen
@@ -537,12 +580,6 @@ impl Runtime {
                 .and_then(|s| s.cwd.clone())
                 .unwrap_or_default();
             let cwd_base = cwd.rsplit('/').next().unwrap_or("").to_string();
-            let (ws, tb) = tab_id
-                .as_ref()
-                .and_then(|t| names.get(t))
-                .and_then(|n| n.split_once('\u{1f}'))
-                .map(|(a, b)| (a.to_string(), b.to_string()))
-                .unwrap_or_default();
             let host = meta
                 .get(&p.session)
                 .and_then(|m| m.host.clone())
