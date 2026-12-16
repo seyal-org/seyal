@@ -1018,8 +1018,7 @@ impl Runtime {
                     crate::runtime::refuse_if_handed_off(&self.settings.locked().store.frozen)?;
                     self.edit_toml(
                         section,
-                        key,
-                        Some(crate::userconfig_edit::setting_value(&a.value)?),
+                        &[(key, Some(crate::userconfig_edit::setting_value(&a.value)?))],
                     )?;
                     Some(gate)
                 } else {
@@ -1122,7 +1121,7 @@ impl Runtime {
                     let (section, key) = portable_key(full_key, a.client.as_deref())?;
                     let gate = crate::userconfig_edit::gate();
                     crate::runtime::refuse_if_handed_off(&self.settings.locked().store.frozen)?;
-                    self.edit_toml(section, key, None)?;
+                    self.edit_toml(section, &[(key, None)])?;
                     Some(gate)
                 } else {
                     None

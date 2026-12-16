@@ -365,6 +365,8 @@ fn portable_settings_and_named_swatches_preserve_a_symlinked_toml() {
     assert_eq!(denied.code, "denied");
     assert_eq!(fs::read(&target).unwrap(), before);
 
+    portable_theme_clears_other_choices(&r, &d, &target);
+
     fs::write(&target, "[ui\n").unwrap();
     assert_eq!(
         r.call(
@@ -380,4 +382,80 @@ fn portable_settings_and_named_swatches_preserve_a_symlinked_toml() {
         "system"
     );
     assert_eq!(fs::read_to_string(&target).unwrap(), "[ui\n");
+    fs::write(
+        &target,
+        r##"[ui]
+appearance = "light"
+[keys]
+split_right = "cmd+d"
+[workspace_colors]
+"Frontend.v2" = "#112233"
+"##,
+    )
+    .unwrap();
+    ok(&r, "config.reload_if_changed", json!({}));
+    assert_eq!(swatch(&r, &one), "#112233");
+    assert_eq!(
+        ok(&r, "settings.get", json!({"key":"ui.appearance"}))["value"],
+        "light"
+    );
+    assert_eq!(binding(&r, "cmd+d").unwrap()["action"], "pane.split");
+    common::remove_own(&path).unwrap();
+    let reset = ok(&r, "config.reload_if_changed", json!({}));
+    assert_eq!(reset["changed"], true);
+    assert_eq!(reset["missing"], true);
+    assert!(swatch(&r, &one).is_null());
+    assert_eq!(
+        ok(&r, "settings.get", json!({"key":"ui.appearance"}))["value"],
+        "system"
+    );
+    assert!(binding(&r, "cmd+d").is_none());
+    assert_eq!(
+        ok(&r, "config.reload_if_changed", json!({}))["changed"],
+        false
+    );
+}
+
+fn portable_theme_clears_other_choices(
+    r: &Arc<Runtime>,
+    directory: &std::path::Path,
+    config: &std::path::Path,
+) {
+    let file = directory.join("imported.conf");
+    std::fs::write(&file, "foreground = #123456\nbackground = #654321\n").unwrap();
+    let set = |key: &str, value: Value| {
+        ok(
+            r,
+            "settings.set",
+            json!({"key":key,"value":value,"config":true}),
+        );
+    };
+    let current = |r: &Arc<Runtime>| ok(r, "theme.resolve", json!({"appearance":"dark"}));
+    set("term.theme_file", json!(file));
+    assert_eq!(current(r)["source"], "file");
+    set("term.theme_mode", json!("auto"));
+    assert_eq!(current(r)["source"], "saved");
+    ok(r, "theme.preview", json!({"name":"dark"}));
+    assert_eq!(current(r)["source"], "preview");
+    ok(r, "theme.apply", json!({"name":"light","config":true}));
+    let applied = current(r);
+    assert_eq!(applied["mode"], "fixed");
+    assert_eq!(applied["source"], "builtin");
+    assert_eq!(applied["theme"]["background"], json!([255, 255, 255]));
+    let saved = std::fs::read_to_string(config).unwrap();
+    assert!(saved.contains(r#"theme = "light""#));
+    assert!(saved.contains(r#"theme_mode = "fixed""#));
+    assert!(!saved.contains("theme_file"));
+    assert!(saved.contains(r#"split_right = "cmd+d""#));
+
+    let fresh = Runtime::with_state(Some(directory.join("fresh-theme").join("layout.json")));
+    ok(&fresh, "config.reload", json!({}));
+    assert_eq!(current(&fresh), applied);
+    ok(r, "theme.apply", json!({"name":"shell","config":true}));
+    assert_eq!(current(r)["source"], "shell");
+    ok(r, "theme.apply", json!({"name":"auto","config":true}));
+    assert!(matches!(
+        current(r)["source"].as_str(),
+        Some("system" | "terminal-config")
+    ));
 }

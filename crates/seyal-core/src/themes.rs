@@ -318,6 +318,8 @@ struct A {
     name: Option<String>,
     #[serde(default)]
     save: bool,
+    #[serde(default)]
+    config: bool,
     theme: Option<Value>,
     appearance: Option<String>,
 }
@@ -437,6 +439,9 @@ impl Runtime {
                 let name = a
                     .name
                     .ok_or_else(|| err("invalid_params", "missing name"))?;
+                if a.config {
+                    return self.apply_portable_theme(&name);
+                }
                 if !matches!(name.as_str(), "auto" | "shell") {
                     self.theme_named(&name)?;
                 }
@@ -474,6 +479,39 @@ impl Runtime {
             }
             other => Err(err("unknown_method", format!("no action {other}"))),
         }
+    }
+
+    fn apply_portable_theme(&self, name: &str) -> CallResult {
+        if !matches!(name, "auto" | "dark" | "light" | "shell") {
+            return Err(err(
+                "invalid_params",
+                "a TOML terminal theme is auto, dark, light or shell",
+            ));
+        }
+        let _gate = crate::userconfig_edit::gate();
+        crate::runtime::refuse_if_handed_off(&self.settings.locked().store.frozen)?;
+        self.edit_toml(
+            "term",
+            &[
+                ("theme", Some(toml_edit::value(name))),
+                ("theme_file", None),
+                ("theme_mode", Some(toml_edit::value("fixed"))),
+            ],
+        )?;
+        let seq = {
+            let mut settings = self.settings.locked();
+            crate::runtime::refuse_if_handed_off(&settings.store.frozen)?;
+            settings.values.insert("term.theme".into(), json!(name));
+            settings.values.remove("term.theme_file");
+            settings
+                .values
+                .insert("term.theme_mode".into(), json!("fixed"));
+            settings.save()
+        };
+        *self.st.preview.locked() = None;
+        self.acknowledge_settings(seq)?;
+        self.emit("settings.changed", json!({"key":"term.theme", "value":name, "scope":"client", "keys":["term.theme","term.theme_file","term.theme_mode"]}));
+        Ok(json!({"applied": name, "theme": self.effective_theme(None)?}))
     }
 
     /// The colours in force, or None when no palette of ours applies (`shell`).

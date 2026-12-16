@@ -122,8 +122,7 @@ pub(crate) struct Edit {
 pub(crate) fn write(
     path: &Path,
     section: &str,
-    key: &str,
-    update: Option<Item>,
+    updates: &[(&str, Option<Item>)],
 ) -> Result<Edit, ErrorBody> {
     let io_error = |e: io::Error| err("io", format!("{}: {e}", path.display()));
     let target = resolve(path).map_err(io_error)?;
@@ -166,9 +165,26 @@ pub(crate) fn write(
             "the TOML file contains a syntax or version error",
         ));
     }
-    if source.is_empty() && update.is_some() {
+    if source.is_empty() && updates.iter().any(|(_, update)| update.is_some()) {
         document["version"] = value(config::VERSION);
     }
+    for (key, update) in updates {
+        update_entry(&mut document, section, key, update.clone())?;
+    }
+    let parsed = commit(path, &target, &source, mode, document)?;
+    Ok(Edit {
+        parsed,
+        before,
+        after: stamp(path),
+    })
+}
+
+fn update_entry(
+    document: &mut DocumentMut,
+    section: &str,
+    key: &str,
+    update: Option<Item>,
+) -> Result<(), ErrorBody> {
     if section != WORKSPACE_COLORS {
         // A literal dotted key at the top level is already understood by the config reader.
         let dotted = format!("{section}.{key}");
@@ -184,12 +200,7 @@ pub(crate) fn write(
                 ));
             }
             replace(document.as_table_mut(), &dotted, update);
-            let parsed = commit(path, &target, &source, mode, document)?;
-            return Ok(Edit {
-                parsed,
-                before,
-                after: stamp(path),
-            });
+            return Ok(());
         }
     }
     if document.contains_key(section) || update.is_some() {
@@ -201,12 +212,7 @@ pub(crate) fn write(
             .ok_or_else(|| err("invalid_params", format!("{section} must be a TOML table")))?;
         replace(table, key, update);
     }
-    let parsed = commit(path, &target, &source, mode, document)?;
-    Ok(Edit {
-        parsed,
-        before,
-        after: stamp(path),
-    })
+    Ok(())
 }
 
 fn commit(

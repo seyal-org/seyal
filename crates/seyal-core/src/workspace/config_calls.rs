@@ -130,8 +130,7 @@ impl Runtime {
     pub(crate) fn edit_toml(
         &self,
         section: &str,
-        key: &str,
-        value: Option<toml_edit::Item>,
+        updates: &[(&str, Option<toml_edit::Item>)],
     ) -> Result<(), ErrorBody> {
         if !crate::access::current().has("approve") {
             return Err(err(
@@ -146,7 +145,7 @@ impl Runtime {
                 "the active config.conf is legacy; migrate it to config.toml before saving appearance preferences",
             ));
         }
-        let edit = crate::userconfig_edit::write(&path, section, key, value)?;
+        let edit = crate::userconfig_edit::write(&path, section, updates)?;
         if edit.before.is_some() {
             let mut loaded = self.sx.config_stamp.locked();
             if *loaded == edit.before {
@@ -159,12 +158,14 @@ impl Runtime {
         if section == crate::userconfig_edit::WORKSPACE_COLORS {
             self.apply_workspace_colors(parsed.workspace_colors);
         } else {
-            let full_key = format!("{section}.{key}");
             let mut keys = self.sx.config_keys.locked();
-            if let Some((_, line)) = parsed.values.get(&full_key) {
-                keys.insert(full_key, (path.display().to_string(), *line));
-            } else {
-                keys.remove(&full_key);
+            for (key, _) in updates {
+                let full_key = format!("{section}.{key}");
+                if let Some((_, line)) = parsed.values.get(&full_key) {
+                    keys.insert(full_key, (path.display().to_string(), *line));
+                } else {
+                    keys.remove(&full_key);
+                }
             }
         }
         Ok(())
@@ -297,85 +298,35 @@ impl Runtime {
                     json!({"path": path.display().to_string(), "settings": rows.into_iter().filter(|r| !only || r["source"] != "default").collect::<Vec<_>>(), "keys": keys, "workspace_colors": workspace_colors}),
                 )
             }
-            "config.reload" => {
+            "config.reload" | "config.reload_if_changed" => {
                 let _gate = crate::userconfig_edit::gate();
-                let Some((t, src, toml)) = self.config_text(p)? else {
-                    self.remember_issues("", &[]);
-                    self.apply_workspace_colors(BTreeMap::new());
-                    return Ok(json!({"applied": false, "missing": true, "changed": [],
-                        "note": "no config file; defaults apply"}));
-                };
-                let r = parse(&t, toml);
-                self.remember_issues(&src, &r.problems);
-                let errors: Vec<Value> = r.problems.iter().map(|x| x.json()).collect();
-                if r.fatal {
-                    return Ok(json!({"applied": false, "source": src, "errors": errors,
-                        "note": "nothing changed; last good settings are still active"}));
-                }
-                let mut changed = vec![];
-                let prev: Vec<String> = self.sx.config_keys.locked().keys().cloned().collect();
-                for (k, (v, line)) in &r.values {
-                    let cur = self.settings.locked().get(k);
-                    if cur.as_ref() != Some(v) {
-                        self.call_core("settings.set", json!({"key": k, "value": v}))?;
-                        changed.push(k.clone());
-                    }
-                    self.sx
-                        .config_keys
-                        .locked()
-                        .insert(k.clone(), (src.clone(), *line));
-                }
-                // Keys the file no longer sets (or sets wrongly) go back to their defaults.
-                for k in prev.into_iter().filter(|k| !r.values.contains_key(k)) {
-                    self.call_core("settings.reset", json!({"key": k}))?;
-                    self.sx.config_keys.locked().remove(&k);
-                    changed.push(k);
-                }
-                let entries: Vec<_> = r
-                    .keys
-                    .iter()
-                    .map(|k| (k.chord.clone(), k.action.clone(), k.params.clone()))
-                    .collect();
-                self.st
-                    .keys
-                    .locked()
-                    .set_config(&entries, &self.key_prefixes());
-                self.apply_workspace_colors(r.workspace_colors);
-                self.emit("keys.changed", json!({"action": "config.reload"}));
-                self.emit(
-                    "config.reloaded",
-                    json!({"source": src, "changed": changed, "issues": errors.len()}),
-                );
-                Ok(json!({"applied": true, "source": src, "changed": changed, "errors": errors}))
-            }
-            "config.reload_if_changed" => {
-                let (wanted, default) = self.config_path(p)?;
-                if !wanted.exists() {
-                    return Ok(json!({"changed": false, "applied": false, "missing": true}));
-                }
-                let path = if default {
-                    wanted
+                let watched = m == "config.reload_if_changed";
+                let from_file = watched || !p["text"].is_string();
+                let stamp = if from_file {
+                    let (wanted, default) = self.config_path(p)?;
+                    let path = if default || !wanted.exists() {
+                        wanted
+                    } else {
+                        self.authorize_read(&wanted.to_string_lossy())?
+                    };
+                    crate::userconfig_edit::stamp(&path)
                 } else {
-                    self.authorize_read(&wanted.to_string_lossy())?
+                    None
                 };
-                let Some(stamp) = crate::userconfig_edit::stamp(&path) else {
-                    return Ok(json!({"changed": false, "applied": false, "missing": true}));
-                };
-                if self.sx.config_stamp.locked().as_ref() == Some(&stamp) {
-                    return Ok(json!({"changed": false, "applied": false}));
+                if watched && *self.sx.config_stamp.locked() == stamp {
+                    return Ok(
+                        json!({"changed": false, "applied": false, "missing": stamp.is_none()}),
+                    );
                 }
-                // Record before reading: a write racing the read is seen on the next check.
-                *self.sx.config_stamp.locked() = Some(stamp);
-                // The default location is the user's own file (no roots check); an explicit path
-                // was authorized above and is checked again by the reload.
-                let again = if default {
-                    json!({})
-                } else {
-                    json!({"path": path.display().to_string()})
-                };
-                let mut r = self.config_call("config.reload", &again)?;
-                r["changed"] = json!(true);
-                Ok(r)
+                let mut result = self.reload_config(p)?;
+                if from_file {
+                    // A concurrent external edit after this stat is seen on the next check.
+                    *self.sx.config_stamp.locked() = stamp;
+                }
+                if watched {
+                    result["changed"] = json!(true);
+                }
+                Ok(result)
             }
             "config.origin" => {
                 let key = need(p, "key")?;
@@ -398,6 +349,65 @@ impl Runtime {
             }
             other => Err(err("unknown_method", format!("no action {other}"))),
         }
+    }
+
+    fn reload_config(self: &Arc<Self>, p: &Value) -> CallResult {
+        let input = self.config_text(p)?;
+        let (src, parsed) = match input {
+            Some((text, src, true)) => (src, crate::userconfig::parse(&text)),
+            Some((text, src, false)) => (src, config::parse(&text)),
+            None => (String::new(), crate::userconfig::parse("")),
+        };
+        self.remember_issues(&src, &parsed.problems);
+        let errors: Vec<Value> = parsed.problems.iter().map(|x| x.json()).collect();
+        if parsed.fatal {
+            return Ok(json!({"applied": false, "source": src, "errors": errors,
+                "note": "nothing changed; last good settings are still active"}));
+        }
+        let mut changed = Vec::new();
+        let previous: Vec<_> = self.sx.config_keys.locked().keys().cloned().collect();
+        for (key, (value, line)) in &parsed.values {
+            let current = self.settings.locked().get(key);
+            if current.as_ref() != Some(value) {
+                self.call_core("settings.set", json!({"key": key, "value": value}))?;
+                changed.push(key.clone());
+            }
+            self.sx
+                .config_keys
+                .locked()
+                .insert(key.clone(), (src.clone(), *line));
+        }
+        // A removed setting or the disappearance of the file releases its applied values.
+        for key in previous
+            .into_iter()
+            .filter(|key| !parsed.values.contains_key(key))
+        {
+            self.call_core("settings.reset", json!({"key": key}))?;
+            self.sx.config_keys.locked().remove(&key);
+            changed.push(key);
+        }
+        let key_entries: Vec<_> = parsed
+            .keys
+            .into_iter()
+            .map(|key| (key.chord, key.action, key.params))
+            .collect();
+        self.st
+            .keys
+            .locked()
+            .set_config(&key_entries, &self.key_prefixes());
+        self.apply_workspace_colors(parsed.workspace_colors);
+        self.emit("keys.changed", json!({"action": "config.reload"}));
+        self.emit(
+            "config.reloaded",
+            json!({"source": src, "changed": changed, "issues": errors.len()}),
+        );
+        if src.is_empty() {
+            return Ok(
+                json!({"applied": false, "missing": true, "changed": changed,
+                "note": "no config file; defaults apply"}),
+            );
+        }
+        Ok(json!({"applied": true, "source": src, "changed": changed, "errors": errors}))
     }
 
     // ---- run, clear, reset -----------------------------------------------------------------

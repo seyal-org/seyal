@@ -167,9 +167,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "theme.apply",
-        "Make a built-in or saved theme the chosen theme",
+        "Make a built-in or saved theme the chosen theme. Save a built-in, automatic or shell choice in TOML with config:true.",
         "control",
-        "{name}",
+        "{name, config?:bool}",
     ),
     spec(
         "theme.resolve",

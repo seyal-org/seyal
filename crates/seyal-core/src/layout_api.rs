@@ -495,8 +495,10 @@ impl Runtime {
                     let name = self.model.locked().ws_mut(&id).map_err(le)?.name.clone();
                     self.edit_toml(
                         WORKSPACE_COLORS,
-                        &name,
-                        (!color.is_empty()).then(|| toml_edit::value(color.as_str())),
+                        &[(
+                            &name,
+                            (!color.is_empty()).then(|| toml_edit::value(color.as_str())),
+                        )],
                     )?;
                     Some(gate)
                 } else {
