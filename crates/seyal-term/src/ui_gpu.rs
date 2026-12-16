@@ -121,6 +121,18 @@ impl UiScene {
             .collect()
     }
 
+    /// The shape commands drawn so far, for tests.
+    #[cfg(test)]
+    pub fn shapes(&self) -> Vec<&UiShape> {
+        self.commands
+            .iter()
+            .filter_map(|c| match &c.primitive {
+                Primitive::Shape(s) => Some(s),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn push(&mut self, primitive: Primitive) {
         self.commands.push(Command {
             primitive,

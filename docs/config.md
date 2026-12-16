@@ -62,7 +62,7 @@ Use `ui.show_pane_cwd`, `ui.show_process`,
 and process icon visibility.
 The command palette has **Pane Signals: Quiet** and **Pane Signals: Classic**. `ui.pane_signals` is `quiet` (default) or `classic`. Quiet marks a pane that needs you or failed with a
 state-coloured edge and header tint, and a static top line while a program works. Classic shows only the
-header status. Either way the header status is a ring with a glyph and the status word, so no state is
+header status. Either way the header status is a ring with a glyph (a dot for working, a solid disc for running) and the status word, which is dropped in very small panes, so no state is
 colour alone, and the focused pane has a neutral, double-width outline. Nothing animates.
 Use `ui.text_size`, `ui.sidebar_width`, `ui.sidebar_padding`, `ui.sidebar_spacing`, `ui.pane_padding`,
 `ui.pane_gap`, `ui.border_width`, `ui.corner_radius` and `ui.pane_radius` to adjust the interface.

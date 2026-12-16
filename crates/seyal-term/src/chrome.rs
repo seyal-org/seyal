@@ -888,8 +888,8 @@ pub(super) fn header(
     );
 }
 
-/// The glyph a status shows inside its ring, so state is never colour alone. A working or
-/// running program shows a filled dot instead (drawn, not a character).
+/// The glyph a status shows inside its ring, so state is never colour alone. A working agent
+/// shows a ring with a dot and a running command a solid disc (drawn, not characters).
 fn status_glyph(status: Status) -> Option<&'static str> {
     match status {
         Status::Working | Status::Running => None,
@@ -947,7 +947,8 @@ fn status_chip(
     }
     let word = status.label();
     let word_width = word.chars().count() as f32 * size * 0.56;
-    if w - ring - 4.0 >= word_width {
+    // The word needs a full text row; a shorter one keeps the ring and glyph only.
+    if h >= 13.0 && w - ring - 4.0 >= word_width {
         label(
             scene,
             [x + ring + 4.0, y, word_width + 2.0, h],
@@ -1217,6 +1218,15 @@ mod status_chip_tests {
             status_glyph(Status::AwaitingInput)
         );
         assert_eq!(status_glyph(Status::Running), None);
+        // Working and Running differ by shape: only Running fills the ring.
+        let fills = |status| {
+            let mut scene = UiScene::default();
+            let colors = crate::app::appearance::Appearance::default().colors(true, false);
+            status_chip(&mut scene, [0.0, 0.0, 20.0, 13.0], status, 10.0, colors);
+            // The first shape is the ring: filled for Running, hollow for Working.
+            scene.shapes()[0].fill
+        };
+        assert_ne!(fills(Status::Working), fills(Status::Running));
     }
 
     #[test]
@@ -1235,11 +1245,21 @@ mod status_chip_tests {
         let mut wide = UiScene::default();
         status_chip(
             &mut wide,
-            [0.0, 0.0, 120.0, 11.0],
+            [0.0, 0.0, 120.0, 13.0],
             Status::Failed,
             10.0,
             colors,
         );
         assert!(wide.texts().iter().any(|t| t.text == "Failed"));
+        // A wide but short row keeps the ring and glyph and drops the clipped word.
+        let mut short = UiScene::default();
+        status_chip(
+            &mut short,
+            [0.0, 0.0, 120.0, 11.0],
+            Status::Failed,
+            10.0,
+            colors,
+        );
+        assert!(!short.texts().iter().any(|t| t.text == "Failed"));
     }
 }

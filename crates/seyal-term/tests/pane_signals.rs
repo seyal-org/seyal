@@ -83,6 +83,12 @@ fn blue_on_row(image: &(u32, u32, Vec<u8>), y: u32) -> usize {
         .count()
 }
 
+/// The most working-blue pixels on any of the rows just inside a pane's top edge, where quiet
+/// mode draws the working line. Header icons start lower, so they do not count.
+fn top_blue(image: &(u32, u32, Vec<u8>)) -> usize {
+    (65..69).map(|y| blue_on_row(image, y)).max().unwrap_or(0)
+}
+
 fn agents(signals: &str) -> Vec<Value> {
     let start = |name: &str, script: &str, split: bool| {
         json!({"action":"agent.start","params":{"name":name,"kind":"custom",
@@ -108,6 +114,10 @@ fn quiet_signals_mark_a_waiting_pane_and_focus_is_neutral() {
     };
     let (_, h, _) = image;
     let y = h / 2;
+    assert!(
+        top_blue(&image) >= 40,
+        "a working pane shows a line on its header top"
+    );
     assert!(
         amber_on_row(&image, y) >= 2,
         "a waiting pane shows an amber edge"

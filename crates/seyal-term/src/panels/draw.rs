@@ -181,7 +181,7 @@ fn trailing_count(
 /// Where an agent runs, as "workspace · folder". Parts that repeat each other are shown once.
 pub(super) fn agent_context(workspace: Option<&str>, directory: Option<&str>) -> Option<String> {
     match (workspace, directory) {
-        (Some(workspace), Some(directory)) if workspace != directory => {
+        (Some(workspace), Some(directory)) if !workspace.eq_ignore_ascii_case(directory) => {
             Some(format!("{workspace} \u{b7} {directory}"))
         }
         (workspace, directory) => workspace.or(directory).map(str::to_owned),
