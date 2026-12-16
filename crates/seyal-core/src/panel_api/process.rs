@@ -121,4 +121,51 @@ mod tests {
         assert_eq!(got(json!({"state": "working", "stale": true}), false), None);
         assert_eq!(got(json!({"state": "blocked", "stale": false}), true), None);
     }
+
+    /// The timeline records these words as states. Every word `status` can return, from every
+    /// kind of evidence, must map, so renaming one here cannot silently drop a state there.
+    #[test]
+    fn every_status_word_maps_to_a_timeline_state() {
+        use crate::timeline::State;
+        let mut words = std::collections::BTreeSet::new();
+        let mut note = |got: Option<(&'static str, &'static str)>| {
+            if let Some((word, _)) = got {
+                words.insert(word);
+            }
+        };
+        for exit in [Some(0), Some(1), None] {
+            for approval in [false, true] {
+                for foreground_job in [false, true] {
+                    for shell in [
+                        ShellPhase::Running,
+                        ShellPhase::Prompt,
+                        ShellPhase::Completed(Some(0)),
+                        ShellPhase::Completed(Some(2)),
+                        ShellPhase::Completed(None),
+                    ] {
+                        note(status(shell, exit, foreground_job, None, approval));
+                        for state in ["working", "blocked", "idle", "done"] {
+                            for wait in [None, Some("input"), Some("approval"), Some("background")]
+                            {
+                                let agent = json!({"process": {"exited": false},
+                                    "report": {"state": state, "stale": false,
+                                        "wait": {"kind": wait}}});
+                                note(status(shell, exit, foreground_job, Some(&agent), approval));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            words.len() >= 7,
+            "the enumeration reached few words: {words:?}"
+        );
+        for word in words {
+            assert!(
+                State::from_status(word).is_some(),
+                "{word} has no timeline state"
+            );
+        }
+    }
 }

@@ -73,6 +73,9 @@ pub(crate) enum State {
     Done,
     Idle,
     Background,
+    /// The pane header shows no state (a stale report, a foreground job with no shell
+    /// integration): the timeline says so instead of leaving the last state open.
+    Unknown,
 }
 
 impl State {
@@ -84,10 +87,12 @@ impl State {
             State::Done => "done",
             State::Idle => "idle",
             State::Background => "background",
+            State::Unknown => "unknown",
         }
     }
 
-    /// Maps the pane header's status word. A word that is none of these is no state.
+    /// Maps the pane header's status word (`panel_api::process::status`). A test there checks
+    /// that every word it can return maps here, so a rename cannot drop a state.
     pub(crate) fn from_status(status: &str) -> Option<State> {
         Some(match status {
             "working" | "running" => State::Working,
@@ -95,7 +100,6 @@ impl State {
             "failed" => State::Failed,
             "succeeded" | "completed" => State::Done,
             "idle" => State::Idle,
-            "background" => State::Background,
             _ => return None,
         })
     }
@@ -156,9 +160,13 @@ pub(crate) struct View<'a> {
     pub exited: bool,
 }
 
+/// The last live screen the supervisor saw. It pins a screen the session may already have
+/// replaced, so its estimated size counts against the pane's cap.
 struct Seen {
     screen: Arc<Screen>,
+    generation: u64,
     at_ms: u64,
+    bytes: usize,
 }
 
 #[derive(Default)]
@@ -170,18 +178,20 @@ struct Ring {
     rows: HashMap<Arc<[u8]>, usize>,
     row_bytes: usize,
     snap_bytes: usize,
-    /// The last live (not scrolled back) screen, a pointer only.
+    /// The last live (not scrolled back) screen.
     last: Option<Seen>,
+    /// Generation of the newest screen a snapshot was attempted for.
     saved_generation: u64,
-    saved_screen: Option<Arc<Screen>>,
     last_snap_ms: Option<u64>,
     exit_done: bool,
-    saved_any: bool,
 }
 
 impl Ring {
     fn bytes(&self) -> usize {
-        self.segments.len() * SEGMENT_COST + self.snap_bytes + self.row_bytes
+        self.segments.len() * SEGMENT_COST
+            + self.snap_bytes
+            + self.row_bytes
+            + self.last.as_ref().map_or(0, |l| l.bytes)
     }
 
     fn intern(&mut self, bytes: Vec<u8>) -> Arc<[u8]> {
@@ -226,7 +236,6 @@ impl Ring {
     fn clear_snapshots(&mut self) {
         while self.drop_oldest_snapshot() {}
         self.last = None;
-        self.saved_screen = None;
     }
 
     fn expire(&mut self, now_ms: u64, max_age_ms: u64) {
@@ -255,13 +264,46 @@ fn snap_cost(s: &Snap) -> usize {
 }
 
 /// The recorder: one ring per session.
-#[derive(Default)]
+///
+/// Times inside are milliseconds on a monotonic clock since `started`; only what is returned is
+/// converted to wall time (`wall0` + monotonic), so a clock jump moves no interval or expiry.
 pub(crate) struct Recorder {
     rings: HashMap<String, Ring>,
     next_id: u64,
+    started: std::time::Instant,
+    wall0: u64,
+}
+
+impl Default for Recorder {
+    fn default() -> Self {
+        Recorder::at(now_ms())
+    }
 }
 
 impl Recorder {
+    /// A recorder whose monotonic zero is the wall time `wall0` (ms since the epoch).
+    pub(crate) fn at(wall0: u64) -> Recorder {
+        Recorder {
+            rings: HashMap::new(),
+            next_id: 0,
+            started: std::time::Instant::now(),
+            wall0,
+        }
+    }
+
+    /// Milliseconds on the monotonic clock now.
+    pub(crate) fn mono_now(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+
+    pub(crate) fn wall(&self, mono: u64) -> u64 {
+        self.wall0 + mono
+    }
+
+    fn mono_of(&self, wall: u64) -> u64 {
+        wall.saturating_sub(self.wall0)
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.rings.is_empty()
     }
@@ -288,9 +330,10 @@ impl Recorder {
         self.rings.get(session).map_or(0, Ring::bytes)
     }
 
-    /// One look at a session. `status` is the pane header's state (None: unknown, nothing
-    /// changes); `view` its screen (None when snapshots are not wanted). `mask` is the privacy
-    /// masking applied to any text that is kept.
+    /// One look at a session at monotonic time `now_ms`. `status` is the pane header's state
+    /// (None: the header shows nothing, which closes an open segment as `unknown`); `view` its
+    /// screen (None when snapshots are not wanted). `mask` is the privacy masking applied to any
+    /// text that is kept.
     pub(crate) fn observe(
         &mut self,
         cfg: &Config,
@@ -309,7 +352,15 @@ impl Recorder {
         }
         let previous_state = ring.current;
         let mut changed = false;
-        if let Some((state, source)) = status
+        let next = match status {
+            Some(next) => Some(next),
+            // Nothing to show where something was: say so.
+            None if ring.current.is_some_and(|c| c != State::Unknown) => {
+                Some((State::Unknown, "none"))
+            }
+            None => None,
+        };
+        if let Some((state, source)) = next
             && ring.current != Some(state)
         {
             changed = ring.current.is_some();
@@ -332,6 +383,9 @@ impl Recorder {
         }
         ring.expire(now_ms, cfg.max_age_ms);
         while ring.bytes() > cfg.pane_bytes && ring.drop_oldest_snapshot() {}
+        if ring.bytes() > cfg.pane_bytes {
+            ring.last = None;
+        }
         self.rings.insert(session.to_owned(), ring);
         self.enforce_total(cfg.total_bytes);
     }
@@ -355,35 +409,47 @@ impl Recorder {
         let scrolled = view.screen.scroll.offset > 0;
         let state = ring.current;
         let mut taken = false;
-        ring.saved_any = false;
         if view.exited && !ring.exit_done {
             ring.exit_done = true;
             let screen = if scrolled {
-                ring.last.as_ref().map(|l| Arc::clone(&l.screen))
+                ring.last
+                    .as_ref()
+                    .map(|l| (Arc::clone(&l.screen), l.generation))
             } else {
-                Some(Arc::clone(view.screen))
+                Some((Arc::clone(view.screen), view.generation))
             };
-            if let Some(screen) = screen {
-                self.save(cfg, ring, &screen, now_ms, Cause::Exit, state, true, mask);
+            if let Some((screen, generation)) = screen {
+                self.save(
+                    cfg,
+                    ring,
+                    &screen,
+                    generation,
+                    now_ms,
+                    Cause::Exit,
+                    state,
+                    true,
+                    mask,
+                );
                 taken = true;
             }
         }
         if changed && !taken {
             // The screen as it was before the change, then as it is now.
-            let before = ring.last.as_ref().map(|l| (Arc::clone(&l.screen), l.at_ms));
+            let before = ring
+                .last
+                .as_ref()
+                .map(|l| (Arc::clone(&l.screen), l.generation, l.at_ms));
             let same = before
                 .as_ref()
-                .is_some_and(|(b, _)| Arc::ptr_eq(b, view.screen));
-            if let Some((screen, at_ms)) = before
-                && !ring
-                    .saved_screen
-                    .as_ref()
-                    .is_some_and(|s| Arc::ptr_eq(s, &screen))
+                .is_some_and(|(_, generation, _)| *generation == view.generation);
+            if let Some((screen, generation, at_ms)) = before
+                && generation != ring.saved_generation
             {
                 self.save(
                     cfg,
                     ring,
                     &screen,
+                    generation,
                     at_ms,
                     Cause::State,
                     previous_state,
@@ -396,6 +462,7 @@ impl Recorder {
                     cfg,
                     ring,
                     view.screen,
+                    view.generation,
                     now_ms,
                     Cause::State,
                     state,
@@ -416,6 +483,7 @@ impl Recorder {
                 cfg,
                 ring,
                 view.screen,
+                view.generation,
                 now_ms,
                 Cause::Interval,
                 state,
@@ -423,36 +491,39 @@ impl Recorder {
                 mask,
             );
         }
-        if ring.saved_any && !scrolled {
-            // Later generations are changes since this one.
-            ring.saved_generation = view.generation;
-        }
         if !scrolled {
+            let bytes = match &ring.last {
+                Some(l) if l.generation == view.generation => l.bytes,
+                _ => screen_bytes(view.screen),
+            };
             ring.last = Some(Seen {
                 screen: Arc::clone(view.screen),
+                generation: view.generation,
                 at_ms: now_ms,
+                bytes,
             });
         }
     }
 
     #[allow(
         clippy::too_many_arguments,
-        reason = "a snapshot is its screen, time, cause and state; grouping them adds a type used once"
+        reason = "a snapshot is its screen, generation, time, cause and state; grouping them adds a type used once"
     )]
     fn save(
         &mut self,
         cfg: &Config,
         ring: &mut Ring,
         screen: &Arc<Screen>,
+        generation: u64,
         at_ms: u64,
         cause: Cause,
         state: Option<State>,
         exited: bool,
         mask: &dyn Fn(&str) -> String,
     ) {
-        ring.saved_screen = Some(Arc::clone(screen));
+        // Attempted, so a refused (too large) screen is not tried again until it changes.
+        ring.saved_generation = ring.saved_generation.max(generation);
         ring.last_snap_ms = Some(at_ms.max(ring.last_snap_ms.unwrap_or(0)));
-        ring.saved_any = true;
         let Some((rows, meta)) = encode(screen, mask) else {
             return;
         };
@@ -479,6 +550,9 @@ impl Recorder {
         }
     }
 
+    /// Brings every ring under `cap` in this order: the oldest snapshots, then held screens,
+    /// then the oldest segments of the ring with the most (each ring keeps one). A cap too small
+    /// for one segment per ring is exceeded rather than made to forget a pane.
     fn enforce_total(&mut self, cap: usize) {
         while self.total_bytes() > cap {
             let oldest = self
@@ -486,9 +560,25 @@ impl Recorder {
                 .iter()
                 .filter_map(|(k, r)| r.snaps.front().map(|s| (s.id, k.clone())))
                 .min();
-            let Some((_, key)) = oldest else { break };
+            if let Some((_, key)) = oldest {
+                if let Some(ring) = self.rings.get_mut(&key) {
+                    ring.drop_oldest_snapshot();
+                }
+                continue;
+            }
+            if let Some(ring) = self.rings.values_mut().find(|r| r.last.is_some()) {
+                ring.last = None;
+                continue;
+            }
+            let most = self
+                .rings
+                .iter()
+                .filter(|(_, r)| r.segments.len() > 1)
+                .max_by_key(|(_, r)| r.segments.len())
+                .map(|(k, _)| k.clone());
+            let Some(key) = most else { break };
             if let Some(ring) = self.rings.get_mut(&key) {
-                ring.drop_oldest_snapshot();
+                ring.segments.pop_front();
             }
         }
     }
@@ -499,28 +589,31 @@ impl Recorder {
     pub(crate) fn listing(
         &self,
         session: &str,
-        since_ms: u64,
+        since_wall: u64,
         limit: usize,
         now_ms: u64,
     ) -> (Vec<Value>, Vec<Value>, bool) {
         let Some(ring) = self.rings.get(session) else {
             return (vec![], vec![], false);
         };
+        let since_ms = self.mono_of(since_wall);
         let mut segments: Vec<Value> = Vec::new();
         for (i, s) in ring.segments.iter().enumerate() {
             let end = ring.segments.get(i + 1).map(|n| n.start_ms);
             if end.unwrap_or(now_ms) < since_ms {
                 continue;
             }
-            segments.push(json!({"start_ms": s.start_ms, "end_ms": end,
-                "state": s.state.name(), "source": s.source}));
+            segments.push(
+                json!({"start_ms": self.wall(s.start_ms), "end_ms": end.map(|e| self.wall(e)),
+                "state": s.state.name(), "source": s.source}),
+            );
         }
         let mut snapshots: Vec<Value> = ring
             .snaps
             .iter()
             .filter(|s| s.at_ms >= since_ms)
             .map(|s| {
-                json!({"id": snap_name(s.id), "at_ms": s.at_ms, "cause": s.cause.name(),
+                json!({"id": snap_name(s.id), "at_ms": self.wall(s.at_ms), "cause": s.cause.name(),
                 "state": s.state.map(State::name)})
             })
             .collect();
@@ -544,7 +637,11 @@ impl Recorder {
         let ring = self.rings.get(session)?;
         let snap = match (id, at_ms) {
             (Some(id), _) => ring.snaps.iter().find(|s| s.id == id)?,
-            (None, Some(at)) => ring.snaps.iter().rev().find(|s| s.at_ms <= at)?,
+            (None, Some(at)) if at < self.wall0 => return None,
+            (None, Some(at)) => {
+                let at = self.mono_of(at);
+                ring.snaps.iter().rev().find(|s| s.at_ms <= at)?
+            }
             (None, None) => return None,
         };
         let mut data = Vec::with_capacity(snap.rows.iter().map(|r| r.len()).sum());
@@ -553,7 +650,7 @@ impl Recorder {
         }
         let meta: Value = serde_json::from_str(&snap.meta).unwrap_or(Value::Null);
         Some(json!({
-            "id": snap_name(snap.id), "at_ms": snap.at_ms, "cause": snap.cause.name(),
+            "id": snap_name(snap.id), "at_ms": self.wall(snap.at_ms), "cause": snap.cause.name(),
             "state": snap.state.map(State::name),
             "frame": {
                 "session": session, "generation": snap.id, "base": 0,
@@ -609,9 +706,59 @@ fn plain_row(text: &[char], cols: usize, fg: Rgb, bg: Rgb) -> Vec<Cell> {
     row
 }
 
-/// The rows of `screen` encoded for a frame, with each wrapped line masked as a whole (a secret
-/// that wraps over rows is still one match). A line the masking changes is stored as masked plain
-/// text; every other row is stored as it was. Also the masked `Meta` as JSON, without images.
+/// Text for matching across rows: box-drawing and `|` frame characters removed, ends trimmed.
+/// A full-screen program draws its own frames and wraps its own lines, so what its screen shows
+/// as two rows of a frame can be one token.
+fn unframed(text: &str) -> String {
+    text.chars()
+        .filter(|c| !matches!(*c, '\u{2500}'..='\u{259F}' | '|'))
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+/// Estimated heap size of a screen: the cell grid, each cell's text allocation, the row flags
+/// and the strings. An estimate (allocator rounding differs), used to count a held screen
+/// against the caps.
+pub(crate) fn screen_bytes(s: &Screen) -> usize {
+    let cell = std::mem::size_of::<Cell>();
+    let rows: usize = s
+        .rows
+        .iter()
+        .map(|r| {
+            std::mem::size_of::<Vec<Cell>>()
+                + r.len() * cell
+                + r.iter()
+                    .filter(|c| !c.text.is_empty())
+                    .map(|c| c.text.len().next_multiple_of(16))
+                    .sum::<usize>()
+        })
+        .sum();
+    rows + s.wrapped.len()
+        + s.title.len()
+        + s.cwd.as_ref().map_or(0, String::len)
+        + s.marks.len() * std::mem::size_of::<seyal_protocol::screen::PromptMark>()
+        + s.images.len() * std::mem::size_of::<seyal_protocol::screen::ImagePlacement>()
+        + std::mem::size_of::<Screen>()
+}
+
+/// The masking snapshots use: the same passes as `privacy.export` (credential shapes, then the
+/// configured literals), with the literals read once by the caller, not per line.
+pub(crate) fn masker(literals: Vec<String>) -> impl Fn(&str) -> String {
+    move |text| {
+        let text = crate::redact::scrub(text, &[]);
+        crate::redact::mask_literals(&crate::redact::redact(&text), &literals, "***")
+    }
+}
+
+const REDACTED_ROW: &str = "[redacted]";
+
+/// The rows of `screen` encoded for a frame. Masking runs three ways, because what a person sees
+/// as one token is not always one terminal line: each soft-wrapped line as a whole; each row with
+/// frame characters removed; and runs of two or three adjacent rows joined without their frames
+/// (a full-screen program wraps and frames by itself). A line the masking changes is stored as
+/// masked plain text; a row that only hides a secret in such a run is replaced by `[redacted]`.
+/// Every other row is stored as it was. Also the masked `Meta` as JSON, without images.
 fn encode(screen: &Screen, mask: &dyn Fn(&str) -> String) -> Option<(Vec<Vec<u8>>, String)> {
     let cols = usize::from(screen.cols);
     let n = screen.rows.len();
@@ -659,6 +806,53 @@ fn encode(screen: &Screen, mask: &dyn Fn(&str) -> String) -> Option<(Vec<Vec<u8>
         }
         i = j + 1;
     }
+    if cols > 0 {
+        let flat: Vec<String> = screen.rows.iter().map(|r| unframed(&row_text(r))).collect();
+        let clean: Vec<bool> = flat.iter().map(|t| t.is_empty() || mask(t) == *t).collect();
+        let mut hidden = vec![false; n];
+        for width in [2usize, 3] {
+            for start in 0..n.saturating_sub(width - 1) {
+                let span = start..start + width;
+                if flat[span.clone()].iter().any(String::is_empty)
+                    || !clean[span.clone()].iter().all(|c| *c)
+                {
+                    continue;
+                }
+                // The fewest rows that still hide a secret together: a row that is not needed
+                // is left alone.
+                let (mut lo, mut hi) = (span.start, span.end);
+                let dirty = |lo: usize, hi: usize| {
+                    let joined: String = flat[lo..hi].concat();
+                    mask(&joined) != joined
+                };
+                if !dirty(lo, hi) {
+                    continue;
+                }
+                while hi - lo > 2 && dirty(lo + 1, hi) {
+                    lo += 1;
+                }
+                while hi - lo > 2 && dirty(lo, hi - 1) {
+                    hi -= 1;
+                }
+                // Inside one soft-wrapped line the whole-line pass above already masked it.
+                if (lo..hi - 1).all(wrapped) {
+                    continue;
+                }
+                for flag in &mut hidden[lo..hi] {
+                    *flag = true;
+                }
+            }
+        }
+        let chars: Vec<char> = REDACTED_ROW.chars().collect();
+        for (r, hide) in hidden.iter().enumerate() {
+            if *hide {
+                let row = plain_row(&chars, cols, screen.foreground, screen.background);
+                let mut bytes = Vec::new();
+                encode_row(&mut bytes, &row, wrapped(r));
+                out[r] = bytes;
+            }
+        }
+    }
     let mut meta = serde_json::to_value(Meta::of(screen)).ok()?;
     meta["images"] = json!([]);
     for key in ["title", "cwd"] {
@@ -676,6 +870,25 @@ fn now_ms() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// The recorded state for what the pane header shows. The header says `idle` for an agent that
+/// is idle with background work and puts the background in the row's `wait`; the timeline reads
+/// the same report to tell the two apart. No header status is no state (`Unknown` once one was
+/// recorded).
+pub(crate) fn state_of(
+    header: Option<(&'static str, &'static str)>,
+    agent: Option<&Value>,
+) -> Option<(State, &'static str)> {
+    let (word, source) = header?;
+    let state = State::from_status(word)?;
+    if state == State::Idle
+        && source == "agent_report"
+        && agent.is_some_and(|a| a["report"]["wait"]["kind"] == "background")
+    {
+        return Some((State::Background, source));
+    }
+    Some((state, source))
 }
 
 #[derive(Deserialize)]
@@ -730,30 +943,21 @@ impl Runtime {
             return;
         }
         let all = self.timeline_all();
+        let views = self.agent_status_views();
+        if !all && views.is_empty() {
+            self.forget_timelines_of_gone_sessions();
+            return;
+        }
+        let by_location: HashMap<(&str, &str), &Value> = views
+            .iter()
+            .map(|(pane, session, view)| ((pane.as_str(), session.as_str()), view))
+            .collect();
         let panes: Vec<(String, String)> = self
             .model
             .locked()
             .panes
             .iter()
             .map(|p| (p.id.clone(), p.session.clone()))
-            .collect();
-        let has_agents = !self.agents.locked().is_empty();
-        if !all && !has_agents {
-            let live: HashSet<String> = HashSet::new();
-            self.timeline.locked().retain(&live);
-            return;
-        }
-        let agents = if has_agents {
-            self.call("agent.list", json!({}))
-                .ok()
-                .and_then(|v| v.as_array().cloned())
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        let by_location: HashMap<(&str, &str), &Value> = agents
-            .iter()
-            .filter_map(|a| Some(((a["pane"].as_str()?, a["session"].as_str()?), a)))
             .collect();
         let approvals = self.panes_awaiting_approval();
         let remote: HashSet<String> = self
@@ -764,10 +968,13 @@ impl Runtime {
             .filter(|(_, m)| m.host.is_some())
             .map(|(s, _)| s.clone())
             .collect();
-        let literals = self.redactions();
-        let mask = |text: &str| self.redact_text(&crate::redact::scrub(text, &literals));
-        let now = now_ms();
-        let mut live = HashSet::new();
+        // Read once per check, and only when screens are kept.
+        let mask = masker(if cfg.snapshots {
+            self.redactions()
+        } else {
+            Vec::new()
+        });
+        let now = self.timeline.locked().mono_now();
         for (pane, sid) in &panes {
             let agent = by_location.get(&(pane.as_str(), sid.as_str())).copied();
             if !all && agent.is_none() {
@@ -776,7 +983,6 @@ impl Runtime {
             let Some(session) = self.session(sid) else {
                 continue;
             };
-            live.insert(sid.clone());
             let is_remote = remote.contains(sid);
             let pids = if is_remote {
                 (None, None)
@@ -784,9 +990,9 @@ impl Runtime {
                 session.pids()
             };
             let approval = approvals.contains(&(pane.clone(), sid.clone()));
-            let status =
-                crate::panel_api::lifecycle_status(&session, is_remote, pids, agent, approval)
-                    .and_then(|(word, source)| Some((State::from_status(word)?, source)));
+            let header =
+                crate::panel_api::lifecycle_status(&session, is_remote, pids, agent, approval);
+            let status = state_of(header, agent);
             let snap = cfg.snapshots.then(|| session.snapshot());
             let view = snap.as_ref().map(|s| View {
                 screen: &s.screen,
@@ -797,7 +1003,16 @@ impl Runtime {
                 .locked()
                 .observe(&cfg, sid, now, status, view, &mask);
         }
-        // Sessions that are gone, or no longer in scope, are forgotten.
+        self.forget_timelines_of_gone_sessions();
+    }
+
+    /// A ring lives as long as its session does, whatever the scope: an agent that finished
+    /// leaves its record until the pane's session goes.
+    fn forget_timelines_of_gone_sessions(&self) {
+        if self.timeline.locked().is_empty() {
+            return;
+        }
+        let live: HashSet<String> = self.sessions.locked().keys().cloned().collect();
         self.timeline.locked().retain(&live);
     }
 
@@ -834,11 +1049,14 @@ impl Runtime {
         let session = self.timeline_session(&a.pane)?;
         let cfg = self.timeline_config();
         let in_scope = self.timeline_all() || self.agent_session_known(&session);
-        let now = now_ms();
         let since = a.since_ms.unwrap_or(0);
         let limit = a.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
-        let (segments, snapshots, truncated) =
-            self.timeline.locked().listing(&session, since, limit, now);
+        let (now, segments, snapshots, truncated) = {
+            let rec = self.timeline.locked();
+            let mono = rec.mono_now();
+            let (segments, snapshots, truncated) = rec.listing(&session, since, limit, mono);
+            (rec.wall(mono), segments, snapshots, truncated)
+        };
         Ok(json!({
             "pane": a.pane, "session": session,
             "recording": {"states": cfg.states && in_scope,
@@ -886,6 +1104,22 @@ impl Runtime {
         if a.confirm.as_deref() != Some("clear") {
             return Err(err("confirm_required", "repeat with confirm:\"clear\""));
         }
+        // A grant (an agent's token) cannot erase the record: an agent could otherwise clear
+        // what shows its own pane's history. A person's own connection, which holds no grant
+        // token, or a caller with the approve scope can.
+        let caller = crate::access::current();
+        if caller.token.is_some() && !caller.has("approve") {
+            return Err(err(
+                "denied",
+                "clearing the timeline needs the approve scope; a grant cannot erase the record",
+            ));
+        }
+        if a.all == Some(true) && caller.restricted() {
+            return Err(err(
+                "denied",
+                "all:true is not for a target-limited connection",
+            ));
+        }
         match (a.pane, a.all == Some(true)) {
             (Some(pane), false) => {
                 let session = self.timeline_session(&pane)?;
@@ -919,364 +1153,4 @@ impl Recorder {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use seyal_protocol::screen_sync::Mirror;
-
-    fn cfg() -> Config {
-        Config {
-            states: true,
-            snapshots: true,
-            interval_ms: 10_000,
-            pane_bytes: 4 << 20,
-            total_bytes: 32 << 20,
-            max_age_ms: 60 * 60_000,
-        }
-    }
-
-    fn screen(lines: &[&str], cols: u16) -> Arc<Screen> {
-        let rows = lines
-            .iter()
-            .map(|l| {
-                let mut r: Vec<Cell> = l
-                    .chars()
-                    .map(|c| Cell {
-                        text: c.to_string(),
-                        ..Default::default()
-                    })
-                    .collect();
-                r.resize(usize::from(cols), Cell::default());
-                r
-            })
-            .collect::<Vec<_>>();
-        Arc::new(Screen {
-            cols,
-            wrapped: vec![false; rows.len()],
-            rows,
-            ..Default::default()
-        })
-    }
-
-    fn view(s: &Arc<Screen>, generation: u64, exited: bool) -> Option<View<'_>> {
-        Some(View {
-            screen: s,
-            generation,
-            exited,
-        })
-    }
-
-    fn text_of(frame: &Value) -> String {
-        let mut m = Mirror::default();
-        m.apply(&frame["frame"]).unwrap();
-        m.screen
-            .rows
-            .iter()
-            .map(|r| row_text(r))
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    const WORK: Option<(State, &str)> = Some((State::Working, "agent_report"));
-    const IDLE: Option<(State, &str)> = Some((State::Idle, "agent_report"));
-    fn id(s: &str) -> String {
-        s.to_owned()
-    }
-
-    #[test]
-    fn states_become_segments_and_only_a_change_adds_one() {
-        let mut r = Recorder::default();
-        let none = |t: &str| t.to_owned();
-        for (t, st) in [
-            (0, WORK),
-            (500, WORK),
-            (1000, IDLE),
-            (1500, IDLE),
-            (2000, WORK),
-        ] {
-            r.observe(&cfg(), "s", t, st, None, &none);
-        }
-        let (segs, snaps, truncated) = r.listing("s", 0, 100, 2500);
-        assert_eq!(segs.len(), 3);
-        assert_eq!(segs[0]["state"], "working");
-        assert_eq!(segs[0]["end_ms"], 1000);
-        assert_eq!(segs[2]["end_ms"], Value::Null);
-        assert!(snaps.is_empty() && !truncated);
-        // since_ms drops segments that ended before it.
-        assert_eq!(r.listing("s", 1200, 100, 2500).0.len(), 2);
-        assert_eq!(r.listing("s", 0, 2, 2500).0.len(), 2);
-        assert!(r.listing("s", 0, 2, 2500).2);
-    }
-
-    #[test]
-    fn segments_are_capped_and_expire_by_age() {
-        let mut r = Recorder::default();
-        let none = |t: &str| t.to_owned();
-        for i in 0..(MAX_SEGMENTS as u64 * 2) {
-            let st = if i % 2 == 0 { WORK } else { IDLE };
-            r.observe(&cfg(), "s", i * 10, st, None, &none);
-        }
-        assert_eq!(r.rings["s"].segments.len(), MAX_SEGMENTS);
-        let mut c = cfg();
-        c.max_age_ms = 1000;
-        r.observe(&c, "s", 1_000_000, None, None, &none);
-        assert_eq!(
-            r.rings["s"].segments.len(),
-            1,
-            "the segment covering the cutoff stays"
-        );
-    }
-
-    #[test]
-    fn a_replaced_session_starts_a_new_ring() {
-        let mut r = Recorder::default();
-        let none = |t: &str| t.to_owned();
-        r.observe(&cfg(), "old", 0, WORK, None, &none);
-        r.observe(&cfg(), "new", 5, IDLE, None, &none);
-        assert_eq!(r.listing("new", 0, 10, 10).0.len(), 1);
-        r.retain(&HashSet::from([id("new")]));
-        assert!(r.listing("old", 0, 10, 10).0.is_empty());
-    }
-
-    #[test]
-    fn snapshots_off_keep_no_screen_and_turning_them_off_drops_them() {
-        let mut r = Recorder::default();
-        let none = |t: &str| t.to_owned();
-        let s = screen(&["hello"], 10);
-        let mut c = cfg();
-        c.snapshots = false;
-        r.observe(&c, "s", 0, WORK, view(&s, 1, false), &none);
-        assert!(r.rings["s"].snaps.is_empty() && r.rings["s"].last.is_none());
-        r.observe(&cfg(), "s", 100, WORK, view(&s, 1, false), &none);
-        assert_eq!(r.rings["s"].snaps.len(), 1);
-        r.observe(&c, "s", 200, WORK, view(&s, 1, false), &none);
-        assert!(r.rings["s"].snaps.is_empty());
-        assert_eq!(
-            r.rings["s"].bytes(),
-            r.rings["s"].segments.len() * SEGMENT_COST
-        );
-    }
-
-    #[test]
-    fn state_change_saves_the_screen_before_and_after_and_a_frame_round_trips() {
-        let mut r = Recorder::default();
-        let none = |t: &str| t.to_owned();
-        let a = screen(&["building"], 12);
-        let b = screen(&["done ok"], 12);
-        r.observe(&cfg(), "s", 0, WORK, view(&a, 1, false), &none);
-        r.observe(&cfg(), "s", 2000, IDLE, view(&b, 2, false), &none);
-        let (_, snaps, _) = r.listing("s", 0, 10, 3000);
-        let causes: Vec<_> = snaps.iter().map(|s| s["cause"].as_str().unwrap()).collect();
-        assert_eq!(causes, ["interval", "state"], "{snaps:?}");
-        let f = r.frame("s", None, Some(1999)).unwrap();
-        assert!(text_of(&f).contains("building"));
-        let f = r.frame("s", None, Some(2500)).unwrap();
-        assert!(text_of(&f).contains("done ok"));
-        assert!(r.frame("s", None, None).is_none());
-        let first = snap_number(snaps[0]["id"].as_str().unwrap()).unwrap();
-        assert!(text_of(&r.frame("s", Some(first), None).unwrap()).contains("building"));
-    }
-
-    #[test]
-    fn interval_snapshots_wait_for_the_interval_and_for_a_change() {
-        let mut r = Recorder::default();
-        let none = |t: &str| t.to_owned();
-        let a = screen(&["a"], 4);
-        let b = screen(&["b"], 4);
-        r.observe(&cfg(), "s", 0, WORK, view(&a, 1, false), &none);
-        r.observe(&cfg(), "s", 5_000, WORK, view(&b, 2, false), &none);
-        assert_eq!(r.rings["s"].snaps.len(), 1, "inside the interval");
-        r.observe(&cfg(), "s", 11_000, WORK, view(&b, 2, false), &none);
-        assert_eq!(
-            r.rings["s"].snaps.len(),
-            2,
-            "the change inside the interval is taken now"
-        );
-        r.observe(&cfg(), "s", 12_000, WORK, view(&b, 2, false), &none);
-        assert_eq!(r.rings["s"].snaps.len(), 2, "no change");
-        let c = screen(&["c"], 4);
-        r.observe(&cfg(), "s", 13_000, WORK, view(&c, 3, false), &none);
-        assert_eq!(r.rings["s"].snaps.len(), 2, "inside the interval");
-        r.observe(&cfg(), "s", 21_000, WORK, view(&c, 3, false), &none);
-        assert_eq!(r.rings["s"].snaps.len(), 3);
-    }
-
-    #[test]
-    fn exit_takes_one_last_snapshot_once() {
-        let mut r = Recorder::default();
-        let none = |t: &str| t.to_owned();
-        let a = screen(&["bye"], 4);
-        let end = Some((State::Done, "session_exit"));
-        r.observe(&cfg(), "s", 0, WORK, view(&a, 1, false), &none);
-        r.observe(&cfg(), "s", 100, end, view(&a, 1, true), &none);
-        r.observe(&cfg(), "s", 200, end, view(&a, 1, true), &none);
-        let causes: Vec<_> = r.rings["s"].snaps.iter().map(|s| s.cause.name()).collect();
-        assert_eq!(causes, ["interval", "exit"]);
-        assert!(r.frame("s", None, Some(150)).unwrap()["frame"]["exited"] == true);
-    }
-
-    #[test]
-    fn nothing_is_saved_while_the_view_is_scrolled_back() {
-        let mut r = Recorder::default();
-        let none = |t: &str| t.to_owned();
-        let live = screen(&["live"], 6);
-        let mut old = (*screen(&["old output"], 12)).clone();
-        old.scroll.offset = 3;
-        let old = Arc::new(old);
-        r.observe(&cfg(), "s", 0, WORK, view(&old, 1, false), &none);
-        r.observe(&cfg(), "s", 50_000, IDLE, view(&old, 2, false), &none);
-        assert!(r.rings["s"].snaps.is_empty());
-        // A change of state saves the live screen held before scrolling, never the scrolled view.
-        r.observe(&cfg(), "s", 60_000, WORK, view(&live, 3, false), &none);
-        r.observe(&cfg(), "s", 61_000, IDLE, view(&old, 4, false), &none);
-        for snap in &r.rings["s"].snaps {
-            let f = r.frame("s", Some(snap.id), None).unwrap();
-            assert!(!text_of(&f).contains("old output"));
-        }
-    }
-
-    #[test]
-    fn identical_rows_share_one_allocation_and_count_once() {
-        let mut r = Recorder::default();
-        let none = |t: &str| t.to_owned();
-        let lines = vec!["same line"; 20];
-        let a = screen(&lines, 16);
-        r.observe(&cfg(), "s", 0, WORK, view(&a, 1, false), &none);
-        let ring = &r.rings["s"];
-        let snap = &ring.snaps[0];
-        assert_eq!(ring.rows.len(), 1);
-        assert!(snap.rows.windows(2).all(|w| Arc::ptr_eq(&w[0], &w[1])));
-        assert_eq!(ring.row_bytes, snap.rows[0].len() + ROW_COST);
-        // The same screen again adds no row bytes.
-        let before = ring.row_bytes;
-        let b = screen(&lines, 16);
-        r.observe(&cfg(), "s", 30_000, IDLE, view(&b, 2, false), &none);
-        assert_eq!(r.rings["s"].row_bytes, before);
-        // Dropping every snapshot releases every row.
-        while r.rings.get_mut("s").unwrap().drop_oldest_snapshot() {}
-        assert!(r.rings["s"].rows.is_empty() && r.rings["s"].row_bytes == 0);
-    }
-
-    #[test]
-    fn caps_hold_under_a_flood_of_changing_screens() {
-        let mut r = Recorder::default();
-        let none = |t: &str| t.to_owned();
-        let mut c = cfg();
-        c.interval_ms = 0;
-        c.pane_bytes = 128 * 1024;
-        c.total_bytes = 192 * 1024;
-        for i in 0..3000u64 {
-            let lines: Vec<String> = (0..24)
-                .map(|l| format!("flood {i} line {l} {}", "x".repeat(40)))
-                .collect();
-            let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
-            let s = screen(&refs, 80);
-            for session in ["a", "b", "c"] {
-                let st = if i % 7 == 0 { WORK } else { IDLE };
-                r.observe(&c, session, i * 100, st, view(&s, i + 1, false), &none);
-            }
-            assert!(r.total_bytes() <= c.total_bytes, "total at {i}");
-            for session in ["a", "b", "c"] {
-                assert!(r.bytes_of(session) <= c.pane_bytes, "pane at {i}");
-                assert!(r.rings[session].snaps.len() <= MAX_SNAPSHOTS);
-            }
-        }
-        assert!(
-            r.rings["a"].snaps.len() > 1,
-            "something is still kept: {:?}",
-            r.rings
-                .iter()
-                .map(|(k, v)| (k.clone(), v.snaps.len(), v.bytes(), v.row_bytes))
-                .collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn masking_changes_a_secret_even_across_wrapped_rows_and_drops_images() {
-        let mut r = Recorder::default();
-        let secret = &["SNTL", "0123456789abcdef"].join("-");
-        let mask = |t: &str| t.replace(secret.as_str(), "***");
-        // The secret wraps from row 0 into row 1.
-        let mut s = (*screen(&["xx SNTL-01234567", "89abcdef tail", "plain"], 16)).clone();
-        s.wrapped = vec![true, false, false];
-        s.title = format!("t {secret}");
-        s.cwd = Some(format!("/tmp/{secret}"));
-        s.images = vec![seyal_protocol::screen::ImagePlacement {
-            id: 1,
-            generation: 1,
-            col: 0,
-            row: 0,
-            x_offset: 0,
-            y_offset: 0,
-            width: 1,
-            height: 1,
-            cols: 1,
-            rows: 1,
-            source: [0; 4],
-            z: 0,
-        }];
-        let s = Arc::new(s);
-        r.observe(&cfg(), "s", 0, WORK, view(&s, 1, false), &mask);
-        let f = r.frame("s", None, Some(0)).unwrap();
-        let t = text_of(&f);
-        assert!(t.contains("***") && t.contains("plain"), "{t}");
-        assert!(!f.to_string().contains(secret));
-        let raw =
-            seyal_protocol::screen_sync::b64_decode(f["frame"]["data"].as_str().unwrap()).unwrap();
-        assert!(!String::from_utf8_lossy(&raw).contains("SNTL"));
-        assert_eq!(f["frame"]["meta"]["images"], json!([]));
-        assert_eq!(f["frame"]["meta"]["title"], "t ***");
-    }
-
-    /// Measured, not estimated: run with `--nocapture` to print bytes and CPU per snapshot.
-    #[test]
-    fn snapshot_cost_is_measured_and_small() {
-        let mask = |t: &str| crate::redact::scrub(t, &[]);
-        for (rows, cols) in [(24usize, 80u16), (50, 200)] {
-            // Distinct, coloured text on every row: the high-water case.
-            let mut s = Screen {
-                cols,
-                ..Default::default()
-            };
-            for r in 0..rows {
-                s.rows.push(
-                    (0..usize::from(cols))
-                        .map(|c| Cell {
-                            text: char::from(b'a' + ((r + c) % 26) as u8).to_string(),
-                            fg: Rgb((c % 7) as u8 * 30, 120, (r % 5) as u8 * 40),
-                            ..Default::default()
-                        })
-                        .collect(),
-                );
-                s.wrapped.push(false);
-            }
-            let s = Arc::new(s);
-            let mut r = Recorder::default();
-            let mut c = cfg();
-            c.interval_ms = 0;
-            let n = 200u64;
-            let start = std::time::Instant::now();
-            for i in 0..n {
-                r.observe(&c, "s", i, None, view(&s, i + 1, false), &mask);
-            }
-            let per = start.elapsed().as_micros() as f64 / n as f64;
-            let ring = &r.rings["s"];
-            // Identical screens share every row; the cost of one distinct snapshot:
-            let one = {
-                let mut r1 = Recorder::default();
-                r1.observe(&c, "s", 0, None, view(&s, 1, false), &mask);
-                r1.rings["s"].bytes()
-            };
-            println!(
-                "snapshot {rows}x{cols}: {one} bytes distinct, {:.1} us each (identical repeat, {} kept, {} bytes total)",
-                per,
-                ring.snaps.len(),
-                ring.bytes()
-            );
-            assert!(
-                per < 20_000.0,
-                "a snapshot should cost well under 20 ms: {per} us"
-            );
-            assert!(one <= MAX_ONE_SNAPSHOT);
-        }
-    }
-}
+mod tests;

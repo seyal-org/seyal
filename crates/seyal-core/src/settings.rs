@@ -598,13 +598,13 @@ pub const DEFS: &[Def] = &[
         key: "timeline.states",
         kind: Kind::Bool,
         default: || json!(true),
-        description: "Record each pane's state changes (working, needs you, failed, done, idle, background) in memory for pane.timeline; no screen content, nothing is written to disk",
+        description: "Record each pane's state changes (working, needs you, failed, done, idle, background with an agent's reported wait, unknown when the header shows none) in memory for pane.timeline; no screen content, nothing is written to disk",
     },
     Def {
         key: "timeline.snapshots",
         kind: Kind::Bool,
         default: || json!(false),
-        description: "Opt in: also keep masked screen snapshots in memory (never on disk, empty after a restart) for pane.snapshot_at; taken at state changes, at exit and at most every snapshot_interval_secs while the screen changes",
+        description: "Opt in: also keep masked screen snapshots in memory (never on disk, empty after a restart) for pane.snapshot_at, readable by any caller allowed to read the pane for as long as timeline.max_age_mins; taken at state changes, at exit and at most every snapshot_interval_secs while the screen changes",
     },
     Def {
         key: "timeline.scope",
@@ -622,13 +622,13 @@ pub const DEFS: &[Def] = &[
         key: "timeline.pane_bytes",
         kind: Kind::Int(65_536, 268_435_456),
         default: || json!(4_194_304),
-        description: "Most memory one pane's timeline may use in bytes; the oldest snapshots go first",
+        description: "Most memory one pane's timeline may use in bytes, counting the last screen it holds (estimated) and its state segments; the oldest snapshots go first",
     },
     Def {
         key: "timeline.total_bytes",
         kind: Kind::Int(262_144, 2_147_483_648),
         default: || json!(33_554_432),
-        description: "Most memory all timelines together may use in bytes; the oldest snapshots go first",
+        description: "Most memory all timelines together may use in bytes, counted the same way; the oldest snapshots go first, then held screens, then old segments (each pane keeps one)",
     },
     Def {
         key: "timeline.max_age_mins",

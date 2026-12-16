@@ -212,6 +212,35 @@ impl Runtime {
         Ok((st, src, text, sid, wait, ended))
     }
 
+    /// What the pane header's status reads of each agent in a pane, and nothing else: the
+    /// report's state, freshness and wait kind, and whether its process exited. Unlike
+    /// `agent_json` it observes no screen and emits nothing, so a periodic caller stays cheap.
+    /// Yields `(pane, session, view)` with the view shaped as `panel_api::process::status` reads.
+    pub(crate) fn agent_status_views(&self) -> Vec<(String, String, Value)> {
+        let limits = self.report_limits();
+        let now = Instant::now();
+        let held: Vec<(String, String, Value)> = self
+            .agents
+            .locked()
+            .values()
+            .filter_map(|ag| {
+                let report = match &ag.report {
+                    Some(r) => json!({"state": r.state, "stale": !r.is_fresh(now, limits),
+                        "wait": {"kind": r.wait.as_ref().map(|w| w.to_json(0)["kind"].clone())}}),
+                    None => Value::Null,
+                };
+                Some((ag.pane.clone()?, ag.session.clone(), report))
+            })
+            .collect();
+        held.into_iter()
+            .map(|(pane, session, report)| {
+                let exited = self.session(&session).is_none_or(|s| s.has_exited());
+                let view = json!({"process": {"exited": exited}, "report": report});
+                (pane, session, view)
+            })
+            .collect()
+    }
+
     pub(crate) fn agent_json(
         &self,
         name: &str,

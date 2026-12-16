@@ -115,7 +115,7 @@ fn a_configured_secret_on_screen_never_comes_back_from_a_snapshot() {
     assert_eq!(frame["redacted"], true);
     assert_eq!(frame["exact"], false);
     assert!(!text(&frame).contains(SENTINEL), "{}", text(&frame));
-    assert!(text(&frame).contains("[redacted]"), "{}", text(&frame));
+    assert!(text(&frame).contains("***"), "{}", text(&frame));
     let raw = frame.to_string();
     assert!(!raw.contains(SENTINEL));
     // The same screen is live in the terminal (that is the person's own view)...
@@ -202,4 +202,87 @@ fn a_session_limited_caller_cannot_read_another_panes_timeline() {
         rt.call("pane.timeline", json!({"pane": pane}))
     });
     assert_eq!(r.unwrap_err().code, "denied");
+}
+
+fn restricted(pane: &str, session: &str) -> seyal_core::access::Caller {
+    seyal_core::access::Caller {
+        sessions: Some(vec![session.into()]),
+        panes: Some(vec![pane.into()]),
+        ..seyal_core::access::Caller::full()
+    }
+}
+
+#[test]
+fn reads_and_clears_are_confined_to_the_callers_targets_and_a_grant_cannot_clear() {
+    let rt = Runtime::new();
+    set(&rt, "timeline.snapshots", json!(true));
+    let (own, own_session) = pane(&rt, &["/bin/sh", "-c", "sleep 30"]);
+    let (other, _) = pane(&rt, &["/bin/sh", "-c", "sleep 31"]);
+    for p in [&own, &other] {
+        rt.call("pane.report", json!({"pane": p, "state": "working"}))
+            .unwrap();
+    }
+    let as_caller = |c: seyal_core::access::Caller, action: &str, p: Value| {
+        seyal_core::access::with_caller(Some(c), || {
+            // The gate every connection goes through, then the call.
+            rt.gate(&seyal_core::access::current(), action, &p)?;
+            rt.call(action, p)
+        })
+    };
+    let mine = restricted(&own, &own_session);
+    // Another pane: refused for the timeline, a snapshot and a clear.
+    for (action, p) in [
+        ("pane.timeline", json!({"pane": other})),
+        (
+            "pane.snapshot_at",
+            json!({"pane": other, "at_ms": u64::MAX}),
+        ),
+        (
+            "pane.timeline_clear",
+            json!({"pane": other, "confirm": "clear"}),
+        ),
+    ] {
+        let e = as_caller(mine.clone(), action, p).unwrap_err();
+        assert_eq!(e.code, "denied", "{action}");
+    }
+    // `all` is refused to a target-limited caller.
+    let e = as_caller(
+        mine.clone(),
+        "pane.timeline_clear",
+        json!({"all": true, "confirm": "clear"}),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "denied");
+    // Its own pane it may read, but a grant (a token without approve) may not clear it.
+    until("own segment", || {
+        let t = as_caller(mine.clone(), "pane.timeline", json!({"pane": own})).ok()?;
+        (!t["segments"].as_array().unwrap().is_empty()).then_some(())
+    });
+    let granted = seyal_core::access::Caller {
+        token: Some("t".into()),
+        scopes: vec!["read".into(), "control".into()],
+        ..mine
+    };
+    let e = as_caller(
+        granted,
+        "pane.timeline_clear",
+        json!({"pane": own, "confirm": "clear"}),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "denied");
+    // A person's own connection clears it, and the count says so.
+    let out = rt
+        .call(
+            "pane.timeline_clear",
+            json!({"pane": own, "confirm": "clear"}),
+        )
+        .unwrap();
+    assert_eq!(out["cleared"], 1, "{out}");
+    let all = rt
+        .call(
+            "pane.timeline_clear",
+            json!({"all": true, "confirm": "clear"}),
+        )
+        .unwrap();
+    assert!(all["cleared"].as_u64().unwrap() >= 1, "{all}");
 }
