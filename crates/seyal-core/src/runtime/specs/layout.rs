@@ -209,9 +209,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "workspace.collapse",
-        description: "Collapse or expand a workspace group",
+        description: "Collapse or expand the workspace group or a tab's pane group in it",
         scope: "control",
-        params: "{workspace, collapsed}",
+        params: "{workspace, collapsed, tab?}",
     },
     ActionSpec {
         name: "workspace.slot",

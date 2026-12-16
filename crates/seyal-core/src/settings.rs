@@ -13,6 +13,8 @@ pub enum Kind {
     Bool,
     Int(i64, i64),
     Text,
+    Color,
+    ColorPalette,
     Choice(&'static [&'static str]),
 }
 
@@ -75,14 +77,158 @@ pub const DEFS: &[Def] = &[
     Def {
         key: "ui.sidebar_width",
         kind: Kind::Int(12, 80),
-        default: || json!(28),
+        default: || json!(32),
         description: "Sidebar width in cells when expanded",
+    },
+    Def {
+        key: "ui.sidebar_mode",
+        kind: Kind::Choice(&["workspaces", "tabs", "panes"]),
+        default: || json!("panes"),
+        description: "Workspace navigator depth: workspaces only, workspaces and tabs, or workspaces, tabs and panes",
+    },
+    Def {
+        key: "ui.sidebar_padding",
+        kind: Kind::Int(0, 24),
+        default: || json!(7),
+        description: "Horizontal workspace navigator padding in logical points",
+    },
+    Def {
+        key: "ui.sidebar_spacing",
+        kind: Kind::Int(0, 20),
+        default: || json!(7),
+        description: "Space between workspace navigator rows in logical points",
     },
     Def {
         key: "ui.text_size",
         kind: Kind::Int(8, 32),
-        default: || json!(13),
+        default: || json!(12),
         description: "Text size of interface text (sidebar, tabs, popovers) in points",
+    },
+    Def {
+        key: "ui.appearance",
+        kind: Kind::Choice(&["system", "light", "dark"]),
+        default: || json!("system"),
+        description: "Application appearance independently of the terminal palette",
+    },
+    Def {
+        key: "ui.light_palette",
+        kind: Kind::Choice(&["light", "sand"]),
+        default: || json!("light"),
+        description: "Application palette in light appearance",
+    },
+    Def {
+        key: "ui.dark_palette",
+        kind: Kind::Choice(&["graphite", "aurora"]),
+        default: || json!("graphite"),
+        description: "Application palette in dark appearance",
+    },
+    Def {
+        key: "ui.accent",
+        kind: Kind::Color,
+        default: || json!(""),
+        description: "Application accent override (#RRGGBB), or empty for the palette default",
+    },
+    Def {
+        key: "ui.workspace_colors",
+        kind: Kind::ColorPalette,
+        default: || json!("#3662e3,#439288,#ca3a31,#883ae1"),
+        description: "Four workspace swatches in order, repeated across additional workspaces",
+    },
+    Def {
+        key: "ui.status_working",
+        kind: Kind::Color,
+        default: || json!("#3662e3"),
+        description: "Colour for verified agent activity",
+    },
+    Def {
+        key: "ui.status_waiting",
+        kind: Kind::Color,
+        default: || json!("#cc7c2e"),
+        description: "Colour for verified input or approval requests",
+    },
+    Def {
+        key: "ui.status_running",
+        kind: Kind::Color,
+        default: || json!("#4ca154"),
+        description: "Colour for a running command or successful completion",
+    },
+    Def {
+        key: "ui.status_failed",
+        kind: Kind::Color,
+        default: || json!("#ca3a31"),
+        description: "Colour for a verified failure",
+    },
+    Def {
+        key: "ui.status_idle",
+        kind: Kind::Color,
+        default: || json!("#97a2b6"),
+        description: "Colour for verified idle state",
+    },
+    Def {
+        key: "ui.pane_header",
+        kind: Kind::Choice(&["minimal", "compact", "detailed"]),
+        default: || json!("minimal"),
+        description: "Pane-header density",
+    },
+    Def {
+        key: "ui.show_pane_header",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Show the pane header and its controls",
+    },
+    Def {
+        key: "ui.show_pane_cwd",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Show the working directory in pane details",
+    },
+    Def {
+        key: "ui.show_process",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Show the active process name",
+    },
+    Def {
+        key: "ui.show_process_icon",
+        kind: Kind::Bool,
+        default: || json!(false),
+        description: "Show a process icon beside process metadata",
+    },
+    Def {
+        key: "ui.show_pane_status",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Show verified pane status",
+    },
+    Def {
+        key: "ui.pane_padding",
+        kind: Kind::Int(0, 24),
+        default: || json!(10),
+        description: "Padding between pane edges and terminal text in logical points",
+    },
+    Def {
+        key: "ui.pane_gap",
+        kind: Kind::Int(0, 16),
+        default: || json!(2),
+        description: "Spacing between split panes in logical points",
+    },
+    Def {
+        key: "ui.border_width",
+        kind: Kind::Int(0, 4),
+        default: || json!(1),
+        description: "Pane and navigator border width in logical points",
+    },
+    Def {
+        key: "ui.corner_radius",
+        kind: Kind::Int(0, 16),
+        default: || json!(5),
+        description: "Selection and control corner radius in logical points",
+    },
+    Def {
+        key: "ui.pane_radius",
+        kind: Kind::Int(0, 16),
+        default: || json!(0),
+        description: "Pane corner radius in logical points",
     },
     Def {
         key: "ui.sidebar_row",
@@ -262,7 +408,7 @@ pub const DEFS: &[Def] = &[
         key: "term.theme_file",
         kind: Kind::Text,
         default: || json!(""),
-        description: "Path to a JSON terminal theme",
+        description: "Path to a terminal colour theme in any format accepted by theme.import",
     },
     Def {
         key: "term.theme_mode",
@@ -538,6 +684,12 @@ pub fn scope_of(key: &str) -> &'static str {
 /// Most clients and settings per client that keep their own values.
 const MAX_CLIENTS: usize = 32;
 
+pub(crate) fn is_rgb_hex(value: &str) -> bool {
+    value
+        .strip_prefix('#')
+        .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
 pub(crate) fn validate(d: &Def, v: &Value) -> Result<(), String> {
     if d.key == "keys.prefix"
         && let Some(text) = v.as_str()
@@ -548,6 +700,21 @@ pub(crate) fn validate(d: &Def, v: &Value) -> Result<(), String> {
         }
     }
     match d.kind {
+        Kind::Color if v.as_str().is_some_and(|s| s.is_empty() || is_rgb_hex(s)) => Ok(()),
+        Kind::Color => Err(format!("{} must be #RRGGBB or empty", d.key)),
+        Kind::ColorPalette
+            if v.as_str().is_some_and(|s| {
+                s.len() <= 64
+                    && s.split(',').count() == 4
+                    && s.split(',').all(|c| is_rgb_hex(c.trim()))
+            }) =>
+        {
+            Ok(())
+        }
+        Kind::ColorPalette => Err(format!(
+            "{} must be four comma-separated #RRGGBB colours",
+            d.key
+        )),
         Kind::Bool if v.is_boolean() => Ok(()),
         Kind::Int(lo, hi) => match v.as_i64() {
             Some(n) if (lo..=hi).contains(&n) => Ok(()),
@@ -682,6 +849,8 @@ struct Set {
     key: String,
     value: Value,
     client: Option<String>,
+    #[serde(default)]
+    config: bool,
 }
 #[derive(Deserialize, Default)]
 struct Query {
@@ -700,6 +869,8 @@ struct Reset {
     all: bool,
     client: Option<String>,
     #[serde(default)]
+    config: bool,
+    #[serde(default)]
     confirm: bool,
 }
 
@@ -711,13 +882,27 @@ fn row(d: &Def, s: &Settings, client: Option<&str>) -> Value {
     let (value, source) = s.get_for(d.key, client).unwrap_or((json!(null), "default"));
     let section = d.key.split('.').next().unwrap_or("");
     json!({"key": d.key, "value": value, "default": (d.default)(), "description": d.description,
-        "section": section, "scope": scope_of(d.key), "source": source,
+        "section": section, "scope": scope_of(d.key), "source": source, "portable": scope_of(d.key) == "client",
         "changed": value != (d.default)(), "deep_link": format!("settings:{}", d.key),
-        "type": match d.kind { Kind::Bool => json!("bool"), Kind::Int(a, b) => json!({"int": [a, b]}), Kind::Text => json!("text"), Kind::Choice(c) => json!({"choice": c}) }})
+        "type": match d.kind { Kind::Bool => json!("bool"), Kind::Int(a, b) => json!({"int": [a, b]}), Kind::Text | Kind::Color | Kind::ColorPalette => json!("text"), Kind::Choice(c) => json!({"choice": c}) }})
 }
 
 fn self_get(st: &Settings, key: &str) -> Value {
     st.get(key).unwrap_or(Value::Null)
+}
+
+fn portable_key<'a>(
+    key: &'a str,
+    client: Option<&str>,
+) -> Result<(&'a str, &'a str), crate::proto::ErrorBody> {
+    if client.is_some() || scope_of(key) != "client" {
+        return Err(err(
+            "invalid_params",
+            "config:true saves a visual setting for all clients; omit client",
+        ));
+    }
+    key.split_once('.')
+        .ok_or_else(|| err("invalid_params", "expected a setting with a TOML section"))
 }
 
 impl Runtime {
@@ -827,9 +1012,19 @@ impl Runtime {
                         "mcp.grant is the user's opt-in; changing it needs scope approve",
                     ));
                 }
+                let _config_gate = a.config.then(crate::userconfig_edit::gate);
                 let seq = {
                     let mut s = self.settings.locked();
                     crate::runtime::refuse_if_handed_off(&s.store.frozen)?;
+                    if a.config {
+                        // Portable settings are global. Keep the settings lock through the edit
+                        // so handoff cannot freeze the store before the live value is applied.
+                        let (section, key) = portable_key(d.key, a.client.as_deref())?;
+                        self.edit_toml(
+                            section,
+                            &[(key, Some(crate::userconfig_edit::setting_value(&a.value)?))],
+                        )?;
+                    }
                     match &a.client {
                         Some(c) => {
                             if scope_of(d.key) != "client" {
@@ -914,6 +1109,21 @@ impl Runtime {
                         ),
                     ));
                 }
+                let _config_gate = if a.config {
+                    let [full_key] = keys.as_slice() else {
+                        return Err(err(
+                            "invalid_params",
+                            "config:true resets one visual setting at a time",
+                        ));
+                    };
+                    let (section, key) = portable_key(full_key, a.client.as_deref())?;
+                    let gate = crate::userconfig_edit::gate();
+                    crate::runtime::refuse_if_handed_off(&self.settings.locked().store.frozen)?;
+                    self.edit_toml(section, &[(key, None)])?;
+                    Some(gate)
+                } else {
+                    None
+                };
                 let seq = {
                     let mut s = self.settings.locked();
                     crate::runtime::refuse_if_handed_off(&s.store.frozen)?;

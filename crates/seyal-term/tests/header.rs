@@ -1,7 +1,7 @@
 #![cfg(unix)]
 //! Pane headers and the sidebar heading through the real window pipeline (the offscreen
 //! snapshot harness): with many narrow panes every header still shows its title text, and a
-//! scrolled sidebar list draws its heading and range apart. Skipped when no GPU adapter exists.
+//! scrolled sidebar list keeps its heading visible. Skipped when no GPU adapter exists.
 
 mod common;
 
@@ -81,36 +81,39 @@ fn lit_pixels(
 
 #[test]
 fn every_pane_header_shows_its_title_in_a_crowded_grid() {
-    let mut steps: Vec<Value> = (0..7)
-        .map(|_| json!({"action":"pane.split","params":{"dir":"right"}}))
-        .collect();
+    let mut steps =
+        vec![json!({"action":"settings.set","params":{"key":"ui.sidebar","value":"hidden"}})];
+    steps.extend((0..7).map(|_| json!({"action":"pane.split","params":{"dir":"right"}})));
     steps.push(json!({"action":"pane.title","params":{
         "title":"a very long pane title that has to be truncated with an ellipsis"}}));
     steps.push(json!({"wait_ms":300}));
     let Some(img) = snapshot("crowd", "1280x800", steps) else {
         return;
     };
-    // The first card spans x 268..388. Its title sits right of the icon (x ~290) and left of the
-    // controls (x ~340+); before the fix the controls took the whole header and nothing was drawn.
-    let lit = lit_pixels(&img, 190, 290, 58, 336, 104);
+    // With eight columns and no sidebar, each pane is about 160 points wide. Check title
+    // pixels between the always-visible terminal icon and the controls on the first row.
+    let lit = lit_pixels(&img, 190, 29, 68, 96, 94);
     assert!(lit > 20, "the header title is missing: {lit} light pixels");
     // The focused (last) card shows the long title truncated inside its own header.
-    let lit = lit_pixels(&img, 190, 1172, 58, 1218, 104);
+    let lit = lit_pixels(&img, 190, 1150, 68, 1214, 94);
     assert!(lit > 20, "the long title is missing: {lit} light pixels");
 }
 
 #[test]
-fn a_scrolled_sidebar_draws_heading_and_range_apart() {
-    let steps: Vec<Value> = (0..9)
+fn a_scrolled_sidebar_keeps_its_heading_above_the_rows() {
+    let mut steps: Vec<Value> = (0..9)
         .map(|_| json!({"action":"pane.split","params":{"dir":"right"}}))
         .collect();
+    steps.push(json!({"mouse":"wheel","x":90,"y":155,"lines":-7}));
     let Some(img) = snapshot("sidebar", "1280x500", steps) else {
         return;
     };
-    // The workspace heading and scroll range occupy separate lines.
     assert!(
-        lit_pixels(&img, 150, 22, 48, 110, 72) > 20,
+        lit_pixels(&img, 150, 12, 37, 112, 65) > 20,
         "heading missing"
     );
-    assert!(lit_pixels(&img, 110, 16, 82, 88, 98) > 20, "range missing");
+    assert!(
+        lit_pixels(&img, 150, 24, 86, 150, 155) > 20,
+        "tree rows are missing below the heading"
+    );
 }

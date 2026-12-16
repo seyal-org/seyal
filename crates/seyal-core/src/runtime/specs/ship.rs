@@ -77,9 +77,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "settings.set",
-        description: "Set a validated setting for everyone, or for one client when the setting is client-scoped",
+        description: "Set a validated setting for everyone or for a client. Save a shared visual override in TOML with config:true.",
         scope: "control",
-        params: "{key, value, client?}",
+        params: "{key, value, client?, config?:bool}",
     },
     ActionSpec {
         name: "font.resolve",
@@ -91,7 +91,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "settings.reset",
         description: "Reset one setting, a whole section, or everything (needs confirm) to defaults",
         scope: "control",
-        params: "{key?, section?, all?, client?, confirm?}",
+        params: "{key?, section?, all?, client?, confirm?, config?:bool}",
     },
     ActionSpec {
         name: "session.wait",

@@ -197,16 +197,18 @@ fn ui_overhead(
     app.last_layout = json!({"model":{"active_workspace":0,"workspaces":[
         {"id":"workspace","name":"Workspace","tabs":tabs}
     ]}});
+    app.viewport_size = size;
     let (width, height) = (size.0 as f32, size.1 as f32);
+    let geometry = app.geometry().pane([0.0, 0.0, 1.0, 1.0]);
     let toolbar = Toolbar::new(&app, width);
     let colors = ChromeColors::new(screen.background, false);
     let mut underlay = UiScene::default();
     chrome::card(
         &mut underlay,
-        [8.0, 52.0, width - 16.0, height - 60.0],
+        geometry.card,
         colors,
         chrome::rgb(screen.background),
-        true,
+        Some(colors.workspace_color(0)),
     );
     let pane = PaneView {
         pane: app.focused.clone(),
@@ -217,9 +219,12 @@ fn ui_overhead(
         &mut underlay,
         &app,
         &pane,
-        [8.0, 52.0, width - 16.0, 29.0],
-        "Shell",
-        Some("~"),
+        geometry.header,
+        chrome::HeaderText {
+            title: "Shell",
+            cwd: Some("~"),
+            ..Default::default()
+        },
         colors,
     );
 

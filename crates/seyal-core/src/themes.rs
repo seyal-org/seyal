@@ -3,7 +3,7 @@
 //! client reports. A client draws; core decides what the colours are and checks them.
 
 use crate::sync::LockExt;
-use std::{path::PathBuf, sync::Arc};
+use std::{io::Read, path::PathBuf, sync::Arc};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -11,44 +11,15 @@ use serde_json::{Value, json};
 use crate::{
     engine::api::{Rgb, Theme},
     runtime::{CallResult, Runtime, err, params},
+    system_theme::colors::{Raw, equals_conf, hex},
 };
 
 const MAX_INPUT: usize = 64 * 1024;
 const MAX_SAVED: usize = 32;
 
-fn hex(v: &str) -> Option<Rgb> {
-    let v = v.trim().trim_matches(['"', '\'']);
-    let v = v
-        .strip_prefix('#')
-        .or_else(|| v.strip_prefix("0x"))
-        .unwrap_or(v);
-    if !v.chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    let n = |s: &str| u8::from_str_radix(s, 16).ok();
-    match v.len() {
-        6 => Some(Rgb(n(&v[0..2])?, n(&v[2..4])?, n(&v[4..6])?)),
-        3 => {
-            let d = |i: usize| n(&format!("{0}{0}", &v[i..i + 1]));
-            Some(Rgb(d(0)?, d(1)?, d(2)?))
-        }
-        _ => None,
-    }
-}
-
 const NAMES: [&str; 8] = [
     "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
 ];
-
-/// Colours read from a file before gaps are filled.
-#[derive(Default)]
-struct Raw {
-    fg: Option<Rgb>,
-    bg: Option<Rgb>,
-    cursor: Option<Rgb>,
-    ansi: [Option<Rgb>; 16],
-    unreadable: Vec<String>,
-}
 
 fn color(raw: &mut Raw, what: &str, v: &str) -> Option<Rgb> {
     let c = hex(v);
@@ -84,36 +55,6 @@ fn space_conf(t: &str) -> Raw {
                     r.ansi[i] = color(&mut r, k, v);
                 }
             }
-        }
-    }
-    r
-}
-
-/// `name = value` per line, with `palette = N=#hex`.
-fn equals_conf(t: &str) -> Raw {
-    let mut r = Raw::default();
-    for line in t
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-    {
-        let Some((k, v)) = line.split_once('=') else {
-            continue;
-        };
-        let (k, v) = (k.trim(), v.trim());
-        match k {
-            "foreground" => r.fg = color(&mut r, k, v),
-            "background" => r.bg = color(&mut r, k, v),
-            "cursor-color" => r.cursor = color(&mut r, k, v),
-            "palette" => {
-                if let Some((n, c)) = v.split_once('=')
-                    && let Ok(i) = n.trim().parse::<usize>()
-                    && i < 16
-                {
-                    r.ansi[i] = color(&mut r, k, c);
-                }
-            }
-            _ => {}
         }
     }
     r
@@ -316,27 +257,31 @@ pub fn import(text: &str, format: Option<&str>) -> Result<Imported, String> {
         "plist" => plist(text),
         "toml-sections" => toml_sections(text),
         "toml-lists" => toml_lists(text),
-        "equals-conf" => equals_conf(text),
+        "equals-conf" => {
+            let mut raw = Raw::default();
+            equals_conf(text, &mut raw);
+            raw
+        }
         _ => space_conf(text),
     };
-    let base = Theme::seyal_dark();
+    if !raw.has_colours() {
+        return Err("no colours were found in this file".into());
+    }
     let mut warnings = raw.unreadable.clone();
     let mut fill = Vec::new();
-    let mut pick = |name: &str, v: Option<Rgb>, d: Rgb| {
-        v.unwrap_or_else(|| {
-            fill.push(name.to_string());
-            d
-        })
-    };
-    let fg = pick("foreground", raw.fg, base.foreground);
-    let bg = pick("background", raw.bg, base.background);
-    let cursor = raw.cursor.unwrap_or(fg);
+    if raw.fg.is_none() {
+        fill.push("foreground".into());
+    }
+    if raw.bg.is_none() {
+        fill.push("background".into());
+    }
     if raw.cursor.is_none() {
         warnings.push("cursor: not set, uses the foreground".into());
     }
-    let mut ansi = base.ansi;
-    for (i, slot) in ansi.iter_mut().enumerate() {
-        *slot = pick(&format!("ansi {i}"), raw.ansi[i], base.ansi[i]);
+    for (i, colour) in raw.ansi.iter().enumerate() {
+        if colour.is_none() {
+            fill.push(format!("ansi {i}"));
+        }
     }
     if !fill.is_empty() {
         warnings.push(format!(
@@ -344,21 +289,18 @@ pub fn import(text: &str, format: Option<&str>) -> Result<Imported, String> {
             fill.join(", ")
         ));
     }
-    if raw.fg.is_none() && raw.bg.is_none() && raw.ansi.iter().all(Option::is_none) {
-        return Err("no colours were found in this file".into());
-    }
-    // The accent is Seyal's own highlight; files do not define one, so blue stands in.
-    let theme = Theme {
-        foreground: fg,
-        background: bg,
-        cursor,
-        accent: ansi[4],
-        ansi,
-    };
-    let mapping = vec![
-        json!({"slot": "foreground", "rgb": [fg.0, fg.1, fg.2]}),
-        json!({"slot": "background", "rgb": [bg.0, bg.1, bg.2]}),
+    let theme = raw.overlay(Theme::seyal_dark());
+    let mut mapping = vec![
+        json!({"slot": "foreground", "rgb": theme.foreground}),
+        json!({"slot": "background", "rgb": theme.background}),
     ];
+    mapping.extend(
+        theme
+            .palette
+            .indexed
+            .iter()
+            .map(|(index, rgb)| json!({"slot": format!("palette {index}"), "rgb": rgb})),
+    );
     Ok((theme, fmt, warnings, mapping))
 }
 
@@ -376,6 +318,8 @@ struct A {
     name: Option<String>,
     #[serde(default)]
     save: bool,
+    #[serde(default)]
+    config: bool,
     theme: Option<Value>,
     appearance: Option<String>,
 }
@@ -495,6 +439,9 @@ impl Runtime {
                 let name = a
                     .name
                     .ok_or_else(|| err("invalid_params", "missing name"))?;
+                if a.config {
+                    return self.apply_portable_theme(&name);
+                }
                 if !matches!(name.as_str(), "auto" | "shell") {
                     self.theme_named(&name)?;
                 }
@@ -534,6 +481,39 @@ impl Runtime {
         }
     }
 
+    fn apply_portable_theme(&self, name: &str) -> CallResult {
+        if !matches!(name, "auto" | "dark" | "light" | "shell") {
+            return Err(err(
+                "invalid_params",
+                "a TOML terminal theme is auto, dark, light or shell",
+            ));
+        }
+        let _gate = crate::userconfig_edit::gate();
+        crate::runtime::refuse_if_handed_off(&self.settings.locked().store.frozen)?;
+        self.edit_toml(
+            "term",
+            &[
+                ("theme", Some(toml_edit::value(name))),
+                ("theme_file", None),
+                ("theme_mode", Some(toml_edit::value("fixed"))),
+            ],
+        )?;
+        let seq = {
+            let mut settings = self.settings.locked();
+            crate::runtime::refuse_if_handed_off(&settings.store.frozen)?;
+            settings.values.insert("term.theme".into(), json!(name));
+            settings.values.remove("term.theme_file");
+            settings
+                .values
+                .insert("term.theme_mode".into(), json!("fixed"));
+            settings.save()
+        };
+        *self.st.preview.locked() = None;
+        self.acknowledge_settings(seq)?;
+        self.emit("settings.changed", json!({"key":"term.theme", "value":name, "scope":"client", "keys":["term.theme","term.theme_file","term.theme_mode"]}));
+        Ok(json!({"applied": name, "theme": self.effective_theme(None)?}))
+    }
+
     /// The colours in force, or None when no palette of ours applies (`shell`).
     pub(crate) fn effective_theme(
         &self,
@@ -569,12 +549,13 @@ impl Runtime {
         }
         let file = self.setting_str("term.theme_file");
         if !file.is_empty() {
-            let b =
-                std::fs::read(&file).map_err(|e| err("not_found", format!("theme file: {e}")))?;
-            if b.len() > MAX_INPUT {
-                return Err(err("invalid_state", "theme file exceeds 64 KiB"));
-            }
-            let t = serde_json::from_slice(&b)
+            let file = std::fs::File::open(&file)
+                .map_err(|e| err("not_found", format!("theme file: {e}")))?;
+            let mut text = String::new();
+            file.take(MAX_INPUT as u64 + 1)
+                .read_to_string(&mut text)
+                .map_err(|e| err("invalid_state", format!("theme file: {e}")))?;
+            let (t, _, _, _) = import(&text, None)
                 .map_err(|e| err("invalid_state", format!("theme file: {e}")))?;
             return Ok((Some(t), "file"));
         }

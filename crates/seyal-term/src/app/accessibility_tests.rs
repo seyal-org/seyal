@@ -8,7 +8,7 @@ fn accessible_test_pane(screen: Screen) -> AccessiblePane {
         zoomed: false,
         title: "Shell".into(),
         tab: "Terminal".into(),
-        agent: None,
+        process_description: None,
     }
 }
 
@@ -155,19 +155,19 @@ fn tabs_are_a_tab_list_with_selection_and_the_pane_states_its_place_focus_zoom_a
     pane.zoomed = true;
     pane.title = "build".into();
     pane.tab = "work".into();
-    pane.agent = Some("claude needs you".into());
+    pane.process_description = Some("Process claude · Awaiting input (agent report)".into());
     let tabs = [
         AccessibleTab {
             key: "t1".into(),
             label: "work".into(),
             selected: true,
-            agent: Some("needs you"),
+            status: Some("Awaiting input"),
         },
         AccessibleTab {
             key: "t2".into(),
             label: "notes".into(),
             selected: false,
-            agent: None,
+            status: None,
         },
     ];
     let mut ids = AccessibilityIds::default();
@@ -208,7 +208,7 @@ fn tabs_are_a_tab_list_with_selection_and_the_pane_states_its_place_focus_zoom_a
     assert_eq!(
         found,
         [
-            (Role::Tab, "work", Some(true), Some("Agent needs you")),
+            (Role::Tab, "work", Some(true), Some("Awaiting input")),
             (Role::Tab, "notes", Some(false), None)
         ]
     );
@@ -220,7 +220,9 @@ fn tabs_are_a_tab_list_with_selection_and_the_pane_states_its_place_focus_zoom_a
     assert_eq!(pane.role(), Role::Pane);
     assert_eq!(
         pane.description(),
-        Some("Title build. In tab work. Focused. Zoomed. Agent claude needs you")
+        Some(
+            "Title build. In tab work. Focused. Zoomed. Process claude · Awaiting input (agent report)"
+        )
     );
     assert_eq!(update.focus, update.nodes[1].0);
 }
@@ -231,12 +233,12 @@ fn text_from_programs_reaches_the_reader_with_no_raw_bidi_zero_width_or_control_
     let mut pane = accessible_test_pane(screen_with(hostile));
     pane.title = hostile.into();
     pane.tab = hostile.into();
-    pane.agent = Some(hostile.into());
+    pane.process_description = Some(hostile.into());
     let tab = AccessibleTab {
         key: "t1".into(),
         label: hostile.into(),
         selected: true,
-        agent: None,
+        status: None,
     };
     let panel = panels::AccessiblePanel {
         id: 900,
@@ -345,7 +347,7 @@ fn a_tab_keeps_its_node_when_an_earlier_tab_closes_and_a_click_names_the_tab_by_
         key: key.into(),
         label: key.into(),
         selected: false,
-        agent: None,
+        status: None,
     };
     let build = |ids: &mut AccessibilityIds, keys: &[&str]| {
         let tabs: Vec<_> = keys.iter().map(|k| tab(k)).collect();
@@ -400,20 +402,25 @@ fn workspace_navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
         {"id":"w1","name":"Build","tabs":[{"id":"t1","name":"Build jobs","root":{"pane":"p1"}}]},
         {"id":"w2","name":"Deploy","tabs":[{"id":"t2","name":"Deployment"}]}
     ]}});
-    state.navigator = panels::navigator_rows(&layout, &[]);
+    state.navigator = panels::navigator_rows(
+        &layout,
+        &[],
+        panels::TreeDepth::Panes,
+        &mut Default::default(),
+    );
     let mut ids = AccessibilityIds::default();
-    let nav = ids.navigation_panel(&state);
+    let nav = ids.navigation_panel(&state, Appearance::default());
     let workspace_node = NodeId(
         nav.rows
             .iter()
-            .find(|(_, text, _)| text == "Workspace Deploy, expanded")
+            .find(|(_, text, _)| text == "Workspace Deploy, collapsed")
             .unwrap()
             .0,
     );
     let nav_pane_node = NodeId(
         nav.rows
             .iter()
-            .find(|(_, text, _)| text == "Build jobs, workspace Build")
+            .find(|(_, text, _)| text == "Terminal, workspace Build")
             .unwrap()
             .0,
     );
@@ -421,7 +428,7 @@ fn workspace_navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
         key: "t1".into(),
         label: "Build jobs".into(),
         selected: true,
-        agent: None,
+        status: None,
     }];
     let tree = accessibility_tree(
         &mut ids,
@@ -452,8 +459,13 @@ fn workspace_navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
 
     layout["model"]["active_workspace"] = json!(1);
     layout["model"]["workspaces"][0]["collapsed"] = json!(true);
-    state.navigator = panels::navigator_rows(&layout, &[]);
-    let nav = ids.navigation_panel(&state);
+    state.navigator = panels::navigator_rows(
+        &layout,
+        &[],
+        panels::TreeDepth::Panes,
+        &mut Default::default(),
+    );
+    let nav = ids.navigation_panel(&state, Appearance::default());
     assert!(
         nav.rows
             .iter()

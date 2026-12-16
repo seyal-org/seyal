@@ -1,9 +1,13 @@
-use super::{DividerAxis, DividerHit, PaneView, panels::PanelPlan};
+use super::{DividerAxis, DividerHit, PaneView, appearance::Appearance, panels::PanelPlan};
 
 pub(super) type Rect = [f32; 4];
 pub(super) type Point = [f32; 2];
 
-pub(super) const TITLE_HEIGHT: f32 = 36.0;
+pub(super) const TITLE_HEIGHT: f32 = 34.0;
+const TAB_STRIP_HEIGHT: f32 = 31.0;
+const STATUS_HEIGHT: f32 = 21.0;
+pub(super) const TABS_TOP: f32 = TITLE_HEIGHT;
+pub(super) const GRID_TOP: f32 = TABS_TOP + TAB_STRIP_HEIGHT;
 pub(super) const HEADER_HEIGHT: f32 = 29.0;
 pub(super) const PANE_CONTROL_SIZE: f32 = 24.0;
 pub(super) const PANE_CONTROL_COUNT: usize = 4;
@@ -21,8 +25,7 @@ pub(super) fn pane_control_columns(width: f32) -> usize {
         fit.min(2)
     }
 }
-const GAP: f32 = 8.0;
-const PADDING: f32 = 6.0;
+const PANEL_GAP: f32 = 8.0;
 
 pub(super) fn contains([x, y, w, h]: Rect, [px, py]: Point) -> bool {
     px >= x && px < x + w && py >= y && py < y + h
@@ -38,6 +41,7 @@ pub(super) struct Geometry {
     pub right_panel: Option<Rect>,
     scale: f32,
     cell: Point,
+    appearance: Appearance,
 }
 
 pub(super) struct PaneGeometry {
@@ -54,30 +58,33 @@ impl Geometry {
         let width = size.0 as f32 / scale;
         let height = size.1 as f32 / scale;
         let viewport = [0.0, 0.0, width, height];
-        let area_height = (height - TITLE_HEIGHT - GAP).max(0.0);
+        let area_height = (height - TITLE_HEIGHT).max(0.0);
+        let grid_top = GRID_TOP.min(height);
+        let grid_height = (height - STATUS_HEIGHT - grid_top).max(0.0);
         let sidebar = activity.then(|| {
             let w = if width >= 300.0 {
                 (width * 0.30).clamp(150.0, 266.0)
             } else {
-                (width - 2.0 * GAP).max(0.0)
+                (width - 2.0 * PANEL_GAP).max(0.0)
             };
-            [width - w - GAP, TITLE_HEIGHT, w, area_height]
+            [width - w - PANEL_GAP, TITLE_HEIGHT, w, area_height]
         });
         let workspace_right = sidebar.map_or(width, |r| r[0]);
         Self {
             viewport,
-            workspace: [
-                GAP,
-                TITLE_HEIGHT,
-                (workspace_right - GAP * 2.0).max(0.0),
-                area_height,
-            ],
+            workspace: [0.0, grid_top, workspace_right.max(0.0), grid_height],
             sidebar,
             left_panel: None,
             right_panel: None,
             scale,
             cell: [cell.0, cell.1],
+            appearance: Appearance::default(),
         }
+    }
+
+    pub(super) fn with_appearance(mut self, appearance: Appearance) -> Self {
+        self.appearance = appearance;
+        self
     }
 
     /// Gives the panels their width and shrinks the pane grid to what is left. The activity
@@ -85,18 +92,39 @@ impl Geometry {
     pub(crate) fn with_panels(mut self, plan: PanelPlan) -> Self {
         let [_, top, _, height] = self.workspace;
         let width = self.viewport[2];
-        let mut left = GAP;
+        let mut left = 0.0;
         let mut right = self.sidebar.map_or(width, |r| r[0]);
         if plan.left > 0.0 {
-            self.left_panel = Some([GAP, top, plan.left, height]);
-            left = GAP + plan.left + GAP;
+            let sidebar_top = TITLE_HEIGHT.min(self.viewport[3]);
+            self.left_panel = Some([0.0, sidebar_top, plan.left, self.viewport[3] - sidebar_top]);
+            left = plan.left;
         }
         if plan.right > 0.0 && self.sidebar.is_none() {
-            right = width - plan.right - GAP;
+            right = width - plan.right - PANEL_GAP;
             self.right_panel = Some([right, top, plan.right, height]);
         }
-        self.workspace = [left, top, (right - GAP - left).max(0.0), height];
+        self.workspace = [left, top, (right - left).max(0.0), height];
         self
+    }
+
+    pub(super) fn tab_strip(self) -> Rect {
+        let top = TABS_TOP.min(self.viewport[3]);
+        [
+            self.workspace[0],
+            top,
+            self.workspace[2],
+            (self.workspace[1] - top).max(0.0),
+        ]
+    }
+
+    pub(super) fn status_line(self) -> Rect {
+        let top = self.workspace[1] + self.workspace[3];
+        [
+            self.workspace[0],
+            top,
+            self.workspace[2],
+            self.viewport[3] - top,
+        ]
     }
 
     pub(crate) fn pane(self, rect: Rect) -> PaneGeometry {
@@ -109,7 +137,7 @@ impl Geometry {
             if v == 0.0 || v == 1.0 {
                 0.0
             } else {
-                direction * GAP * 0.5
+                direction * self.appearance.metrics.pane_gap * 0.5
             }
         };
         let card_x = x + left * w + inset(left, 1.0);
@@ -118,15 +146,23 @@ impl Geometry {
         let card_h = (y + bottom * h + inset(bottom, -1.0) - card_y).max(0.0);
         let card = [card_x, card_y, card_w, card_h];
         let control_rows = PANE_CONTROL_COUNT.div_ceil(pane_control_columns(card_w));
-        let header_height = HEADER_HEIGHT + (control_rows - 1) as f32 * PANE_CONTROL_SIZE;
+        let first_line = HEADER_HEIGHT.max(self.appearance.metrics.text_size + 5.0);
+        let header_height = if self.appearance.show_header {
+            first_line
+                + (control_rows - 1) as f32 * PANE_CONTROL_SIZE
+                + self.appearance.header_lines() as f32 * self.appearance.header_detail_height()
+        } else {
+            0.0
+        };
+        let padding = self.appearance.metrics.pane_padding;
         let header = [card_x, card_y, card_w, card_h.min(header_height)];
         let origin = [
-            ((card_x + PADDING) * self.scale).ceil(),
-            ((card_y + header_height + PADDING) * self.scale).ceil(),
+            ((card_x + padding) * self.scale).ceil(),
+            ((card_y + header_height + padding) * self.scale).ceil(),
         ];
         let end = [
-            ((card_x + card_w - PADDING) * self.scale).floor(),
-            ((card_y + card_h - PADDING) * self.scale).floor(),
+            ((card_x + card_w - padding) * self.scale).floor(),
+            ((card_y + card_h - padding) * self.scale).floor(),
         ];
         let slot = std::array::from_fn(|i| (origin[i] / self.cell[i]).floor() as usize);
         let size = std::array::from_fn(|i| {

@@ -18,6 +18,7 @@ use anyhow::Result;
 
 use crate::{
     engine::{
+        ShellPhase,
         api::{Engine, KeyPress, MouseEvent, Screen, Scroll, Select, Theme, WheelEvent},
         vt::VtEngine,
     },
@@ -98,6 +99,7 @@ enum Msg {
 #[derive(Default)]
 struct Shared {
     screen: Arc<Screen>,
+    shell_phase: ShellPhase,
     /// Bumps whenever `screen` changes.
     generation: u64,
     /// The child has exited and its output is drained: `eof && exit.is_some()`. End of output
@@ -406,10 +408,15 @@ impl Session {
 
     /// OS process ids: the child we started and the foreground process group, where known.
     pub fn pids(&self) -> (Option<u32>, Option<i32>) {
-        (
-            self.child.locked().process_id(),
-            self.pty.locked().foreground(),
-        )
+        let child = self.child.locked().process_id();
+        let foreground = self.pty.locked().foreground();
+        (child, foreground)
+    }
+
+    /// Command phase from the same publication as the latest screen, and any reaped child exit.
+    pub(crate) fn process_evidence(&self) -> (ShellPhase, Option<u32>) {
+        let state = self.shared.0.locked();
+        (state.shell_phase, state.exit)
     }
 
     /// Bytes written to the program as typed input, bypassing key encoding.
@@ -933,6 +940,7 @@ fn run(
             let bracketed = engine.bracketed_paste();
             let mut s = shared.0.locked();
             s.screen = Arc::new(screen);
+            s.shell_phase = engine.shell_phase();
             s.generation += 1;
             s.changed = Some(std::time::Instant::now());
             s.bell |= bell;

@@ -14,17 +14,27 @@ pub(super) fn action_matches(action: &Value, query: &str) -> bool {
         .all(|needle| chars.by_ref().any(|ch| ch == needle))
 }
 
-fn action_rank(action: &Value, query: &str) -> u8 {
+fn words(text: &str) -> String {
+    text.split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn action_rank(action: &Value, query: &str, query_words: &str) -> u8 {
     if query.is_empty() {
         return 0;
     }
     let name = action["name"].as_str().unwrap_or("").to_lowercase();
     let description = action["description"].as_str().unwrap_or("").to_lowercase();
+    let name_words = words(&name);
     if name == query {
         0
-    } else if name.starts_with(query) {
+    } else if name.starts_with(query)
+        || !query_words.is_empty() && name_words.starts_with(query_words)
+    {
         1
-    } else if name.contains(query) {
+    } else if name.contains(query) || !query_words.is_empty() && name_words.contains(query_words) {
         2
     } else if word_boundary_subsequence(&name, query) {
         3
@@ -69,7 +79,8 @@ fn subsequence(text: &str, query: &str) -> bool {
 }
 
 pub(super) fn rank_actions(actions: &mut [Value], query: &str) {
-    actions.sort_by_key(|action| action_rank(action, query));
+    let query_words = words(query);
+    actions.sort_by_key(|action| action_rank(action, query, &query_words));
 }
 
 pub(super) fn palette_window(len: usize, selected: usize, capacity: usize) -> (usize, usize) {
@@ -84,6 +95,23 @@ pub(super) fn palette_window(len: usize, selected: usize, capacity: usize) -> (u
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn sidebar_presets_rank_first_without_typing_the_punctuation() {
+        let mut actions = vec![
+            json!({"name":"agent.start","description":"Open the sidebar for workspaces"}),
+            json!({"name":"sidebar.rows","description":"Sidebar rows in workspaces"}),
+            json!({"name":"Sidebar: Workspaces Only"}),
+            json!({"name":"Sidebar: Workspaces and Tabs"}),
+            json!({"name":"Sidebar: Workspaces, Tabs and Panes"}),
+        ];
+        rank_actions(&mut actions, "sidebar workspaces");
+        assert!(actions[..3].iter().all(|action| {
+            action["name"]
+                .as_str()
+                .is_some_and(|name| name.starts_with("Sidebar: Workspaces"))
+        }));
+    }
 
     #[test]
     fn pane_name_matches_rank_before_unrelated_descriptions() {

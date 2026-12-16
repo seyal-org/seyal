@@ -80,6 +80,8 @@ pub(crate) fn run() {
             return;
         }
     }
+    let window_size =
+        take_window_size(&mut args).unwrap_or_else(|error| fatal("window size", error));
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
         .unwrap_or_else(|error| fatal("event loop", error));
@@ -95,6 +97,9 @@ pub(crate) fn run() {
             }
         }
     };
+    if let Some(size) = window_size {
+        app.initial_window_size = size;
+    }
     app.config_note();
     if let Err(error) = event_loop.run_app(&mut app) {
         fatal("terminal window", error);
@@ -219,6 +224,30 @@ pub(super) fn take_session(args: &mut Vec<String>) -> Result<Option<String>, Str
     }
     args.drain(at..=at + 1);
     Ok(Some(name))
+}
+
+fn take_window_size(args: &mut Vec<String>) -> Result<Option<(u32, u32)>, &'static str> {
+    let Some(index) = args.iter().position(|arg| arg == "--window-size") else {
+        return Ok(None);
+    };
+    let dimensions = args
+        .get(index + 1)
+        .ok_or("--window-size needs WIDTHxHEIGHT")?;
+    let (width, height) = dimensions
+        .split_once('x')
+        .ok_or("--window-size needs WIDTHxHEIGHT")?;
+    let width = width
+        .parse()
+        .ok()
+        .filter(|width| *width > 0)
+        .ok_or("invalid width")?;
+    let height = height
+        .parse()
+        .ok()
+        .filter(|height| *height > 0)
+        .ok_or("invalid height")?;
+    args.drain(index..=index + 1);
+    Ok(Some((width, height)))
 }
 /// `seyal-term session list` and `session start NAME`; returns the exit status.
 pub(super) fn session_command(args: &[String]) -> i32 {

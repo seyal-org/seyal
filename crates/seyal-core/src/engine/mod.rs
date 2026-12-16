@@ -8,4 +8,6 @@ mod keymodes;
 #[cfg(feature = "runtime")]
 mod marks;
 #[cfg(feature = "runtime")]
+pub(crate) use marks::ShellPhase;
+#[cfg(feature = "runtime")]
 pub mod vt;

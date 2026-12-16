@@ -11,6 +11,7 @@ paging.rs platform
 statelock.rs platform
 lockrank.rs platform
 platform.rs platform
+platform platform
 sync.rs platform
 limits.rs platform
 bulk.rs platform
@@ -38,6 +39,7 @@ session.rs terminal
 shell_integ.rs terminal
 termnav.rs terminal
 system_theme.rs terminal
+system_theme terminal
 screen_sync.rs terminal
 # workspace: layout, panes, sessions table, settings, themes, keys
 workspace workspace
@@ -47,10 +49,12 @@ pane_env.rs workspace
 pane_new.rs workspace
 pane_spawn.rs workspace
 panel_api.rs workspace
+panel_api workspace
 keyactions.rs workspace
 settings.rs workspace
 themes.rs workspace
 userconfig.rs workspace
+userconfig_edit.rs workspace
 runtime/layout_call workspace
 runtime/sessions.rs workspace
 runtime/hints.rs workspace
