@@ -1383,3 +1383,7 @@ fn activity_age(seconds: u64) -> String {
         _ => format!("{}d", seconds / 86400),
     }
 }
+
+#[cfg(test)]
+#[path = "app/popover_tests.rs"]
+mod tests;

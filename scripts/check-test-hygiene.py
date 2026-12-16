@@ -22,6 +22,9 @@ user files. Rules (run by `make check`; `selftest` proves each rule can fail):
    `rm`, `rmdir`, `unlink`, `find` or `-delete` fails. The only `kill` is the one after the
    `ours` check (the pid's environment carries this root's SEYAL_TEST_ROOT).
 
+   The runner's environment line must also set `ZDOTDIR="$root/h"`: zsh reads its startup files
+   from ZDOTDIR, so an inherited one would let a shell started by a test read the caller's own.
+
 4. A test that returns early for a missing tool must say so through `common::skipped` (or
    `crate::test_support::skipped`), which writes the line the runner and `scripts/test.sh` count.
    An `eprintln!` that says "skipped" in test code is rejected: cargo hides it for a passing test.
@@ -125,6 +128,8 @@ def test_text(path, text):
 
 
 RUNNER_ROOT = """root=$(mktemp -d "${base%/}/st.XXXXXX")"""
+# zsh reads its startup files from ZDOTDIR, not HOME: the runner must point it into the private root.
+RUNNER_ZDOTDIR = 'ZDOTDIR="$root/h"'
 
 
 def check_runner(runner):
@@ -139,6 +144,8 @@ def check_runner(runner):
         errs.append(f"{runner}: exactly one line `{RUNNER_OK}` is required")
     elif roots and roots[0] > traps[0]:
         errs.append(f"{runner}: `root` must be assigned before the trap that removes it")
+    if not any(RUNNER_ZDOTDIR in ln and not ln.lstrip().startswith("#") for ln in lines):
+        errs.append(f"{runner}: a test's environment must set `{RUNNER_ZDOTDIR}`, or a zsh it starts reads the caller's startup files")
     for n, ln in enumerate(lines, 1):
         if ln.lstrip().startswith("#") or ln.strip() == RUNNER_OK:
             continue
@@ -213,7 +220,7 @@ pub fn root() -> PathBuf { let root = x(); assert!(is_root(&root)); root }
 pub fn remove_own(p: &Path) { let root = canonicalize(root()); assert!(target.starts_with(&root) && target != root); std::fs::remove_dir_all(&target); }
 extern "C" fn cleanup() { if r.join(".seyal-test-root").is_file() { let _ = std::fs::remove_dir_all(r); } }
 """
-GOOD_RUNNER = "base=/x\nroot=$(mktemp -d \"${base%/}/st.XXXXXX\")\ntrap 'rm -rf \"$root\"' EXIT INT TERM\n" + RUNNER_GUARD + "\n" + RUNNER_KILL + "\n"
+GOOD_RUNNER = "base=/x\nroot=$(mktemp -d \"${base%/}/st.XXXXXX\")\ntrap 'rm -rf \"$root\"' EXIT INT TERM\n" + RUNNER_GUARD + "\n" + RUNNER_KILL + "\n" + RUNNER_ZDOTDIR + " true\n"
 
 
 def selftest():
@@ -252,6 +259,8 @@ def selftest():
         "root() without the marker": tree(common=GOOD_COMMON.replace("is_root(&root)", "true")),
         "cleanup without the marker": tree(common=GOOD_COMMON.replace('".seyal-test-root"', '"x"')),
         "cleanup enumerates": tree(common=GOOD_COMMON.replace("let _ =", "read_dir(t); let _ =")),
+        "runner lets an inherited ZDOTDIR through": tree(runner=GOOD_RUNNER.replace(RUNNER_ZDOTDIR + " true\n", "")),
+        "runner mentions ZDOTDIR only in a comment": tree(runner=GOOD_RUNNER.replace(RUNNER_ZDOTDIR + " true\n", "# " + RUNNER_ZDOTDIR + "\n")),
         "runner kills every lsof hit": tree(runner=GOOD_RUNNER.replace(RUNNER_GUARD + "\n", "")),
         "runner kills a pattern": tree(runner=GOOD_RUNNER + "pkill -f st.\n"),
         "runner removes a pattern": tree(runner="rm -rf /tmp/st.*\n"),

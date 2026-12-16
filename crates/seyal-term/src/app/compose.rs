@@ -830,7 +830,7 @@ pub(super) fn rect_transform(
     ]
 }
 
-fn resize_terminal(
+pub(super) fn resize_terminal(
     mut call: impl FnMut(&str, Value) -> backend::CallResult,
     params: Value,
 ) -> bool {
