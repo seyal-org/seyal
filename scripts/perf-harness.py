@@ -415,11 +415,11 @@ def window_service(ctx):
     unknown = set(wanted) - {"absent", "existing", "active"}
     if unknown:
         return {"window_service": failed("seyal-term", f"unknown --service-scenarios: {', '.join(sorted(unknown))}")}
-    stop_daemon()
     try:
+        stop_daemon()
         if "absent" in wanted:
-          rows.update(window_launch(ctx, "winsvc_absent", args=(), idle=False, before=lambda i: stop_daemon(), after=lambda i: stop_daemon(),
-                                  sock=sock, marks=phases + ("service_spawned", "service_ready")))
+            rows.update(window_launch(ctx, "winsvc_absent", args=(), idle=False, before=lambda i: stop_daemon(), after=lambda i: stop_daemon(),
+                                      sock=sock, marks=phases + ("service_spawned", "service_ready")))
         start_daemon()
         if "existing" in wanted:
             rows.update(window_launch(ctx, "winsvc_existing", args=(), idle=False, sock=None, marks=phases + ("service_already_live",)))
@@ -429,7 +429,10 @@ def window_service(ctx):
     except (RuntimeError, subprocess.SubprocessError) as e:
         rows["winsvc_launch"] = failed("seyal-term", str(e))
     finally:
-        stop_daemon()
+        try:
+            stop_daemon()
+        except (RuntimeError, subprocess.SubprocessError) as e:
+            rows.setdefault("winsvc_cleanup", failed("seyal-term", str(e)))
     return rows
 
 
