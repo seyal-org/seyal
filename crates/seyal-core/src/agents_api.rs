@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use crate::{
     agent::{
-        Agent, Lifetime, Report, Source, State, command_for, observe, resolve, resume_command,
-        valid_name,
+        Agent, Lifetime, Limits, Report, Source, State, WaitIn, command_for, observe, resolve,
+        resolve_at, resume_command, valid_name, wait_for,
     },
     engine::api::{Key, KeyPress, Mods},
     runtime::{CallResult, Runtime, err, params, screen_text},
@@ -90,9 +90,51 @@ struct Rep {
     #[serde(default)]
     seq: u64,
     provider_session: Option<String>,
+    /// Why the agent waits: an approval or a question with `blocked`, background work with `idle`.
+    wait: Option<WaitIn>,
+}
+
+/// The report as far as the pane still bears it out, and whether it was set aside. A login shell
+/// back at its prompt (from its own prompt marks) means the program that reported is gone; a
+/// newer screen that shows work means a reported approval or question was answered.
+fn report_in_force(
+    shell_back: bool,
+    report: Option<Report>,
+    observed: State,
+    generation: u64,
+    now: Instant,
+) -> (Option<Report>, bool) {
+    match report {
+        Some(r) if shell_back || r.answered_on_screen(observed, generation, now) => (None, true),
+        other => (other, false),
+    }
 }
 
 impl Runtime {
+    /// How long reports last now: the report TTL and the ceiling for a pending approval.
+    pub(crate) fn report_limits(&self) -> Limits {
+        let secs = self.setting_int("agent.wait_max_secs").clamp(60, 86_400) as u64;
+        Limits {
+            ttl: report_ttl(),
+            wait_max: Duration::from_secs(secs),
+        }
+    }
+
+    /// Marks the agent's report as no longer holding, if it is still the one that was judged
+    /// (same time and sequence): a report that arrived meanwhile is never touched.
+    fn set_report_aside(&self, name: &str, sid: &str, at: Instant, seq: u64) {
+        if let Some(r) = self
+            .agents
+            .locked()
+            .get_mut(name)
+            .filter(|a| a.session == sid)
+            .and_then(|a| a.report.as_mut())
+            .filter(|r| r.at == at && r.seq == seq)
+        {
+            r.set_aside = true;
+        }
+    }
+
     fn agent_session_report(
         &self,
         name: &str,
@@ -109,27 +151,65 @@ impl Runtime {
         Ok((sid, report))
     }
 
-    /// (state, source, text) for an agent right now.
+    /// (state, source, text, session, wait, report_ended) for an agent right now. `report_ended`:
+    /// the agent's report no longer holds because of what the pane shows (see `report_in_force`). `agent.state` is emitted when
+    /// the pair (state, wait kind) changes, so a client sees approval turn into a question.
+    #[allow(clippy::type_complexity)]
     fn agent_state(
         &self,
         name: &str,
         expected: Option<&str>,
-    ) -> Result<(State, Source, String, String), crate::proto::ErrorBody> {
+    ) -> Result<(State, Source, String, String, Option<Value>, bool), crate::proto::ErrorBody> {
         let (sid, report) = self.agent_session_report(name, expected)?;
-        let snap = self.get(&sid)?.snapshot();
+        let session = self.get(&sid)?;
+        let snap = session.snapshot();
         let text = screen_text(&snap.screen);
-        let (st, src) = resolve(report.as_ref(), observe(&text), snap.exited, report_ttl());
+        let (now, lim) = (Instant::now(), self.report_limits());
+        let observed = observe(&text);
+        let identity = report.as_ref().map(|r| (r.at, r.seq));
+        let (report, ended) = report_in_force(
+            session.shell_at_prompt(),
+            report,
+            observed,
+            snap.generation,
+            now,
+        );
+        if ended && let Some((at, seq)) = identity {
+            self.set_report_aside(name, &sid, at, seq);
+        }
+        let (st, src) = resolve_at(report.as_ref(), observed, snap.exited, lim, now);
+        let wait = if snap.exited {
+            None
+        } else {
+            wait_for(report.as_ref(), st, src, now, lim)
+        };
+        let kind = wait.as_ref().map(|w| w.kind);
         let mut a = self.agents.locked();
+        let mut since = Duration::ZERO;
+        let mut changed = false;
         if let Some(ag) = a.get_mut(name)
             && ag.session == sid
-            && ag.last_state != st
         {
-            ag.last_state = st;
-            ag.state_since = Instant::now();
-            drop(a);
-            self.emit("agent.state", json!({"agent": name, "state": st}));
+            if ag.last_state != st {
+                ag.state_since = now;
+            }
+            if ag.last_state != st || ag.last_wait != kind {
+                ag.last_state = st;
+                ag.last_wait = kind;
+                ag.wait_since = now;
+                changed = true;
+            }
+            since = now.saturating_duration_since(ag.wait_since);
         }
-        Ok((st, src, text, sid))
+        drop(a);
+        let wait = wait.map(|w| w.to_json(since.as_millis() as u64));
+        if changed {
+            self.emit(
+                "agent.state",
+                json!({"agent": name, "state": st, "wait": wait}),
+            );
+        }
+        Ok((st, src, text, sid, wait, ended))
     }
 
     pub(crate) fn agent_json(
@@ -138,7 +218,7 @@ impl Runtime {
         with_text: bool,
         expected: Option<&str>,
     ) -> CallResult {
-        let (st, src, text, sid) = self.agent_state(name, expected)?;
+        let (st, src, text, sid, wait, ended) = self.agent_state(name, expected)?;
         let a = self.agents.locked();
         let ag = a
             .get(name)
@@ -154,13 +234,20 @@ impl Runtime {
             }
             v["pane_parent"] = json!(self.x_inner(|i| i.pane_parent.get(pn).cloned()));
         }
-        v["indicator"] = crate::activity::indicator(self, st.to_string_lower());
+        v["wait"] = wait.clone().unwrap_or(Value::Null);
+        v["indicator"] = crate::activity::indicator_with_wait(
+            self,
+            st.to_string_lower(),
+            wait.as_ref().and_then(|w| w["kind"].as_str()),
+        );
         v["muted"] = json!(self.alerts.locked().is_muted(&ag.name));
         // Evidence behind the state, kept apart: a report that has aged out no longer decides
         // the state (the screen does) but is shown as stale, and the process is judged separately.
+        // A pending approval or question stays fresh past the TTL (see `Report::is_fresh`).
         v["report"] = match &ag.report {
             Some(r) => json!({"state": r.state, "seq": r.seq, "age_secs": r.at.elapsed().as_secs(),
-                "stale": r.at.elapsed() > report_ttl(), "ttl_secs": report_ttl().as_secs()}),
+                "stale": ended || !r.is_fresh(Instant::now(), self.report_limits()), "ttl_secs": report_ttl().as_secs(),
+                "wait": r.wait.as_ref().map(|w| w.to_json(r.at.elapsed().as_millis() as u64))}),
             None => Value::Null,
         };
         v["process"] =
@@ -173,7 +260,7 @@ impl Runtime {
 
     pub(crate) fn prompt_session(self: &Arc<Self>, p: Value, expected: Option<&str>) -> CallResult {
         let a: Prompt = params(p)?;
-        let (_, _, _, sid) = self.agent_state(&a.agent, expected)?;
+        let (_, _, _, sid, _, _) = self.agent_state(&a.agent, expected)?;
         let s = self.get(&sid)?;
         if !a.force && s.human_idle().is_some_and(|d| d < HUMAN_GRACE) {
             return Err(err(
@@ -230,7 +317,14 @@ impl Runtime {
             } else {
                 observe(&text)
             };
-            let (st, src) = resolve(report.as_ref(), observed, snap.exited, report_ttl());
+            let (report, _) = report_in_force(
+                s.shell_at_prompt(),
+                report,
+                observed,
+                snap.generation,
+                Instant::now(),
+            );
+            let (st, src) = resolve(report.as_ref(), observed, snap.exited, self.report_limits());
             let fresh_observation =
                 snap.generation > previous_generation && observed != previous_observed;
             previous_generation = snap.generation;
@@ -357,6 +451,8 @@ impl Runtime {
                         created: now,
                         state_since: now,
                         last_state: State::Unknown,
+                        last_wait: None,
+                        wait_since: now,
                     },
                 );
                 drop(agents); // agent_json takes the same lock
@@ -383,6 +479,11 @@ impl Runtime {
             }
             "agent.report" => {
                 let a: Rep = params(p)?;
+                // Masked and bounded before it is kept or shown.
+                let wait = a
+                    .wait
+                    .map(|w| w.into_wait(a.state, |s| self.scrub_text(s)))
+                    .transpose()?;
                 let mut ag = self.agents.locked();
                 let x = ag
                     .get_mut(&a.agent)
@@ -397,11 +498,15 @@ impl Runtime {
                     x.provider_session = Some(ps);
                 }
                 let sid = x.session.clone();
+                let screen_gen = self.get(&sid).map(|s| s.generation()).unwrap_or(0);
                 x.report = Some(Report {
                     state: a.state,
                     message: a.message,
                     seq: a.seq,
                     at: Instant::now(),
+                    wait,
+                    screen_gen,
+                    set_aside: false,
                 });
                 drop(ag);
                 // A turn that starts and ends between two samples still counts.
@@ -459,7 +564,7 @@ impl Runtime {
             "agent.interrupt" => {
                 // Escape is what coding agents treat as "stop the current turn"; hard=true sends Ctrl-C.
                 let a: Interrupt = params(p)?;
-                let (_, _, _, sid) = self.agent_state(&a.agent, None)?;
+                let (_, _, _, sid, _, _) = self.agent_state(&a.agent, None)?;
                 self.interrupt_session(&sid, a.hard)?;
                 Ok(Value::Null)
             }

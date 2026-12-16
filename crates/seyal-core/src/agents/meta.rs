@@ -469,6 +469,15 @@ impl Runtime {
 
     /// Validates one report (a file line or an OSC 7501 body) and applies it.
     fn apply_report(self: &Arc<Self>, name: &str, sid: &str, token: &str, line: &str) {
+        // The optional wait is validated and masked before any lock is taken.
+        let wait = serde_json::from_str::<Value>(line).ok().and_then(|v| {
+            let state = report_state(&v);
+            serde_json::from_value::<crate::agent::WaitIn>(v["wait"].clone())
+                .ok()?
+                .into_wait(state, |s| self.scrub_text(s))
+                .ok()
+        });
+        let screen_gen = self.get(sid).map(|s| s.generation()).unwrap_or(0);
         let mut agents = self.agents.locked();
         let Some(agent) = agents.get_mut(name).filter(|a| a.session == sid) else {
             return;
@@ -482,13 +491,7 @@ impl Runtime {
             return;
         };
         let ok_token = v["token"].as_str() == Some(token);
-        let state = match v["state"].as_str() {
-            Some("idle") => State::Idle,
-            Some("working") => State::Working,
-            Some("blocked") => State::Blocked,
-            Some("done") => State::Done,
-            _ => State::Unknown,
-        };
+        let state = report_state(&v);
         let seq = v["seq"].as_u64().unwrap_or(0);
         let accepted = self.x_inner(|i| {
             let Some(p) = i.per.get_mut(name).filter(|p| p.session == sid) else {
@@ -525,9 +528,23 @@ impl Runtime {
                 message: msg,
                 seq: 0,
                 at: Instant::now(),
+                wait,
+                screen_gen,
+                set_aside: false,
             });
             drop(agents);
             self.note_reported(name, sid, state);
         }
+    }
+}
+
+/// The state named by a report line; anything unrecognised is `Unknown` (rejected).
+fn report_state(v: &Value) -> State {
+    match v["state"].as_str() {
+        Some("idle") => State::Idle,
+        Some("working") => State::Working,
+        Some("blocked") => State::Blocked,
+        Some("done") => State::Done,
+        _ => State::Unknown,
     }
 }

@@ -283,7 +283,7 @@ impl Runtime {
             let pane_agent = agents_by_location.get(&(pane.as_str(), sid)).copied();
             let agent = pane_agent.map(|a| {
                 json!({"agent": a["agent"], "state": a["state"], "source": a["source"],
-                    "message": a["reported_message"], "state_secs": a["state_secs"]})
+                    "message": a["reported_message"], "state_secs": a["state_secs"], "wait": a["wait"]})
             });
             let mut row = json!({"pane": pane, "session": t["session"], "workspace": workspace,
                 "tab": tab_id, "tab_name": tab_name,

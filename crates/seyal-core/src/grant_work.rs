@@ -318,6 +318,8 @@ mod tests {
                 created: now,
                 state_since: now,
                 last_state: crate::agent::State::Unknown,
+                last_wait: None,
+                wait_since: now,
             },
         );
     }

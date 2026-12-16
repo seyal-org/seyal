@@ -271,8 +271,16 @@ fn classify(rt: &Runtime, ev: &Event) -> Option<(&'static str, String, String, S
     }
 }
 
-/// Called for every event. Cheap when disabled; delivery happens off the caller's thread.
+/// Called for every event. Cheap when disabled; delivery happens off the caller's thread. A
+/// reported approval is held by the alert policy's grace and delivered from there.
 pub(crate) fn on_event(rt: &Runtime, ev: &Event) {
+    if !crate::events::alerts::is_early_approval(ev) {
+        deliver(rt, ev);
+    }
+}
+
+/// Sends the notice for `ev` if outbound notifications want it.
+pub(crate) fn deliver(rt: &Runtime, ev: &Event) {
     {
         let d = rt.more.d.lock().unwrap_or_else(|e| e.into_inner());
         if !d.notify.enabled || d.notify.provider.is_none() {

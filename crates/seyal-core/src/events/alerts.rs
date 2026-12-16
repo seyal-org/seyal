@@ -21,6 +21,11 @@ use crate::{
     runtime::{ActionSpec, CallResult, Runtime, err, params},
 };
 
+/// A hook that reports an approval does so the moment the request is made, often before the
+/// person could have looked up, and the answer may follow at once. Alerts and outbound notices
+/// for it wait `WAIT_GRACE` and are dropped if the agent has moved on by then (a screen that
+/// shows work ends the wait). The state itself (header, `agent.state`) is not delayed.
+use crate::agent::WAIT_GRACE as APPROVAL_GRACE;
 const MAX_ALERTS: usize = 100;
 const MAX_MUTED: usize = 64;
 const MAX_CLIENTS: usize = 32;
@@ -73,6 +78,8 @@ pub struct Store {
     /// The kind last raised per agent, until it moves to another state.
     last: HashMap<String, String>,
     held: HashMap<&'static str, u64>,
+    /// Reported approvals waiting out `APPROVAL_GRACE`, by agent.
+    pending: HashMap<String, (std::time::Instant, Event)>,
 }
 
 impl Store {
@@ -265,8 +272,66 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     }
 }
 
-/// Called for every event: raises an alert when the policy says someone should hear of it.
+/// An `agent.state` that reports an approval the agent's hook announced.
+pub(crate) fn is_early_approval(ev: &Event) -> bool {
+    ev.kind == "agent.state"
+        && ev.data["state"] == "blocked"
+        && ev.data["wait"]["kind"] == "approval"
+        && ev.data["wait"]["source"] == "reported"
+}
+
+/// Called for every event: raises an alert when the policy says someone should hear of it. A
+/// reported approval waits out `APPROVAL_GRACE` first (see `release_due`).
 pub(crate) fn on_event(rt: &Runtime, ev: &Event) {
+    if ev.kind == "agent.state"
+        && let Some(agent) = ev.data["agent"].as_str()
+    {
+        let mut st = rt.alerts.locked();
+        if is_early_approval(ev) {
+            st.pending
+                .insert(agent.to_string(), (std::time::Instant::now(), ev.clone()));
+            return;
+        }
+        st.pending.remove(agent);
+    }
+    raise(rt, ev);
+}
+
+/// Delivers the approvals whose grace is over and whose agent is still waiting for one. Called
+/// from the supervisor tick.
+pub(crate) fn release_due(rt: &Runtime) {
+    let due: Vec<Event> = {
+        let mut st = rt.alerts.locked();
+        let names: Vec<String> = st
+            .pending
+            .iter()
+            .filter(|(_, (at, _))| at.elapsed() >= APPROVAL_GRACE)
+            .map(|(n, _)| n.clone())
+            .collect();
+        names
+            .iter()
+            .filter_map(|n| st.pending.remove(n).map(|p| p.1))
+            .collect()
+    };
+    for ev in due {
+        // Look again now: a quick answer leaves nothing else to trigger a new look.
+        if let Some(n) = ev.data["agent"].as_str() {
+            let _ = rt.agent_json(n, false, None);
+        }
+        let still = ev.data["agent"].as_str().is_some_and(|n| {
+            rt.agents.locked().get(n).is_some_and(|a| {
+                a.last_state == crate::agent::State::Blocked
+                    && a.last_wait == Some(crate::agent::WaitKind::Approval)
+            })
+        });
+        if still {
+            crate::events::notify::deliver(rt, &ev);
+            raise(rt, &ev);
+        }
+    }
+}
+
+fn raise(rt: &Runtime, ev: &Event) {
     let (kind, agent, line, request) = match ev.kind.as_str() {
         "agent.state" => {
             let Some(agent) = ev.data["agent"].as_str() else {
@@ -385,4 +450,79 @@ pub(crate) fn on_event(rt: &Runtime, ev: &Event) {
     }
     drop(st);
     rt.emit("alert.new", alert);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn blocked(rt: &Arc<Runtime>, name: &str) -> Event {
+        rt.call(
+            "agent.start",
+            json!({"name": name, "kind": "standin", "placement": "tab", "argv": ["/bin/sh", "-c", "sleep 60"]}),
+        )
+        .unwrap();
+        rt.call(
+            "agent.report",
+            json!({"agent": name, "state": "blocked", "wait": {"kind": "approval"}}),
+        )
+        .unwrap();
+        rt.call("agent.get", json!({"agent": name})).unwrap();
+        Event {
+            seq: 1,
+            kind: "agent.state".into(),
+            data: json!({"agent": name, "state": "blocked",
+                "wait": {"kind": "approval", "source": "reported"}}),
+        }
+    }
+
+    /// The approval's event arrived `APPROVAL_GRACE` ago and is waiting to be released.
+    fn due(rt: &Runtime, ev: &Event, name: &str) {
+        let old = Instant::now() - APPROVAL_GRACE - Duration::from_secs(1);
+        rt.alerts
+            .locked()
+            .pending
+            .insert(name.into(), (old, ev.clone()));
+    }
+
+    #[test]
+    fn a_due_approval_that_is_still_pending_raises_its_alert() {
+        let rt = Runtime::new();
+        let ev = blocked(&rt, "a");
+        due(&rt, &ev, "a");
+        release_due(&rt);
+        let st = rt.alerts.locked();
+        assert_eq!(st.list.len(), 1);
+        assert!(st.pending.is_empty());
+    }
+
+    /// Release looks at the agent again itself: here the approval was answered by a report that
+    /// no event has announced, so nothing but that look can drop the alert.
+    #[test]
+    fn a_due_approval_that_was_answered_is_dropped_without_an_event() {
+        let rt = Runtime::new();
+        let ev = blocked(&rt, "b");
+        rt.call("agent.report", json!({"agent": "b", "state": "working"}))
+            .unwrap();
+        due(&rt, &ev, "b");
+        release_due(&rt);
+        let st = rt.alerts.locked();
+        assert!(st.list.is_empty(), "{:?}", st.list);
+        assert!(st.pending.is_empty());
+    }
+
+    #[test]
+    fn an_approval_still_inside_its_grace_is_kept_for_later() {
+        let rt = Runtime::new();
+        let ev = blocked(&rt, "c");
+        rt.alerts
+            .locked()
+            .pending
+            .insert("c".into(), (Instant::now(), ev));
+        release_due(&rt);
+        let st = rt.alerts.locked();
+        assert!(st.list.is_empty());
+        assert_eq!(st.pending.len(), 1);
+    }
 }

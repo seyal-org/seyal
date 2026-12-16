@@ -238,16 +238,27 @@ fn find_on_path(exe: &str) -> Option<String> {
 }
 
 fn report_cmd(state: &str) -> String {
+    // A pending approval says so: the event is a permission request, nothing less.
+    let wait = if state == "blocked" {
+        ",\"wait\":{\"kind\":\"approval\",\"confidence\":\"high\"}"
+    } else {
+        ""
+    };
     format!(
-        "[ -n \"$SEYAL_AGENT_REPORT\" ] && printf '{{\"token\":\"%s\",\"seq\":%s,\"state\":\"{state}\"}}\\n' \"$SEYAL_AGENT_TOKEN\" \"$(date +%s)\" >> \"$SEYAL_AGENT_REPORT\" {MARK}"
+        "[ -n \"$SEYAL_AGENT_REPORT\" ] && printf '{{\"token\":\"%s\",\"seq\":%s,\"state\":\"{state}\"{wait}}}\\n' \"$SEYAL_AGENT_TOKEN\" \"$(date +%s)\" >> \"$SEYAL_AGENT_REPORT\" {MARK}"
     )
 }
 
+/// `Notification` is not here: it fires for idle prompts and sign-in notices too, so reporting
+/// every one as blocked was wrong. A permission request is the event that means an approval.
 const CLAUDE_EVENTS: &[(&str, &str)] = &[
     ("UserPromptSubmit", "working"),
-    ("Notification", "blocked"),
+    ("PermissionRequest", "blocked"),
     ("Stop", "idle"),
 ];
+
+/// Events an older version installed. They are removed on install and uninstall, never added.
+const LEGACY_EVENTS: &[&str] = &["Notification"];
 
 fn snippet(kind: &str) -> Option<Value> {
     match kind {
@@ -391,7 +402,14 @@ fn merge_hooks(doc: &mut Value, kind: &str, install: bool) -> Vec<Value> {
                 .any(|h| h["command"].as_str().is_some_and(|c| c.contains(MARK)))
         })
     };
-    for (event, state) in CLAUDE_EVENTS {
+    let rows = CLAUDE_EVENTS
+        .iter()
+        .map(|(e, s)| (*e, Some(*s)))
+        .chain(LEGACY_EVENTS.iter().map(|e| (*e, None)));
+    for (event, state) in rows {
+        if state.is_none() && !hooks.contains_key(event) {
+            continue;
+        }
         let list = hooks.entry(event.to_string()).or_insert_with(|| json!([]));
         let Some(list) = list.as_array_mut() else {
             continue;
@@ -399,7 +417,7 @@ fn merge_hooks(doc: &mut Value, kind: &str, install: bool) -> Vec<Value> {
         let before = list.len();
         let had = list.iter().any(is_ours);
         list.retain(|e| !is_ours(e));
-        if install {
+        if let (true, Some(state)) = (install, state) {
             list.push(json!({"hooks": [{"type": "command", "command": report_cmd(state)}]}));
             changes.push(json!({"event": event, "action": if had { "updated" } else { "added" }}));
         } else if had {
@@ -630,5 +648,82 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             Ok(rt.more.live.locked().context.get(a).cloned().unwrap_or(json!({"agent": a, "known": false, "note": "unknown: no adapter has reported it; it is never estimated"})))
         }
         other => Err(err("unknown_method", other.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod hook_tests {
+    use super::*;
+
+    fn ours(state: &str) -> Value {
+        json!([{"hooks": [{"type": "command", "command": report_cmd(state)}]}])
+    }
+
+    /// An install made before approvals had their own event: `Notification` reported blocked.
+    #[test]
+    fn reinstalling_replaces_the_old_notification_entry_and_uninstall_is_clean() {
+        let theirs = json!({"hooks": [{"type": "command", "command": "notify-send hi"}]});
+        let mut doc = json!({"model": "x", "hooks": {
+            "UserPromptSubmit": ours("working"),
+            "Notification": [theirs.clone(), ours("blocked")[0].clone()],
+            "Stop": ours("idle"),
+        }});
+        let changes = merge_hooks(&mut doc, "claude", true);
+        assert!(
+            changes.contains(&json!({"event": "Notification", "action": "removed"})),
+            "{changes:?}"
+        );
+        // Only the user's own notification hook is left; ours moved to the permission event.
+        assert_eq!(doc["hooks"]["Notification"], json!([theirs]));
+        assert!(
+            doc["hooks"]["PermissionRequest"][0]
+                .to_string()
+                .contains("approval")
+        );
+        assert_eq!(doc["model"], "x");
+        // Again: the same document.
+        let once = doc.clone();
+        merge_hooks(&mut doc, "claude", true);
+        assert_eq!(doc, once);
+        // Uninstall leaves the user's entries and nothing of ours.
+        merge_hooks(&mut doc, "claude", false);
+        assert_eq!(
+            doc,
+            json!({"model": "x", "hooks": {"Notification": [theirs]}})
+        );
+        // A legacy-only entry (nothing else of theirs) goes without leaving an empty list.
+        let mut old = json!({"hooks": {"Notification": ours("blocked")}});
+        merge_hooks(&mut old, "claude", true);
+        assert!(old["hooks"].get("Notification").is_none(), "{old}");
+    }
+
+    #[test]
+    fn a_blocked_report_line_says_it_is_an_approval() {
+        let d = crate::test_support::root().join(format!("syinteg-{}", std::process::id()));
+        let _ = crate::test_support::remove_own(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let file = d.join("report");
+        let run = |state: &str| {
+            let ok = std::process::Command::new("/bin/sh")
+                .arg("-c")
+                .arg(report_cmd(state))
+                .env("SEYAL_AGENT_REPORT", &file)
+                .env("SEYAL_AGENT_TOKEN", "t")
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok);
+        };
+        run("blocked");
+        run("idle");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let lines: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(lines[0]["state"], "blocked");
+        assert_eq!(lines[0]["wait"]["kind"], "approval");
+        assert_eq!(lines[1]["state"], "idle");
+        assert!(lines[1].get("wait").is_none());
     }
 }

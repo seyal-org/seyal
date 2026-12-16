@@ -37,6 +37,155 @@ pub enum Source {
     Observed,
 }
 
+/// Why an agent is waiting. `Approval` and `Input` go with `State::Blocked`; `Background` goes
+/// with `State::Idle` (the turn is over, work it started is still running).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WaitKind {
+    Approval,
+    Input,
+    Background,
+}
+
+impl WaitKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WaitKind::Approval => "approval",
+            WaitKind::Input => "input",
+            WaitKind::Background => "background",
+        }
+    }
+}
+
+/// How far a wait can be trusted: a hook event for the exact situation is `High`; a screen-text
+/// guess is only ever `Low`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Confidence {
+    High,
+    Medium,
+    Low,
+}
+
+/// Background work the agent said it has running: how many tasks and of what types.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Background {
+    pub count: u32,
+    pub types: Vec<String>,
+}
+
+/// The reason an agent waits, with where the claim came from. `detail` is already masked and
+/// bounded (a tool name or a short task summary).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wait {
+    pub kind: WaitKind,
+    pub source: Source,
+    pub confidence: Confidence,
+    pub detail: Option<String>,
+    pub background: Option<Background>,
+}
+
+impl Wait {
+    /// Whether this kind can accompany `state`: background work is attached to idle, an approval
+    /// or a question to blocked, and nothing to the other states.
+    pub fn fits(kind: WaitKind, state: State) -> bool {
+        matches!(
+            (state, kind),
+            (State::Blocked, WaitKind::Approval | WaitKind::Input)
+                | (State::Idle, WaitKind::Background)
+        )
+    }
+
+    /// The wire form; `since_ms` is how long this kind of wait has been the case.
+    pub fn to_json(&self, since_ms: u64) -> serde_json::Value {
+        let mut v = serde_json::json!({"kind": self.kind, "source": self.source,
+            "confidence": self.confidence, "since_ms": since_ms});
+        if let Some(d) = &self.detail {
+            v["detail"] = serde_json::json!(d);
+        }
+        if let Some(b) = &self.background {
+            v["background"] = serde_json::json!(b);
+        }
+        v
+    }
+}
+
+/// Longest `detail` kept, in bytes, and the bounds of a background summary.
+pub const MAX_DETAIL: usize = 120;
+const MAX_TYPES: usize = 8;
+const MAX_TYPE_LEN: usize = 32;
+const MAX_COUNT: u32 = 10_000;
+
+/// A wait as a report carries it (`agent.report`, `pane.report`). Always a claim, so its source
+/// is `reported`; the daemon masks and bounds the free text before keeping it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WaitIn {
+    pub kind: WaitKind,
+    pub confidence: Option<Confidence>,
+    pub detail: Option<String>,
+    pub background: Option<Background>,
+}
+
+impl WaitIn {
+    /// Validates this wait against the state it is reported with. `mask` hides secrets in free
+    /// text; it runs before the text is cut to its bound so a secret is never split in two.
+    pub fn into_wait(
+        self,
+        state: State,
+        mask: impl Fn(&str) -> String,
+    ) -> Result<Wait, crate::proto::ErrorBody> {
+        if !Wait::fits(self.kind, state) {
+            return Err(crate::runtime::err(
+                "invalid_params",
+                format!(
+                    "a {} wait does not go with state {}",
+                    self.kind.as_str(),
+                    state.to_string_lower()
+                ),
+            ));
+        }
+        if self.background.is_some() && self.kind != WaitKind::Background {
+            return Err(crate::runtime::err(
+                "invalid_params",
+                "background belongs to a wait of kind background",
+            ));
+        }
+        if self.kind == WaitKind::Background
+            && self.background.as_ref().is_some_and(|b| b.count == 0)
+        {
+            return Err(crate::runtime::err(
+                "invalid_params",
+                "a background wait needs a count of at least 1",
+            ));
+        }
+        let clean = |s: &str, max: usize| {
+            let wide = crate::agents::sanitize(s, 1024, false);
+            crate::agents::sanitize(&mask(&wide), max, false)
+        };
+        let background = self.background.map(|b| Background {
+            count: b.count.min(MAX_COUNT),
+            types: b
+                .types
+                .iter()
+                .take(MAX_TYPES)
+                .map(|t| clean(t, MAX_TYPE_LEN))
+                .filter(|t| !t.is_empty())
+                .collect(),
+        });
+        Ok(Wait {
+            kind: self.kind,
+            source: Source::Reported,
+            confidence: self.confidence.unwrap_or(Confidence::Medium),
+            detail: self
+                .detail
+                .map(|d| clean(&d, MAX_DETAIL))
+                .filter(|d| !d.is_empty()),
+            background,
+        })
+    }
+}
+
 /// Kinds with a known launch command. Anything else needs an explicit argv.
 pub fn command_for(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
@@ -157,15 +306,84 @@ pub struct Report {
     pub message: Option<String>,
     pub seq: u64,
     pub at: Instant,
+    pub wait: Option<Wait>,
+    /// The screen generation when the report arrived: only later screens can show what followed.
+    pub screen_gen: u64,
+    /// The pane showed this report no longer holds (an approval answered, the shell back at its
+    /// prompt). Set once, under the agents lock, so a later screen that reads idle cannot bring
+    /// it back; a newer report replaces the whole record.
+    pub set_aside: bool,
+}
+
+/// How long a hook-reported approval or question must stand before the screen may end it, and
+/// before an alert is raised for it: a quick answer is over by then.
+pub const WAIT_GRACE: Duration = Duration::from_secs(6);
+
+/// How long reports last: `ttl` for any report, `wait_max` for a pending approval or question.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub ttl: Duration,
+    pub wait_max: Duration,
+}
+
+impl Report {
+    /// Whether this report still decides the state at `now`. A report expires after `lim.ttl`
+    /// so an agent that crashed cannot show "working" for ever. A pending approval or question
+    /// lasts longer, up to `lim.wait_max`: the agent may take minutes to answer it, but nothing
+    /// tells us when it was answered or abandoned (an interrupt, a quit and an answered dialog
+    /// each leave it unchanged unless a hook reports them), so the stickiness is always bounded.
+    pub fn is_fresh(&self, now: Instant, lim: Limits) -> bool {
+        if self.set_aside {
+            return false;
+        }
+        let age = now.saturating_duration_since(self.at);
+        age <= lim.ttl
+            || (age <= lim.wait_max
+                && self.state == State::Blocked
+                && self
+                    .wait
+                    .as_ref()
+                    .is_some_and(|w| matches!(w.kind, WaitKind::Approval | WaitKind::Input)))
+    }
+}
+
+impl Report {
+    /// Whether the screen shows this hook-reported approval or question was answered: after the
+    /// grace, a screen newer than the report reads as working (`observe` finds work marks and no
+    /// prompt text). Nothing reports an answer, so this is the only way a quick Allow ends it
+    /// before the next hook. The wait then goes with the report; the state is the observed one.
+    pub fn answered_on_screen(&self, observed: State, generation: u64, now: Instant) -> bool {
+        // Only approvals: a question ends with its own hook, and a spinner can sit beside an open
+        // dialog.
+        self.state == State::Blocked
+            && self
+                .wait
+                .as_ref()
+                .is_some_and(|w| w.kind == WaitKind::Approval)
+            && observed == State::Working
+            && generation > self.screen_gen
+            && now.saturating_duration_since(self.at) >= WAIT_GRACE
+    }
 }
 
 /// Combines a report and an observation into the state shown to clients.
-/// A report older than `ttl` is stale and ignored. Returns (state, source).
+/// A report that is no longer fresh (see `Report::is_fresh`) is ignored. Returns (state, source).
 pub fn resolve(
     report: Option<&Report>,
     observed: State,
     exited: bool,
-    ttl: Duration,
+    lim: Limits,
+) -> (State, Source) {
+    resolve_at(report, observed, exited, lim, Instant::now())
+}
+
+/// `resolve` at a given time, so tests need not sleep.
+pub fn resolve_at(
+    report: Option<&Report>,
+    observed: State,
+    exited: bool,
+    lim: Limits,
+    now: Instant,
 ) -> (State, Source) {
     if exited {
         return (State::Done, Source::Observed);
@@ -174,9 +392,35 @@ pub fn resolve(
         return (State::Blocked, Source::Observed);
     }
     match report {
-        Some(r) if r.at.elapsed() <= ttl => (r.state, Source::Reported),
+        Some(r) if r.is_fresh(now, lim) => (r.state, Source::Reported),
         _ => (observed, Source::Observed),
     }
+}
+
+/// The wait that goes with a resolved state. A fresh report's own wait (a hook said why) wins;
+/// otherwise a blocked state that only the screen text showed is `input`, observed, low
+/// confidence: text cannot tell a question from an approval, and never shows background work.
+pub fn wait_for(
+    report: Option<&Report>,
+    state: State,
+    source: Source,
+    now: Instant,
+    lim: Limits,
+) -> Option<Wait> {
+    let reported = report
+        .filter(|r| r.is_fresh(now, lim) && r.state == state)
+        .and_then(|r| r.wait.clone())
+        .filter(|w| Wait::fits(w.kind, state));
+    if reported.is_some() {
+        return reported;
+    }
+    (state == State::Blocked && source == Source::Observed).then_some(Wait {
+        kind: WaitKind::Input,
+        source: Source::Observed,
+        confidence: Confidence::Low,
+        detail: None,
+        background: None,
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -203,6 +447,9 @@ pub struct Agent {
     pub created: Instant,
     pub state_since: Instant,
     pub last_state: State,
+    /// The wait kind last announced with `last_state`, and since when.
+    pub last_wait: Option<WaitKind>,
+    pub wait_since: Instant,
 }
 
 pub fn valid_name(n: &str) -> bool {
@@ -247,8 +494,11 @@ mod tests {
             message: None,
             seq: 1,
             at: Instant::now(),
+            wait: None,
+            screen_gen: 0,
+            set_aside: false,
         };
-        let ttl = Duration::from_secs(30);
+        let ttl = limits(30);
         assert_eq!(
             resolve(Some(&r), State::Idle, false, ttl),
             (State::Working, Source::Reported)
@@ -269,6 +519,238 @@ mod tests {
             resolve(Some(&stale), State::Idle, false, ttl),
             (State::Idle, Source::Observed)
         );
+    }
+
+    fn limits(ttl_secs: u64) -> Limits {
+        Limits {
+            ttl: Duration::from_secs(ttl_secs),
+            wait_max: Duration::from_secs(900),
+        }
+    }
+
+    /// A pending approval or question sticks, but only up to the ceiling, then the screen
+    /// decides again: an interrupt, a quit or an answered dialog that nothing reported cannot
+    /// leave "needs you" showing for ever.
+    #[test]
+    fn a_pending_wait_is_bounded_by_the_ceiling() {
+        let (lim, now) = (limits(120), Instant::now());
+        let ago = |secs| now - Duration::from_secs(secs);
+        for kind in [WaitKind::Approval, WaitKind::Input] {
+            let r = |secs| report(State::Blocked, Some(kind), ago(secs));
+            assert_eq!(
+                resolve_at(Some(&r(899)), State::Idle, false, lim, now).0,
+                State::Blocked
+            );
+            assert_eq!(
+                resolve_at(Some(&r(900)), State::Idle, false, lim, now).0,
+                State::Blocked
+            );
+            assert_eq!(
+                resolve_at(Some(&r(901)), State::Idle, false, lim, now),
+                (State::Idle, Source::Observed)
+            );
+            assert!(wait_for(Some(&r(901)), State::Idle, Source::Observed, now, lim).is_none());
+        }
+        // A shorter ceiling is honoured; it never shortens below the plain TTL.
+        let short = Limits {
+            wait_max: Duration::from_secs(60),
+            ..lim
+        };
+        let r = report(State::Blocked, Some(WaitKind::Approval), ago(100));
+        assert_eq!(
+            resolve_at(Some(&r), State::Idle, false, short, now).0,
+            State::Blocked
+        );
+    }
+
+    #[test]
+    fn the_screen_ends_a_reported_wait_only_after_the_grace_and_only_if_newer_and_working() {
+        let now = Instant::now();
+        let ago = |secs| now - Duration::from_secs(secs);
+        let r = |secs| report(State::Blocked, Some(WaitKind::Approval), ago(secs));
+        // Working on a newer screen, past the grace: answered.
+        assert!(r(7).answered_on_screen(State::Working, 6, now));
+        // A question is not ended by the screen: its dialog may sit beside a spinner.
+        assert!(
+            !report(State::Blocked, Some(WaitKind::Input), ago(7)).answered_on_screen(
+                State::Working,
+                6,
+                now
+            )
+        );
+        // Within the grace, on an unchanged screen, or still showing a prompt or nothing: not.
+        assert!(!r(3).answered_on_screen(State::Working, 6, now));
+        assert!(!r(7).answered_on_screen(State::Working, 5, now));
+        for seen in [State::Blocked, State::Idle, State::Unknown] {
+            assert!(!r(7).answered_on_screen(seen, 6, now), "{seen:?}");
+        }
+        // Only a pending approval or question: background and bare reports are not touched.
+        assert!(
+            !report(State::Idle, Some(WaitKind::Background), ago(7)).answered_on_screen(
+                State::Working,
+                6,
+                now
+            )
+        );
+        assert!(!report(State::Blocked, None, ago(7)).answered_on_screen(State::Working, 6, now));
+    }
+
+    #[test]
+    fn a_report_set_aside_is_never_fresh_again() {
+        let (lim, now) = (limits(120), Instant::now());
+        let mut r = report(State::Blocked, Some(WaitKind::Approval), now);
+        assert!(r.is_fresh(now, lim));
+        r.set_aside = true;
+        assert!(!r.is_fresh(now, lim));
+        assert_eq!(
+            resolve_at(Some(&r), State::Idle, false, lim, now),
+            (State::Idle, Source::Observed)
+        );
+    }
+
+    fn reported(kind: WaitKind) -> Wait {
+        Wait {
+            kind,
+            source: Source::Reported,
+            confidence: Confidence::High,
+            detail: Some("Bash".into()),
+            background: None,
+        }
+    }
+
+    fn report(state: State, wait: Option<WaitKind>, at: Instant) -> Report {
+        Report {
+            state,
+            message: None,
+            seq: 1,
+            at,
+            wait: wait.map(reported),
+            screen_gen: 5,
+            set_aside: false,
+        }
+    }
+
+    /// The clock is injected: `now` is a fixed instant and reports are dated before it.
+    #[test]
+    fn a_pending_approval_outlives_the_ttl_but_working_and_background_do_not() {
+        let ttl = limits(120);
+        let now = Instant::now();
+        let ago = |secs| now - Duration::from_secs(secs);
+        for kind in [WaitKind::Approval, WaitKind::Input] {
+            let old = report(State::Blocked, Some(kind), ago(600));
+            assert_eq!(
+                resolve_at(Some(&old), State::Idle, false, ttl, now),
+                (State::Blocked, Source::Reported)
+            );
+            assert_eq!(
+                wait_for(Some(&old), State::Blocked, Source::Reported, now, ttl).map(|w| w.kind),
+                Some(kind)
+            );
+        }
+        // Not a wait this build knows why: it expires like any other report.
+        let bare = report(State::Blocked, None, ago(600));
+        assert_eq!(
+            resolve_at(Some(&bare), State::Idle, false, ttl, now),
+            (State::Idle, Source::Observed)
+        );
+        for (state, wait) in [
+            (State::Working, None),
+            (State::Idle, Some(WaitKind::Background)),
+        ] {
+            let old = report(state, wait, ago(600));
+            assert_eq!(
+                resolve_at(Some(&old), State::Idle, false, ttl, now),
+                (State::Idle, Source::Observed),
+                "{state:?}"
+            );
+            let fresh = report(state, wait, ago(10));
+            assert_eq!(
+                resolve_at(Some(&fresh), State::Idle, false, ttl, now),
+                (state, Source::Reported)
+            );
+        }
+        // The next report replaces it, and exit ends it.
+        let next = report(State::Working, None, ago(1));
+        assert_eq!(
+            resolve_at(Some(&next), State::Idle, false, ttl, now),
+            (State::Working, Source::Reported)
+        );
+        let old = report(State::Blocked, Some(WaitKind::Approval), ago(600));
+        assert_eq!(
+            resolve_at(Some(&old), State::Idle, true, ttl, now),
+            (State::Done, Source::Observed)
+        );
+    }
+
+    #[test]
+    fn a_wait_comes_from_the_report_or_is_a_low_confidence_observed_guess() {
+        let (ttl, now) = (limits(120), Instant::now());
+        let r = report(State::Blocked, Some(WaitKind::Approval), now);
+        let w = wait_for(Some(&r), State::Blocked, Source::Observed, now, ttl).unwrap();
+        assert_eq!((w.kind, w.source), (WaitKind::Approval, Source::Reported));
+        // Only the screen says blocked: input, observed, low, never background.
+        let w = wait_for(None, State::Blocked, Source::Observed, now, ttl).unwrap();
+        assert_eq!(
+            (w.kind, w.source, w.confidence, w.background.is_none()),
+            (WaitKind::Input, Source::Observed, Confidence::Low, true)
+        );
+        // A report for another state does not lend its wait.
+        let idle_bg = report(State::Idle, Some(WaitKind::Background), now);
+        let w = wait_for(Some(&idle_bg), State::Blocked, Source::Observed, now, ttl).unwrap();
+        assert_eq!(w.kind, WaitKind::Input);
+        assert!(wait_for(None, State::Idle, Source::Observed, now, ttl).is_none());
+        assert!(wait_for(None, State::Working, Source::Observed, now, ttl).is_none());
+        assert!(wait_for(None, State::Blocked, Source::Reported, now, ttl).is_none());
+    }
+
+    #[test]
+    fn a_reported_wait_must_fit_its_state_and_is_masked_and_bounded() {
+        let ok = |v: serde_json::Value, st| {
+            serde_json::from_value::<WaitIn>(v)
+                .unwrap()
+                .into_wait(st, |s| s.replace("hunter2", "***"))
+        };
+        assert!(ok(serde_json::json!({"kind": "approval"}), State::Blocked).is_ok());
+        assert!(ok(serde_json::json!({"kind": "input"}), State::Blocked).is_ok());
+        assert!(ok(serde_json::json!({"kind": "background"}), State::Idle).is_ok());
+        // Background is attached to idle, not blocked; approvals only to blocked.
+        assert!(ok(serde_json::json!({"kind": "background"}), State::Blocked).is_err());
+        assert!(ok(serde_json::json!({"kind": "approval"}), State::Idle).is_err());
+        assert!(ok(serde_json::json!({"kind": "approval"}), State::Working).is_err());
+        assert!(
+            ok(
+                serde_json::json!({"kind": "approval", "background": {"count": 1, "types": []}}),
+                State::Blocked
+            )
+            .is_err()
+        );
+        assert!(serde_json::from_value::<WaitIn>(serde_json::json!({"kind": "nap"})).is_err());
+        assert!(
+            serde_json::from_value::<WaitIn>(serde_json::json!({"kind": "input", "extra": 1}))
+                .is_err()
+        );
+        let w = ok(
+            serde_json::json!({"kind": "approval", "detail": format!("hunter2 {}\u{7}", "x".repeat(500))}),
+            State::Blocked,
+        )
+        .unwrap();
+        let d = w.detail.unwrap();
+        assert!(d.len() <= MAX_DETAIL && !d.contains("hunter2") && !d.contains('\u{7}'));
+        assert_eq!(
+            (w.source, w.confidence),
+            (Source::Reported, Confidence::Medium)
+        );
+        let types: Vec<String> = (0..20)
+            .map(|i| format!("t{i}{}", "y".repeat(100)))
+            .collect();
+        let w = ok(
+            serde_json::json!({"kind": "background", "background": {"count": 4_000_000_000u32, "types": types}}),
+            State::Idle,
+        )
+        .unwrap();
+        let b = w.background.unwrap();
+        assert_eq!((b.count, b.types.len()), (MAX_COUNT, MAX_TYPES));
+        assert!(b.types.iter().all(|t| t.len() <= MAX_TYPE_LEN));
     }
 
     #[test]
