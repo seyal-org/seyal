@@ -97,7 +97,7 @@ fn draw_workspace(
             colors.sidebar_muted,
         );
     }
-    label(
+    name_label(
         scene,
         layout.title,
         &workspace.name,
@@ -176,6 +176,16 @@ fn trailing_count(
         colors.sidebar_muted,
         false,
     );
+}
+
+/// Where an agent runs, as "workspace · folder". Parts that repeat each other are shown once.
+pub(super) fn agent_context(workspace: Option<&str>, directory: Option<&str>) -> Option<String> {
+    match (workspace, directory) {
+        (Some(workspace), Some(directory)) if !workspace.eq_ignore_ascii_case(directory) => {
+            Some(format!("{workspace} \u{b7} {directory}"))
+        }
+        (workspace, directory) => workspace.or(directory).map(str::to_owned),
+    }
 }
 
 fn status_dot(scene: &mut UiScene, x: f32, y: f32, status: Status, colors: ChromeColors) {
@@ -309,7 +319,7 @@ pub(in crate::app) fn draw_sidebar(
                 let status = tab.status.filter(|_| appearance.show_status);
                 let inset = if status.is_some() { 17.0 } else { 7.0 };
                 let count = tab.pane_count.to_string();
-                label(
+                name_label(
                     scene,
                     [x + 36.0, y, w - 49.0 - inset, h],
                     &tab.title,
@@ -398,18 +408,16 @@ pub(in crate::app) fn draw_sidebar(
             }
         );
         if hot || urgent || keyed {
+            // An urgent agent gets a tinted row, not an outline: the outline read as a text field.
+            // The status dot and the words on the row carry the state without colour.
+            let mut tint = colors.status_color(Status::AwaitingInput);
+            tint[3] = 24;
             shape(
                 scene,
                 r,
                 7.0,
-                if hot || keyed { colors.surface } else { NONE },
-                if keyed {
-                    colors.accent
-                } else if urgent {
-                    colors.status_color(Status::AwaitingInput)
-                } else {
-                    NONE
-                },
+                if hot || keyed { colors.surface } else { tint },
+                if keyed { colors.accent } else { NONE },
             );
         }
         match line {
@@ -488,13 +496,10 @@ pub(in crate::app) fn draw_sidebar(
                 let directory = place
                     .as_ref()
                     .and_then(|place| state.pane_metadata(&place.pane))
-                    .map(|row| row.folder.as_str());
-                let workspace_and_directory = match (workspace, directory) {
-                    (Some(workspace), Some(directory)) if workspace != directory => {
-                        Some(format!("{workspace} · {directory}"))
-                    }
-                    (workspace, directory) => workspace.or(directory).map(str::to_owned),
-                };
+                    .map(|row| row.folder.as_str())
+                    // A folder named like the agent only repeats the row's own title.
+                    .filter(|folder| !folder.eq_ignore_ascii_case(name));
+                let workspace_and_directory = agent_context(workspace, directory);
                 let detail = message.clone().unwrap_or_else(|| {
                     workspace_and_directory.as_deref().map_or_else(
                         || dot.word().to_owned(),

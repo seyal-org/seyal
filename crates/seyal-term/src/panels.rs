@@ -6,7 +6,7 @@
 use super::agent_ui::Dot;
 use super::appearance::Status;
 use super::{
-    chrome::{ChromeColors, label, shape},
+    chrome::{ChromeColors, label, name_label, shape},
     gpu::{UiColor, UiScene},
     scene::{Point, Rect, contains},
 };
@@ -1123,6 +1123,16 @@ impl PanelsState {
         })
     }
 
+    /// The workspace row that owns navigator row `index`, when that row is not itself one.
+    fn owning_workspace(&self, index: usize) -> Option<usize> {
+        if matches!(self.navigator.get(index)?, NavigatorRow::Workspace(_)) {
+            return None;
+        }
+        self.navigator[..index]
+            .iter()
+            .rposition(|row| matches!(row, NavigatorRow::Workspace(_)))
+    }
+
     /// The sidebar layout and the activity lines that fit in it.
     pub(crate) fn activity_view(&self, rect: Rect) -> (SidebarLayout, Vec<ActLine>) {
         let (layout, lines, _) = self.activity_view_full(rect);
@@ -1153,6 +1163,7 @@ impl PanelsState {
             self.sidebar_first,
             show_activity,
             metrics,
+            &|index| self.owning_workspace(index),
         );
         let fit = (layout.activity[3] / ACT_LINE).floor() as usize;
         if fit == 0 {

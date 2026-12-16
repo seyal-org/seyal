@@ -37,6 +37,8 @@ pub(crate) struct UiText {
     /// assumed, the frame is reported (`UiRenderer::approval_clipped`) and the request is not
     /// answerable from it.
     pub must_fit: bool,
+    /// Elide the middle when the text is too wide, so a distinguishing suffix stays visible.
+    pub ellipsize_middle: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -114,6 +116,18 @@ impl UiScene {
             .iter()
             .filter_map(|c| match &c.primitive {
                 Primitive::Text(t) => Some(t),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The shape commands drawn so far, for tests.
+    #[cfg(test)]
+    pub fn shapes(&self) -> Vec<&UiShape> {
+        self.commands
+            .iter()
+            .filter_map(|c| match &c.primitive {
+                Primitive::Shape(s) => Some(s),
                 _ => None,
             })
             .collect()
@@ -379,7 +393,12 @@ impl Raster<'_> {
         if text.caret_index.is_some() {
             buffer.set_size(None, None);
         } else {
-            buffer.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(1)));
+            let limit = EllipsizeHeightLimit::Lines(1);
+            buffer.set_ellipsize(if text.ellipsize_middle {
+                Ellipsize::Middle(limit)
+            } else {
+                Ellipsize::End(limit)
+            });
             buffer.set_size(Some(width), None);
         }
         // Explicit left alignment gives every run the same physical origin,
