@@ -34,11 +34,12 @@ impl Clipboard for RealClipboard {
     }
 }
 
-pub(crate) fn save_image(image: &ImageData) -> Result<String, String> {
-    save_image_in(&std::env::temp_dir().join("seyal-paste"), image)
+/// The private directory pasted images are saved in.
+pub(crate) fn paste_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join("seyal-paste")
 }
 
-fn save_image_in(paste_dir: &std::path::Path, image: &ImageData) -> Result<String, String> {
+pub(crate) fn save_image(paste_dir: &std::path::Path, image: &ImageData) -> Result<String, String> {
     std::fs::create_dir_all(paste_dir)
         .map_err(|e| format!("Failed to create paste directory: {e}"))?;
 
@@ -147,7 +148,7 @@ mod save_image_tests {
             .collect();
         let dir = crate::test_support::root().join(format!("paste-{}", std::process::id()));
         let _ = crate::test_support::remove_own(&dir);
-        let path = save_image_in(
+        let path = save_image(
             &dir,
             &ImageData {
                 width,

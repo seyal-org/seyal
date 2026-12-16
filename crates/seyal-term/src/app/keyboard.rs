@@ -194,7 +194,7 @@ fn read_paste(
         image_paste["value"].as_str().unwrap_or("auto"),
         text.as_deref().is_some_and(|t| !t.is_empty()),
     ) && let Ok(image) = clipboard.get_image()
-        && let Ok(path) = crate::clipboard::save_image(&image)
+        && let Ok(path) = crate::clipboard::save_image(&crate::clipboard::paste_dir(), &image)
     {
         return (
             None,
