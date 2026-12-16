@@ -14,8 +14,9 @@ use serde_json::{Value, json};
 use seyal_core::{runtime::Runtime, server};
 
 fn start() -> (Arc<Runtime>, PathBuf) {
-    // The pid keeps this test's socket apart from the one the child process of the bash test makes.
-    let sock = common::unique_socket(&format!("agent-wait-{}", std::process::id()));
+    // The short hex pid keeps this socket apart from the one the bash test's child process makes
+    // and the path well under the 104-byte `sun_path` limit.
+    let sock = common::unique_socket(&format!("w{:x}", std::process::id()));
     let rt = Runtime::new();
     let (r, s) = (rt.clone(), sock.clone());
     thread::spawn(move || server::serve(r, &s).unwrap());
