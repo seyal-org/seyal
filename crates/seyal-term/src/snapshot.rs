@@ -39,7 +39,7 @@ impl SnapshotSocket {
 
     fn bind(runtime: Arc<Runtime>, requested: Option<PathBuf>) -> Result<Self, String> {
         let private_dir = if requested.is_none() {
-            Some(create_private_dir(&std::env::temp_dir())?)
+            Some(create_private_dir(&std::env::temp_dir()).map_err(|error| error.to_string())?)
         } else {
             None
         };
@@ -85,7 +85,7 @@ impl SnapshotSocket {
 /// the leftover and the new window exited at start ("File exists"). The name carries a time
 /// nonce and a collision just tries the next one, so nothing is reclaimed or deleted.
 #[cfg(feature = "embedded")]
-fn create_private_dir(base: &Path) -> Result<PathBuf, String> {
+fn create_private_dir(base: &Path) -> std::io::Result<PathBuf> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
@@ -96,17 +96,20 @@ fn create_private_dir(base: &Path) -> Result<PathBuf, String> {
 fn create_private_dir_with(
     base: &Path,
     nonces: impl Iterator<Item = u128>,
-) -> Result<PathBuf, String> {
+) -> std::io::Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
     for nonce in nonces {
         let path = base.join(format!("seyal-frame-{}-{nonce:x}", std::process::id()));
         match std::fs::DirBuilder::new().mode(0o700).create(&path) {
             Ok(()) => return Ok(path),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error.to_string()),
+            Err(error) => return Err(error),
         }
     }
-    Err("no free private directory name".into())
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "no free private directory name",
+    ))
 }
 
 #[cfg(feature = "embedded")]
