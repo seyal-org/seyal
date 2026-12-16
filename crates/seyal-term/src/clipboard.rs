@@ -53,15 +53,18 @@ pub(crate) fn save_image(image: &ImageData) -> Result<String, String> {
     let filename = format!("paste_{}.png", now.as_nanos());
     let filepath = paste_dir.join(&filename);
 
-    let encoder = png::Encoder::new(
+    let mut encoder = png::Encoder::new(
         std::fs::File::create(&filepath).map_err(|e| format!("Failed to create file: {e}"))?,
         image.width as u32,
         image.height as u32,
     );
-    let mut encoder = encoder
+    // The clipboard hands over RGBA8; the encoder defaults to 8-bit grayscale, which rejects it.
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder
         .write_header()
         .map_err(|e| format!("Failed to write PNG header: {e}"))?;
-    encoder
+    writer
         .write_image_data(&image.bytes)
         .map_err(|e| format!("Failed to write PNG data: {e}"))?;
 
@@ -123,5 +126,34 @@ mod tests {
         assert_eq!(retrieved.width, 2);
         assert_eq!(retrieved.height, 2);
         assert!(clipboard.get_image().is_err());
+    }
+}
+
+#[cfg(test)]
+mod save_image_tests {
+    use super::*;
+
+    #[test]
+    fn a_clipboard_image_is_saved_as_a_readable_png() {
+        let (width, height) = (3, 2);
+        let bytes: Vec<u8> = (0..width * height)
+            .flat_map(|i| [i as u8 * 40, 255 - i as u8 * 40, 7, 255])
+            .collect();
+        let path = save_image(&ImageData {
+            width,
+            height,
+            bytes: bytes.clone(),
+        })
+        .expect("an RGBA clipboard image saves");
+        let mut reader =
+            png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&path).unwrap()))
+                .read_info()
+                .unwrap();
+        let mut out = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut out).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!((info.width, info.height), (3, 2));
+        assert_eq!(info.color_type, png::ColorType::Rgba);
+        assert_eq!(&out[..info.buffer_size()], &bytes[..]);
     }
 }
