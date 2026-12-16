@@ -1088,6 +1088,16 @@ mod tests {
             assert!(pane.content[1] + pane.content[3] <= pane.card[1] + pane.card[3]);
         }
         assert_eq!(header_heights, [29.0, 44.0, 59.0]);
+        appearance.show_header = false;
+        let hidden = geometry
+            .with_appearance(appearance)
+            .pane([0.5, 0.5, 0.5, 0.5]);
+        assert_eq!(hidden.header[3], 0.0);
+        assert_eq!(header_buttons(hidden.header).count(), 0);
+        assert_eq!(
+            hidden.content[1] - hidden.card[1],
+            appearance.metrics.pane_padding
+        );
     }
 
     #[test]
