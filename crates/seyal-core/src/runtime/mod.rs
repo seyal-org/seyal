@@ -24,8 +24,6 @@ mod actions;
 mod call;
 #[cfg(test)]
 mod call_path_tests;
-#[cfg(test)]
-mod idle_tests;
 pub mod capability;
 pub(crate) mod embedder;
 #[cfg(test)]
@@ -33,6 +31,8 @@ mod f19_state_tests;
 pub mod families;
 pub mod help;
 mod hints;
+#[cfg(test)]
+mod idle_tests;
 mod layout_call;
 pub(crate) mod lifecycle;
 pub mod scripting;
@@ -1033,7 +1033,9 @@ impl Runtime {
             }
         }
 
-        self.detect_names.locked().retain(|sid, _| live.contains(sid));
+        self.detect_names
+            .locked()
+            .retain(|sid, _| live.contains(sid));
         let mut observed = self.observed_agents.locked();
         let prev: Vec<String> = observed.values().cloned().collect();
         let curr: Vec<&String> = detected.values().collect();

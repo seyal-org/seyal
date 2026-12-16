@@ -51,7 +51,11 @@ fn an_agent_started_through_a_link_is_detected_by_its_link_name_and_dropped_with
     for _ in 0..3 {
         sweep(&rt);
     }
-    assert_eq!(COMM_READS.with(|n| n.get()), reads, "an unchanged foreground program is not looked up again");
+    assert_eq!(
+        COMM_READS.with(|n| n.get()),
+        reads,
+        "an unchanged foreground program is not looked up again"
+    );
     rt.call("session.close", json!({"session": sid})).ok();
     wait_until("the record goes with the process", || {
         sweep(&rt);
