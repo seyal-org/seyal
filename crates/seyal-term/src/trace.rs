@@ -17,7 +17,7 @@
 use std::{
     fs::{File, OpenOptions},
     io::{BufWriter, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -85,11 +85,11 @@ pub(crate) fn init() {
     });
 }
 
-fn open(path: &PathBuf) -> Option<(File, PathBuf)> {
+fn open(path: &Path) -> Option<(File, PathBuf)> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
-    for candidate in [path.clone(), {
-        let mut name = path.clone().into_os_string();
+    for candidate in [path.to_path_buf(), {
+        let mut name = path.to_path_buf().into_os_string();
         name.push(format!(".{}", std::process::id()));
         PathBuf::from(name)
     }] {
@@ -124,11 +124,21 @@ fn line((t_us, record): &(u128, Record)) -> String {
 /// Drains the queue, writing in batches and flushing whenever it runs empty, so a process that
 /// is killed loses at most what was in flight.
 fn writer(file: File, rx: Receiver<(u128, Record)>, header: &str) {
+    // Whatever ends the loop, callers stop stamping and sending.
+    struct Disable;
+    impl Drop for Disable {
+        fn drop(&mut self) {
+            ENABLED.store(false, Ordering::Relaxed);
+        }
+    }
+    let _disable = Disable;
     let mut out = BufWriter::new(file);
     let mut written = 0u64;
     let mut emit = |text: &str, out: &mut BufWriter<File>| -> bool {
         written += text.len() as u64 + 1;
         if written > MAX_BYTES {
+            let _ = writeln!(out, r#"{{"ev":"trace_capped"}}"#);
+            eprintln!("seyal-term: the perf trace reached its {MAX_BYTES} byte cap and stopped");
             return false;
         }
         match writeln!(out, "{text}") {
@@ -176,9 +186,9 @@ impl Trace {
         let t_us = self.start.elapsed().as_micros();
         // A queue that was full leaves a visible gap: report how many records went missing as
         // soon as there is room again.
-        let lost = self.dropped.load(Ordering::Relaxed);
-        if lost > 0 && self.tx.try_send((t_us, Record::Dropped(lost))).is_ok() {
-            self.dropped.fetch_sub(lost, Ordering::Relaxed);
+        let lost = self.dropped.swap(0, Ordering::Relaxed);
+        if lost > 0 && self.tx.try_send((t_us, Record::Dropped(lost))).is_err() {
+            self.dropped.fetch_add(lost, Ordering::Relaxed);
         }
         if self.tx.try_send((t_us, record)).is_err() {
             self.dropped.fetch_add(1, Ordering::Relaxed);
@@ -237,7 +247,7 @@ mod tests {
     }
 
     #[test]
-    fn writer_stops_at_the_cap_and_a_full_queue_drops_instead_of_blocking() {
+    fn a_full_queue_drops_instead_of_blocking_and_an_existing_file_is_kept() {
         let dir = std::env::temp_dir().join(format!("seyal-trace-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("t.jsonl");
@@ -281,7 +291,7 @@ mod tests {
         );
         let dir = std::env::temp_dir().join(format!("seyal-trace-cost-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("dir");
-        // SAFETY-free path: build a trace by hand instead of through the process-wide static.
+        // Build a trace by hand instead of through the process-wide static.
         let (file, _) = open(&dir.join("c.jsonl")).expect("open");
         let (tx, rx) = sync_channel(QUEUE);
         let thread = std::thread::spawn(move || writer(file, rx, "{}"));

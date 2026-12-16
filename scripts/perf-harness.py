@@ -306,7 +306,7 @@ def window_launch(ctx):
     o = "seyal-term window (its own trace; ends at the presentation queue, not photons)"
     out = {f"window_{k}": make_row("m", "ms", o, v, warm=cold[k], note="warmup field = first launch(es) of this harness run; same state dir, so not a cold disk cache; includes exec gap") for k, v in cols.items()}
     out["window_idle_redraws_per_s"] = make_row("m", "count", o, idle["redraws"], note=f"{ctx['idle_s']} s after {ctx['settle_s']} s settle; includes cursor blink")
-    out["window_idle_cpu_pct"] = make_row("m", "pct", o, idle["cpu"], note="one core = 100")
+    out["window_idle_cpu_pct"] = make_row("m", "pct", o, idle["cpu"], note="one core = 100; window process only (not its shell), includes the trace writer thread")
     out["window_rss"] = make_row("m", "mib", o, idle["rss"], note="one tab, one pane, after idle")
     return out
 
