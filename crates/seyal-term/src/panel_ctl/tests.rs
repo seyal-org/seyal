@@ -269,6 +269,7 @@ fn appearance_commands_filter_and_apply_their_typed_settings() {
 fn a_palette_preset_runs_when_its_visible_row_is_clicked() {
     let mut app = App::with_runtime(None, Runtime::new());
     app.snapshot_mode = true;
+    app.animations = false;
     app.viewport_size = (1200, 720);
     app.setup_layout();
     app.reset_palette_items();
