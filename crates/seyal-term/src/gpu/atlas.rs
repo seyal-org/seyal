@@ -271,7 +271,7 @@ impl GlyphAtlas {
         let font_has_glyph = font_system
             .get_font(key.font_id, key.font_weight)
             .is_some_and(|f| f.as_swash().charmap().map(ch) != 0);
-        if !font_has_glyph
+        if (!font_has_glyph || super::procedural_glyphs::always_procedural(ch))
             && let Some(proc_pixels) =
                 super::procedural_glyphs::procedural_glyph(ch, cell_width, cell_height)
         {
