@@ -182,15 +182,14 @@ pub fn lock_path(path: &Path) -> PathBuf {
 /// Takes the exclusive start lock for `path`; held (by the returned file) until the process ends.
 /// Two services starting at once cannot both pass the stale-socket check and bind.
 fn lock_start(path: &Path) -> Result<fs::File> {
-    use std::os::unix::{fs::OpenOptionsExt, io::AsRawFd};
+    use std::os::unix::fs::OpenOptionsExt;
     let file = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .mode(0o600)
         .open(lock_path(path))?;
-    // SAFETY: flock on a descriptor this function owns; no memory is involved.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+    if rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive).is_err() {
         bail!(
             "a seyal-core daemon is already listening on {} (or is starting)",
             path.display()
@@ -484,8 +483,7 @@ fn failure(id: u64, code: &str, message: String) -> Response {
 pub use crate::peer::{peer_allowed, peer_uid_of, rejected_peers};
 
 fn same_user(conn: &UnixStream) -> bool {
-    // SAFETY: getuid has no preconditions.
-    let ok = peer_allowed(peer_uid_of(conn), unsafe { libc::getuid() });
+    let ok = peer_allowed(peer_uid_of(conn), crate::platform::sys::uid());
     if !ok {
         crate::peer::note_rejected();
     }

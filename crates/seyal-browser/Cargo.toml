@@ -8,6 +8,8 @@ description = "Seyal agent browser engine: drives a Chromium-family browser over
 
 [dependencies]
 libc = "0.2"
+# Safe process-group kill; libc stays for the pre_exec fd placement.
+rustix = { version = "1", default-features = false, features = ["std", "process"] }
 serde_json = "1"
 
 [lints]

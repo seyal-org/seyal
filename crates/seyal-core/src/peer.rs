@@ -17,12 +17,12 @@ pub(crate) fn note_rejected() {
 
 /// Per-user server mode (REMOTE-010): a daemon serves exactly the OS user that runs it. An
 /// unknown peer is refused, never assumed to be the owner.
-pub fn peer_allowed(peer: Option<libc::uid_t>, owner: libc::uid_t) -> bool {
+pub fn peer_allowed(peer: Option<u32>, owner: u32) -> bool {
     peer == Some(owner)
 }
 
 /// The OS user at the other end of `conn`, when the system can say.
-pub fn peer_uid_of(conn: &UnixStream) -> Option<libc::uid_t> {
+pub fn peer_uid_of(conn: &UnixStream) -> Option<u32> {
     peer_uid(conn)
 }
 
@@ -37,101 +37,84 @@ pub fn peer_uid_of(conn: &UnixStream) -> Option<libc::uid_t> {
 /// shut (`unix_poll`: the peer's close sets `SHUTDOWN_MASK`, its `shutdown(SHUT_WR)` only
 /// `RCV_SHUTDOWN`). Elsewhere it falls back to end of stream on a peek, which cannot tell the two.
 pub fn peer_gone(conn: &UnixStream) -> bool {
-    use std::os::fd::AsRawFd;
-    gone_fd(conn.as_raw_fd())
+    gone_fd(conn)
 }
 
 #[cfg(target_os = "macos")]
-fn gone_fd(fd: std::os::fd::RawFd) -> bool {
-    // SAFETY: `kqueue` has no preconditions; the queue is closed before returning.
-    let kq = unsafe { libc::kqueue() };
-    if kq < 0 {
+fn gone_fd(conn: &UnixStream) -> bool {
+    use nix::sys::event::{EventFilter, EventFlag, FilterFlag, KEvent, Kqueue};
+    use std::os::fd::AsRawFd;
+    let Ok(kq) = Kqueue::new() else {
         return false;
-    }
-    let change = libc::kevent {
-        ident: fd as libc::uintptr_t,
-        filter: libc::EVFILT_WRITE,
-        flags: libc::EV_ADD | libc::EV_ENABLE,
-        fflags: 0,
-        data: 0,
-        udata: std::ptr::null_mut(),
     };
-    let mut out = change;
-    let none = libc::timespec {
+    // The write filter is registered and read back in the same call with a zero timeout, so
+    // nothing blocks; the descriptor is only observed, never read or written.
+    let change = KEvent::new(
+        conn.as_raw_fd() as usize,
+        EventFilter::EVFILT_WRITE,
+        EventFlag::EV_ADD | EventFlag::EV_ENABLE,
+        FilterFlag::empty(),
+        0,
+        0,
+    );
+    let mut out = [change];
+    let none = nix::libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,
     };
-    // SAFETY: `change` and `out` are valid for one event each; `kq` is open; a zero timeout makes
-    // the call non-blocking; the descriptor is only observed, never read or written.
-    let n = unsafe { libc::kevent(kq, &change, 1, &mut out, 1, &none) };
-    // SAFETY: `kq` is open and owned here.
-    unsafe { libc::close(kq) };
-    n > 0 && out.flags & libc::EV_ERROR == 0 && out.flags & libc::EV_EOF != 0
+    let Ok(n) = kq.kevent(&[change], &mut out, Some(none)) else {
+        return false;
+    };
+    let flags = out[0].flags();
+    n > 0 && !flags.contains(EventFlag::EV_ERROR) && flags.contains(EventFlag::EV_EOF)
 }
 
 #[cfg(target_os = "linux")]
-fn gone_fd(fd: std::os::fd::RawFd) -> bool {
-    let mut p = libc::pollfd {
-        fd,
-        events: 0,
-        revents: 0,
+fn gone_fd(conn: &UnixStream) -> bool {
+    use rustix::event::{PollFd, PollFlags, poll};
+    // Zero timeout (non-blocking); POLLHUP and POLLERR are always reported.
+    let mut fds = [PollFd::new(conn, PollFlags::empty())];
+    let zero = rustix::event::Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
     };
-    // SAFETY: one valid `pollfd`; zero timeout (non-blocking); POLLHUP and POLLERR are always
-    // reported.
-    let n = unsafe { libc::poll(&mut p, 1, 0) };
-    n > 0 && p.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
+    poll(&mut fds, Some(&zero)).is_ok_and(|n| {
+        n > 0
+            && fds[0]
+                .revents()
+                .intersects(PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL)
+    })
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn gone_fd(fd: std::os::fd::RawFd) -> bool {
-    let mut byte = 0u8;
-    // SAFETY: the descriptor is open for the caller's borrow; the buffer is one valid byte;
+fn gone_fd(conn: &UnixStream) -> bool {
+    use rustix::net::{RecvFlags, recv};
     // MSG_PEEK leaves the data queued and MSG_DONTWAIT makes the call non-blocking.
-    let n = unsafe {
-        libc::recv(
-            fd,
-            std::ptr::from_mut(&mut byte).cast(),
-            1,
-            libc::MSG_PEEK | libc::MSG_DONTWAIT,
-        )
-    };
-    n == 0
+    let mut byte = [0u8; 1];
+    matches!(
+        recv(conn, &mut byte, RecvFlags::PEEK | RecvFlags::DONTWAIT),
+        Ok((0, _))
+    )
 }
 
 #[cfg(target_os = "linux")]
-fn peer_uid(conn: &UnixStream) -> Option<libc::uid_t> {
-    use std::os::fd::AsRawFd;
-    let mut cred = libc::ucred {
-        pid: 0,
-        uid: 0,
-        gid: 0,
-    };
-    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-    // SAFETY: valid fd; `cred`/`len` are valid for writes and `len` matches the buffer size.
-    let rc = unsafe {
-        libc::getsockopt(
-            conn.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            (&mut cred as *mut libc::ucred).cast(),
-            &mut len,
-        )
-    };
-    (rc == 0).then_some(cred.uid)
+fn peer_uid(conn: &UnixStream) -> Option<u32> {
+    nix::sys::socket::getsockopt(conn, nix::sys::socket::sockopt::PeerCredentials)
+        .ok()
+        .map(|cred| cred.uid())
 }
 
 #[cfg(target_os = "macos")]
-fn peer_uid(conn: &UnixStream) -> Option<libc::uid_t> {
-    use std::os::fd::AsRawFd;
-    let (mut uid, mut gid): (libc::uid_t, libc::gid_t) = (0, 0);
-    // SAFETY: valid fd and out-pointers for the duration of the call.
-    (unsafe { libc::getpeereid(conn.as_raw_fd(), &mut uid, &mut gid) } == 0).then_some(uid)
+fn peer_uid(conn: &UnixStream) -> Option<u32> {
+    nix::sys::socket::getsockopt(conn, nix::sys::socket::sockopt::LocalPeerCred)
+        .ok()
+        .map(|cred| cred.uid())
 }
 
 /// No credential check is implemented on any other target: the answer is "unknown", which
 /// `peer_allowed` refuses (fail closed), as `platform::report` states.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn peer_uid(_conn: &UnixStream) -> Option<libc::uid_t> {
+fn peer_uid(_conn: &UnixStream) -> Option<u32> {
     None
 }
 
@@ -143,8 +126,7 @@ mod tests {
     fn an_unknown_peer_is_refused_and_this_platform_names_its_own_uid() {
         assert!(!peer_allowed(None, 1000));
         let (a, _b) = UnixStream::pair().unwrap();
-        // SAFETY: getuid has no preconditions.
-        let mine = unsafe { libc::getuid() };
+        let mine = crate::platform::sys::uid();
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         assert_eq!(peer_uid_of(&a), Some(mine));
         // Any other target has no check, so nothing is ever allowed.

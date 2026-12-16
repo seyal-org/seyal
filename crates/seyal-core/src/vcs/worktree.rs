@@ -22,8 +22,7 @@ const MAX_FILES: usize = 2000;
 
 /// Whether `path` is owned by the user running Core.
 pub fn owner_ok(path: &Path) -> bool {
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    owner_is(path, unsafe { libc::geteuid() })
+    owner_is(path, crate::platform::sys::euid())
 }
 
 /// Whether `path` is owned by `uid` (split out so a different owner can be tested).

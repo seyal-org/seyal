@@ -140,11 +140,11 @@ pub(crate) fn terminate(child: &mut Child, exited: impl Fn() -> bool) {
     while !exited() && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    // SAFETY: plain kill(2) on the negative pid of the group `process_group(0)` made at launch.
-    // The child is not reaped yet (reaping happens just below), so even an exited leader still
-    // holds its pid as a zombie and the group id cannot have been given to anyone else.
-    unsafe {
-        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    // Signals the group `process_group(0)` made at launch. The child is not reaped yet (reaping
+    // happens just below), so even an exited leader still holds its pid as a zombie and the group
+    // id cannot have been given to anyone else.
+    if let Some(pgid) = rustix::process::Pid::from_raw(child.id() as i32) {
+        let _ = rustix::process::kill_process_group(pgid, rustix::process::Signal::KILL);
     }
     let _ = child.kill();
     let _ = child.wait();

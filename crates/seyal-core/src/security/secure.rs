@@ -348,8 +348,7 @@ fn container_run(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     let network = p["network"] == true;
     let mem = p["memory_mb"].as_u64().unwrap_or(512).clamp(16, 16 * 1024);
     let cpus = p["cpus"].as_f64().unwrap_or(1.0).clamp(0.1, 16.0);
-    // SAFETY: getuid/getgid have no preconditions.
-    let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+    let (uid, gid) = (crate::platform::sys::uid(), crate::platform::sys::gid());
     let mut full: Vec<String> = [
         "docker",
         "run",
@@ -733,18 +732,57 @@ fn update_check(rt: &Arc<Runtime>, p: &Value) -> CallResult {
 
 /// CPU count, load and memory of this machine, from the OS itself.
 fn host_resources() -> Value {
-    // SAFETY: sysconf has no preconditions; a negative result means unsupported.
-    let cpus = unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) };
-    let mut load = [0f64; 3];
-    // SAFETY: the buffer holds exactly three doubles as getloadavg(3) requires.
-    let got = unsafe { libc::getloadavg(load.as_mut_ptr(), 3) };
+    let cpus = online_cpus();
+    let load = load_average(Os::current());
     let (mem, mem_src) = memory(Os::current());
     json!({"at_ms": now_ms(),
-        "cpus": (cpus > 0).then_some(cpus),
-        "load_average": (got == 3).then(|| json!({"1m": load[0], "5m": load[1], "15m": load[2]})),
-        "load_source": "getloadavg(3): runnable and waiting tasks averaged over time, not a CPU percentage",
+        "cpus": cpus,
+        "load_average": load.map(|l| json!({"1m": l[0], "5m": l[1], "15m": l[2]})),
+        "load_source": "the kernel's load average (/proc/loadavg, or sysctl vm.loadavg on macOS): runnable and waiting tasks averaged over time, not a CPU percentage",
         "memory": mem, "memory_source": mem_src,
         "note": "a sample of this moment on this host; nothing is estimated or carried over"})
+}
+
+/// The processors online: `sysconf(_SC_NPROCESSORS_ONLN)` on Linux (not narrowed by affinity or a
+/// cgroup quota), the standard library's count elsewhere. An error or an unsupported answer is no
+/// count.
+#[cfg(target_os = "linux")]
+fn online_cpus() -> Option<i64> {
+    nix::unistd::sysconf(nix::unistd::SysconfVar::_NPROCESSORS_ONLN)
+        .ok()
+        .flatten()
+        .filter(|n| *n > 0)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn online_cpus() -> Option<i64> {
+    std::thread::available_parallelism()
+        .ok()
+        .map(|n| n.get() as i64)
+}
+
+/// The 1, 5 and 15 minute load averages as the kernel reports them: `/proc/loadavg` on Linux
+/// (`0.52 0.58 0.59 1/467 12345`), `sysctl -n vm.loadavg` on macOS (`{ 0.52 0.58 0.59 }`).
+fn load_average(os: Os) -> Option<[f64; 3]> {
+    let text = match os {
+        Os::Linux => std::fs::read_to_string("/proc/loadavg").ok()?,
+        Os::Macos => {
+            run_bounded(
+                &["sysctl", "-n", "vm.loadavg"],
+                None,
+                Duration::from_secs(3),
+                256,
+            )
+            .filter(|r| r.code == Some(0))?
+            .out
+        }
+        Os::Other => return None,
+    };
+    let mut nums = text
+        .split(|c: char| c.is_whitespace() || c == '{' || c == '}')
+        .filter(|t| !t.is_empty())
+        .map(|t| t.parse::<f64>().ok());
+    Some([nums.next()??, nums.next()??, nums.next()??])
 }
 
 fn memory(os: Os) -> (Value, &'static str) {

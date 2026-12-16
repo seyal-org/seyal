@@ -49,8 +49,8 @@ cd "$tmp/seyal-client"
 [ -f Cargo.lock ] || cargo generate-lockfile ${LOCKED:+--locked}
 cargo test --release ${LOCKED:+--locked} --quiet
 direct=$(cargo tree -p seyal-client -e normal --depth 1 --prefix none | sed 1d | awk '{print $1}' | sort -u | tr '\n' ' ')
-if [ "$direct" != "libc serde serde_json seyal-protocol " ]; then
-  echo "the client crate's direct dependencies must be exactly libc, serde, serde_json and seyal-protocol, found: $direct" >&2; exit 1
+if [ "$direct" != "nix serde serde_json seyal-protocol " ]; then
+  echo "the client crate's direct dependencies must be exactly nix, serde, serde_json and seyal-protocol, found: $direct" >&2; exit 1
 fi
 [ -n "${SYNC_LOCK:-}" ] && cp Cargo.lock "$root/crates/seyal-client/Cargo.lock"
 # The browser engine builds and tests alone and depends on no Seyal crate.
@@ -58,8 +58,8 @@ cd "$tmp/seyal-browser"
 [ -f Cargo.lock ] || cargo generate-lockfile ${LOCKED:+--locked}
 cargo test --release ${LOCKED:+--locked} --quiet
 direct=$(cargo tree -p seyal-browser -e normal --depth 1 --prefix none | sed 1d | awk '{print $1}' | sort -u | tr '\n' ' ')
-if [ "$direct" != "libc serde_json " ]; then
-  echo "the browser crate's direct dependencies must be exactly libc and serde_json, found: $direct" >&2; exit 1
+if [ "$direct" != "libc rustix serde_json " ]; then
+  echo "the browser crate's direct dependencies must be exactly libc, rustix and serde_json, found: $direct" >&2; exit 1
 fi
 [ -n "${SYNC_LOCK:-}" ] && cp Cargo.lock "$root/crates/seyal-browser/Cargo.lock"
 # The service-only client build must not contain seyal-core or its native and process dependencies.

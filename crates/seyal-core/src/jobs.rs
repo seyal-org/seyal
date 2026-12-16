@@ -402,8 +402,7 @@ fn tree(root: i32, marker: &str) -> Option<ProcessTree> {
 }
 
 fn alive(pid: i32) -> bool {
-    // SAFETY: signal 0 only checks existence.
-    unsafe { libc::kill(pid, 0) == 0 }
+    crate::platform::sys::exists(pid)
 }
 
 /// TERM the tree, wait `grace`, KILL what remains, then report who is still there.
@@ -421,27 +420,26 @@ fn terminate_tree(
         ..Default::default()
     };
     let members = tree(pid, marker);
-    let signal_all = |sig: i32, members: &Option<ProcessTree>| {
-        // SAFETY: signalling the process group we created and pids from our own listing; a
-        // stale id fails with ESRCH. (The waiter may have reaped the leader by now, but the group
-        // id stays reserved while any member lives, and once none does the signal finds no group
-        // unless the id was reused: a negligible window, accepted.)
-        unsafe { libc::kill(-pid, sig) };
+    let signal_all = |sig: rustix::process::Signal, members: &Option<ProcessTree>| {
+        // The process group we created and pids from our own listing; a stale id fails with
+        // ESRCH. (The waiter may have reaped the leader by now, but the group id stays reserved
+        // while any member lives, and once none does the signal finds no group unless the id was
+        // reused: a negligible window, accepted.)
+        let _ = crate::platform::sys::signal_group(pid, sig);
         for m in members
             .iter()
             .flat_map(|tree| &tree.pids)
             .filter(|m| **m != pid)
         {
-            // SAFETY: as above; kill takes no pointers. A listed pid that exited and was reused could be
-            // signalled by mistake, a race the group-wide signal above already accepts.
-            unsafe { libc::kill(*m, sig) };
+            // As above: a listed pid that exited and was reused could be signalled by mistake, a
+            // race the group-wide signal above already accepts.
+            let _ = crate::platform::sys::signal(*m, sig);
         }
     };
-    signal_all(libc::SIGTERM, &members);
+    signal_all(rustix::process::Signal::TERM, &members);
     let end = Instant::now() + grace;
     let gone = |members: &Option<ProcessTree>| {
-        // SAFETY: existence check on our group.
-        let group = unsafe { libc::kill(-pid, 0) == 0 };
+        let group = crate::platform::sys::group_exists(pid);
         !group
             && !members
                 .iter()
@@ -453,7 +451,7 @@ fn terminate_tree(
     }
     if !gone(&members) {
         c.phase = "kill";
-        signal_all(libc::SIGKILL, &members);
+        signal_all(rustix::process::Signal::KILL, &members);
         let settle = Instant::now() + Duration::from_millis(1500);
         while Instant::now() < settle && !gone(&members) {
             std::thread::sleep(Duration::from_millis(25));
