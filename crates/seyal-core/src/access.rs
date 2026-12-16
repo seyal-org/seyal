@@ -144,6 +144,9 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "pane.title"
         | "pane.report"
         | "pane.subagent"
+        | "pane.timeline"
+        | "pane.snapshot_at"
+        | "pane.timeline_clear"
         | "activity.seen"
         | "pane.multifocus"
         | "pane.split_auto"
@@ -181,7 +184,7 @@ pub fn is_classified(method: &str) -> bool {
 /// Parameters that widen an action beyond the declared target when true.
 fn widening(method: &str) -> &'static [&'static str] {
     match method {
-        "history.save" | "history.clear" => &["all"],
+        "history.save" | "history.clear" | "pane.timeline_clear" => &["all"],
         // Closing an emptied workspace is what `workspace.close` does, so a caller limited to
         // panes may not ask for it.
         "pane.close" | "pane.terminate" => &["close_empty_workspace"],

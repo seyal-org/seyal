@@ -189,6 +189,14 @@ impl Runtime {
                         "this deletes stored data; repeat with confirm:\"delete\"",
                     ));
                 }
+                // Refuse before deleting anything: a request that includes a step this caller may
+                // not take changes nothing, and the reply says why.
+                if a.what.iter().any(|w| w == "timeline") {
+                    self.require_person_for_timeline()?;
+                }
+                if a.what.iter().any(|w| w == "settings") {
+                    self.require_consent_for_stored_settings()?;
+                }
                 let mut done = vec![];
                 let mut failed: Vec<Value> = vec![];
                 for w in &a.what {
@@ -235,6 +243,7 @@ impl Runtime {
                                 problems.push(format!("history: {e}"));
                             }
                         }
+                        "timeline" => self.timeline_delete()?,
                         "tokens" => {
                             self.call("token.revoke_subject", json!({"subject": "*"}))?;
                         }
@@ -262,7 +271,7 @@ impl Runtime {
                             return Err(err(
                                 "invalid_params",
                                 format!(
-                                    "cannot delete {other:?}; use settings, layout, jobs, history, tokens, keybindings, work_records, receipts, tasks, artifacts or attachments"
+                                    "cannot delete {other:?}; use settings, layout, jobs, history, timeline, tokens, keybindings, work_records, receipts, tasks, artifacts or attachments"
                                 ),
                             ));
                         }

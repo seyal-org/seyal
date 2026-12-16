@@ -425,7 +425,7 @@ impl Runtime {
             .map(|x| x.name.clone())
     }
 
-    fn pane_session(&self, pane: &str) -> Option<String> {
+    pub(crate) fn pane_session(&self, pane: &str) -> Option<String> {
         self.model
             .locked()
             .panes

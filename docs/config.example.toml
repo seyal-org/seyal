@@ -222,6 +222,22 @@ version = 1
 # Automation waits this long after a person last typed (whole number 0 to 60)
 # human_grace_secs = 3
 
+[timeline]
+# Record each pane's state changes (working, needs you, failed, done, idle, background with an agent's reported wait, unknown when the header shows none) in memory for pane.timeline; no screen content, nothing is written to disk (true or false)
+# states = true
+# Opt in: also keep masked screen snapshots in memory (never on disk, empty after a restart) for pane.snapshot_at, readable by any caller allowed to read the pane for as long as timeline.max_age_mins; taken at state changes, at exit and at most every snapshot_interval_secs while the screen changes (true or false)
+# snapshots = false
+# Which panes the timeline records: those with an agent, or every pane (one of agents, all)
+# scope = "agents"
+# Fewest seconds between two interval snapshots of one pane (whole number 2 to 300)
+# snapshot_interval_secs = 10
+# Most memory one pane's timeline may use in bytes, counting the last screen it holds (estimated) and its state segments; the oldest snapshots go first (whole number 65536 to 268435456)
+# pane_bytes = 4194304
+# Most memory all timelines together may use in bytes, counted the same way; the oldest snapshots go first, then held screens, then old segments (each pane keeps one) (whole number 262144 to 2147483648)
+# total_bytes = 33554432
+# Minutes a state segment or snapshot is kept (whole number 1 to 1440)
+# max_age_mins = 60
+
 [notify]
 # Where alerts for finished or waiting agents show: in the app, as a system notice, in the outer terminal, or not at all (one of in_app, system, outer, off)
 # channel = "in_app"
