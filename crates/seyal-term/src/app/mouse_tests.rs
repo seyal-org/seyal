@@ -1,6 +1,7 @@
 //! Pointer policy through the handlers the window's mouse events call: real moves, presses,
 //! drags and wheel turns in, observable layout, selection, overlay and screen state out.
 
+use super::scene::{GRID_TOP, TABS_TOP};
 use super::ui_tests::{screen_text_of, serve_for_window_tests, window_on};
 use super::*;
 use winit::dpi::PhysicalPosition;
@@ -99,12 +100,12 @@ fn left_share(app: &App) -> f32 {
         .rect[2]
 }
 
-/// The centre of the first toolbar control matching `want`, found by probing the title bar.
+/// The centre of the first toolbar control matching `want`, found by probing the title bar and the tab strip under it.
 fn tool_point(app: &App, want: impl Fn(&Tool) -> bool) -> Point {
     let width = app.geometry().viewport[2];
     let toolbar = Toolbar::new(app, width);
     let mut y = 2.0;
-    while y < TITLE_HEIGHT {
+    while y < GRID_TOP {
         let mut x = 0.0;
         while x < width {
             if toolbar.hit([x, y]).is_some_and(&want) {
@@ -474,7 +475,13 @@ fn dropping_a_header_on_the_empty_title_bar_moves_the_pane_to_a_new_tab() {
     let tabs = tab_ids(&app).len();
     mv!(app, header_point(&app, &left));
     press(&mut app);
-    mv!(app, [app.geometry().viewport[2] * 0.5, 8.0]);
+    mv!(
+        app,
+        [
+            app.geometry().viewport[2] * 0.5,
+            f32::midpoint(TABS_TOP, GRID_TOP)
+        ]
+    );
     assert_eq!(app.drop_preview, Some((String::new(), "newtab".into())));
     release(&mut app);
     app.refresh_layout();

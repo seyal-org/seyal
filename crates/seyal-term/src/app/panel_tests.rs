@@ -320,7 +320,9 @@ fn the_palette_lists_every_tab_and_agent_as_an_action() {
     assert_eq!(tab["run"]["params"]["tab"], tabs[1].as_str());
     app.base_actions = vec![json!({"name":"base","description":"","params":"{}"})];
     app.reset_palette_items();
-    assert_eq!(app.actions.len(), 1 + extras.len());
+    // The palette also carries the appearance presets, so count what must be there, not the total.
+    assert!(app.actions.len() > extras.len());
+    assert!(extras.iter().all(|extra| app.actions.contains(extra)));
     assert_eq!(app.filtered.len(), app.actions.len());
     assert_eq!(app.actions[0]["name"], "base");
 }
@@ -419,11 +421,12 @@ fn clicking_the_sidebar_focuses_panes_adds_a_workspace_and_takes_the_keyboard() 
     let rect = app.geometry().left_panel.unwrap();
     let (layout, _) = app.panels.activity_view(rect);
 
-    // Blank sidebar space takes the keyboard for the sidebar.
+    // Blank sidebar space takes the keyboard for the sidebar. The heading is neither a row nor
+    // the add button; the label under it shares its top edge with the first row.
     app.panels.focus = None;
     app.pointer = (
-        f64::from(layout.label[0] + 1.0),
-        f64::from(layout.label[1] + 1.0),
+        f64::from(layout.header[0] + 1.0),
+        f64::from(layout.header[1] + 1.0),
     );
     assert!(app.panel_click_at_pointer());
     assert_eq!(app.panels.focus, Some(PanelFocus::Sidebar));
