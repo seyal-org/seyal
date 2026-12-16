@@ -86,13 +86,19 @@ fn replace(table: &mut dyn TableLike, key: &str, update: Option<Item>) {
     }
 }
 
-pub(crate) fn setting_value(input: &Value) -> Item {
+pub(crate) fn setting_value(input: &Value) -> Result<Item, ErrorBody> {
     match input {
-        Value::Bool(boolean) => value(*boolean),
-        Value::Number(number) => value(number.as_i64().expect("validated integer setting")),
-        Value::String(text) => value(text.as_str()),
-        _ => unreachable!("validated TOML setting"),
+        Value::Bool(boolean) => Some(value(*boolean)),
+        Value::Number(number) => number.as_i64().map(value),
+        Value::String(text) => Some(value(text.as_str())),
+        _ => None,
     }
+    .ok_or_else(|| {
+        err(
+            "invalid_params",
+            "expected TOML text, an integer or true/false",
+        )
+    })
 }
 
 pub(crate) type Stamp = (String, u128, u64, u64);
@@ -124,7 +130,11 @@ pub(crate) fn write(
     // The separate lock stays on the same inode when the TOML file is replaced. Distinct state
     // directories can share this config, including through symlinks.
     let mut lock_name = std::ffi::OsString::from(".");
-    lock_name.push(target.file_name().expect("resolved config filename"));
+    lock_name.push(
+        target
+            .file_name()
+            .ok_or_else(|| err("invalid_params", "missing TOML filename"))?,
+    );
     lock_name.push(".seyal-lock");
     let lock = fs::OpenOptions::new()
         .write(true)

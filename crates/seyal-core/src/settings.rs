@@ -901,7 +901,8 @@ fn portable_key<'a>(
             "config:true saves a visual setting for all clients; omit client",
         ));
     }
-    Ok(key.split_once('.').expect("registered visual setting"))
+    key.split_once('.')
+        .ok_or_else(|| err("invalid_params", "expected a setting with a TOML section"))
 }
 
 impl Runtime {
@@ -1018,7 +1019,7 @@ impl Runtime {
                     self.edit_toml(
                         section,
                         key,
-                        Some(crate::userconfig_edit::setting_value(&a.value)),
+                        Some(crate::userconfig_edit::setting_value(&a.value)?),
                     )?;
                     Some(gate)
                 } else {
