@@ -1152,7 +1152,7 @@ impl Runtime {
     /// The one rule for erasing the record: a grant (an agent's token) cannot, or an agent could
     /// clear what shows its own pane's history. A person's own connection, which holds no grant
     /// token, or a caller with the approve scope can.
-    fn require_person_for_timeline(&self) -> Result<(), crate::proto::ErrorBody> {
+    pub(crate) fn require_person_for_timeline(&self) -> Result<(), crate::proto::ErrorBody> {
         let caller = crate::access::current();
         if caller.token.is_some() && !caller.has("approve") {
             return Err(err(

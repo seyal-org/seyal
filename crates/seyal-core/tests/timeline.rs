@@ -423,3 +423,149 @@ fn timeline_settings_are_a_persons_to_change() {
     )
     .unwrap();
 }
+
+const KEYS: [&str; 7] = [
+    "timeline.states",
+    "timeline.snapshots",
+    "timeline.scope",
+    "timeline.snapshot_interval_secs",
+    "timeline.pane_bytes",
+    "timeline.total_bytes",
+    "timeline.max_age_mins",
+];
+
+fn flipped(rt: &Arc<Runtime>, key: &str) -> Value {
+    let value = rt.call("settings.get", json!({"key": key})).unwrap()["value"].clone();
+    match &value {
+        Value::Bool(b) => json!(!b),
+        Value::String(_) => json!("all"),
+        v => json!(v.as_i64().unwrap() + 1),
+    }
+}
+
+#[test]
+fn privacy_delete_settings_cannot_reset_a_consent_key_without_approve() {
+    let rt = Runtime::new();
+    let person = seyal_core::access::Caller::full();
+    for key in KEYS
+        .iter()
+        .copied()
+        .chain(["mcp.grant", "update.auto_check"])
+    {
+        let v = flipped(&rt, key);
+        as_caller(
+            &rt,
+            person.clone(),
+            "settings.set",
+            json!({"key": key, "value": v}),
+        )
+        .unwrap();
+    }
+    let delete = json!({"what": ["settings"], "confirm": "delete"});
+    let admin = grant(&["read", "control", "admin"]);
+    let e = as_caller(&rt, admin, "privacy.delete", delete.clone()).unwrap_err();
+    assert_eq!(e.code, "denied");
+    // Nothing was reset, not even a key that is not a consent key.
+    for key in KEYS {
+        let now = rt.call("settings.get", json!({"key": key})).unwrap();
+        assert_eq!(
+            now["source"], "shared",
+            "{key} kept its stored value: {now}"
+        );
+    }
+    let approver = grant(&["read", "control", "admin", "approve"]);
+    as_caller(&rt, approver, "privacy.delete", delete.clone()).unwrap();
+    for key in KEYS {
+        let now = rt.call("settings.get", json!({"key": key})).unwrap();
+        assert_eq!(now["source"], "default", "{key}");
+    }
+    // A person can too.
+    as_caller(
+        &rt,
+        person.clone(),
+        "settings.set",
+        json!({"key": "timeline.snapshots", "value": true}),
+    )
+    .unwrap();
+    as_caller(&rt, person, "privacy.delete", delete).unwrap();
+}
+
+#[test]
+fn a_refused_timeline_step_deletes_nothing_else_in_the_same_request() {
+    let rt = Runtime::new();
+    let (pane, _) = pane(&rt, &["/bin/sh", "-c", "sleep 30"]);
+    rt.call("pane.report", json!({"pane": pane, "state": "working"}))
+        .unwrap();
+    until("a segment", || {
+        let t = rt.call("pane.timeline", json!({"pane": pane})).unwrap();
+        (!t["segments"].as_array().unwrap().is_empty()).then_some(())
+    });
+    rt.call(
+        "settings.set",
+        json!({"key": "confirm.pane", "value": false}),
+    )
+    .unwrap();
+    let e = as_caller(
+        &rt,
+        grant(&["read", "control", "admin"]),
+        "privacy.delete",
+        json!({"what": ["settings", "timeline"], "confirm": "delete"}),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "denied");
+    let s = rt
+        .call("settings.get", json!({"key": "confirm.pane"}))
+        .unwrap();
+    assert_eq!(s["source"], "shared", "the earlier step did not run: {s}");
+}
+
+#[test]
+fn a_refused_config_reload_applies_none_of_it() {
+    let rt = Runtime::new();
+    let before = rt
+        .call("settings.get", json!({"key": "confirm.pane"}))
+        .unwrap()["value"]
+        .clone();
+    let other = json!(!before.as_bool().unwrap());
+    let dir = std::env::temp_dir().join(format!("seyal-timeline-reload-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("config.conf");
+    std::fs::write(
+        &file,
+        format!("version = 1\n[confirm]\npane = {other}\n[timeline]\nsnapshots = true\n"),
+    )
+    .unwrap();
+    let dir = std::fs::canonicalize(&dir).unwrap();
+    rt.call("files.roots", json!({"set": [dir.to_str().unwrap()]}))
+        .unwrap();
+    let text = dir.join("config.conf").display().to_string();
+    let _ = file;
+    let e = as_caller(
+        &rt,
+        grant(&["read", "control"]),
+        "config.reload",
+        json!({"path": text}),
+    )
+    .unwrap_err();
+    assert_eq!(e.code, "denied", "{e:?}");
+    assert!(e.message.contains("timeline.snapshots"), "{e:?}");
+    assert_eq!(
+        rt.call("settings.get", json!({"key": "confirm.pane"}))
+            .unwrap()["value"],
+        before,
+        "the key before the consent key was not applied"
+    );
+    assert_eq!(
+        rt.call("settings.get", json!({"key": "timeline.snapshots"}))
+            .unwrap()["value"],
+        false
+    );
+    // A person applies it all.
+    as_caller(
+        &rt,
+        seyal_core::access::Caller::full(),
+        "config.reload",
+        json!({"path": text}),
+    )
+    .unwrap();
+}

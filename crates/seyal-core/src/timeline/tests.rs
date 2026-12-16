@@ -618,25 +618,119 @@ fn a_pane_that_leaves_the_scope_ends_its_open_segment_as_unknown_once() {
     assert_eq!(t["recording"]["states"], false, "{t}");
 }
 
-#[test]
-fn two_agents_on_one_pane_resolve_by_name_like_the_panel() {
-    let rt = Runtime::new();
-    let tab = {
-        let ws = rt.call("workspace.create", json!({"name": "w"})).unwrap()["workspace"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        rt.call(
+fn agent_named(name: &str, pane: &str, session: &str) -> crate::agent::Agent {
+    let now = std::time::Instant::now();
+    crate::agent::Agent {
+        name: name.into(),
+        kind: "test".into(),
+        pane: Some(pane.into()),
+        session: session.into(),
+        parent: None,
+        role: None,
+        lifetime: Default::default(),
+        report: None,
+        provider_session: None,
+        created: now,
+        state_since: now,
+        last_state: crate::agent::State::Unknown,
+        last_wait: None,
+        wait_since: now,
+    }
+}
+
+fn pane_with_agent(rt: &Arc<Runtime>, ws: &str) -> (String, String) {
+    let tab = rt
+        .call(
             "tab.create",
             json!({"workspace": ws, "argv": ["/bin/sh", "-c", "sleep 30"]}),
         )
-        .unwrap()
-    };
+        .unwrap();
     let pane = tab["pane"].as_str().unwrap().to_owned();
     rt.call("pane.report", json!({"pane": pane, "state": "working"}))
         .unwrap();
-    let first = rt.agent_status_views();
-    for _ in 0..20 {
-        assert_eq!(rt.agent_status_views(), first);
+    let session = rt.pane_session(&pane).unwrap();
+    (pane, session)
+}
+
+fn workspace(rt: &Arc<Runtime>) -> String {
+    rt.call("workspace.create", json!({"name": "w"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn two_agents_on_one_pane_resolve_by_name_like_the_panel() {
+    let rt = Runtime::new();
+    let ws = workspace(&rt);
+    let (pane, _) = pane_with_agent(&rt, &ws);
+    // Eight agents on the pane. Each carries its own name as its session label, so the order of
+    // the views shows the order the agents were read in. Unsorted, a hash map would give them
+    // in an arbitrary order (1 in 40320 to match by chance).
+    {
+        let mut agents = rt.agents.locked();
+        agents.clear();
+        for n in 0..8 {
+            let name = format!("a{n}");
+            agents.insert(name.clone(), agent_named(&name, &pane, &name));
+        }
     }
+    let order: Vec<String> = rt
+        .agent_status_views()
+        .into_iter()
+        .map(|(p, s, _)| {
+            assert_eq!(p, pane);
+            s
+        })
+        .collect();
+    let want: Vec<String> = (0..8).map(|n| format!("a{n}")).collect();
+    assert_eq!(order, want, "read in name order, so the later name wins");
+}
+
+#[test]
+fn an_agent_on_another_pane_does_not_keep_this_pane_in_scope() {
+    let rt = Runtime::new();
+    let ws = workspace(&rt);
+    let (pane, session) = pane_with_agent(&rt, &ws);
+    let (other, _) = pane_with_agent(&rt, &ws);
+    let states = |p: &str| -> Vec<String> {
+        let t = rt.call("pane.timeline", json!({"pane": p})).unwrap();
+        t["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["state"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let wait = |what: &str, f: &dyn Fn() -> bool| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while std::time::Instant::now() < end {
+            if f() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        panic!("timed out waiting for {what}");
+    };
+    wait("both working", &|| {
+        states(&pane) == ["working"] && states(&other) == ["working"]
+    });
+    // The first pane's agent now claims another pane of the same session (and the other pane's
+    // agent stays, so the check takes the main loop, not the early return).
+    for a in rt.agents.locked().values_mut() {
+        if a.pane.as_deref() == Some(pane.as_str()) {
+            a.pane = Some("elsewhere".into());
+            assert_eq!(a.session, session);
+        }
+    }
+    wait("unknown", &|| states(&pane) == ["working", "unknown"]);
+    assert_eq!(
+        states(&other),
+        ["working"],
+        "the pane still in scope is untouched"
+    );
+    let t = rt.call("pane.timeline", json!({"pane": pane})).unwrap();
+    assert_eq!(t["recording"]["states"], false, "{t}");
+    let t = rt.call("pane.timeline", json!({"pane": other})).unwrap();
+    assert_eq!(t["recording"]["states"], true, "{t}");
 }

@@ -366,6 +366,15 @@ impl Runtime {
         }
         let mut changed = Vec::new();
         let previous: Vec<_> = self.sx.config_keys.locked().keys().cloned().collect();
+        // Consent keys are checked for every change first, so a refused reload applies nothing.
+        for (key, (value, _)) in &parsed.values {
+            if self.settings.locked().get(key).as_ref() != Some(value) {
+                crate::settings::require_consent(key)?;
+            }
+        }
+        for key in previous.iter().filter(|k| !parsed.values.contains_key(*k)) {
+            crate::settings::require_consent(key)?;
+        }
         for (key, (value, line)) in &parsed.values {
             let current = self.settings.locked().get(key);
             if current.as_ref() != Some(value) {

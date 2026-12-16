@@ -44,7 +44,7 @@ const CONSENT_KEYS: [&str; 10] = [
 ];
 
 /// Refuses a consent key to a caller without `approve`.
-fn require_consent(key: &str) -> Result<(), crate::proto::ErrorBody> {
+pub(crate) fn require_consent(key: &str) -> Result<(), crate::proto::ErrorBody> {
     if CONSENT_KEYS.contains(&key) && !crate::access::current().has("approve") {
         return Err(err(
             "denied",
@@ -1019,6 +1019,15 @@ fn portable_key<'a>(
 }
 
 impl Runtime {
+    /// For `privacy.delete {what:["settings"]}`, which resets every stored value: each consent
+    /// key with a stored value is checked as `settings.reset` would, before anything is deleted.
+    pub(crate) fn require_consent_for_stored_settings(
+        &self,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        let stored: Vec<String> = self.settings.locked().values.keys().cloned().collect();
+        stored.iter().try_for_each(|k| require_consent(k))
+    }
+
     pub(crate) fn settings_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
         match method {
             "settings.list" => {
