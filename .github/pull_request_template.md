@@ -10,3 +10,7 @@
 ## Review
 
 <!-- Link the independent review and resolution of findings before merge. Full performance qualification runs at milestone close. -->
+
+## Performance (UI changes)
+
+<!-- Anything that changes drawing, layout, startup or idle behavior: paste the `scripts/perf-ui-gate.sh` table (docs/performance.md, UI change qualification) with the load averages, or say why it does not apply. -->
