@@ -145,13 +145,8 @@ mod save_image_tests {
         let bytes: Vec<u8> = (0..width * height)
             .flat_map(|i| [i as u8 * 40, 255 - i as u8 * 40, 7, 255])
             .collect();
-        let dir = std::env::temp_dir().join(format!(
-            "seyal-save-image-test-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let dir = crate::test_support::root().join(format!("paste-{}", std::process::id()));
+        let _ = crate::test_support::remove_own(&dir);
         let path = save_image_in(
             &dir,
             &ImageData {
@@ -167,7 +162,7 @@ mod save_image_tests {
                 .unwrap();
         let mut out = vec![0; reader.output_buffer_size().unwrap()];
         let info = reader.next_frame(&mut out).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = crate::test_support::remove_own(&dir);
         assert_eq!((info.width, info.height), (3, 2));
         assert_eq!(info.color_type, png::ColorType::Rgba);
         assert_eq!(&out[..info.buffer_size()], &bytes[..]);
