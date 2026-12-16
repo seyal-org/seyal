@@ -499,7 +499,9 @@ impl ApplicationHandler<UserEvent> for App {
                 self.cursor_moved(position);
             }
             WindowEvent::CursorLeft { .. }
-                if self.pane_drag.is_none() && self.resize_drag.is_none() =>
+                if self.pane_drag.is_none()
+                    && self.resize_drag.is_none()
+                    && self.sidebar_drag.is_none() =>
             {
                 self.move_pointer((-1.0, -1.0));
             }
@@ -531,6 +533,8 @@ impl ApplicationHandler<UserEvent> for App {
                     self.panels.seen_pane = None;
                     self.mark_focused_seen();
                     self.take_over_sizing();
+                } else {
+                    self.end_sidebar_drag(false);
                 }
                 self.publish_window_state();
                 self.cursor_visible = true;

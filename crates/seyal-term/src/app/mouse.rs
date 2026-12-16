@@ -195,7 +195,12 @@ impl App {
                     Tool::Settings => "settings.",
                     _ => "",
                 };
-                self.query = prefix.to_owned();
+                self.query = if prefix == "settings." {
+                    "settings"
+                } else {
+                    prefix
+                }
+                .to_owned();
                 self.pending_action = None;
                 self.reset_palette_items();
                 if !prefix.is_empty() {
@@ -203,7 +208,12 @@ impl App {
                         action["name"]
                             .as_str()
                             .is_some_and(|name| name.starts_with(prefix))
+                            || prefix == "settings." && action["run"]["action"] == "settings.set"
                     });
+                }
+                if prefix == "settings." {
+                    self.filtered
+                        .sort_by_key(|action| action["run"]["action"] != "settings.set");
                 }
                 self.selected = 0;
                 self.set_overlay(Overlay::Palette);
@@ -451,7 +461,7 @@ impl App {
             self.confirm_click();
             return;
         }
-        if self.activate_toolbar_at_pointer() {
+        if self.begin_sidebar_drag() || self.activate_toolbar_at_pointer() {
             return;
         }
         if !matches!(self.overlay, Overlay::None | Overlay::Work) {
@@ -532,6 +542,10 @@ impl App {
         if self.overlay == Overlay::Confirm {
             self.confirm_hover();
         }
+        if self.sidebar_drag.is_some() {
+            self.update_sidebar_drag();
+            return;
+        }
         if self.tab_drag.is_some() {
             self.update_tab_drag();
         } else if self.resize_drag.is_some() {
@@ -541,7 +555,12 @@ impl App {
         } else if self.hover_link.is_some() || self.link_modifier_held() {
             self.update_hover_link();
         } else if let Some(window) = &self.window {
-            let icon = match self.divider_at_pointer().map(|hit| hit.axis) {
+            let axis = if self.sidebar_resize_at_pointer() {
+                Some(DividerAxis::Vertical)
+            } else {
+                self.divider_at_pointer().map(|hit| hit.axis)
+            };
+            let icon = match axis {
                 Some(DividerAxis::Vertical) => winit::window::CursorIcon::ColResize,
                 Some(DividerAxis::Horizontal) => winit::window::CursorIcon::RowResize,
                 None => winit::window::CursorIcon::Default,
@@ -704,6 +723,10 @@ impl App {
 
 impl App {
     pub(super) fn left_release(&mut self) {
+        if self.sidebar_drag.is_some() {
+            self.end_sidebar_drag(true);
+            return;
+        }
         if self.tab_drag.is_some() {
             self.finish_tab_drag();
             return;

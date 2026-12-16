@@ -228,3 +228,78 @@ fn workspace_color_menu_updates_the_selected_workspace_and_resets_it() {
         assert_eq!(app.workspace, original);
     }
 }
+
+#[test]
+fn appearance_commands_filter_and_apply_their_typed_settings() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    app.viewport_size = (1200, 720);
+    app.reset_palette_items();
+
+    for (label, key, value) in [
+        ("Sidebar: Workspaces Only", "ui.sidebar_mode", "workspaces"),
+        ("Sidebar: Workspaces and Tabs", "ui.sidebar_mode", "tabs"),
+        (
+            "Sidebar: Workspaces, Tabs and Panes",
+            "ui.sidebar_mode",
+            "panes",
+        ),
+        ("Appearance: Dark", "ui.appearance", "dark"),
+        ("Palette: Aurora", "ui.dark_palette", "aurora"),
+        ("Terminal Theme: Light", "term.theme", "light"),
+        ("Pane Headers: Three Lines", "ui.pane_header", "detailed"),
+    ] {
+        let entry = app
+            .actions
+            .iter()
+            .find(|entry| entry["name"] == label)
+            .unwrap();
+        assert!(super::super::palette::action_matches(entry, label));
+        assert_eq!(
+            entry["run"]["params"]["config"].as_bool(),
+            app.action_accepts_param("settings.set", "config")
+                .then_some(true),
+        );
+        app.open_palette_for(label);
+        assert_eq!(app.call("settings.get", json!({"key":key}))["value"], value);
+    }
+}
+
+#[test]
+fn sidebar_edge_drag_previews_width_and_saves_on_release() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    app.viewport_size = (1200, 720);
+    app.setup_layout();
+    let initial = app.panel_plan().left;
+    let setting =
+        |app: &App| app.call("settings.get", json!({"key":"ui.sidebar_width"}))["value"].clone();
+    assert_eq!(setting(&app), 32);
+    app.cursor_moved(winit::dpi::PhysicalPosition::new(
+        f64::from(initial - 1.0),
+        160.0,
+    ));
+    app.left_press();
+    assert!(app.sidebar_drag.is_some());
+
+    app.cursor_moved(winit::dpi::PhysicalPosition::new(
+        f64::from(initial + 49.0),
+        160.0,
+    ));
+    assert_eq!(app.panel_plan().left, initial + 50.0);
+    assert_eq!(setting(&app), 32);
+
+    app.left_release();
+    assert_eq!(setting(&app), 40);
+    assert_eq!(app.panel_plan().left, sidebar_width(40.0));
+
+    app.cursor_moved(winit::dpi::PhysicalPosition::new(
+        f64::from(sidebar_width(40.0)),
+        160.0,
+    ));
+    app.left_press();
+    app.cursor_moved(winit::dpi::PhysicalPosition::new(350.0, 160.0));
+    app.end_sidebar_drag(false);
+    assert_eq!(setting(&app), 40);
+    assert_eq!(app.panel_plan().left, sidebar_width(40.0));
+}

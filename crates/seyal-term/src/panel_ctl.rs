@@ -25,14 +25,190 @@ const REFRESH_HIDDEN: Duration = Duration::from_secs(10);
 /// Without any terminal output the changes are read again this rarely.
 const REFRESH_IDLE: Duration = Duration::from_secs(60);
 
+// Keep the width setting in cells for compatibility with saved preferences.
+const SIDEBAR_CELL_WIDTH: f32 = 174.0 / 28.0;
+const SIDEBAR_MIN_CELLS: f32 = 12.0;
+const SIDEBAR_MAX_CELLS: f32 = 80.0;
+const SIDEBAR_RESIZE_TARGET: f32 = 4.0;
+
+pub(super) struct SidebarDrag {
+    origin: f32,
+    start_width: f32,
+    preview_width: f32,
+}
+
+fn sidebar_width(cells: f32) -> f32 {
+    (cells * SIDEBAR_CELL_WIDTH).round()
+}
+
+/// Discoverable aliases for the same typed settings used by every client.
+fn appearance_palette_entries(portable: bool) -> impl Iterator<Item = Value> {
+    [
+        (
+            "Sidebar: Workspaces Only",
+            "ui.sidebar_mode",
+            json!("workspaces"),
+        ),
+        (
+            "Sidebar: Workspaces and Tabs",
+            "ui.sidebar_mode",
+            json!("tabs"),
+        ),
+        (
+            "Sidebar: Workspaces, Tabs and Panes",
+            "ui.sidebar_mode",
+            json!("panes"),
+        ),
+        ("Appearance: System", "ui.appearance", json!("system")),
+        ("Appearance: Light", "ui.appearance", json!("light")),
+        ("Appearance: Dark", "ui.appearance", json!("dark")),
+        ("Palette: Light", "ui.light_palette", json!("light")),
+        ("Palette: Sand", "ui.light_palette", json!("sand")),
+        ("Palette: Graphite", "ui.dark_palette", json!("graphite")),
+        ("Palette: Aurora", "ui.dark_palette", json!("aurora")),
+        (
+            "Terminal Theme: Follow System and Config",
+            "term.theme",
+            json!("auto"),
+        ),
+        ("Terminal Theme: Light", "term.theme", json!("light")),
+        ("Terminal Theme: Dark", "term.theme", json!("dark")),
+        (
+            "Terminal Theme: Shell Defaults",
+            "term.theme",
+            json!("shell"),
+        ),
+        (
+            "Pane Headers: Single Line",
+            "ui.pane_header",
+            json!("minimal"),
+        ),
+        (
+            "Pane Headers: Two Lines",
+            "ui.pane_header",
+            json!("compact"),
+        ),
+        (
+            "Pane Headers: Three Lines",
+            "ui.pane_header",
+            json!("detailed"),
+        ),
+        ("Show Pane Headers", "ui.show_pane_header", json!(true)),
+        ("Hide Pane Headers", "ui.show_pane_header", json!(false)),
+    ]
+    .into_iter()
+    .map(move |(name, key, value)| {
+        json!({
+            "name":name,
+            "description": match key {
+                "ui.appearance" | "ui.light_palette" | "ui.dark_palette" => {
+                    format!("Settings · window theme · {key}")
+                }
+                _ => format!("Settings · {key}"),
+            },
+            "params":"{}",
+            "run":{"action":"settings.set","params":appearance_setting_params(key, value, portable)}
+        })
+    })
+}
+
+fn appearance_setting_params(key: &str, value: Value, portable: bool) -> Value {
+    let mut params = json!({"key":key,"value":value});
+    if portable {
+        params["config"] = json!(true);
+    }
+    params
+}
+
 impl App {
+    pub(super) fn action_accepts_param(&self, method: &str, param: &str) -> bool {
+        self.base_actions
+            .iter()
+            .find(|action| action["name"] == method)
+            .and_then(|action| action["args"].as_array())
+            .is_some_and(|args| args.iter().any(|arg| arg["name"] == param))
+    }
+
     pub(super) fn panel_plan(&self) -> PanelPlan {
         plan(
             self.viewport_size.0 as f32 / self.scale,
             self.panels.sidebar_on,
             self.panels.right_shown(),
-            self.panels.sidebar_width,
+            self.sidebar_drag
+                .as_ref()
+                .map_or(self.panels.sidebar_width, |drag| drag.preview_width),
         )
+    }
+
+    pub(super) fn sidebar_resize_at_pointer(&self) -> bool {
+        if self.overlay != Overlay::None {
+            return false;
+        }
+        let geometry = self.geometry();
+        let Some([x, _, width, _]) = geometry.left_panel else {
+            return false;
+        };
+        let [px, py] = self.logical_pointer();
+        py >= geometry.workspace[1]
+            && py < geometry.viewport[3]
+            && (px - x - width).abs() <= SIDEBAR_RESIZE_TARGET
+    }
+
+    pub(super) fn begin_sidebar_drag(&mut self) -> bool {
+        if !self.sidebar_resize_at_pointer() {
+            return false;
+        }
+        let width = self.panel_plan().left;
+        self.sidebar_drag = Some(SidebarDrag {
+            origin: self.logical_pointer()[0],
+            start_width: width,
+            preview_width: width,
+        });
+        if let Some(window) = &self.window {
+            window.set_cursor(winit::window::CursorIcon::ColResize);
+        }
+        true
+    }
+
+    pub(super) fn update_sidebar_drag(&mut self) {
+        let before = self.panel_plan();
+        let pointer = self.logical_pointer()[0];
+        let Some(drag) = &mut self.sidebar_drag else {
+            return;
+        };
+        drag.preview_width = (drag.start_width + pointer - drag.origin).clamp(
+            sidebar_width(SIDEBAR_MIN_CELLS),
+            sidebar_width(SIDEBAR_MAX_CELLS),
+        );
+        if self.panels_resized(before) {
+            self.sync();
+        }
+    }
+
+    pub(super) fn end_sidebar_drag(&mut self, save: bool) {
+        let before = self.panel_plan();
+        let Some(drag) = self.sidebar_drag.take() else {
+            return;
+        };
+        if save && before.left > 0.0 && before.left != drag.start_width {
+            let cells = (before.left / SIDEBAR_CELL_WIDTH)
+                .round()
+                .clamp(SIDEBAR_MIN_CELLS, SIDEBAR_MAX_CELLS) as u32;
+            let params = appearance_setting_params(
+                "ui.sidebar_width",
+                json!(cells),
+                self.action_accepts_param("settings.set", "config"),
+            );
+            match self.rt.call("settings.set", params) {
+                Ok(_) => self.panels.sidebar_width = sidebar_width(cells as f32),
+                Err(error) => self.toast(error.message),
+            }
+        }
+        if let Some(window) = &self.window {
+            window.set_cursor(winit::window::CursorIcon::Default);
+        }
+        self.panels_resized(before);
+        self.sync();
     }
 
     /// Reads `ui.sidebar` and `ui.right_panel`; true when what is shown changed.
@@ -53,7 +229,7 @@ impl App {
                 .map_or(default, |n| n as f32)
         };
         let cells = number(self, "ui.sidebar_width", 32.0);
-        self.panels.sidebar_width = (cells * (174.0 / 28.0)).round();
+        self.panels.sidebar_width = sidebar_width(cells);
         self.panels.sidebar_metrics = super::panels::SidebarMetrics {
             padding: number(self, "ui.sidebar_padding", 7.0),
             spacing: number(self, "ui.sidebar_spacing", 7.0),
@@ -1241,6 +1417,9 @@ impl App {
     /// Opens the palette with every action, tab and agent.
     pub(super) fn reset_palette_items(&mut self) {
         let mut all = self.base_actions.clone();
+        all.extend(appearance_palette_entries(
+            self.action_accepts_param("settings.set", "config"),
+        ));
         all.extend(self.palette_extras());
         self.actions = all;
         self.filtered = self.actions.clone();
