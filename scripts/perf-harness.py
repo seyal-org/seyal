@@ -256,7 +256,7 @@ def term_bench(ctx):
     return {name: make_row("m", unit, o, [float(r[k]) for r in runs]) for name, (k, unit) in keys.items()}
 
 
-def window_launch(ctx):
+def window_launch(ctx, label="window", args=("--local",), idle=True, before=None, after=None, sock=None, marks=()):
     """Native window (`seyal-term --local`): launch phases, idle redraws, CPU and RSS from the window's own
     SEYAL_PERF_TRACE timeline. The first launch is kept in the warm-up field (same state dir, disk cache not purged).
     Times are the window's own clock plus the exec gap before it starts; they end at the frame handed to the
@@ -264,22 +264,39 @@ def window_launch(ctx):
     window could not draw (occluded surface, locked console) is excluded and listed under invalid_samples."""
     exe = os.path.join(ctx["bin"], "seyal-term")
     if not os.path.exists(exe):
-        return {"window_launch": failed("seyal-term", f"{os.path.relpath(exe)} not built")}
-    cols = {k: [] for k in ("window_visible", "gpu_ready", "first_shell_content")}
+        return {f"{label}_launch": failed("seyal-term", f"{os.path.relpath(exe)} not built")}
+    cols = {k: [] for k in ("process_start", "window_visible", "gpu_ready", "first_shell_content", *marks)}
+    cols["daemon_socket_published"] = [] if sock else None
+    if not sock:
+        del cols["daemon_socket_published"]
     cold = {k: [] for k in cols}
-    idle = {"redraws": [], "cpu": [], "rss": []}
+    idle_rows = {"redraws": [], "cpu": [], "rss": []}
     invalid = []
     for i in range(ctx["warmup"] + ctx["samples"]):
         why = unsuitable_session()
         if why:
             invalid.append({"launch": i, "reason": why})
             continue
-        trace = os.path.join(ctx["env"]["HOME"], f"trace{i}.jsonl")
+        if before:
+            before(i)
+        trace = os.path.join(ctx["env"]["HOME"], f"trace-{label}-{i}.jsonl")
+        if os.path.exists(trace):  # the window never truncates an existing trace, so a stale one would be read as fresh
+            os.unlink(trace)
         env = dict(ctx["env"], SEYAL_PERF_TRACE=trace)
         spawned = time.time_ns()
-        errfile = os.path.join(ctx["env"]["HOME"], f"stderr{i}.txt")
+        errfile = os.path.join(ctx["env"]["HOME"], f"stderr-{label}-{i}.txt")
         with open(errfile, "w") as err:
-            proc = subprocess.Popen([exe, "--local"], env=env, stdout=subprocess.DEVNULL, stderr=err)
+            proc = subprocess.Popen([exe, *args], env=env, stdout=subprocess.DEVNULL, stderr=err)
+        published = []
+        if sock:
+            import threading
+            def watch():
+                while not published and proc.poll() is None and time.time_ns() - spawned < 30e9:
+                    if os.path.exists(sock):
+                        published.append(time.time_ns())
+                        return
+                    time.sleep(0.001)
+            threading.Thread(target=watch, daemon=True).start()
         t0 = t1 = 0
         rss = 0.0
         c0 = c1 = 0.0
@@ -289,20 +306,22 @@ def window_launch(ctx):
             while time.time() < deadline and "first_shell_content" not in read_trace(trace)["events"]:
                 time.sleep(0.05)
             if "first_shell_content" in read_trace(trace)["events"]:
-                time.sleep(ctx["settle_s"])  # startup work (service thread, registration) is not idle
-                t0, c0 = time.time_ns(), cpu_seconds(proc.pid)
-                time.sleep(ctx["idle_s"])
-                t1, c1 = time.time_ns(), cpu_seconds(proc.pid)
-                rss = ps_kib(proc.pid) / 1024.0
+                if idle:
+                    time.sleep(ctx["settle_s"])  # startup work (service thread, registration) is not idle
+                    t0, c0 = time.time_ns(), cpu_seconds(proc.pid)
+                    time.sleep(ctx["idle_s"])
+                    t1, c1 = time.time_ns(), cpu_seconds(proc.pid)
+                    rss = ps_kib(proc.pid) / 1024.0
+                else:
+                    time.sleep(0.2)  # let the writer flush; launch phases only
+                    t0, t1, c0, c1, rss = 0, 1, 0.0, 0.0, 1.0
                 alive_at_end = proc.poll() is None
                 measured = t1 > t0
         finally:
             proc.terminate()
-            try:
-                proc.wait(10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+            cpu_ms = reap(proc)
+        if after:
+            after(i)
         tr = read_trace(trace)  # after exit: the whole file, judged once
         problems = list(tr["problems"])
         if "first_shell_content" not in tr["events"]:
@@ -321,29 +340,122 @@ def window_launch(ctx):
             invalid.append({"launch": i, "reason": "; ".join(problems)})
             continue
         gap = (tr["epoch_ns"] - spawned) / 1e6
-        if i < ctx["warmup"]:
-            for k in cols:
-                cold[k].append(gap + tr["events"][k] / 1e3)
-        else:
-            for k in cols:
-                cols[k].append(gap + tr["events"][k] / 1e3)
+        absent = [k for k in marks if k not in tr["events"]]
+        if absent:
+            invalid.append({"launch": i, "reason": f"phase mark(s) missing from the trace: {', '.join(absent)}"})
+            continue
+        if sock and not published:
+            invalid.append({"launch": i, "reason": "socket publication was not observed"})
+            continue
+        target = cold if i < ctx["warmup"] else cols
+        if cpu_ms is not None:
+            target.setdefault("window_cpu_ms", []).append(cpu_ms)
+        for k in tr["events"].keys() & set(cols) - {"daemon_socket_published"}:
+            target[k].append(gap + tr["events"][k] / 1e3)
+        if sock:
+            target["daemon_socket_published"].append((published[0] - spawned) / 1e6)
+        if i >= ctx["warmup"] and idle:
             n = sum(1 for t in tr["present_us"] if t0 <= tr["epoch_ns"] + t * 1000 <= t1)
             dt = (t1 - t0) / 1e9
-            idle["redraws"].append(n / dt)
-            idle["cpu"].append(100.0 * (c1 - c0) / dt)
-            idle["rss"].append(rss)
+            idle_rows["redraws"].append(n / dt)
+            idle_rows["cpu"].append(100.0 * (c1 - c0) / dt)
+            idle_rows["rss"].append(rss)
     if not cols["first_shell_content"]:
-        return {"window_launch": failed("seyal-term", f"no valid sample; invalid: {invalid}")}
+        return {f"{label}_launch": failed("seyal-term", f"no valid sample; invalid: {invalid}")}
     o = "seyal-term window (its own trace; ends at the presentation queue, not photons)"
-    rows = {f"window_{k}": make_row("m", "ms", o, v, warm=cold[k], note="warmup field = first launch(es) of this harness run; same state dir, so not a cold disk cache; includes exec gap") for k, v in cols.items()}
-    rows["window_idle_redraws_per_s"] = make_row("m", "count", o, idle["redraws"], note=f"{ctx['idle_s']} s after {ctx['settle_s']} s settle; includes cursor blink")
-    rows["window_idle_cpu_pct"] = make_row("m", "pct", o, idle["cpu"], note="one core = 100; window process only (not its shell), includes the trace writer thread")
-    rows["window_rss"] = make_row("m", "mib", o, idle["rss"], note="one tab, one pane, after idle")
+    rows = {f"{label}_{k}": make_row("m", "ms", o, v, warm=cold.get(k, []), note="warmup field = first launch(es) of this harness run; same state dir, so not a cold disk cache; times are from process spawn" + ("; daemon_socket_published is the socket file first seen by a 1 ms poll" if k == "daemon_socket_published" else "")) for k, v in cols.items()}
+    if idle:
+        rows[f"{label}_idle_redraws_per_s"] = make_row("m", "count", o, idle_rows["redraws"], note=f"{ctx['idle_s']} s after {ctx['settle_s']} s settle; includes cursor blink")
+        rows[f"{label}_idle_cpu_pct"] = make_row("m", "pct", o, idle_rows["cpu"], note="one core = 100; window process only (not its shell), includes the trace writer thread")
+        rows[f"{label}_rss"] = make_row("m", "mib", o, idle_rows["rss"], note="one tab, one pane, after idle")
     if invalid:
         for row in rows.values():
             row["invalid_samples"] = invalid
             row["note"] = f"INCOMPLETE: {len(invalid)} launch(es) excluded as invalid. " + row.get("note", "")
     return rows
+
+
+def window_service(ctx):
+    """The default, service-backed launch (`seyal-term` with no --local), one scenario per row prefix:
+    absent (no daemon: the window starts one and waits for it), existing (daemon already running with its
+    saved layout: a window reopen), active (existing daemon holding N extra running sessions). Phases come
+    from the window's trace (service_ensure_begin, service_already_live / service_spawned / service_ready,
+    remote_connected, layout_ready, first_shell_content) plus the daemon socket's first appearance seen by a
+    1 ms poll. Daemon-internal phases (state load, shell spawn) are not separated here."""
+    exe = os.path.join(ctx["bin"], "seyal-term")
+    sock = ctx["env"]["SEYAL_SOCKET"]
+    env = ctx["env"]
+
+    def stop_daemon():
+        subprocess.run([exe, "--stop-all"], env=env, capture_output=True, timeout=60)
+        end = time.time() + 10
+        while os.path.exists(sock) and time.time() < end:
+            time.sleep(0.02)
+        if os.path.exists(sock):
+            raise RuntimeError("the previous daemon's socket is still present after --stop-all")
+
+    def start_daemon():
+        subprocess.Popen([exe, "--service"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        end = time.time() + 20
+        while time.time() < end:
+            if subprocess.run([exe, "--ctl", "core.info"], env=env, capture_output=True, timeout=30).returncode == 0:
+                return
+            time.sleep(0.05)
+        raise RuntimeError("daemon did not start")
+
+    def add_sessions(n):
+        for _ in range(n):
+            r = subprocess.run([exe, "--ctl", "session.create", json.dumps({"argv": ["/bin/sh", "-c", "sleep 100000"]})], env=env, capture_output=True, timeout=30)
+            if r.returncode != 0:
+                raise RuntimeError("session.create failed: " + r.stderr.decode()[-200:])
+
+    phases = ("service_ensure_begin", "remote_connected", "layout_ready")
+    rows = {}
+    wanted = ctx["service_scenarios"]
+    unknown = set(wanted) - {"absent", "existing", "active"}
+    if unknown:
+        return {"window_service": failed("seyal-term", f"unknown --service-scenarios: {', '.join(sorted(unknown))}")}
+    try:
+        stop_daemon()
+        if "absent" in wanted:
+            rows.update(window_launch(ctx, "winsvc_absent", args=(), idle=False, before=lambda i: stop_daemon(), after=lambda i: stop_daemon(),
+                                      sock=sock, marks=phases + ("service_spawned", "service_ready")))
+        start_daemon()
+        if "existing" in wanted:
+            rows.update(window_launch(ctx, "winsvc_existing", args=(), idle=False, sock=None, marks=phases + ("service_already_live",)))
+        if "active" in wanted:
+            add_sessions(ctx["service_sessions"])
+            rows.update(window_launch(ctx, f"winsvc_active{ctx['service_sessions']}", args=(), idle=False, sock=None, marks=phases + ("service_already_live",)))
+    except (RuntimeError, subprocess.SubprocessError) as e:
+        rows["winsvc_launch"] = failed("seyal-term", str(e))
+    finally:
+        try:
+            stop_daemon()
+        except (RuntimeError, subprocess.SubprocessError) as e:
+            rows.setdefault("winsvc_cleanup", failed("seyal-term", str(e)))
+    return rows
+
+
+def reap(proc):
+    """Waits for the window to exit (killing it after 10 s) and returns the CPU time it used in ms
+    (user + system, from wait4), or None when the kernel did not report it."""
+    end = time.time() + 10
+    while time.time() < end:
+        try:
+            pid, _, ru = os.wait4(proc.pid, os.WNOHANG)
+        except ChildProcessError:
+            return None
+        if pid:
+            proc.returncode = 0
+            return (ru.ru_utime + ru.ru_stime) * 1000.0
+        time.sleep(0.01)
+    proc.kill()
+    try:
+        _, _, ru = os.wait4(proc.pid, 0)
+        proc.returncode = -9
+        return (ru.ru_utime + ru.ru_stime) * 1000.0
+    except ChildProcessError:
+        return None
 
 
 def unsuitable_session():
@@ -431,7 +543,7 @@ def synthetic(ctx):
                                       note=f"slowdown injected: {ctx['slowdown']}%")}
 
 
-WORKLOADS = {"pty": pty_flood, "startup": service_startup, "service": service_ipc_and_scale, "gpu": term_bench, "window": window_launch, "synthetic": synthetic}
+WORKLOADS = {"pty": pty_flood, "startup": service_startup, "service": service_ipc_and_scale, "gpu": term_bench, "window": window_launch, "window_service": window_service, "synthetic": synthetic}
 
 
 def clean_env(priv):
@@ -442,7 +554,7 @@ def clean_env(priv):
 
 def fixture_identity(bytes_, a):
     """Everything that changes what a row measures; two results compare only when this matches."""
-    return f"pty_bytes={bytes_};panes={a.panes};samples={a.samples};warmup={a.warmup};idle_s={a.idle_seconds:g};settle_s={a.settle_seconds:g}"
+    return f"pty_bytes={bytes_};panes={a.panes};samples={a.samples};warmup={a.warmup};idle_s={a.idle_seconds:g};settle_s={a.settle_seconds:g};service_sessions={a.service_sessions};scenarios={a.service_scenarios}"
 
 
 def cmd_run(a):
@@ -453,8 +565,8 @@ def cmd_run(a):
     os.chmod(priv, 0o700)
     env = clean_env(priv)
     os.makedirs(env["HOME"]); os.makedirs(env["SEYAL_STATE_DIR"])
-    ctx = {"bin": os.path.join(tree, "target", "release"), "env": env, "samples": a.samples, "warmup": a.warmup, "pty_bytes": bytes_,
-           "panes": [int(x) for x in a.panes.split(",")], "slowdown": a.inject_slowdown, "gpu": None, "idle_s": a.idle_seconds, "settle_s": a.settle_seconds}
+    ctx = {"bin": os.path.abspath(a.bin_dir) if a.bin_dir else os.path.join(tree, "target", "release"), "env": env, "samples": a.samples, "warmup": a.warmup, "pty_bytes": bytes_,
+           "panes": [int(x) for x in a.panes.split(",")], "slowdown": a.inject_slowdown, "gpu": None, "idle_s": a.idle_seconds, "settle_s": a.settle_seconds, "service_sessions": a.service_sessions, "service_scenarios": a.service_scenarios.split(",")}
     fixture = fixture_identity(bytes_, a)
     results = {}
     try:
@@ -471,6 +583,12 @@ def cmd_run(a):
     if ctx["gpu"]:
         meta["gpu"] = ctx["gpu"]
     meta["pty_fixture_bytes_full"] = FIXTURE_BYTES
+    try:  # the binaries actually measured (--bin-dir builds share the tree's commit)
+        import hashlib
+        meta["seyal_term_sha256"] = hashlib.sha256(open(os.path.join(ctx["bin"], "seyal-term"), "rb").read()).hexdigest()[:16]
+        meta["bin_dir"] = ctx["bin"]
+    except OSError:
+        pass
     meta["pane_scale_platform_limit"] = "50 shell panes created through seyalctl; documented limit = whatever session.create accepts"
     doc = {"meta": meta, "workloads": results}
     out = a.out or os.path.join(tree, "target", "perf", f"harness-{meta['commit'][:12]}-{time.strftime('%Y%m%dT%H%M%S')}.json")
@@ -637,7 +755,7 @@ def selftest():
     inv = doc(noise(100)); inv["workloads"]["lat"]["invalid_samples"] = [{"launch": 1, "reason": "x"}]
     check("INCOMPLETE" in render_compare(*compare(base, inv), 10.0), "invalid launches are shown in a comparison")
     check(lat(base, inv)["invalid_launches"] == (0, 1), "invalid launches are counted per side in the comparison row")
-    ns = argparse.Namespace(panes="1", samples=5, warmup=1, idle_seconds=8.0, settle_seconds=3.0)
+    ns = argparse.Namespace(panes="1", samples=5, warmup=1, idle_seconds=8.0, settle_seconds=3.0, service_sessions=4, service_scenarios="absent")
     f0 = fixture_identity(1, ns)
     check(fixture_identity(1, argparse.Namespace(**{**vars(ns), "idle_seconds": 4.0})) != f0, "idle duration is part of the fixture identity")
     check(fixture_identity(1, argparse.Namespace(**{**vars(ns), "settle_seconds": 1.0})) != f0, "settle duration is part of the fixture identity")
@@ -655,10 +773,13 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
     r.add_argument("--tree", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    r.add_argument("--bin-dir", help="directory holding the binaries to run instead of <tree>/target/release (variant builds)")
     r.add_argument("--out"); r.add_argument("--samples", type=int, default=5); r.add_argument("--warmup", type=int, default=1)
     r.add_argument("--pty-bytes", type=int, default=QUICK_BYTES); r.add_argument("--full-fixture", action="store_true", help="exactly 200,000,000 bytes (milestone close)")
     r.add_argument("--panes", default=",".join(map(str, PANE_SCALE))); r.add_argument("--only", help="comma list of: " + ",".join(WORKLOADS))
     r.add_argument("--idle-seconds", type=float, default=8.0, help="idle window length for the window workload")
+    r.add_argument("--service-scenarios", default="absent,existing,active", help="window_service scenarios to run: absent, existing, active")
+    r.add_argument("--service-sessions", type=int, default=4, help="extra running sessions in the window_service active scenario")
     r.add_argument("--settle-seconds", type=float, default=3.0, help="wait after first content before idle sampling (window workload)")
     r.add_argument("--inject-slowdown", type=float, default=0.0, help="percent extra work in the synthetic workload (harness validation)")
     c = sub.add_parser("compare"); c.add_argument("base"); c.add_argument("cand"); c.add_argument("--threshold", type=float, default=10.0)
