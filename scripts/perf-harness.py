@@ -725,6 +725,8 @@ def cmd_ab(a):
     for r in range(a.rounds):
         for name in (("base", "cand") if r % 2 == 0 else ("cand", "base")):
             f = os.path.join(out, f"{name}.{r}.json")
+            if os.path.exists(f):  # a reused --out must not pass an older round off as this one
+                os.unlink(f)
             load.append(round(os.getloadavg()[0], 1))
             cmd = [sys.executable, "-I", os.path.abspath(__file__), "run", "--tree", trees[name], "--only", a.only, "--samples", str(a.samples),
                    "--warmup", str(a.warmup), "--out", f, *shlex.split(a.run_args)]
