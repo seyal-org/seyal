@@ -344,15 +344,15 @@ def window_launch(ctx, label="window", args=("--local",), idle=True, before=None
         if absent:
             invalid.append({"launch": i, "reason": f"phase mark(s) missing from the trace: {', '.join(absent)}"})
             continue
-        if cpu_ms is not None:
-            (cold if i < ctx["warmup"] else cols).setdefault("window_cpu_ms", []).append(cpu_ms)
+        if sock and not published:
+            invalid.append({"launch": i, "reason": "socket publication was not observed"})
+            continue
         target = cold if i < ctx["warmup"] else cols
+        if cpu_ms is not None:
+            target.setdefault("window_cpu_ms", []).append(cpu_ms)
         for k in tr["events"].keys() & set(cols) - {"daemon_socket_published"}:
             target[k].append(gap + tr["events"][k] / 1e3)
         if sock:
-            if not published:
-                invalid.append({"launch": i, "reason": "socket publication was not observed"})
-                continue
             target["daemon_socket_published"].append((published[0] - spawned) / 1e6)
         if i >= ctx["warmup"] and idle:
             n = sum(1 for t in tr["present_us"] if t0 <= tr["epoch_ns"] + t * 1000 <= t1)
@@ -391,6 +391,8 @@ def window_service(ctx):
         end = time.time() + 10
         while os.path.exists(sock) and time.time() < end:
             time.sleep(0.02)
+        if os.path.exists(sock):
+            raise RuntimeError("the previous daemon's socket is still present after --stop-all")
 
     def start_daemon():
         subprocess.Popen([exe, "--service"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -410,6 +412,9 @@ def window_service(ctx):
     phases = ("service_ensure_begin", "remote_connected", "layout_ready")
     rows = {}
     wanted = ctx["service_scenarios"]
+    unknown = set(wanted) - {"absent", "existing", "active"}
+    if unknown:
+        return {"window_service": failed("seyal-term", f"unknown --service-scenarios: {', '.join(sorted(unknown))}")}
     stop_daemon()
     try:
         if "absent" in wanted:
@@ -575,6 +580,12 @@ def cmd_run(a):
     if ctx["gpu"]:
         meta["gpu"] = ctx["gpu"]
     meta["pty_fixture_bytes_full"] = FIXTURE_BYTES
+    try:  # the binaries actually measured (--bin-dir builds share the tree's commit)
+        import hashlib
+        meta["seyal_term_sha256"] = hashlib.sha256(open(os.path.join(ctx["bin"], "seyal-term"), "rb").read()).hexdigest()[:16]
+        meta["bin_dir"] = ctx["bin"]
+    except OSError:
+        pass
     meta["pane_scale_platform_limit"] = "50 shell panes created through seyalctl; documented limit = whatever session.create accepts"
     doc = {"meta": meta, "workloads": results}
     out = a.out or os.path.join(tree, "target", "perf", f"harness-{meta['commit'][:12]}-{time.strftime('%Y%m%dT%H%M%S')}.json")
@@ -764,7 +775,7 @@ def main():
     r.add_argument("--pty-bytes", type=int, default=QUICK_BYTES); r.add_argument("--full-fixture", action="store_true", help="exactly 200,000,000 bytes (milestone close)")
     r.add_argument("--panes", default=",".join(map(str, PANE_SCALE))); r.add_argument("--only", help="comma list of: " + ",".join(WORKLOADS))
     r.add_argument("--idle-seconds", type=float, default=8.0, help="idle window length for the window workload")
-    r.add_argument("--service-scenarios", default="absent,existing,active", help="window_service scenarios to run: absent, existing, active, restore")
+    r.add_argument("--service-scenarios", default="absent,existing,active", help="window_service scenarios to run: absent, existing, active")
     r.add_argument("--service-sessions", type=int, default=4, help="extra running sessions in the window_service active scenario")
     r.add_argument("--settle-seconds", type=float, default=3.0, help="wait after first content before idle sampling (window workload)")
     r.add_argument("--inject-slowdown", type=float, default=0.0, help="percent extra work in the synthetic workload (harness validation)")
