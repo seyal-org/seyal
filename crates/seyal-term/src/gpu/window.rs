@@ -119,6 +119,7 @@ impl WindowGpu {
                 return Ok(());
             }
             wgpu::CurrentSurfaceTexture::Occluded => {
+                crate::trace::mark("surface_occluded");
                 if std::env::var_os("SEYAL_DEBUG_FRAMES").is_some() {
                     eprintln!("frame skipped: surface occluded");
                 }

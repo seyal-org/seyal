@@ -73,14 +73,17 @@ pub(crate) fn init() {
             r#"{{"t_us":0,"ev":"process_start","epoch_ns":{epoch_ns},"pid":{}}}"#,
             std::process::id()
         );
+        // Enabled before the writer exists so that a writer which fails at once (and so clears the
+        // flag) cannot be overtaken by this store.
+        ENABLED.store(true, Ordering::Relaxed);
         let spawned = std::thread::Builder::new()
             .name("seyal-trace".into())
-            .spawn(move || writer(file, rx, &header));
+            .spawn(move || writer(file, rx, &header, MAX_BYTES));
         if let Err(error) = spawned {
+            ENABLED.store(false, Ordering::Relaxed);
             eprintln!("seyal-term: cannot start the perf trace writer for {used:?}: {error}");
             return None;
         }
-        ENABLED.store(true, Ordering::Relaxed);
         Some(trace)
     });
 }
@@ -122,9 +125,11 @@ fn line((t_us, record): &(u128, Record)) -> String {
 }
 
 /// Drains the queue, writing in batches and flushing whenever it runs empty, so a process that
-/// is killed loses at most what was in flight.
-fn writer(file: File, rx: Receiver<(u128, Record)>, header: &str) {
-    // Whatever ends the loop, callers stop stamping and sending.
+/// is killed loses at most what was in flight. Any way out of this function (cap, write error,
+/// closed queue) drops the receiver and clears `ENABLED`: there is nothing to drain, because the
+/// sender lives in a static and never closes. Senders already past the flag see a disconnected
+/// queue and count a drop; later callers take the disabled path.
+fn writer(file: File, rx: Receiver<(u128, Record)>, header: &str, max_bytes: u64) {
     struct Disable;
     impl Drop for Disable {
         fn drop(&mut self) {
@@ -134,11 +139,13 @@ fn writer(file: File, rx: Receiver<(u128, Record)>, header: &str) {
     let _disable = Disable;
     let mut out = BufWriter::new(file);
     let mut written = 0u64;
-    let mut emit = |text: &str, out: &mut BufWriter<File>| -> bool {
+    // Writes one line; false when the trace must stop. `t_us` stamps the cap marker.
+    let mut emit = |text: &str, t_us: u128, out: &mut BufWriter<File>| -> bool {
         written += text.len() as u64 + 1;
-        if written > MAX_BYTES {
-            let _ = writeln!(out, r#"{{"ev":"trace_capped"}}"#);
-            eprintln!("seyal-term: the perf trace reached its {MAX_BYTES} byte cap and stopped");
+        if written > max_bytes {
+            let _ = writeln!(out, r#"{{"t_us":{t_us},"ev":"trace_capped"}}"#);
+            let _ = out.flush();
+            eprintln!("seyal-term: the perf trace reached its {max_bytes} byte cap and stopped");
             return false;
         }
         match writeln!(out, "{text}") {
@@ -149,29 +156,29 @@ fn writer(file: File, rx: Receiver<(u128, Record)>, header: &str) {
             }
         }
     };
-    if !emit(header, &mut out) {
+    // Flushed at once: a file that cannot be written ends the trace now, not at the first record.
+    if !emit(header, 0, &mut out) {
         return;
     }
-    loop {
-        let Ok(first) = rx.recv() else {
-            let _ = out.flush();
-            return;
-        };
+    if let Err(error) = out.flush() {
+        eprintln!("seyal-term: the perf trace stopped: {error}");
+        return;
+    }
+    while let Ok(first) = rx.recv() {
         let mut next = Some(first);
         while let Some(item) = next {
-            if !emit(&line(&item), &mut out) {
+            if !emit(&line(&item), item.0, &mut out) {
                 let _ = out.flush();
-                // Keep draining so senders never see a full queue after the trace has stopped.
-                while rx.recv().is_ok() {}
                 return;
             }
             next = rx.try_recv().ok();
         }
-        if out.flush().is_err() {
-            while rx.recv().is_ok() {}
+        if let Err(error) = out.flush() {
+            eprintln!("seyal-term: the perf trace stopped: {error}");
             return;
         }
     }
+    let _ = out.flush();
 }
 
 fn active() -> Option<&'static Trace> {
@@ -229,7 +236,15 @@ pub(crate) fn frame_presented(drawn: Instant) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{remove_own, root};
     use std::hint::black_box;
+
+    fn private_dir(name: &str) -> PathBuf {
+        let dir = root().join(format!("trace-{}-{name}", std::process::id()));
+        let _ = remove_own(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        dir
+    }
 
     #[test]
     fn lines_are_valid_json() {
@@ -242,14 +257,14 @@ mod tests {
         ));
         let value: serde_json::Value = serde_json::from_str(&present).expect("json");
         assert_eq!(value["key_to_next_present_queued_us"], 9);
-        let mark = line(&(1, Record::Mark("gpu_ready")));
-        assert!(serde_json::from_str::<serde_json::Value>(&mark).is_ok());
+        for record in [Record::Mark("gpu_ready"), Record::Dropped(4)] {
+            assert!(serde_json::from_str::<serde_json::Value>(&line(&(1, record))).is_ok());
+        }
     }
 
     #[test]
     fn a_full_queue_drops_instead_of_blocking_and_an_existing_file_is_kept() {
-        let dir = std::env::temp_dir().join(format!("seyal-trace-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = private_dir("full");
         let path = dir.join("t.jsonl");
         let (file, _) = open(&path).expect("open");
         // A second open of the same name falls back to the pid suffix, never truncates.
@@ -264,10 +279,65 @@ mod tests {
             "full queue must not block"
         );
         drop(tx);
-        writer(file, rx, "{}");
+        writer(file, rx, "{}", MAX_BYTES);
         let text = std::fs::read_to_string(&path).expect("read");
         assert_eq!(text.lines().count(), 5);
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = remove_own(&dir);
+    }
+
+    /// Every way the writer can end clears the flag and releases the receiver at once, although
+    /// the sender stays alive (as the static one does): none may wait for the queue to close.
+    /// One test, because the flag is process-wide.
+    #[test]
+    fn every_writer_exit_disables_tracing_and_releases_the_queue() {
+        let dir = private_dir("exit");
+        let ended = |rx_alive_tx: &SyncSender<(u128, Record)>| {
+            assert!(
+                matches!(
+                    rx_alive_tx.try_send((0, Record::Mark("late"))),
+                    Err(std::sync::mpsc::TrySendError::Disconnected(_))
+                ),
+                "the receiver must be gone"
+            );
+            assert!(!enabled(), "tracing must be disabled");
+        };
+        // Cap: stops with a parseable marker carrying a time, and does not hang.
+        let path = dir.join("cap.jsonl");
+        let (file, _) = open(&path).expect("open");
+        let (tx, rx) = sync_channel(QUEUE);
+        ENABLED.store(true, Ordering::Relaxed);
+        for t in 1..=50 {
+            tx.try_send((t, Record::Mark("filler"))).expect("room");
+        }
+        let thread = std::thread::spawn(move || writer(file, rx, "{}", 200));
+        thread
+            .join()
+            .expect("the writer returns without the queue closing");
+        ended(&tx);
+        let text = std::fs::read_to_string(&path).expect("read");
+        let last: serde_json::Value =
+            serde_json::from_str(text.lines().last().expect("a line")).expect("json");
+        assert_eq!(last["ev"], "trace_capped");
+        assert!(last["t_us"].is_u64(), "the cap marker carries t_us");
+        // Write error (a file opened read-only): ends the same way.
+        let (tx, rx) = sync_channel(QUEUE);
+        ENABLED.store(true, Ordering::Relaxed);
+        tx.try_send((1, Record::Mark("a"))).expect("room");
+        let readonly = File::open(&path).expect("open read-only");
+        std::thread::spawn(move || writer(readonly, rx, "{}", MAX_BYTES))
+            .join()
+            .expect("the writer returns after a write error");
+        ended(&tx);
+        // Init race: a writer that fails at once cannot be overtaken by the enabling store, since
+        // init stores true before it spawns the thread.
+        let (tx, rx) = sync_channel(QUEUE);
+        ENABLED.store(true, Ordering::Relaxed);
+        let readonly = File::open(&path).expect("open read-only");
+        std::thread::spawn(move || writer(readonly, rx, "{}", MAX_BYTES))
+            .join()
+            .expect("returns");
+        ended(&tx);
+        let _ = remove_own(&dir);
     }
 
     /// Cost of the calls the window makes per frame. Run with `--ignored --nocapture`; the figure
@@ -289,12 +359,11 @@ mod tests {
             "disabled: {:.1} ns per frame's worth of calls",
             started.elapsed().as_nanos() as f64 / f64::from(N)
         );
-        let dir = std::env::temp_dir().join(format!("seyal-trace-cost-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).expect("dir");
+        let dir = private_dir("cost");
         // Build a trace by hand instead of through the process-wide static.
         let (file, _) = open(&dir.join("c.jsonl")).expect("open");
         let (tx, rx) = sync_channel(QUEUE);
-        let thread = std::thread::spawn(move || writer(file, rx, "{}"));
+        let thread = std::thread::spawn(move || writer(file, rx, "{}", MAX_BYTES));
         let trace = Trace {
             start: Instant::now(),
             tx,
@@ -322,6 +391,6 @@ mod tests {
         );
         drop(trace);
         let _ = thread.join();
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = remove_own(&dir);
     }
 }
