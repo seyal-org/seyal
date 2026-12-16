@@ -197,8 +197,8 @@ fn commit(
     }
     if text != source {
         let io_error = |e: io::Error| err("io", format!("{}: {e}", path.display()));
-        if resolve(path).map_err(io_error)? != target || read(target).map_err(io_error)?.0 != source
-        {
+        let (current, current_mode) = read(target).map_err(io_error)?;
+        if resolve(path).map_err(io_error)? != target || current != source || current_mode != mode {
             return Err(err("busy", "the TOML file changed during the edit; retry"));
         }
         crate::private::write_durable_mode(target, text.as_bytes(), mode).map_err(io_error)?;

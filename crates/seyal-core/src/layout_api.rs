@@ -121,7 +121,7 @@ pub(crate) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "workspace.defaults",
-        description: "Set the workspace swatch (#RRGGBB or empty to reset) and the start directory or environment of new shells",
+        description: "Set the workspace swatch (#RRGGBB or empty to reset) and the start directory or environment of new shells. Save just the swatch by workspace name with config:true.",
         scope: "control",
         params: "{workspace, cwd?, env?:object, color?, config?:bool}",
     },

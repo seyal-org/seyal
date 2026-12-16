@@ -288,6 +288,19 @@ fn portable_settings_and_named_swatches_preserve_a_symlinked_toml() {
         .code,
         "invalid_params"
     );
+    let mut control = seyal_core::access::Caller::full();
+    control.scopes.retain(|scope| scope != "approve");
+    let before = fs::read(&target).unwrap();
+    let denied = seyal_core::access::with_caller(Some(control), || {
+        r.call(
+            "workspace.defaults",
+            json!({"workspace":one,"color":"#334455","config":true}),
+        )
+    })
+    .unwrap_err();
+    assert_eq!(denied.code, "denied");
+    assert_eq!(fs::read(&target).unwrap(), before);
+
     fs::write(&target, "[ui\n").unwrap();
     assert_eq!(
         r.call(
