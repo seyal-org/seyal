@@ -17,11 +17,12 @@ pub(super) fn make_instance(
     c: &Cell,
     default_bg: Rgb,
 ) -> CellInstance {
-    let mut bg = c.bg;
-    let mut fg = c.fg;
-    if c.flags & SELECTED != 0 {
-        (bg, fg) = selection_colors(default_bg);
-    }
+    let bg = if c.flags & SELECTED != 0 {
+        selection_colors(default_bg).0
+    } else {
+        c.bg
+    };
+    let fg = text_fg(c, default_bg);
     CellInstance {
         rect: [x as f32 * cell.0, y as f32 * cell.1, cell.0, cell.1],
         background: rgba(bg, 1.0),
@@ -30,6 +31,25 @@ pub(super) fn make_instance(
         flags: c.flags as u32,
         transform: [0.0, 0.0, 1.0, 1.0],
     }
+}
+
+/// The colour a cell's text and decorations are drawn in: the selection colour when selected,
+/// the faint blend when faint, else the cell's own foreground.
+pub(super) fn text_fg(c: &Cell, default_bg: Rgb) -> Rgb {
+    if c.flags & SELECTED != 0 {
+        selection_colors(default_bg).1
+    } else if c.flags & FAINT != 0 {
+        faint_fg(c.fg, c.bg)
+    } else {
+        c.fg
+    }
+}
+
+/// Foreground of faint text: half strength, blended toward the cell background so it
+/// dims on light and dark themes alike and stays opaque.
+pub(super) fn faint_fg(fg: Rgb, bg: Rgb) -> Rgb {
+    let mix = |f: u8, b: u8| (u16::from(f) + u16::from(b)).div_ceil(2) as u8;
+    Rgb(mix(fg.0, bg.0), mix(fg.1, bg.1), mix(fg.2, bg.2))
 }
 
 pub(super) fn blank_instance(bg: Rgb) -> CellInstance {

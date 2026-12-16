@@ -6,7 +6,7 @@ use std::{
 };
 
 use super::api::{
-    BOLD, Cell, Cursor, CursorStyle as ApiCursorStyle, Engine, HYPERLINK, ITALIC, Image,
+    BOLD, Cell, Cursor, CursorStyle as ApiCursorStyle, Engine, FAINT, HYPERLINK, ITALIC, Image,
     ImagePlacement, Key, KeyPress, Match, MouseAction, MouseButton, MouseEvent, PromptMark, Result,
     Rgb, SELECTED, STRIKE, Screen, Scroll, ScrollState, Select, SelectUnit, Theme, UNDERLINE, WIDE,
     WheelEvent,

@@ -452,6 +452,9 @@ impl Engine for VtEngine {
                 if style.italic {
                     flags |= ITALIC;
                 }
+                if style.faint {
+                    flags |= FAINT;
+                }
                 if style.underline != Underline::None {
                     flags |= UNDERLINE;
                 }
