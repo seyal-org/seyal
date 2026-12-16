@@ -3,7 +3,7 @@
 //! things sit, what a click means, and how it is drawn. The window's state changes live in
 //! `panel_ctl.rs`.
 
-use super::agent_ui::Dot;
+use super::agent_ui::{Dot, Wait, WaitKind};
 use super::appearance::Status;
 use super::{
     chrome::{ChromeColors, label, name_label, shape},
@@ -26,9 +26,14 @@ pub(super) use sidebar_layout::{
     ACT_LINE, ROW_ICON_X, SidebarHit, SidebarMetrics, sidebar_hit, workspace_row_layout,
 };
 use sidebar_layout::{SidebarLayout, sidebar_layout_with};
+#[path = "panels/bell.rs"]
+mod bell;
 #[cfg(test)]
 #[path = "panels/tests.rs"]
 mod tests;
+#[cfg(test)]
+use self::bell::{BELL_MAX_ROWS, age_text};
+pub(in crate::app) use self::bell::{bell_layout, draw_bell};
 use self::draw::*;
 pub(super) use self::draw::{draw_right, draw_sidebar, draw_workspace_menu};
 use super::agent_ui::draw_dot;
@@ -129,6 +134,8 @@ pub(super) struct PaneRow {
     pub process: Option<String>,
     pub status: Option<Status>,
     pub status_source: Option<String>,
+    /// Why the agent waits, when Core said (approval, input or background work).
+    pub wait: Option<Wait>,
 }
 
 impl PaneRow {
@@ -138,6 +145,20 @@ impl PaneRow {
             Some("agent_report" | "runtime_approval" | "session_exit") => self.status,
             _ => None,
         }
+    }
+
+    /// The status word, with when the wait began when Core said (for a spoken name).
+    fn status_words(&self, status: Status) -> String {
+        let mut text = status.label();
+        if let Some(clock) = self
+            .wait
+            .as_ref()
+            .and_then(|w| w.since_unix)
+            .map(super::agent_ui::clock_text)
+        {
+            text.push_str(&format!(" since {clock}"));
+        }
+        text
     }
 
     pub(super) fn process_description(
@@ -151,9 +172,9 @@ impl PaneRow {
                 Some("agent_report") => "agent report",
                 Some("runtime_approval") => "runtime approval request",
                 Some("session_exit") => "session exit",
-                _ => return status.label().to_owned(),
+                _ => return self.status_words(status),
             };
-            format!("{} ({source})", status.label())
+            format!("{} ({source})", self.status_words(status))
         });
         match (process, status) {
             (Some(process), Some(status)) => Some(format!("Process {process} · {status}")),
@@ -189,6 +210,7 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 .filter(|title| title != &pane)
                 .unwrap_or_else(|| "Terminal".into());
             let folder = opt(&row["folder"], 120).unwrap_or_else(|| title.clone());
+            let wait = Wait::parse(&row["agent"]["wait"]);
             let agent = row["agent"].is_object().then(|| AgentChip {
                 name: opt(&row["agent"]["agent"], 48).unwrap_or_else(|| "agent".into()),
                 state: opt(&row["agent"]["state"], 24).unwrap_or_else(|| "unknown".into()),
@@ -207,8 +229,28 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 folder,
                 agent,
                 process: opt(&row["process"], 128),
-                status: row["process_status"].as_str().and_then(Status::parse),
+                status: {
+                    // The count of tasks comes from the agent's wait, not the status word.
+                    let count = wait
+                        .as_ref()
+                        .filter(|w| w.kind == WaitKind::Background)
+                        .and_then(|w| w.background)
+                        .filter(|n| *n >= 1);
+                    match row["process_status"].as_str().and_then(Status::parse) {
+                        Some(Status::Background(_)) => Some(Status::Background(count)),
+                        // Core keeps `idle` for background work and says why only in the wait.
+                        Some(Status::Idle)
+                            if wait
+                                .as_ref()
+                                .is_some_and(|w| w.kind == WaitKind::Background) =>
+                        {
+                            Some(Status::Background(count))
+                        }
+                        other => other,
+                    }
+                },
                 status_source: opt(&row["process_status_source"], 32),
+                wait,
             })
         })
         .collect()
@@ -313,7 +355,11 @@ pub(super) fn parse_activity(state: &Value) -> Activity {
                 title: agent_display_name(&name, x["kind"].as_str()),
                 name,
                 message: opt(&x["message"], 160).filter(|text| !text.trim().is_empty()),
-                dot: Dot::of(x["state"].as_str().unwrap_or(""), x["unseen"] == true),
+                dot: Dot::with_wait(
+                    x["state"].as_str().unwrap_or(""),
+                    x["unseen"] == true,
+                    Wait::parse(&x["wait"]).as_ref(),
+                ),
                 parent: opt(&x["parent"], 48),
                 unseen: x["unseen"] == true,
                 place: place(x),
@@ -339,7 +385,7 @@ pub(super) fn parse_activity(state: &Value) -> Activity {
         .collect();
     Activity {
         subagent_total: agents.iter().map(|g| g.subagents.len()).sum(),
-        blocked: agents.iter().filter(|g| g.dot == Dot::Blocked).count(),
+        blocked: agents.iter().filter(|g| g.dot.needs_you()).count(),
         agents,
         background,
         active_workspace: opt(&a["active"]["workspace"], 64).unwrap_or_default(),
@@ -979,6 +1025,8 @@ pub(super) struct PanelsState {
     pub act_first: [usize; 2],
     /// Live state of the agent on each pane (the activity list lags behind it).
     pub live: std::collections::HashMap<String, String>,
+    /// Why the live agent on a pane waits, when Core said.
+    pub live_wait: std::collections::HashMap<String, Wait>,
     /// The pane last reported as looked at.
     pub seen_pane: Option<String>,
     pub sidebar_sel: usize,
@@ -1023,6 +1071,7 @@ impl PanelsState {
             bg_open: true,
             act_first: [0, 0],
             live: Default::default(),
+            live_wait: Default::default(),
             seen_pane: None,
             sidebar_sel: 0,
             sidebar_first: 0,
@@ -1047,7 +1096,11 @@ impl PanelsState {
     /// The dot of the agent on `pane`: its live state with the unseen flag of the activity list.
     pub(crate) fn dot_for(&self, pane: &str) -> Option<Dot> {
         match self.live.get(pane) {
-            Some(state) => Some(Dot::of(state, self.activity.unseen_pane(pane))),
+            Some(state) => Some(Dot::with_wait(
+                state,
+                self.activity.unseen_pane(pane),
+                self.live_wait.get(pane),
+            )),
             None => self.activity.dot_of_pane(pane),
         }
     }
@@ -1215,125 +1268,12 @@ impl PanelsState {
     }
 }
 
-// ------------------------------------------------------------------- bell
-
-const BELL_ROW: f32 = 46.0;
-const BELL_MAX_ROWS: usize = 8;
-
-/// The dropdown under the bell: its frame and one rect per listed agent.
-pub(super) fn bell_layout(window_width: f32, count: usize) -> (Rect, Vec<Rect>) {
-    let w = 340.0_f32.min((window_width - 16.0).max(0.0));
-    let rows = count.min(BELL_MAX_ROWS);
-    let h = 44.0 + rows.max(1) as f32 * BELL_ROW + 6.0;
-    let x = (window_width - w - 8.0).max(0.0);
-    let y = 46.0;
-    let rects = (0..rows)
-        .map(|i| {
-            [
-                x + 8.0,
-                y + 38.0 + i as f32 * BELL_ROW,
-                w - 16.0,
-                BELL_ROW - 2.0,
-            ]
-        })
-        .collect();
-    ([x, y, w, h], rects)
-}
-
-pub(super) fn draw_bell(
-    scene: &mut UiScene,
-    window_width: f32,
-    items: &[Value],
-    selected: usize,
-    pointer: Point,
-    colors: ChromeColors,
-) {
-    let (frame, rows) = bell_layout(window_width, items.len());
-    shape(scene, frame, 12.0, colors.bar, colors.border);
-    label(
-        scene,
-        [frame[0] + 14.0, frame[1] + 8.0, frame[2] - 28.0, 22.0],
-        "Needs you · every workspace",
-        12.5,
-        colors.text,
-        true,
-    );
-    if items.is_empty() {
-        label(
-            scene,
-            [frame[0] + 14.0, frame[1] + 40.0, frame[2] - 28.0, 22.0],
-            "No agent is waiting or finished",
-            12.0,
-            colors.muted,
-            false,
-        );
-        return;
-    }
-    for (i, (r, item)) in rows.iter().zip(items).enumerate() {
-        if i == selected || contains(*r, pointer) {
-            shape(
-                scene,
-                *r,
-                8.0,
-                colors.surface,
-                if i == selected { colors.accent } else { NONE },
-            );
-        }
-        let state = item["state"].as_str().unwrap_or("unknown");
-        let source = item["source"].as_str().unwrap_or("unknown");
-        shape(
-            scene,
-            [r[0] + 8.0, r[1] + 11.0, 7.0, 7.0],
-            3.5,
-            state_color(state, colors),
-            NONE,
-        );
-        label(
-            scene,
-            [r[0] + 22.0, r[1] + 3.0, r[2] - 100.0, 18.0],
-            &plain(item["agent"].as_str().unwrap_or("agent"), 48),
-            12.5,
-            colors.text,
-            true,
-        );
-        label(
-            scene,
-            [r[0] + 22.0, r[1] + 22.0, r[2] - 30.0, 16.0],
-            &format!(
-                "{} · {}",
-                state_text(state),
-                evidence_text(source).to_lowercase()
-            ),
-            11.0,
-            state_color(state, colors),
-            false,
-        );
-        let age = item["state_secs"].as_u64().map_or(String::new(), age_text);
-        label(
-            scene,
-            [r[0] + r[2] - 70.0, r[1] + 3.0, 62.0, 18.0],
-            &age,
-            10.5,
-            colors.muted,
-            false,
-        );
-    }
-}
-
 /// How long something has been running: "42s", "5m", "2h".
 fn run_text(secs: u64) -> String {
     match secs {
         0..=59 => format!("{secs}s"),
         60..=3599 => format!("{}m", secs / 60),
         _ => format!("{}h", secs / 3600),
-    }
-}
-
-fn age_text(secs: u64) -> String {
-    match secs {
-        0..=59 => format!("{secs}s ago"),
-        60..=3599 => format!("{}m ago", secs / 60),
-        _ => format!("{}h ago", secs / 3600),
     }
 }
 
