@@ -123,6 +123,11 @@ impl WindowGpu {
                 if std::env::var_os("SEYAL_DEBUG_FRAMES").is_some() {
                     eprintln!("frame skipped: surface occluded");
                 }
+                // Uploads queued for this frame and buffers the scene replaced are only released
+                // when the queue is submitted or polled, and an occluded window draws nothing:
+                // without this a covered window grew by tens of MiB for every pane opened.
+                self.painter.queue.submit(std::iter::empty());
+                let _ = self.painter.device().poll(wgpu::PollType::Poll);
                 return Ok(());
             }
             status => return Err(format!("surface unavailable: {status:?}")),
