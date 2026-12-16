@@ -348,3 +348,52 @@ fn a_created_workspace_starts_with_one_terminal() {
     let tabs = active_workspace_tabs(&app.last_layout);
     assert_eq!(tabs.len(), 1);
 }
+
+#[test]
+fn the_palette_offers_the_update_check_and_runs_it_in_term() {
+    let (app, _) = app_with_real_tabs(1);
+    let extras = app.palette_extras();
+    let entry = extras
+        .iter()
+        .find(|e| e["name"] == "update: check for updates")
+        .expect("the update check is in the palette");
+    assert_eq!(entry["run"]["action"], update::ACTION);
+}
+
+#[test]
+fn a_newer_release_stays_on_the_banner_and_an_up_to_date_check_clears_it() {
+    let (mut app, _) = app_with_real_tabs(1);
+    let newer = update::reply(Ok(update::Notice {
+        latest: update::Version::parse("2026.12.20").unwrap(),
+        running: update::Version::parse("2026.12.16"),
+    }));
+    app.after_action(update::ACTION, &newer);
+    let notice = app.update_notice.clone().expect("a banner notice");
+    assert!(notice.contains("2026.12.20") && notice.contains("brew upgrade --cask seyal"));
+    assert_eq!(toast_text(&app), notice);
+
+    let current = update::reply(Ok(update::Notice {
+        latest: update::Version::parse("2026.12.16").unwrap(),
+        running: update::Version::parse("2026.12.16"),
+    }));
+    app.after_action(update::ACTION, &current);
+    assert_eq!(app.update_notice, None);
+    assert_eq!(toast_text(&app), "Seyal 2026.12.16 is up to date");
+}
+
+#[test]
+fn a_failed_check_is_a_toast_and_leaves_an_earlier_offer_alone() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.update_notice = Some("old".into());
+    let failed = update::reply(Err(update::Error::Timeout));
+    assert_eq!(failed["error"]["code"], "update_check_failed");
+    app.after_action(update::ACTION, &failed);
+    assert_eq!(
+        toast_text(&app),
+        "Update check failed: the release server did not answer in time"
+    );
+    assert_eq!(
+        app.update_notice, None,
+        "a stale offer is not kept after a failed check"
+    );
+}

@@ -158,6 +158,10 @@ impl App {
     /// Closing works like a document app: the last pane of a tab closes the tab, and closing the
     /// last tab closes the window. The service and its shells keep running either way.
     pub(super) fn after_action(&mut self, name: &str, value: &Value) {
+        if name == update::ACTION {
+            self.update_checked(value);
+            return;
+        }
         // A new workspace starts with one terminal, like a new window would.
         if name == "workspace.create"
             && let Some(workspace) = value["workspace"].as_str()

@@ -452,7 +452,10 @@ impl App {
             } else if self.window_mode {
                 Some("Window mode · HJKL focus · D/S split · Esc exit")
             } else {
-                self.layout_notice.as_deref().or_else(|| self.health.text())
+                self.layout_notice
+                    .as_deref()
+                    .or_else(|| self.health.text())
+                    .or(self.update_notice.as_deref())
             }
         });
         if let Some(message) = banner {

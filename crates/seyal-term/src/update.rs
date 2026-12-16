@@ -8,7 +8,13 @@ use std::fmt;
 use std::io::Read as _;
 use std::time::Duration;
 
-use serde_json::Value;
+use serde_json::{Value, json};
+
+use super::{App, UserEvent};
+
+/// The action name the palette runs. It is handled here in Term, because Core makes no network
+/// calls; the reply is the same shape a Core action gives (`text`, `newer`, or `error`).
+pub(super) const ACTION: &str = "update.latest";
 
 /// Where the latest release is read from unless `update.release_source` says otherwise.
 pub(super) const DEFAULT_SOURCE: &str =
@@ -55,7 +61,9 @@ impl Version {
         let days = match version.month {
             1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
             4 | 6 | 9 | 11 => 30,
-            2 if version.year % 4 == 0 && (version.year % 100 != 0 || version.year % 400 == 0) => {
+            2 if version.year.is_multiple_of(4)
+                && (!version.year.is_multiple_of(100) || version.year.is_multiple_of(400)) =>
+            {
                 29
             }
             2 => 28,
@@ -189,6 +197,62 @@ pub(super) fn check(
         .and_then(Version::parse)
         .ok_or(Error::Malformed)?;
     Ok(Notice { latest, running })
+}
+
+/// The reply of a finished check, in the shape the window and `--ctl` read.
+pub(super) fn reply(result: Result<Notice, Error>) -> Value {
+    match result {
+        Ok(notice) => json!({"newer": notice.newer(), "text": notice.text()}),
+        Err(error) => {
+            json!({"error": {"code": "update_check_failed", "message": error.to_string()}})
+        }
+    }
+}
+
+impl App {
+    /// Starts a check off the UI thread; the answer arrives as `ActionComplete`.
+    pub(super) fn start_update_check(&mut self) {
+        let source = self.update_source();
+        let Some(proxy) = self.proxy.clone() else {
+            let value = reply(check(&Http, &source, Version::running()));
+            self.after_action(ACTION, &value);
+            return;
+        };
+        self.toast("Checking for updates…");
+        let spawned = std::thread::Builder::new()
+            .name("update-check".into())
+            .spawn(move || {
+                let value = reply(check(&Http, &source, Version::running()));
+                let _ = proxy.send_event(UserEvent::ActionComplete(ACTION.to_owned(), value));
+            });
+        if spawned.is_err() {
+            self.toast("Could not start the update check");
+        }
+    }
+
+    /// `update.release_source`, or the documented default.
+    fn update_source(&self) -> String {
+        self.call("settings.get", json!({"key": "update.release_source"}))["value"]
+            .as_str()
+            .filter(|source| !source.is_empty())
+            .unwrap_or(DEFAULT_SOURCE)
+            .to_owned()
+    }
+
+    /// Shows a finished check: a newer release stays on the banner line, anything else is a toast.
+    pub(super) fn update_checked(&mut self, value: &Value) {
+        // A failed check proves nothing about an offer already shown, so it leaves it.
+        if value["newer"] == true {
+            self.update_notice = value["text"].as_str().map(str::to_owned);
+        } else if value.get("error").is_none() {
+            self.update_notice = None;
+        }
+        match (value["text"].as_str(), value["error"]["message"].as_str()) {
+            (Some(text), _) => self.toast(text),
+            (None, Some(message)) => self.toast(format!("Update check failed: {message}")),
+            _ => {}
+        }
+    }
 }
 
 #[cfg(test)]

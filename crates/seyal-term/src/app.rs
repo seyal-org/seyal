@@ -373,6 +373,8 @@ struct App {
     health_pending: bool,
     /// The layout could not be read: shown on the banner line until a read works.
     layout_notice: Option<String>,
+    /// A newer release is available (set by the update check, shown on the banner line).
+    update_notice: Option<String>,
     pending_announcement: Option<String>,
     query: String,
     preedit: String,
@@ -541,6 +543,7 @@ impl App {
             health: Default::default(),
             health_pending: false,
             layout_notice: None,
+            update_notice: None,
             pending_announcement: None,
             query: String::new(),
             preedit: String::new(),
@@ -586,6 +589,10 @@ impl App {
     fn launch_action(&mut self, name: String, params: Value) {
         if name == "tab.create" {
             self.create_tab(params);
+            return;
+        }
+        if name == update::ACTION {
+            self.start_update_check();
             return;
         }
         let Some(proxy) = self.proxy.clone() else {
