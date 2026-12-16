@@ -542,8 +542,17 @@ impl Toolbar {
                     scene,
                     [x + 11.0, y + h * 0.5 - 3.5, 7.0, 7.0],
                     3.5,
-                    colors.status_color(status),
-                    NONE,
+                    // Background work is a hollow ring: it does not need the person.
+                    if matches!(status, Status::Background(_)) {
+                        NONE
+                    } else {
+                        colors.status_color(status)
+                    },
+                    if matches!(status, Status::Background(_)) {
+                        colors.status_color(status)
+                    } else {
+                        NONE
+                    },
                 );
             }
             // Plain text, with the status dot only when the tab has a verified status.
@@ -990,7 +999,9 @@ pub(super) const STATUS_RING: f32 = 13.0;
 fn status_glyph(status: Status) -> Option<&'static str> {
     match status {
         Status::Working | Status::Running => None,
-        Status::AwaitingInput | Status::Approval => Some("!"),
+        Status::Approval => Some("!"),
+        Status::AwaitingInput => Some("?"),
+        Status::Background(_) => Some("\u{2026}"),
         Status::Succeeded | Status::Completed => Some("\u{2713}"),
         Status::Failed => Some("\u{2715}"),
         Status::Idle => Some("\u{2013}"),
@@ -1012,6 +1023,26 @@ pub(super) fn status_mark(scene: &mut UiScene, rect: Rect, status: Status, color
         color,
     );
     match status_glyph(status) {
+        // Background work: a ring with three small dots, drawn as shapes so they stay centred.
+        Some(_) if matches!(status, Status::Background(_)) => {
+            let dot = 2.0;
+            let gap = 1.6;
+            let left = x + (ring - 3.0 * dot - 2.0 * gap) * 0.5;
+            for i in 0..3 {
+                shape(
+                    scene,
+                    [
+                        left + i as f32 * (dot + gap),
+                        top + (ring - dot) * 0.5,
+                        dot,
+                        dot,
+                    ],
+                    dot * 0.5,
+                    color,
+                    NONE,
+                );
+            }
+        }
         Some(glyph) => scene.text(UiText {
             rect,
             text: glyph.to_owned(),
@@ -1049,6 +1080,7 @@ fn status_chip(
     let top = y + (h - ring) * 0.5;
     status_mark(scene, [x, top, ring, ring], status, colors);
     let word = status.label();
+    let word = word.as_str();
     let word_width = word.chars().count() as f32 * size * 0.62;
     // The word needs a full text row; a shorter one keeps the ring and glyph only.
     if h >= 13.0 && w - ring - 4.0 >= word_width {
@@ -1331,102 +1363,5 @@ mod tests {
 }
 
 #[cfg(test)]
-mod status_chip_tests {
-    use super::*;
-    use seyal_core::runtime::Runtime;
-
-    #[test]
-    fn every_status_has_a_distinct_non_colour_cue() {
-        let all = [
-            Status::Working,
-            Status::AwaitingInput,
-            Status::Succeeded,
-            Status::Failed,
-            Status::Idle,
-        ];
-        let glyphs: Vec<_> = all.iter().map(|s| status_glyph(*s)).collect();
-        for (i, a) in glyphs.iter().enumerate() {
-            for b in &glyphs[i + 1..] {
-                assert_ne!(a, b);
-            }
-        }
-        // Approval reads like awaiting input; running is a solid disc, not a glyph.
-        assert_eq!(
-            status_glyph(Status::Approval),
-            status_glyph(Status::AwaitingInput)
-        );
-        assert_eq!(status_glyph(Status::Running), None);
-        // Working and Running differ by shape: only Running fills the ring.
-        let fills = |status| {
-            let mut scene = UiScene::default();
-            let colors = crate::app::appearance::Appearance::default().colors(true, false);
-            status_chip(&mut scene, [0.0, 0.0, 20.0, 13.0], status, 10.0, colors);
-            // The first shape is the ring: filled for Running, hollow for Working.
-            scene.shapes()[0].fill
-        };
-        assert_ne!(fills(Status::Working), fills(Status::Running));
-    }
-
-    #[test]
-    fn the_chip_fits_small_rows_and_drops_the_word_before_the_mark() {
-        let colors = crate::app::appearance::Appearance::default().colors(true, false);
-        let mut scene = UiScene::default();
-        let narrow = status_chip(
-            &mut scene,
-            [0.0, 0.0, 20.0, 11.0],
-            Status::Failed,
-            10.0,
-            colors,
-        );
-        assert!(narrow <= 20.0);
-        assert!(!scene.texts().iter().any(|t| t.text == "Failed"));
-        let mut wide = UiScene::default();
-        status_chip(
-            &mut wide,
-            [0.0, 0.0, 120.0, 13.0],
-            Status::Failed,
-            10.0,
-            colors,
-        );
-        assert!(wide.texts().iter().any(|t| t.text == "Failed"));
-        // A wide but short row keeps the ring and glyph and drops the clipped word.
-        let mut short = UiScene::default();
-        status_chip(
-            &mut short,
-            [0.0, 0.0, 120.0, 11.0],
-            Status::Failed,
-            10.0,
-            colors,
-        );
-        assert!(!short.texts().iter().any(|t| t.text == "Failed"));
-    }
-
-    #[test]
-    fn the_signal_ring_lies_inside_the_card_and_only_for_full_signals() {
-        let mut app = App::with_runtime(None, Runtime::new());
-        let colors = crate::app::appearance::Appearance::default().colors(true, false);
-        let card = [100.0, 50.0, 200.0, 120.0];
-        let mut count = |signals: PaneSignals, status: Status| {
-            app.appearance.signals = signals;
-            let mut scene = UiScene::default();
-            signal_halo(&mut scene, &app, card, Some(status), colors);
-            scene
-                .shapes()
-                .into_iter()
-                .map(|s| s.rect)
-                .collect::<Vec<_>>()
-        };
-        for signals in [PaneSignals::Classic, PaneSignals::Quiet] {
-            assert!(count(signals, Status::Failed).is_empty());
-        }
-        assert!(count(PaneSignals::Full, Status::Working).is_empty());
-        let rects = count(PaneSignals::Full, Status::Failed);
-        assert_eq!(rects.len(), 1);
-        let [x, y, w, h] = rects[0];
-        assert!(x >= card[0] && y >= card[1], "starts inside the card");
-        assert!(
-            x + w <= card[0] + card[2] && y + h <= card[1] + card[3],
-            "ends inside it"
-        );
-    }
-}
+#[path = "chrome_status_chip_tests.rs"]
+mod status_chip_tests;

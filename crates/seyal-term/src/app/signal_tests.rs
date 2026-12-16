@@ -137,6 +137,19 @@ fn working_header_stays_calm(signals: appearance::PaneSignals) {
             colors.pane_header
         );
     }
+    // Background work does not need the person: no edge or header tint.
+    let background = appearance::Status::Background(Some(2));
+    assert_eq!(
+        colors.pane_edge(Some(background), false, signals),
+        colors.border
+    );
+    assert_eq!(
+        colors.pane_header_fill(Some(background), signals),
+        colors.pane_header
+    );
+    assert!(appearance::Status::Approval.needs_you());
+    assert!(appearance::Status::AwaitingInput.needs_you());
+    assert!(!background.needs_you());
     // Focus is a neutral outline, not a hue.
     assert_eq!(
         colors.pane_edge(Some(appearance::Status::Working), true, signals),
