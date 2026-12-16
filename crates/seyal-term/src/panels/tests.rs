@@ -707,3 +707,81 @@ fn agent_context_never_repeats_a_part() {
     assert_eq!(agent_context(None, Some("api")).as_deref(), Some("api"));
     assert_eq!(agent_context(None, None), None);
 }
+
+#[test]
+fn workspace_dots_show_one_dot_per_distinct_state_and_none_for_idle() {
+    use navigator::dot_states;
+    assert!(dot_states([]).is_empty());
+    assert!(dot_states([Status::Idle, Status::Completed, Status::Succeeded]).is_empty());
+    // Approval folds into needs-you and running into working; order is most urgent first.
+    assert_eq!(
+        dot_states([
+            Status::Working,
+            Status::Approval,
+            Status::Idle,
+            Status::AwaitingInput,
+            Status::Running,
+            Status::Failed,
+        ]),
+        [Status::AwaitingInput, Status::Failed, Status::Working]
+    );
+    assert_eq!(
+        dot_states([Status::Failed, Status::Failed]),
+        [Status::Failed]
+    );
+}
+
+#[test]
+fn activity_sections_become_one_card_each_with_a_gap_between() {
+    let header = |agents| ActLine::Header {
+        agents,
+        count: 1,
+        open: true,
+        alert: 0,
+    };
+    let agent = || ActLine::Agent {
+        name: "a".into(),
+        message: None,
+        dot: Dot::Working,
+        depth: 0,
+        place: None,
+    };
+    let lines = [header(true), agent(), header(false), agent()];
+    let spans: Vec<(usize, Rect)> = (0..4)
+        .map(|i| (i, [0.0, i as f32 * 32.0, 100.0, 30.0]))
+        .collect();
+    let cards = draw::act_cards(&lines, &spans);
+    assert_eq!(cards.len(), 2);
+    assert_eq!(cards[0], [0.0, 0.0, 100.0, 62.0 - 4.0]);
+    assert_eq!(cards[1], [0.0, 64.0, 100.0, 62.0 + 3.0]);
+    assert!(cards[0][1] + cards[0][3] < cards[1][1]);
+}
+
+#[test]
+fn folder_icons_draw_for_both_states_in_the_workspace_colour() {
+    use crate::app::chrome::{Icon, icon};
+    let mut scene = UiScene::default();
+    let colour = [54, 98, 227, 255];
+    for kind in [Icon::FolderClosed, Icon::FolderOpen] {
+        let before = scene.shapes().len();
+        icon(&mut scene, [20.0, 20.0], kind, colour);
+        assert!(scene.shapes().len() > before);
+    }
+    assert!(
+        scene
+            .shapes()
+            .iter()
+            .all(|shape| shape.fill[..3] == colour[..3])
+    );
+}
+
+#[test]
+fn a_short_activity_list_sits_on_the_bottom_edge() {
+    let mut layout = sidebar_layout([0.0, 0.0, 200.0, 600.0], 1, 0);
+    layout.activity = [7.0, 400.0, 186.0, 4.0 * ACT_LINE];
+    let bottom = layout.activity[1] + layout.activity[3];
+    let short = layout.clone().pinned(2);
+    assert_eq!(short.activity[3], 2.0 * ACT_LINE);
+    assert_eq!(short.activity[1] + short.activity[3], bottom);
+    assert_eq!(layout.pinned(9).activity[3], 4.0 * ACT_LINE);
+}

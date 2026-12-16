@@ -69,8 +69,8 @@ second, for at most four panes at once (others show the same marks standing stil
 no pane is in those states. It is off, leaving the static marks, when `term.reduced_motion` or
 `term.animations = false` applies, when the OS asks for reduced motion, or in high contrast. Either way the
 header status is a ring with a glyph (a dot for working, a solid disc for running) and the status word,
-which is dropped in very small panes, so no state is colour alone, and the focused pane has a neutral,
-double-width outline.
+which is dropped in very small panes, so no state is colour alone, and the focused pane has a brighter neutral
+outline of the same single width.
 Use `ui.text_size`, `ui.sidebar_width`, `ui.sidebar_padding`, `ui.sidebar_spacing`, `ui.pane_padding`,
 `ui.pane_gap`, `ui.border_width`, `ui.corner_radius` and `ui.pane_radius` to adjust the interface.
 Use `term.font_size` to size the terminal text. A program can suppress its own ANSI colours when

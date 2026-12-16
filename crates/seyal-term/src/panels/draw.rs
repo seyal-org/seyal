@@ -47,6 +47,30 @@ fn highlight(
     }
 }
 
+/// The soft card behind the selected workspace: a tinted fill with a faint accent edge.
+fn workspace_card(scene: &mut UiScene, rect: Rect, colors: ChromeColors) {
+    let mut edge = colors.accent;
+    edge[3] = edge[3].min(90);
+    shape(
+        scene,
+        rect,
+        colors.metrics.radius + 4.0,
+        colors.workspace_selection,
+        edge,
+    );
+}
+
+/// The filled chip behind the selected tab or pane, a little shorter than its row slot.
+fn child_chip(scene: &mut UiScene, [x, y, w, h]: Rect, colors: ChromeColors) {
+    shape(
+        scene,
+        [x, y + 2.0, w, h - 4.0],
+        colors.metrics.radius + 2.0,
+        colors.selection,
+        NONE,
+    );
+}
+
 fn disclosure(scene: &mut UiScene, x: f32, y: f32, expanded: bool, color: UiColor) {
     let kind = if expanded {
         Icon::ChevronDown
@@ -72,15 +96,15 @@ fn draw_workspace(
     let swatch = workspace
         .color
         .unwrap_or_else(|| colors.workspace_color(workspace.index));
-    if workspace.active {
-        shape(scene, [x + 1.0, y + 5.0, 2.5, h - 10.0], 1.25, swatch, NONE);
-    }
-    shape(
+    icon(
         scene,
-        [x + 10.0, mid - 5.5, 13.0, 11.0],
-        3.0,
+        [x + 17.0, mid],
+        if workspace.expanded {
+            Icon::FolderOpen
+        } else {
+            Icon::FolderClosed
+        },
         swatch,
-        colors.border,
     );
     let layout = workspace_row_layout(
         [x, y, w, title_height],
@@ -97,9 +121,37 @@ fn draw_workspace(
             colors.sidebar_muted,
         );
     }
+    // One dot per distinct state among the panes, ending where the disclosure or count begins. The
+    // overview rows say the state in words instead.
+    let dot_pitch = 10.0;
+    let dots = if overview || !appearance.show_status {
+        &[][..]
+    } else {
+        &workspace.states[..]
+    };
+    let dots_right = if layout.disclosure[2] >= 10.0 {
+        layout.disclosure[0]
+    } else if layout.count[2] > 0.0 {
+        layout.count[0]
+    } else {
+        x + w - 7.0
+    } - 5.0;
+    let mut title = layout.title;
+    let room = (title[2] - 24.0).max(0.0);
+    let shown = dots.len().min((room / dot_pitch) as usize);
+    for (i, status) in dots.iter().take(shown).enumerate() {
+        status_dot(
+            scene,
+            dots_right - 3.5 - (shown - 1 - i) as f32 * dot_pitch,
+            mid,
+            *status,
+            colors,
+        );
+    }
+    title[2] = (title[2] - shown as f32 * dot_pitch).max(0.0);
     name_label(
         scene,
-        layout.title,
+        title,
         &workspace.name,
         title_size,
         colors.sidebar_text,
@@ -288,10 +340,13 @@ pub(in crate::app) fn draw_sidebar(
         let mid = y + h * 0.5;
         match entry {
             NavigatorRow::Workspace(workspace) => {
+                if workspace.active {
+                    workspace_card(scene, r, colors);
+                }
                 highlight(
                     scene,
                     r,
-                    workspace.active,
+                    false,
                     keyed,
                     pointer,
                     colors,
@@ -300,6 +355,11 @@ pub(in crate::app) fn draw_sidebar(
                 draw_workspace(scene, r, workspace, state, appearance, colors);
             }
             NavigatorRow::Tab(tab) => {
+                // With panes listed, the focused pane carries the selection; the tab only does
+                // while it is collapsed.
+                if tab.active && !tab.expanded {
+                    child_chip(scene, r, colors);
+                }
                 highlight(scene, r, false, keyed, pointer, colors, colors.surface);
                 if state.tree_depth == TreeDepth::Panes {
                     disclosure(
@@ -324,7 +384,11 @@ pub(in crate::app) fn draw_sidebar(
                     [x + 36.0, y, w - 49.0 - inset, h],
                     &tab.title,
                     text_size + 1.0,
-                    colors.sidebar_text,
+                    if tab.active {
+                        colors.sidebar_text
+                    } else {
+                        colors.sidebar_muted
+                    },
                     tab.active,
                 );
                 trailing_count(scene, r, &count, colors, inset);
@@ -333,6 +397,9 @@ pub(in crate::app) fn draw_sidebar(
                 }
             }
             NavigatorRow::Pane(pane) => {
+                if pane.focused {
+                    child_chip(scene, r, colors);
+                }
                 highlight(scene, r, false, keyed, pointer, colors, colors.surface);
                 if pane.focused {
                     shape(
@@ -370,7 +437,11 @@ pub(in crate::app) fn draw_sidebar(
                     title_rect,
                     title,
                     text_size,
-                    colors.sidebar_text,
+                    if pane.focused {
+                        colors.sidebar_text
+                    } else {
+                        colors.sidebar_muted
+                    },
                     pane.focused,
                 );
                 if let Some(info) = info {
@@ -389,10 +460,10 @@ pub(in crate::app) fn draw_sidebar(
             }
         }
     }
-    let [ax, ay, aw, ah] = layout.activity;
-    // A thin rule separates the pane list from the activity block.
-    if ah > 0.0 {
-        shape(scene, [ax, ay - 8.0, aw, 1.0], 0.0, colors.border, NONE);
+    // Each section is a rounded, bordered card pinned to the bottom of the sidebar.
+    let spans: Vec<(usize, Rect)> = visible_act_lines(&layout, lines.len()).collect();
+    for card in act_cards(&lines, &spans) {
+        shape(scene, card, 10.0, colors.canvas, colors.border);
     }
     for (i, r) in visible_act_lines(&layout, lines.len()) {
         let line = &lines[i];
@@ -414,7 +485,7 @@ pub(in crate::app) fn draw_sidebar(
             tint[3] = 24;
             shape(
                 scene,
-                r,
+                [x + 3.0, y, w - 6.0, h],
                 7.0,
                 if hot || keyed { colors.surface } else { tint },
                 if keyed { colors.accent } else { NONE },
@@ -430,7 +501,7 @@ pub(in crate::app) fn draw_sidebar(
                 let name = if *agents { "Agents" } else { "Background" };
                 label(
                     scene,
-                    [x + 5.0, y, w - 63.0, h],
+                    [x + 12.0, y, w - 70.0, h],
                     name,
                     14.0,
                     colors.text,
@@ -451,27 +522,25 @@ pub(in crate::app) fn draw_sidebar(
                 if *alert > 0 {
                     label(
                         scene,
-                        [x + 61.0, y, w - 116.0, h],
-                        &format!("{alert} waiting"),
+                        [x + 68.0, y, w - 124.0, h],
+                        &format!("{alert} needs you"),
                         11.0,
-                        colors.text,
+                        colors.status_color(Status::AwaitingInput),
                         true,
                     );
                 }
                 if *count > 0 {
-                    shape(
-                        scene,
-                        [x + w - 52.0, y + 4.0, 24.0, h - 8.0],
-                        8.0,
-                        colors.canvas,
-                        NONE,
-                    );
                     label(
                         scene,
-                        [x + w - 48.0, y, 20.0, h],
+                        [
+                            x + w - 30.0 - 7.0 * count.to_string().len() as f32,
+                            y,
+                            24.0,
+                            h,
+                        ],
                         &count.to_string(),
-                        11.0,
-                        colors.text,
+                        12.0,
+                        colors.sidebar_muted,
                         false,
                     );
                 }
@@ -980,4 +1049,21 @@ pub(super) fn draw_files(
             false,
         );
     }
+}
+
+/// The rectangles of the activity cards: one per section, from its header to the line before the
+/// next header, with a small gap between cards.
+pub(super) fn act_cards(lines: &[ActLine], spans: &[(usize, Rect)]) -> Vec<Rect> {
+    let mut cards: Vec<Rect> = Vec::new();
+    for &(index, rect) in spans {
+        match (&lines[index], cards.last_mut()) {
+            (ActLine::Header { .. }, _) | (_, None) => cards.push(rect),
+            (_, Some(card)) => card[3] = rect[1] + rect[3] - card[1],
+        }
+    }
+    let last = cards.len().saturating_sub(1);
+    for (i, card) in cards.iter_mut().enumerate() {
+        card[3] += if i == last { 3.0 } else { -4.0 };
+    }
+    cards
 }

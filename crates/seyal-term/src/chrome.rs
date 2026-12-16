@@ -97,6 +97,8 @@ pub(super) enum Icon {
     Sidebar,
     Terminal,
     TabLayout,
+    FolderClosed,
+    FolderOpen,
     ChevronRight,
     ChevronDown,
     Attention,
@@ -158,6 +160,16 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
             bar(scene, [-6.0, -5.0, 12.0, 3.2]);
             bar(scene, [-6.0, -0.7, 5.5, 5.7]);
             bar(scene, [0.5, -0.7, 5.5, 5.7]);
+        }
+        Icon::FolderClosed => {
+            shape(scene, [x - 7.5, y - 6.0, 6.5, 4.0], 1.4, color, NONE);
+            shape(scene, [x - 7.5, y - 4.0, 15.0, 10.5], 2.0, color, NONE);
+        }
+        Icon::FolderOpen => {
+            let mut back = color;
+            back[3] = (u16::from(back[3]) * 45 / 100) as u8;
+            shape(scene, [x - 7.5, y - 6.0, 12.5, 11.5], 2.0, back, NONE);
+            shape(scene, [x - 5.0, y - 2.0, 13.0, 8.5], 2.0, color, NONE);
         }
         Icon::Terminal => {
             frame(scene, 14.0, 12.0);
@@ -750,17 +762,17 @@ pub(super) fn card(
     bounds: Rect,
     colors: ChromeColors,
     body: UiColor,
-    edge: Option<(UiColor, f32)>,
+    edge: Option<UiColor>,
 ) {
     if bounds[2] <= 0.0 || bounds[3] <= 0.0 {
         return;
     }
-    let (color, weight) = edge.unwrap_or((colors.border, 1.0));
+    let color = edge.unwrap_or(colors.border);
     scene.shape(UiShape {
         rect: bounds,
         fill: body,
         border: color,
-        border_width: Some(colors.metrics.border * weight),
+        border_width: Some(colors.metrics.border),
         radii: [colors.metrics.pane_radius; 4],
         ..Default::default()
     });
@@ -1165,6 +1177,32 @@ pub(super) fn broadcast_badge(scene: &mut UiScene, header: Rect, colors: ChromeC
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_pane_edge_is_drawn_at_the_one_border_width() {
+        use crate::app::appearance::Appearance;
+        let colors = Appearance::default().colors(true, false);
+        for status in [None, Some(Status::AwaitingInput), Some(Status::Failed)] {
+            for focused in [false, true] {
+                let mut scene = UiScene::default();
+                let edge = colors.pane_edge(status, focused, PaneSignals::Quiet);
+                card(
+                    &mut scene,
+                    [0.0, 0.0, 100.0, 80.0],
+                    colors,
+                    NONE,
+                    Some(edge),
+                );
+                let shapes = scene.shapes();
+                assert_eq!(shapes.len(), 1);
+                assert_eq!(shapes[0].border_width, Some(colors.metrics.border));
+                assert_eq!(shapes[0].border, edge);
+                // Square by default: no clipped corners where panes meet.
+                assert_eq!(shapes[0].radii, [colors.metrics.pane_radius; 4]);
+            }
+        }
+        assert_eq!(colors.metrics.pane_radius, 0.0);
+    }
     use crate::app::scene::Geometry;
 
     #[test]

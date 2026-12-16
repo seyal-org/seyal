@@ -18,6 +18,9 @@ pub(in crate::app) struct WorkspaceRow {
     pub active_tab: Option<String>,
     pub focused_pane: Option<String>,
     pub status: Option<Status>,
+    /// One entry per distinct state among the workspace's panes, most urgent first; see
+    /// [`dot_states`].
+    pub states: Vec<Status>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -30,6 +33,24 @@ pub(in crate::app) struct TabRow {
     pub pane_count: usize,
     pub status: Option<Status>,
     pub persistent_disclosure: bool,
+}
+
+/// The states that earn a dot on a workspace row: needs you, failed, working. Approval counts as
+/// needs you and running as working; idle and finished panes show nothing. Each appears once.
+pub(in crate::app) fn dot_states(statuses: impl IntoIterator<Item = Status>) -> Vec<Status> {
+    let present: Vec<Status> = statuses
+        .into_iter()
+        .filter_map(|status| match status {
+            Status::AwaitingInput | Status::Approval => Some(Status::AwaitingInput),
+            Status::Failed => Some(Status::Failed),
+            Status::Working | Status::Running => Some(Status::Working),
+            _ => None,
+        })
+        .collect();
+    [Status::AwaitingInput, Status::Failed, Status::Working]
+        .into_iter()
+        .filter(|status| present.contains(status))
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -118,6 +139,15 @@ pub(in crate::app) fn navigator_rows(
         .iter()
         .map(|pane| (pane.pane.as_str(), pane))
         .collect();
+    let mut workspace_states: HashMap<&str, Vec<Status>> = HashMap::new();
+    for row in panes {
+        if let Some(status) = row.agent_status() {
+            workspace_states
+                .entry(row.workspace.as_str())
+                .or_default()
+                .push(status);
+        }
+    }
     let mut workspace_statuses = HashMap::new();
     if depth == TreeDepth::Workspaces {
         for row in panes {
@@ -167,6 +197,7 @@ pub(in crate::app) fn navigator_rows(
                 .and_then(|tab| tab["focus"].as_str())
                 .map(str::to_owned),
             status: workspace_statuses.get(id).copied(),
+            states: dot_states(workspace_states.get(id).into_iter().flatten().copied()),
             active_tab: tabs
                 .get(active_tab)
                 .and_then(|tab| tab["id"].as_str())

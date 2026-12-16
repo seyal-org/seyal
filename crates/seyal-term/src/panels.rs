@@ -1190,7 +1190,7 @@ impl PanelsState {
                 *dot = live;
             }
         }
-        (layout, lines, max)
+        (layout.pinned(lines.len()), lines, max)
     }
 
     pub(crate) fn focused_row(&self) -> Option<&PaneRow> {
