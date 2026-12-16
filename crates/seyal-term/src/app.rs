@@ -868,7 +868,7 @@ impl App {
                     )
                 {
                     let title = format!("Agent {name}");
-                    let body = format!("State: {state} ({source})");
+                    let body = agent_ui::notification_body(&state, &source, &agent["wait"]);
                     std::thread::spawn(move || {
                         let _ = notify_rust::Notification::new()
                             .summary(&title)
@@ -1053,6 +1053,7 @@ impl App {
     fn apply_agents(&mut self, handovers: Value, agents: Value) {
         self.agent_status.clear();
         self.panels.live.clear();
+        self.panels.live_wait.clear();
         self.handovers = handovers;
         self.agents = agents;
         for agent in self.agents.as_array().into_iter().flatten() {
@@ -1061,6 +1062,9 @@ impl App {
                     pane.to_owned(),
                     agent["state"].as_str().unwrap_or("unknown").to_owned(),
                 );
+                if let Some(wait) = agent_ui::Wait::parse(&agent["wait"]) {
+                    self.panels.live_wait.insert(pane.to_owned(), wait);
+                }
                 self.agent_status.insert(
                     pane.to_owned(),
                     (

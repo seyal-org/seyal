@@ -161,7 +161,7 @@ fn tabs_are_a_tab_list_with_selection_and_the_pane_states_its_place_focus_zoom_a
             key: "t1".into(),
             label: "work".into(),
             selected: true,
-            status: Some("Awaiting input"),
+            status: Some("Needs input".into()),
         },
         AccessibleTab {
             key: "t2".into(),
@@ -208,7 +208,7 @@ fn tabs_are_a_tab_list_with_selection_and_the_pane_states_its_place_focus_zoom_a
     assert_eq!(
         found,
         [
-            (Role::Tab, "work", Some(true), Some("Awaiting input")),
+            (Role::Tab, "work", Some(true), Some("Needs input")),
             (Role::Tab, "notes", Some(false), None)
         ]
     );

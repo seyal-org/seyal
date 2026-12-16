@@ -77,7 +77,11 @@ pub(crate) fn start(rt: Arc<Runtime>, windows: Arc<Windows>, sink: Sink) {
                     if should_notify(previous.as_deref(), &state, watched) {
                         sink(
                             &format!("Agent {name}"),
-                            &format!("State: {state} ({source})"),
+                            &crate::app::agent_ui::notification_body(
+                                &state,
+                                source,
+                                &agent["wait"],
+                            ),
                         );
                     }
                 }

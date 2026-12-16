@@ -201,7 +201,7 @@ pub(super) fn draw_workspace(
         label(
             scene,
             subtitle,
-            status.label(),
+            &status.label(),
             colors.metrics.text_size - 1.0,
             colors.sidebar_text,
             false,
@@ -239,6 +239,17 @@ pub(super) fn agent_context(workspace: Option<&str>, directory: Option<&str>) ->
 }
 
 fn status_dot(scene: &mut UiScene, x: f32, y: f32, status: Status, colors: ChromeColors) {
+    // Background work is a hollow ring, so it differs from the filled dots without colour.
+    if matches!(status, Status::Background(_)) {
+        shape(
+            scene,
+            [x - 3.5, y - 3.5, 7.0, 7.0],
+            3.5,
+            NONE,
+            colors.status_color(status),
+        );
+        return;
+    }
     shape(
         scene,
         [x - 3.5, y - 3.5, 7.0, 7.0],
@@ -469,13 +480,8 @@ pub(in crate::app) fn draw_sidebar(
         let clickable = line.click().is_some();
         let hot = clickable && contains(r, pointer);
         let keyed = state.focus == Some(PanelFocus::Sidebar) && state.sidebar_sel == count + i;
-        let urgent = matches!(
-            line,
-            ActLine::Agent {
-                dot: Dot::Blocked,
-                ..
-            }
-        );
+        // Approval and input need the person; background work does not, so it never tints a row.
+        let urgent = matches!(line, ActLine::Agent { dot, .. } if dot.needs_you());
         if hot || urgent || keyed {
             // An urgent agent gets a tinted row, not an outline: the outline read as a text field.
             // The status dot and the words on the row carry the state without colour.
@@ -593,7 +599,7 @@ pub(in crate::app) fn draw_sidebar(
                     name,
                     12.0,
                     colors.text,
-                    *dot == Dot::Blocked,
+                    dot.needs_you(),
                 );
                 if word_fits {
                     label(
@@ -601,11 +607,12 @@ pub(in crate::app) fn draw_sidebar(
                         [text[0] + text[2] - word_width, text[1], word_width, text[3]],
                         word,
                         10.5,
-                        match dot {
-                            Dot::Blocked => colors.status_color(Status::AwaitingInput),
-                            _ => colors.sidebar_muted,
+                        if dot.needs_you() {
+                            colors.status_color(Status::AwaitingInput)
+                        } else {
+                            colors.sidebar_muted
                         },
-                        *dot == Dot::Blocked,
+                        dot.needs_you(),
                     );
                 }
                 label(

@@ -5,8 +5,13 @@ use super::gpu::UiColor;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Status {
     Working,
+    /// A question or dialog for the person (`?`).
     AwaitingInput,
+    /// A permission prompt (`!`).
     Approval,
+    /// The turn is over but tasks it started still run; the count is shown when Core gives it.
+    /// It does not need the person.
+    Background(Option<u32>),
     Running,
     Succeeded,
     Completed,
@@ -20,6 +25,7 @@ impl Status {
             "working" => Self::Working,
             "awaiting_input" | "blocked" => Self::AwaitingInput,
             "approval" => Self::Approval,
+            "background" => Self::Background(None),
             "running" => Self::Running,
             "succeeded" => Self::Succeeded,
             "completed" | "done" => Self::Completed,
@@ -29,11 +35,19 @@ impl Status {
         })
     }
 
-    pub(super) fn label(self) -> &'static str {
+    pub(super) fn label(self) -> String {
+        match self {
+            Self::Background(Some(count)) => format!("Waiting on background ({count})"),
+            other => other.word().to_owned(),
+        }
+    }
+
+    fn word(self) -> &'static str {
         match self {
             Self::Working => "Working",
-            Self::AwaitingInput => "Awaiting input",
+            Self::AwaitingInput => "Needs input",
             Self::Approval => "Awaiting approval",
+            Self::Background(_) => "Waiting on background",
             Self::Running => "Running",
             Self::Succeeded => "Succeeded",
             Self::Completed => "Completed",
@@ -42,12 +56,17 @@ impl Status {
         }
     }
 
+    /// Whether the person has to act: an approval or a question. Background work does not.
+    pub(super) fn needs_you(self) -> bool {
+        matches!(self, Self::AwaitingInput | Self::Approval)
+    }
+
     pub(super) fn priority(self) -> u8 {
         match self {
             Self::Failed => 4,
             Self::Approval | Self::AwaitingInput => 3,
             Self::Working => 2,
-            Self::Running | Self::Succeeded => 1,
+            Self::Running | Self::Succeeded | Self::Background(_) => 1,
             Self::Idle | Self::Completed => 0,
         }
     }
@@ -339,7 +358,7 @@ impl ChromeColors {
         signals: PaneSignals,
     ) -> UiColor {
         match status {
-            Some(Status::AwaitingInput | Status::Approval) if signals != PaneSignals::Classic => {
+            Some(status) if status.needs_you() && signals != PaneSignals::Classic => {
                 self.status_color(Status::AwaitingInput)
             }
             Some(Status::Failed) if signals != PaneSignals::Classic => {
@@ -364,13 +383,11 @@ impl ChromeColors {
     /// The pane header fill: tinted toward the state colour for a pane that needs you or failed.
     pub(super) fn pane_header_fill(self, status: Option<Status>, signals: PaneSignals) -> UiColor {
         match status {
-            Some(Status::AwaitingInput | Status::Approval) if signals != PaneSignals::Classic => {
-                tint(
-                    self.pane_header,
-                    self.status_color(Status::AwaitingInput),
-                    16,
-                )
-            }
+            Some(status) if status.needs_you() && signals != PaneSignals::Classic => tint(
+                self.pane_header,
+                self.status_color(Status::AwaitingInput),
+                16,
+            ),
             Some(Status::Failed) if signals != PaneSignals::Classic => {
                 tint(self.pane_header, self.status_color(Status::Failed), 16)
             }
@@ -392,7 +409,7 @@ impl ChromeColors {
             Status::AwaitingInput | Status::Approval => 1,
             Status::Running | Status::Succeeded | Status::Completed => 2,
             Status::Failed => 3,
-            Status::Idle => 4,
+            Status::Idle | Status::Background(_) => 4,
         }]
     }
 }

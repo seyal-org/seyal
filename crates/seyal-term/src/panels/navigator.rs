@@ -35,8 +35,9 @@ pub(in crate::app) struct TabRow {
     pub persistent_disclosure: bool,
 }
 
-/// The states that earn a dot on a workspace row: needs you, failed, working. Approval counts as
-/// needs you and running as working; idle and finished panes show nothing. Each appears once.
+/// The states that earn a dot on a workspace row: needs you, failed, working, background work.
+/// Approval and input count as needs you and running as working; background work is its own
+/// muted dot that does not need you; idle and finished panes show nothing. Each appears once.
 pub(in crate::app) fn dot_states(statuses: impl IntoIterator<Item = Status>) -> Vec<Status> {
     let present: Vec<Status> = statuses
         .into_iter()
@@ -44,13 +45,19 @@ pub(in crate::app) fn dot_states(statuses: impl IntoIterator<Item = Status>) -> 
             Status::AwaitingInput | Status::Approval => Some(Status::AwaitingInput),
             Status::Failed => Some(Status::Failed),
             Status::Working | Status::Running => Some(Status::Working),
+            Status::Background(_) => Some(Status::Background(None)),
             _ => None,
         })
         .collect();
-    [Status::AwaitingInput, Status::Failed, Status::Working]
-        .into_iter()
-        .filter(|status| present.contains(status))
-        .collect()
+    [
+        Status::AwaitingInput,
+        Status::Failed,
+        Status::Working,
+        Status::Background(None),
+    ]
+    .into_iter()
+    .filter(|status| present.contains(status))
+    .collect()
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

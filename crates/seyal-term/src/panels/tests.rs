@@ -519,6 +519,7 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
             process: None,
             status: None,
             status_source: None,
+            wait: None,
         })
         .collect();
     state
@@ -734,6 +735,15 @@ fn workspace_dots_show_one_dot_per_distinct_state_and_none_for_idle() {
         ]),
         [Status::AwaitingInput, Status::Failed, Status::Working]
     );
+    // Background work is its own muted dot, after the states that need you or failed.
+    assert_eq!(
+        dot_states([
+            Status::Background(Some(2)),
+            Status::Background(Some(1)),
+            Status::Approval
+        ]),
+        [Status::AwaitingInput, Status::Background(None)]
+    );
     assert_eq!(
         dot_states([Status::Failed, Status::Failed]),
         [Status::Failed]
@@ -873,4 +883,62 @@ fn a_chevron_is_drawn_only_on_rows_that_have_children() {
         "a workspace with no tabs has no chevron"
     );
     assert!(in_chevron_column(2) > 0, "a workspace with tabs has one");
+}
+
+#[test]
+fn panel_rows_read_approval_input_and_background_and_ignore_unknown_values() {
+    let row = |status: &str, wait: Value| {
+        json!({"rows":[{"pane":"p1","process_status":status,
+            "process_status_source":"agent_report",
+            "agent":{"agent":"a","state":"blocked","wait":wait}}]})
+    };
+    let first = |state: Value| pane_rows(&state).remove(0);
+    let ask = first(row("approval", json!({"kind":"approval","detail":"Bash"})));
+    assert_eq!(ask.agent_status(), Some(Status::Approval));
+    let question = first(row("awaiting_input", json!({"kind":"input"})));
+    assert_eq!(question.agent_status(), Some(Status::AwaitingInput));
+    let background = first(row(
+        "background",
+        json!({"kind":"background","background":{"count":2,"types":["bash"]},"since_ms":60000}),
+    ));
+    assert_eq!(background.agent_status(), Some(Status::Background(Some(2))));
+    assert_eq!(
+        background.process_description(false, true).unwrap()[..32].to_owned(),
+        "Waiting on background (2) since "
+    );
+    // Without a count (older Core, or a guess) the word stands alone.
+    let plain = first(row("background", Value::Null));
+    assert_eq!(plain.agent_status(), Some(Status::Background(None)));
+    assert_eq!(
+        plain.process_description(false, true).as_deref(),
+        Some("Waiting on background (agent report)")
+    );
+    // A status or wait kind from a newer Core shows nothing rather than a wrong state.
+    assert_eq!(first(row("someday", Value::Null)).agent_status(), None);
+    let newer = first(row("awaiting_input", json!({"kind":"someday"})));
+    assert_eq!(newer.wait, None);
+    assert_eq!(newer.agent_status(), Some(Status::AwaitingInput));
+}
+
+#[test]
+fn only_approval_and_input_count_as_needing_you_in_the_agents_card() {
+    let state = parse_activity(&json!({"activity": {"agents": [
+        {"agent":"a","state":"blocked","wait":{"kind":"approval"}},
+        {"agent":"b","state":"blocked","wait":{"kind":"input"}},
+        {"agent":"c","state":"blocked"},
+        {"agent":"d","state":"idle","wait":{"kind":"background","background":{"count":2}}},
+        {"agent":"e","state":"working"},
+    ]}}));
+    assert_eq!(state.blocked, 3);
+    let dots: Vec<_> = state.agents.iter().map(|a| a.dot).collect();
+    assert_eq!(
+        dots,
+        [
+            Dot::Approval,
+            Dot::Blocked,
+            Dot::Blocked,
+            Dot::Background,
+            Dot::Working
+        ]
+    );
 }

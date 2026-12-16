@@ -542,8 +542,17 @@ impl Toolbar {
                     scene,
                     [x + 11.0, y + h * 0.5 - 3.5, 7.0, 7.0],
                     3.5,
-                    colors.status_color(status),
-                    NONE,
+                    // Background work is a hollow ring: it does not need the person.
+                    if matches!(status, Status::Background(_)) {
+                        NONE
+                    } else {
+                        colors.status_color(status)
+                    },
+                    if matches!(status, Status::Background(_)) {
+                        colors.status_color(status)
+                    } else {
+                        NONE
+                    },
                 );
             }
             // Plain text, with the status dot only when the tab has a verified status.
@@ -990,7 +999,9 @@ pub(super) const STATUS_RING: f32 = 13.0;
 fn status_glyph(status: Status) -> Option<&'static str> {
     match status {
         Status::Working | Status::Running => None,
-        Status::AwaitingInput | Status::Approval => Some("!"),
+        Status::Approval => Some("!"),
+        Status::AwaitingInput => Some("?"),
+        Status::Background(_) => Some("\u{2026}"),
         Status::Succeeded | Status::Completed => Some("\u{2713}"),
         Status::Failed => Some("\u{2715}"),
         Status::Idle => Some("\u{2013}"),
@@ -1012,6 +1023,26 @@ pub(super) fn status_mark(scene: &mut UiScene, rect: Rect, status: Status, color
         color,
     );
     match status_glyph(status) {
+        // Background work: a ring with three small dots, drawn as shapes so they stay centred.
+        Some(_) if matches!(status, Status::Background(_)) => {
+            let dot = 2.0;
+            let gap = 1.6;
+            let left = x + (ring - 3.0 * dot - 2.0 * gap) * 0.5;
+            for i in 0..3 {
+                shape(
+                    scene,
+                    [
+                        left + i as f32 * (dot + gap),
+                        top + (ring - dot) * 0.5,
+                        dot,
+                        dot,
+                    ],
+                    dot * 0.5,
+                    color,
+                    NONE,
+                );
+            }
+        }
         Some(glyph) => scene.text(UiText {
             rect,
             text: glyph.to_owned(),
@@ -1049,6 +1080,7 @@ fn status_chip(
     let top = y + (h - ring) * 0.5;
     status_mark(scene, [x, top, ring, ring], status, colors);
     let word = status.label();
+    let word = word.as_str();
     let word_width = word.chars().count() as f32 * size * 0.62;
     // The word needs a full text row; a shorter one keeps the ring and glyph only.
     if h >= 13.0 && w - ring - 4.0 >= word_width {
@@ -1340,6 +1372,8 @@ mod status_chip_tests {
         let all = [
             Status::Working,
             Status::AwaitingInput,
+            Status::Approval,
+            Status::Background(None),
             Status::Succeeded,
             Status::Failed,
             Status::Idle,
@@ -1350,11 +1384,10 @@ mod status_chip_tests {
                 assert_ne!(a, b);
             }
         }
-        // Approval reads like awaiting input; running is a solid disc, not a glyph.
-        assert_eq!(
-            status_glyph(Status::Approval),
-            status_glyph(Status::AwaitingInput)
-        );
+        assert_eq!(status_glyph(Status::Approval), Some("!"));
+        assert_eq!(status_glyph(Status::AwaitingInput), Some("?"));
+        assert_eq!(status_glyph(Status::Background(Some(2))), Some("\u{2026}"));
+        // Running is a solid disc, not a glyph.
         assert_eq!(status_glyph(Status::Running), None);
         // Working and Running differ by shape: only Running fills the ring.
         let fills = |status| {
@@ -1365,6 +1398,53 @@ mod status_chip_tests {
             scene.shapes()[0].fill
         };
         assert_ne!(fills(Status::Working), fills(Status::Running));
+    }
+
+    #[test]
+    fn background_waiting_is_muted_not_amber_and_names_its_count_until_it_is_narrow() {
+        let colors = crate::app::appearance::Appearance::default().colors(true, false);
+        assert_ne!(
+            colors.status_color(Status::Background(None)),
+            colors.status_color(Status::Approval)
+        );
+        assert_eq!(
+            colors.status_color(Status::Background(None)),
+            colors.status_color(Status::Idle)
+        );
+        assert_eq!(
+            colors.status_color(Status::Approval),
+            colors.status_color(Status::AwaitingInput)
+        );
+        let words = |width, status| {
+            let mut scene = UiScene::default();
+            status_chip(&mut scene, [0.0, 0.0, width, 13.0], status, 10.0, colors);
+            scene
+                .texts()
+                .iter()
+                .map(|t| t.text.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            words(200.0, Status::Background(Some(2))),
+            ["Waiting on background (2)"]
+        );
+        assert_eq!(
+            words(200.0, Status::Background(None)),
+            ["Waiting on background"]
+        );
+        assert_eq!(words(200.0, Status::Approval), ["!", "Awaiting approval"]);
+        assert_eq!(words(200.0, Status::AwaitingInput), ["?", "Needs input"]);
+        // Narrow: the word goes, and the ring with its three dots still says it.
+        assert!(words(24.0, Status::Background(Some(2))).is_empty());
+        let mut scene = UiScene::default();
+        status_chip(
+            &mut scene,
+            [0.0, 0.0, 24.0, 13.0],
+            Status::Background(Some(2)),
+            10.0,
+            colors,
+        );
+        assert_eq!(scene.shapes().len(), 4);
     }
 
     #[test]

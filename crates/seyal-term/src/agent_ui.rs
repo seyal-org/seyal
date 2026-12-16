@@ -83,32 +83,140 @@ pub(super) fn shape_params(action: &str, mut params: Value) -> Value {
     params
 }
 
+/// Why an agent waits, as Core's `wait` object says it. A kind this client does not know, or a
+/// `wait` that is missing (an older Core), gives no `Wait`; the plain state still shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum WaitKind {
+    Approval,
+    Input,
+    Background,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Wait {
+    pub kind: WaitKind,
+    /// Tasks still running (background only), when Core says.
+    pub background: Option<u32>,
+    pub detail: Option<String>,
+    /// When the wait began, in seconds since the epoch, when Core says how long ago.
+    pub since_unix: Option<u64>,
+}
+
+impl Wait {
+    pub(super) fn parse(value: &Value) -> Option<Wait> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        Self::parse_at(value, now)
+    }
+
+    pub(super) fn parse_at(value: &Value, now_unix: u64) -> Option<Wait> {
+        let kind = match value["kind"].as_str()? {
+            "approval" => WaitKind::Approval,
+            "input" => WaitKind::Input,
+            "background" => WaitKind::Background,
+            _ => return None,
+        };
+        Some(Wait {
+            kind,
+            background: value["background"]["count"]
+                .as_u64()
+                .map(|n| n.min(u64::from(u32::MAX)) as u32),
+            detail: value["detail"]
+                .as_str()
+                .map(|d| super::panels::plain(d, 120))
+                .filter(|d| !d.is_empty()),
+            since_unix: value["since_ms"]
+                .as_u64()
+                .map(|ms| now_unix.saturating_sub(ms / 1000)),
+        })
+    }
+
+    /// The status a waiting pane shows, with the background count.
+    pub(super) fn status(&self) -> super::appearance::Status {
+        use super::appearance::Status;
+        match self.kind {
+            WaitKind::Approval => Status::Approval,
+            WaitKind::Input => Status::AwaitingInput,
+            WaitKind::Background => Status::Background(self.background),
+        }
+    }
+
+    /// "Awaiting approval (Bash)": what a notification says.
+    pub(super) fn headline(&self) -> String {
+        let mut text = self.status().label();
+        if let Some(detail) = self
+            .detail
+            .as_deref()
+            .filter(|_| self.kind == WaitKind::Approval)
+        {
+            text.push_str(&format!(" ({detail})"));
+        }
+        text
+    }
+}
+
+/// The body of a notification for a new state: the reason for the wait when Core gave one,
+/// otherwise the state word as before.
+pub(crate) fn notification_body(state: &str, source: &str, wait: &Value) -> String {
+    match Wait::parse(wait).filter(|_| state == "blocked") {
+        Some(wait) => format!("{} ({source})", wait.headline()),
+        None => format!("State: {state} ({source})"),
+    }
+}
+
+/// `hh:mm UTC` of a Unix time. UTC because the local zone needs the C library (unsafe), which
+/// this client does not allow; the zone is named so the time is never misread.
+pub(super) fn clock_text(unix: u64) -> String {
+    let minutes = unix / 60 % (24 * 60);
+    format!("{:02}:{:02} UTC", minutes / 60, minutes % 60)
+}
+
 /// How an agent shows in one small dot, the same everywhere (tab, pane header, sidebar):
-/// hollow = idle, filled grey = working, filled red = needs the person, half filled = finished
-/// but not looked at yet, faint = unknown.
+/// hollow = idle, filled grey = working, amber = needs the person (`!` approval, `?` input),
+/// half filled = finished but not looked at yet, a dotted ring = idle with background work,
+/// faint = unknown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Dot {
     Unknown,
     Idle,
+    Background,
     Working,
     Unseen,
+    /// A question or dialog, or a blocked agent that did not say why.
     Blocked,
+    Approval,
 }
 
 impl Dot {
+    #[cfg(test)]
     pub(crate) fn of(state: &str, unseen: bool) -> Dot {
-        match state {
-            "blocked" => Dot::Blocked,
-            "working" => Dot::Working,
-            "idle" | "done" if unseen => Dot::Unseen,
-            "idle" | "done" => Dot::Idle,
+        Self::with_wait(state, unseen, None)
+    }
+
+    /// The dot for `state`, refined by why the agent waits when Core said.
+    pub(crate) fn with_wait(state: &str, unseen: bool, wait: Option<&Wait>) -> Dot {
+        match (state, wait.map(|w| w.kind)) {
+            ("blocked", Some(WaitKind::Approval)) => Dot::Approval,
+            ("blocked", _) => Dot::Blocked,
+            ("idle", Some(WaitKind::Background)) => Dot::Background,
+            ("working", _) => Dot::Working,
+            ("idle" | "done", _) if unseen => Dot::Unseen,
+            ("idle" | "done", _) => Dot::Idle,
             _ => Dot::Unknown,
         }
     }
 
+    /// An approval or a question: the person has to act. Background work does not count.
+    pub(crate) fn needs_you(self) -> bool {
+        matches!(self, Dot::Blocked | Dot::Approval)
+    }
+
     pub(crate) fn word(self) -> &'static str {
         match self {
-            Dot::Blocked => "needs you",
+            Dot::Approval => "needs approval",
+            Dot::Blocked => "needs input",
+            Dot::Background => "background",
             Dot::Unseen => "finished",
             Dot::Working => "working",
             Dot::Idle => "idle",
@@ -127,9 +235,11 @@ impl Ord for Dot {
         let rank = |d: &Dot| match d {
             Dot::Unknown => 0,
             Dot::Idle => 1,
-            Dot::Working => 2,
-            Dot::Unseen => 3,
-            Dot::Blocked => 4,
+            Dot::Background => 2,
+            Dot::Working => 3,
+            Dot::Unseen => 4,
+            Dot::Blocked => 5,
+            Dot::Approval => 6,
         };
         rank(self).cmp(&rank(other))
     }
@@ -140,7 +250,9 @@ impl Ord for Dot {
 pub(super) fn dot_status(dot: Dot) -> Option<super::appearance::Status> {
     use super::appearance::Status;
     match dot {
+        Dot::Approval => Some(Status::Approval),
         Dot::Blocked => Some(Status::AwaitingInput),
+        Dot::Background => Some(Status::Background(None)),
         Dot::Working => Some(Status::Working),
         Dot::Unseen => Some(Status::Completed),
         Dot::Idle => Some(Status::Idle),
@@ -249,6 +361,7 @@ pub(super) fn draw_cards(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::appearance::Status;
 
     #[test]
     fn start_entries_choose_placement_and_anchor() {
@@ -288,6 +401,85 @@ mod tests {
     }
 
     #[test]
+    fn wait_parses_known_kinds_and_ignores_the_rest() {
+        let w = Wait::parse_at(
+            &json!({"kind":"background","source":"reported","background":{"count":3,"types":["bash"]},
+                "since_ms":120_000}),
+            1_000_000,
+        )
+        .unwrap();
+        assert_eq!(w.kind, WaitKind::Background);
+        assert_eq!(w.background, Some(3));
+        assert_eq!(w.since_unix, Some(1_000_000 - 120));
+        assert_eq!(w.status().label(), "Waiting on background (3)");
+        let ask = Wait::parse_at(&json!({"kind":"approval","detail":"Bash"}), 0).unwrap();
+        assert_eq!(ask.headline(), "Awaiting approval (Bash)");
+        // Unknown kinds, a missing object (older Core) and a non-object give nothing.
+        assert_eq!(Wait::parse_at(&json!({"kind":"later"}), 0), None);
+        assert_eq!(Wait::parse_at(&Value::Null, 0), None);
+        assert_eq!(Wait::parse_at(&json!("approval"), 0), None);
+    }
+
+    #[test]
+    fn the_dot_follows_the_wait_and_only_approval_and_input_need_you() {
+        let wait = |kind| Wait::parse_at(&json!({"kind": kind}), 0);
+        assert_eq!(
+            Dot::with_wait("blocked", false, wait("approval").as_ref()),
+            Dot::Approval
+        );
+        assert_eq!(
+            Dot::with_wait("blocked", false, wait("input").as_ref()),
+            Dot::Blocked
+        );
+        // No wait (older Core): the plain state decides.
+        assert_eq!(Dot::with_wait("blocked", false, None), Dot::Blocked);
+        assert_eq!(
+            Dot::with_wait("idle", true, wait("background").as_ref()),
+            Dot::Background
+        );
+        // A wait that does not fit the state is ignored.
+        assert_eq!(
+            Dot::with_wait("working", false, wait("background").as_ref()),
+            Dot::Working
+        );
+        assert!(Dot::Approval.needs_you() && Dot::Blocked.needs_you());
+        assert!(!Dot::Background.needs_you() && !Dot::Working.needs_you());
+        assert_eq!(Dot::Background.word(), "background");
+        assert!(Dot::Approval > Dot::Blocked && Dot::Blocked > Dot::Background);
+        assert_eq!(dot_status(Dot::Background), Some(Status::Background(None)));
+    }
+
+    #[test]
+    fn the_clock_is_hh_mm_utc() {
+        assert_eq!(clock_text(0), "00:00 UTC");
+        assert_eq!(clock_text(1_700_000_000), "22:13 UTC");
+    }
+
+    #[test]
+    fn notifications_say_why_the_agent_waits() {
+        assert_eq!(
+            notification_body(
+                "blocked",
+                "claimed",
+                &json!({"kind":"approval","detail":"Bash"})
+            ),
+            "Awaiting approval (Bash) (claimed)"
+        );
+        assert_eq!(
+            notification_body("blocked", "claimed", &json!({"kind":"input"})),
+            "Needs input (claimed)"
+        );
+        assert_eq!(
+            notification_body("blocked", "observed", &Value::Null),
+            "State: blocked (observed)"
+        );
+        assert_eq!(
+            notification_body("done", "claimed", &json!({"kind":"input"})),
+            "State: done (claimed)"
+        );
+    }
+
+    #[test]
     fn the_palette_entries_name_real_parameters() {
         for e in palette_entries() {
             assert!(e["params"].as_str().unwrap().starts_with('{'));
@@ -305,7 +497,12 @@ mod tests {
             scene
         };
         let glyph = |dot| draw(dot).texts().first().map(|t| t.text.clone());
-        assert_eq!(glyph(Dot::Blocked).as_deref(), Some("!"));
+        assert_eq!(glyph(Dot::Approval).as_deref(), Some("!"));
+        assert_eq!(glyph(Dot::Blocked).as_deref(), Some("?"));
+        // Background work is a ring with three dots, drawn rather than typed.
+        let background = draw(Dot::Background);
+        assert!(background.texts().is_empty());
+        assert_eq!(background.shapes().len(), 4);
         assert_eq!(glyph(Dot::Unseen).as_deref(), Some("\u{2713}"));
         assert_eq!(glyph(Dot::Idle).as_deref(), Some("\u{2013}"));
         // Working is a ring with a dot, drawn rather than typed.

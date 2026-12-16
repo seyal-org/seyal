@@ -1374,10 +1374,11 @@ fn draw_agent(scene: &mut UiScene, rect: UiRect, agent: &Value, state: &str, col
         false,
     );
 
-    let fallback = match state {
-        "blocked" => "Waiting for input",
-        "working" => "Working",
-        _ => "Finished",
+    let fallback = match (state, super::agent_ui::Wait::parse(&agent["wait"])) {
+        ("blocked", Some(wait)) => wait.headline(),
+        ("blocked", None) => "Waiting for input".to_owned(),
+        ("working", _) => "Working".to_owned(),
+        _ => "Finished".to_owned(),
     };
     let detail = agent["message"]
         .as_str()
@@ -1387,7 +1388,7 @@ fn draw_agent(scene: &mut UiScene, rect: UiRect, agent: &Value, state: &str, col
                 .flatten()
         })
         .filter(|detail| !detail.is_empty())
-        .unwrap_or(fallback);
+        .unwrap_or(&fallback);
     text(
         scene,
         [x, y + 51.0, w, 20.0],
