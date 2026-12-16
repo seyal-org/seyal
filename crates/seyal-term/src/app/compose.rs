@@ -160,7 +160,6 @@ impl App {
             let process = metadata.and_then(|row| row.process.as_deref());
             let status = metadata.and_then(panels::PaneRow::agent_status);
             let edge_status = status.filter(|_| self.appearance.show_status);
-            chrome::signal_halo(&mut underlay, self, pane.card, edge_status, colors);
             chrome::card(
                 &mut underlay,
                 pane.card,
@@ -218,6 +217,7 @@ impl App {
                 },
                 colors,
             );
+            chrome::signal_halo(&mut underlay, self, pane.card, edge_status, colors);
             if self.appearance.show_header && self.broadcasting(&view.pane) {
                 chrome::broadcast_badge(&mut underlay, pane.header, colors);
             }

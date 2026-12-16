@@ -63,7 +63,7 @@ and process icon visibility.
 The command palette has **Pane Signals: Quiet**, **Full** and **Classic**. `ui.pane_signals` is `quiet`
 (default), `full` or `classic`. Quiet marks a pane that needs you or failed with a state-coloured edge and
 header tint, and a static top line while an agent works. Classic shows only the header status. Full adds a
-soft halo around those panes. While the window is visible and focused, the halo of a pane that needs you
+soft ring just inside the edge of those panes. While the window is visible and focused, the halo of a pane that needs you
 pulses and a light moves along a working pane's top line. The motion runs on the GPU at about 30 frames a
 second, for at most four panes at once (others show the same marks standing still), and draws no frames when
 no pane is in those states. It is off, leaving the static marks, when `term.reduced_motion` or

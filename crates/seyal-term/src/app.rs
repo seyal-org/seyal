@@ -406,6 +406,7 @@ struct App {
     /// Whether the composed frame holds any motion, so the loop wakes only while it does.
     signal_animating: std::cell::Cell<bool>,
     clock_epoch: Instant,
+    last_signal_frame: Instant,
     transition: Option<(Instant, HashMap<String, [f32; 4]>)>,
     popover_transition: Option<(Instant, bool)>,
     cell_transforms: Vec<[f32; 5]>,
@@ -577,6 +578,7 @@ impl App {
             signal_budget: std::cell::Cell::new(0),
             signal_animating: std::cell::Cell::new(false),
             clock_epoch: Instant::now(),
+            last_signal_frame: Instant::now(),
             transition: None,
             popover_transition: None,
             cell_transforms: Vec::new(),

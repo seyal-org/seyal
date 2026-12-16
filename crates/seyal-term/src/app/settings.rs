@@ -160,8 +160,10 @@ impl App {
     }
 
     /// Seconds on the looping clock the shader reads (period 20 s holds whole signal cycles).
+    /// Zero while no frames are due (for example an unfocused window), so a redraw caused by
+    /// something else does not make the light jump to a new phase.
     pub(super) fn signal_clock(&self) -> f32 {
-        if self.signal_animating.get() {
+        if self.signal_frames_due() {
             self.clock_epoch.elapsed().as_secs_f32() % 20.0
         } else {
             0.0
