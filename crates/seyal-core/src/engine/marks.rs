@@ -130,15 +130,8 @@ pub(crate) fn is_local(host: &str) -> bool {
     if host.is_empty() || host.eq_ignore_ascii_case("localhost") {
         return true;
     }
-    let mut buf = [0u8; 256];
-    // SAFETY: the buffer is valid for its length, and gethostname terminates
-    // the name inside it or fails.
-    let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0;
-    if !ok {
-        return false;
-    }
-    let end = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
-    let local = String::from_utf8_lossy(&buf[..end]);
+    let name = rustix::system::uname();
+    let local = name.nodename().to_string_lossy();
     // macOS reports the short name in some places and the full one in others.
     let short = |h: &str| h.split('.').next().unwrap_or(h).to_ascii_lowercase();
     short(host) == short(&local)

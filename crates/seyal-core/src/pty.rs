@@ -195,33 +195,17 @@ mod adopted {
 
     impl MasterPty for Master {
         fn resize(&self, size: PtySize) -> Result<(), anyhow::Error> {
-            let ws = libc::winsize {
+            let ws = rustix::termios::Winsize {
                 ws_row: size.rows,
                 ws_col: size.cols,
                 ws_xpixel: size.pixel_width,
                 ws_ypixel: size.pixel_height,
             };
-            // SAFETY: valid descriptor owned by `self`; `ws` is a live winsize for the call.
-            let rc = unsafe { libc::ioctl(self.0.as_raw_fd(), libc::TIOCSWINSZ as _, &ws) };
-            if rc == 0 {
-                Ok(())
-            } else {
-                Err(io(Error::last_os_error()))
-            }
+            rustix::termios::tcsetwinsize(&*self.0, ws).map_err(|e| io(Error::from(e)))
         }
 
         fn get_size(&self) -> Result<PtySize, anyhow::Error> {
-            let mut ws = libc::winsize {
-                ws_row: 0,
-                ws_col: 0,
-                ws_xpixel: 0,
-                ws_ypixel: 0,
-            };
-            // SAFETY: valid descriptor; `ws` is writable for the call.
-            let rc = unsafe { libc::ioctl(self.0.as_raw_fd(), libc::TIOCGWINSZ as _, &mut ws) };
-            if rc != 0 {
-                return Err(io(Error::last_os_error()));
-            }
+            let ws = rustix::termios::tcgetwinsize(&*self.0).map_err(|e| io(Error::from(e)))?;
             Ok(PtySize {
                 rows: ws.ws_row,
                 cols: ws.ws_col,
@@ -239,8 +223,7 @@ mod adopted {
         }
 
         fn process_group_leader(&self) -> Option<libc::pid_t> {
-            // SAFETY: tcgetpgrp only reads from a valid descriptor.
-            let g = unsafe { libc::tcgetpgrp(self.0.as_raw_fd()) };
+            let g = rustix::termios::tcgetpgrp(&*self.0).ok()?.as_raw_pid();
             (g > 0).then_some(g)
         }
 
@@ -257,18 +240,13 @@ mod adopted {
     pub(crate) struct Adopted(pub i32);
 
     fn exists(pid: i32) -> bool {
-        // SAFETY: signal 0 only checks existence.
-        unsafe { libc::kill(pid, 0) == 0 }
+        crate::platform::sys::exists(pid)
     }
 
     impl ChildKiller for Adopted {
         fn kill(&mut self) -> IoResult<()> {
-            // SAFETY: signalling a pid we were handed; a stale pid fails with ESRCH.
-            if unsafe { libc::kill(self.0, libc::SIGHUP) } == 0 {
-                Ok(())
-            } else {
-                Err(Error::last_os_error())
-            }
+            // A pid we were handed; a stale one fails with ESRCH.
+            crate::platform::sys::signal(self.0, rustix::process::Signal::HUP)
         }
 
         fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {

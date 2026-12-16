@@ -1652,6 +1652,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases 0.1.1",
  "libc",
+ "memoffset",
 ]
 
 [[package]]
@@ -2718,6 +2719,7 @@ name = "seyal-browser"
 version = "0.1.0"
 dependencies = [
  "libc",
+ "rustix 1.1.6",
  "serde_json",
 ]
 
@@ -2725,7 +2727,7 @@ dependencies = [
 name = "seyal-client"
 version = "0.1.0"
 dependencies = [
- "libc",
+ "nix",
  "serde",
  "serde_json",
  "seyal-protocol",
@@ -2738,9 +2740,11 @@ dependencies = [
  "anyhow",
  "libc",
  "libghostty-vt",
+ "nix",
  "png",
  "portable-pty",
  "regex",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "seyal-browser",
@@ -2770,6 +2774,7 @@ dependencies = [
  "cosmic-text",
  "fontdb",
  "libc",
+ "nix",
  "notify-rust",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",

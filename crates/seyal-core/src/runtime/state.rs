@@ -467,8 +467,7 @@ impl Runtime {
                 v["isolation"]["sandbox"] = crate::security::secure::sandbox_status();
                 v["profiles"] = PROFILES_VIEW.clone();
                 v["server_mode"] = json!({"mode": "per-user",
-                    // SAFETY: getuid has no preconditions.
-                    "owner_uid": unsafe { libc::getuid() },
+                    "owner_uid": crate::platform::sys::uid(),
                     "rejected_peers": crate::peer::rejected_peers(),
                     "note": "one daemon per OS user; other users' connections are refused"});
                 v

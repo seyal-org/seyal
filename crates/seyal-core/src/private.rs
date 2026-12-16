@@ -20,8 +20,7 @@ pub fn create_dir(dir: &Path) -> std::io::Result<()> {
 /// never called on shared locations such as the temp dir).
 pub fn tighten_dir(dir: &Path) -> std::io::Result<()> {
     let m = std::fs::metadata(dir)?;
-    // SAFETY: getuid has no preconditions.
-    if m.is_dir() && m.uid() == unsafe { libc::getuid() } && m.mode() & 0o077 != 0 {
+    if m.is_dir() && m.uid() == crate::platform::sys::uid() && m.mode() & 0o077 != 0 {
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
@@ -344,12 +343,8 @@ fn sweep(dir: &Path, prefix: Option<&std::ffi::OsStr>) -> usize {
 }
 
 fn pid_alive(pid: i32) -> bool {
-    // SAFETY: kill with signal 0 only checks that the process exists (EPERM: it exists, owned by
-    // another user); no memory is involved.
-    unsafe {
-        libc::kill(pid, 0) == 0
-            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-    }
+    // Signal 0 only checks that the process exists (EPERM: it exists, owned by another user).
+    crate::platform::sys::exists_any_owner(pid)
 }
 
 /// Sets `path` aside under a unique `<path>.<tag>-<secs>-<n>` name, never replacing an existing

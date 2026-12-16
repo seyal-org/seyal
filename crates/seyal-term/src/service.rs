@@ -148,10 +148,11 @@ pub(crate) fn run(name: Option<String>) -> Result<(), String> {
 /// Outlives the terminal or window that started it: its own session, and no hangup.
 #[cfg(feature = "embedded")]
 fn detach_from_terminal() {
-    // SAFETY: setsid and signal(SIGHUP, SIG_IGN) take no pointers and have no preconditions; a
-    // failing setsid (already a session leader) is harmless.
+    // A failing setsid (already a session leader) is harmless.
+    let _ = nix::unistd::setsid();
+    // SAFETY: signal(SIGHUP, SIG_IGN) takes no pointers and has no preconditions. The standard
+    // library and `nix` offer no safe way to ignore a signal.
     unsafe {
-        libc::setsid();
         libc::signal(libc::SIGHUP, libc::SIG_IGN);
     }
 }

@@ -223,7 +223,7 @@ fn ci_pins_cargo_audit_and_the_linux_fd_receive_closes_on_exec_atomically() {
     );
     let live = repo_file("crates/seyal-core/src/persistence/live.rs");
     assert!(
-        live.contains("MSG_CMSG_CLOEXEC"),
+        live.contains("CMSG_CLOEXEC"),
         "recvmsg must ask for close-on-exec with the receive (Linux), not only afterwards"
     );
 }

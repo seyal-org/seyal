@@ -187,8 +187,7 @@ impl State {
 }
 
 pub(crate) fn current_uid() -> u32 {
-    // SAFETY: getuid has no preconditions and cannot fail.
-    unsafe { libc::getuid() }
+    crate::platform::sys::uid()
 }
 
 impl Drop for State {
