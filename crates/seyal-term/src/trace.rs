@@ -19,7 +19,7 @@ use std::{
     io::{BufWriter, Write},
     path::{Path, PathBuf},
     sync::{
-        Mutex, OnceLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{Receiver, SyncSender, sync_channel},
     },
@@ -40,7 +40,7 @@ enum Record {
 struct Trace {
     start: Instant,
     tx: SyncSender<(u128, Record)>,
-    dropped: AtomicU64,
+    dropped: Arc<AtomicU64>,
     pending_key: Mutex<Option<Instant>>,
 }
 
@@ -60,10 +60,11 @@ pub(crate) fn init() {
         let path = PathBuf::from(std::env::var_os("SEYAL_PERF_TRACE")?);
         let (file, used) = open(&path)?;
         let (tx, rx) = sync_channel(QUEUE);
+        let dropped = Arc::new(AtomicU64::new(0));
         let trace = Trace {
             start: Instant::now(),
             tx,
-            dropped: AtomicU64::new(0),
+            dropped: dropped.clone(),
             pending_key: Mutex::new(None),
         };
         let epoch_ns = SystemTime::now()
@@ -78,7 +79,7 @@ pub(crate) fn init() {
         ENABLED.store(true, Ordering::Relaxed);
         let spawned = std::thread::Builder::new()
             .name("seyal-trace".into())
-            .spawn(move || writer(file, rx, &header, MAX_BYTES));
+            .spawn(move || writer(file, rx, &header, MAX_BYTES, &dropped));
         if let Err(error) = spawned {
             ENABLED.store(false, Ordering::Relaxed);
             eprintln!("seyal-term: cannot start the perf trace writer for {used:?}: {error}");
@@ -129,7 +130,13 @@ fn line((t_us, record): &(u128, Record)) -> String {
 /// closed queue) drops the receiver and clears `ENABLED`: there is nothing to drain, because the
 /// sender lives in a static and never closes. Senders already past the flag see a disconnected
 /// queue and count a drop; later callers take the disabled path.
-fn writer(file: File, rx: Receiver<(u128, Record)>, header: &str, max_bytes: u64) {
+fn writer(
+    file: File,
+    rx: Receiver<(u128, Record)>,
+    header: &str,
+    max_bytes: u64,
+    dropped: &AtomicU64,
+) {
     struct Disable;
     impl Drop for Disable {
         fn drop(&mut self) {
@@ -164,14 +171,23 @@ fn writer(file: File, rx: Receiver<(u128, Record)>, header: &str, max_bytes: u64
         eprintln!("seyal-term: the perf trace stopped: {error}");
         return;
     }
+    let mut last_t = 0;
     while let Ok(first) = rx.recv() {
         let mut next = Some(first);
         while let Some(item) = next {
+            last_t = item.0;
             if !emit(&line(&item), item.0, &mut out) {
                 let _ = out.flush();
                 return;
             }
             next = rx.try_recv().ok();
+        }
+        // The queue is empty again: say how many records it had to turn away, here on the
+        // writer so the count is never left unwritten at the end of a run.
+        let lost = dropped.swap(0, Ordering::Relaxed);
+        if lost > 0 && !emit(&line(&(last_t, Record::Dropped(lost))), last_t, &mut out) {
+            let _ = out.flush();
+            return;
         }
         if let Err(error) = out.flush() {
             eprintln!("seyal-term: the perf trace stopped: {error}");
@@ -191,12 +207,6 @@ fn active() -> Option<&'static Trace> {
 impl Trace {
     fn send(&self, record: Record) {
         let t_us = self.start.elapsed().as_micros();
-        // A queue that was full leaves a visible gap: report how many records went missing as
-        // soon as there is room again.
-        let lost = self.dropped.swap(0, Ordering::Relaxed);
-        if lost > 0 && self.tx.try_send((t_us, Record::Dropped(lost))).is_err() {
-            self.dropped.fetch_add(lost, Ordering::Relaxed);
-        }
         if self.tx.try_send((t_us, record)).is_err() {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
@@ -279,7 +289,7 @@ mod tests {
             "full queue must not block"
         );
         drop(tx);
-        writer(file, rx, "{}", MAX_BYTES);
+        writer(file, rx, "{}", MAX_BYTES, &AtomicU64::new(0));
         let text = std::fs::read_to_string(&path).expect("read");
         assert_eq!(text.lines().count(), 5);
         let _ = remove_own(&dir);
@@ -309,7 +319,7 @@ mod tests {
         for t in 1..=50 {
             tx.try_send((t, Record::Mark("filler"))).expect("room");
         }
-        let thread = std::thread::spawn(move || writer(file, rx, "{}", 200));
+        let thread = std::thread::spawn(move || writer(file, rx, "{}", 200, &AtomicU64::new(0)));
         thread
             .join()
             .expect("the writer returns without the queue closing");
@@ -324,19 +334,39 @@ mod tests {
         ENABLED.store(true, Ordering::Relaxed);
         tx.try_send((1, Record::Mark("a"))).expect("room");
         let readonly = File::open(&path).expect("open read-only");
-        std::thread::spawn(move || writer(readonly, rx, "{}", MAX_BYTES))
+        std::thread::spawn(move || writer(readonly, rx, "{}", MAX_BYTES, &AtomicU64::new(0)))
             .join()
             .expect("the writer returns after a write error");
         ended(&tx);
-        // Init race: a writer that fails at once cannot be overtaken by the enabling store, since
-        // init stores true before it spawns the thread.
+        // A writer that fails at once (the header cannot be flushed) has already cleared the flag
+        // when its thread ends, and init stores true before it spawns, so the store cannot win.
         let (tx, rx) = sync_channel(QUEUE);
         ENABLED.store(true, Ordering::Relaxed);
         let readonly = File::open(&path).expect("open read-only");
-        std::thread::spawn(move || writer(readonly, rx, "{}", MAX_BYTES))
+        std::thread::spawn(move || writer(readonly, rx, "{}", MAX_BYTES, &AtomicU64::new(0)))
             .join()
             .expect("returns");
         ended(&tx);
+        let _ = remove_own(&dir);
+    }
+
+    #[test]
+    fn drops_reported_after_the_last_record_are_still_written() {
+        let dir = private_dir("late-drops");
+        let path = dir.join("d.jsonl");
+        let (file, _) = open(&path).expect("open");
+        let (tx, rx) = sync_channel(QUEUE);
+        tx.try_send((5, Record::Mark("last"))).expect("room");
+        let dropped = AtomicU64::new(7);
+        drop(tx);
+        writer(file, rx, "{}", MAX_BYTES, &dropped);
+        let text = std::fs::read_to_string(&path).expect("read");
+        let last: serde_json::Value =
+            serde_json::from_str(text.lines().last().expect("a line")).expect("json");
+        assert_eq!(
+            (last["ev"].as_str(), last["count"].as_u64()),
+            (Some("dropped_records"), Some(7))
+        );
         let _ = remove_own(&dir);
     }
 
@@ -363,11 +393,12 @@ mod tests {
         // Build a trace by hand instead of through the process-wide static.
         let (file, _) = open(&dir.join("c.jsonl")).expect("open");
         let (tx, rx) = sync_channel(QUEUE);
-        let thread = std::thread::spawn(move || writer(file, rx, "{}", MAX_BYTES));
+        let thread =
+            std::thread::spawn(move || writer(file, rx, "{}", MAX_BYTES, &AtomicU64::new(0)));
         let trace = Trace {
             start: Instant::now(),
             tx,
-            dropped: AtomicU64::new(0),
+            dropped: Arc::new(AtomicU64::new(0)),
             pending_key: Mutex::new(None),
         };
         let started = Instant::now();

@@ -277,10 +277,13 @@ def window_launch(ctx):
         trace = os.path.join(ctx["env"]["HOME"], f"trace{i}.jsonl")
         env = dict(ctx["env"], SEYAL_PERF_TRACE=trace)
         spawned = time.time_ns()
-        proc = subprocess.Popen([exe, "--local"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        errfile = os.path.join(ctx["env"]["HOME"], f"stderr{i}.txt")
+        with open(errfile, "w") as err:
+            proc = subprocess.Popen([exe, "--local"], env=env, stdout=subprocess.DEVNULL, stderr=err)
         t0 = t1 = 0
         rss = 0.0
         c0 = c1 = 0.0
+        measured = alive_at_end = False
         try:
             deadline = time.time() + 30
             while time.time() < deadline and "first_shell_content" not in read_trace(trace)["events"]:
@@ -291,6 +294,8 @@ def window_launch(ctx):
                 time.sleep(ctx["idle_s"])
                 t1, c1 = time.time_ns(), cpu_seconds(proc.pid)
                 rss = ps_kib(proc.pid) / 1024.0
+                alive_at_end = proc.poll() is None
+                measured = t1 > t0
         finally:
             proc.terminate()
             try:
@@ -302,6 +307,16 @@ def window_launch(ctx):
         problems = list(tr["problems"])
         if "first_shell_content" not in tr["events"]:
             problems.append("no first_shell_content within 30 s")
+        elif not measured:
+            problems.append("first_shell_content arrived too late for an idle measurement")
+        elif not alive_at_end or c1 < c0 or rss <= 0:
+            problems.append("window process exited or could not be sampled during the idle period")
+        try:
+            # The trace cannot record its own write failure; the process says so on stderr.
+            if any("perf trace" in line for line in open(errfile)):
+                problems.append("the trace writer reported a failure on stderr")
+        except OSError:
+            problems.append("stderr not captured")
         if problems:
             invalid.append({"launch": i, "reason": "; ".join(problems)})
             continue
@@ -348,7 +363,8 @@ def read_trace(path):
     except OSError as e:
         out["problems"].append(f"trace unreadable: {e}")
         return out
-    if lines and lines[-1] == "":
+    complete = bool(lines) and lines[-1] == ""
+    if complete:
         lines.pop()
     dropped = occluded = 0
     for n, text in enumerate(lines):
@@ -358,7 +374,7 @@ def read_trace(path):
             if not isinstance(ev, str) or not isinstance(t, int):
                 raise ValueError("fields")
         except (ValueError, KeyError, TypeError):
-            if n != len(lines) - 1:
+            if complete or n != len(lines) - 1:
                 out["problems"].append(f"malformed trace line {n + 1}")
             continue
         if ev == "process_start":
@@ -368,7 +384,7 @@ def read_trace(path):
         elif ev == "present":
             out["present_us"].append(t)
         elif ev == "dropped_records":
-            dropped += int(r.get("count", 0)) or 1
+            dropped += r["count"] if isinstance(r.get("count"), int) and r["count"] > 0 else 1
         elif ev == "trace_capped":
             out["problems"].append("trace reached its size cap")
         elif ev == "surface_occluded":
@@ -416,6 +432,11 @@ def clean_env(priv):
     return env
 
 
+def fixture_identity(bytes_, a):
+    """Everything that changes what a row measures; two results compare only when this matches."""
+    return f"pty_bytes={bytes_};panes={a.panes};samples={a.samples};warmup={a.warmup};idle_s={a.idle_seconds:g};settle_s={a.settle_seconds:g}"
+
+
 def cmd_run(a):
     tree = os.path.abspath(a.tree)
     bytes_ = FIXTURE_BYTES if a.full_fixture else a.pty_bytes
@@ -426,7 +447,7 @@ def cmd_run(a):
     os.makedirs(env["HOME"]); os.makedirs(env["SEYAL_STATE_DIR"])
     ctx = {"bin": os.path.join(tree, "target", "release"), "env": env, "samples": a.samples, "warmup": a.warmup, "pty_bytes": bytes_,
            "panes": [int(x) for x in a.panes.split(",")], "slowdown": a.inject_slowdown, "gpu": None, "idle_s": a.idle_seconds, "settle_s": a.settle_seconds}
-    fixture = f"pty_bytes={bytes_};panes={a.panes};samples={a.samples};warmup={a.warmup};idle_s={a.idle_seconds:g};settle_s={a.settle_seconds:g}"
+    fixture = fixture_identity(bytes_, a)
     results = {}
     try:
         for name in only:
@@ -602,8 +623,13 @@ def selftest():
     check(any("malformed" in p for p in trace_of(ps, '{"ev":"trace_capped"}', '{"t_us":9,"ev":"present"}')["problems"]), "an event without t_us is malformed, not a crash")
     inv = doc(noise(100)); inv["workloads"]["lat"]["invalid_samples"] = [{"launch": 1, "reason": "x"}]
     check("INCOMPLETE" in render_compare(*compare(base, inv), 10.0), "invalid launches are shown in a comparison")
-    check(lat(base, inv)["verdict"] in ("within threshold", "investigate", "improved"), "verdict stays machine-readable")
-    check(compare(doc(noise(1), meta_over={"fixture": "idle_s=8;settle_s=3"}), doc(noise(1), meta_over={"fixture": "idle_s=4;settle_s=3"}))[1], "different idle or settle durations are not comparable")
+    check(lat(base, inv)["invalid_launches"] == (0, 1), "invalid launches are counted per side in the comparison row")
+    ns = argparse.Namespace(panes="1", samples=5, warmup=1, idle_seconds=8.0, settle_seconds=3.0)
+    f0 = fixture_identity(1, ns)
+    check(fixture_identity(1, argparse.Namespace(**{**vars(ns), "idle_seconds": 4.0})) != f0, "idle duration is part of the fixture identity")
+    check(fixture_identity(1, argparse.Namespace(**{**vars(ns), "settle_seconds": 1.0})) != f0, "settle duration is part of the fixture identity")
+    check(any("malformed" in p for p in trace_of(ps, '{"t_us":9,"ev":"present"}', "garbage")["problems"]), "a complete but unparsable last line is a problem")
+    check(any("dropped" in p for p in trace_of(ps, '{"t_us":9,"ev":"dropped_records","count":"x"}')["problems"]), "a bad drop count still counts as dropped, not a crash")
     if fails:
         print("selftest FAILED:\n  " + "\n  ".join(fails), file=sys.stderr)
         return 1
