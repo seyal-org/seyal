@@ -24,23 +24,18 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 #[test]
-fn a_foreground_process_with_an_agent_name_is_detected_and_dropped_when_it_ends() {
+fn an_agent_started_through_a_link_is_detected_by_its_link_name_and_dropped_with_its_session() {
     let rt = Runtime::new();
-    // `sleep` stands in for an agent program: the kind's process names are data.
-    rt.x_inner(|i| {
-        i.manifest
-            .active
-            .manifest
-            .kinds
-            .get_mut("claude")
-            .expect("claude kind")
-            .process_names
-            .push("sleep".into());
-    });
+    // The agent is started through a link, the way installers lay out their launchers: the real
+    // file is called `sleep`, the name it is run under is `claude`.
+    let dir = crate::test_support::unique_dir("autodetect-link");
+    std::fs::create_dir_all(&dir).unwrap();
+    let link = dir.join("claude");
+    std::os::unix::fs::symlink("/bin/sleep", &link).unwrap();
     let sid = rt
         .call(
             "session.create",
-            json!({"argv": ["/bin/sleep", "30"], "cols": 80, "rows": 24}),
+            json!({"argv": [link.to_str().unwrap(), "30"], "cols": 80, "rows": 24}),
         )
         .expect("session")["session"]
         .as_str()
@@ -56,4 +51,5 @@ fn a_foreground_process_with_an_agent_name_is_detected_and_dropped_when_it_ends(
         rt.observed_agents.locked().is_empty()
     });
     let _ = rt.shutdown(Duration::from_secs(5));
+    let _ = crate::test_support::remove_own(&dir);
 }

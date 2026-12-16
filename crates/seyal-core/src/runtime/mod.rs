@@ -953,11 +953,12 @@ impl Runtime {
         for sid in sessions {
             if let Ok(s) = self.get(&sid) {
                 let (_, fg_pid) = s.pids();
-                // The foreground process group's leader, asked of the kernel: no `ps`, no process table.
+                // The foreground process group's leader and the name it runs under, asked of the kernel: no
+                // `ps`, no process table. A link's name counts, as it did for `ps`.
                 if let Some(fg) = fg_pid
                     && let Some(comm) = u32::try_from(fg)
                         .ok()
-                        .and_then(|pid| crate::platform::process::foreground_executable(pid, pid))
+                        .and_then(|pid| crate::platform::process::foreground_invoked_name(pid, pid))
                 {
                     let proc_name = crate::agents::discover::base(&comm);
                     for (kind, km) in &manifest.manifest.kinds {
