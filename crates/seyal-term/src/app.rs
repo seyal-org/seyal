@@ -24,6 +24,9 @@ mod commands;
 mod compat_tests;
 #[path = "app/compose.rs"]
 mod compose;
+#[cfg(test)]
+#[path = "app/compose_tests.rs"]
+mod compose_tests;
 #[path = "confirm.rs"]
 mod confirm;
 #[path = "damage.rs"]

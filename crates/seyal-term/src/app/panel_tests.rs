@@ -20,6 +20,11 @@ fn panel_app(splits: usize) -> App {
     app
 }
 
+/// A closed popover animates out for 150 ms; until the event loop ends that it is "closing".
+fn closed_or_closing(app: &App) -> bool {
+    app.overlay == Overlay::None || app.popover_transition.is_some_and(|(_, opening)| !opening)
+}
+
 fn key(app: &mut App, named: NamedKey) -> bool {
     app.panel_key(&WinitKey::Named(named))
 }
@@ -54,23 +59,29 @@ fn sidebar_keys_move_the_selection_and_enter_focuses_the_row() {
     assert!(key(&mut app, NamedKey::ArrowDown));
     assert!(key(&mut app, NamedKey::ArrowDown));
     assert_eq!(app.panels.sidebar_sel, 2);
+    // Below the pane rows the selection may continue into activity lines, then it stops.
+    for _ in 0..10 {
+        key(&mut app, NamedKey::ArrowDown);
+    }
+    let last = app.panels.sidebar_sel;
+    assert!(last >= 2, "the selection reaches the last pane row");
     key(&mut app, NamedKey::ArrowDown);
     assert_eq!(
-        app.panels.sidebar_sel, 2,
-        "the selection stops at the last row"
+        app.panels.sidebar_sel, last,
+        "the selection stops at the end"
     );
     key(&mut app, NamedKey::ArrowUp);
-    assert_eq!(app.panels.sidebar_sel, 1);
+    assert_eq!(app.panels.sidebar_sel, last - 1);
     key(&mut app, NamedKey::End);
-    assert_eq!(app.panels.sidebar_sel, 2);
+    assert_eq!(app.panels.sidebar_sel, last);
     key(&mut app, NamedKey::Home);
     assert_eq!(app.panels.sidebar_sel, 0);
     // Keys the sidebar does not use are left for the terminal.
     assert!(!key(&mut app, NamedKey::F5));
     assert!(!app.panel_key(&WinitKey::Character("x".into())));
 
-    key(&mut app, NamedKey::End);
-    let target = app.panels.rows[2].pane.clone();
+    app.panels.sidebar_sel = 0;
+    let target = app.panels.rows[0].pane.clone();
     assert_ne!(app.focused, target);
     assert!(key(&mut app, NamedKey::Enter));
     assert_eq!(app.focused, target, "Enter focuses the selected pane");
@@ -303,7 +314,15 @@ fn the_bell_lists_blocked_agents_first_and_jumping_focuses_one() {
     app.call("agent.report", json!({"agent":"finished","state":"done"}));
     app.call("agent.report", json!({"agent":"waiting","state":"blocked"}));
     app.refresh_agent_status();
+    // Only panes' agents count towards the badge, plus unanswered requests.
+    for (pane, state) in [("p-a", "blocked"), ("p-b", "done"), ("p-c", "working")] {
+        app.agent_status
+            .insert(pane.into(), ("bot".into(), state.into(), "reported".into()));
+    }
     assert_eq!(app.attention_count(), 2);
+    app.pending_total = 5;
+    assert_eq!(app.attention_count(), 7);
+    app.pending_total = 0;
     let names: Vec<String> = app
         .bell_items()
         .iter()
@@ -325,7 +344,7 @@ fn the_bell_lists_blocked_agents_first_and_jumping_focuses_one() {
     // Enter jumps to the selected agent's pane and closes the list.
     let pane = app.panels.bell[0]["pane"].as_str().map(str::to_owned);
     app.bell_key(&WinitKey::Named(NamedKey::Enter));
-    assert!(app.overlay != Overlay::Bell);
+    assert!(closed_or_closing(&app));
     if let Some(pane) = pane {
         assert_eq!(app.focused, pane);
     }
@@ -334,7 +353,7 @@ fn the_bell_lists_blocked_agents_first_and_jumping_focuses_one() {
     app.bell_activate(4);
     app.open_bell();
     app.bell_key(&WinitKey::Named(NamedKey::Escape));
-    assert!(app.overlay != Overlay::Bell);
+    assert!(closed_or_closing(&app));
 }
 
 #[test]
@@ -371,7 +390,8 @@ fn clicking_the_sidebar_focuses_panes_runs_quick_actions_and_opens_the_workspace
     assert!(app.panel_click_at_pointer());
     assert!(app.overlay == Overlay::Palette);
     assert_eq!(app.query, "workspace");
-    app.set_overlay(Overlay::None);
+    app.overlay = Overlay::None;
+    app.popover_transition = None;
 
     // Blank sidebar space takes the keyboard for the sidebar.
     app.panels.focus = None;
