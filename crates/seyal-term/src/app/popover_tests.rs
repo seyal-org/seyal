@@ -1,0 +1,394 @@
+//! Popover drawing and hit-testing: real windows and overlays in, drawn text and hit rects out.
+
+use super::*;
+use crate::app::ui_tests::app_with_real_tabs;
+use serde_json::json;
+
+fn drawn(app: &App, width: f32, height: f32) -> Vec<String> {
+    let mut scene = UiScene::default();
+    draw_overlay(app, &mut scene, width, height);
+    scene.texts().iter().map(|t| t.text.clone()).collect()
+}
+
+/// The vertical centre of every drawn text equal to `wanted`.
+fn centres(app: &App, wanted: &str) -> Vec<f32> {
+    let mut scene = UiScene::default();
+    draw_overlay(app, &mut scene, 900.0, 600.0);
+    scene
+        .texts()
+        .iter()
+        .filter(|t| t.text == wanted)
+        .map(|t| t.rect[1] + t.rect[3] / 2.0)
+        .collect()
+}
+
+/// Whether some `mark` is drawn on the same line as some `label`.
+fn on_the_same_line(app: &App, label: &str, mark: &str) -> bool {
+    let marks = centres(app, mark);
+    centres(app, label)
+        .iter()
+        .any(|l| marks.iter().any(|m| (l - m).abs() < 4.0))
+}
+
+fn has(texts: &[String], wanted: &str) -> bool {
+    texts.iter().any(|t| t == wanted)
+}
+
+fn bare_app() -> App {
+    App::with_runtime(None, seyal_core::runtime::Runtime::new())
+}
+
+fn actions(names: &[&str]) -> Vec<Value> {
+    names
+        .iter()
+        .map(|n| json!({"name":n,"description":format!("does {n}")}))
+        .collect()
+}
+
+#[test]
+fn nothing_is_drawn_without_an_overlay_or_a_window() {
+    let mut app = bare_app();
+    assert!(drawn(&app, 900.0, 600.0).is_empty());
+    for overlay in [Overlay::Work, Overlay::Find] {
+        app.overlay = overlay;
+        assert!(drawn(&app, 900.0, 600.0).is_empty());
+    }
+    app.overlay = Overlay::Palette;
+    assert!(drawn(&app, 0.0, 600.0).is_empty());
+    assert!(drawn(&app, 900.0, 0.0).is_empty());
+}
+
+#[test]
+fn the_palette_lists_actions_and_marks_the_selected_one() {
+    let mut app = bare_app();
+    app.overlay = Overlay::Palette;
+    app.filtered = actions(&["pane.split", "tab.create", "pane.close"]);
+    app.selected = 1;
+    let texts = drawn(&app, 900.0, 600.0);
+    assert!(has(&texts, "Actions"));
+    for name in ["pane.split", "tab.create", "pane.close", "does tab.create"] {
+        assert!(has(&texts, name), "{name} missing from {texts:?}");
+    }
+    // Only the selected row carries the run hint.
+    assert_eq!(texts.iter().filter(|t| *t == "↵").count(), 1);
+    assert!(on_the_same_line(&app, "tab.create", "↵"));
+    assert!(!on_the_same_line(&app, "pane.split", "↵"));
+    assert!(!on_the_same_line(&app, "pane.close", "↵"));
+    assert!(has(&texts, "↑ ↓  Select     ↵  Run"));
+}
+
+#[test]
+fn an_empty_palette_says_nothing_matches() {
+    let mut app = bare_app();
+    app.overlay = Overlay::Palette;
+    app.query = "zzz".into();
+    let texts = drawn(&app, 900.0, 600.0);
+    assert!(has(&texts, "No matching actions"));
+    assert!(has(&texts, "zzz"));
+}
+
+#[test]
+fn a_long_palette_scrolls_so_the_selected_row_stays_visible() {
+    let mut app = bare_app();
+    app.overlay = Overlay::Palette;
+    let names: Vec<String> = (0..40).map(|i| format!("action.n{i:02}")).collect();
+    app.filtered = actions(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    app.selected = 0;
+    let top = drawn(&app, 900.0, 600.0);
+    assert!(has(&top, "action.n00"));
+    assert!(!has(&top, "action.n39"));
+    app.selected = 39;
+    let bottom = drawn(&app, 900.0, 600.0);
+    assert!(has(&bottom, "action.n39"));
+    assert!(!has(&bottom, "action.n00"));
+    // A short window shows fewer rows than a tall one.
+    app.selected = 0;
+    let short = drawn(&app, 900.0, 260.0)
+        .iter()
+        .filter(|t| t.starts_with("action.n"))
+        .count();
+    let tall = top.iter().filter(|t| t.starts_with("action.n")).count();
+    assert!(
+        short < tall,
+        "{short} rows in a short window, {tall} in a tall one"
+    );
+}
+
+#[test]
+fn the_parameter_prompt_names_the_field_and_marks_optional_ones() {
+    let mut app = bare_app();
+    app.overlay = Overlay::Palette;
+    app.pending_action = Some("pane.split".into());
+    app.param_fields = vec![
+        crate::app::ParamField {
+            name: "dir".into(),
+            optional: false,
+            hint: None,
+        },
+        crate::app::ParamField {
+            name: "cwd".into(),
+            optional: true,
+            hint: Some("path".into()),
+        },
+    ];
+    let texts = drawn(&app, 900.0, 600.0);
+    assert!(has(&texts, "pane.split"));
+    assert!(has(&texts, "dir"));
+    assert!(has(&texts, "↵  Accept"));
+    app.param_index = 1;
+    assert!(has(&drawn(&app, 900.0, 600.0), "cwd (optional) [path]"));
+    app.param_fields.clear();
+    assert!(has(&drawn(&app, 900.0, 600.0), "Parameters"));
+}
+
+#[test]
+fn the_session_switcher_hits_cover_each_tab_and_both_footer_buttons() {
+    let (mut app, tabs) = app_with_real_tabs(3);
+    assert!(session_switcher_hits(&app, 900.0, 600.0).is_empty());
+    app.overlay = Overlay::Sessions;
+    let hits = session_switcher_hits(&app, 900.0, 600.0);
+    let targets: Vec<&SessionTarget> = hits.iter().map(|h| &h.target).collect();
+    for tab in &tabs {
+        assert!(targets.contains(&&SessionTarget::Session(tab.clone())));
+    }
+    assert!(targets.contains(&&SessionTarget::NewSession));
+    assert!(targets.contains(&&SessionTarget::AddRemoteHost));
+    assert_eq!(hits.len(), 5);
+    // Rows are stacked in tab order and never overlap.
+    let rows: Vec<UiRect> = hits.iter().take(3).map(|h| h.rect).collect();
+    assert!(rows.windows(2).all(|w| w[0][1] + w[0][3] <= w[1][1]));
+    // The two buttons sit side by side below the rows.
+    let (new, host) = (hits[3].rect, hits[4].rect);
+    assert!(new[0] + new[2] <= host[0]);
+    assert!(new[1] >= rows[2][1] + rows[2][3]);
+}
+
+#[test]
+fn the_session_switcher_filters_tabs_by_name_and_draws_them() {
+    let (mut app, _) = app_with_real_tabs(3);
+    app.overlay = Overlay::Sessions;
+    let texts = drawn(&app, 900.0, 600.0);
+    for want in [
+        "Switch Session",
+        "t0",
+        "t1",
+        "t2",
+        "New Session",
+        "Add Remote Host…",
+    ] {
+        assert!(has(&texts, want), "{want} missing from {texts:?}");
+    }
+    assert!(has(&texts, "⌘1") && has(&texts, "⌘3"));
+    app.query = "T1".into();
+    assert_eq!(filtered_session_tabs(&app).len(), 1);
+    let texts = drawn(&app, 900.0, 600.0);
+    assert!(has(&texts, "t1") && !has(&texts, "t0"));
+    assert_eq!(session_switcher_hits(&app, 900.0, 600.0).len(), 3);
+    app.query = "nothing-like-it".into();
+    assert!(has(&drawn(&app, 900.0, 600.0), "No matching sessions"));
+}
+
+#[test]
+fn the_session_switcher_marks_the_active_tab_with_a_check() {
+    let (mut app, tabs) = app_with_real_tabs(2);
+    app.overlay = Overlay::Sessions;
+    app.tab = tabs[1].clone();
+    assert_eq!(
+        drawn(&app, 900.0, 600.0)
+            .iter()
+            .filter(|t| *t == "✓")
+            .count(),
+        1
+    );
+    assert!(on_the_same_line(&app, "t1", "✓"));
+    assert!(!on_the_same_line(&app, "t0", "✓"));
+    app.tab = "elsewhere".into();
+    assert!(!has(&drawn(&app, 900.0, 600.0), "✓"));
+}
+
+#[test]
+fn the_attention_popover_shows_each_kind_of_request() {
+    let mut app = bare_app();
+    app.overlay = Overlay::Attention;
+    assert!(has(&drawn(&app, 900.0, 600.0), "No pending requests"));
+
+    app.pending_requests = vec![json!({"id":"r1","kind":"pick","title":"Choose one",
+        "detail":"which branch","options":["main","dev"]})];
+    app.selected = 1;
+    let texts = drawn(&app, 900.0, 600.0);
+    for want in [
+        "Pending Request",
+        "Choose one",
+        "which branch",
+        "main",
+        "dev",
+    ] {
+        assert!(has(&texts, want), "{want} missing from {texts:?}");
+    }
+
+    app.pending_requests = vec![json!({"id":"r2","kind":"prompt","title":"Name it","detail":"d"})];
+    app.attention_query = "typed-answer".into();
+    assert!(has(&drawn(&app, 900.0, 600.0), "typed-answer"));
+
+    app.pending_requests = vec![json!({"id":"r3","kind":"approve","title":"Run tool",
+        "detail":"first line\nsecond line"})];
+    let texts = drawn(&app, 900.0, 600.0);
+    for want in [
+        "Approval Required",
+        "Run tool",
+        "first line",
+        "second line",
+        "Y   Approve",
+        "N   Deny",
+    ] {
+        assert!(has(&texts, want), "{want} missing from {texts:?}");
+    }
+    // Drawing the request in full records it as shown, which starts the approval wait.
+    assert_eq!(
+        app.drawn_approval
+            .borrow()
+            .as_ref()
+            .map(|(id, _)| id.as_str()),
+        Some("r3")
+    );
+}
+
+#[test]
+fn an_approval_too_large_for_the_window_is_refused_not_approvable() {
+    let mut app = bare_app();
+    app.overlay = Overlay::Attention;
+    let detail = "x".repeat(20_000);
+    app.pending_requests = vec![json!({"id":"big","kind":"approve","title":"Big","detail":detail})];
+    let texts = drawn(&app, 900.0, 600.0);
+    assert!(has(&texts, "Request too long to review here"));
+    assert!(has(&texts, "N   Deny"));
+    assert!(!has(&texts, "Y   Approve"));
+    assert!(app.drawn_approval.borrow().is_none());
+    assert!(!approval_review(&json!({"title":"Big","detail":detail}), 900.0, 600.0).reviewable);
+    assert!(approval_review(&json!({"title":"ok","detail":"fine"}), 900.0, 600.0).reviewable);
+}
+
+#[test]
+fn the_confirm_card_shows_its_question_and_buttons() {
+    let (mut app, tabs) = app_with_real_tabs(2);
+    app.confirm_action("tab.close", "tab", &tabs[0]);
+    assert!(app.overlay == Overlay::Confirm);
+    let card = app.confirm.as_ref().expect("card").label.clone();
+    let texts = drawn(&app, 900.0, 600.0);
+    assert!(has(&texts, "Cancel"), "{texts:?}");
+    assert!(has(&texts, &card));
+    assert!(texts.iter().any(|t| t.contains("t0")));
+}
+
+#[test]
+fn the_legacy_lists_show_their_rows_and_empty_states() {
+    let mut app = bare_app();
+    app.overlay = Overlay::Keymap;
+    assert!(has(&drawn(&app, 900.0, 600.0), "No key bindings"));
+    app.key_bindings = vec![
+        json!({"chord":"cmd+t","action":"tab.create","default":true}),
+        json!({"chord":"cmd+x","action":"pane.close","default":false}),
+    ];
+    app.key_conflicts = vec![json!({"action":"pane.close","shadows_global":"quit"})];
+    let texts = drawn(&app, 900.0, 600.0);
+    assert!(has(&texts, "cmd+t → tab.create · default"));
+    assert!(has(&texts, "cmd+x → pane.close · custom"));
+    assert!(has(&texts, "Conflict: pane.close shadows quit"));
+
+    app.overlay = Overlay::Search;
+    assert!(has(&drawn(&app, 900.0, 600.0), "No matching panes"));
+    app.search_results = vec![
+        json!({"kind":"pane","title":"build","pane":"p1","tab_name":"dev","workspace_name":"repo"}),
+    ];
+    let texts = drawn(&app, 900.0, 600.0);
+    assert!(has(&texts, "Search Panes"));
+    assert!(has(&texts, "build · dev · repo"));
+
+    app.overlay = Overlay::Hints;
+    assert!(has(
+        &drawn(&app, 900.0, 600.0),
+        "No visible URLs, paths or hashes"
+    ));
+    app.hint_results = vec![json!({"kind":"url","text":"https://example.com"})];
+    assert!(has(&drawn(&app, 900.0, 600.0), "[url] https://example.com"));
+}
+
+#[test]
+fn the_activity_sidebar_groups_agents_by_state_with_evidence() {
+    let app = bare_app();
+    let mut scene = UiScene::default();
+    draw_activity_sidebar(&app, &mut scene, [0.0, 0.0, 0.0, 0.0], &json!([]));
+    assert!(scene.texts().is_empty());
+
+    draw_activity_sidebar(&app, &mut scene, [0.0, 0.0, 260.0, 700.0], &json!([]));
+    let texts: Vec<String> = scene.texts().iter().map(|t| t.text.clone()).collect();
+    assert!(has(&texts, "Activity") && has(&texts, "No agent activity"));
+
+    let agents = json!([
+        {"agent":"a-blocked","state":"blocked","source":"observed","state_secs":125},
+        {"agent":"a-work","state":"working","source":"claimed","reported_message":"compiling","age_secs":7200},
+        {"agent":"a-done","state":"done","source":"other","message":"all green","host":"box1","age_secs":200000}
+    ]);
+    let mut scene = UiScene::default();
+    draw_activity_sidebar(&app, &mut scene, [0.0, 0.0, 260.0, 700.0], &agents);
+    let texts: Vec<String> = scene.texts().iter().map(|t| t.text.clone()).collect();
+    for want in [
+        "Blocked",
+        "Working",
+        "Done",
+        "a-blocked",
+        "a-work",
+        "a-done",
+        "Observed",
+        "Claimed",
+        "other",
+        "2m",
+        "2h",
+        "2d",
+        "Waiting for input",
+        "compiling",
+        "all green",
+        "box1",
+    ] {
+        assert!(has(&texts, want), "{want} missing from {texts:?}");
+    }
+    assert!(!has(&texts, "No agent activity"));
+    // A claim marked stale does not supply its message.
+    let stale = json!([{"agent":"s","state":"working","source":"claimed",
+        "reported_message":"old news","report":{"stale":true}}]);
+    let mut scene = UiScene::default();
+    draw_activity_sidebar(&app, &mut scene, [0.0, 0.0, 260.0, 700.0], &stale);
+    let texts: Vec<String> = scene.texts().iter().map(|t| t.text.clone()).collect();
+    assert!(!has(&texts, "old news") && has(&texts, "Working"));
+}
+
+#[test]
+fn activity_ages_round_down_to_the_largest_unit() {
+    assert_eq!(activity_age(0), "now");
+    assert_eq!(activity_age(59), "now");
+    assert_eq!(activity_age(60), "1m");
+    assert_eq!(activity_age(3599), "59m");
+    assert_eq!(activity_age(3600), "1h");
+    assert_eq!(activity_age(86399), "23h");
+    assert_eq!(activity_age(86400), "1d");
+}
+
+#[test]
+fn rects_helpers_stay_inside_their_parent_and_never_go_negative() {
+    assert_eq!(
+        inset([0.0, 0.0, 10.0, 10.0], 2.0, 3.0),
+        [2.0, 3.0, 6.0, 4.0]
+    );
+    assert_eq!(inset([0.0, 0.0, 4.0, 4.0], 5.0, 5.0), [5.0, 5.0, 0.0, 0.0]);
+    assert_eq!(
+        column([10.0, 0.0, 50.0, 8.0], 20.0, 100.0),
+        [30.0, 0.0, 30.0, 8.0]
+    );
+    assert_eq!(column([10.0, 0.0, 50.0, 8.0], 60.0, 5.0)[2], 0.0);
+    assert!(nonempty([0.0, 0.0, 1.0, 1.0]) && !nonempty([0.0, 0.0, 0.0, 1.0]));
+    assert_eq!(row_capacity(100.0, 500.0, 9), 0);
+    assert_eq!(row_capacity(10_000.0, 0.0, 9), 9);
+    let panel = Panel::centered(100.0, 100.0, 640.0, 900.0);
+    assert!(panel.rect[0] >= 0.0 && panel.rect[2] <= 100.0 && panel.rect[3] <= 100.0);
+    assert_eq!(panel.band(500.0, 30.0)[3], 0.0);
+}

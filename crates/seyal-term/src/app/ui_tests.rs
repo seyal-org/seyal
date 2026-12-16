@@ -174,7 +174,7 @@ fn keymap_inspection_exposes_effective_bindings_and_conflicts() {
     assert!(conflicts["conflicts"].as_array().is_some());
 }
 
-fn serve_for_window_tests(rt: Arc<Runtime>) -> std::path::PathBuf {
+pub(super) fn serve_for_window_tests(rt: Arc<Runtime>) -> std::path::PathBuf {
     static SERVICES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let dir = crate::test_support::root().join(format!(
         "win{}-{}",
@@ -193,7 +193,7 @@ fn serve_for_window_tests(rt: Arc<Runtime>) -> std::path::PathBuf {
     panic!("service did not start");
 }
 
-fn screen_text_of(app: &App) -> String {
+pub(super) fn screen_text_of(app: &App) -> String {
     app.screen
         .as_ref()
         .map(|screen| {
@@ -211,7 +211,7 @@ fn screen_text_of(app: &App) -> String {
         .unwrap_or_default()
 }
 
-fn window_on(sock: &std::path::Path) -> App {
+pub(super) fn window_on(sock: &std::path::Path) -> App {
     static WINDOWS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = WINDOWS.fetch_add(1, Ordering::Relaxed);
     let remote =
@@ -223,7 +223,7 @@ fn window_on(sock: &std::path::Path) -> App {
     app
 }
 
-fn render_until(app: &mut App, marker: &str) {
+pub(super) fn render_until(app: &mut App, marker: &str) {
     let end = Instant::now() + Duration::from_secs(10);
     while Instant::now() < end {
         app.force_dirty = true;
@@ -783,7 +783,7 @@ fn empty_tabs_are_only_reaped_when_another_tab_remains() {
 }
 
 /// A runtime with one workspace and `count` tabs, each with one idle pane.
-fn app_with_real_tabs(count: usize) -> (App, Vec<String>) {
+pub(super) fn app_with_real_tabs(count: usize) -> (App, Vec<String>) {
     let mut app = App::with_runtime(None, Runtime::new());
     let ws = app.call("workspace.create", json!({"name":"W"}))["workspace"]
         .as_str()
