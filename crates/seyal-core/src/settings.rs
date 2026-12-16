@@ -1012,21 +1012,19 @@ impl Runtime {
                         "mcp.grant is the user's opt-in; changing it needs scope approve",
                     ));
                 }
-                let _config_gate = if a.config {
-                    let (section, key) = portable_key(d.key, a.client.as_deref())?;
-                    let gate = crate::userconfig_edit::gate();
-                    crate::runtime::refuse_if_handed_off(&self.settings.locked().store.frozen)?;
-                    self.edit_toml(
-                        section,
-                        &[(key, Some(crate::userconfig_edit::setting_value(&a.value)?))],
-                    )?;
-                    Some(gate)
-                } else {
-                    None
-                };
+                let _config_gate = a.config.then(crate::userconfig_edit::gate);
                 let seq = {
                     let mut s = self.settings.locked();
                     crate::runtime::refuse_if_handed_off(&s.store.frozen)?;
+                    if a.config {
+                        // Portable settings are global. Keep the settings lock through the edit
+                        // so handoff cannot freeze the store before the live value is applied.
+                        let (section, key) = portable_key(d.key, a.client.as_deref())?;
+                        self.edit_toml(
+                            section,
+                            &[(key, Some(crate::userconfig_edit::setting_value(&a.value)?))],
+                        )?;
+                    }
                     match &a.client {
                         Some(c) => {
                             if scope_of(d.key) != "client" {

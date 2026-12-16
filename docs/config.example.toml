@@ -66,8 +66,9 @@ version = 1
 # Colour for verified idle state (an RGB hex colour or empty text)
 # status_idle = "#97a2b6"
 # Pane-header density (one of minimal, compact, detailed)
-# show_pane_header = true
 # pane_header = "minimal"
+# Show the pane header and its controls (true or false)
+# show_pane_header = true
 # Show the working directory in pane details (true or false)
 # show_pane_cwd = true
 # Show the active process name (true or false)
