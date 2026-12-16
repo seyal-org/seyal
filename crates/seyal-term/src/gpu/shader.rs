@@ -17,7 +17,13 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f3
   if ((i.flags & 2147483648u) != 0u) {
     if ((i.flags & 1073741824u) != 0u) { let color = textureSample(color_atlas, atlas_sampler, i.uv); let linear = select(pow((color.rgb + vec3(0.055)) / 1.055, vec3(2.4)), color.rgb / 12.92, color.rgb <= vec3(0.04045)); return vec4(linear, color.a * i.fg.a); }
     let coverage = textureSample(coverage_atlas, atlas_sampler, i.uv).r;
-    return vec4(i.fg.rgb, i.fg.a * coverage);
+    // Blending happens in linear light, which thins dark-on-light text and fattens the reverse.
+    // Remap coverage so the result matches a gamma-2 blend against the likely opposite background.
+    let f = dot(i.fg.rgb, vec3(0.2126, 0.7152, 0.0722));
+    let b = 1.0 - smoothstep(0.1, 0.4, f);
+    let s = mix(sqrt(b), sqrt(f), coverage);
+    let alpha = clamp((s * s - b) / (f - b), 0.0, 1.0);
+    return vec4(i.fg.rgb, i.fg.a * alpha);
   }
   if ((i.flags & 536870912u) != 0u && i.local.x > 0.14 && i.local.x < 0.86 && i.local.y > 0.14 && i.local.y < 0.86) { discard; }
   if ((i.flags & 4u) != 0u && i.local.y > 0.90) { return i.fg; }
