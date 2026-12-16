@@ -87,59 +87,6 @@ fn full_executable_name(pid: u32) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The name the foreground group leader was started under, as `ps` reports it: for a program run
-/// through a symlink (`~/.local/bin/claude -> .../versions/1.2.3`) that is the link's name, not the
-/// file it points at. Agent detection matches on this; [`foreground_executable`] is the fallback.
-#[cfg(target_os = "macos")]
-pub(crate) fn foreground_invoked_name(pid: u32, group: u32) -> Option<String> {
-    let info = process_info::<{ size_of::<libc::proc_bsdinfo>() }>(pid, libc::PROC_PIDTBSDINFO)?;
-    let offset = offset_of!(libc::proc_bsdinfo, pbi_pgid);
-    if u32::from_ne_bytes(info[offset..offset + 4].try_into().ok()?) != group {
-        return None;
-    }
-    // KERN_PROCARGS2: argc (4 bytes), then the path the program was executed by, NUL-terminated.
-    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, libc::c_int::try_from(pid).ok()?];
-    let mut buffer = vec![0u8; 256 * 1024];
-    let mut size: libc::size_t = buffer.len();
-    // SAFETY: mib has three entries as declared; buffer is writable for `size` bytes and lives
-    // through the call; sysctl writes at most `size` bytes and updates it.
-    let status = unsafe {
-        libc::sysctl(
-            mib.as_mut_ptr(),
-            3,
-            buffer.as_mut_ptr().cast(),
-            &mut size,
-            std::ptr::null_mut(),
-            0,
-        )
-    };
-    if status != 0 || size <= 4 {
-        return foreground_executable(pid, group);
-    }
-    let path = std::str::from_utf8(buffer[4..size].split(|&byte| byte == 0).next()?).ok()?;
-    let invoked = path.rsplit('/').next().filter(|name| !name.is_empty())?;
-    Some(invoked.to_owned())
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn foreground_invoked_name(pid: u32, group: u32) -> Option<String> {
-    // `comm` is the name the program runs under (the one `ps` shows); a program that renames
-    // itself, or runs through a link, keeps that name where `exe` points at the real file.
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let (_, fields) = stat.rsplit_once(") ")?;
-    if fields.split_whitespace().nth(2)?.parse::<u32>().ok()? != group {
-        return None;
-    }
-    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
-    let comm = comm.trim_end_matches('\n');
-    (!comm.is_empty()).then(|| comm.to_owned())
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-pub(crate) fn foreground_invoked_name(_pid: u32, _group: u32) -> Option<String> {
-    None
-}
-
 #[cfg(target_os = "linux")]
 pub(crate) fn foreground_executable(pid: u32, group: u32) -> Option<String> {
     // The command in parentheses may contain spaces or parentheses. State, parent PID and

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::Runtime;
+use crate::agents::discover::COMM_READS;
 use crate::sync::LockExt;
 
 fn sweep(rt: &Runtime) {
@@ -45,6 +46,12 @@ fn an_agent_started_through_a_link_is_detected_by_its_link_name_and_dropped_with
         sweep(&rt);
         rt.observed_agents.locked().contains_key(&sid)
     });
+    // The same foreground program on the next sweeps costs no more forks.
+    let reads = COMM_READS.with(|n| n.get());
+    for _ in 0..3 {
+        sweep(&rt);
+    }
+    assert_eq!(COMM_READS.with(|n| n.get()), reads, "an unchanged foreground program is not looked up again");
     rt.call("session.close", json!({"session": sid})).ok();
     wait_until("the record goes with the process", || {
         sweep(&rt);

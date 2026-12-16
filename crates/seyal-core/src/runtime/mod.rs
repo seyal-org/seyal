@@ -152,6 +152,9 @@ pub struct Runtime {
     pub(crate) screens: crate::screen_sync::ScreenSync,
     pub(crate) browsers: crate::browser::Browsers,
     last_auto_detect: Mutex<Instant>,
+    /// Per session: the foreground process group, its executable as the kernel reports it, and the
+    /// name `ps` gave it. Reading the name forks `ps`, so it is read again only when the first two change.
+    detect_names: Mutex<HashMap<String, (i32, String, String)>>,
     observed_agents: Mutex<std::collections::HashMap<String, String>>,
 }
 
@@ -428,6 +431,7 @@ impl Runtime {
             screens: Default::default(),
             browsers: Default::default(),
             last_auto_detect: Mutex::new(Instant::now()),
+            detect_names: Mutex::new(HashMap::new()),
             observed_agents: Mutex::new(HashMap::new()),
         });
         {
@@ -924,6 +928,23 @@ impl Runtime {
         }
     }
 
+    /// The name the session's foreground process runs under (`ps comm`), read through a cache.
+    fn foreground_name(&self, sid: &str, fg: i32) -> Option<String> {
+        let pid = u32::try_from(fg).ok()?;
+        let exe = crate::platform::process::foreground_executable(pid, pid)?;
+        if let Some((cached_fg, cached_exe, name)) = self.detect_names.locked().get(sid)
+            && *cached_fg == fg
+            && *cached_exe == exe
+        {
+            return Some(name.clone());
+        }
+        let name = crate::agents::discover::process_comm(fg)?;
+        self.detect_names
+            .locked()
+            .insert(sid.to_string(), (fg, exe, name.clone()));
+        Some(name)
+    }
+
     /// Supervisor tick: auto-detect agents from foreground processes and create records.
     pub(crate) fn sweep_auto_detect(&self) {
         let enabled = self
@@ -949,16 +970,17 @@ impl Runtime {
         let manifest = self.x_inner(|i| i.manifest.active.clone());
         let sessions: Vec<String> = self.sessions.locked().keys().cloned().collect();
         let mut detected: HashMap<String, String> = HashMap::new();
+        let live: std::collections::HashSet<String> = sessions.iter().cloned().collect();
 
         for sid in sessions {
             if let Ok(s) = self.get(&sid) {
                 let (_, fg_pid) = s.pids();
-                // The foreground process group's leader and the name it runs under, asked of the kernel: no
-                // `ps`, no process table. A link's name counts, as it did for `ps`.
+                // The foreground group's leader. The kernel names its executable without a fork; the
+                // name it runs under (a launcher link's name, which `ps` reports) costs one targeted
+                // `ps`, asked only when the leader or its executable changed since the last sweep:
+                // an idle shell at its prompt never forks anything.
                 if let Some(fg) = fg_pid
-                    && let Some(comm) = u32::try_from(fg)
-                        .ok()
-                        .and_then(|pid| crate::platform::process::foreground_invoked_name(pid, pid))
+                    && let Some(comm) = self.foreground_name(&sid, fg)
                 {
                     let proc_name = crate::agents::discover::base(&comm);
                     for (kind, km) in &manifest.manifest.kinds {
@@ -1011,6 +1033,7 @@ impl Runtime {
             }
         }
 
+        self.detect_names.locked().retain(|sid, _| live.contains(sid));
         let mut observed = self.observed_agents.locked();
         let prev: Vec<String> = observed.values().cloned().collect();
         let curr: Vec<&String> = detected.values().collect();
