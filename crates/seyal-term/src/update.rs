@@ -260,16 +260,17 @@ pub(super) fn reply(result: Result<Notice, Error>, automatic: bool) -> Value {
 /// printed reply and whether the check succeeded (the exit status).
 pub(super) fn ctl(fetch: &dyn Fetch, params: Option<&str>) -> (Value, bool) {
     let parsed: Result<Value, _> = params.map_or(Ok(json!({})), serde_json::from_str);
+    let invalid = |message: &str| {
+        let error = json!({"code": "invalid_params", "message": message});
+        (json!({"error": error}), false)
+    };
     let source = match &parsed {
-        Ok(value) => value["source"]
-            .as_str()
-            .unwrap_or(DEFAULT_SOURCE)
-            .to_owned(),
-        Err(_) => {
-            let error =
-                json!({"code": "invalid_params", "message": "params must be a JSON object"});
-            return (json!({"error": error}), false);
-        }
+        Ok(Value::Object(params)) => match params.get("source") {
+            None => DEFAULT_SOURCE.to_owned(),
+            Some(Value::String(source)) => source.clone(),
+            Some(_) => return invalid("source must be a string"),
+        },
+        _ => return invalid("params must be a JSON object"),
     };
     let value = reply(check(fetch, &source, Version::running()), false);
     let ok = value.get("error").is_none();
@@ -298,14 +299,16 @@ impl App {
             return;
         };
         if !due(
-            setting(self, "update.last_check").as_str().unwrap_or(""),
+            setting(self, "update.last_check_status")
+                .as_str()
+                .unwrap_or(""),
             today,
         ) {
             return;
         }
         self.call(
             "settings.set",
-            json!({"key": "update.last_check", "value": today.to_string()}),
+            json!({"key": "update.last_check_status", "value": today.to_string()}),
         );
         self.begin_update_check(true);
     }
@@ -553,6 +556,11 @@ mod tests {
         let (value, ok) = ctl(&fake, Some("not json"));
         assert!(!ok);
         assert_eq!(value["error"]["code"], "invalid_params");
+        for bad in ["[]", "7", r#"{"source":5}"#, r#"{"source":null}"#] {
+            let (value, ok) = ctl(&fake, Some(bad));
+            assert!(!ok, "{bad}");
+            assert_eq!(value["error"]["code"], "invalid_params", "{bad}");
+        }
         assert_eq!(
             fake.1.borrow().len(),
             2,

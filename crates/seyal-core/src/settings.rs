@@ -25,6 +25,10 @@ pub struct Def {
     pub description: &'static str,
 }
 
+/// Settings only a person may change: the MCP grant, and the two that let Seyal contact a host on
+/// its own (the update check and where it asks). A caller without `approve` cannot set them.
+const CONSENT_KEYS: [&str; 3] = ["mcp.grant", "update.auto_check", "update.release_source"];
+
 pub const DEFS: &[Def] = &[
     Def {
         key: "confirm.pane",
@@ -477,10 +481,10 @@ pub const DEFS: &[Def] = &[
         description: "https address of the latest-release document the update check reads. Empty uses the project's GitHub releases (see docs/config.md)",
     },
     Def {
-        key: "update.last_check",
+        key: "update.last_check_status",
         kind: Kind::Text,
         default: || json!(""),
-        description: "UTC date (YYYY.MM.DD) of the latest automatic update check; it keeps the check to once a day",
+        description: "UTC date (YYYY.MM.DD) of the latest automatic update check; it keeps the check to once a day (a record, not a preference)",
     },
     Def {
         key: "browser.executable",
@@ -1024,10 +1028,10 @@ impl Runtime {
                 validate(d, &a.value).map_err(|e| err("invalid_params", e))?;
                 // Consent switches are a person's: a caller without `approve` (every profile and
                 // token) cannot turn one on, whatever else it may do to settings.
-                if d.key == "mcp.grant" && !crate::access::current().has("approve") {
+                if CONSENT_KEYS.contains(&d.key) && !crate::access::current().has("approve") {
                     return Err(err(
                         "denied",
-                        "mcp.grant is the user's opt-in; changing it needs scope approve",
+                        format!("{} is the user's opt-in; changing it needs scope approve", d.key),
                     ));
                 }
                 let _config_gate = a.config.then(crate::userconfig_edit::gate);

@@ -443,7 +443,7 @@ fn the_automatic_check_stays_off_until_the_setting_is_on() {
     );
     app.start_automatic_update_check();
     assert_eq!(
-        app.call("settings.get", json!({"key":"update.last_check"}))["value"],
+        app.call("settings.get", json!({"key":"update.last_check_status"}))["value"],
         "",
         "nothing ran, so no day was recorded"
     );

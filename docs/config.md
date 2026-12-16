@@ -86,7 +86,7 @@ The Codex event names are unverified against a live Codex.
 no identifier beyond the User-Agent `seyal-update-check`, a 10 s limit and a 256 KiB cap, over https only. It runs only
 when you ask (palette: *update: check for updates*, or `seyal-term --ctl update.latest ['{"source":"https://…"}']`, which
 prints the reply and exits 2 on failure) or, once you set `update.auto_check = true` (default `false`), at most once a day
-on start (`update.last_check` holds the UTC date; it lives in the settings store, not in `config.toml`). `update.release_source`
+on start (`update.last_check_status` holds the UTC date; it lives in the settings store, not in `config.toml`). `update.release_source`
 replaces the default `https://api.github.com/repos/seyal-org/seyal/releases/latest`; the `--ctl` form takes its source from
 its own argument, since it starts no runtime. The notice shows only a tag that parsed as a calendar date, and says to run
 `brew upgrade --cask seyal`: Homebrew stays the installer, nothing is downloaded or installed. A newer release stays on the

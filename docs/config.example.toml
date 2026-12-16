@@ -185,8 +185,6 @@ version = 1
 # auto_check = false
 # https address of the latest-release document the update check reads. Empty uses the project's GitHub releases (see docs/config.md) (text)
 # release_source = ""
-# UTC date (YYYY.MM.DD) of the latest automatic update check; it keeps the check to once a day (text)
-# last_check = ""
 
 [browser]
 # Browser the agent browser runs: a program name on PATH or a full path to any Chromium-family browser. Empty finds one (see docs/config.md) (text)
