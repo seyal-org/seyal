@@ -535,14 +535,8 @@ impl Toolbar {
                     if drop { colors.accent } else { NONE },
                 );
             }
-            let border = colors.workspace_border(workspace_color, active);
-            let [edge, thickness] = if active {
-                [y, (colors.metrics.border * 2.0).min(h)]
-            } else {
-                let thickness = colors.metrics.border.min(h);
-                [y + h - thickness, thickness]
-            };
-            shape(scene, [x, edge, w, thickness], 0.0, border, NONE);
+            let (stripe, stripe_color) = tab_stripe(*rect, active, workspace_color, colors);
+            shape(scene, stripe, 0.0, stripe_color, NONE);
             if let Some(status) = status {
                 shape(
                     scene,
@@ -551,14 +545,9 @@ impl Toolbar {
                     colors.status_color(status),
                     NONE,
                 );
-            } else {
-                icon(
-                    scene,
-                    [x + 15.0, y + h * 0.5],
-                    Icon::Terminal,
-                    if active { colors.accent } else { colors.muted },
-                );
             }
+            // Plain text, with the status dot only when the tab has a verified status.
+            let label_inset = if status.is_some() { 26.0 } else { 12.0 };
             let reserve = if active || hot {
                 CLOSE_SIZE + 10.0
             } else {
@@ -566,7 +555,7 @@ impl Toolbar {
             };
             name_label(
                 scene,
-                [x + 26.0, y, (w - 26.0 - reserve).max(0.0), h],
+                [x + label_inset, y, (w - label_inset - reserve).max(0.0), h],
                 &title,
                 colors.metrics.text_size,
                 colors.text,
@@ -588,6 +577,21 @@ impl Toolbar {
             }
         }
     }
+}
+
+/// The stripe along the top of a tab (see `stripe_thickness`), in the workspace colour: full strength on the
+/// active tab and the same colour dimmed on the others.
+fn tab_stripe(
+    tab: Rect,
+    active: bool,
+    workspace: UiColor,
+    colors: ChromeColors,
+) -> (Rect, UiColor) {
+    let [x, y, w, h] = tab;
+    (
+        [x, y, w, stripe_thickness(colors).min(h)],
+        colors.workspace_border(workspace, active),
+    )
 }
 
 /// Fills the margin under the pane grid with the chrome colour. The window has no status row:
@@ -974,6 +978,13 @@ pub(super) fn header(
     );
 }
 
+/// The tab stripe is two border widths (2 pt at the default width of 1), so it follows
+/// `ui.border_width` but never gets thinner than 2 pt.
+fn stripe_thickness(colors: ChromeColors) -> f32 {
+    (colors.metrics.border * 2.0).max(2.0)
+}
+pub(super) const STATUS_RING: f32 = 13.0;
+
 /// The glyph a status shows inside its ring, so state is never colour alone. A working agent
 /// shows a ring with a dot and a running command a solid disc (drawn, not characters).
 fn status_glyph(status: Status) -> Option<&'static str> {
@@ -986,32 +997,23 @@ fn status_glyph(status: Status) -> Option<&'static str> {
     }
 }
 
-/// A ring with a glyph and the status word, left-aligned in `bounds`. Returns the width used.
-/// The word is dropped when it would not fit; the ring and glyph still carry the state.
-fn status_chip(
-    scene: &mut UiScene,
-    bounds: Rect,
-    status: Status,
-    size: f32,
-    colors: ChromeColors,
-) -> f32 {
-    let [x, y, w, h] = bounds;
-    let ring = 13.0_f32.min(h);
+/// The ring and glyph of a status in `rect` (a square). A running command is a solid disc and
+/// a working agent a ring with a dot, so the two differ by shape even without colour or the
+/// word. Shared by pane headers and the Agents card.
+pub(super) fn status_mark(scene: &mut UiScene, rect: Rect, status: Status, colors: ChromeColors) {
+    let [x, top, ring, _] = rect;
     let color = colors.status_color(status);
-    let top = y + (h - ring) * 0.5;
-    // A running command is a solid disc and a working agent a ring with a dot, so the two
-    // differ by shape even when the word is dropped.
     let solid = matches!(status, Status::Running);
     shape(
         scene,
-        [x, top, ring, ring],
+        rect,
         ring * 0.5,
         if solid { color } else { NONE },
         color,
     );
     match status_glyph(status) {
         Some(glyph) => scene.text(UiText {
-            rect: [x, top, ring, ring],
+            rect,
             text: glyph.to_owned(),
             size: 8.5,
             color,
@@ -1031,6 +1033,21 @@ fn status_chip(
             );
         }
     }
+}
+
+/// A ring with a glyph and the status word, left-aligned in `bounds`. Returns the width used.
+/// The word is dropped when it would not fit; the ring and glyph still carry the state.
+fn status_chip(
+    scene: &mut UiScene,
+    bounds: Rect,
+    status: Status,
+    size: f32,
+    colors: ChromeColors,
+) -> f32 {
+    let [x, y, w, h] = bounds;
+    let ring = STATUS_RING.min(h);
+    let top = y + (h - ring) * 0.5;
+    status_mark(scene, [x, top, ring, ring], status, colors);
     let word = status.label();
     let word_width = word.chars().count() as f32 * size * 0.62;
     // The word needs a full text row; a shorter one keeps the ring and glyph only.
