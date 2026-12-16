@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     chrome::{ChromeColors, label, shape},
-    gpu::{UiColor, UiScene},
+    gpu::UiScene,
     scene::Rect,
 };
 
@@ -135,39 +135,33 @@ impl Ord for Dot {
     }
 }
 
-pub(super) fn dot_color(dot: Dot, colors: ChromeColors) -> UiColor {
+/// The pane-header status an agent dot stands for, so the Agents card and the pane headers
+/// share one vocabulary. An unknown state has none.
+pub(super) fn dot_status(dot: Dot) -> Option<super::appearance::Status> {
+    use super::appearance::Status;
     match dot {
-        Dot::Blocked => colors.status_color(super::appearance::Status::AwaitingInput),
-        Dot::Unseen => colors.accent,
-        _ => colors.muted,
+        Dot::Blocked => Some(Status::AwaitingInput),
+        Dot::Working => Some(Status::Working),
+        Dot::Unseen => Some(Status::Completed),
+        Dot::Idle => Some(Status::Idle),
+        Dot::Unknown => None,
     }
 }
 
-/// Draws the dot in `rect` (a square).
+/// Draws the agent's state mark in `rect` (a square): the same ring and glyph as a pane header.
 pub(super) fn draw_dot(scene: &mut UiScene, rect: Rect, dot: Dot, colors: ChromeColors) {
-    let [x, y, w, h] = rect;
-    let color = dot_color(dot, colors);
-    let none = [0; 4];
-    match dot {
-        Dot::Idle => shape(scene, rect, w / 2.0, none, color),
-        Dot::Working | Dot::Blocked => shape(scene, rect, w / 2.0, color, none),
-        Dot::Unseen => {
-            shape(scene, rect, w / 2.0, none, color);
+    match dot_status(dot) {
+        Some(status) => super::chrome::status_mark(scene, rect, status, colors),
+        None => {
+            let [x, y, w, h] = rect;
             shape(
                 scene,
-                [x + 1.0, y + 1.0, (w - 2.0) / 2.0, h - 2.0],
-                0.5,
-                color,
-                none,
+                [x + w * 0.35, y + h * 0.35, w * 0.3, h * 0.3],
+                w * 0.15,
+                colors.border,
+                [0; 4],
             );
         }
-        Dot::Unknown => shape(
-            scene,
-            [x + w * 0.25, y + h * 0.25, w * 0.5, h * 0.5],
-            w / 4.0,
-            colors.border,
-            none,
-        ),
     }
 }
 
@@ -299,5 +293,34 @@ mod tests {
             assert!(e["params"].as_str().unwrap().starts_with('{'));
             assert!(e["name"].as_str().unwrap().starts_with("agent."));
         }
+    }
+
+    #[test]
+    fn agent_rows_share_the_pane_header_status_marks_and_never_rely_on_colour() {
+        use crate::app::appearance::Appearance;
+        let colors = Appearance::default().colors(true, false);
+        let draw = |dot| {
+            let mut scene = UiScene::default();
+            draw_dot(&mut scene, [0.0, 0.0, 13.0, 13.0], dot, colors);
+            scene
+        };
+        let glyph = |dot| draw(dot).texts().first().map(|t| t.text.clone());
+        assert_eq!(glyph(Dot::Blocked).as_deref(), Some("!"));
+        assert_eq!(glyph(Dot::Unseen).as_deref(), Some("\u{2713}"));
+        assert_eq!(glyph(Dot::Idle).as_deref(), Some("\u{2013}"));
+        // Working is a ring with a dot, drawn rather than typed.
+        let working = draw(Dot::Working);
+        assert!(working.texts().is_empty());
+        assert_eq!(working.shapes().len(), 2);
+        assert_eq!(dot_status(Dot::Unknown), None);
+        // Same colour and glyph as the pane header's chip for the same status.
+        let mut chip = UiScene::default();
+        crate::app::chrome::status_mark(
+            &mut chip,
+            [0.0, 0.0, 13.0, 13.0],
+            crate::app::appearance::Status::AwaitingInput,
+            colors,
+        );
+        assert!(chip.texts()[0] == draw(Dot::Blocked).texts()[0]);
     }
 }
