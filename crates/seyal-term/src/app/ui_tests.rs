@@ -812,40 +812,286 @@ fn pane_of_tab(app: &App, tab: &str) -> Option<String> {
 }
 
 #[test]
-fn a_new_workspace_asks_for_a_name_then_activates_with_a_terminal() {
+fn new_workspaces_get_available_default_names_and_start_with_a_terminal() {
     let (mut app, _) = app_with_real_tabs(1);
-    app.new_workspace_prompt();
-    assert!(app.overlay == Overlay::Palette);
-    assert_eq!(app.pending_action.as_deref(), Some("workspace.create"));
-    assert_eq!(app.param_fields.len(), 1);
-    assert_eq!(app.param_fields[0].name, "name");
-    // An empty name is refused; the prompt stays.
-    app.accept_param_field();
-    assert_eq!(app.pending_action.as_deref(), Some("workspace.create"));
-    // The palette entry opens the same prompt instead of four parameter boxes.
-    app.set_overlay(Overlay::None);
-    app.start_palette_action(
-        "workspace.create".into(),
-        "{name, cwd?, env?:object, focus?}",
-    );
-    assert_eq!(app.param_fields.len(), 1);
-    // Once created, the workspace is active and holds one terminal.
-    let made = app.call("workspace.create", json!({"name":"Docs","focus":true}));
-    app.note_action_result("workspace.create", &made);
-    assert_eq!(app.active_workspace_name(), "Docs");
-    assert!(!commands::layout_is_empty(&app.last_layout));
+    app.snapshot_mode = true;
+    app.new_workspace();
+    assert!(app.overlay == Overlay::None);
+    assert_eq!(app.active_workspace_name(), "Workspace");
     assert_eq!(active_workspace_tabs(&app.last_layout).len(), 1);
+    app.start_palette_action("workspace.create".into(), "{}");
+    assert_eq!(app.active_workspace_name(), "Workspace 2");
+    assert_eq!(active_workspace_tabs(&app.last_layout).len(), 1);
+    assert!(app.pending_action.is_none());
 }
 
 #[test]
-fn rename_starts_from_the_current_name() {
+fn sidebar_expands_independent_workspaces_and_reveals_a_pane_directly() {
+    let (mut app, tabs) = app_with_real_tabs(2);
+    app.viewport_size = (1200, 720);
+    let first = app.workspace.clone();
+    let second = app.call("workspace.create", json!({"name":"W"}))["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.call(
+        "tab.create",
+        json!({"workspace":second, "argv":["/bin/sh","-i"]}),
+    );
+    app.action("workspace.activate", json!({"workspace":second}));
+    let other_pane = app.focused.clone();
+
+    app.panels.focus = Some(panels::PanelFocus::Sidebar);
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::Home)));
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowLeft)));
+    assert_eq!(app.workspace, second);
+    assert_eq!(app.focused, other_pane);
+    assert_eq!(
+        app.panels.navigator_len(),
+        3,
+        "only the first workspace collapsed"
+    );
+    assert_eq!(app.panels.sidebar_sel, 0);
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowRight)));
+    assert_eq!(
+        app.panels.navigator_len(),
+        5,
+        "both workspaces can be expanded"
+    );
+
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
+    let pane = app.last_layout["model"]["workspaces"][0]["tabs"][1]["root"]["pane"].clone();
+    app.action("pane.title", json!({"pane":pane,"title":"Build log"}));
+    assert!(matches!(
+        &app.panels.navigator[app.panels.sidebar_sel],
+        panels::NavigatorRow::Pane(row) if row.title == "Build log"
+    ));
+
+    let rect = app.geometry().left_panel.unwrap();
+    let target = app
+        .panels
+        .activity_view(rect)
+        .0
+        .rows
+        .iter()
+        .find(|(_, i)| *i == 2)
+        .unwrap()
+        .0;
+    app.pointer = (f64::from(target[0] + 4.0), f64::from(target[1] + 4.0));
+    assert!(app.panel_click_at_pointer());
+    assert_eq!(app.workspace, first);
+    assert_eq!(app.tab, tabs[1]);
+    assert_eq!(Some(app.focused.clone()), pane_of_tab(&app, &tabs[1]));
+
+    let add = app.panels.activity_view(rect).0.add;
+    app.pointer = (f64::from(add[0] + 4.0), f64::from(add[1] + 4.0));
+    assert!(app.panel_click_at_pointer());
+    assert_eq!(app.active_workspace_name(), "Workspace");
+    assert!(app.pending_action.is_none());
+}
+
+#[test]
+fn workspace_context_menu_targets_an_inactive_workspace_with_the_same_name() {
     let (mut app, _) = app_with_real_tabs(1);
-    app.rename_workspace_prompt();
-    assert_eq!(app.pending_action.as_deref(), Some("workspace.rename"));
-    assert_eq!(app.query, "W");
-    app.query = "Renamed".into();
+    app.animations = false;
+    app.viewport_size = (1200, 720);
+    let active = app.workspace.clone();
+    let inactive = app.call("workspace.create", json!({"name":"W"}))["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.refresh_layout();
+
+    let open = |app: &mut App| {
+        let rect = app.geometry().left_panel.unwrap();
+        let (layout, _) = app.panels.activity_view(rect);
+        let (row, _) = layout.rows.iter().find(|(_, index)| {
+            matches!(&app.panels.navigator[*index], panels::NavigatorRow::Workspace(w) if w.id == inactive)
+        }).unwrap();
+        app.pointer = (f64::from(row[0] + 2.0), f64::from(row[1] + 2.0));
+        app.open_workspace_row_menu();
+        assert!(app.overlay == Overlay::WorkspaceMenu);
+    };
+
+    open(&mut app);
+    app.workspace_menu_key(&WinitKey::Named(NamedKey::Enter));
+    assert_eq!(app.param_values["workspace"], inactive);
+    app.query = "2026".into();
     app.accept_param_field();
     app.refresh_layout();
+    assert_eq!(app.active_workspace_name(), "W");
+
+    open(&mut app);
+    app.workspace_menu_key(&WinitKey::Named(NamedKey::ArrowDown));
+    app.workspace_menu_key(&WinitKey::Named(NamedKey::Enter));
+    let card = app.confirm.as_ref().unwrap();
+    assert_eq!(card.subject, "2026");
+    assert_eq!(
+        card.accepted_params(),
+        json!({"workspace":inactive,"confirm":true})
+    );
+    app.close_confirm(false);
+    open(&mut app);
+    let menu = app.panels.workspace_menu.as_ref().unwrap();
+    let [_, _, w, h] = app.geometry().viewport;
+    let delete = panels::workspace_menu_layout(menu.anchor, w, h, &menu.actions).1[1];
+    app.pointer = (f64::from(delete[0] + 2.0), f64::from(delete[1] + 2.0));
+    app.left_press();
+    assert!(app.overlay == Overlay::Confirm);
+    app.close_confirm(true);
+    app.refresh_layout();
+    assert_eq!(app.workspace, active);
+    assert_eq!(
+        app.last_layout["model"]["workspaces"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn pane_context_menu_renames_the_clicked_pane_without_switching_workspaces() {
+    let (mut app, tabs) = app_with_real_tabs(2);
+    app.viewport_size = (1200, 720);
+    app.action("tab.activate", json!({"tab":tabs[0]}));
+    let focused = app.focused.clone();
+    let target = pane_of_tab(&app, &tabs[1]).unwrap();
+    let geometry = app.geometry().left_panel.unwrap();
+    let layout = app.panels.activity_view(geometry).0;
+    let (rect, _) = layout.rows.iter().find(|(_, index)| {
+        matches!(&app.panels.navigator[*index], panels::NavigatorRow::Pane(p) if p.id == target)
+    }).unwrap();
+    app.pointer = (f64::from(rect[0] + 4.0), f64::from(rect[1] + 4.0));
+    app.set_overlay(Overlay::Work);
+    app.open_workspace_row_menu();
+    assert!(app.overlay == Overlay::Work);
+    app.animations = false;
+    app.set_overlay(Overlay::None);
+    app.open_workspace_row_menu();
+    assert!(app.overlay == Overlay::WorkspaceMenu);
+    assert_eq!(
+        app.panels.workspace_menu.as_ref().unwrap().actions,
+        [panels::SidebarMenuAction::RenamePane]
+    );
+    app.workspace_menu_key(&WinitKey::Named(NamedKey::Enter));
+    assert_eq!(app.sidebar_rename_labels(), ("Rename Pane", "Pane name"));
+    app.workspace_rename_text("Build logs");
+    app.workspace_rename_key(&WinitKey::Named(NamedKey::Enter));
+    app.refresh_layout();
+    assert!(app.panels.navigator.iter().any(|row|
+        matches!(row, panels::NavigatorRow::Pane(p) if p.id == target && p.title == "Build logs")));
+    assert_eq!(app.focused, focused);
+    assert_eq!(app.tab, tabs[0]);
+
+    let long_title = "x".repeat(180);
+    app.action("pane.title", json!({"pane":target,"title":long_title}));
+    app.rename_pane_at(&target);
+    assert_eq!(app.query, long_title);
+    app.workspace_rename_key(&WinitKey::Named(NamedKey::End));
+    app.workspace_rename_text("!");
+    app.finish_workspace_rename(true);
+    app.refresh_layout();
+    assert!(
+        app.last_layout["model"]["panes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|pane| pane["id"] == target && pane["title_override"] == format!("{long_title}!"))
+    );
+}
+
+#[test]
+fn workspace_context_menu_includes_id_and_only_a_configured_directory() {
+    use panels::SidebarMenuAction::*;
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (1200, 720);
+    app.sidebar_menu_for_target(accessibility::NavigationTarget::Workspace(
+        app.workspace.clone(),
+    ));
+    assert_eq!(
+        app.panels.workspace_menu.as_ref().unwrap().actions,
+        [RenameWorkspace, CloseWorkspace, CopyWorkspaceId]
+    );
+    app.finish_workspace_menu(None);
+
+    let directory = std::fs::canonicalize(crate::test_support::root()).unwrap();
+    let created = app.call(
+        "workspace.create",
+        json!({"name":"Configured","cwd":directory}),
+    );
+    app.refresh_layout();
+    app.sidebar_menu_for_target(accessibility::NavigationTarget::Workspace(
+        created["workspace"].as_str().unwrap().into(),
+    ));
+    assert_eq!(
+        app.panels.workspace_menu.as_ref().unwrap().actions,
+        [
+            RenameWorkspace,
+            CloseWorkspace,
+            CopyWorkspaceId,
+            RevealDirectory
+        ]
+    );
+}
+
+#[test]
+fn workspace_palette_dismisses_before_closing_without_a_confirmation() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.call("workspace.create", json!({"name":"Other"}));
+    app.call(
+        "settings.set",
+        json!({"key":"confirm.workspace","value":false}),
+    );
+    app.set_overlay(Overlay::Palette);
+    app.start_palette_action("workspace.close".into(), "{}");
+    assert!(app.overlay == Overlay::None);
+    app.refresh_layout();
+    assert_eq!(app.active_workspace_name(), "Other");
+}
+
+#[test]
+fn rename_dialog_buttons_cancel_or_commit_the_current_name() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (800, 550);
+    let layout = super::popover::WorkspaceRenameLayout::new(800.0, 550.0);
+    let click = |app: &mut App, rect: Rect| {
+        app.pointer = (f64::from(rect[0] + 5.0), f64::from(rect[1] + 5.0));
+        app.left_press();
+    };
+    app.rename_workspace_prompt();
+    assert!(app.renaming_sidebar_item());
+    assert_eq!(app.query, "W");
+    app.workspace_rename_text("Draft");
+    assert_eq!(app.query, "Draft", "typing replaces the selected name");
+    app.workspace_rename_key(&WinitKey::Named(NamedKey::Home));
+    app.workspace_rename_key(&WinitKey::Named(NamedKey::Delete));
+    app.workspace_rename_text("é");
+    assert_eq!(app.query, "éraft");
+    app.workspace_rename_text(&"é".repeat(128));
+    assert!(app.query.len() <= 128 && app.query.ends_with("raft"));
+    assert!(
+        super::popover::WorkspaceRenameLayout::new(800.0, 150.0)
+            .buttons
+            .iter()
+            .all(|r| r[3] > 0.0)
+    );
+    click(&mut app, layout.buttons[0]);
+    app.refresh_layout();
+    assert_eq!(app.active_workspace_name(), "W");
+
+    app.rename_workspace_prompt();
+    app.workspace_rename_key(&WinitKey::Named(NamedKey::Backspace));
+    click(&mut app, layout.buttons[1]);
+    assert!(
+        app.renaming_sidebar_item(),
+        "blank names cannot be submitted"
+    );
+    app.workspace_rename_text("Renamed");
+    click(&mut app, layout.buttons[1]);
+    app.refresh_layout();
+    assert!(!app.renaming_sidebar_item());
     assert_eq!(app.active_workspace_name(), "Renamed");
 }
 

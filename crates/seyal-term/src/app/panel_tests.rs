@@ -1,7 +1,7 @@
 //! The window's side of the sidebar, the right panel and the bell, driven with real keys and
 //! pointer positions against an in-process service.
 
-use super::panels::{PanelFocus, RightMode};
+use super::panels::{NavigatorRow, PanelFocus, RightMode};
 use super::ui_tests::app_with_real_tabs;
 use super::*;
 
@@ -80,8 +80,18 @@ fn sidebar_keys_move_the_selection_and_enter_focuses_the_row() {
     assert!(!key(&mut app, NamedKey::F5));
     assert!(!app.panel_key(&WinitKey::Character("x".into())));
 
-    app.panels.sidebar_sel = 0;
-    let target = app.panels.rows[0].pane.clone();
+    // Select a pane row other than the focused one (workspace rows collapse instead).
+    let (index, target) = app
+        .panels
+        .navigator
+        .iter()
+        .enumerate()
+        .find_map(|(i, row)| match row {
+            NavigatorRow::Pane(pane) if pane.id != app.focused => Some((i, pane.id.clone())),
+            _ => None,
+        })
+        .expect("an unfocused pane row");
+    app.panels.sidebar_sel = index;
     assert_ne!(app.focused, target);
     assert!(key(&mut app, NamedKey::Enter));
     assert_eq!(app.focused, target, "Enter focuses the selected pane");
@@ -374,41 +384,40 @@ fn the_bell_lists_blocked_agents_first_and_jumping_focuses_one() {
 }
 
 #[test]
-fn clicking_the_sidebar_focuses_panes_runs_quick_actions_and_opens_the_workspace_menu() {
+fn clicking_the_sidebar_focuses_panes_adds_a_workspace_and_takes_the_keyboard() {
     let mut app = panel_app(1);
     assert_eq!(app.panels.rows.len(), 2);
     let rect = app.geometry().left_panel.expect("a sidebar");
     let (layout, _) = app.panels.activity_view(rect);
     assert!(app.panel_contains(point_in(rect).into_logical()));
 
-    // A row focuses its pane.
-    let (row_rect, index) = layout.rows[0];
-    let want = app.panels.rows[index].pane.clone();
+    // A pane row focuses its pane (workspace rows in the tree collapse or expand instead).
+    let (row_rect, want) = layout
+        .rows
+        .iter()
+        .find_map(|(rect, index)| match app.panels.navigator.get(*index) {
+            Some(NavigatorRow::Pane(pane)) => Some((*rect, pane.id.clone())),
+            _ => None,
+        })
+        .expect("a visible pane row");
     app.pointer = point_in(row_rect);
     assert!(app.panel_click_at_pointer());
     assert_eq!(app.focused, want);
 
-    // The New tab button adds a tab.
-    let tabs = |app: &App| active_workspace_tabs(&app.last_layout).len();
-    let before = tabs(&app);
-    let (button, _) = *layout
-        .actions
-        .iter()
-        .find(|(_, a)| *a == panels::QuickAction::NewTab)
-        .unwrap();
-    app.pointer = point_in(button);
+    // The add button creates a workspace.
+    let workspaces = |app: &App| {
+        app.last_layout["model"]["workspaces"]
+            .as_array()
+            .map_or(0, Vec::len)
+    };
+    let before = workspaces(&app);
+    app.pointer = point_in(layout.add);
     assert!(app.panel_click_at_pointer());
-    assert_eq!(tabs(&app), before + 1);
+    app.refresh_layout();
+    assert_eq!(workspaces(&app), before + 1);
 
-    // The header opens the workspace menu.
     let rect = app.geometry().left_panel.unwrap();
     let (layout, _) = app.panels.activity_view(rect);
-    app.pointer = point_in(layout.header);
-    assert!(app.panel_click_at_pointer());
-    assert!(app.overlay == Overlay::Palette);
-    assert_eq!(app.query, "workspace");
-    app.overlay = Overlay::None;
-    app.popover_transition = None;
 
     // Blank sidebar space takes the keyboard for the sidebar.
     app.panels.focus = None;

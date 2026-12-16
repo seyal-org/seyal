@@ -39,6 +39,9 @@ impl Bitmap {
     }
 }
 
+/// The shade characters: drawn as one flat coverage level, not a dot pattern.
+const SHADES: [char; 3] = ['\u{2591}', '\u{2592}', '\u{2593}'];
+
 /// The glyphs the ignored defect test below covers.
 const KNOWN_BLANK: [char; 5] = ['\u{250C}', '\u{2510}', '\u{2514}', '\u{2518}', '\u{253C}'];
 
@@ -54,10 +57,13 @@ fn every_handled_glyph_fills_exactly_one_cell_with_ink_at_several_sizes() {
             if h >= 28 || !weight_sensitive {
                 assert!(glyph.iter().any(|&p| p > 0), "{ch:?} at {w}x{h} is blank");
             }
-            assert!(
-                glyph.iter().all(|&p| p == 0 || p == 255),
-                "{ch:?} at {w}x{h} is a mask"
-            );
+            // Shades are flat coverage levels; every other glyph is a 0/255 mask.
+            if !SHADES.contains(&ch) {
+                assert!(
+                    glyph.iter().all(|&p| p == 0 || p == 255),
+                    "{ch:?} at {w}x{h} is a mask"
+                );
+            }
         }
     }
 }
@@ -166,12 +172,17 @@ fn block_elements_cover_their_part_of_the_cell() {
 }
 
 #[test]
-fn shades_fill_a_quarter_a_half_and_three_quarters() {
-    let (w, h) = (8, 16);
-    let total = (w * h) as usize;
-    assert_eq!(Bitmap::of('\u{2591}', w, h).ink(), total / 4);
-    assert_eq!(Bitmap::of('\u{2592}', w, h).ink(), total / 2);
-    assert_eq!(Bitmap::of('\u{2593}', w, h).ink(), total * 3 / 4);
+fn shades_are_one_flat_level_of_a_quarter_a_half_and_three_quarters() {
+    for &(w, h) in &[(8, 16), (19, 38)] {
+        for (ch, level) in SHADES.into_iter().zip([64u8, 128, 192]) {
+            let glyph = procedural_glyph(ch, w, h).expect("handled");
+            assert_eq!(glyph.len(), (w * h) as usize);
+            assert!(
+                glyph.iter().all(|&p| p == level),
+                "{ch:?} at {w}x{h} is flat {level}"
+            );
+        }
+    }
 }
 
 #[test]

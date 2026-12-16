@@ -1,5 +1,4 @@
-//! The information panels around the pane grid: the sidebar on the left (a row per pane, with
-//! its folder, git branch and agent) and the panel on the right (the focused pane's changed files
+//! The information panels around the pane grid: the workspace navigator and activity on the left and the panel on the right (the focused pane's changed files
 //! and diff, or its directory). This file is the pure part: what the data parses to, where
 //! things sit, what a click means, and how it is drawn. The window's state changes live in
 //! `panel_ctl.rs`.
@@ -15,18 +14,21 @@ use serde_json::{Value, json};
 /// Windows narrower than this have no sidebar; narrower than `RIGHT_MIN_WINDOW`, no right panel.
 #[path = "panels/draw.rs"]
 mod draw;
+#[path = "panels/navigator.rs"]
+mod navigator;
+pub(super) use navigator::{NavigatorRow, WorkspaceRow, navigator_rows};
 #[cfg(test)]
 #[path = "panels/tests.rs"]
 mod tests;
 use self::draw::*;
-pub(super) use self::draw::{draw_right, draw_sidebar};
+pub(super) use self::draw::{draw_right, draw_sidebar, draw_workspace_menu};
 use super::agent_ui::draw_dot;
 pub(super) const SIDEBAR_MIN_WINDOW: f32 = 700.0;
 pub(super) const RIGHT_MIN_WINDOW: f32 = 980.0;
 const NONE: UiColor = [0; 4];
 
-const SIDEBAR_ROW: f32 = 40.0;
-const SIDEBAR_PITCH: f32 = 43.0;
+const SIDEBAR_ROW: f32 = 32.0;
+const SIDEBAR_PITCH: f32 = 35.0;
 const LIST_ROW: f32 = 22.0;
 const DIFF_LINE: f32 = 15.0;
 const MAX_DIFF_LINES: usize = 4000;
@@ -136,7 +138,9 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
         .flatten()
         .filter_map(|row| {
             let pane = opt(&row["pane"], 64)?;
-            let title = opt(&row["title"], 120).unwrap_or_else(|| pane.clone());
+            let title = opt(&row["title"], 120)
+                .filter(|title| title != &pane)
+                .unwrap_or_else(|| "Terminal".into());
             let folder = opt(&row["folder"], 120).unwrap_or_else(|| title.clone());
             let agent = row["agent"].is_object().then(|| AgentChip {
                 name: opt(&row["agent"]["agent"], 48).unwrap_or_else(|| "agent".into()),
@@ -384,6 +388,10 @@ fn section_window(
     }
     if budget == 0 {
         return (vec![], 0);
+    }
+    if budget == 1 {
+        let max = items.len() - 1;
+        return (vec![items.swap_remove(first.min(max))], max);
     }
     let page = budget - 1;
     let max = items.len() - page;
@@ -667,68 +675,62 @@ pub(super) fn keep_visible(first: usize, selected: usize, visible: usize, len: u
 
 // ----------------------------------------------------------------- layout
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum QuickAction {
-    NewTab,
-    SplitRight,
-    Changes,
-    Files,
-}
-
-impl QuickAction {
-    pub(crate) const ALL: [Self; 4] = [Self::NewTab, Self::SplitRight, Self::Changes, Self::Files];
-
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::NewTab => "New tab",
-            Self::SplitRight => "Split right",
-            Self::Changes => "Changes",
-            Self::Files => "Files",
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct SidebarLayout {
     pub header: Rect,
+    pub add: Rect,
     pub label: Rect,
     /// (rect, index into the rows) of the rows that are visible.
     pub rows: Vec<(Rect, usize)>,
     pub visible: usize,
-    pub actions: Vec<(Rect, QuickAction)>,
-    /// Where the activity lines go (above the quick actions); `lines` of them fit.
+    /// Where the activity lines go; `lines` of them fit.
     pub activity: Rect,
 }
 
 /// Height of one activity line.
-pub(super) const ACT_LINE: f32 = 26.0;
+pub(super) const ACT_LINE: f32 = 32.0;
 
 #[cfg(test)]
 pub(super) fn sidebar_layout(rect: Rect, row_count: usize, first: usize) -> SidebarLayout {
-    sidebar_layout_with(rect, row_count, first, 0)
+    sidebar_layout_with(rect, row_count, first, false)
 }
 
-/// `activity_lines` is how many lines of activity the caller wants room for; the pane list shrinks
-/// to make it, but keeps at least two rows.
+/// Reserve the activity viewport based on window height so the divider stays in place as
+/// workspaces and agents are added, removed, or collapsed.
 pub(super) fn sidebar_layout_with(
     rect: Rect,
     row_count: usize,
     first: usize,
-    activity_lines: usize,
+    show_activity: bool,
 ) -> SidebarLayout {
     let [x, y, w, h] = rect;
-    let pad = 8.0;
+    let pad = 11.0;
     let inner = (w - 2.0 * pad).max(0.0);
-    let header = [x + pad, y + 6.0, inner, 36.0];
-    let label = [x + pad, y + 46.0, inner, 16.0];
-    let button_h = 24.0;
-    let actions_h = 2.0 * button_h + 4.0 + 2.0 * 6.0;
-    let actions_top = y + h - actions_h;
-    let rows_top = y + 64.0;
-    let room = (actions_top - rows_top - 2.0 * SIDEBAR_PITCH).max(0.0);
-    let act_h = (activity_lines as f32 * ACT_LINE).min((room / ACT_LINE).floor() * ACT_LINE);
-    let act_top = actions_top - act_h;
-    let visible = (((act_top - rows_top) / SIDEBAR_PITCH).floor().max(0.0)) as usize;
+    let header = [x + pad, y + 8.0, (inner - 34.0).max(0.0), 32.0];
+    let add = [x + w - pad - 30.0, y + 8.0, 30.0, 32.0];
+    let label = [x + pad, y + 43.0, inner, 13.0];
+    let bottom = y + h - 8.0;
+    let compact_top = y + 46.0;
+    let range_top = y + 57.0;
+    let gap = 14.0;
+    let room = (bottom - range_top - gap).max(0.0);
+    let activity_lines = if show_activity {
+        let preferred = ((room * 0.4) / ACT_LINE).floor().max(3.0);
+        let available = ((room - SIDEBAR_PITCH) / ACT_LINE).floor().max(0.0);
+        preferred.min(available)
+    } else {
+        0.0
+    };
+    let act_h = activity_lines * ACT_LINE;
+    let act_top = bottom - act_h;
+    let capacity = |top: f32| ((act_top - gap - top) / SIDEBAR_PITCH).floor().max(0.0) as usize;
+    let rows_top = if row_count > capacity(compact_top) || row_count == 0 {
+        range_top
+    } else {
+        compact_top
+    };
+    let visible = capacity(rows_top);
+    let first = first.min(row_count.saturating_sub(visible));
     let rows = (first..row_count)
         .take(visible)
         .enumerate()
@@ -744,39 +746,20 @@ pub(super) fn sidebar_layout_with(
             )
         })
         .collect();
-    let half = ((inner - 4.0) * 0.5).max(0.0);
-    let actions = QuickAction::ALL
-        .into_iter()
-        .enumerate()
-        .map(|(i, action)| {
-            let col = (i % 2) as f32;
-            let row = (i / 2) as f32;
-            (
-                [
-                    x + pad + col * (half + 4.0),
-                    actions_top + 6.0 + row * (button_h + 4.0),
-                    half,
-                    button_h,
-                ],
-                action,
-            )
-        })
-        .collect();
     SidebarLayout {
         header,
+        add,
         label,
         rows,
         visible,
-        actions,
         activity: [x + pad, act_top, inner, act_h],
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SidebarHit {
-    Pane(usize),
-    Action(QuickAction),
-    Header,
+    Row(usize),
+    NewWorkspace,
 }
 
 pub(super) fn sidebar_hit(layout: &SidebarLayout, point: Point) -> Option<SidebarHit> {
@@ -784,15 +767,71 @@ pub(super) fn sidebar_hit(layout: &SidebarLayout, point: Point) -> Option<Sideba
         .rows
         .iter()
         .find(|(r, _)| contains(*r, point))
-        .map(|(_, i)| SidebarHit::Pane(*i))
-        .or_else(|| {
-            layout
-                .actions
-                .iter()
-                .find(|(r, _)| contains(*r, point))
-                .map(|(_, a)| SidebarHit::Action(*a))
+        .map(|(_, i)| SidebarHit::Row(*i))
+        .or_else(|| contains(layout.add, point).then_some(SidebarHit::NewWorkspace))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SidebarMenuAction {
+    RenameWorkspace,
+    CloseWorkspace,
+    CopyWorkspaceId,
+    RevealDirectory,
+    RenamePane,
+}
+
+impl SidebarMenuAction {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::RenameWorkspace => "Rename Workspace…",
+            Self::CloseWorkspace => "Close Workspace…",
+            Self::CopyWorkspaceId => "Copy Workspace ID",
+            Self::RevealDirectory if cfg!(target_os = "macos") => "Show in Finder",
+            Self::RevealDirectory => "Show in File Manager",
+            Self::RenamePane => "Rename Pane…",
+        }
+    }
+}
+
+pub(super) struct SidebarMenu {
+    pub target: super::accessibility::NavigationTarget,
+    pub anchor: Point,
+    pub actions: Vec<SidebarMenuAction>,
+}
+
+pub(super) fn workspace_menu_layout(
+    anchor: Point,
+    width: f32,
+    height: f32,
+    actions: &[SidebarMenuAction],
+) -> (Rect, Vec<Rect>) {
+    let w = 210.0_f32.min(width);
+    let mut top = 5.0_f32;
+    let offsets: Vec<_> = actions
+        .iter()
+        .map(|action| {
+            if matches!(
+                action,
+                SidebarMenuAction::CloseWorkspace | SidebarMenuAction::CopyWorkspaceId
+            ) {
+                top += 8.0;
+            }
+            let y = top;
+            top += 30.0;
+            y
         })
-        .or_else(|| contains(layout.header, point).then_some(SidebarHit::Header))
+        .collect();
+    let h = (top + 5.0).min(height);
+    let scale = h / (top + 5.0);
+    let x = anchor[0].clamp(0.0, (width - w).max(0.0));
+    let y = anchor[1].clamp(0.0, (height - h).max(0.0));
+    (
+        [x, y, w, h],
+        offsets
+            .into_iter()
+            .map(|offset| [x + 5.0, y + offset * scale, w - 10.0, 30.0 * scale])
+            .collect(),
+    )
 }
 
 /// Rectangle of line `i` of the activity block.
@@ -937,9 +976,11 @@ impl FilesView {
 
 pub(super) struct PanelsState {
     pub sidebar_on: bool,
+    pub workspace_menu: Option<SidebarMenu>,
     pub pref: RightPref,
     pub mode: RightMode,
     pub rows: Vec<PaneRow>,
+    pub navigator: Vec<NavigatorRow>,
     pub activity: Activity,
     pub agents_open: bool,
     pub bg_open: bool,
@@ -975,9 +1016,11 @@ impl PanelsState {
     pub(crate) fn new() -> Self {
         Self {
             sidebar_on: true,
+            workspace_menu: None,
             pref: RightPref::Auto,
             mode: RightMode::Changes,
             rows: Vec::new(),
+            navigator: Vec::new(),
             activity: Activity::default(),
             agents_open: true,
             bg_open: true,
@@ -1012,6 +1055,51 @@ impl PanelsState {
         }
     }
 
+    pub(super) fn navigator_len(&self) -> usize {
+        self.navigator.len()
+    }
+
+    pub(super) fn navigator_focus(&self) -> usize {
+        self.navigator
+            .iter()
+            .rposition(|row| match row {
+                NavigatorRow::Workspace(workspace) => workspace.active,
+                NavigatorRow::Pane(pane) => pane.focused,
+            })
+            .unwrap_or(0)
+    }
+
+    pub(super) fn workspace_detail(&self, workspace: &WorkspaceRow) -> Option<String> {
+        if workspace.active
+            && let Some(row) = self.focused_row()
+            && let Some(branch) = &row.branch
+        {
+            return Some(format!("{} · {branch}", row.folder));
+        }
+        workspace.directory.as_ref().map(|path| {
+            if super::tabstrip::is_home_path(path) {
+                "Home".into()
+            } else {
+                shorten_path(path, 36)
+            }
+        })
+    }
+
+    pub(super) fn workspace_attention(&self, workspace: &str) -> Option<Dot> {
+        let mut attention = None;
+        for agent in &self.activity.agents {
+            let Some(place) = agent.place.as_ref().filter(|p| p.workspace == workspace) else {
+                continue;
+            };
+            match self.dot_for(&place.pane) {
+                Some(Dot::Blocked) => return Some(Dot::Blocked),
+                Some(Dot::Unseen) => attention = Some(Dot::Unseen),
+                _ => {}
+            }
+        }
+        attention
+    }
+
     /// The sidebar layout and the activity lines that fit in it.
     pub(crate) fn activity_view(&self, rect: Rect) -> (SidebarLayout, Vec<ActLine>) {
         let (layout, lines, _) = self.activity_view_full(rect);
@@ -1024,12 +1112,22 @@ impl PanelsState {
         rect: Rect,
     ) -> (SidebarLayout, Vec<ActLine>, [usize; 2]) {
         let (agents, bg) = (self.agents_open, self.bg_open);
-        let want = activity_window(&self.activity, agents, bg, usize::MAX, [0, 0])
-            .0
-            .len();
-        let layout = sidebar_layout_with(rect, self.rows.len(), self.sidebar_first, want);
+        let hide_background = self.activity.background.is_empty();
+        let layout = sidebar_layout_with(rect, self.navigator_len(), self.sidebar_first, true);
         let fit = (layout.activity[3] / ACT_LINE).floor() as usize;
-        let (mut lines, max) = activity_window(&self.activity, agents, bg, fit, self.act_first);
+        if fit == 0 {
+            return (layout, Vec::new(), [0, 0]);
+        }
+        let (mut lines, max) = activity_window(
+            &self.activity,
+            agents,
+            bg,
+            fit + usize::from(hide_background),
+            self.act_first,
+        );
+        if hide_background {
+            lines.retain(|line| !matches!(line, ActLine::Header { agents: false, .. }));
+        }
         for line in &mut lines {
             if let ActLine::Agent {
                 dot,
@@ -1190,7 +1288,6 @@ fn age_text(secs: u64) -> String {
 
 // ------------------------------------------------------------ accessibility
 
-const A11Y_SIDEBAR: u64 = 0x7000_0000;
 const A11Y_ACTIVITY: u64 = 0x7000_4000;
 const A11Y_RIGHT: u64 = 0x7000_8000;
 
@@ -1199,13 +1296,6 @@ pub(super) struct AccessiblePanel {
     pub id: u64,
     pub label: String,
     pub rows: Vec<(u64, String, bool)>,
-}
-
-/// The sidebar row a node id names, if it is one.
-pub(super) fn sidebar_row_of(id: u64) -> Option<usize> {
-    id.checked_sub(A11Y_SIDEBAR + 1)
-        .filter(|n| *n < 0x3fff)
-        .map(|n| n as usize)
 }
 
 fn status_word(status: char) -> &'static str {
@@ -1292,34 +1382,6 @@ pub(super) fn accessible_panels(
 ) -> Vec<AccessiblePanel> {
     let mut out = Vec::new();
     if left {
-        let rows = state
-            .rows
-            .iter()
-            .enumerate()
-            .map(|(i, r)| {
-                let mut text = r.folder.clone();
-                if let Some(branch) = &r.branch {
-                    text.push_str(&format!(", branch {branch}"));
-                }
-                if let Some(agent) = &r.agent {
-                    text.push_str(&format!(
-                        ", agent {} {}, {}",
-                        agent.name,
-                        state_text(&agent.state).to_lowercase(),
-                        evidence_text(&agent.source).to_lowercase()
-                    ));
-                }
-                if r.focused {
-                    text.push_str(", focused");
-                }
-                (A11Y_SIDEBAR + 1 + i as u64, text, r.focused)
-            })
-            .collect();
-        out.push(AccessiblePanel {
-            id: A11Y_SIDEBAR,
-            label: "Panes".into(),
-            rows,
-        });
         let activity: Vec<_> = accessible_activity(&state.activity)
             .into_iter()
             .enumerate()

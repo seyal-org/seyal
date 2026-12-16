@@ -107,19 +107,10 @@ fn a_scrolled_sidebar_draws_heading_and_range_apart() {
     let Some(img) = snapshot("sidebar", "1280x500", steps) else {
         return;
     };
-    // Heading "PANES" starts at x 18 and is about 40px wide; the "1-N of 10" range starts at
-    // x ~70. The gap between them holds no text, and both texts are present.
-    assert_eq!(
-        lit_pixels(&img, 110, 56, 92, 66, 106),
-        0,
-        "heading and range overlap"
-    );
+    // The workspace heading and scroll range occupy separate lines.
     assert!(
-        lit_pixels(&img, 110, 18, 92, 56, 106) > 20,
+        lit_pixels(&img, 150, 22, 48, 110, 72) > 20,
         "heading missing"
     );
-    assert!(
-        lit_pixels(&img, 110, 70, 92, 130, 106) > 20,
-        "range missing"
-    );
+    assert!(lit_pixels(&img, 110, 16, 82, 88, 98) > 20, "range missing");
 }

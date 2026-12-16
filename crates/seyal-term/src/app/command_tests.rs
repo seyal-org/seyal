@@ -67,7 +67,7 @@ fn next_and_previous_tab_walk_the_tab_strip() {
 }
 
 #[test]
-fn new_workspace_opens_a_name_prompt_instead_of_creating_one() {
+fn new_workspace_creates_one_immediately_without_a_prompt() {
     let (mut app, _) = app_with_real_tabs(1);
     let workspaces = |app: &App| {
         app.last_layout["model"]["workspaces"]
@@ -76,10 +76,10 @@ fn new_workspace_opens_a_name_prompt_instead_of_creating_one() {
     };
     let before = workspaces(&app);
     app.run_command(Command::NewWorkspace);
-    assert!(app.overlay == Overlay::Palette);
-    assert_eq!(app.pending_action.as_deref(), Some("workspace.create"));
+    assert!(app.overlay == Overlay::None);
+    assert_eq!(app.pending_action, None);
     app.refresh_layout();
-    assert_eq!(workspaces(&app), before);
+    assert_eq!(workspaces(&app), before.map(|n| n + 1));
 }
 
 #[test]

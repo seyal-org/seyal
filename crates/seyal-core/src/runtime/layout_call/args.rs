@@ -15,6 +15,8 @@ pub(super) struct Ws {
 #[derive(Deserialize)]
 pub(super) struct NewWs {
     pub(super) name: String,
+    #[serde(default)]
+    pub(super) unique_name: bool,
     pub(super) cwd: Option<String>,
     pub(super) env: Option<BTreeMap<String, String>>,
     #[serde(default)]

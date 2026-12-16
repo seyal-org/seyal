@@ -7,13 +7,23 @@ window side; both have tests).
 
 | What | Core action | Default key (macOS / Linux) |
 |---|---|---|
-| Sidebar: a row per pane of the workspace — folder, git branch, agent state chip (**Observed** = read from the screen, **Claimed** = the agent said so), quick actions (New tab, Split right, Changes, Files); click a row to focus the pane | `panel.state` (data), `tab.activate` + `pane.focus` | ⌘\ / Ctrl+Shift+\ |
+| Sidebar: expand or collapse a workspace and reveal its panes. Click **+** to open a new workspace and terminal immediately. | `layout.get`, `panel.state`, `workspace.create`, `workspace.collapse`, `pane.reveal` | ⌘\ / Ctrl+Shift+\ |
 | Right panel, Changes: status letters (A M D R), the selected file's diff (bounded, printable text only, added/removed lines tinted); Enter or a second click opens the diff in a **new pane** that pages it (`q` closes it) | `changes.get`, `diff.view` | ⌘⇧G / Ctrl+Shift+G |
 | Right panel, Files: the pane's folder; Enter opens a folder or **types the file's quoted name** into the terminal (never runs it); Backspace/← goes up | `files.list`, `session.insert_path` | ⌘⇧O / Ctrl+Shift+O |
 | Show or hide any of them | `panel.toggle {panel: sidebar\|right\|changes\|files, on?}` (settings `ui.sidebar`, `ui.right_panel`) | the keys above; the top-bar buttons; × in the panel |
 | Bell: agents that need input or finished, across every workspace, with a count; click or Enter jumps there | `agent.list`, `agent.focus` | ⌘J jumps to the next blocked agent (`attention.jump`) |
 | Palette also lists your tabs and agents | `tab.activate`, `agent.focus` | ⌘⇧P / Ctrl+Shift+P |
 
+- **Workspace tree.** Each expanded workspace shows its panes directly, including panes in other
+  tabs. Click a workspace heading to expand or collapse it. Click a pane to open its workspace and
+  tab and focus the pane. The entire workspace heading toggles its branch. With sidebar focus,
+  use Left and Right to fold and unfold a workspace, and Left on a pane to select its heading.
+  A fresh session starts in **Workspace**. New workspaces use the first available default name,
+  such as **Workspace 2**. Right-click a heading to rename or close the workspace, copy its ID, or reveal its configured local folder. Right-click a pane to rename it. Closing uses
+  the existing confirmation with the affected workspace and shell count.
+- **Sidebar details.** A workspace shows its configured directory when available. The active
+  workspace shows the focused pane's folder and Git branch when known. Agent rows show their state
+  and workspace beneath the agent name. Agents and Background remain global.
 - **Auto-show.** `ui.right_panel = auto` (default) shows the right panel while the focused pane has an
   agent or its repository has changes. `hidden` / `changes` / `files` pin it.
 - **Narrow windows** have no sidebar (under 700 px) and no right panel (under 980 px).

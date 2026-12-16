@@ -5,9 +5,9 @@ use super::super::ActionSpec;
 pub(super) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "workspace.create",
-        description: "Create a workspace, optionally with a start directory and environment for its shells; it takes focus only when focus:true (or when it is the first)",
+        description: "Create a workspace, optionally with a start directory and environment for its shells; unique_name:true adds a number if needed and focus:true selects it",
         scope: "control",
-        params: "{name, cwd?, env?:object, focus?}",
+        params: "{name, cwd?, env?:object, focus?, unique_name?:bool}",
     },
     ActionSpec {
         name: "workspace.close",
