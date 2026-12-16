@@ -186,11 +186,13 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
                     ),
                 ));
             }
-            let (safety, verified) =
+            let (safety, verified, failed) =
                 vcs::worktree::restore_checked(&a.path, id, &a.allow_excluded).map_err(ge)?;
-            Ok(json!({"safety_checkpoint": safety, "verified": verified,
+            Ok(
+                json!({"safety_checkpoint": safety, "verified": verified, "failed_removals": failed,
                 "undo": {"action": "checkpoint.restore", "params": {"path": a.path, "id": safety}},
-                "note": "verified means the working tree now equals the checkpoint; undo restores the state before this call"}))
+                "note": "verified means the working tree now equals the checkpoint; undo restores the state before this call"}),
+            )
         }
         "checkpoint.auto" => {
             let a: At = params(p)?;

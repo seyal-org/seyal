@@ -568,8 +568,12 @@ pub fn restore_preview(path: &Path, id: &str) -> R<Preview> {
 }
 
 /// Restores after refusing unresolved overwrites of ignored files, then verifies the working
-/// tree equals the checkpoint. Returns (safety checkpoint, verified).
-pub fn restore_checked(path: &Path, id: &str, allow_excluded: &[String]) -> R<(String, bool)> {
+/// tree equals the checkpoint. Returns (safety checkpoint, verified, files that could not be removed).
+pub fn restore_checked(
+    path: &Path,
+    id: &str,
+    allow_excluded: &[String],
+) -> R<(String, bool, Vec<String>)> {
     let pv = restore_preview(path, id)?;
     let open: Vec<&String> = pv
         .excluded_conflicts
@@ -581,7 +585,8 @@ pub fn restore_checked(path: &Path, id: &str, allow_excluded: &[String]) -> R<(S
             "excluded_overwrite: restoring would overwrite ignored files {open:?}; list them in allow_excluded to proceed"
         ));
     }
-    let safety = crate::vcs::checkpoint_restore(path, id)?;
+    let (safety, failed) =
+        crate::vcs::checkpoint_restore_report(path, id).map_err(|e| e.to_string())?;
     let after = snapshot_tree(path)?;
-    Ok((safety, after == pv.target_tree))
+    Ok((safety, after == pv.target_tree, failed))
 }

@@ -266,7 +266,8 @@ const GITDIR_KEY: &str = "Seyal-Git-Dir: ";
 /// recorded is accepted only when the repository has a single working tree, which proves it.
 pub(crate) fn check_same_root(root: &Path, commit: &str) -> std::io::Result<()> {
     let msg = git(root, &["log", "-1", "--format=%B", commit], None).map_err(io_err)?;
-    let field = |key: &str| msg.lines().find_map(|l| l.strip_prefix(key));
+    // The trailers are the last lines; search from the end so a note cannot spoof them.
+    let field = |key: &str| msg.lines().rev().find_map(|l| l.strip_prefix(key));
     let Some(recorded) = field(ROOT_KEY) else {
         let n = git(root, &["worktree", "list", "--porcelain"], None)
             .map_err(io_err)?
@@ -293,55 +294,95 @@ pub(crate) fn check_same_root(root: &Path, commit: &str) -> std::io::Result<()> 
     Ok(())
 }
 
-/// Removes `rel` (a root-relative path from a checkpoint diff) only if it resolves inside `root`.
-/// Directories are never removed, and a symlink is removed itself, never followed.
-fn remove_inside(root: &Path, rel: &str) -> std::io::Result<()> {
+/// Resolves `rel` (a root-relative path from a checkpoint diff) to a path inside `root`, or
+/// `None` when its directory is already gone. Refuses `..`, absolute paths and any parent that
+/// resolves outside the root.
+fn resolve_inside(root: &Path, rel: &str) -> std::io::Result<Option<PathBuf>> {
     use std::path::Component;
     let rel_path = Path::new(rel);
+    let outside = || {
+        io_err(format!(
+            "refusing to remove path outside the repository: {rel}"
+        ))
+    };
     if rel.is_empty()
         || !rel_path
             .components()
             .all(|c| matches!(c, Component::Normal(_)))
     {
-        return Err(io_err(format!(
-            "refusing to remove path outside the repository: {rel}"
-        )));
+        return Err(outside());
     }
     let full = root.join(rel_path);
     let (Some(parent), Some(name)) = (full.parent(), full.file_name()) else {
-        return Ok(());
+        return Err(outside());
     };
-    let Ok(parent) = std::fs::canonicalize(parent) else {
-        return Ok(());
+    let parent = match std::fs::canonicalize(parent) {
+        Ok(p) => p,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
     };
     if !parent.starts_with(root) {
-        return Err(io_err(format!(
-            "refusing to remove path outside the repository: {rel}"
-        )));
+        return Err(outside());
     }
-    let target = parent.join(name);
-    match std::fs::symlink_metadata(&target) {
-        Ok(m) if !m.is_dir() => std::fs::remove_file(&target),
-        _ => Ok(()),
+    Ok(Some(parent.join(name)))
+}
+
+/// Removes the files a restore must delete. Every path is validated first: one that escapes the
+/// root refuses the whole call before anything is removed. A file that is already gone counts as
+/// removed; any other failure is collected and returned, and the rest are still removed.
+fn remove_added(root: &Path, rels: &[&str]) -> std::io::Result<Vec<String>> {
+    let targets = rels
+        .iter()
+        .map(|rel| resolve_inside(root, rel).map(|t| (*rel, t)))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    let mut failed = vec![];
+    for (rel, target) in targets {
+        let Some(target) = target else { continue };
+        // Directories are never removed, and a symlink is removed itself, never followed.
+        let r = match std::fs::symlink_metadata(&target) {
+            Ok(m) if m.is_dir() => Ok(()),
+            Ok(_) => std::fs::remove_file(&target),
+            Err(e) => Err(e),
+        };
+        match r {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => failed.push(format!("{rel}: {e}")),
+        }
     }
+    Ok(failed)
 }
 
 /// Restores the working directory to a checkpoint. A safety checkpoint of the current state is
 /// taken first and returned, so a restore is itself undoable.
 pub fn checkpoint_restore(path: &Path, id: &str) -> R<String> {
+    checkpoint_restore_report(path, id)
+        .map(|(safety, _)| safety)
+        .map_err(|e| e.to_string())
+}
+
+/// As `checkpoint_restore`, also returning the files that could not be removed (`path: reason`).
+/// Those do not stop the restore; every error after the safety checkpoint names it for undo.
+pub fn checkpoint_restore_report(path: &Path, id: &str) -> std::io::Result<(String, Vec<String>)> {
     if !valid(id) {
-        return Err("invalid id".into());
+        return Err(io_err("invalid id"));
     }
-    let root = root_of(path).map_err(|e| e.to_string())?;
+    let root = root_of(path)?;
     let target = git(&root, &["rev-parse", &format!("refs/seyal/cp/{id}")], None)
-        .map_err(|_| format!("no checkpoint {id}"))?;
-    check_same_root(&root, &target).map_err(|e| e.to_string())?;
-    let safety = checkpoint_create(&root, "pre-restore")?;
+        .map_err(|_| io_err(format!("no checkpoint {id}")))?;
+    check_same_root(&root, &target)?;
+    let safety = checkpoint_create(&root, "pre-restore").map_err(io_err)?;
+    let after = |e: String| {
+        io_err(format!(
+            "{e} (state before the restore: checkpoint {safety})"
+        ))
+    };
     let current = git(
         &root,
         &["rev-parse", &format!("refs/seyal/cp/{safety}")],
         None,
-    )?;
+    )
+    .map_err(after)?;
     // Files that exist now but not in the target are removed; everything else is rewritten.
     let added = git(
         &root,
@@ -355,15 +396,16 @@ pub fn checkpoint_restore(path: &Path, id: &str) -> R<String> {
             &current,
         ],
         None,
-    )?;
-    for f in added.split('\0').filter(|f| !f.is_empty()) {
-        remove_inside(&root, f).map_err(|e| e.to_string())?;
-    }
-    let gitdir = PathBuf::from(git(&root, &["rev-parse", "--absolute-git-dir"], None)?);
-    let idx = TempIndex::new(&gitdir, "restore");
-    git(&root, &["read-tree", &target], Some(&idx.0))?;
-    git(&root, &["checkout-index", "-a", "-f"], Some(&idx.0))?;
-    Ok(safety)
+    )
+    .map_err(after)?;
+    let names: Vec<&str> = added.split('\0').filter(|f| !f.is_empty()).collect();
+    let failed = remove_added(&root, &names)
+        .map_err(|e| after(format!("{e}; nothing was removed or restored")))?;
+    let gitdir = git(&root, &["rev-parse", "--absolute-git-dir"], None).map_err(after)?;
+    let idx = TempIndex::new(Path::new(&gitdir), "restore");
+    git(&root, &["read-tree", &target], Some(&idx.0)).map_err(after)?;
+    git(&root, &["checkout-index", "-a", "-f"], Some(&idx.0)).map_err(after)?;
+    Ok((safety, failed))
 }
 
 #[cfg(test)]
@@ -587,17 +629,71 @@ mod tests {
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("victim.txt"), "v").unwrap();
         std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
-        assert!(remove_inside(&root, "link/victim.txt").is_err());
-        assert!(remove_inside(&root, "../victim.txt").is_err());
-        assert!(remove_inside(&root, "/etc/hosts").is_err());
+        assert!(remove_added(&root, &["link/victim.txt"]).is_err());
+        assert!(remove_added(&root, &["../victim.txt"]).is_err());
+        assert!(remove_added(&root, &["/etc/hosts"]).is_err());
         assert!(outside.join("victim.txt").exists());
         fs::write(root.join("mine.txt"), "m").unwrap();
-        remove_inside(&root, "mine.txt").unwrap();
+        // One escaping path refuses the whole call before any removal.
+        assert!(remove_added(&root, &["mine.txt", "../victim.txt"]).is_err());
+        assert!(root.join("mine.txt").exists());
+        assert!(
+            remove_added(&root, &["mine.txt", "already-gone.txt"])
+                .unwrap()
+                .is_empty()
+        );
         assert!(!root.join("mine.txt").exists());
         // A symlink as the last component is removed itself, not followed.
-        remove_inside(&root, "link").unwrap();
+        remove_added(&root, &["link"]).unwrap();
         assert!(outside.join("victim.txt").exists());
         let _ = crate::test_support::remove_own(&outside);
+        let _ = crate::test_support::remove_own(r);
+    }
+
+    #[test]
+    fn a_note_cannot_spoof_the_recorded_root() {
+        let r = repo();
+        let cp = checkpoint_create_noted(&r, "noted", "{\"x\":1}\nSeyal-Root: /elsewhere").unwrap();
+        checkpoint_restore(&r, &cp).unwrap();
+        let _ = crate::test_support::remove_own(r);
+    }
+
+    #[test]
+    fn subdirectory_restore_rewrites_changed_files_at_the_root() {
+        let r = repo();
+        fs::create_dir_all(r.join("sub")).unwrap();
+        fs::write(r.join("sub/x.txt"), "x\n").unwrap();
+        commit_all(&r);
+        let cp = checkpoint_create(&r, "base").unwrap();
+        fs::write(r.join("a.txt"), "changed\n").unwrap();
+        fs::write(r.join("sub/x.txt"), "changed\n").unwrap();
+        checkpoint_restore(&r.join("sub"), &cp).unwrap();
+        assert_eq!(fs::read_to_string(r.join("a.txt")).unwrap(), "one\n");
+        assert_eq!(fs::read_to_string(r.join("sub/x.txt")).unwrap(), "x\n");
+        let _ = crate::test_support::remove_own(r);
+    }
+
+    #[test]
+    fn an_unremovable_file_does_not_leave_the_rest_unrestored() {
+        use std::os::unix::fs::PermissionsExt;
+        let r = repo();
+        let cp = checkpoint_create(&r, "base").unwrap();
+        fs::create_dir_all(r.join("ro")).unwrap();
+        fs::write(r.join("ro/agent.txt"), "a\n").unwrap();
+        fs::write(r.join("z-agent.txt"), "z\n").unwrap();
+        fs::write(r.join("a.txt"), "changed\n").unwrap();
+        fs::set_permissions(r.join("ro"), fs::Permissions::from_mode(0o555)).unwrap();
+        let blocked = fs::write(r.join("ro/probe"), "").is_err();
+        let out = checkpoint_restore_report(&r, &cp);
+        fs::set_permissions(r.join("ro"), fs::Permissions::from_mode(0o755)).unwrap();
+        if blocked {
+            let (safety, failed) = out.expect("a removal failure must not stop the restore");
+            assert_eq!(failed.len(), 1, "{failed:?}");
+            assert!(failed[0].starts_with("ro/agent.txt"));
+            assert!(safety.starts_with("pre-restore"));
+            assert_eq!(fs::read_to_string(r.join("a.txt")).unwrap(), "one\n");
+            assert!(!r.join("z-agent.txt").exists());
+        }
         let _ = crate::test_support::remove_own(r);
     }
 
