@@ -169,10 +169,16 @@ pub(crate) fn ensure(name: Option<&str>) -> Result<PathBuf, String> {
         return Err("session names are 1-32 letters, digits, '-' or '_'".into());
     }
     let socket = socket_for(name, SERVICE_PROTOCOL);
+    crate::trace::mark("service_ensure_begin");
     if live(&socket) {
+        crate::trace::mark("service_already_live");
         return Ok(socket);
     }
-    start_detached(name, &socket)
+    let started = start_detached(name, &socket);
+    if started.is_ok() {
+        crate::trace::mark("service_ready");
+    }
+    started
 }
 
 /// Without the embedded runtime this binary cannot host a service: only an already running one
@@ -210,6 +216,7 @@ fn start_detached(name: Option<&str>, socket: &Path) -> Result<PathBuf, String> 
         .process_group(0)
         .spawn()
         .map_err(io)?;
+    crate::trace::mark("service_spawned");
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline {
         if live(socket) {
