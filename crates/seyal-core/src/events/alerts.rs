@@ -214,7 +214,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         "alert.tabs" => {
             drop(st);
             let rank = |s: &str| match s {
-                "blocked" => 4,
+                "blocked" => 5,
+                "failed" => 4,
                 "working" => 3,
                 "done" => 2,
                 "idle" => 1,
@@ -340,6 +341,7 @@ fn raise(rt: &Runtime, ev: &Event) {
             let kind = match ev.data["state"].as_str() {
                 Some("blocked") => "request",
                 Some("done") => "done",
+                Some("failed") => "failed",
                 _ => {
                     // Any other state ends the previous news, so the next blocked/done is new.
                     rt.alerts.locked().last.remove(agent);
@@ -351,10 +353,10 @@ fn raise(rt: &Runtime, ev: &Event) {
                 Some(agent.to_string()),
                 format!(
                     "{agent} {}",
-                    if kind == "done" {
-                        "finished"
-                    } else {
-                        "needs you"
+                    match kind {
+                        "done" => "finished",
+                        "failed" => "failed",
+                        _ => "needs you",
                     }
                 ),
                 None,
@@ -430,7 +432,8 @@ fn raise(rt: &Runtime, ev: &Event) {
     }
     st.last.insert(key, kind.to_string());
     st.next += 1;
-    let sound = setting(if kind == "done" {
+    // A failure is news like a finish, not a decision: it uses the finish sound.
+    let sound = setting(if matches!(kind, "done" | "failed") {
         "notify.sound_done"
     } else {
         "notify.sound_request"
@@ -438,7 +441,7 @@ fn raise(rt: &Runtime, ev: &Event) {
     .and_then(|v| v.as_str().map(String::from))
     .unwrap_or_default();
     let alert = json!({"id": format!("n{}", st.next), "kind": kind, "agent": agent,
-        "title": if kind == "done" { "An agent finished" } else { "Needs your decision" },
+        "title": match kind { "done" => "An agent finished", "failed" => "An agent failed", _ => "Needs your decision" },
         "line": clip(&rt.redact_text(&line.replace(|c: char| c.is_control(), " ")), 160),
         "request": request, "channel": channel, "sound": sound,
         "delay_ms": setting("notify.delay_ms"), "position": setting("notify.position"),

@@ -995,3 +995,66 @@ fn only_approval_and_input_count_as_needing_you_in_the_agents_card() {
         ]
     );
 }
+
+#[test]
+fn a_failed_agent_shows_a_failed_mark_that_is_not_a_need_for_you() {
+    use super::super::agent_ui::{Dot, dot_status, draw_dot};
+    assert_eq!(Dot::of("failed", false), Dot::Failed);
+    assert_eq!(
+        Dot::of("failed", true),
+        Dot::Failed,
+        "failure is not hidden by unseen"
+    );
+    assert_eq!(Dot::Failed.word(), "failed");
+    assert!(Dot::Blocked > Dot::Failed && Dot::Failed > Dot::Unseen);
+    // A state this window does not know is a quiet unknown, never a crash or an alarm.
+    assert_eq!(Dot::of("exploded", false), Dot::Unknown);
+    assert_eq!(state_text("failed"), "Failed");
+    assert_eq!(state_text("exploded"), "Unknown");
+    // Rendered: the Agents card draws the pane header's failed mark, a cross, not the "needs you" mark.
+    assert_eq!(dot_status(Dot::Failed), Some(Status::Failed));
+    let colors = super::super::appearance::Appearance::default().colors(true, false);
+    let glyphs = |dot| {
+        let mut scene = super::super::gpu::UiScene::default();
+        draw_dot(&mut scene, [0.0, 0.0, 14.0, 14.0], dot, colors);
+        scene
+            .texts()
+            .iter()
+            .map(|t| t.text.clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(glyphs(Dot::Failed).iter().any(|t| t == "\u{2715}"));
+    assert_ne!(glyphs(Dot::Failed), glyphs(Dot::Blocked));
+    // Activity words carry it for a screen reader.
+    let mut state = PanelsState::new();
+    state.activity = parse_activity(&json!({"activity": {"agents": [
+        {"agent": "a", "state": "failed", "pane": "p1", "tab": "t", "workspace": "w", "subagents": []}]}}));
+    assert_eq!(state.dot_for("p1"), Some(Dot::Failed));
+    assert_eq!(
+        state.activity.blocked, 0,
+        "failed does not count as needing you"
+    );
+    assert!(accessible_activity(&state.activity)[0].0.contains("failed"));
+}
+
+#[test]
+fn a_failed_row_status_reaches_the_pane_tab_and_workspace_marks() {
+    let state = json!({"rows":[{
+        "pane":"p1","tab":"t1","workspace":"w1","process":"claude",
+        "agent":{"agent":"a","state":"failed"},
+        "process_status":"failed","process_status_source":"agent_report"
+    }]});
+    let rows = pane_rows(&state);
+    assert_eq!(rows[0].agent_status(), Some(Status::Failed));
+    assert_eq!(
+        rows[0].process_description(true, true).as_deref(),
+        Some("Process claude · Failed (agent report)")
+    );
+    let mut panels = PanelsState::new();
+    panels.replace_pane_rows(rows);
+    assert_eq!(panels.tab_statuses.get("t1"), Some(&Status::Failed));
+    // A status word from a newer Core that this window does not know shows no mark.
+    let newer = json!({"rows":[{"pane":"p1","agent":{"agent":"a","state":"exploded"},
+        "process_status":"exploded","process_status_source":"agent_report"}]});
+    assert_eq!(pane_rows(&newer)[0].agent_status(), None);
+}

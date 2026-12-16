@@ -15,6 +15,9 @@ pub enum State {
     Working,
     Blocked,
     Done,
+    /// The agent's turn ended in an error, or its process exited non-zero while it was working or
+    /// blocked. Terminal like `Done`: shown until the next activity.
+    Failed,
     Unknown,
 }
 
@@ -25,6 +28,7 @@ impl State {
             State::Working => "working",
             State::Blocked => "blocked",
             State::Done => "done",
+            State::Failed => "failed",
             State::Unknown => "unknown",
         }
     }
@@ -37,14 +41,16 @@ pub enum Source {
     Observed,
 }
 
-/// Why an agent is waiting. `Approval` and `Input` go with `State::Blocked`; `Background` goes
-/// with `State::Idle` (the turn is over, work it started is still running).
+/// Why an agent is waiting, or why it failed. `Approval` and `Input` go with `State::Blocked`;
+/// `Background` goes with `State::Idle` (the turn is over, work it started is still running);
+/// `Error` goes with `State::Failed` and its `detail` says what went wrong.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WaitKind {
     Approval,
     Input,
     Background,
+    Error,
 }
 
 impl WaitKind {
@@ -53,6 +59,7 @@ impl WaitKind {
             WaitKind::Approval => "approval",
             WaitKind::Input => "input",
             WaitKind::Background => "background",
+            WaitKind::Error => "error",
         }
     }
 }
@@ -87,12 +94,13 @@ pub struct Wait {
 
 impl Wait {
     /// Whether this kind can accompany `state`: background work is attached to idle, an approval
-    /// or a question to blocked, and nothing to the other states.
+    /// or a question to blocked, an error to failed, and nothing to the other states.
     pub fn fits(kind: WaitKind, state: State) -> bool {
         matches!(
             (state, kind),
             (State::Blocked, WaitKind::Approval | WaitKind::Input)
                 | (State::Idle, WaitKind::Background)
+                | (State::Failed, WaitKind::Error)
         )
     }
 
@@ -339,11 +347,11 @@ impl Report {
         let age = now.saturating_duration_since(self.at);
         age <= lim.ttl
             || (age <= lim.wait_max
-                && self.state == State::Blocked
-                && self
-                    .wait
-                    .as_ref()
-                    .is_some_and(|w| matches!(w.kind, WaitKind::Approval | WaitKind::Input)))
+                && (self.state == State::Failed
+                    || (self.state == State::Blocked
+                        && self.wait.as_ref().is_some_and(|w| {
+                            matches!(w.kind, WaitKind::Approval | WaitKind::Input)
+                        }))))
     }
 }
 
@@ -364,6 +372,54 @@ impl Report {
             && generation > self.screen_gen
             && now.saturating_duration_since(self.at) >= WAIT_GRACE
     }
+}
+
+/// Exit codes that mean the person stopped the agent, not that it failed: 128 plus SIGINT (Ctrl+C)
+/// and SIGTERM. Such an exit reads as `done`, like exit 0. Any other non-zero code is a failure.
+const INTERRUPT_EXITS: &[u32] = &[129, 130, 143];
+
+/// How a signalled child is named in a failure: the number when the text carries one the way this
+/// system's C library writes it (`Bus error: 10`, or exactly `Signal 10`), otherwise the text
+/// itself, cut short. Never guessed from a name.
+fn signal_label(desc: &str) -> String {
+    let desc = desc.trim();
+    let number = desc
+        .rsplit_once(": ")
+        .map(|(_, n)| n)
+        .or_else(|| desc.strip_prefix("Signal "))
+        .and_then(|n| n.parse::<u32>().ok());
+    match number {
+        Some(n) => format!("signal {n}"),
+        None if desc.is_empty() => "signal".to_owned(),
+        None => format!("signal {}", desc.chars().take(40).collect::<String>()),
+    }
+}
+
+/// The failure an exited agent session shows: the process ended with a non-zero code while the
+/// last state seen was working, blocked or already failed (so the answer stays the same on every
+/// later look). An exit with code 0, an unknown code, an interrupt, or from idle or done is not a
+/// failure.
+pub fn exit_failure(code: Option<u32>, signal: Option<&str>, last: State) -> Option<Wait> {
+    if !matches!(last, State::Working | State::Blocked | State::Failed) {
+        return None;
+    }
+    let detail = match signal {
+        // An interrupt is recognised only by an exact match with this system's own text; any
+        // other text, however it reads, is a failure.
+        Some(desc) if crate::pty::is_interrupt_signal(desc) => return None,
+        Some(desc) => signal_label(desc),
+        None => {
+            let code = code.filter(|c| *c != 0 && !INTERRUPT_EXITS.contains(c))?;
+            format!("exit {code}")
+        }
+    };
+    Some(Wait {
+        kind: WaitKind::Error,
+        source: Source::Observed,
+        confidence: Confidence::High,
+        detail: Some(detail),
+        background: None,
+    })
 }
 
 /// Combines a report and an observation into the state shown to clients.
@@ -757,6 +813,106 @@ mod tests {
     fn names() {
         assert!(valid_name("rev-1_a"));
         assert!(!valid_name("1a") && !valid_name("A") && !valid_name(""));
+    }
+
+    #[test]
+    fn a_failure_is_reported_with_its_error_and_is_validated() {
+        let ok = |v: serde_json::Value, st| {
+            serde_json::from_value::<WaitIn>(v)
+                .unwrap()
+                .into_wait(st, |s| s.replace("hunter2", "***"))
+        };
+        let w = ok(
+            serde_json::json!({"kind": "error", "detail": format!("hunter2 {}", "e".repeat(400))}),
+            State::Failed,
+        )
+        .unwrap();
+        let d = w.detail.unwrap();
+        assert!(d.len() <= MAX_DETAIL && !d.contains("hunter2"));
+        // An error goes only with failed, and failed takes no other kind.
+        assert!(ok(serde_json::json!({"kind": "error"}), State::Idle).is_err());
+        assert!(ok(serde_json::json!({"kind": "error"}), State::Blocked).is_err());
+        assert!(ok(serde_json::json!({"kind": "approval"}), State::Failed).is_err());
+        // The state names itself on the wire and is read back.
+        assert_eq!(State::Failed.to_string_lower(), "failed");
+        assert_eq!(
+            serde_json::from_value::<State>(serde_json::json!("failed")).unwrap(),
+            State::Failed
+        );
+    }
+
+    #[test]
+    fn a_non_zero_exit_fails_only_what_was_working_or_blocked() {
+        for last in [State::Working, State::Blocked, State::Failed] {
+            let w = exit_failure(Some(3), None, last).unwrap();
+            assert_eq!(
+                (w.kind, w.source, w.detail.as_deref()),
+                (WaitKind::Error, Source::Observed, Some("exit 3"))
+            );
+        }
+        for last in [State::Idle, State::Done, State::Unknown] {
+            assert!(exit_failure(Some(3), None, last).is_none(), "{last:?}");
+        }
+        assert!(exit_failure(Some(0), None, State::Working).is_none());
+        // A person's Ctrl+C (130) or a terminate (143) is not a failure; 137 (killed) is.
+        for code in [129, 130, 143] {
+            assert!(
+                exit_failure(Some(code), None, State::Working).is_none(),
+                "{code}"
+            );
+        }
+        assert!(exit_failure(Some(137), None, State::Working).is_some());
+        // A signalled child is reported with code 1 and the C library's text for the signal.
+        // SIGHUP, SIGINT and SIGTERM, in this system's own words, are interrupts.
+        for sig in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM] {
+            let text = crate::pty::signal_text(sig).unwrap();
+            assert!(
+                exit_failure(Some(1), Some(&text), State::Working).is_none(),
+                "{text}"
+            );
+        }
+        // Anything else fails, with a number only where the text states one. The strings are
+        // what glibc, musl and macOS print; an unknown text is never read as an interrupt.
+        for (sig, want) in [
+            ("Killed", "signal Killed"),
+            ("Killed: 9", "signal 9"),
+            ("Bus error: 10", "signal 10"),
+            ("User defined signal 1", "signal User defined signal 1"),
+            ("User defined signal 2", "signal User defined signal 2"),
+            ("User defined signal 1: 30", "signal 30"),
+            ("Real-time signal 1", "signal Real-time signal 1"),
+            ("Real-time signal 2", "signal Real-time signal 2"),
+            ("Signal 7", "signal 7"),
+            ("Segmentation fault", "signal Segmentation fault"),
+            ("", "signal"),
+        ] {
+            let w = exit_failure(Some(1), Some(sig), State::Working).unwrap();
+            assert_eq!(w.detail.as_deref(), Some(want), "{sig}");
+        }
+        assert!(exit_failure(Some(1), Some("Killed"), State::Idle).is_none());
+        assert!(exit_failure(None, None, State::Working).is_none());
+    }
+
+    #[test]
+    fn a_failure_outlives_the_ttl_up_to_the_ceiling_and_never_after_set_aside() {
+        let now = Instant::now();
+        let ago = |secs| now - Duration::from_secs(secs);
+        let lim = limits(120);
+        let mut r = report(State::Failed, Some(WaitKind::Error), ago(600));
+        assert!(r.is_fresh(now, lim), "failed holds past the ttl");
+        assert_eq!(
+            resolve_at(Some(&r), State::Idle, false, lim, now),
+            (State::Failed, Source::Reported)
+        );
+        assert!(!report(State::Failed, None, ago(901)).is_fresh(now, lim));
+        // Cleared (a new prompt): the screen decides, and it does not come back.
+        r.set_aside = true;
+        assert_eq!(
+            resolve_at(Some(&r), State::Idle, false, lim, now),
+            (State::Idle, Source::Observed)
+        );
+        // Unlike a failure, a plain idle report still ends at the ttl.
+        assert!(!report(State::Idle, None, ago(600)).is_fresh(now, lim));
     }
 }
 

@@ -1353,11 +1353,11 @@ impl App {
 
     // ------------------------------------------------------------- bell
 
-    /// Agents waiting for a person or finished, plus requests nobody has answered.
+    /// Agents waiting for a person, finished or failed, plus requests nobody has answered.
     pub(super) fn attention_count(&self) -> usize {
         self.agent_status
             .values()
-            .filter(|(_, state, _)| matches!(state.as_str(), "blocked" | "done"))
+            .filter(|(_, state, _)| matches!(state.as_str(), "blocked" | "done" | "failed"))
             .count()
             + self.pending_total.max(self.pending_requests.len())
     }
@@ -1420,7 +1420,7 @@ impl App {
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|a| matches!(a["state"].as_str(), Some("blocked" | "done")))
+            .filter(|a| matches!(a["state"].as_str(), Some("blocked" | "done" | "failed")))
             .cloned()
             .collect();
         items.sort_by_key(|a| a["state"] != "blocked");

@@ -269,7 +269,7 @@ impl Runtime {
                     mark(&rt, "undelivered", "agent_gone");
                     return;
                 };
-                let idle = v["state"] == "idle";
+                let idle = crate::agents::ready(&v);
                 let human_busy = rt
                     .get(&sid)
                     .ok()

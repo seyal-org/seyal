@@ -1267,6 +1267,7 @@ pub(super) fn draw_activity_sidebar(app: &App, scene: &mut UiScene, rect: UiRect
         ("Blocked", "blocked"),
         ("Working", "working"),
         ("Done", "done"),
+        ("Failed", "failed"),
     ] {
         let mut group = items
             .iter()

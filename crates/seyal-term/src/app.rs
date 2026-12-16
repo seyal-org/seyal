@@ -1145,7 +1145,7 @@ impl App {
 }
 
 fn should_notify_agent_transition(previous: Option<&str>, next: &str, focused: bool) -> bool {
-    !focused && previous != Some(next) && matches!(next, "blocked" | "done")
+    !focused && previous != Some(next) && matches!(next, "blocked" | "done" | "failed")
 }
 
 impl App {

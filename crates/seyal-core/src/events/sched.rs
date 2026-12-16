@@ -562,6 +562,7 @@ fn summary(rt: &Arc<Runtime>, p: &Value) -> CallResult {
             "working" => "running",
             "blocked" => "waiting",
             "done" => "finished",
+            "failed" => "failed",
             _ => continue,
         };
         items.push(json!({"kind": "agent", "id": a["agent"], "class": class, "state": a["state"], "elapsed_ms": a["state_secs"].as_u64().unwrap_or(0) * 1000, "source": a["source"],

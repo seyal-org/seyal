@@ -18,7 +18,7 @@ pub(super) const MAX_FANOUT: usize = 8;
 pub(super) const MAX_TASKS: usize = 256;
 
 fn counts(states: &[String]) -> Value {
-    let mut c: BTreeMap<&str, u64> = ["blocked", "working", "idle", "done", "unknown"]
+    let mut c: BTreeMap<&str, u64> = ["blocked", "working", "idle", "done", "failed", "unknown"]
         .into_iter()
         .map(|k| (k, 0))
         .collect();
@@ -28,6 +28,7 @@ fn counts(states: &[String]) -> Value {
             "working" => "working",
             "idle" => "idle",
             "done" => "done",
+            "failed" => "failed",
             _ => "unknown",
         })
         .or_default() += 1;
@@ -172,7 +173,7 @@ impl Runtime {
         if status == "running"
             && child_state
                 .as_ref()
-                .is_some_and(|(v, _)| v["state"] == "done")
+                .is_some_and(|(v, _)| crate::agents::ended(v))
         {
             status = "child_finished_without_result".into();
         }
@@ -266,8 +267,10 @@ impl Runtime {
                 items.push(json!({"agent": k, "state": v["state"], "source": v["source"]}));
             }
         }
-        let all_settled =
-            !states.is_empty() && states.iter().all(|s| matches!(s.as_str(), "idle" | "done"));
+        let all_settled = !states.is_empty()
+            && states
+                .iter()
+                .all(|s| matches!(s.as_str(), "idle" | "done" | "failed"));
         // One coalesced event per settle, not one per child.
         let emit = self.x_per(name, &sid, |per| {
             let fire = all_settled && !per.children_settled_emitted;
@@ -382,7 +385,7 @@ impl Runtime {
                 "settled"
             } else if state == "working" {
                 "working"
-            } else if unread && matches!(state, "idle" | "done") {
+            } else if unread && matches!(state, "idle" | "done" | "failed") {
                 "review_ready"
             } else {
                 "idle"

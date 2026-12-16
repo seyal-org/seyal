@@ -8,9 +8,9 @@ use seyal_core::runtime::Runtime;
 
 use super::windows::Windows;
 
-/// A new blocked/done state, unless the user is already looking at that agent.
+/// A new blocked, done or failed state, unless the user is already looking at that agent.
 pub(crate) fn should_notify(previous: Option<&str>, next: &str, watched: bool) -> bool {
-    !watched && previous != Some(next) && matches!(next, "blocked" | "done")
+    !watched && previous != Some(next) && matches!(next, "blocked" | "done" | "failed")
 }
 
 /// Where a notification goes: the system, or a test.

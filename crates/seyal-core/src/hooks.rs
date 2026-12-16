@@ -80,6 +80,9 @@ enum Out {
     Blocked(WaitKind, Option<&'static str>),
     /// The agent is working again (a question was answered).
     Working,
+    /// The turn ended in an error. The first of these payload fields that holds text is the
+    /// `detail` (masked and cut to the usual bound when the report is validated).
+    Failed(&'static [&'static str]),
     /// The turn is over. With `background`, the payload field listing tasks that may still run.
     Idle { background: Option<&'static str> },
 }
@@ -154,13 +157,14 @@ const RULES: &[Rule] = &[
         when: None,
         out: Out::Working,
     },
-    // Claude only: a turn that ends on an API error sends no `Stop`, and an auto-mode denial means
+    // Claude only: a turn that ends on an API error sends no `Stop` (it is a failure, with the
+    // error as its detail), and an auto-mode denial means
     // no dialog is coming: the agent carries on with the refusal.
     Rule {
         agent: "claude",
         event: "StopFailure",
         when: None,
-        out: Out::Idle { background: None },
+        out: Out::Failed(&["error_details", "error"]),
     },
     Rule {
         agent: "claude",
@@ -254,6 +258,19 @@ pub fn map_event(agent: &str, event: &str, payload: &Value) -> Option<Mapped> {
                 None,
             )),
         },
+        Out::Failed(fields) => {
+            // A payload can be large and the report is one bounded frame: cut it here (the
+            // daemon masks and cuts it to the shown bound when it validates the report).
+            let text: Option<String> = fields
+                .iter()
+                .filter_map(|f| payload[*f].as_str())
+                .find(|t| !t.trim().is_empty())
+                .map(|t| t.chars().take(1024).collect());
+            Mapped {
+                state: State::Failed,
+                wait: Some(wait_json(WaitKind::Error, text.as_deref(), None)),
+            }
+        }
         Out::Idle { background } => {
             let tasks: Vec<&Value> = background
                 .and_then(|f| payload[f].as_array())
@@ -717,7 +734,10 @@ mod tests {
         // Claude-only events: rows for claude, none for codex.
         assert_eq!(
             map("claude", "StopFailure", json!({})),
-            Some((State::Idle, None))
+            Some((
+                State::Failed,
+                Some(json!({"kind": "error", "confidence": "high"}))
+            ))
         );
         assert_eq!(
             map("claude", "PermissionDenied", json!({})),
@@ -727,6 +747,27 @@ mod tests {
         assert_eq!(map("codex", "PermissionDenied", json!({})), None);
         assert_eq!(map("vim", "Stop", json!({})), None);
         assert_eq!(map("claude", "SessionStart", json!({})), None);
+    }
+
+    #[test]
+    fn a_stop_failure_carries_its_error_text_bounded() {
+        let detail = |p: Value| {
+            map_event("claude", "StopFailure", &p)
+                .and_then(|m| m.wait)
+                .and_then(|w| w["detail"].as_str().map(String::from))
+        };
+        assert_eq!(
+            detail(json!({"error": "rate_limit", "error_details": "429 too many"})).as_deref(),
+            Some("429 too many")
+        );
+        assert_eq!(
+            detail(json!({"error": "rate_limit"})).as_deref(),
+            Some("rate_limit")
+        );
+        assert_eq!(detail(json!({"error_details": "  "})), None);
+        assert_eq!(detail(json!({"error_details": 7})), None);
+        let long = detail(json!({"error_details": "x".repeat(60_000)})).unwrap();
+        assert_eq!(long.len(), 1024);
     }
 
     #[test]

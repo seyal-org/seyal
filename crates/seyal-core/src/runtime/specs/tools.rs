@@ -11,7 +11,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.list",
-        description: "Agents with state (idle|working|blocked|done|unknown) and its source (reported|observed); host_id lists a saved host's agents through the bridge (needs the host.api scope)",
+        description: "Agents with state (idle|working|blocked|done|failed|unknown) and its source (reported|observed); host_id lists a saved host's agents through the bridge (needs the host.api scope)",
         scope: "read",
         params: "{host_id?, forward_id?, offset?, limit?}",
     },
@@ -29,15 +29,15 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.wait",
-        description: "Wait for agents to reach a state (mode any|all, default idle|blocked|done); already_matched is true when it held on the first look and the call returned at once. A state is never a success claim",
+        description: "Wait for agents to reach a state (mode any|all, default idle|blocked|done|failed); already_matched is true when it held on the first look and the call returned at once. A state is never a success claim",
         scope: "read",
         params: "{agents:[string], until?:[state], mode?, timeout_ms?}",
     },
     ActionSpec {
         name: "agent.report",
-        description: "Agent/hook reports its state (a claim; ignored when stale seq); wait says why it waits: approval or input with blocked, background work with idle (detail is masked and bounded)",
+        description: "Agent/hook reports its state (a claim; ignored when stale seq); wait says why it waits: approval or input with blocked, background work with idle, or what went wrong with failed (detail is masked and bounded)",
         scope: "control",
-        params: "{agent, state, message?, seq?, provider_session?, wait?:{kind:approval|input|background, confidence?:high|medium|low, detail?, background?:{count, types}}}",
+        params: "{agent, state, message?, seq?, provider_session?, wait?:{kind:approval|input|background|error, confidence?:high|medium|low, detail?, background?:{count, types}}}",
     },
     ActionSpec {
         name: "agent.close",

@@ -65,6 +65,7 @@ pub(super) fn status(
                     ("blocked", Some("approval")) => "approval",
                     ("blocked", _) => "awaiting_input",
                     ("done", _) => "completed",
+                    ("failed", _) => "failed",
                     // Background work is in the row's `wait`; this old field stays `idle` so a
                     // client that predates waits still shows the agent as idle.
                     ("idle", _) => "idle",
@@ -107,6 +108,7 @@ mod tests {
             ("idle", Some("background"), "idle"),
             ("working", None, "working"),
             ("done", None, "completed"),
+            ("failed", Some("error"), "failed"),
         ] {
             let report =
                 json!({"state": state, "stale": false, "wait": wait.map(|k| json!({"kind": k}))});

@@ -807,3 +807,423 @@ fn the_ceiling_is_a_validated_setting_and_a_zero_background_count_is_refused() {
         .unwrap_err();
     assert_eq!(e.code, "invalid_params");
 }
+
+fn panel_row(rt: &Arc<Runtime>, pane: &str) -> Value {
+    rt.call("panel.state", json!({})).unwrap()["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["pane"] == pane)
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn a_stop_failure_hook_fails_the_agent_once_alerts_and_a_new_prompt_clears_it() {
+    let (rt, sock) = start();
+    let pane = new_pane(&rt);
+    let (code, text) = hook(
+        &sock,
+        &pane,
+        "claude",
+        "StopFailure",
+        json!({"error": "rate_limit", "error_details": "429 too many requests"})
+            .to_string()
+            .as_bytes(),
+    );
+    assert_eq!(code, 0, "{text}");
+    let a = agent(&rt, &pane).unwrap();
+    assert_eq!(
+        (a["state"].as_str(), a["wait"]["kind"].as_str()),
+        (Some("failed"), Some("error")),
+        "{a}"
+    );
+    assert_eq!(a["wait"]["detail"], "429 too many requests");
+    assert_eq!(
+        (
+            a["indicator"]["text"].as_str(),
+            a["indicator"]["shape"].as_str()
+        ),
+        (Some("failed"), Some("cross"))
+    );
+    let row = panel_row(&rt, &pane);
+    assert_eq!(
+        (
+            row["process_status"].as_str(),
+            row["process_status_source"].as_str()
+        ),
+        (Some("failed"), Some("agent_report")),
+        "{row}"
+    );
+    // Seen again and again, it is announced once and alerted once, not as a decision.
+    for _ in 0..3 {
+        agent(&rt, &pane).unwrap();
+    }
+    let failed = |rt: &Arc<Runtime>| {
+        state_events(rt)
+            .iter()
+            .filter(|e| e["state"] == "failed")
+            .count()
+    };
+    assert_eq!(failed(&rt), 1);
+    let got = alerts(&rt);
+    assert_eq!(
+        (got.len(), got[0]["kind"].as_str(), got[0]["line"].as_str()),
+        (
+            1,
+            Some("failed"),
+            Some(&*format!("{} failed", a["agent"].as_str().unwrap()))
+        ),
+        "{got:?}"
+    );
+    // A settled target for a wait.
+    let w = rt
+        .call(
+            "agent.wait",
+            json!({"agents": [a["agent"]], "timeout_ms": 2000}),
+        )
+        .unwrap();
+    assert_eq!(w["satisfied"], true, "{w}");
+
+    // A new prompt answers it, and it does not come back while the screen reads idle.
+    rt.call(
+        "agent.prompt",
+        json!({"agent": a["agent"], "text": "try again", "force": true}),
+    )
+    .unwrap();
+    for _ in 0..6 {
+        let a = agent(&rt, &pane).unwrap();
+        assert_ne!(a["state"], "failed", "failed came back: {a}");
+        assert!(a["wait"].is_null(), "{a}");
+        thread::sleep(std::time::Duration::from_millis(150));
+    }
+    assert_eq!(failed(&rt), 1);
+
+    // A working hook clears a failure too.
+    let (code, text) = hook(&sock, &pane, "claude", "StopFailure", b"{}");
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(agent(&rt, &pane).unwrap()["state"], "failed");
+    rt.call("pane.report", json!({"pane": pane, "state": "working"}))
+        .unwrap();
+    assert_eq!(agent(&rt, &pane).unwrap()["state"], "working");
+}
+
+#[test]
+fn an_agent_may_report_failed_with_an_error_wait_and_nothing_else_fits() {
+    let (rt, _) = start();
+    ok_start(&rt);
+    let e = rt
+        .call(
+            "agent.report",
+            json!({"agent": "w", "state": "failed", "wait": {"kind": "approval"}}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "invalid_params");
+    let e = rt
+        .call(
+            "agent.report",
+            json!({"agent": "w", "state": "idle", "wait": {"kind": "error"}}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "invalid_params");
+    rt.call(
+        "agent.report",
+        json!({"agent": "w", "state": "failed", "wait": {"kind": "error", "detail": "tests did not run"}}),
+    )
+    .unwrap();
+    let g = rt.call("agent.get", json!({"agent": "w"})).unwrap();
+    assert_eq!(
+        (g["state"].as_str(), g["wait"]["detail"].as_str()),
+        (Some("failed"), Some("tests did not run"))
+    );
+}
+
+#[test]
+fn an_agent_that_exits_non_zero_while_working_failed_and_zero_or_idle_is_done() {
+    let (rt, _) = start();
+    let run = |name: &str, script: &str, report: Option<&str>| {
+        rt.call(
+            "agent.start",
+            json!({"name": name, "kind": "standin", "placement": "tab", "argv": ["/bin/sh", "-c", script]}),
+        )
+        .unwrap();
+        if let Some(state) = report {
+            rt.call("agent.report", json!({"agent": name, "state": state}))
+                .unwrap();
+        }
+        // The state is seen while the program runs, as the supervisor does.
+        rt.call("agent.get", json!({"agent": name})).unwrap();
+        until("the process ends", 20, || {
+            let g = rt.call("agent.get", json!({"agent": name})).unwrap();
+            (g["process"]["exited"] == true).then_some(g)
+        })
+    };
+    let g = run("bad", "sleep 1; exit 3", Some("working"));
+    assert_eq!(g["state"], "failed", "{g}");
+    assert_eq!(g["wait"]["detail"], "exit 3");
+    assert_eq!(g["wait"]["source"], "observed");
+    // Stays failed on later looks.
+    assert_eq!(
+        rt.call("agent.get", json!({"agent": "bad"})).unwrap()["state"],
+        "failed"
+    );
+    let g = run("blk", "sleep 1; exit 2", Some("blocked"));
+    assert_eq!(g["state"], "failed", "{g}");
+    let g = run("good", "sleep 1; exit 0", Some("working"));
+    assert_eq!(g["state"], "done", "{g}");
+    // A person's Ctrl+C (exit 130) is not a failure.
+    let g = run("intr", "sleep 1; exit 130", Some("working"));
+    assert_eq!(g["state"], "done", "{g}");
+    let g = run("idle", "sleep 1; exit 3", Some("idle"));
+    assert_eq!(g["state"], "done", "{g}");
+    let failed: Vec<String> = state_events(&rt)
+        .iter()
+        .filter(|e| e["state"] == "failed")
+        .map(|e| e["agent"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(failed, ["bad", "blk"]);
+}
+
+/// Starts an agent of kind `claude` (it has the queued-reply adapter) running `script`.
+fn start_claude(rt: &Arc<Runtime>, name: &str, script: &str) {
+    rt.call(
+        "agent.start",
+        json!({"name": name, "kind": "claude", "placement": "tab", "argv": ["/bin/sh", "-c", script]}),
+    )
+    .unwrap();
+}
+
+fn get(rt: &Arc<Runtime>, name: &str) -> Value {
+    rt.call("agent.get", json!({"agent": name})).unwrap()
+}
+
+fn wait_exited(rt: &Arc<Runtime>, name: &str) -> Value {
+    until("the process ends", 20, || {
+        let g = get(rt, name);
+        (g["process"]["exited"] == true).then_some(g)
+    })
+}
+
+#[test]
+fn a_signalled_agent_is_failed_unless_a_person_stopped_it() {
+    let (rt, _) = start();
+    for (name, signal, state) in [
+        ("sint", "INT", "done"),
+        ("sterm", "TERM", "done"),
+        ("shup", "HUP", "done"),
+        ("skill", "KILL", "failed"),
+    ] {
+        start_claude(&rt, name, &format!("sleep 1; kill -{signal} $$"));
+        rt.call("agent.report", json!({"agent": name, "state": "working"}))
+            .unwrap();
+        let g = wait_exited(&rt, name);
+        assert_eq!(g["state"], state, "{name}: {g}");
+        // The wording of a signal differs by system (`Killed: 9`, `Killed`): only its form is fixed.
+        match state {
+            "failed" => assert!(
+                g["wait"]["detail"]
+                    .as_str()
+                    .is_some_and(|d| d.starts_with("signal")),
+                "{name}: {g}"
+            ),
+            _ => assert!(g["wait"].is_null(), "{name}: {g}"),
+        }
+    }
+}
+
+#[test]
+fn a_crash_right_after_a_working_report_is_failed_without_anyone_looking_in_between() {
+    let (rt, _) = start();
+    start_claude(&rt, "quick", "exit 3");
+    rt.call(
+        "agent.report",
+        json!({"agent": "quick", "state": "working"}),
+    )
+    .unwrap();
+    // The first look at the agent is after the process is gone.
+    thread::sleep(std::time::Duration::from_millis(1500));
+    let g = wait_exited(&rt, "quick");
+    assert_eq!(
+        (g["state"].as_str(), g["wait"]["detail"].as_str()),
+        (Some("failed"), Some("exit 3")),
+        "{g}"
+    );
+}
+
+/// An agent that was working and then exited with code 3, left with a prompt on its screen.
+fn crashed_with_prompt(rt: &Arc<Runtime>, name: &str) -> Value {
+    start_claude(rt, name, "printf 'Allow this? (y/n) '; sleep 2; exit 3");
+    rt.call("agent.report", json!({"agent": name, "state": "working"}))
+        .unwrap();
+    wait_exited(rt, name)
+}
+
+#[test]
+fn screen_detection_does_not_turn_a_dead_failed_agent_into_blocked() {
+    let (rt, _) = start();
+    let g = crashed_with_prompt(&rt, "dead");
+    assert_eq!(g["state"], "failed", "{g}");
+}
+
+#[test]
+fn a_reply_cannot_be_queued_to_an_exited_failed_agent() {
+    let (rt, _) = start();
+    crashed_with_prompt(&rt, "dead");
+    let e = rt
+        .call("agent.queue_reply", json!({"agent": "dead", "text": "x"}))
+        .unwrap_err();
+    assert_eq!(e.code, "conflict", "{}", e.message);
+}
+
+#[test]
+fn queued_replies_to_an_agent_that_then_exits_failed_are_dropped() {
+    let (rt, _) = start();
+    start_claude(
+        &rt,
+        "later",
+        "printf 'thinking (esc to interrupt)\\n'; sleep 2; exit 3",
+    );
+    rt.call(
+        "agent.report",
+        json!({"agent": "later", "state": "working"}),
+    )
+    .unwrap();
+    rt.call("agent.queue_reply", json!({"agent": "later", "text": "x"}))
+        .unwrap();
+    wait_exited(&rt, "later");
+    until("the queue is dropped", 20, || {
+        let l = rt
+            .call("agent.queue_list", json!({"agent": "later"}))
+            .unwrap();
+        (l["items"][0]["status"] == "dropped").then_some(())
+    });
+}
+
+#[test]
+fn a_failed_agent_is_listed_as_failed_in_the_background_summary() {
+    let (rt, _) = start();
+    crashed_with_prompt(&rt, "dead");
+    let sum = rt.call("background.summary", json!({})).unwrap();
+    assert!(
+        sum["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["kind"] == "agent" && i["id"] == "dead" && i["class"] == "failed"),
+        "{sum}"
+    );
+}
+
+#[test]
+fn a_delegated_child_that_crashed_is_finished_without_a_result() {
+    let (rt, _) = start();
+    start_claude(&rt, "boss", "sleep 60");
+    let d = rt
+        .call(
+            "agent.delegate",
+            json!({"parent": "boss", "name": "kid", "kind": "claude", "argv": ["sh", "-c", "sleep 1; exit 3"]}),
+        )
+        .unwrap();
+    rt.call("agent.report", json!({"agent": "kid", "state": "working"}))
+        .unwrap();
+    wait_exited(&rt, "kid");
+    let t = rt
+        .call("agent.delegation", json!({"task": d["task"]}))
+        .unwrap();
+    assert_eq!(t["status"], "child_finished_without_result", "{t}");
+}
+
+#[test]
+fn a_failed_agent_that_is_still_running_is_ready_for_a_queued_reply() {
+    let (rt, _) = start();
+    start_claude(
+        &rt,
+        "api",
+        "printf '> \\n'; while read l; do echo GOT:$l; done",
+    );
+    rt.call(
+        "agent.report",
+        json!({"agent": "api", "state": "failed", "wait": {"kind": "error", "detail": "rate limit"}}),
+    )
+    .unwrap();
+    assert_eq!(get(&rt, "api")["state"], "failed");
+    rt.call(
+        "agent.queue_reply",
+        json!({"agent": "api", "text": "retry"}),
+    )
+    .unwrap();
+    until("the queued reply reaches the prompt", 30, || {
+        get(&rt, "api")["text"]
+            .as_str()
+            .unwrap()
+            .contains("GOT:retry")
+            .then_some(())
+    });
+    assert_ne!(
+        get(&rt, "api")["state"],
+        "failed",
+        "the next prompt clears it"
+    );
+}
+
+#[test]
+fn a_failed_claim_does_not_make_an_agent_that_shows_work_ready() {
+    let (rt, _) = start();
+    // The agent has resumed work (its screen says so) but nothing reported it.
+    start_claude(
+        &rt,
+        "busy",
+        "printf 'thinking (esc to interrupt)\\n'; while read l; do echo GOT:$l; done",
+    );
+    rt.call(
+        "agent.report",
+        json!({"agent": "busy", "state": "failed", "wait": {"kind": "error"}}),
+    )
+    .unwrap();
+    rt.call(
+        "agent.queue_reply",
+        json!({"agent": "busy", "text": "hello"}),
+    )
+    .unwrap();
+    for _ in 0..30 {
+        let g = get(&rt, "busy");
+        assert!(
+            !g["text"].as_str().unwrap().contains("GOT:"),
+            "typed into a working agent: {g}"
+        );
+        thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let l = rt
+        .call("agent.queue_list", json!({"agent": "busy"}))
+        .unwrap();
+    assert_eq!(l["items"][0]["status"], "queued", "{l}");
+}
+
+#[test]
+fn a_failed_claim_does_not_make_an_agent_that_shows_a_dialog_ready() {
+    let (rt, _) = start();
+    start_claude(
+        &rt,
+        "ask",
+        "printf 'Allow this? (y/n) '; while read l; do echo GOT:$l; done",
+    );
+    rt.call(
+        "agent.report",
+        json!({"agent": "ask", "state": "failed", "wait": {"kind": "error"}}),
+    )
+    .unwrap();
+    rt.call(
+        "agent.queue_reply",
+        json!({"agent": "ask", "text": "hello"}),
+    )
+    .unwrap();
+    for _ in 0..30 {
+        let g = get(&rt, "ask");
+        assert!(
+            !g["text"].as_str().unwrap().contains("GOT:"),
+            "typed into a dialog: {g}"
+        );
+        thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(get(&rt, "ask")["state"], "blocked");
+}

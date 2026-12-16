@@ -771,7 +771,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     json!({"exists": found})
                 }
                 (_, "agent-status") => {
-                    json!({"status_names": "working|idle|blocked|done|unknown", "source": "see each agent's source field (observed or reported)"})
+                    json!({"status_names": "working|idle|blocked|done|failed|unknown", "source": "see each agent's source field (observed or reported)"})
                 }
                 _ => Value::Null,
             };
