@@ -18,6 +18,5 @@ mod test_support;
 mod trace;
 
 fn main() {
-    trace::init();
     app::run();
 }
