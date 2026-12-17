@@ -827,7 +827,7 @@ fn new_workspaces_get_available_default_names_and_start_with_a_terminal() {
     assert!(app.overlay == Overlay::None);
     assert_eq!(app.active_workspace_name(), "Workspace");
     assert_eq!(active_workspace_tabs(&app.last_layout).len(), 1);
-    app.start_palette_action("workspace.create".into(), "{}");
+    app.start_palette_action("workspace.create".into(), &json!({}), true);
     assert_eq!(app.active_workspace_name(), "Workspace 2");
     assert_eq!(active_workspace_tabs(&app.last_layout).len(), 1);
     assert!(app.pending_action.is_none());
@@ -1064,7 +1064,7 @@ fn workspace_palette_dismisses_before_closing_without_a_confirmation() {
         json!({"key":"confirm.workspace","value":false}),
     );
     app.set_overlay(Overlay::Palette);
-    app.start_palette_action("workspace.close".into(), "{}");
+    app.start_palette_action("workspace.close".into(), &json!({}), true);
     assert!(app.overlay == Overlay::None);
     app.refresh_layout();
     assert_eq!(app.active_workspace_name(), "Other");

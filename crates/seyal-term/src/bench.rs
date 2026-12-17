@@ -181,13 +181,8 @@ fn ui_overhead(
 ) -> Result<(f64, f64), String> {
     let mut app = App::with_runtime(None, Runtime::new());
     app.overlay = Overlay::Palette;
-    app.filtered = app
-        .actions
-        .iter()
-        .filter(|action| action_matches(action, "pane"))
-        .cloned()
-        .collect();
     app.query = "pane".into();
+    app.refilter_now();
     app.workspace = "workspace".into();
     app.tab = "tab-1".into();
     app.focused = "pane-1".into();

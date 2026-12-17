@@ -42,7 +42,10 @@ fn bare_app() -> App {
 fn actions(names: &[&str]) -> Vec<Value> {
     names
         .iter()
-        .map(|n| json!({"name":n,"description":format!("does {n}")}))
+        .map(|n| {
+            json!({"name":n,"title":format!("Title {n}"),"description":format!("does {n}"),
+                "section":"Panes","available":true,"chips":[]})
+        })
         .collect()
 }
 
@@ -60,37 +63,51 @@ fn nothing_is_drawn_without_an_overlay_or_a_window() {
 }
 
 #[test]
-fn the_palette_lists_actions_and_marks_the_selected_one() {
+fn the_palette_lists_titles_descriptions_chips_and_the_footer() {
     let mut app = bare_app();
     app.overlay = Overlay::Palette;
-    app.filtered = actions(&["pane.split", "tab.create", "pane.close"]);
-    app.selected = 1;
+    app.filtered = actions(&["pane.split", "tab.create"]);
+    app.filtered[0]["chips"] = json!(["\u{2318}", "D"]);
+    app.filtered[1]["available"] = json!(false);
+    app.filtered[1]["reason"] = json!("There is only one tab");
     let texts = drawn(&app, 900.0, 600.0);
-    assert!(has(&texts, "Actions"));
-    for name in [
-        "Pane \u{b7} Split",
-        "Tab \u{b7} Create",
-        "Pane \u{b7} Close",
-        "does tab.create",
+    for wanted in [
+        "Panes",
+        "Title pane.split",
+        "does pane.split",
+        "\u{2318}",
+        "D",
+        "Title tab.create",
+        "Unavailable: There is only one tab.",
+        "Show advanced",
+        "Run",
+        "Select",
     ] {
-        assert!(has(&texts, name), "{name} missing from {texts:?}");
+        assert!(has(&texts, wanted), "{wanted} missing from {texts:?}");
     }
-    // Only the selected row carries the run hint.
-    assert_eq!(texts.iter().filter(|t| *t == "↵").count(), 1);
-    assert!(on_the_same_line(&app, "Tab \u{b7} Create", "↵"));
-    assert!(!on_the_same_line(&app, "Pane \u{b7} Split", "↵"));
-    assert!(!on_the_same_line(&app, "Pane \u{b7} Close", "↵"));
-    assert!(has(&texts, "↑ ↓  Select     ↵  Run"));
+    assert!(
+        !has(&texts, "does tab.create"),
+        "an unavailable row shows its reason instead"
+    );
+    assert!(!has(&texts, "pane.split"), "no raw id is the primary text");
 }
 
 #[test]
-fn an_empty_palette_says_nothing_matches() {
+fn an_empty_palette_says_nothing_matches_and_offers_advanced() {
     let mut app = bare_app();
     app.overlay = Overlay::Palette;
     app.query = "zzz".into();
     let texts = drawn(&app, 900.0, 600.0);
-    assert!(has(&texts, "No matching actions"));
-    assert!(has(&texts, "zzz"));
+    assert!(
+        has(&texts, "No commands match \u{201c}zzz\u{201d}"),
+        "{texts:?}"
+    );
+    assert!(has(&texts, "Include advanced commands"));
+    app.palette_advanced = true;
+    assert!(!has(
+        &drawn(&app, 900.0, 600.0),
+        "Include advanced commands"
+    ));
 }
 
 #[test]
@@ -101,21 +118,21 @@ fn a_long_palette_scrolls_so_the_selected_row_stays_visible() {
     app.filtered = actions(&names.iter().map(String::as_str).collect::<Vec<_>>());
     app.selected = 0;
     let top = drawn(&app, 900.0, 600.0);
-    assert!(has(&top, "Action \u{b7} N00"));
-    assert!(!has(&top, "Action \u{b7} N39"));
+    assert!(has(&top, "Title action.n00"));
+    assert!(!has(&top, "Title action.n39"));
     app.selected = 39;
     let bottom = drawn(&app, 900.0, 600.0);
-    assert!(has(&bottom, "Action \u{b7} N39"));
-    assert!(!has(&bottom, "Action \u{b7} N00"));
+    assert!(has(&bottom, "Title action.n39"));
+    assert!(!has(&bottom, "Title action.n00"));
     // A short window shows fewer rows than a tall one.
     app.selected = 0;
     let short = drawn(&app, 900.0, 260.0)
         .iter()
-        .filter(|t| t.starts_with("Action \u{b7} N"))
+        .filter(|t| t.starts_with("Title action.n"))
         .count();
     let tall = top
         .iter()
-        .filter(|t| t.starts_with("Action \u{b7} N"))
+        .filter(|t| t.starts_with("Title action.n"))
         .count();
     assert!(
         short < tall,

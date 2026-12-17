@@ -751,54 +751,12 @@ impl App {
             return;
         }
         if self.overlay == Overlay::Palette {
-            match key {
-                WinitKey::Named(NamedKey::Escape) => {
-                    self.pending_action = None;
-                    self.param_fields.clear();
-                    self.set_overlay(Overlay::None);
-                }
-                WinitKey::Named(NamedKey::Enter) => {
-                    if self.pending_action.is_some() {
-                        self.accept_param_field();
-                    } else {
-                        self.run_palette_entry(self.selected);
-                    }
-                }
-                WinitKey::Named(NamedKey::ArrowDown) => {
-                    self.selected = (self.selected + 1).min(self.filtered.len().saturating_sub(1))
-                }
-                WinitKey::Named(NamedKey::ArrowUp) => {
-                    self.selected = self.selected.saturating_sub(1)
-                }
-                WinitKey::Named(NamedKey::Backspace) => {
-                    self.query.pop();
-                    self.selected = 0;
-                    if self.pending_action.is_none() {
-                        let q = self.query.to_lowercase();
-                        self.filtered = self
-                            .actions
-                            .iter()
-                            .filter(|a| action_matches(a, &q))
-                            .cloned()
-                            .collect();
-                        rank_actions(&mut self.filtered, &q);
-                    }
-                }
-                WinitKey::Character(ref t) if !leader => {
-                    self.query.push_str(t);
-                    self.selected = 0;
-                    if self.pending_action.is_none() {
-                        let q = self.query.to_lowercase();
-                        self.filtered = self
-                            .actions
-                            .iter()
-                            .filter(|a| action_matches(a, &q))
-                            .cloned()
-                            .collect();
-                        rank_actions(&mut self.filtered, &q);
-                    }
-                }
-                _ => {}
+            if self.form.is_some() {
+                self.form_key(&key);
+            } else if self.pending_action.is_some() {
+                self.param_prompt_key(&key, leader);
+            } else {
+                self.palette_list_key(&key, leader);
             }
             if self.overlay == Overlay::None && self.eligible_request().is_some() {
                 self.set_overlay(Overlay::Attention);
@@ -1242,17 +1200,15 @@ impl App {
             self.force_dirty = true;
             self.sync();
         } else if self.overlay == Overlay::Palette {
-            self.query.push_str(&t);
-            self.selected = 0;
-            if self.pending_action.is_none() {
-                let q = self.query.to_lowercase();
-                self.filtered = self
-                    .actions
-                    .iter()
-                    .filter(|a| action_matches(a, &q))
-                    .cloned()
-                    .collect();
-                rank_actions(&mut self.filtered, &q);
+            if self.form.is_some() {
+                self.form_text(&t);
+            } else if self.form_prep.is_some() {
+                // Loading a form: the hidden search is not edited.
+            } else {
+                self.push_palette_query(&t);
+                if self.pending_action.is_none() {
+                    self.refilter();
+                }
             }
             self.force_dirty = true;
             self.sync();

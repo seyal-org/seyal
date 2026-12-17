@@ -704,10 +704,15 @@ impl App {
                         selected: self.selected,
                     }
                 }
+                Overlay::Palette if self.form.is_some() => self
+                    .form
+                    .as_ref()
+                    .map_or(AccessibleOverlay::None, AccessibleOverlay::Form),
                 Overlay::Palette => AccessibleOverlay::Palette {
                     query: &self.query,
                     actions: &self.filtered,
                     selected: self.selected,
+                    advanced: self.palette_advanced,
                 },
                 Overlay::Attention => AccessibleOverlay::Attention {
                     approval_text: approval_text.as_deref().unwrap_or("Approval request"),

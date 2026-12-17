@@ -1,0 +1,869 @@
+//! The parameter step as a form: one labelled control per parameter instead of typed raw ids.
+//! The model is pure (no drawing, no window) so every control, the focus order and the
+//! validation are tested directly. The schema comes from Core (`args` on an action row: name,
+//! type, choices, and `kind` for references and folders); nothing here names an action.
+
+use serde_json::{Map, Value, json};
+
+/// One option of a choice or a picker.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Choice {
+    pub value: String,
+    pub label: String,
+    /// A second line or trailing text (a version, a path).
+    pub detail: Option<String>,
+    /// A short state shown at the right edge ("Ready", "Not installed").
+    pub badge: Option<String>,
+    /// Cannot be picked; the reason is in `detail`.
+    pub disabled: bool,
+}
+
+impl Choice {
+    pub(super) fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+            detail: None,
+            badge: None,
+            disabled: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Control {
+    /// Free text.
+    Text,
+    /// A number, with a stepper. `integer` rounds the step and refuses fractions.
+    Number {
+        min: Option<f64>,
+        max: Option<f64>,
+        integer: bool,
+    },
+    Toggle,
+    /// A few options side by side; Left and Right change it.
+    Choice(Vec<Choice>),
+    /// Rows of live things (panes, tabs, workspaces, agents); Up and Down change it.
+    Pick(Vec<Choice>),
+    /// A folder: a text field with a Choose… button.
+    Folder,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Field {
+    pub key: String,
+    pub label: String,
+    pub help: Option<String>,
+    pub optional: bool,
+    pub control: Control,
+    /// Text, number and folder value.
+    pub text: String,
+    pub on: bool,
+    /// Selected option of a choice or picker.
+    pub index: usize,
+    pub error: Option<String>,
+    /// How an array or object text is read back.
+    pub hint: Option<String>,
+    /// A switch that must be on before the form can run (a consent).
+    pub must_be_on: bool,
+    /// A picker with nothing chosen yet: the person must choose, nothing is pre-selected.
+    pub unset: bool,
+}
+
+impl Field {
+    pub(super) fn new(key: &str, label: &str, control: Control) -> Self {
+        Self {
+            key: key.into(),
+            label: label.into(),
+            help: None,
+            optional: false,
+            control,
+            text: String::new(),
+            on: false,
+            index: 0,
+            unset: false,
+            error: None,
+            hint: None,
+            must_be_on: false,
+        }
+    }
+
+    pub(super) fn options(&self) -> &[Choice] {
+        match &self.control {
+            Control::Choice(o) | Control::Pick(o) => o,
+            _ => &[],
+        }
+    }
+
+    fn accepts_text(&self) -> bool {
+        matches!(
+            self.control,
+            Control::Text | Control::Number { .. } | Control::Folder
+        )
+    }
+
+    /// The selected option's value, when it can be picked.
+    pub(super) fn picked(&self) -> Option<&Choice> {
+        self.options()
+            .get(self.index)
+            .filter(|c| !c.disabled && !self.unset)
+    }
+}
+
+/// What a key did to the form; the window acts on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Outcome {
+    Nothing,
+    Changed,
+    Cancel,
+    /// Go back to the list the form was opened from.
+    Back,
+    Submit,
+    /// Open a folder chooser for the field at this index.
+    ChooseFolder(usize),
+}
+
+/// A key, independent of the windowing library.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum FormKey {
+    Text(String),
+    /// Clipboard text for the focused field (first line, cleaned).
+    Paste(String),
+    /// Select everything in the focused field.
+    SelectAll,
+    Backspace,
+    Left,
+    Right,
+    Up,
+    Down,
+    Tab,
+    BackTab,
+    Space,
+    Enter,
+    Escape,
+}
+
+/// What the form does when it runs.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Kind {
+    /// Runs the action with the field values.
+    Generic,
+    /// Starts an agent: `presets` is Core's `agent.presets` answer, kept so the permission
+    /// choices follow the chosen agent.
+    StartAgent { presets: Vec<Value> },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Form {
+    pub action: String,
+    pub title: String,
+    pub submit: String,
+    pub fields: Vec<Field>,
+    /// Field index, then Cancel, then the submit button.
+    pub focus: usize,
+    /// Values already decided (the current pane, a placement).
+    pub preset: Map<String, Value>,
+    pub kind: Kind,
+    /// Why the form cannot run at all (no installed agent).
+    pub blocked: Option<String>,
+    /// The action asks for `confirm`: the confirmation card runs it, not this form.
+    pub confirm: bool,
+    /// Esc steps back to the list (the form was opened from it); otherwise Esc cancels.
+    pub can_back: bool,
+    /// Focus is on the Choose... button of the focused folder field.
+    pub on_choose: bool,
+    /// The whole text of the focused field is selected: typing replaces it.
+    pub selected: bool,
+}
+
+/// The most a paste adds to one field.
+const MAX_PASTE: usize = 1024;
+
+/// The first line of `text`, at most `max` characters (never cut inside a character), with
+/// control and bidirectional-override characters dropped so a paste cannot hide or reorder what
+/// the field shows.
+pub(super) fn clean_line(text: &str, max: usize) -> String {
+    text.lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(
+                    *c,
+                    '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                )
+        })
+        .take(max)
+        .collect()
+}
+
+fn is_blank(text: &str) -> bool {
+    text.trim().is_empty()
+}
+
+impl Form {
+    pub(super) fn new(action: &str, title: &str, submit: &str, fields: Vec<Field>) -> Self {
+        Self {
+            action: action.into(),
+            title: title.into(),
+            submit: submit.into(),
+            fields,
+            focus: 0,
+            preset: Map::new(),
+            kind: Kind::Generic,
+            blocked: None,
+            confirm: false,
+            can_back: false,
+            on_choose: false,
+            selected: false,
+        }
+    }
+
+    pub(super) fn cancel_stop(&self) -> usize {
+        self.fields.len()
+    }
+
+    pub(super) fn submit_stop(&self) -> usize {
+        self.fields.len() + 1
+    }
+
+    fn folder_at_focus(&self) -> bool {
+        self.fields
+            .get(self.focus)
+            .is_some_and(|f| matches!(f.control, Control::Folder))
+    }
+
+    /// Tab order: a folder field is two stops (its text, then Choose...), then the next field,
+    /// then Cancel, then the submit button.
+    fn move_focus(&mut self, forward: bool) {
+        self.selected = false;
+        let stops = self.fields.len() + 2;
+        if forward {
+            if self.folder_at_focus() && !self.on_choose {
+                self.on_choose = true;
+                return;
+            }
+            self.on_choose = false;
+            self.focus = (self.focus + 1) % stops;
+        } else {
+            if self.on_choose {
+                self.on_choose = false;
+                return;
+            }
+            self.focus = (self.focus + stops - 1) % stops;
+            self.on_choose = self.folder_at_focus();
+        }
+    }
+
+    /// Handles one key. Enter runs the form from anywhere except on Cancel; Escape cancels.
+    pub(super) fn key(&mut self, key: FormKey) -> Outcome {
+        match key {
+            FormKey::Escape => {
+                return if self.can_back {
+                    Outcome::Back
+                } else {
+                    Outcome::Cancel
+                };
+            }
+            FormKey::SelectAll => {
+                self.selected = self.fields.get(self.focus).is_some_and(Field::accepts_text);
+                return Outcome::Changed;
+            }
+            FormKey::Tab => {
+                self.move_focus(true);
+                return Outcome::Changed;
+            }
+            FormKey::BackTab => {
+                self.move_focus(false);
+                return Outcome::Changed;
+            }
+            FormKey::Enter => {
+                if self.focus == self.cancel_stop() {
+                    return Outcome::Cancel;
+                }
+                if self.on_choose {
+                    return Outcome::ChooseFolder(self.focus);
+                }
+                return self.try_submit();
+            }
+            FormKey::Space if self.on_choose => return Outcome::ChooseFolder(self.focus),
+            _ => {}
+        }
+        if self.focus == self.cancel_stop() || self.focus == self.submit_stop() {
+            return match key {
+                FormKey::Space => {
+                    if self.focus == self.cancel_stop() {
+                        Outcome::Cancel
+                    } else {
+                        self.try_submit()
+                    }
+                }
+                FormKey::Left | FormKey::Up => {
+                    self.move_focus(false);
+                    Outcome::Changed
+                }
+                FormKey::Right | FormKey::Down => {
+                    self.move_focus(true);
+                    Outcome::Changed
+                }
+                _ => Outcome::Nothing,
+            };
+        }
+        if self.on_choose {
+            return Outcome::Nothing;
+        }
+        let at = self.focus;
+        let replacing = std::mem::take(&mut self.selected);
+        if replacing
+            && matches!(
+                key,
+                FormKey::Text(_) | FormKey::Paste(_) | FormKey::Backspace
+            )
+            && let Some(field) = self.fields.get_mut(at)
+        {
+            field.text.clear();
+        }
+        let key = if matches!(key, FormKey::Backspace) && replacing {
+            return Outcome::Changed;
+        } else {
+            key
+        };
+        let changed_agent = self.edit(at, key);
+        if changed_agent == Outcome::Changed {
+            self.field_changed(at);
+        }
+        changed_agent
+    }
+
+    /// Applies a key to the field at `at`.
+    fn edit(&mut self, at: usize, key: FormKey) -> Outcome {
+        let Some(field) = self.fields.get_mut(at) else {
+            return Outcome::Nothing;
+        };
+        field.error = None;
+        let disabled: Vec<bool> = field.options().iter().map(|c| c.disabled).collect();
+        let kind = std::mem::discriminant(&field.control);
+        let is = |c: &Control| std::mem::discriminant(c) == kind;
+        let choice = is(&Control::Choice(vec![]));
+        let pick = is(&Control::Pick(vec![]));
+        let number = is(&Control::Number {
+            min: None,
+            max: None,
+            integer: false,
+        });
+        let previous = |index: usize| (0..index).rev().find(|i| !disabled[*i]);
+        let next = |index: usize| (index + 1..disabled.len()).find(|i| !disabled[*i]);
+        // The first arrow on a picker nothing is chosen in chooses its first option.
+        if field.unset && pick && matches!(key, FormKey::Up | FormKey::Down) {
+            if let Some(first) = disabled.iter().position(|d| !d) {
+                field.index = first;
+                field.unset = false;
+                return Outcome::Changed;
+            }
+            return Outcome::Nothing;
+        }
+        let moved = |field: &mut Field, to: Option<usize>| match to {
+            Some(i) => {
+                field.unset = false;
+                field.index = i;
+                Outcome::Changed
+            }
+            None => Outcome::Nothing,
+        };
+        match key {
+            FormKey::Space | FormKey::Left | FormKey::Right if is(&Control::Toggle) => {
+                field.on = !field.on;
+                Outcome::Changed
+            }
+            FormKey::Left | FormKey::Up if choice || (pick && key == FormKey::Up) => {
+                let to = previous(field.index);
+                moved(field, to)
+            }
+            FormKey::Right | FormKey::Down if choice || (pick && key == FormKey::Down) => {
+                let to = next(field.index);
+                moved(field, to)
+            }
+            FormKey::Up if number => step_number(field, 1.0),
+            FormKey::Down if number => step_number(field, -1.0),
+            FormKey::Backspace if field.accepts_text() => {
+                field.text.pop();
+                Outcome::Changed
+            }
+            FormKey::Space if field.accepts_text() => {
+                field.text.push(' ');
+                Outcome::Changed
+            }
+            FormKey::Paste(text) if field.accepts_text() => {
+                for c in clean_line(&text, MAX_PASTE).chars() {
+                    if !number || c.is_ascii_digit() || matches!(c, '-' | '.') {
+                        field.text.push(c);
+                    }
+                }
+                Outcome::Changed
+            }
+            FormKey::Text(text) if field.accepts_text() => {
+                for c in text.chars().filter(|c| !c.is_control()) {
+                    if !number || c.is_ascii_digit() || matches!(c, '-' | '.') {
+                        field.text.push(c);
+                    }
+                }
+                Outcome::Changed
+            }
+            _ => Outcome::Nothing,
+        }
+    }
+
+    /// Fields that depend on another one follow it.
+    fn field_changed(&mut self, at: usize) {
+        if let Kind::StartAgent { .. } = self.kind {
+            match self.fields.get(at).map(|f| f.key.as_str()) {
+                Some("kind") => super::agent_form::agent_changed(self),
+                Some("permission") => super::agent_form::permission_changed(self),
+                _ => {}
+            }
+        }
+    }
+
+    /// Selects option `option` of the field at `at` (a click).
+    pub(super) fn select(&mut self, at: usize, option: usize) -> bool {
+        let Some(field) = self.fields.get_mut(at) else {
+            return false;
+        };
+        let ok = field.options().get(option).is_some_and(|c| !c.disabled);
+        if ok {
+            field.index = option;
+            field.unset = false;
+            field.error = None;
+            self.focus_field(at);
+            self.field_changed(at);
+        }
+        ok
+    }
+
+    pub(super) fn toggle(&mut self, at: usize) {
+        if let Some(field) = self.fields.get_mut(at)
+            && matches!(field.control, Control::Toggle)
+        {
+            field.on = !field.on;
+            self.focus_field(at);
+        }
+    }
+
+    pub(super) fn step(&mut self, at: usize, delta: f64) {
+        if let Some(field) = self.fields.get_mut(at) {
+            step_number(field, delta);
+            self.focus = at;
+        }
+    }
+
+    /// Checks every field; sets inline errors. True when the form can run.
+    pub(super) fn validate(&mut self) -> bool {
+        let mut ok = self.blocked.is_none();
+        for field in &mut self.fields {
+            field.error = None;
+            if field.must_be_on && !field.on {
+                field.error = Some("Turn this on to continue.".into());
+                ok = false;
+                continue;
+            }
+            let blank = match &field.control {
+                Control::Text | Control::Folder | Control::Number { .. } => is_blank(&field.text),
+                Control::Choice(_) | Control::Pick(_) => field.picked().is_none(),
+                Control::Toggle => false,
+            };
+            if field.key == "to" && self.action == "agent.handover" && !blank && {
+                let from = self.preset.get("from").and_then(Value::as_str);
+                field.picked().map(|c| c.value.as_str()) == from && from.is_some()
+            } {
+                field.error = Some("Choose a different agent than the one handing over.".into());
+                ok = false;
+                continue;
+            }
+            if blank && !field.optional {
+                field.error = Some(match field.control {
+                    Control::Choice(_) | Control::Pick(_) => {
+                        format!("Choose {}.", field.label.to_lowercase())
+                    }
+                    _ => format!("{} is required.", field.label),
+                });
+                ok = false;
+                continue;
+            }
+            if let (Control::Number { min, max, integer }, false) = (&field.control, blank) {
+                match field.text.trim().parse::<f64>() {
+                    Ok(n) if *integer && n.fract() != 0.0 => {
+                        field.error = Some("Enter a whole number.".into());
+                    }
+                    Ok(n) if min.is_some_and(|m| n < m) => {
+                        field.error = Some(format!(
+                            "Must be at least {}.",
+                            show_number(min.unwrap_or(0.0))
+                        ));
+                    }
+                    Ok(n) if max.is_some_and(|m| n > m) => {
+                        field.error = Some(format!(
+                            "Must be at most {}.",
+                            show_number(max.unwrap_or(0.0))
+                        ));
+                    }
+                    Ok(_) => {}
+                    Err(_) => field.error = Some("Enter a number.".into()),
+                }
+                ok &= field.error.is_none();
+            }
+        }
+        if !ok && let Some(i) = self.fields.iter().position(|f| f.error.is_some()) {
+            self.focus = i;
+        }
+        ok
+    }
+
+    /// Whether Run is available: nothing blocks the form and every consent is given.
+    pub(super) fn can_run(&self) -> bool {
+        self.blocked.is_none()
+            && self.fields.iter().all(|f| {
+                (!f.must_be_on || f.on)
+                    && (f.optional
+                        || match f.control {
+                            Control::Choice(_) | Control::Pick(_) => f.picked().is_some(),
+                            Control::Text | Control::Folder => !is_blank(&f.text),
+                            _ => true,
+                        })
+            })
+            && !self.hands_over_to_itself()
+            && !self.renames_to_the_same_name()
+    }
+
+    /// A rename whose new name is the name the agent already has.
+    fn renames_to_the_same_name(&self) -> bool {
+        if self.action != "agent.rename" {
+            return false;
+        }
+        let agent = self
+            .fields
+            .iter()
+            .find(|f| f.key == "agent")
+            .and_then(|f| f.picked());
+        let name = self
+            .fields
+            .iter()
+            .find(|f| f.key == "to")
+            .map(|f| f.text.trim());
+        matches!((agent, name), (Some(agent), Some(name)) if agent.value == name)
+    }
+
+    /// A hand-over whose two ends are the same agent.
+    fn hands_over_to_itself(&self) -> bool {
+        if self.action != "agent.handover" {
+            return false;
+        }
+        let to = self
+            .fields
+            .iter()
+            .find(|f| f.key == "to")
+            .and_then(|f| f.picked());
+        let from = self.preset.get("from").and_then(Value::as_str);
+        matches!((to, from), (Some(to), Some(from)) if to.value == from)
+    }
+
+    /// Moves focus to a field (a click).
+    pub(super) fn focus_field(&mut self, at: usize) {
+        self.focus = at;
+        self.on_choose = false;
+        self.selected = false;
+    }
+
+    fn try_submit(&mut self) -> Outcome {
+        if self.validate() {
+            Outcome::Submit
+        } else {
+            Outcome::Changed
+        }
+    }
+
+    /// The parameters to send: preset values plus every field that has one.
+    pub(super) fn values(&self) -> Map<String, Value> {
+        let mut out = self.preset.clone();
+        for field in &self.fields {
+            let value = match &field.control {
+                Control::Toggle => Some(json!(field.on)),
+                Control::Choice(_) | Control::Pick(_) => field.picked().map(|c| json!(c.value)),
+                Control::Number { integer, .. } => field
+                    .text
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .map(|n| if *integer { json!(n as i64) } else { json!(n) }),
+                Control::Text | Control::Folder => (!is_blank(&field.text))
+                    .then(|| super::parse_param_value(&field.text, field.hint.as_deref())),
+            };
+            if let Some(value) = value
+                && (!field.optional || !matches!(field.control, Control::Toggle) || field.on)
+            {
+                out.insert(field.key.clone(), value);
+            }
+        }
+        out
+    }
+}
+
+fn show_number(n: f64) -> String {
+    if n.fract() == 0.0 {
+        format!("{}", n as i64)
+    } else {
+        n.to_string()
+    }
+}
+
+fn step_number(field: &mut Field, delta: f64) -> Outcome {
+    let Control::Number { min, max, integer } = field.control else {
+        return Outcome::Nothing;
+    };
+    let step = if integer { delta.round() } else { delta };
+    // An empty box starts at the lowest allowed value; later presses move from what is there.
+    let mut next = match field.text.trim().parse::<f64>() {
+        Ok(current) => current + step,
+        Err(_) => min.unwrap_or(0.0),
+    };
+    if let Some(m) = min {
+        next = next.max(m);
+    }
+    if let Some(m) = max {
+        next = next.min(m);
+    }
+    field.text = show_number(next);
+    field.error = None;
+    Outcome::Changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text_field(key: &str, optional: bool) -> Field {
+        let mut f = Field::new(key, &key.to_uppercase(), Control::Text);
+        f.optional = optional;
+        f
+    }
+
+    fn typed(form: &mut Form, text: &str) {
+        form.key(FormKey::Text(text.into()));
+    }
+
+    #[test]
+    fn tab_walks_the_fields_then_cancel_and_run_and_wraps() {
+        let mut form = Form::new(
+            "x.y",
+            "T",
+            "Run",
+            vec![text_field("a", false), text_field("b", true)],
+        );
+        let mut seen = vec![form.focus];
+        for _ in 0..4 {
+            form.key(FormKey::Tab);
+            seen.push(form.focus);
+        }
+        assert_eq!(seen, [0, 1, 2, 3, 0]);
+        form.key(FormKey::BackTab);
+        assert_eq!(form.focus, form.submit_stop());
+    }
+
+    #[test]
+    fn a_required_text_field_blocks_run_with_an_inline_error_and_focus() {
+        let mut form = Form::new(
+            "x.y",
+            "T",
+            "Run",
+            vec![text_field("a", true), text_field("b", false)],
+        );
+        assert_eq!(form.key(FormKey::Enter), Outcome::Changed);
+        assert_eq!(form.fields[1].error.as_deref(), Some("B is required."));
+        assert_eq!(form.focus, 1);
+        typed(&mut form, "go");
+        assert_eq!(form.key(FormKey::Enter), Outcome::Submit);
+        assert_eq!(form.values()["b"], "go");
+        assert!(
+            !form.values().contains_key("a"),
+            "an empty optional field sends nothing"
+        );
+    }
+
+    #[test]
+    fn escape_cancels_and_enter_on_cancel_cancels() {
+        let mut form = Form::new("x.y", "T", "Run", vec![text_field("a", true)]);
+        assert_eq!(form.key(FormKey::Escape), Outcome::Cancel);
+        form.focus = form.cancel_stop();
+        assert_eq!(form.key(FormKey::Enter), Outcome::Cancel);
+    }
+
+    #[test]
+    fn a_toggle_flips_with_space_and_sends_a_boolean() {
+        let mut form = Form::new(
+            "x.y",
+            "T",
+            "Run",
+            vec![Field::new("on", "On", Control::Toggle)],
+        );
+        assert_eq!(form.values()["on"], false);
+        form.key(FormKey::Space);
+        assert_eq!(form.values()["on"], true);
+    }
+
+    #[test]
+    fn a_choice_moves_with_arrows_and_skips_disabled_options() {
+        let mut off = Choice::new("b", "B");
+        off.disabled = true;
+        let options = vec![Choice::new("a", "A"), off, Choice::new("c", "C")];
+        let mut form = Form::new(
+            "x.y",
+            "T",
+            "Run",
+            vec![Field::new("k", "K", Control::Choice(options))],
+        );
+        form.key(FormKey::Right);
+        assert_eq!(form.values()["k"], "c");
+        assert_eq!(
+            form.key(FormKey::Right),
+            Outcome::Nothing,
+            "stays at the end"
+        );
+        form.key(FormKey::Left);
+        assert_eq!(form.values()["k"], "a");
+        assert!(!form.select(0, 1), "a disabled option cannot be clicked");
+    }
+
+    #[test]
+    fn a_number_steps_within_its_bounds_and_validates_typing() {
+        let control = Control::Number {
+            min: Some(1.0),
+            max: Some(5.0),
+            integer: true,
+        };
+        let mut form = Form::new("x.y", "T", "Run", vec![Field::new("n", "Count", control)]);
+        form.key(FormKey::Up);
+        assert_eq!(form.fields[0].text, "1");
+        for _ in 0..9 {
+            form.key(FormKey::Up);
+        }
+        assert_eq!(form.fields[0].text, "5");
+        form.key(FormKey::Down);
+        assert_eq!(form.fields[0].text, "4");
+        // Letters are not typed into a number.
+        typed(&mut form, "x7");
+        assert_eq!(form.fields[0].text, "47");
+        assert_eq!(form.key(FormKey::Enter), Outcome::Changed);
+        assert_eq!(form.fields[0].error.as_deref(), Some("Must be at most 5."));
+        form.fields[0].text = "2.5".into();
+        form.validate();
+        assert_eq!(
+            form.fields[0].error.as_deref(),
+            Some("Enter a whole number.")
+        );
+        form.fields[0].text = "3".into();
+        assert!(form.validate());
+        assert_eq!(form.values()["n"], 3);
+    }
+
+    #[test]
+    fn a_folder_asks_the_window_to_choose_and_a_picker_must_have_a_choice() {
+        let mut form = Form::new(
+            "x.y",
+            "T",
+            "Run",
+            vec![
+                Field::new("cwd", "Folder", Control::Folder),
+                Field::new("pane", "Pane", Control::Pick(vec![])),
+            ],
+        );
+        form.key(FormKey::Tab);
+        assert_eq!(form.key(FormKey::Enter), Outcome::ChooseFolder(0));
+        form.fields[0].text = "/work/api".into();
+        assert!(!form.validate());
+        assert_eq!(form.fields[1].error.as_deref(), Some("Choose pane."));
+        let mut picked = Field::new(
+            "pane",
+            "Pane",
+            Control::Pick(vec![Choice::new("p1", "api")]),
+        );
+        picked.optional = false;
+        form.fields[1] = picked;
+        assert!(form.validate());
+        assert_eq!(form.values()["pane"], "p1");
+        assert_eq!(form.values()["cwd"], "/work/api");
+    }
+
+    #[test]
+    fn a_blocked_form_cannot_run() {
+        let mut form = Form::new("x.y", "T", "Run", vec![text_field("a", true)]);
+        form.blocked = Some("No agent is installed.".into());
+        assert_eq!(form.key(FormKey::Enter), Outcome::Changed);
+    }
+
+    #[test]
+    fn escape_steps_back_only_when_the_form_came_from_the_list() {
+        let mut form = Form::new("x.y", "T", "Run", vec![text_field("a", true)]);
+        assert_eq!(form.key(FormKey::Escape), Outcome::Cancel);
+        form.can_back = true;
+        assert_eq!(form.key(FormKey::Escape), Outcome::Back);
+    }
+
+    #[test]
+    fn a_folder_has_a_choose_button_reached_by_tab_and_down_does_not_open_it() {
+        let mut form = Form::new(
+            "x.y",
+            "T",
+            "Run",
+            vec![
+                Field::new("cwd", "Folder", Control::Folder),
+                text_field("a", true),
+            ],
+        );
+        assert_ne!(form.key(FormKey::Down), Outcome::ChooseFolder(0));
+        form.key(FormKey::Tab);
+        assert!(
+            form.on_choose && form.focus == 0,
+            "Tab lands on Choose first"
+        );
+        assert_eq!(form.key(FormKey::Enter), Outcome::ChooseFolder(0));
+        assert_eq!(form.key(FormKey::Space), Outcome::ChooseFolder(0));
+        assert_eq!(
+            form.key(FormKey::Text("x".into())),
+            Outcome::Nothing,
+            "no typing on the button"
+        );
+        form.key(FormKey::Tab);
+        assert!(!form.on_choose && form.focus == 1);
+        form.key(FormKey::BackTab);
+        assert!(form.on_choose && form.focus == 0, "back lands on Choose");
+        form.key(FormKey::BackTab);
+        assert!(!form.on_choose && form.focus == 0);
+    }
+
+    #[test]
+    fn a_pasted_line_is_the_first_one_cleaned_and_bounded() {
+        assert_eq!(clean_line("one\ntwo", 50), "one");
+        assert_eq!(clean_line("a\u{202e}b\u{7}c\u{2066}d", 50), "abcd");
+        assert_eq!(
+            clean_line("\u{e9}\u{e9}\u{e9}", 2),
+            "\u{e9}\u{e9}",
+            "cut on a character"
+        );
+        let mut form = Form::new("x.y", "T", "Run", vec![text_field("a", true)]);
+        form.key(FormKey::Paste("path/to\nsecond".into()));
+        assert_eq!(form.fields[0].text, "path/to");
+    }
+
+    #[test]
+    fn select_all_makes_the_next_typing_replace_the_field() {
+        let mut form = Form::new("x.y", "T", "Run", vec![text_field("a", true)]);
+        typed(&mut form, "abc");
+        form.key(FormKey::SelectAll);
+        typed(&mut form, "x");
+        assert_eq!(form.fields[0].text, "x");
+        typed(&mut form, "yz");
+        form.key(FormKey::SelectAll);
+        form.key(FormKey::Backspace);
+        assert_eq!(form.fields[0].text, "");
+    }
+}

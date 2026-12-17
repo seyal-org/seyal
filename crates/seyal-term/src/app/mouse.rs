@@ -467,19 +467,15 @@ impl App {
             self.quit_click();
             return;
         }
-        if self.overlay == Overlay::Palette && self.pending_action.is_none() {
+        if self.overlay == Overlay::Palette
+            && (self.form.is_some() || self.pending_action.is_none())
+        {
             let [_, _, width, height] = self.geometry().viewport;
             let [x, y] = self.logical_pointer();
             let (progress, opening) = self.popover_progress(Instant::now());
             if opening
-                && let Some(index) = super::popover::palette_hit(
-                    self,
-                    width,
-                    height,
-                    [x, y + POPOVER_TRAVEL * (1.0 - progress)],
-                )
+                && self.palette_click(width, height, [x, y + POPOVER_TRAVEL * (1.0 - progress)])
             {
-                self.run_palette_entry(index);
                 return;
             }
         }

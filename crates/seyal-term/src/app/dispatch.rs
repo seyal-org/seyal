@@ -22,16 +22,21 @@ impl ServiceWorker {
 }
 
 pub(super) struct Dispatch {
-    queue: mpsc::SyncSender<Job>,
+    queue: Option<mpsc::SyncSender<Job>>,
     stopped: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
+
+/// How long dropping a dispatcher waits for a job already running to finish. A service that
+/// never answers must not keep the window open, so after this the thread is left to the process.
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 impl Dispatch {
     pub(super) fn start(rt: Backend, name: &str) -> Option<Self> {
         let (queue, rx) = mpsc::sync_channel::<Job>(QUEUE_CAPACITY);
         let stopped = Arc::new(AtomicBool::new(false));
         let stop = stopped.clone();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name(name.into())
             .spawn(move || {
                 let mut worker = ServiceWorker { rt, conn: None };
@@ -43,17 +48,58 @@ impl Dispatch {
                 }
             })
             .ok()?;
-        Some(Self { queue, stopped })
+        Some(Self {
+            queue: Some(queue),
+            stopped,
+            thread: Some(thread),
+        })
     }
 
     pub(super) fn submit(&self, job: impl FnOnce(&mut ServiceWorker) + Send + 'static) -> bool {
-        self.queue.try_send(Box::new(job)).is_ok()
+        self.queue
+            .as_ref()
+            .is_some_and(|queue| queue.try_send(Box::new(job)).is_ok())
+    }
+}
+
+impl Dispatch {
+    /// Tells the worker to stop: queued jobs are skipped and the queue closes so the thread ends.
+    fn signal_stop(&mut self) {
+        self.stopped.store(true, Ordering::Release);
+        self.queue = None;
+    }
+
+    /// Waits, until `deadline`, for the worker to end (a job in flight gets that long). A worker
+    /// that has not ended by then is left to the process rather than holding the window open.
+    fn finish_stop(&mut self, deadline: std::time::Instant) {
+        if let Some(thread) = self.thread.take() {
+            while !thread.is_finished() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            if thread.is_finished() {
+                let _ = thread.join();
+            }
+        }
     }
 }
 
 impl Drop for Dispatch {
     fn drop(&mut self) {
-        self.stopped.store(true, Ordering::Release);
+        self.signal_stop();
+        self.finish_stop(std::time::Instant::now() + STOP_WAIT);
+    }
+}
+
+/// Stops several workers together: every one is signalled first, then all are waited for under
+/// one shared deadline, so a service that never answers costs one wait, not one per worker.
+pub(super) fn stop_all(workers: [&mut Option<Dispatch>; 5]) {
+    let mut taken: Vec<Dispatch> = workers.into_iter().filter_map(Option::take).collect();
+    for worker in &mut taken {
+        worker.signal_stop();
+    }
+    let deadline = std::time::Instant::now() + STOP_WAIT;
+    for worker in &mut taken {
+        worker.finish_stop(deadline);
     }
 }
 

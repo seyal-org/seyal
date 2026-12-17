@@ -29,7 +29,11 @@ user files. Rules (run by `make check`; `selftest` proves each rule can fail):
    `crate::test_support::skipped`), which writes the line the runner and `scripts/test.sh` count.
    An `eprintln!` that says "skipped" in test code is rejected: cargo hides it for a passing test.
 
-5. No tracked backup or merge leftover (`*.bak`, `*.orig`, `*.rej`, `*~`) anywhere in the tree.
+5. A test file (`tests/**`, `tests.rs`, `*_tests.rs`) must not touch the system clipboard
+   (`arboard`): it would overwrite the person's clipboard. Read and write a fake instead
+   (`crate::clipboard::FakeClipboard`, or the `fake_clipboard` of the palette tests).
+
+6. No tracked backup or merge leftover (`*.bak`, `*.orig`, `*.rej`, `*~`) anywhere in the tree.
 
 Out of scope for a regex guard (a reviewer must catch them): `python3 -c shutil.rmtree`, a
 string assembled to spell `rm`, `mv` to a trash location, walking a non-temp directory with
@@ -197,6 +201,9 @@ def check_tree(root):
         for n, ln in code_lines:
             if any(d.search(ln) for d in DELETERS) and (rel, ln.strip()) not in ALLOWED:
                 errs.append(f"{f}:{n}: deletion in test code; use remove_own")
+        name = f.name
+        if ("/tests/" in str(f) or name in ("tests.rs", "testing.rs") or name.endswith("_tests.rs")) and any("arboard" in ln for _, ln in code_lines):
+            errs.append(f"{f}: a test touches the system clipboard (arboard); use a fake clipboard")
         body = "\n".join(ln for _, ln in code_lines)
         joined = "\n".join(ln for _, ln in region)
         first = region[0][0] if region else 1
@@ -249,6 +256,7 @@ def selftest():
         "unit test region deletes": tree(src="fn p() {}\n#[cfg(test)]\nmod tests { fn t() { std::fs::remove_dir_all(x); } }\n"),
         "unit test file deletes": None,
         "a tracked .bak file": None,
+        "test touches the system clipboard": tree(test="fn t() { arboard::Clipboard::new().unwrap().set_text(\"x\"); }"),
         "test hides a skip in eprintln": tree(test='fn t() { eprintln!("SKIPPED: no vim"); return; }'),
         "test hides an unavailable tool in eprintln": tree(test='fn t() { eprintln!("GPU test unavailable: {e}"); return; }'),
         "test hides a missing tool in eprintln": tree(test='fn t() { eprintln!("vim not installed"); }'),

@@ -250,11 +250,8 @@ fn appearance_commands_filter_and_apply_their_typed_settings() {
         ("Terminal Theme: Light", "term.theme", "light"),
         ("Pane Headers: Three Lines", "ui.pane_header", "detailed"),
     ] {
-        let entry = app
-            .actions
-            .iter()
-            .find(|entry| entry["name"] == label)
-            .unwrap();
+        let rows = app.preset_rows();
+        let entry = rows.iter().find(|entry| entry["name"] == label).unwrap();
         assert!(super::super::palette::action_matches(entry, label));
         assert!(entry["run"]["params"].get("config").is_none());
         let live = live_presets
@@ -274,16 +271,22 @@ fn a_palette_preset_runs_when_its_visible_row_is_clicked() {
     app.animations = false;
     app.viewport_size = (1200, 720);
     app.setup_layout();
+    app.set_overlay(Overlay::Palette);
     app.reset_palette_items();
+    app.query = "Sidebar: Workspaces Only".into();
+    app.refilter_now();
     app.filtered
         .retain(|entry| entry["name"] == "Sidebar: Workspaces Only");
-    app.set_overlay(Overlay::Palette);
     app.popover_transition = None;
-    app.pointer = (600.0, 385.0);
-    assert_eq!(
-        super::super::popover::palette_hit(&app, 1200.0, 720.0, [600.0, 385.0]),
-        Some(0)
-    );
+    // The first row is wherever the palette puts it: find it by looking.
+    let y = (0..720)
+        .map(|y| y as f32)
+        .find(|y| {
+            super::super::popover::palette_hit(&app, 1200.0, 720.0, [600.0, *y])
+                == Some(super::super::popover::PaletteHit::Row(0))
+        })
+        .expect("the preset row is on screen");
+    app.pointer = (600.0, f64::from(y + 4.0));
     app.left_press();
     assert_eq!(
         app.call("settings.get", json!({"key":"ui.sidebar_mode"}))["value"],

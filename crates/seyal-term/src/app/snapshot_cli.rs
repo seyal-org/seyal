@@ -336,16 +336,13 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 continue;
             }
             if app.overlay == Overlay::Palette {
-                app.query.push_str(step["text"].as_str().unwrap_or(""));
-                let query = app.query.to_lowercase();
-                app.filtered = app
-                    .actions
-                    .iter()
-                    .filter(|action| action_matches(action, &query))
-                    .cloned()
-                    .collect();
-                rank_actions(&mut app.filtered, &query);
-                app.selected = 0;
+                let typed = step["text"].as_str().unwrap_or("");
+                if app.form.is_some() {
+                    app.form_text(typed);
+                } else {
+                    app.query.push_str(typed);
+                    app.refilter_now();
+                }
                 app.force_dirty = true;
                 app.sync();
                 continue;
@@ -430,6 +427,21 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 continue;
             }
             if let Some(named) = named
+                && app.overlay == Overlay::Palette
+                && !app.renaming_sidebar_item()
+            {
+                let key = WinitKey::Named(named);
+                if app.form.is_some() {
+                    app.form_key(&key);
+                } else {
+                    app.palette_list_key(&key, false);
+                }
+                app.settle_palette();
+                app.force_dirty = true;
+                app.sync();
+                continue;
+            }
+            if let Some(named) = named
                 && app.overlay == Overlay::None
                 && app.panels.focus.is_some()
                 && app.panel_key(&WinitKey::Named(named))
@@ -443,7 +455,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             {
                 app.query.clear();
                 app.reset_palette_items();
-                app.selected = 0;
+                app.settle_palette();
                 app.set_overlay(Overlay::Palette);
             } else if key.eq_ignore_ascii_case("Cmd+Shift+S")
                 || key.eq_ignore_ascii_case("Ctrl+Shift+S")

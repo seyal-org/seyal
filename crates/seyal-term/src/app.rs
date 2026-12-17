@@ -3,6 +3,8 @@ mod accessibility;
 #[cfg(test)]
 #[path = "app/accessibility_tests.rs"]
 mod accessibility_tests;
+#[path = "agent_form.rs"]
+mod agent_form;
 #[path = "agent_ui.rs"]
 mod agent_ui;
 #[path = "appearance.rs"]
@@ -45,6 +47,12 @@ mod dropfiles;
 mod events;
 #[path = "failed_marks.rs"]
 mod failed_marks;
+#[path = "app/folder_picker.rs"]
+mod folder_picker;
+#[path = "form.rs"]
+mod form;
+#[path = "form_build.rs"]
+mod form_build;
 #[path = "gpu.rs"]
 mod gpu;
 #[path = "health_banner.rs"]
@@ -76,6 +84,13 @@ mod notify;
 mod overlays;
 #[path = "palette.rs"]
 mod palette;
+#[cfg(test)]
+#[path = "app/palette_flow_tests.rs"]
+mod palette_flow_tests;
+#[path = "app/palette_input.rs"]
+mod palette_input;
+#[path = "palette_rows.rs"]
+mod palette_rows;
 #[path = "pane_close.rs"]
 mod pane_close;
 #[path = "app/pane_close_flow.rs"]
@@ -90,6 +105,8 @@ mod panel_ctl;
 mod panel_tests;
 #[path = "panels.rs"]
 mod panels;
+#[path = "app/param_cache.rs"]
+mod param_cache;
 #[path = "popover.rs"]
 mod popover;
 #[path = "quit.rs"]
@@ -160,7 +177,8 @@ use self::snapshot_cli::*;
 use crate::perf;
 use crate::trace;
 use accesskit::{
-    Action, Live, Node, NodeId, Role, TextPosition, TextSelection, TreeId, TreeInfo, TreeUpdate,
+    Action, Invalid, Live, Node, NodeId, Role, TextPosition, TextSelection, Toggled, TreeId,
+    TreeInfo, TreeUpdate,
 };
 #[cfg(feature = "embedded")]
 use gpu::create_headless;
@@ -248,8 +266,23 @@ enum Overlay {
 }
 const DEFAULT_WORKSPACE_NAME: &str = "Workspace";
 
+/// A stand-in for the search service in tests: the request in, the reply out.
+type PaletteHook = Arc<dyn Fn(&Value) -> Value + Send + Sync>;
+
+/// The command a person chose while its form is still being prepared.
+struct PendingForm {
+    id: u64,
+    name: String,
+    row: Value,
+    from_list: bool,
+}
+
 enum UserEvent {
     ActionComplete(String, Value),
+    /// A palette search finished on its worker.
+    PaletteReady,
+    /// Open the folder chooser for this form field.
+    ChooseFolder(usize),
     LayoutReady(u64, Option<Value>),
     TabReady(u64, backend::CallResult, Option<Value>),
     FocusReady(FocusTarget, backend::CallResult, Option<Value>),
@@ -416,9 +449,42 @@ struct App {
     workspace_name_selected: bool,
     clipboard_owner: Option<arboard::Clipboard>,
     workspace_name_caret: usize,
-    actions: Vec<Value>,
-    /// The registry's actions alone; `actions` adds the tabs and agents of the moment.
-    base_actions: Vec<Value>,
+    /// The parameter form of the palette's chosen action, when one is open.
+    form: Option<form::Form>,
+    /// Show advanced: lists the advanced commands too. Off again when the palette closes.
+    palette_advanced: bool,
+    /// Names of the commands run from the palette, newest first.
+    palette_recent: Vec<String>,
+    /// The newest palette search, the one the worker still answers (older ones are skipped).
+    palette_seq: u64,
+    palette_latest: Arc<std::sync::atomic::AtomicU64>,
+    palette_pending: bool,
+    /// A command chosen whose parameters, presets or agents are being fetched off the UI thread.
+    form_prep: Option<PendingForm>,
+    /// Parameter names per action, asked of the service once (`param_cache.rs`).
+    portable_keys: std::sync::Mutex<Option<std::collections::HashSet<String>>>,
+    param_cache: std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,
+    /// What a paste into the palette reads in tests: no test touches the system clipboard.
+    #[cfg(test)]
+    fake_clipboard: Option<String>,
+    prep_seq: u64,
+    prep_tx: std::sync::mpsc::Sender<(u64, Value)>,
+    prep_rx: std::sync::mpsc::Receiver<(u64, Value)>,
+    /// The search results taken in so far (pages of `SEARCH_LIMIT`) and how many match in all.
+    palette_raw: Vec<Value>,
+    palette_matches: usize,
+    palette_tx: std::sync::mpsc::Sender<(u64, usize, Value)>,
+    palette_rx: std::sync::mpsc::Receiver<(u64, usize, Value)>,
+    palette_dispatch: Option<dispatch::Dispatch>,
+    /// Tests stand in for the service with this.
+    palette_hook: Option<PaletteHook>,
+    /// Live agents as of the last search, for the forms that pick one.
+    palette_agents: Vec<Value>,
+    /// Appearance and setting rows, built once per opening.
+    palette_presets: Vec<Value>,
+    palette_keep_advanced: bool,
+    /// A folder chooser is open: no second one starts.
+    chooser_open: bool,
     panels: panels::PanelsState,
     filtered: Vec<Value>,
     key_bindings: Vec<Value>,
@@ -459,23 +525,33 @@ struct App {
     close_window: bool,
     profiler: perf::FrameProfiler,
 }
+
+impl Drop for App {
+    fn drop(&mut self) {
+        // One shared wait for every worker (`dispatch::stop_all`).
+        dispatch::stop_all([
+            &mut self.input_dispatch,
+            &mut self.tab_dispatch,
+            &mut self.action_dispatch,
+            &mut self.resize_dispatch,
+            &mut self.palette_dispatch,
+        ]);
+    }
+}
+
 impl App {
     #[cfg(feature = "embedded")]
     fn with_runtime(proxy: Option<EventLoopProxy<UserEvent>>, rt: Arc<Runtime>) -> Self {
         Self::with_backend(proxy, Backend::Local(rt))
     }
     fn with_backend(proxy: Option<EventLoopProxy<UserEvent>>, rt: Backend) -> Self {
+        let (palette_tx, palette_rx) = std::sync::mpsc::channel();
+        let (prep_tx, prep_rx) = std::sync::mpsc::channel();
         let key_bindings = rt
             .call("keys.list", json!({}))
             .ok()
             .and_then(|v| v["bindings"].as_array().cloned())
             .unwrap_or_default();
-        let mut actions = rt
-            .call("actions.list", json!({}))
-            .ok()
-            .and_then(|v| v.as_array().cloned())
-            .unwrap_or_default();
-        actions.extend(agent_ui::palette_entries());
         let input_dispatch = proxy
             .as_ref()
             .and_then(|_| Dispatch::start(rt.clone(), "terminal-input"));
@@ -597,9 +673,31 @@ impl App {
             workspace_name_selected: false,
             clipboard_owner: None,
             workspace_name_caret: 0,
-            base_actions: actions.clone(),
+            form: None,
+            palette_advanced: false,
+            palette_recent: Vec::new(),
+            palette_seq: 0,
+            palette_latest: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            palette_pending: false,
+            form_prep: None,
+            param_cache: Default::default(),
+            portable_keys: Default::default(),
+            #[cfg(test)]
+            fake_clipboard: None,
+            prep_seq: 0,
+            prep_tx,
+            prep_rx,
+            palette_raw: Vec::new(),
+            palette_matches: 0,
+            palette_tx,
+            palette_rx,
+            palette_dispatch: None,
+            palette_hook: None,
+            palette_agents: Vec::new(),
+            palette_presets: Vec::new(),
+            palette_keep_advanced: false,
+            chooser_open: false,
             panels: panels::PanelsState::new(),
-            actions,
             filtered: vec![],
             key_bindings: vec![],
             settings_sheet: None,
@@ -686,6 +784,7 @@ impl App {
         })
     }
     fn setup_layout(&mut self) {
+        self.warm_param_cache();
         let l = self.call("layout.get", json!({}));
         // A layout that could not be read is not an empty one: nothing is created over it.
         if let Some(e) = l.get("error") {

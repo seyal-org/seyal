@@ -23,9 +23,17 @@ Use the palette for actions such as resizing, moving panes, or choosing a layout
 
 Click a pane to focus it. Drag to select text, then press **Cmd+C**. When a terminal program captures the mouse, hold **Shift** while selecting. **Cmd+F** searches scrollback. Use **Enter** or **Shift+Enter** to move between matches and **Esc** to close search.
 
-## Use the action palette
+## Use the command palette
 
-Press **Cmd+Shift+P**, type an action name, move with the arrow keys, and press **Enter**. Press **Esc** to leave the palette. Actions can prompt for parameters or show a confirmation card. Search for **Sidebar**, **Appearance**, **Terminal Theme**, or **Pane Headers** to change the corresponding [layout](/terminal/layout/) or [appearance](/configure/configuration/#change-the-theme) setting.
+Press **Cmd+Shift+P** and type what you want to do, such as "split", "new tab" or "start agent". Commands are grouped (Panes, Tabs, Agents, Settings and so on) and show their shortcut when they have one. With nothing typed you see the commands you ran recently, or a short list of popular ones. A command that cannot run right now is greyed out and says why.
+
+- Move with the arrow keys and press **Enter** to run. Press **Esc** to close.
+- Press **Tab** (or use **Show advanced**) to include advanced commands. It turns off again each time the palette closes, unless you set `palette.keep_advanced` to `true`. A last row such as "12 more commands" loads the next page.
+- Common commands such as **New Tab**, **Split Pane**, **Split Pane Down** and **Close Pane** run at once on the current pane.
+- Other commands open a form that asks only what is needed: a choice, a switch, a number, text, or a picker for an agent, pane, tab or workspace, with **Choose...** for a folder. **Esc** goes back to the list, **Tab** moves between fields, **Enter** runs.
+- **Start Agent** lists the agents Seyal finds on your computer, then asks for a name, folder, what the agent may do without asking, and where to open it (new tab, split right, split below or auto layout). A mode that lets the agent skip approval prompts shows a warning and needs you to turn on its own switch before **Start** works.
+
+Search for **Sidebar**, **Appearance**, **Terminal Theme**, or **Pane Headers** to change the corresponding [layout](/terminal/layout/) or [appearance](/configure/configuration/#change-the-theme) setting. Actions that remove something show a confirmation card.
 
 ## Inspect and customize
 

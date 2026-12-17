@@ -1,0 +1,765 @@
+//! The palette end to end through the window: Core's `actions.search` in, rows and forms out.
+
+use super::*;
+use crate::app::form::Outcome;
+use crate::app::keyboard::KeyInput;
+use crate::app::ui_tests::app_with_real_tabs;
+
+fn opened() -> App {
+    let (mut app, _) = app_with_real_tabs(2);
+    app.snapshot_mode = true;
+    app.animations = false;
+    app.viewport_size = (1200, 720);
+    app.set_overlay(Overlay::Palette);
+    app.query.clear();
+    app.reset_palette_items();
+    app.settle_palette();
+    app
+}
+
+fn titles(app: &App) -> Vec<String> {
+    app.filtered
+        .iter()
+        .filter_map(|r| r["title"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn the_empty_palette_offers_popular_commands_by_their_titles() {
+    let app = opened();
+    assert!(!app.filtered.is_empty());
+    assert_eq!(app.filtered[0]["section"], "Popular");
+    for row in &app.filtered {
+        let title = row["title"].as_str().unwrap();
+        assert!(
+            !title.contains('.') && !title.is_empty(),
+            "{title} reads like an id"
+        );
+    }
+}
+
+#[test]
+fn advanced_commands_are_listed_only_after_show_advanced_and_it_resets_on_close() {
+    let mut app = opened();
+    app.query = "split".into();
+    app.refilter_now();
+    let plain = app.filtered.len();
+    assert!(app.filtered.iter().all(|r| r["advanced"] != true));
+    app.toggle_palette_advanced();
+    app.settle_palette();
+    assert!(app.palette_advanced);
+    assert!(app.filtered.len() > plain, "advanced rows join the list");
+    app.set_overlay(Overlay::None);
+    assert!(!app.palette_advanced, "closing the palette turns it off");
+}
+
+#[test]
+fn the_whole_list_is_reachable_by_a_more_commands_row() {
+    let mut app = opened();
+    app.toggle_palette_advanced();
+    app.settle_palette();
+    let first = app.palette_raw.len();
+    assert!(
+        app.palette_matches > first,
+        "more commands exist than one page"
+    );
+    let more = app.filtered.last().cloned().unwrap();
+    assert_eq!(more["more"], true);
+    assert_eq!(
+        more["title"],
+        format!("{} more commands", app.palette_matches - first)
+    );
+    let at = app.filtered.len() - 1;
+    app.run_palette_entry(at);
+    app.settle_palette();
+    assert!(app.palette_raw.len() > first, "the next page was added");
+    assert!(matches!(app.overlay, Overlay::Palette) && app.form.is_none());
+}
+
+#[test]
+fn keep_advanced_setting_survives_a_close() {
+    let mut app = opened();
+    app.call(
+        "settings.set",
+        json!({"key":"palette.keep_advanced","value":true}),
+    );
+    app.reset_palette_items();
+    app.toggle_palette_advanced();
+    app.settle_palette();
+    app.set_overlay(Overlay::None);
+    assert!(app.palette_advanced);
+    app.call(
+        "settings.set",
+        json!({"key":"palette.keep_advanced","value":false}),
+    );
+}
+
+#[test]
+fn an_unavailable_row_carries_core_reason_and_cannot_be_run() {
+    // One tab only: Core says why "close other tabs" cannot run.
+    let (mut app, _) = app_with_real_tabs(1);
+    app.set_overlay(Overlay::Palette);
+    app.palette_advanced = true;
+    app.query = "close other tabs".into();
+    app.refilter_now();
+    let index = app
+        .filtered
+        .iter()
+        .position(|r| r["name"] == "tab.close_others")
+        .expect("listed once advanced is on");
+    assert_eq!(app.filtered[index]["available"], false);
+    assert!(
+        app.filtered[index]["reason"]
+            .as_str()
+            .is_some_and(|r| !r.is_empty())
+    );
+    app.run_palette_entry(index);
+    app.settle_palette();
+    assert!(app.overlay == Overlay::Palette, "nothing ran");
+    assert!(app.form.is_none());
+}
+
+#[test]
+fn a_run_command_is_listed_under_recent_next_time() {
+    let mut app = opened();
+    app.palette_recent.clear();
+    palette_rows::remember(&mut app.palette_recent, "tab.create");
+    app.refilter_now();
+    assert_eq!(app.filtered[0]["section"], "Recent");
+    assert_eq!(app.filtered[0]["name"], "tab.create");
+}
+
+#[test]
+fn start_agent_opens_a_form_built_from_what_core_detects() {
+    let mut app = opened();
+    app.open_palette_for("agent.start");
+    app.settle_palette();
+    let form = app.form.as_ref().expect("a form");
+    assert!(matches!(form.kind, form::Kind::StartAgent { .. }));
+    let kinds: Vec<_> = form.fields.iter().map(|f| f.key.as_str()).collect();
+    assert!(
+        kinds.contains(&"kind") && kinds.contains(&"cwd") && kinds.contains(&"where"),
+        "{kinds:?}"
+    );
+    let detected = app.call("agent.presets", json!({}));
+    let count = detected.as_array().map_or(0, Vec::len);
+    let offered = form
+        .fields
+        .iter()
+        .find(|f| f.key == "kind")
+        .unwrap()
+        .options()
+        .len();
+    assert_eq!(
+        offered, count,
+        "the picker lists what Core reports, no more"
+    );
+}
+
+#[test]
+fn escape_cancels_a_form_and_closes_the_palette() {
+    let mut app = opened();
+    app.open_palette_for("agent.start");
+    app.settle_palette();
+    app.form_key(&WinitKey::Named(NamedKey::Escape));
+    assert!(app.form.is_none());
+    assert!(app.overlay == Overlay::None);
+}
+
+#[test]
+fn tab_walks_the_form_fields_then_the_buttons_and_wraps() {
+    let mut app = opened();
+    app.open_palette_for("agent.start");
+    app.settle_palette();
+    // A folder field is two stops (its text, then Choose...).
+    let form = app.form.as_ref().unwrap();
+    let folders = form
+        .fields
+        .iter()
+        .filter(|f| matches!(f.control, form::Control::Folder))
+        .count();
+    let stops = form.fields.len() + 2 + folders;
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..stops {
+        app.form_key(&WinitKey::Named(NamedKey::Tab));
+        let form = app.form.as_ref().unwrap();
+        seen.insert((form.focus, form.on_choose));
+    }
+    assert_eq!(seen.len(), stops, "every stop is visited once");
+    let form = app.form.as_ref().unwrap();
+    assert_eq!((form.focus, form.on_choose), (0, false), "and it wraps");
+}
+
+#[test]
+fn a_form_with_a_missing_required_value_stays_open_with_an_inline_error() {
+    let mut app = opened();
+    let mut form = form::Form::new(
+        "workspace.rename",
+        "Rename",
+        "Rename",
+        vec![form::Field::new("name", "Name", form::Control::Text)],
+    );
+    assert_eq!(form.key(form::FormKey::Enter), Outcome::Changed);
+    assert_eq!(form.fields[0].error.as_deref(), Some("Name is required."));
+    app.form = Some(form);
+    app.form_key(&WinitKey::Named(NamedKey::Enter));
+    assert!(app.form.is_some() && app.overlay == Overlay::Palette);
+    assert!(titles(&app).len() < 1000);
+}
+
+fn press(app: &mut App, key: WinitKey, mods: ModifiersState) {
+    app.modifiers = mods;
+    app.handle_key(&KeyInput {
+        logical: key.clone(),
+        bare: key,
+        text: None,
+        repeat: false,
+    });
+    app.modifiers = ModifiersState::empty();
+}
+
+fn chord_mods() -> ModifiersState {
+    if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    }
+}
+
+fn ch(c: &str) -> WinitKey {
+    WinitKey::Character(c.into())
+}
+
+fn row_titled(app: &App, title: &str) -> usize {
+    app.filtered
+        .iter()
+        .position(|r| r["title"] == title)
+        .unwrap_or_else(|| panic!("no row {title}: {:?}", titles(app)))
+}
+
+fn search_for(app: &mut App, query: &str) {
+    app.query = query.into();
+    app.refilter_now();
+}
+
+fn pane_count(app: &mut App) -> usize {
+    app.refresh_layout();
+    app.last_layout["model"]["panes"]
+        .as_array()
+        .map_or(0, Vec::len)
+}
+
+#[test]
+fn new_tab_split_pane_split_pane_down_and_close_pane_run_without_a_form() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.snapshot_mode = true;
+    app.animations = false;
+    app.set_overlay(Overlay::Palette);
+    app.call("settings.set", json!({"key":"confirm.pane","value":false}));
+
+    let tabs = |app: &mut App| {
+        app.refresh_layout();
+        active_workspace_tabs(&app.last_layout).len()
+    };
+    let before = tabs(&mut app);
+    search_for(&mut app, "new tab");
+    let at = row_titled(&app, "New Tab");
+    app.run_palette_entry(at);
+    app.settle_palette();
+    assert!(app.form.is_none(), "New Tab asks nothing");
+    assert_eq!(tabs(&mut app), before + 1);
+
+    for (title, query) in [
+        ("Split Pane", "split pane"),
+        ("Split Pane Down", "split pane"),
+    ] {
+        app.set_overlay(Overlay::Palette);
+        let before = pane_count(&mut app);
+        search_for(&mut app, query);
+        let at = row_titled(&app, title);
+        app.run_palette_entry(at);
+        app.settle_palette();
+        assert!(app.form.is_none(), "{title} asks nothing");
+        assert_eq!(pane_count(&mut app), before + 1, "{title} made a pane");
+    }
+
+    app.set_overlay(Overlay::Palette);
+    let before = pane_count(&mut app);
+    search_for(&mut app, "close pane");
+    let at = row_titled(&app, "Close Pane");
+    app.run_palette_entry(at);
+    app.settle_palette();
+    assert!(
+        app.form.is_none(),
+        "Close Pane acts on the current pane and asks nothing"
+    );
+    assert!(
+        app.overlay == Overlay::Confirm || pane_count(&mut app) == before - 1,
+        "it either confirms or closes the pane"
+    );
+}
+
+#[test]
+fn split_pane_down_splits_downwards() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.snapshot_mode = true;
+    app.set_overlay(Overlay::Palette);
+    search_for(&mut app, "split pane");
+    let down = app.filtered[row_titled(&app, "Split Pane Down")].clone();
+    assert_eq!(down["preset"]["dir"], "down");
+    let right = app.filtered[row_titled(&app, "Split Pane")].clone();
+    assert_eq!(right["preset"]["dir"], "right");
+}
+
+#[test]
+fn stop_agent_picks_from_live_agents_and_hand_over_asks_only_what_it_needs() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.snapshot_mode = true;
+    for name in ["bot", "other"] {
+        app.call(
+            "agent.start",
+            json!({"name":name,"kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"split"}),
+        );
+    }
+    app.set_overlay(Overlay::Palette);
+    search_for(&mut app, "stop agent");
+    let at = row_titled(&app, "Stop Agent");
+    app.run_palette_entry(at);
+    app.settle_palette();
+    let form = app.form.as_ref().expect("which agent is asked");
+    let keys: Vec<_> = form.fields.iter().map(|f| f.key.as_str()).collect();
+    assert_eq!(keys, ["agent"], "no free-text id, no detach box");
+    let names: Vec<_> = form.fields[0]
+        .options()
+        .iter()
+        .map(|c| c.value.as_str())
+        .collect();
+    assert!(
+        names.contains(&"bot") && names.contains(&"other"),
+        "{names:?}"
+    );
+    assert!(matches!(form.fields[0].control, form::Control::Pick(_)));
+    app.form = None;
+    app.set_overlay(Overlay::Palette);
+    // The pane in focus runs "bot", so "bot" is the agent handing over.
+    let focused = app.focused.clone();
+    app.agent_status
+        .insert(focused, ("bot".into(), "running".into(), String::new()));
+    search_for(&mut app, "hand over");
+    let at = app
+        .filtered
+        .iter()
+        .position(|r| r["name"] == "agent.handover")
+        .unwrap();
+    app.run_palette_entry(at);
+    app.settle_palette();
+    let form = app.form.as_ref().expect("a task is asked");
+    let keys: Vec<_> = form.fields.iter().map(|f| f.key.as_str()).collect();
+    assert_eq!(
+        keys,
+        ["to", "task"],
+        "agent picker and the task, not From/New/Context"
+    );
+    assert!(matches!(form.fields[0].control, form::Control::Pick(_)));
+    assert!(!form.fields[0].optional);
+    // Nothing is pre-selected for the receiver, so Run waits until one is chosen.
+    assert!(form.fields[0].picked().is_none());
+    assert!(!form.can_run(), "Run is off until an agent is chosen");
+    let from = form
+        .preset
+        .get("from")
+        .and_then(Value::as_str)
+        .expect("the focused agent is handing over");
+    assert!(
+        !form.fields[0].options().is_empty()
+            && form.fields[0].options().iter().all(|c| c.value != from),
+        "the agent handing over is not a target"
+    );
+}
+
+#[test]
+fn hand_over_cannot_go_to_the_agent_handing_over() {
+    let mut form = form_build::generic(
+        &json!({"name": "agent.handover", "title": "Hand Over", "args": [
+            {"name": "to", "type": "string", "required": true, "kind": "agent", "choices": []},
+            {"name": "task", "type": "string", "required": true, "kind": null, "choices": []}]}),
+        &form_build::Context {
+            agents: vec![form::Choice::new("a", "a"), form::Choice::new("b", "b")],
+            agent: Some("a".into()),
+            ..Default::default()
+        },
+    );
+    form.preset.insert("from".into(), json!("a"));
+    form.fields[1].text = "do it".into();
+    assert!(!form.can_run());
+    assert_eq!(form.key(form::FormKey::Down), Outcome::Changed);
+    assert_eq!(form.fields[0].picked().unwrap().value, "a");
+    assert!(!form.can_run(), "the same agent on both ends");
+    assert!(!form.validate());
+    form.key(form::FormKey::Down);
+    assert_eq!(form.fields[0].picked().unwrap().value, "b");
+    assert!(form.can_run() && form.validate());
+}
+
+#[test]
+fn rename_agent_asks_for_the_agent_and_a_text_name() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.snapshot_mode = true;
+    app.call(
+        "agent.start",
+        json!({"name":"bot","kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"split"}),
+    );
+    app.set_overlay(Overlay::Palette);
+    app.toggle_palette_advanced();
+    search_for(&mut app, "rename agent");
+    let at = app
+        .filtered
+        .iter()
+        .position(|r| r["name"] == "agent.rename")
+        .expect("Rename Agent is listed");
+    app.run_palette_entry(at);
+    app.settle_palette();
+    let form = app.form.as_ref().expect("the form opens");
+    let by_key = |k: &str| form.fields.iter().find(|f| f.key == k).unwrap();
+    assert!(matches!(by_key("agent").control, form::Control::Pick(_)));
+    assert!(
+        matches!(by_key("to").control, form::Control::Text),
+        "the new name is text, not a second agent picker"
+    );
+    assert_eq!(by_key("to").label, "New name");
+    assert!(!form.can_run(), "Run waits for a new name");
+}
+
+#[test]
+fn no_palette_form_field_is_a_text_box_for_something_that_is_not_text() {
+    let app = opened();
+    let all = app.call("actions.list", json!({"presentation": true}));
+    let ctx = form_build::Context::default();
+    let mut forms = 0;
+    for action in all.as_array().unwrap() {
+        let shown = &action["presentation"];
+        let row = json!({"name": action["name"], "args": action["args"], "form": shown["form"],
+            "fields": shown["fields"], "require": shown["require"], "preset": shown["preset"]});
+        let form = form_build::generic(&row, &ctx);
+        forms += 1;
+        for field in &form.fields {
+            if field.control == form::Control::Text {
+                let arg = action["args"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|a| a["name"] == field.key.as_str())
+                    .unwrap();
+                assert!(
+                    arg["type"] == "string" && arg["kind"].is_null(),
+                    "{} / {} is a text box for a {}",
+                    action["name"],
+                    field.key,
+                    arg["type"]
+                );
+            }
+        }
+    }
+    assert!(forms > 100);
+}
+
+#[test]
+fn a_chord_never_types_a_letter_into_a_form_field_and_a_and_v_work() {
+    let mut app = opened();
+    let mut form = form::Form::new(
+        "x.y",
+        "T",
+        "Run",
+        vec![form::Field::new("name", "Name", form::Control::Text)],
+    );
+    form.fields[0].optional = true;
+    app.form = Some(form);
+    app.fake_clipboard = Some("pasted".into());
+    for c in ["v", "a", "c", "x", "z", "k"] {
+        press(&mut app, ch(c), chord_mods());
+    }
+    // Only the paste put text there; the rest typed nothing.
+    let typed = app.form.as_ref().unwrap().fields[0].text.clone();
+    assert!(!typed.contains(['c', 'x', 'z', 'k']), "{typed:?}");
+    press(&mut app, ch("h"), ModifiersState::empty());
+    press(&mut app, ch("i"), ModifiersState::empty());
+    let typed = app.form.as_ref().unwrap().fields[0].text.clone();
+    assert!(typed.ends_with("hi"), "plain keys still type: {typed:?}");
+    press(&mut app, ch("a"), chord_mods());
+    press(&mut app, ch("k"), ModifiersState::empty());
+    assert_eq!(
+        app.form.as_ref().unwrap().fields[0].text,
+        "k",
+        "Select All then typing replaces"
+    );
+}
+
+#[test]
+fn cmd_v_pastes_the_first_clean_line_into_the_focused_field() {
+    let mut app = opened();
+    app.fake_clipboard = Some("first line\nsecond\u{202e}".into());
+    app.form = Some(form::Form::new(
+        "x.y",
+        "T",
+        "Run",
+        vec![form::Field::new("name", "Name", form::Control::Text)],
+    ));
+    press(&mut app, ch("v"), chord_mods());
+    assert_eq!(app.form.as_ref().unwrap().fields[0].text, "first line");
+}
+
+#[test]
+fn escape_returns_from_a_form_to_the_list_and_a_second_escape_closes() {
+    let mut app = opened();
+    search_for(&mut app, "start agent");
+    let at = row_titled(&app, "Start Agent\u{2026}");
+    app.run_palette_entry(at);
+    app.settle_palette();
+    assert!(app.form.is_some());
+    press(
+        &mut app,
+        WinitKey::Named(NamedKey::Escape),
+        ModifiersState::empty(),
+    );
+    assert!(app.form.is_none() && app.overlay == Overlay::Palette);
+    assert_eq!(app.query, "start agent", "the search is as it was");
+    press(
+        &mut app,
+        WinitKey::Named(NamedKey::Escape),
+        ModifiersState::empty(),
+    );
+    assert!(app.overlay == Overlay::None);
+}
+
+#[test]
+fn typing_in_the_palette_never_waits_for_a_slow_service_and_the_newest_search_wins() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let mut app = opened();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counter = asked.clone();
+    app.palette_hook = Some(Arc::new(move |request: &Value| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(300));
+        let query = request["query"].as_str().unwrap_or("").to_owned();
+        json!({"search":{"results":[{"id":"x.y","scope":"control","available":true,
+            "presentation":{"title":format!("Answer to {query}"),"description":"d",
+                "group":"G","visibility":"primary"}}]},"agents":[]})
+    }));
+    let before = titles(&app);
+    let started = Instant::now();
+    for c in ["a", "b", "c"] {
+        press(&mut app, ch(c), ModifiersState::empty());
+    }
+    // Three searches of 300 ms each: waiting for any of them would take far longer than this.
+    assert!(
+        started.elapsed() < Duration::from_millis(280),
+        "typing waited: {:?}",
+        started.elapsed()
+    );
+    assert!(app.palette_pending);
+    assert_eq!(titles(&app), before, "the list stays as it was meanwhile");
+    app.settle_palette();
+    let shown = titles(&app);
+    assert_eq!(shown[0], "Answer to abc");
+    assert!(
+        shown.iter().filter(|t| t.starts_with("Answer to")).count() == 1,
+        "only the newest search is shown: {shown:?}"
+    );
+    assert!(
+        asked.load(Ordering::SeqCst) <= 2,
+        "stale searches are not sent"
+    );
+}
+
+#[test]
+fn a_default_key_the_person_rebound_is_not_shown_for_the_old_chord() {
+    let mut app = opened();
+    app.user_bindings = vec![
+        json!({"chord": "cmd+t", "action": "pane.zoom", "default": false}),
+        json!({"chord": "ctrl+shift+t", "action": "pane.zoom", "default": false}),
+    ];
+    // Core's live table agrees: the Core binding of ctrl+shift+t moves to Zoom Pane.
+    let bound = app.call(
+        "keys.bind",
+        json!({"chord": "ctrl+shift+t", "action": "pane.zoom", "replace": true}),
+    );
+    assert!(bound.get("error").is_none(), "{bound}");
+    search_for(&mut app, "new tab");
+    let at = row_titled(&app, "New Tab");
+    let chips = app.filtered[at]["chips"].as_array().unwrap().clone();
+    assert!(
+        !chips.iter().any(|c| c == "T"),
+        "the default key is taken by another binding, so no T key cap: {chips:?}"
+    );
+}
+
+#[test]
+fn choosing_a_command_never_waits_on_the_ui_thread_and_shows_loading() {
+    let mut app = opened();
+    app.query = "stop agent".into();
+    app.refilter_now();
+    let at = row_titled(&app, "Stop Agent");
+    app.run_palette_entry(at);
+    // The fetch is on the worker: nothing is built yet, the list gives way to Loading.
+    assert!(app.form_prep.is_some());
+    assert!(app.form.is_none());
+    assert!(app.filtered.is_empty());
+    app.settle_palette();
+    assert!(app.form_prep.is_none());
+    assert!(app.form.is_some() || app.overlay == Overlay::None);
+}
+
+#[test]
+fn closing_while_a_form_loads_drops_it() {
+    let mut app = opened();
+    app.query = "stop agent".into();
+    app.refilter_now();
+    let at = row_titled(&app, "Stop Agent");
+    app.run_palette_entry(at);
+    app.set_overlay(Overlay::None);
+    app.settle_palette();
+    assert!(
+        app.form.is_none(),
+        "a form that finishes after Esc must not appear"
+    );
+}
+
+#[test]
+fn a_huge_paste_into_the_search_is_cut_and_cleaned() {
+    let mut app = opened();
+    app.push_palette_query(&format!("a\u{202e}b\u{7}{}", "x".repeat(5000)));
+    assert!(app.query.chars().count() <= 200);
+    assert!(!app.query.contains('\u{202e}') && !app.query.contains('\u{7}'));
+    app.push_palette_query("more");
+    assert!(app.query.chars().count() <= 200);
+}
+
+#[test]
+fn the_key_after_the_leader_is_not_typed_into_the_search() {
+    let mut app = opened();
+    app.palette_list_key(&ch("x"), true);
+    assert!(app.query.is_empty());
+    app.palette_list_key(&ch("x"), false);
+    assert_eq!(app.query, "x");
+}
+
+#[test]
+fn typing_while_a_form_loads_edits_nothing() {
+    let mut app = opened();
+    app.query = "stop agent".into();
+    app.refilter_now();
+    let at = row_titled(&app, "Stop Agent");
+    app.run_palette_entry(at);
+    assert!(app.form_prep.is_some());
+    let seq = app.palette_seq;
+    app.palette_list_key(&ch("z"), false);
+    assert_eq!(app.query, "stop agent");
+    assert_eq!(app.palette_seq, seq, "no new search was started");
+    app.settle_palette();
+}
+
+#[test]
+fn a_dispatcher_waits_for_the_job_it_is_running_when_it_is_dropped() {
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = done.clone();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let queue = dispatch::Dispatch::start(backend::Backend::Local(Runtime::new()), "test-stop")
+        .expect("a worker");
+    assert!(queue.submit(move |_| {
+        let _ = started_tx.send(());
+        std::thread::sleep(Duration::from_millis(150));
+        flag.store(true, std::sync::atomic::Ordering::Release);
+    }));
+    // The job is certainly running before the drop: the drop must not return before it ends.
+    started_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the job started");
+    drop(queue);
+    assert!(done.load(std::sync::atomic::Ordering::Acquire));
+}
+
+#[test]
+fn stopping_several_workers_costs_one_wait_not_one_each() {
+    let mut workers: Vec<Option<dispatch::Dispatch>> = (0..5)
+        .map(|_| dispatch::Dispatch::start(backend::Backend::Local(Runtime::new()), "test-stuck"))
+        .collect();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    for worker in workers.iter().flatten() {
+        let started = started_tx.clone();
+        // A job that outlasts the wait, as a stuck service would.
+        assert!(worker.submit(move |_| {
+            let _ = started.send(());
+            std::thread::sleep(Duration::from_secs(4));
+        }));
+    }
+    for _ in 0..5 {
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+    let began = Instant::now();
+    let [a, b, c, d, e] = &mut workers[..] else {
+        unreachable!()
+    };
+    dispatch::stop_all([a, b, c, d, e]);
+    assert!(
+        began.elapsed() < Duration::from_millis(3000),
+        "five stuck workers took {:?}",
+        began.elapsed()
+    );
+}
+
+#[test]
+fn what_an_action_accepts_is_asked_once_and_a_failed_ask_is_not_remembered() {
+    let mut app = opened();
+    assert!(app.action_accepts_param("settings.set", "config"));
+    assert!(!app.action_accepts_param("settings.set", "nonsense"));
+    let rows = app.call("settings.list", json!({}));
+    let portable = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["portable"] == true)
+        .expect("a portable setting exists")["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let plain = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["portable"] != true)
+        .expect("a non-portable setting exists")["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(app.is_portable_setting(&portable));
+    assert!(!app.is_portable_setting(&plain));
+    // The ask failed at start: nothing was stored, so nothing says "no".
+    app.param_cache.lock().unwrap().clear();
+    *app.portable_keys.lock().unwrap() = None;
+    assert_eq!(app.unknown_param_methods().len(), 4);
+    assert!(app.portable_unknown());
+    // The palette's worker asks again, off the UI thread, and the answers come back.
+    app.refilter_now();
+    assert!(app.unknown_param_methods().is_empty());
+    assert!(app.action_accepts_param("settings.set", "config"));
+    assert!(app.is_portable_setting(&portable));
+}
+
+#[test]
+fn a_rename_to_the_name_the_agent_already_has_cannot_run() {
+    let mut form = form_build::generic(
+        &json!({"name": "agent.rename", "title": "Rename Agent", "args": [
+            {"name": "agent", "type": "string", "required": true, "kind": "agent", "choices": []},
+            {"name": "to", "type": "string", "required": true, "kind": null, "choices": []}]}),
+        &form_build::Context {
+            agents: vec![form::Choice::new("bot", "bot")],
+            agent: Some("bot".into()),
+            ..Default::default()
+        },
+    );
+    assert!(!form.can_run(), "no new name yet");
+    form.fields[1].text = "bot".into();
+    assert!(!form.can_run(), "the same name");
+    form.fields[1].text = "robot".into();
+    assert!(form.can_run());
+}

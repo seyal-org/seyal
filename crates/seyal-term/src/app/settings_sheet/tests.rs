@@ -438,13 +438,7 @@ fn the_palette_entry_and_the_toolbar_icon_open_the_sheet() {
     app.setup_layout();
     app.reset_palette_items();
     app.query = "settings".into();
-    let query = app.query.to_lowercase();
-    app.filtered = app
-        .actions
-        .iter()
-        .filter(|a| super::super::palette::action_matches(a, &query))
-        .cloned()
-        .collect();
+    app.refilter_now();
     let index = app
         .filtered
         .iter()
