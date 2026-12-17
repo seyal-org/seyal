@@ -5,15 +5,15 @@ use super::super::ActionSpec;
 pub(super) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "actions.list",
-        description: "List every action with its scope and parameters",
+        description: "List every action with its scope and parameters; presentation:true adds each row's customer title, description, group and visibility (the palette reads actions.search instead); offset/limit take a page, a short page is the last",
         scope: "read",
-        params: "{}",
+        params: "{presentation?, offset?, limit?}",
     },
     ActionSpec {
         name: "actions.search",
         description: "Palette search: fuzzy-rank actions by title, id and keywords, with each one's presentation (title, description, group, visibility), shortcuts and whether it is available here (with a machine-readable reason)",
         scope: "read",
-        params: "{query?, scopes?:[string], context?:{pane?, tab?, session?, workspace?}, available?, visibility?:[string], limit?}",
+        params: "{query?, scopes?:[string], context?:{pane?, tab?, session?, workspace?}, available?, visibility?:[string], limit?, offset?}",
     },
     ActionSpec {
         name: "core.restrict",

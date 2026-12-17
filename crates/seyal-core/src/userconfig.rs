@@ -254,6 +254,21 @@ pub fn parse(text: &str) -> Parsed {
             }
         }
     }
+    if let Some(value) = doc.get_ref().get(crate::presentation::USER_TABLE) {
+        match value.get_ref() {
+            DeValue::Table(table) => {
+                for (field, at, message) in crate::presentation::user_problems(table) {
+                    out.problems
+                        .push(problem(line_of(text, at), field, message));
+                }
+            }
+            _ => out.problems.push(problem(
+                0,
+                crate::presentation::USER_TABLE,
+                "expected tables named by action id",
+            )),
+        }
+    }
     let mut entries = vec![];
     flatten(text, "", doc.get_ref(), &mut entries, 0);
     // The table iterates by key; the file's own order decides which duplicate chord loses.

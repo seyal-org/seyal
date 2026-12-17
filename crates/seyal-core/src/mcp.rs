@@ -155,18 +155,46 @@ fn input_schema(action: &'static ActionSpec) -> Value {
     schema
 }
 
-/// Application and plugin actions currently offered by the connected runtime.
-fn live_actions(call: &mut dyn FnMut(&str, Value) -> Result<Value, String>) -> Vec<Value> {
-    let Ok(Value::Array(all)) = call("actions.list", json!({})) else {
-        return vec![];
-    };
-    all.into_iter()
+/// Why the live action list could not be read.
+struct ListError(String);
+
+impl std::fmt::Display for ListError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Application and plugin actions currently offered by the connected runtime, read a page at a
+/// time so the reply never meets the listing limit. A failed read is an error the caller shows,
+/// not an empty list.
+fn live_actions(
+    call: &mut dyn FnMut(&str, Value) -> Result<Value, String>,
+) -> Result<Vec<Value>, ListError> {
+    const PAGE: usize = 150;
+    let mut all: Vec<Value> = Vec::new();
+    for page in 0..40 {
+        let Value::Array(rows) = call(
+            "actions.list",
+            json!({"offset": page * PAGE, "limit": PAGE}),
+        )
+        .map_err(ListError)?
+        else {
+            return Err(ListError("actions.list did not return a list".into()));
+        };
+        let short = rows.len() < PAGE;
+        all.extend(rows);
+        if short {
+            break;
+        }
+    }
+    Ok(all
+        .into_iter()
         .filter(|a| {
             a["name"]
                 .as_str()
                 .is_some_and(|n| action_name(&tool_name(n)).is_none())
         })
-        .collect()
+        .collect())
 }
 
 struct Profile {
@@ -275,7 +303,11 @@ pub fn handle(
                             })
                         }),
                 );
-                tools.extend(live_actions(call).iter().filter_map(|a| {
+                let live = live_actions(call).unwrap_or_else(|e| {
+                    eprintln!("seyal-mcp: the live action list could not be read: {e}");
+                    Vec::new()
+                });
+                tools.extend(live.iter().filter_map(|a| {
                     let n = a["name"].as_str()?;
                     let d = a["description"].as_str().unwrap_or_default();
                     let suffix = if a["plugin"].is_string() {
@@ -332,7 +364,15 @@ pub fn handle(
                 Some(a) => a,
                 None => {
                     let full = format!("seyal_{}", tool.strip_prefix("seyal_").unwrap_or(tool));
-                    dynamic = live_actions(call)
+                    let live = match live_actions(call) {
+                        Ok(live) => live,
+                        Err(e) => {
+                            return reply(json!({"content": [{"type": "text",
+                                "text": format!("the action list could not be read: {e}")}],
+                                "isError": true}));
+                        }
+                    };
+                    dynamic = live
                         .into_iter()
                         .filter_map(|a| a["name"].as_str().map(str::to_owned))
                         .find(|n| tool_name(n) == full);
@@ -360,6 +400,27 @@ pub fn handle(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_live_list_is_read_in_pages_and_a_failure_is_an_error_not_an_empty_list() {
+        let mut pages = vec![];
+        let mut call = |_a: &str, p: Value| -> Result<Value, String> {
+            let (o, l) = (p["offset"].as_u64().unwrap(), p["limit"].as_u64().unwrap());
+            pages.push(o);
+            let n = if o == 0 { l } else { 3 };
+            Ok(json!(
+                (0..n)
+                    .map(|i| json!({"name": format!("plugin.x.a{o}_{i}"), "description": "d"}))
+                    .collect::<Vec<_>>()
+            ))
+        };
+        let all = live_actions(&mut call).ok().unwrap();
+        assert_eq!(all.len(), 153);
+        assert_eq!(pages, [0, 150]);
+        let mut broken =
+            |_a: &str, _p: Value| -> Result<Value, String> { Err("too_large: reply".into()) };
+        assert!(live_actions(&mut broken).is_err());
+    }
+
     use super::*;
 
     #[test]

@@ -316,14 +316,25 @@ pub fn keywords(spec: &ActionSpec) -> Vec<String> {
 
 /// The full description of an action (what `actions.list` and the palette return).
 pub fn describe(spec: &ActionSpec, origin: &str) -> Value {
-    let shown = crate::presentation::of(spec);
-    json!({"presentation": shown.to_json(),"name": spec.name, "id": spec.name, "title": title(spec.name),
+    json!({"name": spec.name, "id": spec.name, "title": title(spec.name),
         "category": spec.name.split('.').next().unwrap_or(""),
         "keywords": keywords(spec), "description": spec.description,
         "scope": spec.scope, "permissions": [spec.scope], "origin": origin,
         "params": spec.params,
         "args": parse(spec.params).iter().map(|a| json!({"name": a.name, "required": a.required,
             "type": a.ty.name(), "choices": a.choices})).collect::<Vec<_>>()})
+}
+
+/// [`describe`] with the row's additive `presentation` object (omitting a description that is
+/// the row's own).
+pub fn describe_with(
+    spec: &ActionSpec,
+    origin: &str,
+    shown: &crate::presentation::Presentation,
+) -> Value {
+    let mut row = describe(spec, origin);
+    row["presentation"] = shown.to_json_for(Some(spec.description));
+    row
 }
 
 /// Ranks a multi-word `query` whose every word starts a word of `text` ("close pane" finds

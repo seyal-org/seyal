@@ -420,9 +420,25 @@ impl Runtime {
             /// Only these visibilities (primary, advanced, automation). Absent: every action.
             visibility: Option<Vec<String>>,
             limit: Option<usize>,
+            /// Rows skipped before the page; `matches` is the whole count.
+            #[serde(default)]
+            offset: usize,
         }
         let a: S = params(p)?;
         let query = a.query.unwrap_or_default();
+        if let Some(only) = &a.visibility
+            && let Some(bad) = only
+                .iter()
+                .find(|v| !crate::presentation::VISIBILITIES.contains(&v.as_str()))
+        {
+            return Err(err(
+                "invalid_params",
+                format!(
+                    "visibility {bad:?} is not one of {:?}",
+                    crate::presentation::VISIBILITIES
+                ),
+            ));
+        }
         let prefixes = self.key_prefixes();
         let keys = self.st.keys.locked().effective(&prefixes);
         let user = crate::presentation::user_overrides();
@@ -436,6 +452,33 @@ impl Runtime {
             v
         };
         let mut rows: Vec<(usize, usize, Value)> = Vec::new();
+        for plugin in self.plugin_action_specs() {
+            let name = plugin["name"].as_str().unwrap_or("").to_owned();
+            let desc = plugin["description"].as_str().unwrap_or("").to_owned();
+            let shown = crate::presentation::for_plugin(&name, &desc);
+            if let Some(only) = &a.visibility
+                && !only.contains(&shown.visibility)
+            {
+                continue;
+            }
+            let plain = |text: &str| crate::schema::rank(text, &query).filter(|r| *r < 1000);
+            let Some(best) = [
+                crate::schema::rank_words(&shown.title, &query),
+                crate::schema::rank(&shown.title, &query),
+                plain(&name).map(|r| r + 1),
+                plain(&desc).map(|r| r + 20),
+            ]
+            .into_iter()
+            .flatten()
+            .min() else {
+                continue;
+            };
+            let mut row = plugin.clone();
+            row["presentation"] = shown.to_json_for(Some(&desc));
+            row["shortcuts"] = json!([]);
+            row["available"] = json!(true);
+            rows.push((best, 900_000, row));
+        }
         for spec in ACTIONS.iter() {
             let shown = crate::presentation::resolve(spec, &user);
             if let Some(only) = &a.visibility
@@ -491,7 +534,7 @@ impl Runtime {
                 }
             }
             if why.is_none()
-                && let Some((code, reason)) = self.state_unavailable(spec.name)
+                && let Some((code, reason)) = self.state_unavailable(spec.name, &a.context)
             {
                 why = Some((code, reason.to_owned(), None));
             }
@@ -499,7 +542,7 @@ impl Runtime {
                 continue;
             }
             let all = chords(spec.name);
-            let mut row = crate::schema::describe(spec, "core");
+            let mut row = crate::schema::describe_with(spec, "core", &shown);
             row["shortcut"] = json!(
                 all.iter()
                     .find(|(_, p, _)| p.is_null())
@@ -528,6 +571,7 @@ impl Runtime {
         let total = rows.len();
         let shown: Vec<Value> = rows
             .into_iter()
+            .skip(a.offset)
             .take(a.limit.unwrap_or(30).min(100))
             .map(|r| r.2)
             .collect();

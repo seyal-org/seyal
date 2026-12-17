@@ -59,7 +59,17 @@ fn many_slow_clients_cannot_make_the_service_buffer_more_than_its_byte_budget() 
     until("the readiness probe to disconnect", || g.connections() == 0);
     let rss_before = peak_rss_kib();
 
-    // Each client asks for `actions.list` (about 290 KiB) four times and never reads.
+    // The size of one reply, measured, so the saturation margin below follows the registry as it
+    // grows and does not depend on a size written here.
+    let reply = serde_json::to_vec(&rt.call("actions.list", json!({})).unwrap())
+        .unwrap()
+        .len();
+    assert!(
+        reply < 512 * 1024,
+        "actions.list is {reply} bytes, past its class"
+    );
+
+    // Each client asks for `actions.list` four times and never reads.
     let mut clients: Vec<UnixStream> = vec![];
     for _ in 0..CLIENTS {
         // The listen backlog is finite (a burst of 128 connects can be refused while the accept loop
@@ -93,10 +103,10 @@ fn many_slow_clients_cannot_make_the_service_buffer_more_than_its_byte_budget() 
     });
     // Saturation, not a count of clients: some reply was refused for want of budget (so the budget
     // was full), and what is queued is within one reply of the whole budget. Both must happen:
-    // holders never release (nobody reads), so more than budget / 296 KiB replies cannot all fit.
+    // holders never release (nobody reads), so more than budget / reply-size replies cannot all fit.
     until("the byte budget to be saturated", || {
         g.snapshot()["bytes"]["refused"].as_u64().unwrap() >= 1
-            && g.bytes_high_water() + 320_000 > budget
+            && g.bytes_high_water() + reply + reply / 8 > budget
     });
     let high = g.bytes_high_water();
     assert!(

@@ -4,7 +4,8 @@
 //!
 //! Three layers, later wins per field:
 //! 1. the shipped catalogue (`action_catalogue.toml`, a documented default);
-//! 2. a verb-first title generated from the id for an action the catalogue does not list;
+//! 2. a title generated from the id for an action the catalogue does not list (the last id part is
+//!    read as the verb, which is wrong for a noun tail, so those are listed in the catalogue);
 //! 3. the user's `[actions."<id>"]` tables in `config.toml` (any of `title`, `description`,
 //!    `group`, `visibility`, `keywords`).
 //!
@@ -25,7 +26,7 @@ use crate::{runtime::ActionSpec, sync::LockExt};
 /// The `config.toml` table that holds per-action overrides.
 pub(crate) const USER_TABLE: &str = "actions";
 const CATALOGUE: &str = include_str!("action_catalogue.toml");
-const VISIBILITIES: [&str; 3] = ["primary", "advanced", "automation"];
+pub(crate) const VISIBILITIES: [&str; 3] = ["primary", "advanced", "automation"];
 const MAX_TITLE: usize = 80;
 const MAX_DESCRIPTION: usize = 200;
 const MAX_GROUP: usize = 40;
@@ -170,7 +171,7 @@ fn sentence_case(s: &str) -> String {
         .unwrap_or_default()
 }
 
-/// A verb-first title from an id: `pane.split_auto` reads "Split auto pane".
+/// A title from an id, reading the last part as the verb: `pane.split_auto` reads "Split auto pane".
 pub(crate) fn fallback_title(id: &str) -> String {
     let parts: Vec<&str> = id.split('.').collect();
     let words = |s: &str| s.replace('_', " ");
@@ -198,7 +199,11 @@ pub(crate) fn resolve(spec: &ActionSpec, user: &BTreeMap<String, Fields>) -> Pre
     let pick = |own: Option<&String>, base: Option<&String>, fallback: String| {
         own.or(base).cloned().unwrap_or(fallback)
     };
-    let u = user.get(spec.name);
+    // A title or description someone wrote into the config file must not be able to disguise an
+    // action that approves, answers or administers: those keep the shipped words.
+    let u = user
+        .get(spec.name)
+        .filter(|_| !matches!(spec.scope, "approve" | "admin"));
     let fallback_visibility = if matches!(spec.scope, "read" | "input") {
         "automation"
     } else {
@@ -234,6 +239,73 @@ pub(crate) fn resolve(spec: &ActionSpec, user: &BTreeMap<String, Fields>) -> Pre
     }
 }
 
+/// The presentation of a plugin's action, which no catalogue lists: a title from its id, the
+/// plugin's own description, the group "Plugins", advanced.
+pub fn for_plugin(name: &str, description: &str) -> Presentation {
+    Presentation {
+        title: fallback_title(name.rsplit('.').next().unwrap_or(name)),
+        description: description.to_owned(),
+        group: "Plugins".into(),
+        visibility: "advanced".into(),
+        keywords: Vec::new(),
+        order: usize::MAX,
+        listed: false,
+    }
+}
+
+const USER_FIELDS: [&str; 11] = [
+    "title",
+    "description",
+    "group",
+    "visibility",
+    "keywords",
+    "popular",
+    "form",
+    "fields",
+    "require",
+    "preset",
+    "variants",
+];
+
+/// What is wrong with the `[actions]` table of a config file: `(field, byte offset, message)`.
+/// Each problem is reported and the entry's good fields still apply.
+pub(crate) fn user_problems(table: &DeTable<'_>) -> Vec<(String, usize, String)> {
+    let mut out = Vec::new();
+    for (id, value) in table.iter() {
+        let name = id.get_ref().as_ref();
+        let at = id.span().start;
+        let field = format!("{USER_TABLE}.{name}");
+        if !crate::runtime::ACTIONS.iter().any(|a| a.name == name) {
+            out.push((field, at, "no action has this id".into()));
+            continue;
+        }
+        let DeValue::Table(t) = value.get_ref() else {
+            out.push((field, at, "expected a table of fields".into()));
+            continue;
+        };
+        for (key, v) in t.iter() {
+            let k = key.get_ref().as_ref();
+            let here = (format!("{field}.{k}"), key.span().start);
+            if !USER_FIELDS.contains(&k) {
+                out.push((
+                    here.0,
+                    here.1,
+                    format!("unknown field (use one of {USER_FIELDS:?})"),
+                ));
+            } else if k == "visibility"
+                && !matches!(v.get_ref(), DeValue::String(s) if VISIBILITIES.contains(&s.as_ref()))
+            {
+                out.push((here.0, here.1, format!("expected one of {VISIBILITIES:?}")));
+            } else if matches!(k, "title" | "description" | "group")
+                && !matches!(v.get_ref(), DeValue::String(s) if !s.trim().is_empty())
+            {
+                out.push((here.0, here.1, "expected a non-empty string".into()));
+            }
+        }
+    }
+    out
+}
+
 /// The presentation of `spec` with the user's current overrides.
 pub fn of(spec: &ActionSpec) -> Presentation {
     resolve(spec, &user_overrides())
@@ -244,8 +316,17 @@ impl Presentation {
     /// row's `id` is the automation name scripts, `seyalctl` and MCP use. `keywords` appear only
     /// when someone set some, which keeps the full listing small.
     pub fn to_json(&self) -> Value {
-        let mut v = json!({"title": self.title, "description": self.description,
-            "group": self.group, "visibility": self.visibility});
+        self.to_json_for(None)
+    }
+
+    /// As [`Self::to_json`], leaving the description out when it is the same words as the row's
+    /// own `description` (`raw`), which the reader already has.
+    pub fn to_json_for(&self, raw: Option<&str>) -> Value {
+        let mut v = json!({"title": self.title, "group": self.group,
+            "visibility": self.visibility});
+        if raw != Some(self.description.as_str()) {
+            v["description"] = json!(self.description);
+        }
         if !self.keywords.is_empty() {
             v["keywords"] = json!(self.keywords);
         }
@@ -290,7 +371,8 @@ mod tests {
     }
 
     #[test]
-    fn unlisted_actions_get_a_verb_first_title_and_advanced_visibility() {
+    fn unlisted_actions_get_a_generated_title_and_advanced_visibility_and_data_only_ones_automation()
+     {
         let p = resolve(&spec("zebra.split_auto", "control"), &BTreeMap::new());
         assert_eq!(p.title, "Split auto zebra");
         assert_eq!(p.group, "Zebra");

@@ -795,3 +795,75 @@ title = "Stop Recording Pane"
 description = "Stop recording this pane."
 group = "Terminal"
 visibility = "advanced"
+
+["files.roots"]
+title = "Allowed Folders"
+description = "The folders file browsing may read."
+group = "Advanced tools"
+visibility = "automation"
+
+["agent.result"]
+title = "Report Handover Result"
+description = "Send the result of a handed-over task back."
+group = "Advanced tools"
+visibility = "automation"
+
+["screen.image"]
+title = "Screen Image"
+description = "Read an image shown on the screen."
+group = "Advanced tools"
+visibility = "automation"
+
+["resume.agent"]
+title = "Resume Agent"
+description = "Resume an agent from its saved state."
+group = "Advanced tools"
+visibility = "automation"
+
+["bulk.transfer"]
+title = "Transfer Large Data"
+description = "Send or fetch data too big for one message."
+group = "Advanced tools"
+visibility = "automation"
+
+["agent.handovers"]
+title = "List Handovers"
+description = "List tasks handed between agents."
+group = "Advanced tools"
+visibility = "automation"
+
+["agent.delegation"]
+title = "Show Delegation"
+description = "Show one delegated task."
+group = "Advanced tools"
+visibility = "automation"
+
+["agent.children"]
+title = "List Child Agents"
+description = "List the agents an agent started."
+group = "Advanced tools"
+visibility = "automation"
+
+["agent.inbox"]
+title = "Agent Inbox"
+description = "Show what an agent has waiting."
+group = "Advanced tools"
+visibility = "automation"
+
+["agent.rollup"]
+title = "Agent Rollup"
+description = "Summarise an agent and its children."
+group = "Advanced tools"
+visibility = "automation"
+
+["agent.manifest"]
+title = "Agent Manifest"
+description = "Show how agents are detected."
+group = "Advanced tools"
+visibility = "automation"
+
+["agent.presets"]
+title = "Agent Presets"
+description = "Show the agents found here and their modes."
+group = "Advanced tools"
+visibility = "automation"
