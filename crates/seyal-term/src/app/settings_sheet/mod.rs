@@ -676,16 +676,25 @@ impl App {
                 hits[i].target.in_rows()
                     && (!hits[next].target.in_rows() || (delta > 0 && next <= i))
             });
-            if leaving && delta > 0 && sheet.scroll + built.visible < built.total {
-                sheet.scroll += built.visible.max(1);
-                sheet.scroll_px = 0.0;
+            if leaving
+                && delta > 0
+                && let Some(to) = built.page_down
+            {
+                let (item, px) = draw::position_of(&built.heights, to);
+                sheet.scroll = item;
+                sheet.scroll_px = px;
                 continue;
             }
-            if at.is_some_and(|i| {
-                i > 0 && hits[i].target.in_rows() && !hits[next].target.in_rows() && delta < 0
-            }) && sheet.scroll > 0
+            if delta < 0
+                && at.is_some_and(|i| {
+                    i > 0 && hits[i].target.in_rows() && !hits[next].target.in_rows()
+                })
+                && built.offset > 0.5
             {
-                sheet.scroll = sheet.scroll.saturating_sub(built.visible.max(1));
+                // A page up, onto the start of an item so a whole row leads.
+                let (item, _) =
+                    draw::position_of(&built.heights, (built.offset - built.rows_h).max(0.0));
+                sheet.scroll = item;
                 sheet.scroll_px = 0.0;
                 continue;
             }
@@ -693,6 +702,30 @@ impl App {
             break;
         }
         self.force_dirty = true;
+    }
+
+    /// When a gesture ends, rests on the nearest row boundary, so no row stays cut at an edge
+    /// (the end of the content is the exception: it may not leave a gap).
+    pub(super) fn settings_snap(&mut self) {
+        let Some(built) = self.settings_built() else {
+            return;
+        };
+        if let Some(sheet) = &mut self.settings_sheet {
+            let (item, px) = draw::position_of(&built.heights, built.offset);
+            let height = built.heights.get(item).copied().unwrap_or(0.0);
+            let item = if px > height * 0.5 { item + 1 } else { item };
+            let target = built.heights[..item.min(built.heights.len())]
+                .iter()
+                .sum::<f32>();
+            let total: f32 = built.heights.iter().sum();
+            let max = (total - built.rows_h).max(0.0);
+            if built.offset < max - 0.5 && target <= max + 0.5 {
+                sheet.scroll = item.min(built.heights.len().saturating_sub(1));
+                sheet.scroll_px = 0.0;
+                self.force_dirty = true;
+                self.sync();
+            }
+        }
     }
 
     /// Scrolls the sheet by whole items (the arrow keys); positive moves toward the end.
@@ -704,8 +737,9 @@ impl App {
             return;
         };
         if let Some(sheet) = &mut self.settings_sheet {
-            let max = built.total.saturating_sub(built.visible.max(1));
-            sheet.scroll = (sheet.scroll as i64 + i64::from(rows)).clamp(0, max as i64) as usize;
+            let current = draw::position_of(&built.heights, built.offset).0;
+            sheet.scroll =
+                (current as i64 + i64::from(rows)).clamp(0, built.last_item as i64) as usize;
             sheet.scroll_px = 0.0;
             sheet.hover = None;
         }

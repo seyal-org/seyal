@@ -1197,7 +1197,10 @@ fn no_row_or_part_of_a_row_overlaps_another_on_any_page_or_size() {
                         let at = format!(
                             "{label} at {size:?}, names {names}, scroll {scroll} + {px} px"
                         );
-                        assert!(built.visible > 0 || built.total == 0, "{at}");
+                        assert!(
+                            built.visible > 0 || !built.row_rects.is_empty() || built.total == 0,
+                            "{at}"
+                        );
                         let area = built.rows_area;
                         for hit in built.hits.iter().filter(|h| h.target.in_rows()) {
                             assert!(
@@ -1319,4 +1322,130 @@ fn the_sheet_follows_the_fingers_exactly_in_physical_pixels() {
     let before = content_offset(&app);
     finger(&mut app, f64::NAN);
     assert_eq!(content_offset(&app), before);
+}
+
+/// Every control of every page can be reached with Tab alone, at a large and a small window,
+/// even where the rows are taller than the area and the page ends partway through a row.
+#[test]
+fn tab_reaches_every_control_of_every_page_at_both_sizes() {
+    for size in [(1300u32, 820u32), (900, 600)] {
+        let mut app = open();
+        app.viewport_size = size;
+        app.setup_layout();
+        let sections = sheet(&app).model.sections();
+        for (index, (_, label)) in sections.iter().enumerate() {
+            app.settings_activate(Target::Section(index));
+            // Every control that is reachable in some scroll position.
+            let items = app.settings_built().unwrap().heights.len();
+            let mut expected: Vec<Target> = Vec::new();
+            for scroll in 0..=items {
+                app.settings_sheet.as_mut().unwrap().scroll = scroll;
+                app.settings_sheet.as_mut().unwrap().scroll_px = 0.0;
+                for hit in app.settings_built().unwrap().hits {
+                    if hit.target.in_rows() && !expected.contains(&hit.target) {
+                        expected.push(hit.target);
+                    }
+                }
+            }
+            app.settings_sheet.as_mut().unwrap().scroll = 0;
+            app.settings_sheet.as_mut().unwrap().focus = Target::Section(index);
+            let mut reached: Vec<Target> = Vec::new();
+            for _ in 0..(expected.len() * 4 + 40) {
+                app.settings_key(&WinitKey::Named(NamedKey::Tab), None, false);
+                let focus = sheet(&app).focus.clone();
+                if focus.in_rows() && !reached.contains(&focus) {
+                    reached.push(focus);
+                }
+            }
+            let missed: Vec<&Target> = expected.iter().filter(|t| !reached.contains(t)).collect();
+            assert!(
+                missed.is_empty(),
+                "{label} at {size:?}: Tab never reaches {missed:?}"
+            );
+        }
+    }
+}
+
+/// Real glyph widths of the system UI face, to check that text fits its box. `None` when the
+/// machine has no usable face (the check is then skipped and says so).
+fn glyph_table() -> Option<Vec<f32>> {
+    crate::app::gpu::measure_system_ui_glyphs()
+}
+
+/// No text on any page is wider than the box it is drawn in (a renderer cuts such text with an
+/// ellipsis), at a large and a small window.
+#[test]
+fn no_text_on_any_page_is_wider_than_its_box() {
+    // The system's face when there is one; otherwise the estimate the layout itself falls back
+    // to (so the check still runs on a machine with no fonts). Another test in the same process
+    // may already have recorded glyph widths for the layout to use; then the layout's own
+    // measure is the one to hold the boxes to.
+    let recorded = crate::app::approval::glyph_px('m', 13.0).is_some();
+    let table = glyph_table();
+    let width = |s: &str, size: f32| -> f32 {
+        if recorded {
+            return super::draw::tw(s, size);
+        }
+        s.chars()
+            .map(|c| match &table {
+                Some(table) if (' '..='~').contains(&c) => {
+                    table[(c as u32 - ' ' as u32) as usize] * size
+                }
+                _ => size * 0.6,
+            })
+            .sum()
+    };
+    for size in [(1300u32, 820u32), (900, 600)] {
+        let mut app = open();
+        app.viewport_size = size;
+        app.setup_layout();
+        let sections = sheet(&app).model.sections();
+        for (index, (_, label)) in sections.iter().enumerate() {
+            app.settings_activate(Target::Section(index));
+            let items = app.settings_built().unwrap().heights.len();
+            for names in [false, true] {
+                app.settings_sheet.as_mut().unwrap().show_names = names;
+                for scroll in 0..=items {
+                    app.settings_sheet.as_mut().unwrap().scroll = scroll;
+                    let mut scene = UiScene::default();
+                    app.draw_settings(&mut scene);
+                    for t in scene.texts() {
+                        let wide = width(&t.text, t.size);
+                        assert!(
+                            wide <= t.rect[2] + 0.5,
+                            "{label} at {size:?}: {:?} is {wide:.1} wide in a {:.1} box",
+                            t.text,
+                            t.rect[2]
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_gesture_ends_on_a_row_boundary_and_the_page_end_stays_whole() {
+    let mut app = open();
+    app.scale = 2.0;
+    app.viewport_size = (2600, 1640);
+    app.cell = (16.0, 34.0);
+    app.setup_layout();
+    goto(&mut app, "Keyboard");
+    finger(&mut app, -150.0);
+    assert!(sheet(&app).scroll_px > 0.0, "mid-gesture, between rows");
+    app.wheel_phased(
+        winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, 0.0)),
+        winit::event::TouchPhase::Ended,
+    );
+    assert_eq!(sheet(&app).scroll_px, 0.0, "resting on a row boundary");
+    assert!(sheet(&app).scroll > 0);
+    // At the end of the content there is nothing to snap to: it stays bottom aligned.
+    finger(&mut app, -1_000_000.0);
+    let end = content_offset(&app);
+    app.wheel_phased(
+        winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, 0.0)),
+        winit::event::TouchPhase::Ended,
+    );
+    assert!((content_offset(&app) - end).abs() < 0.01);
 }

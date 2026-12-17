@@ -1022,3 +1022,15 @@ pub(crate) async fn create_headless() -> Result<(GpuPainter, wgpu::AdapterInfo, 
 }
 
 const IDENTITY_TRANSFORM: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+/// Each printable ASCII glyph's width in em in the system UI face (as the window measures it at
+/// start-up), for tests that check text fits its box. `None` when there is no usable face.
+#[cfg(test)]
+pub(crate) fn measure_system_ui_glyphs() -> Option<Vec<f32>> {
+    let mut db = cosmic_text::fontdb::Database::new();
+    db.load_system_fonts();
+    let family = ui_gpu::system_ui_family(&db);
+    let mut fonts = FontSystem::new_with_locale_and_db("en-US".to_owned(), db);
+    let table = ui_gpu::ascii_em_table(&mut fonts, family.as_deref());
+    table.iter().all(|em| *em > 0.0).then_some(table)
+}

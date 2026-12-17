@@ -225,8 +225,8 @@ const META: &[Meta] = &[
     m("agents.autodetect", "agents", "Detect agents automatically", "Notice agents you start in a pane by the program's name."),
     m("agents.auto_tab_cap", "agents", "Panes per tab for new agents", "New agents split the pane until the tab holds this many, then open a tab. 0 never opens one for that reason."),
     m("agents.auto_scheme", "agents", "Where new agents split", "Split the longer side of the focused pane, or follow the tab's own scheme.").o(&[("longest_side", "Longer side"), ("tab", "Tab scheme")]),
-    m("agents.spawn_max_children", "agents", "Panes an agent may start", "Most panes a tool inside a pane may start below it. More needs your approval.").f(),
-    m("agents.spawn_max_depth", "agents", "Agent nesting depth", "Deepest spawn tree a tool may create. Deeper needs your approval.").f(),
+    m("agents.spawn_max_children", "agents", "Panes an agent may start", "Most panes a tool inside a pane may start below it. More needs your approval."),
+    m("agents.spawn_max_depth", "agents", "Agent nesting depth", "Deepest spawn tree a tool may create. Deeper needs your approval."),
     m("agent.human_grace_secs", "agents", "Wait after you type", "Automation waits this long after you last typed.").u("s"),
     m("integrations.auto_register", "agents", "Register with agent tools", "On start, register Seyal's tool server with the agent command-line tools you have installed."),
     // Notifications
@@ -269,7 +269,7 @@ const META: &[Meta] = &[
     m("agents.detect_interval_ms", "advanced", "How often to look for agents", "How often Seyal checks for newly started agents. 0 turns automatic detection off. Typical: 1000 ms.").u("ms").f(),
     m("agent.report_ttl_secs", "advanced", "How long an agent's own report counts", "How long what an agent reports about itself outranks what Seyal sees. Typical: 120 seconds.").u("s").f(),
     m("agent.wait_max_secs", "advanced", "Longest an approval keeps an agent waiting", "If an agent asks for approval or asks a question and nothing reports an answer, Seyal stops showing it as waiting after this long. Typical: 15 minutes.").u("s").f(),
-    m("agent.hook_post_tool", "advanced", "Clear answered approvals sooner", "Runs a small hook after every tool call, so an answered approval clears at once. It costs one extra process per tool call. Reinstall the agent hooks after changing it."),
+    m("agent.hook_post_tool", "advanced", "Clear answered approvals sooner", "Adds a small step after every tool call an agent makes, so an approval you answered clears at once. Each tool call starts one extra process. After changing it, run seyal-term --ctl hook install claude (or codex) again."),
     m("activity.ignore", "advanced", "Programs to leave out of background activity", "Programs the sidebar's background list skips, such as helpers an agent starts. Separate them with commas."),
     m("activity.max_items", "advanced", "Most background items listed", "The most agents and background programs listed at once. Typical: 100.").f(),
     m("activity.show_args", "advanced", "Show full commands in background activity", "Show a background program's whole command line, with passwords masked, instead of only its name."),
@@ -479,6 +479,12 @@ mod tests {
         assert_eq!(p["file_only"], false);
     }
 
+    const HISTORY_CAPS: [&str; 3] = [
+        "timeline.snapshot_interval_secs",
+        "timeline.pane_bytes",
+        "timeline.total_bytes",
+    ];
+
     #[test]
     fn every_setting_is_on_a_page_or_marked_file_only() {
         let mut shown = std::collections::BTreeMap::<String, usize>::new();
@@ -487,9 +493,12 @@ mod tests {
             let p = presentation(d);
             if p["file_only"] == true {
                 file_only += 1;
+                // Hiding a setting from the window must never hide one that needs a person's
+                // say, except these memory and timing caps of the in-memory history, which stay
+                // consent settings (changing them still needs approval) and live in the file.
                 assert!(
-                    !crate::settings::is_consent_key(d.key) || meta(d.key).is_some(),
-                    "{}",
+                    !crate::settings::is_consent_key(d.key) || HISTORY_CAPS.contains(&d.key),
+                    "{} needs a person's say, so it cannot be hidden from the window",
                     d.key
                 );
                 continue;

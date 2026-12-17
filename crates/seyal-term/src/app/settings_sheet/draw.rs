@@ -63,9 +63,17 @@ pub(super) struct Built {
     /// scroll in, for scrolling by pixels.
     pub heights: Vec<f32>,
     pub rows_h: f32,
+    /// Where the content is scrolled to, in points from its top (after clamping).
+    pub offset: f32,
+    /// The offset that puts the first item not wholly in view at the top, when there is more below.
+    pub page_down: Option<f32>,
+    /// The last item the arrow keys may scroll to.
+    pub last_item: usize,
     pub panel: UiRect,
     /// Rows drawn from the scroll position, and how many exist.
+    #[cfg(test)]
     pub visible: usize,
+    #[cfg(test)]
     pub total: usize,
 }
 
@@ -73,23 +81,61 @@ fn contains(r: UiRect, p: [f32; 2]) -> bool {
     p[0] >= r[0] && p[0] < r[0] + r[2] && p[1] >= r[1] && p[1] < r[1] + r[3]
 }
 
-/// Estimated advance of proportional UI text.
-pub(super) fn tw(s: &str, size: f32) -> f32 {
-    s.chars().count() as f32 * size * 0.54
+/// Width in points of one character: measured in the loaded face once the window has one,
+/// otherwise a generous estimate (a little wider than most sans-serif faces).
+fn char_width(c: char, size: f32) -> f32 {
+    crate::app::approval::glyph_px(c, size).unwrap_or(size * ESTIMATE_EM)
 }
 
+const ESTIMATE_EM: f32 = 0.6;
+
+pub(super) fn tw(s: &str, size: f32) -> f32 {
+    s.chars().map(|c| char_width(c, size)).sum()
+}
+
+/// Words wrapped to `width` points, at most `max_lines` lines (the last ends in an ellipsis when
+/// text was left out). A word wider than a line is split.
 pub(super) fn wrap(text: &str, size: f32, width: f32, max_lines: usize) -> Vec<String> {
-    let per_line = (width / (size * 0.54)).floor().max(8.0) as usize;
+    let width = width.max(size * 4.0);
+    let space = char_width(' ', size);
     let mut lines: Vec<String> = Vec::new();
     let mut line = String::new();
+    let mut used = 0.0;
     for word in text.split_whitespace() {
-        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > per_line {
-            lines.push(std::mem::take(&mut line));
+        let mut word = word.to_owned();
+        loop {
+            let w = tw(&word, size);
+            let gap = if line.is_empty() { 0.0 } else { space };
+            if used + gap + w <= width {
+                if !line.is_empty() {
+                    line.push(' ');
+                }
+                line.push_str(&word);
+                used += gap + w;
+                break;
+            }
+            if !line.is_empty() {
+                lines.push(std::mem::take(&mut line));
+                used = 0.0;
+                continue;
+            }
+            // Wider than a line by itself: take what fits.
+            let mut take = String::new();
+            let mut taken = 0.0;
+            for c in word.chars() {
+                let cw = char_width(c, size);
+                if taken + cw > width && !take.is_empty() {
+                    break;
+                }
+                take.push(c);
+                taken += cw;
+            }
+            word = word[take.len()..].to_owned();
+            lines.push(take);
+            if word.is_empty() {
+                break;
+            }
         }
-        if !line.is_empty() {
-            line.push(' ');
-        }
-        line.push_str(word);
     }
     if !line.is_empty() {
         lines.push(line);
@@ -97,6 +143,9 @@ pub(super) fn wrap(text: &str, size: f32, width: f32, max_lines: usize) -> Vec<S
     if lines.len() > max_lines {
         lines.truncate(max_lines);
         if let Some(last) = lines.last_mut() {
+            while !last.is_empty() && tw(last, size) + char_width('…', size) > width {
+                last.pop();
+            }
             last.push('…');
         }
     }
@@ -404,7 +453,7 @@ fn control_width(s: &Setting, in_group: bool, fonts_label: &str) -> f32 {
             .fold(tw(&s.display(&s.value), 13.0), f32::max)
             + 48.0)
             .clamp(130.0, 300.0),
-        Ctl::Font => (tw(fonts_label, 13.0) + 48.0).clamp(180.0, 260.0),
+        Ctl::Font => (tw(&format!("Aa  {fonts_label}"), 13.0) + 48.0).clamp(180.0, 260.0),
         Ctl::Stepper => 150.0,
         Ctl::Swatch if s.key == "ui.workspace_colors" => 4.0 * 36.0,
         Ctl::Swatch if in_group => 28.0 + 8.0 + tw(&s.label, 13.0) + 14.0,
@@ -430,6 +479,20 @@ pub(super) fn scroll_position(
     position_of(heights, offset.clamp(0.0, (total - area).max(0.0)))
 }
 
+/// The last item the arrow keys may scroll to: the first whose top is at or past the largest
+/// offset, so the end of the content can be reached and no further.
+pub(super) fn last_item(heights: &[f32], area: f32) -> usize {
+    let max = (heights.iter().sum::<f32>() - area).max(0.0);
+    let mut at = 0.0;
+    for (i, h) in heights.iter().enumerate() {
+        if at >= max - 0.5 {
+            return i;
+        }
+        at += h;
+    }
+    heights.len().saturating_sub(1)
+}
+
 /// The item and pixels into it that lie `offset` pixels from the top of the content.
 pub(super) fn position_of(heights: &[f32], offset: f32) -> (usize, f32) {
     let mut at = 0.0;
@@ -446,6 +509,8 @@ pub(super) fn position_of(heights: &[f32], offset: f32) -> (usize, f32) {
 /// both the height a row takes and where it draws, so the two cannot disagree.
 struct RowLayout {
     text_w: f32,
+    title: Vec<String>,
+    help_y: f32,
     help: Vec<String>,
     caption: Vec<String>,
     caption_y: f32,
@@ -456,6 +521,7 @@ struct RowLayout {
 }
 
 const HELP_LINE: f32 = 17.0;
+const TITLE_LINE: f32 = 20.0;
 const CAPTION_LINE: f32 = 15.0;
 
 fn row_caption(sheet: &SettingsSheet, row: &Row, config_saves: bool) -> String {
@@ -489,9 +555,11 @@ fn row_layout(sheet: &SettingsSheet, row: &Row, width: f32, config_saves: bool) 
     let side = cw.max(130.0);
     let inline = width - side - 32.0 >= 200.0;
     let text_w = if inline { width - side - 32.0 } else { width };
+    let title = wrap(&row.title, 15.0, text_w, 2);
+    let help_y = 33.0 + (title.len() as f32 - 1.0) * TITLE_LINE;
     let help = wrap(&row.help, 13.0, text_w, 8);
     let caption = wrap(&row_caption(sheet, row, config_saves), 11.5, text_w, 3);
-    let caption_y = 33.0 + help.len() as f32 * HELP_LINE + 1.0;
+    let caption_y = help_y + help.len() as f32 * HELP_LINE + 1.0;
     let text_h = caption_y + caption.len() as f32 * CAPTION_LINE + 8.0;
     let mut controls = Vec::new();
     let (status_y, body);
@@ -519,13 +587,15 @@ fn row_layout(sheet: &SettingsSheet, row: &Row, width: f32, config_saves: bool) 
     let mut height = body;
     let s = members[0];
     if !s.consequence.is_empty() && s.ctl == Ctl::Toggle && s.value == false {
-        height += 14.0 + wrap(&s.consequence, 13.0, width - 40.0, 4).len() as f32 * 18.0 + 22.0;
+        height += 14.0 + consequence_lines(&s.consequence, width).len() as f32 * 18.0 + 22.0;
     }
     if s.key == "ui.pane_signals" {
         height += 176.0;
     }
     RowLayout {
         text_w,
+        title,
+        help_y,
         help,
         caption,
         caption_y,
@@ -533,6 +603,16 @@ fn row_layout(sheet: &SettingsSheet, row: &Row, width: f32, config_saves: bool) 
         status_y,
         height,
     }
+}
+
+/// What turning a consent setting on means, as the lines of the box under its row.
+fn consequence_lines(consequence: &str, width: f32) -> Vec<String> {
+    wrap(
+        &format!("If you turn it on: {consequence}"),
+        13.0,
+        width - 28.0,
+        4,
+    )
 }
 
 fn saved_to(s: &Setting, config_saves: bool) -> &'static str {
@@ -762,8 +842,9 @@ pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene
     let rows_h = rows_bottom - top;
     let (start, frac) = scroll_position(&heights, sheet.scroll, sheet.scroll_px, rows_h);
     let mut y = top - frac;
-    let mut drawn = 0usize;
     let mut whole = 0usize;
+    let mut page_down = None;
+    let offset = heights[..start].iter().sum::<f32>() + frac;
     out.clip = Some([top, rows_bottom]);
     for (item, &h) in items.iter().zip(&heights).skip(start) {
         if y >= rows_bottom - 0.5 {
@@ -802,9 +883,10 @@ pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene
         }
         if y >= top - 0.5 && y + h <= rows_bottom + 0.5 {
             whole += 1;
+        } else if page_down.is_none() && y + h > rows_bottom + 0.5 {
+            page_down = Some(offset + (y - top));
         }
         y += h;
-        drawn += 1;
     }
     out.clip = None;
     if total_h - (heights[..start].iter().sum::<f32>() + frac) > rows_h + 0.5 {
@@ -824,28 +906,28 @@ pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene
     );
     let notice = sheet.notice.clone().unwrap_or_else(|| {
         if env.config_saves {
-            "Changes apply immediately. Visual settings are saved to your config file.".to_owned()
+            "Changes apply at once. Visual settings are saved to your config file.".to_owned()
         } else {
-            "Changes apply immediately. This window is not saving to a config file.".to_owned()
+            "Changes apply at once. This window is not saving to a config file.".to_owned()
         }
     });
     let foot_y = bottom + 1.0;
-    // Stops short of the "Reset all…" button, and wraps to a second line instead of running
-    // under it.
+    // Stops short of the "Reset all…" button and wraps onto up to three lines, so the whole
+    // sentence shows at any window width.
     let mut notice_w = cx1 - cx0 - 330.0;
     if sheet.undo.is_some() {
         let undo = [cx0 + notice_w - 70.0, foot_y + 10.0, 70.0, 32.0];
         out.button(undo, "Undo", Target::Undo, false, base);
         notice_w -= 80.0;
     }
-    let lines = wrap(&notice, 12.5, notice_w, 2);
-    let top_pad = (FOOT - 1.0 - lines.len() as f32 * 17.0) * 0.5;
+    let lines = wrap(&notice, 12.0, notice_w, 3);
+    let top_pad = (FOOT - 1.0 - lines.len() as f32 * 16.0) * 0.5;
     for (i, line) in lines.iter().enumerate() {
         out.text(
-            [cx0, foot_y + top_pad + i as f32 * 17.0, notice_w, 17.0],
+            [cx0, foot_y + top_pad + i as f32 * 16.0, notice_w, 16.0],
             line,
             c.muted,
-            12.5,
+            12.0,
             false,
         );
     }
@@ -899,8 +981,13 @@ pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene
         rows_area: [cx0, top, cx1 - cx0, rows_bottom - top],
         hits: out.hits,
         panel,
-        visible: drawn,
+        #[cfg(test)]
+        visible: whole,
+        #[cfg(test)]
         total: items.len(),
+        page_down: page_down.filter(|to| *to > offset + 0.5),
+        last_item: last_item(&heights, rows_h),
+        offset,
         heights,
         rows_h,
     }
@@ -937,12 +1024,34 @@ fn draw_row(out: &mut Out, sheet: &SettingsSheet, row: &Row, layout: &RowLayout,
     let n = out.row_rects.len() - 1;
     let text_w = layout.text_w;
     out.shape([x, y + h - 1.0, w, 1.0], c.border, [0; 4], 0.0, 0.0);
-    out.text([x, y + 10.0, text_w, 22.0], &row.title, c.text, 15.0, true);
+    for (i, line) in layout.title.iter().enumerate() {
+        out.text(
+            [x, y + 10.0 + i as f32 * TITLE_LINE, text_w, 22.0],
+            line,
+            c.text,
+            15.0,
+            true,
+        );
+    }
     #[cfg(test)]
-    out.parts.push((n, "title", [x, y + 10.0, text_w, 22.0]));
+    out.parts.push((
+        n,
+        "title",
+        [
+            x,
+            y + 10.0,
+            text_w,
+            22.0 + (layout.title.len() as f32 - 1.0) * TITLE_LINE,
+        ],
+    ));
     for (i, line) in layout.help.iter().enumerate() {
         out.text(
-            [x, y + 33.0 + i as f32 * HELP_LINE, text_w, HELP_LINE],
+            [
+                x,
+                y + layout.help_y + i as f32 * HELP_LINE,
+                text_w,
+                HELP_LINE,
+            ],
             line,
             c.muted,
             13.0,
@@ -953,7 +1062,12 @@ fn draw_row(out: &mut Out, sheet: &SettingsSheet, row: &Row, layout: &RowLayout,
     out.parts.push((
         n,
         "help",
-        [x, y + 33.0, text_w, layout.help.len() as f32 * HELP_LINE],
+        [
+            x,
+            y + layout.help_y,
+            text_w,
+            layout.help.len() as f32 * HELP_LINE,
+        ],
     ));
     let members: Vec<&Setting> = row
         .members
@@ -1048,7 +1162,7 @@ fn draw_row(out: &mut Out, sheet: &SettingsSheet, row: &Row, layout: &RowLayout,
     let mut below = y + h;
     // The consequence of turning a consent setting on.
     if !first.consequence.is_empty() && first.ctl == Ctl::Toggle && first.value == false {
-        let lines = wrap(&first.consequence, 13.0, w - 40.0, 4);
+        let lines = consequence_lines(&first.consequence, w);
         let bh = 22.0 + lines.len() as f32 * 18.0;
         below -= bh + 14.0;
         let r = [x, below, w, bh];
@@ -1060,14 +1174,9 @@ fn draw_row(out: &mut Out, sheet: &SettingsSheet, row: &Row, layout: &RowLayout,
             0.0,
         );
         for (i, line) in lines.iter().enumerate() {
-            let t = if i == 0 {
-                format!("If you turn it on: {line}")
-            } else {
-                line.clone()
-            };
             out.text(
                 [x + 14.0, below + 11.0 + i as f32 * 18.0, w - 28.0, 18.0],
-                &t,
+                line,
                 c.text,
                 13.0,
                 false,

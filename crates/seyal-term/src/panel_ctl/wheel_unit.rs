@@ -24,10 +24,18 @@ impl App {
             {
                 return ACT_LINE;
             }
-            return match layout.rows.as_slice() {
-                [first, second, ..] => (second.0[1] - first.0[1]).abs().max(1.0),
-                [only] => only.0[3].max(1.0),
-                [] => ACT_LINE,
+            // The row under the pointer: its height plus the gap to the next (the rows are
+            // laid out on one pitch, so this is also how far the list moves per row).
+            let rows = layout.rows.as_slice();
+            let at = rows
+                .iter()
+                .position(|(r, _)| point[1] >= r[1] && point[1] < r[1] + r[3])
+                .or(if rows.is_empty() { None } else { Some(0) });
+            return match at {
+                Some(i) if i + 1 < rows.len() => (rows[i + 1].0[1] - rows[i].0[1]).abs().max(1.0),
+                Some(i) if i > 0 => (rows[i].0[1] - rows[i - 1].0[1]).abs().max(1.0),
+                Some(i) => rows[i].0[3].max(1.0),
+                None => ACT_LINE,
             };
         }
         if let Some(rect) = geometry.right_panel

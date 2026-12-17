@@ -107,13 +107,23 @@ pub(super) fn draw_signal_preview(out: &mut Out, rect: UiRect, value: &Value) {
             false,
         );
     }
-    out.text(
-        [rect[0] + 16.0, rect[1] + 112.0, rect[2] - 32.0, 32.0],
-        blurb,
-        c.muted,
-        12.5,
-        false,
-    );
+    for (i, line) in super::draw::wrap(blurb, 12.5, rect[2] - 32.0, 2)
+        .iter()
+        .enumerate()
+    {
+        out.text(
+            [
+                rect[0] + 16.0,
+                rect[1] + 112.0 + i as f32 * 16.0,
+                rect[2] - 32.0,
+                16.0,
+            ],
+            line,
+            c.muted,
+            12.5,
+            false,
+        );
+    }
 }
 
 /// Colours offered by the picker, besides the setting's own default.

@@ -483,3 +483,44 @@ fn palette_rows_read_as_titles_while_the_action_name_stays_searchable() {
     assert_eq!(action_title("Settings"), "Settings");
     assert_eq!(action_title(""), "");
 }
+
+#[test]
+fn the_wheel_moves_an_approval_card_the_way_the_fingers_move() {
+    use winit::dpi::PhysicalPosition;
+    use winit::event::{MouseScrollDelta, TouchPhase};
+    let mut app = bare_app();
+    app.overlay = Overlay::Attention;
+    app.viewport_size = (900, 600);
+    app.setup_layout();
+    let detail = "x".repeat(20_000);
+    let review = json!({"version":1,"action":"pane.close","asked_by":{"kind":"unknown"},"targets":[],
+        "params":"{}","approve_via":null,"risk":"high","effect":"destroy","summary":"Close a pane",
+        "consequence":"c","flags":[]});
+    app.pending_requests =
+        vec![json!({"id":"big","kind":"approve","title":"Big","detail":detail,"review":review})];
+    let request = app.pending_requests[0].clone();
+    let [_, _, w, h] = app.geometry().viewport;
+    let (_, laid) = app.lay_out_card(&request, w, h);
+    assert!(laid.scroll_max > 100.0);
+    app.pointer = (
+        f64::from((laid.panel[0] + laid.panel[2] / 2.0) * app.scale),
+        f64::from((laid.panel[1] + laid.panel[3] / 2.0) * app.scale),
+    );
+    let at = |app: &App| app.lay_out_card(&request, w, h).1.scroll;
+    assert_eq!(at(&app), 0.0);
+    let finger = |app: &mut App, dy: f64| {
+        app.wheel_phased(
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, dy)),
+            TouchPhase::Moved,
+        );
+    };
+    // Fingers up (a negative delta under natural scrolling) show later text, as in the settings
+    // window, by exactly the distance the fingers moved.
+    let scale = f64::from(app.scale);
+    finger(&mut app, -40.0 * scale);
+    assert!((at(&app) - 40.0).abs() < 0.01);
+    finger(&mut app, 15.0 * scale);
+    assert!((at(&app) - 25.0).abs() < 0.01);
+    finger(&mut app, 1e9);
+    assert_eq!(at(&app), 0.0);
+}

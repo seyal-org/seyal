@@ -908,3 +908,43 @@ fn closing_the_only_pane_of_a_workspaces_only_tab_closes_only_that_workspace() {
     );
     assert!(!app.close_window);
 }
+
+#[test]
+fn a_trackpad_moves_a_panel_list_as_far_as_the_fingers_move() {
+    use winit::dpi::PhysicalPosition;
+    use winit::event::{MouseScrollDelta, TouchPhase};
+    let mut app = panel_app(0);
+    app.set_panel("changes", true, false);
+    let rect = app.geometry().right_panel.unwrap();
+    let files: Vec<Value> = (0..60)
+        .map(|i| json!({"path":format!("f{i}"),"status":"M"}))
+        .collect();
+    let mut diff = String::from("diff --git a/f0 b/f0\n--- a/f0\n+++ b/f0\n@@ -1,200 +1,200 @@\n");
+    for i in 0..200 {
+        diff.push_str(&format!("+line {i}\n"));
+    }
+    app.panels.changes = panels::parse_changes("/repo", &json!({"files":files,"diff":diff}));
+    app.panels.selected = 0;
+    let layout = panels::right_layout(rect, app.panels.mode, app.panels.list_len());
+    let finger = |app: &mut App, to: (f64, f64), physical_dy: f64| {
+        app.pointer = to;
+        app.wheel_phased(
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, physical_dy)),
+            TouchPhase::Moved,
+        );
+    };
+    let scale = f64::from(app.scale);
+    // A list row is panels::LIST_ROW points tall: fingers moving three rows' height up
+    // (natural scrolling gives a negative delta) move the list three rows toward its end.
+    let three_rows = 3.0 * f64::from(panels::LIST_ROW) * scale;
+    finger(&mut app, point_in(layout.list), -three_rows);
+    assert_eq!(app.panels.first, 3);
+    // Fingers moving the other way bring them back.
+    finger(&mut app, point_in(layout.list), three_rows);
+    assert_eq!(app.panels.first, 0);
+    // The diff steps by its own, smaller line height.
+    let four_lines = 4.0 * f64::from(panels::DIFF_LINE) * scale;
+    finger(&mut app, point_in(layout.body), -four_lines);
+    assert_eq!(app.panels.diff_first, 4);
+    assert_eq!(app.panels.first, 0, "the list moved with the diff");
+}

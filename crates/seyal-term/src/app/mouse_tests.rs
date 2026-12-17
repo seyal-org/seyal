@@ -1028,28 +1028,3 @@ fn a_gesture_never_leaves_a_partial_row_for_the_next_one() {
     assert_eq!(wheel.accumulate(&terminal, none, line, MOVED, 20.0), 0);
     assert_eq!(wheel.accumulate(&terminal, none, line, MOVED, 20.0), 1);
 }
-
-#[test]
-fn a_panel_list_steps_by_the_row_under_the_pointer_so_it_follows_the_fingers() {
-    let mut app = window();
-    if app.geometry().left_panel.is_none() {
-        app.toggle_panel("sidebar");
-    }
-    app.setup_layout();
-    let geometry = app.geometry();
-    let right = geometry.left_panel.expect("the sidebar is shown");
-    // A finger that moves two rows' height moves the list two rows.
-    mv!(app, [right[0] + right[2] * 0.5, right[1] + 80.0]);
-    let unit = app.panel_wheel_unit();
-    assert!(unit > 0.0);
-    let mut wheel = mouse::WheelRemainder::default();
-    let finger = f64::from(2.0 * unit * app.scale);
-    let rows = wheel.accumulate(
-        &mouse::WheelDestination::RightPanel,
-        ModifiersState::empty(),
-        MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -finger)),
-        MOVED,
-        unit * app.scale,
-    );
-    assert_eq!(rows, 2);
-}

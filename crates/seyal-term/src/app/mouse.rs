@@ -722,6 +722,9 @@ impl App {
             if dy != 0.0 {
                 self.settings_wheel(dy);
             }
+            if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                self.settings_snap();
+            }
             return;
         }
         let point = self.logical_pointer();
