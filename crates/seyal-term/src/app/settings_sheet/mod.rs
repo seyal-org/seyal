@@ -8,7 +8,9 @@ mod model;
 #[cfg(test)]
 mod tests;
 
+use crate::clipboard::Clipboard;
 use serde_json::{Value, json};
+use seyal_protocol::ErrorBody;
 use winit::keyboard::{Key as WinitKey, NamedKey};
 
 use self::draw::{Built, Env, Hit, build, parse_hex};
@@ -83,6 +85,8 @@ pub(super) enum Popup {
         key: String,
         value: Value,
         focus: usize,
+        /// Accepting resets the setting to its default instead of writing `value`.
+        reset: bool,
     },
     ResetPreview {
         changes: Vec<Change>,
@@ -108,6 +112,8 @@ pub(super) struct SettingsSheet {
     pub(super) undo: Option<Undo>,
     pub(super) notice: Option<String>,
     pub(super) editing: Option<(String, String)>,
+    /// The control under the pointer when the last frame was asked for.
+    pub(super) hover: Option<Target>,
     /// Installed monospaced families, read when the font list is first opened.
     pub(super) fonts: Option<Vec<String>>,
 }
@@ -126,6 +132,7 @@ impl SettingsSheet {
             undo: None,
             notice: None,
             editing: None,
+            hover: None,
             fonts: None,
         }
     }
@@ -181,14 +188,15 @@ fn installed_monospace_families() -> Vec<String> {
 }
 
 impl App {
-    fn settings_rows(&self) -> Value {
-        // A full list with presentation exceeds one protocol frame, so it is read in pages.
+    /// Every row with its presentation. A full list exceeds one protocol frame, so it is read in
+    /// pages; the loop is bounded so a server that ignores the offset cannot hold the window.
+    fn settings_rows(&self) -> Result<Value, ErrorBody> {
         let mut all: Vec<Value> = Vec::new();
-        loop {
-            let page = self.call(
+        for _ in 0..20 {
+            let page = self.rt.call(
                 "settings.list",
                 json!({"presentation": true, "offset": all.len(), "limit": 40}),
-            );
+            )?;
             let rows = page.as_array().cloned().unwrap_or_default();
             let last = rows.len() < 40;
             all.extend(rows);
@@ -196,11 +204,17 @@ impl App {
                 break;
             }
         }
-        Value::Array(all)
+        Ok(Value::Array(all))
     }
 
     pub(super) fn open_settings(&mut self, query: Option<&str>) {
-        let mut sheet = SettingsSheet::new(&self.settings_rows());
+        let rows = self.settings_rows();
+        let mut sheet = SettingsSheet::new(rows.as_ref().unwrap_or(&Value::Null));
+        if let Err(e) = rows {
+            sheet.notice = Some(format!(
+                "The settings could not be loaded: {e}. Close and reopen this window to try again."
+            ));
+        }
         if let Some(q) = query {
             sheet.query = q.to_owned();
         }
@@ -226,7 +240,15 @@ impl App {
     fn settings_reload(&mut self) {
         let rows = self.settings_rows();
         if let Some(sheet) = &mut self.settings_sheet {
-            sheet.model = Model::parse(&rows);
+            match rows {
+                Ok(rows) => sheet.model = Model::parse(&rows),
+                Err(e) => {
+                    sheet.notice = Some(format!(
+                        "The settings could not be read again: {}.",
+                        e.message
+                    ));
+                }
+            }
         }
         self.settings_search();
     }
@@ -266,6 +288,12 @@ impl App {
         self.settings_built().map_or_else(Vec::new, |b| b.hits)
     }
 
+    /// What assistive technology sees: every control (also one a popup covers) and the notices.
+    pub(super) fn settings_tree(&self) -> (Vec<Hit>, Vec<String>) {
+        self.settings_built()
+            .map_or_else(Default::default, |b| (b.tree, b.notes))
+    }
+
     fn settings_built(&self) -> Option<Built> {
         let sheet = self.settings_sheet.as_ref()?;
         Some(build(sheet, &self.settings_env(), None))
@@ -279,7 +307,15 @@ impl App {
 
     /// Applies a value the way every client does: `settings.set`, saved to the config file when
     /// the setting is portable and a config file is in use.
-    fn settings_set(&mut self, key: &str, value: Value) {
+    fn settings_label(&self, key: &str) -> String {
+        self.settings_sheet
+            .as_ref()
+            .and_then(|s| s.model.get(key))
+            .map_or_else(|| key.to_owned(), |s| s.label.clone())
+    }
+
+    /// One `settings.set`, saved to the config file when the setting is portable.
+    fn settings_write(&mut self, key: &str, value: Value) -> Result<(), ErrorBody> {
         let portable = self
             .settings_sheet
             .as_ref()
@@ -289,40 +325,106 @@ impl App {
         if portable && self.saves_portable_preferences("settings.set") {
             params["config"] = json!(true);
         }
-        match self.rt.call("settings.set", params) {
-            Ok(_) => self.settings_changed(None),
-            Err(e) => self.settings_changed(Some(format!("{key}: {}", e.message))),
+        self.rt.call("settings.set", params).map(|_| ())
+    }
+
+    fn settings_set(&mut self, key: &str, value: Value) {
+        match self.settings_write(key, value) {
+            Ok(()) => self.settings_changed(None),
+            Err(e) => {
+                let label = self.settings_label(key);
+                self.settings_changed(Some(format!("Could not change {label}: {}", e.message)));
+            }
         }
     }
 
+    /// What a Reset button does. A consent setting whose default is ON is not switched on here:
+    /// that goes through the same confirmation as its switch.
+    fn settings_reset_request(&mut self, key: &str) {
+        let Some(sheet) = self.settings_sheet.as_mut() else {
+            return;
+        };
+        if let Some(s) = sheet.model.get(key)
+            && s.consent
+            && s.default == true
+            && s.value != s.default
+            && !s.consequence.is_empty()
+        {
+            sheet.popup = Some(Popup::Consent {
+                key: key.to_owned(),
+                value: s.default.clone(),
+                focus: 0,
+                reset: true,
+            });
+            sheet.focus = Target::ConsentCancel;
+            return;
+        }
+        self.settings_reset(key);
+    }
+
+    /// Resets one setting, or every setting of its group, and offers Undo.
     fn settings_reset(&mut self, key: &str) {
-        let (portable, group) = self
-            .settings_sheet
-            .as_ref()
-            .and_then(|s| s.model.get(key))
-            .map(|s| (s.portable, s.group.as_ref().map(|g| g.0.clone())))
-            .unwrap_or((false, None));
-        let keys: Vec<(String, bool)> = match (&group, &self.settings_sheet) {
-            (Some(g), Some(sheet)) => sheet
-                .model
-                .settings
-                .iter()
-                .filter(|s| s.group.as_ref().map(|x| &x.0) == Some(g))
-                .map(|s| (s.key.clone(), s.portable))
-                .collect(),
-            _ => vec![(key.to_owned(), portable)],
+        struct One {
+            key: String,
+            portable: bool,
+            old: Value,
+            changed: bool,
+            consent: bool,
+        }
+        let Some(sheet) = &self.settings_sheet else {
+            return;
+        };
+        let group = sheet.model.get(key).and_then(|s| s.group.clone());
+        let ones: Vec<One> = sheet
+            .model
+            .settings
+            .iter()
+            .filter(|s| match &group {
+                Some(g) => s.group.as_ref().map(|x| &x.0) == Some(&g.0),
+                None => s.key == key,
+            })
+            .map(|s| One {
+                key: s.key.clone(),
+                portable: s.portable,
+                old: s.value.clone(),
+                changed: s.changed,
+                consent: s.consent,
+            })
+            .collect();
+        let title = match &group {
+            Some(g) => format!("{} ({} settings)", g.1, ones.len()),
+            None => self.settings_label(key),
         };
         let mut error = None;
-        for (k, p) in keys {
-            let mut params = json!({"key": k});
-            if p && self.saves_portable_preferences("settings.reset") {
+        for one in &ones {
+            let mut params = json!({"key": one.key});
+            if one.portable && self.saves_portable_preferences("settings.reset") {
                 params["config"] = json!(true);
             }
             if let Err(e) = self.rt.call("settings.reset", params) {
-                error = Some(format!("{k}: {}", e.message));
+                error = Some(format!("Could not reset {title}: {}", e.message));
             }
         }
         self.settings_changed(error);
+        let restore: Vec<(String, Value)> = ones
+            .iter()
+            .filter(|o| o.changed)
+            .map(|o| (o.key.clone(), o.old.clone()))
+            .collect();
+        // Putting a consent setting back ON is never done without the card, so it has no Undo.
+        let undoable = !ones.iter().any(|o| o.changed && o.consent);
+        if let Some(sheet) = &mut self.settings_sheet
+            && sheet.notice.is_none()
+        {
+            sheet.notice = Some(if undoable {
+                format!("Reset {title} to default.")
+            } else {
+                format!("Reset {title} to default. Use its switch to turn it back on.")
+            });
+            if undoable && !restore.is_empty() {
+                sheet.undo = Some(Undo { restore });
+            }
+        }
     }
 
     fn settings_changed(&mut self, error: Option<String>) {
@@ -382,7 +484,7 @@ impl App {
                 params["config"] = json!(true);
             }
             if let Err(e) = self.rt.call("settings.reset", params) {
-                error = Some(format!("{}: {}", c.key, e.message));
+                error = Some(format!("Could not reset {}: {}", c.label, e.message));
             }
         }
         self.settings_changed(error);
@@ -402,18 +504,40 @@ impl App {
         let Some(undo) = self.settings_sheet.as_mut().and_then(|s| s.undo.take()) else {
             return;
         };
+        let mut failed = Vec::new();
         for (key, value) in undo.restore {
-            self.settings_set(&key, value);
+            if let Err(e) = self.settings_write(&key, value) {
+                failed.push(format!("{}: {}", self.settings_label(&key), e.message));
+            }
         }
-        if let Some(sheet) = &mut self.settings_sheet {
+        let error =
+            (!failed.is_empty()).then(|| format!("Could not put back {}", failed.join("; ")));
+        let ok = error.is_none();
+        self.settings_changed(error);
+        if ok && let Some(sheet) = &mut self.settings_sheet {
             sheet.notice = Some("Restored the settings you reset.".to_owned());
         }
-        self.force_dirty = true;
-        self.sync();
+    }
+
+    /// Saves an open text field. Used when focus leaves it, so what was typed is not lost or
+    /// left taking keystrokes.
+    fn settings_commit_edit(&mut self) {
+        let Some((key, text)) = self.settings_sheet.as_mut().and_then(|s| s.editing.take()) else {
+            return;
+        };
+        let same = self
+            .settings_sheet
+            .as_ref()
+            .and_then(|s| s.model.get(&key))
+            .is_some_and(|s| s.value.as_str() == Some(text.as_str()));
+        if !same {
+            self.settings_set(&key, json!(text));
+        }
     }
 
     /// Moves the keyboard focus through the controls in tab order.
     fn settings_move_focus(&mut self, delta: i32) {
+        self.settings_commit_edit();
         for _ in 0..2 {
             let Some(built) = self.settings_built() else {
                 return;
@@ -468,6 +592,31 @@ impl App {
         self.sync();
     }
 
+    /// Asks for a frame only when the hovered control changed.
+    pub(super) fn settings_hover_moved(&mut self) {
+        let point = self.logical_pointer();
+        let Some(built) = self.settings_built() else {
+            return;
+        };
+        let now = built
+            .hits
+            .iter()
+            .rev()
+            .find(|h| {
+                point[0] >= h.rect[0]
+                    && point[0] < h.rect[0] + h.rect[2]
+                    && point[1] >= h.rect[1]
+                    && point[1] < h.rect[1] + h.rect[3]
+            })
+            .map(|h| h.target.clone());
+        if let Some(sheet) = &mut self.settings_sheet
+            && sheet.hover != now
+        {
+            sheet.hover = now;
+            self.force_dirty = true;
+        }
+    }
+
     pub(super) fn settings_click(&mut self) {
         let point = self.logical_pointer();
         let Some(built) = self.settings_built() else {
@@ -505,14 +654,18 @@ impl App {
     }
 
     pub(super) fn settings_activate(&mut self, target: Target) {
+        if self
+            .settings_sheet
+            .as_ref()
+            .and_then(|s| s.editing.as_ref())
+            .is_some_and(|(k, _)| !matches!(&target, Target::Text(t) if t == k))
+        {
+            self.settings_commit_edit();
+        }
         let Some(sheet) = self.settings_sheet.as_mut() else {
             return;
         };
         sheet.focus = target.clone();
-        sheet.editing = sheet
-            .editing
-            .take()
-            .filter(|(k, _)| matches!(&target, Target::Text(t) if t == k));
         match target {
             Target::Search => {}
             Target::Section(i) => {
@@ -535,6 +688,7 @@ impl App {
                         key,
                         value: json!(true),
                         focus: 0,
+                        reset: false,
                     });
                     sheet.focus = Target::ConsentCancel;
                 } else {
@@ -608,7 +762,7 @@ impl App {
                 sheet.popup = Some(Popup::Color { key, slot, hex });
                 sheet.focus = Target::Hex;
             }
-            Target::Reset(key) => self.settings_reset(&key),
+            Target::Reset(key) => self.settings_reset_request(&key),
             Target::Text(key) => {
                 let text = sheet
                     .model
@@ -653,9 +807,16 @@ impl App {
                 sheet.focus = Target::Search;
             }
             Target::ConsentAccept => {
-                if let Some(Popup::Consent { key, value, .. }) = sheet.popup.take() {
+                if let Some(Popup::Consent {
+                    key, value, reset, ..
+                }) = sheet.popup.take()
+                {
                     sheet.focus = Target::Toggle(key.clone());
-                    self.settings_set(&key, value);
+                    if reset {
+                        self.settings_reset(&key);
+                    } else {
+                        self.settings_set(&key, value);
+                    }
                 }
             }
             Target::PreviewCancel => {
@@ -837,6 +998,22 @@ impl App {
         }
         self.force_dirty = true;
         self.sync();
+    }
+
+    /// A Command (or Control) chord while the sheet is open. It never types its letter:
+    /// W closes the sheet, V pastes into the open field, anything else is ignored here (Quit is
+    /// the system's, and does not pass through the sheet).
+    pub(super) fn settings_chord(&mut self, bare: &str, clipboard: &mut dyn Clipboard) {
+        match bare.to_ascii_lowercase().as_str() {
+            "w" => self.close_settings(),
+            "v" => {
+                if let Ok(text) = clipboard.get_text() {
+                    let line = text.lines().next().unwrap_or("").to_owned();
+                    self.settings_text(&line);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Whether the sheet is open and holds the keyboard.

@@ -361,6 +361,13 @@ impl App {
             return;
         }
         if self.settings_open() {
+            let chord = self.modifiers.super_key()
+                || (self.modifiers.control_key() && !self.modifiers.alt_key());
+            if chord && let WinitKey::Character(_) = &key {
+                let bare = input.bare.to_text().unwrap_or("").to_owned();
+                self.settings_chord(&bare, &mut crate::clipboard::RealClipboard);
+                return;
+            }
             self.settings_key(&key, input.text.as_deref(), self.modifiers.shift_key());
             return;
         }

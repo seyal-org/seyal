@@ -26,6 +26,8 @@ pub(in crate::app) enum HitKind {
     Combo,
     TextInput,
     Spin,
+    /// An entry of an open list.
+    Option,
 }
 
 #[derive(Clone, Debug)]
@@ -36,10 +38,16 @@ pub(in crate::app) struct Hit {
     pub kind: HitKind,
     pub value: String,
     pub checked: Option<bool>,
+    /// Help, and what turning a consent switch on means, read after the name.
+    pub description: String,
 }
 
 pub(super) struct Built {
     pub hits: Vec<Hit>,
+    /// The controls a screen reader sees: `hits`, plus the focused control while a popup covers it.
+    pub tree: Vec<Hit>,
+    /// Notices and warnings drawn as plain text, for the accessibility tree.
+    pub notes: Vec<String>,
     pub panel: UiRect,
     /// Rows drawn from the scroll position, and how many exist.
     pub visible: usize,
@@ -89,6 +97,42 @@ pub(super) fn parse_hex(s: &str) -> Option<UiColor> {
     Some([(n >> 16) as u8, (n >> 8) as u8, n as u8, 255])
 }
 
+/// WCAG contrast ratio of two opaque colours.
+pub(super) fn contrast(a: UiColor, b: UiColor) -> f32 {
+    let lum = |c: UiColor| {
+        let f = |v: u8| {
+            let v = f32::from(v) / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
+    };
+    let (x, y) = (lum(a), lum(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// `fg` moved toward `toward` just far enough to read at 4.5:1 on `bg` (small text).
+pub(super) fn readable(fg: UiColor, bg: UiColor, toward: UiColor) -> UiColor {
+    (0..=20)
+        .map(|i| mix(fg, toward, i as f32 / 20.0))
+        .find(|c| contrast(*c, bg) >= 4.5)
+        .unwrap_or(toward)
+}
+
+/// Small caption text (where a setting is saved, its file name) on the sheet.
+pub(super) fn caption_color(c: &ChromeColors) -> UiColor {
+    readable(c.muted, c.surface, c.text)
+}
+
+/// The "Changed" badge: its fill, and its text on that fill.
+pub(super) fn badge_colors(c: &ChromeColors) -> (UiColor, UiColor) {
+    let fill = mix(c.surface, c.accent, 0.14);
+    (fill, readable(c.accent, fill, c.text))
+}
+
 pub(super) fn mix(a: UiColor, b: UiColor, t: f32) -> UiColor {
     let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     [m(a[0], b[0]), m(a[1], b[1]), m(a[2], b[2]), 255]
@@ -104,6 +148,8 @@ pub(super) struct Out<'a> {
     pub(super) modal: bool,
     /// Where each select or colour control is, for the popup that opens under it.
     pub(super) anchors: Vec<(String, UiRect)>,
+    pub(super) covered: Vec<Hit>,
+    pub(super) notes: Vec<String>,
 }
 
 impl Out<'_> {
@@ -191,7 +237,19 @@ impl Out<'_> {
         if let Target::Select(k) | Target::Swatch(k, _) = &target {
             self.anchors.push((k.clone(), rect));
         }
+        let hit = Hit {
+            rect,
+            target: target.clone(),
+            label: label.to_owned(),
+            kind,
+            value: value.to_owned(),
+            checked,
+            description: String::new(),
+        };
         if !active {
+            if self.focus == target {
+                self.covered.push(hit);
+            }
             return;
         }
         if self.focus == target {
@@ -199,14 +257,7 @@ impl Out<'_> {
             let accent = self.c.accent;
             self.shape(ring, [0; 4], accent, 8.0, 0.0);
         }
-        self.hits.push(Hit {
-            rect,
-            target,
-            label: label.to_owned(),
-            kind,
-            value: value.to_owned(),
-            checked,
-        });
+        self.hits.push(hit);
     }
 
     pub(super) fn button(
@@ -355,7 +406,9 @@ pub(super) struct Env<'a> {
 }
 
 pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene>) -> Built {
-    let c = env.chrome;
+    // Every secondary text on the sheet reads at 4.5:1 or better on every palette.
+    let mut c = env.chrome;
+    c.muted = caption_color(&c);
     let [vw, vh] = env.size;
     let w = (vw - 80.0).clamp(520.0, 1040.0).min(vw - 8.0);
     let h = (vh - 60.0).clamp(300.0, 735.0).min(vh - 8.0);
@@ -368,6 +421,8 @@ pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene
         focus: sheet.focus.clone(),
         modal: sheet.popup.is_some(),
         anchors: Vec::new(),
+        covered: Vec::new(),
+        notes: Vec::new(),
     };
     let base = !out.modal;
     // Backdrop, sheet and navigator.
@@ -628,13 +683,28 @@ pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene
         2,
     );
     let reset_all = [toggle[0] - 150.0 - 120.0, foot_y + 10.0, 110.0, 32.0];
-    out.button(reset_all, "Reset all…", Target::ResetAll, false, base);
+    // Nothing to reset: the button is shown but not available.
+    let anything = sheet.model.settings.iter().any(|s| s.changed && !s.consent);
+    out.button(
+        reset_all,
+        "Reset all…",
+        Target::ResetAll,
+        false,
+        base && anything,
+    );
 
     // Popups.
     if let Some(popup) = &sheet.popup {
-        draw_popup(&mut out, sheet, env, popup, panel);
+        draw_popup(&mut out, sheet, popup, panel);
     }
+    if let Some(n) = &sheet.notice {
+        out.notes.push(n.clone());
+    }
+    let mut tree = out.hits.clone();
+    tree.extend(out.covered);
     Built {
+        tree,
+        notes: out.notes,
         hits: out.hits,
         panel,
         visible: drawn,
@@ -706,19 +776,19 @@ fn draw_row(
     out.text(
         [x, caption_y, text_w, 18.0],
         &caption,
-        mix(c.muted, c.surface, 0.25),
+        caption_color(&c),
         11.5,
         false,
     );
 
     // Controls, right-aligned.
+    let described_from = out.hits.len();
     let mut cx = x + w - cw + 10.0;
     for s in &members {
         let width = control_width(s, members.len() > 1, &sheet.font_label());
         draw_control(
             out,
             sheet,
-            env,
             s,
             [cx, y + 12.0, width, CTL_H],
             members.len() > 1,
@@ -726,12 +796,26 @@ fn draw_row(
         );
         cx += width + 10.0;
     }
+    let mut description = row.help.clone();
+    if !first.consequence.is_empty() && first.ctl == Ctl::Toggle && first.value == false {
+        description = format!("{description} If you turn it on: {}", first.consequence);
+    }
+    for hit in &mut out.hits[described_from..] {
+        hit.description.clone_from(&description);
+    }
     // Status line: Default, or Changed and Reset.
     let any_changed = members.iter().any(|s| s.changed);
     let sy = y + 12.0 + CTL_H + 4.0;
     if any_changed {
         let reset = [x + w - 52.0, sy, 52.0, 22.0];
-        out.text_aligned(reset, "Reset", c.accent, 12.5, true, 2);
+        out.text_aligned(
+            reset,
+            "Reset",
+            readable(c.accent, c.surface, c.text),
+            12.5,
+            true,
+            2,
+        );
         let rk = first.key.clone();
         out.hit(
             [reset[0] - 6.0, reset[1], reset[2] + 6.0, reset[3]],
@@ -745,17 +829,17 @@ fn draw_row(
         let badge = [x + w - 52.0 - 8.0 - 66.0, sy, 66.0, 22.0];
         out.shape(
             badge,
-            mix(c.surface, c.accent, 0.14),
+            badge_colors(&c).0,
             mix(c.surface, c.accent, 0.5),
             6.0,
             0.0,
         );
-        out.text_aligned(badge, "Changed", c.accent, 12.0, true, 1);
+        out.text_aligned(badge, "Changed", badge_colors(&c).1, 12.0, true, 1);
     } else {
         out.text_aligned(
             [x + w - 120.0, sy, 120.0, 22.0],
             "Default",
-            c.muted,
+            caption_color(&c),
             12.5,
             false,
             2,
@@ -798,7 +882,6 @@ fn draw_row(
 fn draw_control(
     out: &mut Out,
     sheet: &SettingsSheet,
-    env: &Env,
     s: &Setting,
     r: UiRect,
     in_group: bool,
@@ -1023,5 +1106,4 @@ fn draw_control(
             );
         }
     }
-    let _ = env;
 }

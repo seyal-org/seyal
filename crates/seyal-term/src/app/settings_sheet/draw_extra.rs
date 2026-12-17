@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 
-use super::draw::{CTL_H, Env, HitKind, Out, mix, parse_hex, status_shape, tw, wrap};
+use super::draw::{CTL_H, HitKind, Out, mix, parse_hex, status_shape, tw, wrap};
 use super::{Popup, SettingsSheet, Target};
 use crate::app::appearance::{PaneSignals, Status};
 use crate::app::gpu::UiRect;
@@ -167,16 +167,8 @@ pub(super) const PRESETS: [&str; 12] = [
     "#7a8b99", "#8a6d3b", "#1d1d1f", "#f4f4f4",
 ];
 
-pub(super) fn draw_popup(
-    out: &mut Out,
-    sheet: &SettingsSheet,
-    env: &Env,
-    popup: &Popup,
-    panel: UiRect,
-) {
+pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, panel: UiRect) {
     let c = out.c;
-    let focus = sheet.focus.clone();
-    let _ = focus;
     match popup {
         Popup::Select { key, highlight } => {
             let Some(s) = sheet.model.get(key) else {
@@ -228,14 +220,14 @@ pub(super) fn draw_popup(
                     r,
                     Target::Pick(n),
                     label,
-                    HitKind::Button,
+                    HitKind::Option,
                     "",
                     Some(on),
                     true,
                 );
             }
         }
-        Popup::Color { key, slot, hex, .. } => {
+        Popup::Color { key, hex, .. } => {
             let Some(s) = sheet.model.get(key) else {
                 return;
             };
@@ -319,9 +311,8 @@ pub(super) fn draw_popup(
                 false,
                 true,
             );
-            let _ = slot;
         }
-        Popup::Consent { key, focus, .. } => {
+        Popup::Consent { key, .. } => {
             let Some(s) = sheet.model.get(key) else {
                 return;
             };
@@ -363,7 +354,6 @@ pub(super) fn draw_popup(
                 );
             }
             let by = card[1] + card[3] - 52.0;
-            let _ = focus_marker(focus);
             out.button(
                 [card[0] + card[2] - 20.0 - 232.0, by, 110.0, 34.0],
                 "Cancel",
@@ -378,6 +368,13 @@ pub(super) fn draw_popup(
                 true,
                 true,
             );
+            let spoken = format!("Turn on {}? {}", s.label, s.consequence);
+            for hit in &mut out.hits {
+                if matches!(hit.target, Target::ConsentCancel | Target::ConsentAccept) {
+                    hit.description.clone_from(&spoken);
+                }
+            }
+            out.notes.push(spoken);
         }
         Popup::ResetPreview { changes, .. } => {
             let rows = changes.len().min(8);
@@ -460,15 +457,10 @@ pub(super) fn draw_popup(
                 "Reset",
                 Target::PreviewApply,
                 !changes.is_empty(),
-                !changes.is_empty() || true,
+                true,
             );
         }
     }
-    let _ = env;
-}
-
-fn focus_marker(f: &usize) -> usize {
-    *f
 }
 
 pub(super) fn centered(panel: UiRect, w: f32, h: f32) -> UiRect {

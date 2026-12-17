@@ -93,6 +93,8 @@ pub(super) enum AccessibleOverlay<'a> {
     Settings {
         controls: &'a [super::settings_sheet::SheetHit],
         focused: Option<usize>,
+        /// Notices and warnings drawn as text.
+        notes: &'a [String],
     },
     Palette {
         query: &'a str,
@@ -371,7 +373,11 @@ pub(super) fn accessibility_tree(
                 accept_id
             };
         }
-        AccessibleOverlay::Settings { controls, focused } => {
+        AccessibleOverlay::Settings {
+            controls,
+            focused,
+            notes,
+        } => {
             let dialog_id = NodeId::from(7u64);
             let mut dialog = Node::new(Role::Dialog);
             dialog.set_label("Settings");
@@ -382,6 +388,7 @@ pub(super) fn accessibility_tree(
                     super::settings_sheet::HitKind::Button
                     | super::settings_sheet::HitKind::Spin => Role::Button,
                     super::settings_sheet::HitKind::Switch => Role::Switch,
+                    super::settings_sheet::HitKind::Option => Role::ListBoxOption,
                     super::settings_sheet::HitKind::Radio => Role::RadioButton,
                     super::settings_sheet::HitKind::Tab => Role::Tab,
                     super::settings_sheet::HitKind::Combo => Role::ComboBox,
@@ -391,10 +398,15 @@ pub(super) fn accessibility_tree(
                 if !hit.value.is_empty() {
                     node.set_value(safe_text(&hit.value, 200));
                 }
+                if !hit.description.is_empty() {
+                    node.set_description(safe_text(&hit.description, 600));
+                }
                 match (hit.kind, hit.checked) {
-                    (super::settings_sheet::HitKind::Tab, Some(selected)) => {
-                        node.set_selected(selected)
-                    }
+                    (
+                        super::settings_sheet::HitKind::Tab
+                        | super::settings_sheet::HitKind::Option,
+                        Some(selected),
+                    ) => node.set_selected(selected),
                     (_, Some(on)) => node.set_toggled(if on {
                         accesskit::Toggled::True
                     } else {
@@ -412,6 +424,14 @@ pub(super) fn accessibility_tree(
             focus = focused
                 .and_then(|i| kids.get(i).copied())
                 .unwrap_or(dialog_id);
+            // Notices and warnings, so they are heard with the controls they belong to.
+            for (index, note) in notes.iter().enumerate() {
+                let id = NodeId(A11Y_SETTINGS_FIRST + 0x10_0000 + index as u64);
+                let mut node = Node::new(Role::Label);
+                node.set_value(safe_text(note, 800));
+                nodes.push((id, node));
+                kids.push(id);
+            }
             dialog.set_children(kids);
             nodes.push((dialog_id, dialog));
             children.push(dialog_id);

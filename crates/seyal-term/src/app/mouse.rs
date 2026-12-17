@@ -49,7 +49,8 @@ impl App {
         let old = self.logical_pointer();
         self.pointer = position;
         let new = self.logical_pointer();
-        if old == new {
+        if old == new || self.overlay == Overlay::Settings {
+            // The sheet decides itself whether a frame is needed (`settings_hover_moved`).
             return;
         }
         if self.overlay == Overlay::WorkspaceMenu {
@@ -557,7 +558,8 @@ impl App {
             self.confirm_hover();
         }
         if self.overlay == Overlay::Settings {
-            self.force_dirty = true;
+            // Only a change of the control under the pointer needs a new frame.
+            self.settings_hover_moved();
             return;
         }
         if self.sidebar_drag.is_some() {

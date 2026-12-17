@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 use seyal_core::runtime::Runtime;
-use winit::keyboard::{Key as WinitKey, NamedKey};
+use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
 
 use super::super::*;
 use super::{HitKind, Popup, SettingsSheet, Target, model};
@@ -358,6 +358,7 @@ fn controls_have_names_roles_and_states_for_assistive_technology() {
         accessibility::AccessibleOverlay::Settings {
             controls: &hits,
             focused: Some(0),
+            notes: &[],
         },
         "",
         accessibility::AccessibleLists {
@@ -450,4 +451,287 @@ fn the_palette_entry_and_the_toolbar_icon_open_the_sheet() {
     app.run_palette_entry(index);
     assert!(app.settings_open());
     assert!(app.overlay == Overlay::Settings);
+}
+
+fn press_with(app: &mut App, mods: ModifiersState, letter: &str) {
+    app.modifiers = mods;
+    let key = WinitKey::Character(letter.into());
+    app.handle_key(&super::super::keyboard::KeyInput {
+        logical: key.clone(),
+        bare: key,
+        text: Some(letter.to_owned()),
+        repeat: false,
+    });
+    app.modifiers = ModifiersState::empty();
+}
+
+#[test]
+fn resetting_a_consent_setting_whose_default_is_on_asks_first() {
+    let mut app = open();
+    goto(&mut app, "Privacy & recording");
+    assert_eq!(value(&app, "timeline.states"), true, "on by default");
+    app.settings_activate(Target::Toggle("timeline.states".into()));
+    assert_eq!(
+        value(&app, "timeline.states"),
+        false,
+        "turning off asks nothing"
+    );
+    app.settings_activate(Target::Reset("timeline.states".into()));
+    assert!(matches!(
+        sheet(&app).popup,
+        Some(Popup::Consent { reset: true, .. })
+    ));
+    assert_eq!(value(&app, "timeline.states"), false, "nothing yet");
+    app.settings_activate(Target::ConsentCancel);
+    assert_eq!(value(&app, "timeline.states"), false);
+    app.settings_activate(Target::Reset("timeline.states".into()));
+    app.settings_activate(Target::ConsentAccept);
+    assert_eq!(value(&app, "timeline.states"), true);
+}
+
+#[test]
+fn every_reset_can_be_undone_and_a_group_says_how_many_it_changed() {
+    let mut app = open();
+    goto(&mut app, "Terminal");
+    app.settings_activate(Target::Toggle("term.cursor_blink".into()));
+    app.settings_activate(Target::Reset("term.cursor_blink".into()));
+    assert_eq!(value(&app, "term.cursor_blink"), true);
+    assert!(sheet(&app).undo.is_some(), "a single reset has Undo");
+    app.settings_activate(Target::Undo);
+    assert_eq!(value(&app, "term.cursor_blink"), false);
+    assert_eq!(
+        sheet(&app).notice.as_deref(),
+        Some("Restored the settings you reset.")
+    );
+
+    goto(&mut app, "Appearance");
+    app.settings_activate(Target::Swatch("ui.status_failed".into(), 0));
+    app.settings_activate(Target::Chip(0));
+    let changed = value(&app, "ui.status_failed");
+    app.settings_activate(Target::Reset("ui.status_working".into()));
+    let notice = sheet(&app).notice.clone().unwrap();
+    assert!(notice.contains("Status colours (5 settings)"), "{notice}");
+    assert_ne!(value(&app, "ui.status_failed"), changed);
+    app.settings_activate(Target::Undo);
+    assert_eq!(value(&app, "ui.status_failed"), changed);
+}
+
+#[test]
+fn a_failed_undo_says_so_and_never_claims_success() {
+    let mut app = open();
+    app.settings_sheet.as_mut().unwrap().undo = Some(super::Undo {
+        restore: vec![("no.such.setting".into(), json!(1))],
+    });
+    app.settings_activate(Target::Undo);
+    let notice = sheet(&app).notice.clone().expect("a notice");
+    assert!(notice.starts_with("Could not put back"), "{notice}");
+    assert!(!notice.contains("Restored"));
+}
+
+#[test]
+fn an_open_text_field_is_saved_when_focus_leaves_it() {
+    let mut app = open();
+    goto(&mut app, "Terminal");
+    app.settings_activate(Target::Text("shell.program".into()));
+    app.settings_text("/bin/zsh");
+    app.settings_key(&WinitKey::Named(NamedKey::Tab), None, false);
+    assert!(sheet(&app).editing.is_none(), "the edit closed");
+    assert_eq!(value(&app, "shell.program"), "/bin/zsh");
+    // Further typing goes nowhere near the setting.
+    app.settings_text("xyz");
+    assert_eq!(value(&app, "shell.program"), "/bin/zsh");
+}
+
+#[test]
+fn command_chords_never_type_and_keep_their_meaning() {
+    let mut app = open();
+    app.settings_text("abc");
+    press_with(&mut app, ModifiersState::SUPER, "x");
+    press_with(&mut app, ModifiersState::SUPER, "q");
+    press_with(&mut app, ModifiersState::CONTROL, "a");
+    assert_eq!(sheet(&app).query, "abc", "no chord inserted a letter");
+    // Command+V pastes the first line of the clipboard into the field.
+    let mut clip = crate::clipboard::FakeClipboard {
+        text: Some("def\nignored".into()),
+        image: None,
+    };
+    app.settings_chord("v", &mut clip);
+    assert_eq!(sheet(&app).query, "abcdef");
+    // Command+W closes the sheet, not a pane.
+    let panes = app.call("layout.get", json!({}));
+    press_with(&mut app, ModifiersState::SUPER, "w");
+    assert!(!app.settings_open());
+    assert_eq!(app.call("layout.get", json!({})), panes);
+    assert!(app.overlay == Overlay::None);
+}
+
+#[test]
+fn reset_all_is_unavailable_when_nothing_changed() {
+    let mut app = open();
+    assert!(
+        !app.settings_hits()
+            .iter()
+            .any(|h| h.target == Target::ResetAll)
+    );
+    app.settings_activate(Target::Toggle("term.cursor_blink".into()));
+    assert!(
+        app.settings_hits()
+            .iter()
+            .any(|h| h.target == Target::ResetAll)
+    );
+}
+
+#[test]
+fn the_gear_icon_opens_the_sheet() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    app.viewport_size = (1300, 820);
+    app.setup_layout();
+    let width = app.geometry().viewport[2];
+    let toolbar = Toolbar::new(&app, width);
+    let mut at = None;
+    'find: for y in (2..34).step_by(2) {
+        for x in (0..width as i32).step_by(2) {
+            if matches!(toolbar.hit([x as f32, y as f32]), Some(Tool::Settings)) {
+                at = Some((x, y));
+                break 'find;
+            }
+        }
+    }
+    let (x, y) = at.expect("the toolbar has a Settings control");
+    app.pointer = (f64::from(x), f64::from(y));
+    app.left_press();
+    assert!(app.settings_open());
+}
+
+#[test]
+fn secondary_text_reads_at_four_and_a_half_to_one_on_every_palette() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    for (mode, light, dark) in [
+        ("light", "default", "graphite"),
+        ("light", "sand", "graphite"),
+        ("dark", "default", "graphite"),
+        ("dark", "default", "aurora"),
+    ] {
+        for (k, v) in [
+            ("ui.appearance", mode),
+            ("ui.light_palette", light),
+            ("ui.dark_palette", dark),
+        ] {
+            app.call("settings.set", json!({"key": k, "value": v}));
+        }
+        app.settings();
+        let c = app.chrome_colors();
+        let name = format!("{mode}/{light}/{dark}");
+        let caption = super::draw::caption_color(&c);
+        assert!(
+            super::draw::contrast(caption, c.surface) >= 4.5,
+            "caption {name}"
+        );
+        let (fill, ink) = super::draw::badge_colors(&c);
+        assert!(super::draw::contrast(ink, fill) >= 4.5, "badge {name}");
+        let reset = super::draw::readable(c.accent, c.surface, c.text);
+        assert!(
+            super::draw::contrast(reset, c.surface) >= 4.5,
+            "reset {name}"
+        );
+    }
+}
+
+#[test]
+fn consent_text_and_notices_are_in_the_accessibility_tree() {
+    let mut app = open();
+    goto(&mut app, "Privacy & recording");
+    // The warning is the description of its switch.
+    let (hits, _) = app.settings_tree();
+    let switch = hits
+        .iter()
+        .find(|h| h.label == "Screen history")
+        .expect("switch");
+    assert!(switch.description.contains("If you turn it on"));
+    // With the card open the warning is spoken with Turn on, and the covered control stays.
+    app.settings_activate(Target::Toggle("timeline.snapshots".into()));
+    let (hits, notes) = app.settings_tree();
+    let accept = hits.iter().find(|h| h.label == "Turn on").unwrap();
+    assert!(accept.description.contains("secret"));
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.starts_with("Turn on Screen history?"))
+    );
+    app.settings_activate(Target::ConsentCancel);
+    // A dropdown keeps its control in the tree and lists its options as options.
+    app.settings_activate(Target::Select("timeline.max_age_mins".into()));
+    let (hits, _) = app.settings_tree();
+    assert!(hits.iter().any(|h| h.kind == HitKind::Combo));
+    assert!(hits.iter().filter(|h| h.kind == HitKind::Option).count() >= 3);
+    // An error notice is exposed as text.
+    app.settings_sheet.as_mut().unwrap().popup = None;
+    app.settings_sheet.as_mut().unwrap().notice = Some("Could not change X: nope".into());
+    assert!(app.settings_tree().1.iter().any(|n| n.contains("nope")));
+}
+
+#[test]
+fn portable_settings_are_written_to_the_config_file() {
+    let dir = crate::test_support::root().join(format!("sheet-cfg-{}", std::process::id()));
+    let _ = crate::test_support::remove_own(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("config.toml");
+    // The config path is process-wide, so the real check runs in a child test process.
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "app::settings_sheet::tests::config_write_child",
+            "--nocapture",
+        ])
+        .env("SEYAL_CONFIG", &file)
+        .env("SEYAL_SHEET_CHILD", "1")
+        .status()
+        .unwrap();
+    assert!(status.success(), "the child run passed");
+    let text = std::fs::read_to_string(&file).expect("the config file was written");
+    assert!(
+        text.contains("pane_signals") && text.contains("full"),
+        "{text}"
+    );
+    let _ = crate::test_support::remove_own(&dir);
+}
+
+#[test]
+fn config_write_child() {
+    if std::env::var_os("SEYAL_SHEET_CHILD").is_none() {
+        return;
+    }
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.animations = false;
+    app.viewport_size = (1300, 820);
+    app.setup_layout();
+    app.open_settings(None);
+    assert!(!app.snapshot_mode && app.saves_portable_preferences("settings.set"));
+    goto(&mut app, "Agents & attention");
+    app.settings_activate(Target::Option("ui.pane_signals".into(), 2));
+    assert_eq!(value(&app, "ui.pane_signals"), "full");
+}
+
+#[test]
+fn moving_the_pointer_asks_for_a_frame_only_when_the_hovered_control_changes() {
+    let mut app = open();
+    let hits = app.settings_hits();
+    let a = hits
+        .iter()
+        .find(|h| matches!(h.target, Target::Section(1)))
+        .unwrap();
+    let at = |app: &mut App, x: f32, y: f32| {
+        app.force_dirty = false;
+        app.cursor_moved(winit::dpi::PhysicalPosition::new(
+            f64::from(x),
+            f64::from(y),
+        ));
+        app.force_dirty
+    };
+    let (x, y) = (a.rect[0] + 5.0, a.rect[1] + 5.0);
+    assert!(at(&mut app, x, y), "entering a control redraws");
+    assert!(!at(&mut app, x + 3.0, y + 2.0), "moving inside it does not");
+    assert!(at(&mut app, 2.0, 2.0), "leaving it does");
 }

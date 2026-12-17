@@ -665,10 +665,10 @@ impl App {
                 })
             })
             .collect();
-        let settings_controls = if self.overlay == Overlay::Settings {
-            self.settings_hits()
+        let (settings_controls, settings_notes) = if self.overlay == Overlay::Settings {
+            self.settings_tree()
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         let settings_focus = self.settings_sheet.as_ref().and_then(|sheet| {
             settings_controls
@@ -714,6 +714,7 @@ impl App {
                 Overlay::Settings => AccessibleOverlay::Settings {
                     controls: &settings_controls,
                     focused: settings_focus,
+                    notes: &settings_notes,
                 },
                 Overlay::Confirm => self
                     .confirm
