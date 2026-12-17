@@ -650,82 +650,54 @@ impl App {
         self.settings_commit_edit() == Commit::Applied
     }
 
-    /// Moves the keyboard focus through the controls in tab order.
+    /// Moves the keyboard focus through the controls in tab order (the navigator, every control
+    /// of the page whether or not it is in view, then the footer). A control of the rows that is
+    /// not wholly in view is scrolled into view by the pixels it needs, so focus is always
+    /// visible and never goes back to the first control because the page moved.
     fn settings_move_focus(&mut self, delta: i32) {
         if !self.settings_edit_settled() {
             return;
         }
-        for _ in 0..2 {
-            let Some(built) = self.settings_built() else {
-                return;
-            };
-            let Some(sheet) = self.settings_sheet.as_mut() else {
-                return;
-            };
-            let hits = &built.hits;
-            if hits.is_empty() {
-                return;
-            }
-            let at = hits.iter().position(|h| h.target == sheet.focus);
-            let next = match at {
-                Some(i) => (i as i32 + delta).rem_euclid(hits.len() as i32) as usize,
-                None => 0,
-            };
-            // Past the last row control, show more rows before leaving the rows.
-            let leaving = at.is_some_and(|i| {
-                hits[i].target.in_rows()
-                    && (!hits[next].target.in_rows() || (delta > 0 && next <= i))
-            });
-            if leaving
-                && delta > 0
-                && let Some(to) = built.page_down
-            {
-                let (item, px) = draw::position_of(&built.heights, to);
-                sheet.scroll = item;
-                sheet.scroll_px = px;
-                continue;
-            }
-            if delta < 0
-                && at.is_some_and(|i| {
-                    i > 0 && hits[i].target.in_rows() && !hits[next].target.in_rows()
-                })
-                && built.offset > 0.5
-            {
-                // A page up, onto the start of an item so a whole row leads.
-                let (item, _) =
-                    draw::position_of(&built.heights, (built.offset - built.rows_h).max(0.0));
-                sheet.scroll = item;
-                sheet.scroll_px = 0.0;
-                continue;
-            }
-            sheet.focus = hits[next].target.clone();
-            break;
+        let Some(sheet) = self.settings_sheet.as_ref() else {
+            return;
+        };
+        let full = draw::build_with(sheet, &self.settings_env(), None, true);
+        let order = &full.hits;
+        if order.is_empty() {
+            return;
         }
-        self.force_dirty = true;
-    }
-
-    /// When a gesture ends, rests on the nearest row boundary, so no row stays cut at an edge
-    /// (the end of the content is the exception: it may not leave a gap).
-    pub(super) fn settings_snap(&mut self) {
+        let next = match order.iter().position(|h| h.target == sheet.focus) {
+            Some(i) => (i as i32 + delta).rem_euclid(order.len() as i32) as usize,
+            None if delta < 0 => order.len() - 1,
+            None => 0,
+        };
+        let target = order[next].target.clone();
+        let rect = order[next].rect;
         let Some(built) = self.settings_built() else {
             return;
         };
-        if let Some(sheet) = &mut self.settings_sheet {
-            let (item, px) = draw::position_of(&built.heights, built.offset);
-            let height = built.heights.get(item).copied().unwrap_or(0.0);
-            let item = if px > height * 0.5 { item + 1 } else { item };
-            let target = built.heights[..item.min(built.heights.len())]
-                .iter()
-                .sum::<f32>();
-            let total: f32 = built.heights.iter().sum();
-            let max = (total - built.rows_h).max(0.0);
-            if built.offset < max - 0.5 && target <= max + 0.5 {
-                sheet.scroll = item.min(built.heights.len().saturating_sub(1));
-                sheet.scroll_px = 0.0;
-                self.force_dirty = true;
-                self.sync();
+        if let Some(sheet) = self.settings_sheet.as_mut() {
+            if target.in_rows() {
+                let top = rect[1] - full.rows_top;
+                let total: f32 = built.heights.iter().sum();
+                let max = (total - built.rows_h).max(0.0);
+                // Room above for the row's own title and below for the focus ring.
+                let to = if top - 48.0 < built.offset {
+                    Some((top - 48.0).max(0.0))
+                } else if top + rect[3] + 8.0 > built.offset + built.rows_h {
+                    Some(top + rect[3] + 8.0 - built.rows_h)
+                } else {
+                    None
+                };
+                if let Some(to) = to {
+                    let (item, px) = draw::position_of(&built.heights, to.clamp(0.0, max));
+                    sheet.scroll = item;
+                    sheet.scroll_px = px;
+                }
             }
+            sheet.focus = target;
         }
+        self.force_dirty = true;
     }
 
     /// Scrolls the sheet by whole items (the arrow keys); positive moves toward the end.
@@ -743,8 +715,32 @@ impl App {
             sheet.scroll_px = 0.0;
             sheet.hover = None;
         }
+        self.settings_keep_focus_in_view(rows);
         self.force_dirty = true;
         self.sync();
+    }
+
+    /// After the page scrolled, a focused control of the rows that is no longer wholly in view
+    /// hands focus to the nearest one that is (the first when moving toward the end, the last
+    /// when moving back), so the focus ring is never off screen.
+    fn settings_keep_focus_in_view(&mut self, rows: i32) {
+        let Some(built) = self.settings_built() else {
+            return;
+        };
+        let Some(sheet) = self.settings_sheet.as_mut() else {
+            return;
+        };
+        if !sheet.focus.in_rows() || built.hits.iter().any(|h| h.target == sheet.focus) {
+            return;
+        }
+        let mut visible = built.hits.iter().filter(|h| h.target.in_rows());
+        let pick = if rows >= 0 {
+            visible.next()
+        } else {
+            visible.next_back()
+        };
+        // With no control of the rows in view (only the bindings list), focus goes to Search.
+        sheet.focus = pick.map_or(Target::Search, |hit| hit.target.clone());
     }
 
     /// Scrolls the sheet by `dy` logical points (positive moves toward the end), clamped to the

@@ -65,8 +65,8 @@ pub(super) struct Built {
     pub rows_h: f32,
     /// Where the content is scrolled to, in points from its top (after clamping).
     pub offset: f32,
-    /// The offset that puts the first item not wholly in view at the top, when there is more below.
-    pub page_down: Option<f32>,
+    /// Where the rows start on the sheet; a control's offset in the content is its top minus this.
+    pub rows_top: f32,
     /// The last item the arrow keys may scroll to.
     pub last_item: usize,
     pub panel: UiRect,
@@ -96,6 +96,38 @@ pub(super) fn tw(s: &str, size: f32) -> f32 {
 /// Words wrapped to `width` points, at most `max_lines` lines (the last ends in an ellipsis when
 /// text was left out). A word wider than a line is split.
 pub(super) fn wrap(text: &str, size: f32, width: f32, max_lines: usize) -> Vec<String> {
+    let lines = wrap_greedy(text, size, width, max_lines);
+    // A last line that is a lone word or two is an orphan: narrow the box, as far as keeps the
+    // same number of lines, until the lines are more even.
+    let short = |lines: &[String]| {
+        lines.last().is_some_and(|l| {
+            l.split_whitespace().count() < 3 && tw(l, size) < width * 0.3
+                || tw(l, size) < width * 0.2
+        })
+    };
+    if lines.len() < 2
+        || lines.len() > max_lines
+        || lines.last().is_some_and(|l| l.ends_with('…'))
+        || !short(&lines)
+    {
+        return lines;
+    }
+    let (mut lo, mut hi) = (width * 0.55, width);
+    let mut best = lines;
+    for _ in 0..7 {
+        let mid = (lo + hi) * 0.5;
+        let narrower = wrap_greedy(text, size, mid, max_lines);
+        if narrower.len() == best.len() && !narrower.last().is_some_and(|l| l.ends_with('…')) {
+            hi = mid;
+            best = narrower;
+        } else {
+            lo = mid;
+        }
+    }
+    best
+}
+
+fn wrap_greedy(text: &str, size: f32, width: f32, max_lines: usize) -> Vec<String> {
     let width = width.max(size * 4.0);
     let space = char_width(' ', size);
     let mut lines: Vec<String> = Vec::new();
@@ -217,15 +249,23 @@ pub(super) struct Out<'a> {
     #[cfg(test)]
     pub(super) parts: Vec<(usize, &'static str, UiRect)>,
     pub(super) row_rects: Vec<UiRect>,
-    /// Top and bottom of the area rows scroll in. A piece of a row that is not wholly inside is
-    /// neither drawn nor reachable, so a row slides under the edges a line at a time.
+    /// Top and bottom of the area rows scroll in. Drawing is cut to it on the CPU: a glyph or
+    /// shape that crosses an edge is drawn only inside it, and a control that is not wholly
+    /// inside is not reachable.
     pub(super) clip: Option<[f32; 2]>,
 }
 
 impl Out<'_> {
+    /// Not wholly inside the scroll area (so not reachable).
     fn clipped(&self, rect: UiRect) -> bool {
         self.clip
             .is_some_and(|[t, b]| rect[1] < t - 0.5 || rect[1] + rect[3] > b + 0.5)
+    }
+
+    /// Wholly outside the scroll area (so not drawn at all).
+    fn outside(&self, rect: UiRect) -> bool {
+        self.clip
+            .is_some_and(|[t, b]| rect[1] + rect[3] <= t || rect[1] >= b)
     }
 
     pub(super) fn shape(
@@ -236,19 +276,74 @@ impl Out<'_> {
         radius: f32,
         shadow: f32,
     ) {
-        if self.clipped(rect) {
+        if self.outside(rect) {
             return;
         }
-        if let Some(scene) = self.scene.as_deref_mut()
-            && rect[2] > 0.0
-            && rect[3] > 0.0
-        {
+        let radius = radius.min(rect[2].min(rect[3]) * 0.5);
+        let Some(scene) = self.scene.as_deref_mut() else {
+            return;
+        };
+        if rect[2] <= 0.0 || rect[3] <= 0.0 {
+            return;
+        }
+        let cut_top = self.clip.is_some_and(|[t, _]| rect[1] < t);
+        let cut_bottom = self.clip.is_some_and(|[_, b]| rect[1] + rect[3] > b);
+        let Some([t, b]) = self.clip.filter(|_| cut_top || cut_bottom) else {
             scene.shape(UiShape {
                 rect,
                 fill,
                 border,
-                radii: [radius.min(rect[2].min(rect[3]) * 0.5); 4],
+                radii: [radius; 4],
                 shadow,
+                ..Default::default()
+            });
+            return;
+        };
+        // Cut at the area's edge. A square cut edge has no corner radius and no border line, so
+        // the shape looks sliced rather than closed: the border is an outer shape in the border
+        // colour with the fill inset on the sides that are still whole.
+        let top = rect[1].max(t);
+        let bottom = (rect[1] + rect[3]).min(b);
+        let cut = [rect[0], top, rect[2], bottom - top];
+        let corner = |cut_edge: bool| if cut_edge { 0.0 } else { radius };
+        let radii = [
+            corner(cut_top),
+            corner(cut_top),
+            corner(cut_bottom),
+            corner(cut_bottom),
+        ];
+        if fill[3] == 255 && border[3] != 0 {
+            scene.shape(UiShape {
+                rect: cut,
+                fill: border,
+                border,
+                radii,
+                ..Default::default()
+            });
+            let inset = |cut_edge: bool| if cut_edge { 0.0 } else { 1.0 };
+            let (up, down) = (inset(cut_top), inset(cut_bottom));
+            let inner = [
+                cut[0] + 1.0,
+                cut[1] + up,
+                (cut[2] - 2.0).max(0.0),
+                (cut[3] - up - down).max(0.0),
+            ];
+            if inner[2] > 0.0 && inner[3] > 0.0 {
+                let shrink = |r: f32| (r - 1.0).max(0.0);
+                scene.shape(UiShape {
+                    rect: inner,
+                    fill,
+                    border: fill,
+                    radii: radii.map(shrink),
+                    ..Default::default()
+                });
+            }
+        } else {
+            scene.shape(UiShape {
+                rect: cut,
+                fill,
+                border,
+                radii,
                 ..Default::default()
             });
         }
@@ -268,15 +363,20 @@ impl Out<'_> {
         bold: bool,
         align: u8,
     ) {
-        if self.clipped(rect) {
+        if self.outside(rect) {
             return;
         }
+        let clip = self
+            .clip
+            .filter(|_| self.clipped(rect))
+            .map(|[t, b]| [rect[0], t, rect[2], b - t]);
         if let Some(scene) = self.scene.as_deref_mut()
             && rect[2] > 0.0
             && rect[3] > 0.0
             && !s.is_empty()
         {
             scene.text(UiText {
+                clip,
                 rect,
                 text: crate::app::text_safe::clean(s),
                 color,
@@ -558,7 +658,12 @@ fn row_layout(sheet: &SettingsSheet, row: &Row, width: f32, config_saves: bool) 
     let title = wrap(&row.title, 15.0, text_w, 2);
     let help_y = 33.0 + (title.len() as f32 - 1.0) * TITLE_LINE;
     let help = wrap(&row.help, 13.0, text_w, 8);
-    let caption = wrap(&row_caption(sheet, row, config_saves), 11.5, text_w, 3);
+    let caption = wrap(
+        &row_caption(sheet, row, config_saves),
+        11.5,
+        text_w,
+        usize::MAX,
+    );
     let caption_y = help_y + help.len() as f32 * HELP_LINE + 1.0;
     let text_h = caption_y + caption.len() as f32 * CAPTION_LINE + 8.0;
     let mut controls = Vec::new();
@@ -611,7 +716,8 @@ fn consequence_lines(consequence: &str, width: f32) -> Vec<String> {
         &format!("If you turn it on: {consequence}"),
         13.0,
         width - 28.0,
-        4,
+        // What a consent means is never cut short.
+        usize::MAX,
     )
 }
 
@@ -635,6 +741,17 @@ pub(super) struct Env<'a> {
 }
 
 pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene>) -> Built {
+    build_with(sheet, env, scene, false)
+}
+
+/// `full` lays every item out from the start of the content, none cut, so each control's place in
+/// the content (and the tab order) can be read whatever the page is scrolled to. Not drawn.
+pub(super) fn build_with(
+    sheet: &SettingsSheet,
+    env: &Env,
+    scene: Option<&mut UiScene>,
+    full: bool,
+) -> Built {
     // Every secondary text on the sheet reads at 4.5:1 or better on every palette.
     let mut c = env.chrome;
     c.muted = caption_color(&c);
@@ -840,14 +957,17 @@ pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene
         bottom - 40.0
     };
     let rows_h = rows_bottom - top;
-    let (start, frac) = scroll_position(&heights, sheet.scroll, sheet.scroll_px, rows_h);
+    let (start, frac) = if full {
+        (0, 0.0)
+    } else {
+        scroll_position(&heights, sheet.scroll, sheet.scroll_px, rows_h)
+    };
     let mut y = top - frac;
     let mut whole = 0usize;
-    let mut page_down = None;
     let offset = heights[..start].iter().sum::<f32>() + frac;
-    out.clip = Some([top, rows_bottom]);
+    out.clip = (!full).then_some([top, rows_bottom]);
     for (item, &h) in items.iter().zip(&heights).skip(start) {
-        if y >= rows_bottom - 0.5 {
+        if !full && y >= rows_bottom - 0.5 {
             break;
         }
         match item {
@@ -883,8 +1003,6 @@ pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene
         }
         if y >= top - 0.5 && y + h <= rows_bottom + 0.5 {
             whole += 1;
-        } else if page_down.is_none() && y + h > rows_bottom + 0.5 {
-            page_down = Some(offset + (y - top));
         }
         y += h;
     }
@@ -985,7 +1103,7 @@ pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene
         visible: whole,
         #[cfg(test)]
         total: items.len(),
-        page_down: page_down.filter(|to| *to > offset + 0.5),
+        rows_top: top,
         last_item: last_item(&heights, rows_h),
         offset,
         heights,

@@ -1324,44 +1324,81 @@ fn the_sheet_follows_the_fingers_exactly_in_physical_pixels() {
     assert_eq!(content_offset(&app), before);
 }
 
-/// Every control of every page can be reached with Tab alone, at a large and a small window,
-/// even where the rows are taller than the area and the page ends partway through a row.
+/// Every control of every page can be reached with Tab and with Shift+Tab, at a large and a small
+/// window, with and without the setting names, and with the arrow keys moving between. A control
+/// counts as reached only when it has focus and is wholly in view at that moment, and focus
+/// never falls back to the first control because the page moved.
 #[test]
-fn tab_reaches_every_control_of_every_page_at_both_sizes() {
+fn tab_and_shift_tab_reach_every_control_of_every_page_wholly_in_view() {
+    let tab = |app: &mut App, back: bool| {
+        app.settings_key(&WinitKey::Named(NamedKey::Tab), None, back);
+    };
     for size in [(1300u32, 820u32), (900, 600)] {
-        let mut app = open();
-        app.viewport_size = size;
-        app.setup_layout();
-        let sections = sheet(&app).model.sections();
-        for (index, (_, label)) in sections.iter().enumerate() {
-            app.settings_activate(Target::Section(index));
-            // Every control that is reachable in some scroll position.
-            let items = app.settings_built().unwrap().heights.len();
-            let mut expected: Vec<Target> = Vec::new();
-            for scroll in 0..=items {
-                app.settings_sheet.as_mut().unwrap().scroll = scroll;
-                app.settings_sheet.as_mut().unwrap().scroll_px = 0.0;
-                for hit in app.settings_built().unwrap().hits {
-                    if hit.target.in_rows() && !expected.contains(&hit.target) {
-                        expected.push(hit.target);
+        for names in [false, true] {
+            let mut app = open();
+            app.viewport_size = size;
+            app.setup_layout();
+            app.settings_sheet.as_mut().unwrap().show_names = names;
+            let sections = sheet(&app).model.sections();
+            for (index, (_, label)) in sections.iter().enumerate() {
+                app.settings_activate(Target::Section(index));
+                let full = |app: &App| {
+                    super::draw::build_with(sheet(app), &app.settings_env(), None, true).hits
+                };
+                let order: Vec<Target> = full(&app).into_iter().map(|h| h.target).collect();
+                let expected: Vec<&Target> = order.iter().filter(|t| t.in_rows()).collect();
+                for back in [false, true] {
+                    let place = format!("{label} at {size:?}, names {names}, back {back}");
+                    app.settings_sheet.as_mut().unwrap().scroll = 0;
+                    app.settings_sheet.as_mut().unwrap().scroll_px = 0.0;
+                    app.settings_sheet.as_mut().unwrap().focus = Target::Section(index);
+                    let mut reached: Vec<Target> = Vec::new();
+                    let mut at = order.iter().position(|t| *t == Target::Section(index));
+                    for _ in 0..order.len() + 2 {
+                        tab(&mut app, back);
+                        let focus = sheet(&app).focus.clone();
+                        let want = at.map(|i| {
+                            (i as i32 + if back { -1 } else { 1 }).rem_euclid(order.len() as i32)
+                                as usize
+                        });
+                        assert_eq!(
+                            order.iter().position(|t| *t == focus),
+                            want,
+                            "{place}: focus left the tab order"
+                        );
+                        at = want;
+                        let built = app.settings_built().unwrap();
+                        assert!(
+                            built.hits.iter().any(|h| h.target == focus),
+                            "{place}: {focus:?} has focus but is not wholly in view"
+                        );
+                        if focus.in_rows() && !reached.contains(&focus) {
+                            reached.push(focus);
+                        }
+                    }
+                    let missed: Vec<&&Target> =
+                        expected.iter().filter(|t| !reached.contains(t)).collect();
+                    assert!(missed.is_empty(), "{place}: never reached {missed:?}");
+                }
+                // Arrow keys scroll, and the focus stays on a control that can be seen.
+                let first = expected.first().map(|t| (*t).clone());
+                if let Some(first) = first {
+                    app.settings_sheet.as_mut().unwrap().focus = first;
+                    for key in [NamedKey::ArrowDown, NamedKey::ArrowUp] {
+                        for _ in 0..order.len() {
+                            app.settings_key(&WinitKey::Named(key), None, false);
+                            let focus = sheet(&app).focus.clone();
+                            if focus.in_rows() {
+                                let built = app.settings_built().unwrap();
+                                assert!(
+                                    built.hits.iter().any(|h| h.target == focus),
+                                    "{label} at {size:?}, names {names}: {key:?} left {focus:?} off screen"
+                                );
+                            }
+                        }
                     }
                 }
             }
-            app.settings_sheet.as_mut().unwrap().scroll = 0;
-            app.settings_sheet.as_mut().unwrap().focus = Target::Section(index);
-            let mut reached: Vec<Target> = Vec::new();
-            for _ in 0..(expected.len() * 4 + 40) {
-                app.settings_key(&WinitKey::Named(NamedKey::Tab), None, false);
-                let focus = sheet(&app).focus.clone();
-                if focus.in_rows() && !reached.contains(&focus) {
-                    reached.push(focus);
-                }
-            }
-            let missed: Vec<&Target> = expected.iter().filter(|t| !reached.contains(t)).collect();
-            assert!(
-                missed.is_empty(),
-                "{label} at {size:?}: Tab never reaches {missed:?}"
-            );
         }
     }
 }
@@ -1410,6 +1447,11 @@ fn no_text_on_any_page_is_wider_than_its_box() {
                     let mut scene = UiScene::default();
                     app.draw_settings(&mut scene);
                     for t in scene.texts() {
+                        assert!(
+                            !t.text.contains('\u{2026}') || t.text == "Reset all\u{2026}",
+                            "{label} at {size:?}: {:?} is cut with an ellipsis",
+                            t.text
+                        );
                         let wide = width(&t.text, t.size);
                         assert!(
                             wide <= t.rect[2] + 0.5,
@@ -1422,30 +1464,4 @@ fn no_text_on_any_page_is_wider_than_its_box() {
             }
         }
     }
-}
-
-#[test]
-fn a_gesture_ends_on_a_row_boundary_and_the_page_end_stays_whole() {
-    let mut app = open();
-    app.scale = 2.0;
-    app.viewport_size = (2600, 1640);
-    app.cell = (16.0, 34.0);
-    app.setup_layout();
-    goto(&mut app, "Keyboard");
-    finger(&mut app, -150.0);
-    assert!(sheet(&app).scroll_px > 0.0, "mid-gesture, between rows");
-    app.wheel_phased(
-        winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, 0.0)),
-        winit::event::TouchPhase::Ended,
-    );
-    assert_eq!(sheet(&app).scroll_px, 0.0, "resting on a row boundary");
-    assert!(sheet(&app).scroll > 0);
-    // At the end of the content there is nothing to snap to: it stays bottom aligned.
-    finger(&mut app, -1_000_000.0);
-    let end = content_offset(&app);
-    app.wheel_phased(
-        winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, 0.0)),
-        winit::event::TouchPhase::Ended,
-    );
-    assert!((content_offset(&app) - end).abs() < 0.01);
 }

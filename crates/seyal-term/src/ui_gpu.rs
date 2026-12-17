@@ -50,6 +50,9 @@ pub(crate) struct UiText {
     pub must_fit: bool,
     /// Elide the middle when the text is too wide, so a distinguishing suffix stays visible.
     pub ellipsize_middle: bool,
+    /// Draw only the part of each glyph inside this rectangle (a scrolling area's edge). The
+    /// layout still uses `rect`, so clipping never moves or rewraps the text.
+    pub clip: Option<UiRect>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -381,6 +384,7 @@ impl Raster<'_> {
         };
         let width = (clip[2] - reserve).max(0.0);
         let text_clip = [clip[0], clip[1], width, clip[3]];
+        let extra_clip = text.clip.map(|c| c.map(|v| v * scale));
         let normalized;
         // The one place every drawn string passes: controls, bidi and format characters never
         // reach the shaper, whoever supplied the text (see `text_safe`).
@@ -515,7 +519,13 @@ impl Raster<'_> {
                     atlas.width as f32,
                     atlas.height as f32,
                 ];
-                if let Some(instance) = Instance::glyph(rect, atlas, text_clip, color) {
+                let Some(glyph_clip) = (match extra_clip {
+                    Some(extra) => intersect(text_clip, extra),
+                    None => Some(text_clip),
+                }) else {
+                    continue;
+                };
+                if let Some(instance) = Instance::glyph(rect, atlas, glyph_clip, color) {
                     out.push(instance);
                 }
             }
