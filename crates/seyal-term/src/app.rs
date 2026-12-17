@@ -196,8 +196,8 @@ use self::snapshot_cli::*;
 use crate::perf;
 use crate::trace;
 use accesskit::{
-    Action, Invalid, Live, Node, NodeId, Role, TextPosition, TextSelection, Toggled, TreeId,
-    TreeInfo, TreeUpdate,
+    Action, Invalid, Live, Node, NodeId, Role, TextPosition, TextSelection, TreeId, TreeInfo,
+    TreeUpdate,
 };
 #[cfg(feature = "embedded")]
 use gpu::create_headless;

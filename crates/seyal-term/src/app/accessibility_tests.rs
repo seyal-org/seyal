@@ -1,4 +1,5 @@
 use super::*;
+use accesskit::Toggled;
 
 fn accessible_test_pane(screen: Screen) -> AccessiblePane {
     AccessiblePane {
@@ -727,11 +728,11 @@ fn radio_and_check_controls_can_be_pressed_and_say_whether_they_are_on() {
     };
     let radios = node(Role::RadioButton);
     assert!(radios[0].supports_action(Action::Click), "Click selects it");
-    assert_eq!(radios[0].toggled(), Some(accesskit::Toggled::True));
+    assert_eq!(radios[0].toggled(), Some(Toggled::True));
     let checks = node(Role::CheckBox);
     // AccessKit has no separate Toggle action: Click on a check box toggles it.
     assert!(checks[0].supports_action(Action::Click));
-    assert_eq!(checks[0].toggled(), Some(accesskit::Toggled::False));
+    assert_eq!(checks[0].toggled(), Some(Toggled::False));
     assert!(
         !checks[1].supports_action(Action::Click) && checks[1].is_disabled(),
         "a disabled one cannot be pressed"
