@@ -21,7 +21,7 @@ use crate::sync::LockExt;
 #[cfg(target_os = "macos")]
 const CAFFEINATE: &str = "/usr/bin/caffeinate";
 
-pub const SPECS: &[ActionSpec] = &[
+pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "power.keep_awake",
         description: "Keep the Mac awake (macOS only): on:true holds off idle sleep while Seyal's service runs, on:false releases it, omitted toggles. Off at every start; not saved",
@@ -38,13 +38,13 @@ pub const SPECS: &[ActionSpec] = &[
 
 /// Why the hold could not change.
 #[derive(Debug)]
-pub enum HoldError {
+pub(crate) enum HoldError {
     Unsupported,
     Spawn(std::io::Error),
 }
 
 /// The one hold: the program to run (`None` where unsupported) and the running child.
-pub struct KeepAwake {
+pub(crate) struct KeepAwake {
     program: Option<PathBuf>,
     child: Mutex<Option<Child>>,
     /// The state last announced as a `power.keep_awake` event.
@@ -66,12 +66,12 @@ impl Default for KeepAwake {
 }
 
 impl KeepAwake {
-    pub fn supported(&self) -> bool {
+    pub(crate) fn supported(&self) -> bool {
         self.program.is_some()
     }
 
     /// Whether the hold is on. A child that exited by itself is reaped and counts as off.
-    pub fn is_on(&self) -> bool {
+    pub(crate) fn is_on(&self) -> bool {
         Self::live(&mut self.child.locked())
     }
 
@@ -88,7 +88,7 @@ impl KeepAwake {
     }
 
     /// Turns the hold on or off (`None` toggles); returns whether it changed.
-    pub fn set(&self, on: Option<bool>) -> Result<bool, HoldError> {
+    pub(crate) fn set(&self, on: Option<bool>) -> Result<bool, HoldError> {
         let Some(program) = &self.program else {
             return Err(HoldError::Unsupported);
         };
@@ -125,7 +125,7 @@ impl KeepAwake {
     }
 
     /// Ends the hold (clean shutdown); safe to repeat.
-    pub fn stop(&self) {
+    pub(crate) fn stop(&self) {
         Self::release(&mut self.child.locked());
     }
 
@@ -167,9 +167,10 @@ fn dispatch(k: &KeepAwake, m: &str, p: &Value) -> CallResult {
                 Some(_) => return Err(err("invalid_params", "on must be true or false")),
             };
             let changed = k.set(on).map_err(|e| match e {
-                HoldError::Unsupported => {
-                    err("unsupported", "Keep Mac awake is not supported on this platform")
-                }
+                HoldError::Unsupported => err(
+                    "unsupported",
+                    "Keep Mac awake is not supported on this platform",
+                ),
                 HoldError::Spawn(e) => {
                     err("spawn_failed", format!("cannot start the sleep hold: {e}"))
                 }
@@ -196,7 +197,6 @@ mod tests {
             }
         }
     }
-
 
     /// A private directory holding stand-in programs; removed on drop.
     struct Stand(PathBuf);
@@ -247,14 +247,26 @@ mod tests {
         assert_eq!(again["changed"], false);
         assert_eq!(pid(&k), first, "idempotent: no second child");
         let off = dispatch(&k, "power.keep_awake", &json!({"on": false})).unwrap();
-        assert_eq!(off, json!({"on": false, "supported": true, "changed": true}));
+        assert_eq!(
+            off,
+            json!({"on": false, "supported": true, "changed": true})
+        );
         assert!(pid(&k).is_none());
         let off2 = dispatch(&k, "power.keep_awake", &json!({"on": false})).unwrap();
         assert_eq!(off2["changed"], false);
         // `on` omitted toggles.
-        assert_eq!(dispatch(&k, "power.keep_awake", &json!({})).unwrap()["on"], true);
-        assert_eq!(dispatch(&k, "power.status", &json!({})).unwrap()["on"], true);
-        assert_eq!(dispatch(&k, "power.keep_awake", &json!({})).unwrap()["on"], false);
+        assert_eq!(
+            dispatch(&k, "power.keep_awake", &json!({})).unwrap()["on"],
+            true
+        );
+        assert_eq!(
+            dispatch(&k, "power.status", &json!({})).unwrap()["on"],
+            true
+        );
+        assert_eq!(
+            dispatch(&k, "power.keep_awake", &json!({})).unwrap()["on"],
+            false
+        );
     }
 
     #[test]
@@ -267,7 +279,10 @@ mod tests {
             assert!(Instant::now() < end, "the stand-in never exited");
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(dispatch(&k, "power.status", &json!({})).unwrap()["on"], false);
+        assert_eq!(
+            dispatch(&k, "power.status", &json!({})).unwrap()["on"],
+            false
+        );
         assert!(pid(&k).is_none(), "the exited child was reaped");
         // Turning it on again starts a fresh child.
         assert!(k.set(Some(true)).unwrap());
@@ -321,7 +336,10 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         let last = k.changed();
-        assert!(matches!((first, last), (Some(true), Some(false)) | (None, None)));
+        assert!(matches!(
+            (first, last),
+            (Some(true), Some(false)) | (None, None)
+        ));
         assert_eq!(k.changed(), None, "announced once");
     }
 
