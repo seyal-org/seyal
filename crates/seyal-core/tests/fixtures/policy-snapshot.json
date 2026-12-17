@@ -10,6 +10,7 @@
     "agent.answer": "scope=approve effect=authority sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=false schedulable=false",
     "agent.attach": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "agent.auto_detect": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
+    "agent.await": "scope=read effect=observe sens=content idem=safe cancel=deadline class=untargeted targets=[] approvable=true schedulable=true",
     "agent.blocked": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "agent.cancel": "scope=input effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "agent.children": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",

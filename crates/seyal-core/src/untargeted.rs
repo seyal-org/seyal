@@ -24,6 +24,7 @@ pub const UNTARGETED: &[&str] = &[
     "activity.state",
     "adapter.negotiate",
     "agent.answer",
+    "agent.await",
     "alert.ack",
     "alert.config",
     "alert.focus",

@@ -447,6 +447,7 @@ const FITS_CONTROL: &[&str] = &[
     "agent.get",
     "agent.wait",
     "agent.close_impact",
+    "agent.await",
     "agent.handovers",
     "agent.describe",
     "agent.blocked",
@@ -866,6 +867,9 @@ const UNMEASURED: &[&str] = &[
     // Need a record or credential this test does not create; each answers with one record.
     "core.auth",
     "agent.delegation",
+    // Needs task records; its reply is bounded by construction (16 tasks, 2 KiB of result text
+    // each) and measured at that worst case in tests/agent_orchestration.rs.
+    "agent.await",
     "approval.status",
     "fan.status",
     "ship.merge_check",

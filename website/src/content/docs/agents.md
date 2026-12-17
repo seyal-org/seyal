@@ -43,6 +43,8 @@ If you expect a prompt but see no blocked state, inspect the pane directly. A ne
 
 Detection manifests describe process names and terminal patterns for particular agent kinds. Inspect the active manifest with `agent.manifest`. If you maintain custom rules, use `agent.manifest_load` to merge a local manifest, and `agent.manifest_rollback` to restore the previous one. Invalid manifests leave the active rules in place.
 
+A kind that names a `command` is listed by `integration.inventory` with `"source": "manifest"`, and `agent.start` launches it from that command when you give no `argv`. **Not in release 2026.12.16.** A kind can also set `resume_args`, such as `["example-agent","--resume","{id}"]`, where `{id}` is replaced by the provider's session ID (letters, digits, `-`, `_` and `.` only). **Not in release 2026.12.16.** If the program is not on `PATH`, `agent.start` answers `not_installed` and starts nothing.
+
 Use a descriptive name when [starting a tracked agent](/agents/automation/). To add a display alias or labels to an existing agent, run `agent.label` with its registered name. For example, after finding an agent named `review` with `agent.list`:
 
 ```sh

@@ -64,6 +64,12 @@ pub(super) const SPECS: &[ActionSpec] = &[
         params: "{task?}",
     },
     ActionSpec {
+        name: "agent.await",
+        description: "Block until any or all of the given handover/delegation tasks reach an outcome (done with a claimed result, blocked, undelivered or orphaned), or the timeout passes (unfinished tasks come back as pending). A blocked receiver returns at once. Results are the receiver's untrusted claim, clipped to 2 KiB each (the full text is agent.handovers {task})",
+        scope: "read",
+        params: "{tasks:[task], mode?:any|all, timeout_ms?}",
+    },
+    ActionSpec {
         name: "agent.result",
         description: "The receiver of a handover or delegation reports its result to the sender (its own pane identity proves who it is)",
         scope: "input",
