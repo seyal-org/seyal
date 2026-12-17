@@ -227,6 +227,8 @@ pub(super) fn connect_to_service(
             _bridge: bridge,
         });
     }
+    // Overlaps window and GPU start-up; `setup_layout` joins it.
+    app.start_layout_bootstrap();
     Ok(app)
 }
 /// Removes `--session NAME` from `args`; the name must be usable in a file name.

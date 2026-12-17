@@ -72,6 +72,8 @@ mod keyboard;
 mod keys;
 #[path = "app/launch.rs"]
 mod launch;
+#[path = "app/layout_boot.rs"]
+mod layout_boot;
 #[path = "links.rs"]
 mod links;
 #[path = "macos_menu.rs"]
@@ -486,6 +488,9 @@ struct App {
     health_pending: bool,
     /// The layout could not be read: shown on the banner line until a read works.
     layout_notice: Option<String>,
+    /// The start-up layout bootstrap running on a thread (service-backed windows), until
+    /// `setup_layout` takes its result.
+    layout_boot: Option<layout_boot::Pending>,
     /// A newer release is available (set by the update check, shown on the banner line).
     update_notice: Option<String>,
     pending_announcement: Option<String>,
@@ -730,6 +735,7 @@ impl App {
             health: Default::default(),
             health_pending: false,
             layout_notice: None,
+            layout_boot: None,
             update_notice: None,
             pending_announcement: None,
             priority_announcement: None,
@@ -853,47 +859,19 @@ impl App {
     }
     fn setup_layout(&mut self) {
         self.warm_param_cache();
-        let l = self.call("layout.get", json!({}));
-        // A layout that could not be read is not an empty one: nothing is created over it.
-        if let Some(e) = l.get("error") {
-            // Stays on the banner line (a toast would be gone in two seconds, before the first
-            // frame) and names what to do.
-            self.layout_notice = Some(format!(
-                "Could not read the layout ({}) · restart Seyal; if it persists, move layout.json aside in the state directory",
-                e.as_str().unwrap_or("error")
-            ));
-            return;
-        }
-        self.layout_notice = None;
-        if l["model"]["workspaces"]
-            .as_array()
-            .is_none_or(|a| a.is_empty())
-        {
-            self.workspace = self.call("workspace.create", json!({"name":DEFAULT_WORKSPACE_NAME}))
-                ["workspace"]
-                .as_str()
-                .unwrap_or("")
-                .into();
-            let _ = self.call("tab.create", json!({"workspace":self.workspace}));
-        } else {
-            // A service restored its shells itself; only panes without a live one get a fresh shell.
-            let live: HashSet<String> = if self.rt.is_remote() {
-                self.call("session.list", json!({}))
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|s| s["session"].as_str().map(str::to_owned))
-                    .collect()
-            } else {
-                HashSet::new()
-            };
-            if let Some(panes) = l["model"]["panes"].as_array() {
-                for pane in panes {
-                    if let Some(id) = pane["id"].as_str()
-                        && !pane["session"].as_str().is_some_and(|s| live.contains(s))
-                    {
-                        let _ = self.call("pane.restore", json!({"pane":id,"cols":80,"rows":24}));
-                    }
+        match self.take_bootstrap() {
+            layout_boot::Bootstrap::Unreadable(reason) => {
+                // Stays on the banner line (a toast would be gone in two seconds, before the
+                // first frame) and names what to do.
+                self.layout_notice = Some(format!(
+                    "Could not read the layout ({reason}) · restart Seyal; if it persists, move layout.json aside in the state directory"
+                ));
+                return;
+            }
+            layout_boot::Bootstrap::Ready { created } => {
+                self.layout_notice = None;
+                if let Some(workspace) = created {
+                    self.workspace = workspace;
                 }
             }
         }
