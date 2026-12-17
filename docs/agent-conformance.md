@@ -30,3 +30,15 @@ Capability levels (#7): terminal-compatible, detected, lifecycle-integrated, orc
 - Launch command, resume form (`resume_args`, `{id}` placeholder, same id check as the built-in forms), detection rules, presets: manifest data (`agent.manifest_load`). The built-in claude and codex forms remain as defaults for kinds whose manifest names none.
 - Code, selected by a table row rather than a provider branch: the hook installer mechanism per kind (`INSTALLERS` in `agents/integ.rs`: JSON hooks or a TOML notify block), hook events and settings paths (`hooks.rs`), and the MCP registration argv per agent CLI (`MCP_FORMS` in `integrations.rs`).
 - Not yet data: MCP registration is a code table, not a manifest field, because `seyalctl mcp register` runs without a runtime; help and settings text still name claude and codex as examples, and the Term's start hint is a fixed list.
+
+## Orchestration: what is built (#89)
+
+`agent.await {tasks:[id], mode: any|all, timeout_ms}` blocks until handover or delegation tasks reach an outcome, so a lead no longer polls mail:
+- `done` only when the receiver reported a result (labelled `claimed`, `untrusted`, clipped to 2 KiB with a `truncated` flag; the full text is `agent.handovers {task}`). Worker output is data, never typed into any pane.
+- `blocked` returns at once with a pointer to `agent.blocked` / `agent.answer`; nothing answers it.
+- `orphaned`: the receiver ended or was closed without a result. `undelivered`: the prompt never reached it. Neither is ever reported as done.
+- At the timeout the unfinished tasks come back as `pending` and the caller loops with short calls. A pane may await only tasks it sent.
+
+Covered by `tests/agent_orchestration.rs` (concurrent tasks and result correlation, forged result refused, blocked / dead / hostile workers, input validation, worst-case reply size) and the pane-token case in `tests/agent_lifecycle.rs`. All on stand-ins, so none of it is live-agent evidence.
+
+Still designed, not built (`docs/design/agent-orchestration.md`, `docs/tasks/agents-orch.md`): `agent.task` (one call to start or reuse a worker, with `after` dependencies, `thread` follow-ups, `verify` and `deadline_secs`), persisted tasks (today they live in memory and are lost on restart), subtree cancel, budgets beyond the existing depth and fan-out ceilings, and the ACP driver.

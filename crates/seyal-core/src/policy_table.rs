@@ -19,6 +19,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "activity.state",
             "adapter.get",
             "agent.auto_detect",
+            "agent.await",
             "agent.blocked",
             "agent.children",
             "agent.close_impact",
@@ -582,6 +583,7 @@ pub(super) const SENSITIVITY: &[(Sensitivity, &[&str])] = &[
     (
         Sensitivity::Content,
         &[
+            "agent.await",
             "agent.blocked",
             "agent.children",
             "agent.delegation",
@@ -697,6 +699,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "activity.state",
             "adapter.get",
             "agent.auto_detect",
+            "agent.await",
             "agent.blocked",
             "agent.children",
             "agent.close_impact",
@@ -1030,6 +1033,7 @@ pub(super) const CANCELLATION: &[(Cancellation, &[&str])] = &[
     (
         Cancellation::Deadline,
         &[
+            "agent.await",
             "agent.prompt",
             "agent.wait",
             "browser.events",
