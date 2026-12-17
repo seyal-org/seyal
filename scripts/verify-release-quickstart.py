@@ -120,6 +120,18 @@ def static_checks(release: str, docs: Path, sha256: str | None) -> None:
     check("docs: internal page links resolve to a source page", not bad_links, "; ".join(bad_links[:5]))
 
 
+def claims_in_docs(docs: Path) -> tuple[str, str] | None:
+    """The release number and archive digest the customer pages state."""
+    try:
+        status = (docs / "help/release-status.md").read_text()
+        install = (docs / "start/install.md").read_text()
+    except OSError:
+        return None
+    release = re.search(r"covers release \*\*(\d{4}\.\d\d\.\d\d)\*\*", status)
+    digest = re.search(r"\b[0-9a-f]{64}\b", install)
+    return (release.group(1), digest.group(0)) if release and digest else None
+
+
 def names_in_docs(docs: Path) -> dict[str, list[str]]:
     """Dotted action/setting names in code spans, excluding lines marked as not in the release."""
     found: dict[str, list[str]] = {}
@@ -430,7 +442,9 @@ def self_test(docs: Path, release: str, sha256: str) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--release", required=True, help="release number, e.g. 2026.12.16")
+    parser.add_argument("--release", help="release number, e.g. 2026.12.16")
+    parser.add_argument("--from-docs", action="store_true",
+                        help="take the release number and archive digest the pages claim (for the pull-request gate)")
     parser.add_argument("--app", type=Path, help="path to the unpacked Seyal.app")
     parser.add_argument("--zip", type=Path, help="the downloaded archive, for the checksum check")
     parser.add_argument("--sha256", help="the expected archive SHA-256")
@@ -442,6 +456,14 @@ def main() -> int:
     parser.add_argument("--keep", action="store_true", help="keep the throwaway directory for inspection")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
+    if args.from_docs:
+        claimed = claims_in_docs(args.docs)
+        if claimed is None:
+            print("--from-docs: release-status.md must say 'This page covers release **X**' and install.md must show a SHA-256", file=sys.stderr)
+            return 2
+        args.release, args.sha256 = claimed
+    if not args.release:
+        parser.error("--release is required unless --from-docs is given")
 
     if args.self_test:
         if not args.sha256:
