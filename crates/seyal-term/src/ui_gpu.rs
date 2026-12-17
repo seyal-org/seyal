@@ -384,8 +384,7 @@ impl Raster<'_> {
         let normalized;
         // The one place every drawn string passes: controls, bidi and format characters never
         // reach the shaper, whoever supplied the text (see `text_safe`).
-        let risky = super::super::text_safe::risky;
-        let line = if text.text.chars().any(risky) {
+        let line = if super::super::text_safe::needs_clean(&text.text) {
             normalized = super::super::text_safe::clean(&text.text)
                 .chars()
                 .take(2048)

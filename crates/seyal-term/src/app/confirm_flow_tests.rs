@@ -514,11 +514,31 @@ fn quit_and_end_all_with_nothing_running_ends_the_shells_without_asking() {
     );
 }
 
-const HOSTILE: &str =
-    "a\u{202e}b\u{2066}c\u{200b}d\u{feff}e\u{2028}f\u{180e}g\u{e0001}h\u{206a}i\u{7}j";
+const HOSTILE: &str = "a\u{202e}b\u{2066}c\u{200b}d\u{feff}e\u{2028}f\u{180e}g\u{e0001}h\u{206a}i\u{7}j\
+     k\u{e0048}\u{e0049}\u{e0044}\u{e0044}\u{e0045}\u{e004e}\u{e007f}";
 
 fn risky_anywhere(text: &str) -> bool {
-    text.chars().any(super::text_safe::risky)
+    super::text_safe::needs_clean(text)
+}
+
+#[test]
+fn a_payload_hidden_in_tag_characters_is_removed_on_every_surface() {
+    let smuggled = "build\u{e0048}\u{e0049}\u{e0044}\u{e0044}\u{e0045}\u{e004e}\u{e007f}";
+    assert_eq!(super::text_safe::clean(smuggled), "build");
+    assert_eq!(panels::plain(smuggled, 255), "build");
+    assert_eq!(
+        crate::app::tabstrip::tab_title(&json!({"name": smuggled}), 0),
+        "build"
+    );
+    // The screen reader hears the code points, never nothing.
+    let spoken = super::accessibility::safe_text(smuggled, 255);
+    assert!(
+        spoken.starts_with("build<U+E0048>") && !risky_anywhere(&spoken),
+        "{spoken:?}"
+    );
+    // A real flag is kept and spoken as itself.
+    let england = "\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}";
+    assert_eq!(super::accessibility::safe_text(england, 255), england);
 }
 
 #[test]

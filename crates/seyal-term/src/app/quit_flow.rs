@@ -196,6 +196,10 @@ impl App {
                     // agent that needs you and was not in the list (not one that finished).
                     let changed = fresh.pending > shown.pending
                         || fresh
+                            .request_ids
+                            .iter()
+                            .any(|id| !shown.request_ids.contains(id))
+                        || fresh
                             .attention_ids
                             .iter()
                             .any(|id| !shown.attention_ids.contains(id));

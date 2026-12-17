@@ -55,18 +55,17 @@ pub(super) enum NavigationTarget {
 /// bidirectional, zero-width and other format characters become their code point `<U+XXXX>` (the
 /// convention of the approval popover), and the length is bounded.
 pub(super) fn safe_text(text: &str, max_chars: usize) -> String {
-    let risky = super::text_safe::risky;
     // Plain text of an allowed length (the usual case) is one scan and one copy.
-    if text.len() <= max_chars && !text.chars().any(risky) {
+    if text.len() <= max_chars && !super::text_safe::needs_clean(text) {
         return text.to_owned();
     }
     let mut out = String::with_capacity(text.len().min(max_chars.saturating_mul(4)));
-    for (n, c) in text.chars().enumerate() {
+    for (n, (c, bad)) in super::text_safe::flags(text).into_iter().enumerate() {
         if n >= max_chars {
             out.push('…');
             break;
         }
-        if risky(c) {
+        if bad {
             out.push_str(&format!("<U+{:04X}>", c as u32));
         } else {
             out.push(c);

@@ -112,6 +112,8 @@ pub(crate) struct Dialog {
     pub waiting: usize,
     /// Requests waiting service-wide when the dialog was made.
     pub pending: usize,
+    /// The waiting requests (by id) shown when the dialog was made.
+    pub request_ids: Vec<String>,
     /// The agents that were working, blocked or unreadable when the dialog was made.
     pub attention_ids: Vec<String>,
     pub focus: Focus,
@@ -402,6 +404,13 @@ pub(crate) fn describe(verb: Verb, running: &Value, layout: &Value, requests: &V
         working,
         waiting,
         pending: running["pending_requests"].as_u64().unwrap_or(0) as usize,
+        request_ids: requests
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| r["type"] == "request")
+            .filter_map(|r| r["id"].as_str().map(str::to_owned))
+            .collect(),
         attention_ids: attention_ids(running),
         focus: Focus::Keep,
     }

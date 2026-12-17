@@ -410,6 +410,59 @@ fn stop_reopens_the_dialog_only_for_what_was_not_shown_and_never_when_an_agent_j
 }
 
 #[test]
+fn an_agent_that_needs_you_and_was_not_shown_reopens_the_dialog_by_itself() {
+    let (mut app, stops) = app_with(1, 0, None);
+    app.request_quit(quit::Verb::Close);
+    let shown = app.quit.clone().expect("dialog");
+    assert!(shown.attention_ids.is_empty() && shown.pending == 0);
+    app.call(
+        "agent.start",
+        json!({"name":"late","kind":"custom","argv":["/bin/sh","-c","exec sleep 600"]}),
+    );
+    app.call(
+        "agent.report",
+        json!({"agent":"late","state":"working","message":"x","seq":1}),
+    );
+    app.finish_quit(quit::Outcome::Stop);
+    assert_eq!(stops.load(Ordering::SeqCst), 0, "nothing was stopped");
+    let again = app.quit.as_ref().expect("shown again");
+    assert_eq!(again.attention_ids, vec!["late".to_owned()]);
+    assert_eq!(again.pending, 0, "the count alone did not change");
+}
+
+#[test]
+fn one_request_answered_and_another_arriving_still_reopens_the_dialog() {
+    let (mut app, stops) = app_with(1, 0, None);
+    let first = app.call(
+        "request.create",
+        json!({"kind":"approve","title":"First?","agent":"alpha"}),
+    );
+    app.request_quit(quit::Verb::Close);
+    let shown = app.quit.clone().expect("dialog");
+    assert_eq!(shown.request_ids.len(), 1);
+    app.call(
+        "request.answer",
+        json!({"id": first["id"], "approve": true}),
+    );
+    app.call(
+        "request.create",
+        json!({"kind":"approve","title":"Second?","agent":"beta"}),
+    );
+    app.finish_quit(quit::Outcome::Stop);
+    assert_eq!(
+        stops.load(Ordering::SeqCst),
+        0,
+        "the new request is shown first"
+    );
+    let again = app.quit.as_ref().expect("shown again");
+    assert_eq!(
+        again.pending, shown.pending,
+        "same count, different request"
+    );
+    assert_ne!(again.request_ids, shown.request_ids);
+}
+
+#[test]
 fn stop_with_an_unreadable_state_keeps_the_dialog_and_stops_nothing() {
     let (mut app, stops) = app_with_working_agent();
     app.request_quit(quit::Verb::Close);

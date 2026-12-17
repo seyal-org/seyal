@@ -1145,10 +1145,13 @@ impl App {
     }
 }
 
-/// Characters that never belong in a setting value: controls, and the invisible format
-/// characters that reorder or hide text (zero-width and bidirectional marks and overrides).
+/// Characters that never belong in a setting value: everything `text_safe` removes, and also
+/// the joiners, variation selectors and tag characters that names may carry but a typed value
+/// has no use for (they would make a value look different from what is stored).
 fn hidden_char(c: char) -> bool {
     super::text_safe::risky(c)
+        || matches!(c, '\u{180b}'..='\u{180d}' | '\u{180f}' | '\u{200c}' | '\u{200d}'
+            | '\u{fe00}'..='\u{fe0f}' | '\u{e0020}'..='\u{e007f}' | '\u{e0100}'..='\u{e01ef}')
 }
 
 /// The longest prefix of `text` that fits in `room` bytes, cut on a character boundary.
