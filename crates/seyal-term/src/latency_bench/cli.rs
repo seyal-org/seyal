@@ -3,7 +3,10 @@
 pub(crate) const USAGE: &str = "usage (every command must be started through Launch Services, so macOS charges
 the permissions to this app and not to the terminal that typed the command):
   open -W -n --stdout OUT --stderr ERR /path/seyal-latency-bench.app --args <command ...>; cat OUT ERR
-  (docs/perf-harness.md has a copy-pasteable `bench` shell function; use absolute paths)
+  (docs/perf-harness.md has a copy-pasteable `bench` shell function; run it from a shell in the
+  bench account's own desktop session, not su or ssh; put OUT and ERR in a mode-700 directory in
+  its home; path options must be absolute because the app starts with / as its directory;
+  Ctrl-C only ends `open`: run `stop`)
 
 commands:
   check
@@ -39,7 +42,9 @@ pub(crate) enum Launch {
 
 /// macOS charges Accessibility and Screen Recording to the "responsible process". A helper typed
 /// into a shell is charged to that shell's app; one started by Launch Services (`open`) has the
-/// launchd parent (pid 1) and is charged to itself. `request` and `run` need the latter; `check`
+/// launchd parent (pid 1) and is charged to itself. The test catches accidental shell starts only;
+/// it is not a guarantee (an orphaned shell-started process also has parent 1 and would still be
+/// charged to the terminal), so the owner must read the app name in the permission prompt. `request` and `run` need the latter; `check`
 /// and `stop` still work but `check` says whose state it reports.
 pub(crate) fn launch_policy(command: &Command, parent_pid: u32) -> Launch {
     let by_launchd = parent_pid == 1;
@@ -117,6 +122,19 @@ fn hex(flag: &str, value: Option<&String>, len: usize) -> Result<String, UsageEr
     }
 }
 
+/// A path option must be absolute: Launch Services starts the app with `/` as its directory, so
+/// a relative output path would only fail after the trials and lose the run.
+fn absolute(flag: &str, value: Option<&String>) -> Result<String, UsageError> {
+    let v = value.ok_or_else(|| usage(format!("{flag} needs a path")))?;
+    if v.starts_with('/') {
+        Ok(v.clone())
+    } else {
+        Err(usage(format!(
+            "{flag} needs an absolute path (the app starts with / as its directory), got {v}"
+        )))
+    }
+}
+
 fn number<T: std::str::FromStr>(flag: &str, value: Option<&String>) -> Result<T, UsageError> {
     value
         .ok_or_else(|| usage(format!("{flag} needs a value")))?
@@ -149,17 +167,11 @@ fn parse_run(rest: &[String]) -> Result<RunArgs, UsageError> {
     while let Some(flag) = it.next() {
         let value = it.next();
         match flag.as_str() {
-            "--seyal" => seyal = Some(value.ok_or_else(|| usage("--seyal needs a path"))?.clone()),
+            "--seyal" => seyal = Some(absolute(flag, value)?),
             "--seyal-sha256" => sha = Some(hex(flag, value, 64)?),
             "--seyal-commit" => commit = Some(hex(flag, value, 40)?),
-            "--out" => out = Some(value.ok_or_else(|| usage("--out needs a path"))?.clone()),
-            "--save-proof" => {
-                save_proof = Some(
-                    value
-                        .ok_or_else(|| usage("--save-proof needs a directory"))?
-                        .clone(),
-                )
-            }
+            "--out" => out = Some(absolute(flag, value)?),
+            "--save-proof" => save_proof = Some(absolute(flag, value)?),
             "--trials" => trials = number(flag, value)?,
             "--calibration" => calibration = number(flag, value)?,
             "--seed" => seed = number(flag, value)?,
@@ -204,7 +216,7 @@ mod tests {
 
     /// `run` with the mandatory options plus `extra`.
     fn run_with(extra: &[&str]) -> Result<Command, UsageError> {
-        let mut list = vec!["run", "--seyal", "s", "--seyal-sha256", SHA, "--out", "o"];
+        let mut list = vec!["run", "--seyal", "/s", "--seyal-sha256", SHA, "--out", "/o"];
         list.extend_from_slice(extra);
         parse(&args(&list))
     }
@@ -262,15 +274,48 @@ mod tests {
             "--seed",
             "9",
             "--save-proof",
-            "d",
+            "/d",
             "--seyal-commit",
             "ABCDEF1",
         ]) else {
             panic!("run did not parse");
         };
         assert_eq!((b.trials, b.calibration, b.seed), (5, 12, 9));
-        assert_eq!(b.save_proof.as_deref(), Some("d"));
+        assert_eq!(b.save_proof.as_deref(), Some("/d"));
         assert_eq!(b.seyal_commit.as_deref(), Some("abcdef1"));
+    }
+
+    #[test]
+    fn path_options_must_be_absolute() {
+        for (flag, relative) in [("--seyal", "s"), ("--out", "o"), ("--save-proof", "d")] {
+            let mut list = vec!["run", "--seyal", "/s", "--seyal-sha256", SHA, "--out", "/o"];
+            let position = list.iter().position(|a| *a == flag);
+            match position {
+                Some(i) => list[i + 1] = relative,
+                None => list.extend_from_slice(&[flag, relative]),
+            }
+            let Err(error) = parse(&args(&list)) else {
+                panic!("{flag} {relative} was accepted");
+            };
+            assert!(
+                error.0.contains(flag) && error.0.contains("absolute"),
+                "{error}"
+            );
+        }
+        assert!(
+            parse(&args(&[
+                "run",
+                "--seyal",
+                "/s",
+                "--seyal-sha256",
+                SHA,
+                "--out",
+                "/o",
+                "--save-proof",
+                "/d"
+            ]))
+            .is_ok()
+        );
     }
 
     #[test]
