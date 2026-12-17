@@ -314,6 +314,34 @@ pub fn keywords(spec: &ActionSpec) -> Vec<String> {
     k
 }
 
+/// What a string argument refers to, by its name, so a client can offer the right control: a
+/// live pane, tab, workspace or session to choose from, or a folder to pick. `None` is plain text.
+pub fn reference_kind(action: &str, name: &str) -> Option<&'static str> {
+    // `from` and `to` name an agent only where the action says so: `agent.rename {to}` is the new
+    // name, which is text.
+    const AGENT_ENDS: [(&str, &str); 7] = [
+        ("agent.handover", "from"),
+        ("agent.handover", "to"),
+        ("agent.mail_send", "from"),
+        ("agent.mail_send", "to"),
+        ("agent.mail_grant", "from"),
+        ("agent.start", "from"),
+        ("agent.start_preset", "from"),
+    ];
+    if matches!(name, "from" | "to") {
+        return AGENT_ENDS.contains(&(action, name)).then_some("agent");
+    }
+    match name {
+        "pane" | "anchor" => Some("pane"),
+        "tab" => Some("tab"),
+        "workspace" => Some("workspace"),
+        "session" => Some("session"),
+        "agent" => Some("agent"),
+        "cwd" | "folder" | "directory" | "root" => Some("folder"),
+        _ => None,
+    }
+}
+
 /// The full description of an action (what `actions.list` and the palette return).
 pub fn describe(spec: &ActionSpec, origin: &str) -> Value {
     json!({"name": spec.name, "id": spec.name, "title": title(spec.name),
@@ -322,7 +350,8 @@ pub fn describe(spec: &ActionSpec, origin: &str) -> Value {
         "scope": spec.scope, "permissions": [spec.scope], "origin": origin,
         "params": spec.params,
         "args": parse(spec.params).iter().map(|a| json!({"name": a.name, "required": a.required,
-            "type": a.ty.name(), "choices": a.choices})).collect::<Vec<_>>()})
+            "type": a.ty.name(), "choices": a.choices,
+            "kind": reference_kind(spec.name, &a.name)})).collect::<Vec<_>>()})
 }
 
 /// [`describe`] with the row's additive `presentation` object (omitting a description that is
@@ -375,6 +404,40 @@ pub fn rank(text: &str, query: &str) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn from_and_to_are_agents_only_where_the_action_says_so() {
+        // agent.rename's `to` is the new name: text, not a second agent picker.
+        assert_eq!(reference_kind("agent.rename", "to"), None);
+        assert_eq!(reference_kind("agent.rename", "agent"), Some("agent"));
+        for (action, name) in [
+            ("agent.handover", "from"),
+            ("agent.handover", "to"),
+            ("agent.mail_send", "to"),
+            ("agent.mail_grant", "from"),
+        ] {
+            assert_eq!(
+                reference_kind(action, name),
+                Some("agent"),
+                "{action} {name}"
+            );
+        }
+        // Every action's `from`/`to` that is not on the list is plain.
+        for spec in crate::runtime::ACTIONS.iter() {
+            for a in parse(spec.params) {
+                if matches!(a.name.as_str(), "from" | "to") {
+                    let kind = reference_kind(spec.name, &a.name);
+                    assert_eq!(
+                        kind.is_some(),
+                        spec.name.starts_with("agent.") && spec.name != "agent.rename",
+                        "{} {}",
+                        spec.name,
+                        a.name
+                    );
+                }
+            }
+        }
+    }
+
     use super::*;
 
     fn spec(params: &'static str) -> ActionSpec {

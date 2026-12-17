@@ -100,6 +100,10 @@ version = 1
 # Pinch gestures change the font size (true or false)
 # pinch_zoom = false
 
+[palette]
+# Keep advanced commands visible in the command palette between openings (true or false)
+# keep_advanced = false
+
 [agents]
 # Agents started with placement auto split the pane until the tab holds this many panes, then open a new tab (0: never open one for that reason) (whole number 0 to 64)
 # auto_tab_cap = 4

@@ -222,6 +222,12 @@ pub const DEFS: &[Def] = &[
         description: "Show the working directory in pane details",
     },
     Def {
+        key: "palette.keep_advanced",
+        kind: Kind::Bool,
+        default: || json!(false),
+        description: "Keep advanced commands visible in the command palette between openings",
+    },
+    Def {
         key: "ui.show_process",
         kind: Kind::Bool,
         default: || json!(true),

@@ -22,7 +22,7 @@ These eight listings can outgrow 512 KiB and accept pagination (F19, [upgrade](u
 
 Other listings have separate documented bounds, where verified: `session.list` 256 sessions; `job.list` 256 jobs; `token.list` 256 tokens; `schedule.list` 64; `compose.list` 64; `tool.list` 64; `resume.list` 128; `review.list` 256 comments; `market.list` 500 entries; `agent.view_list` 32; `task.draft_list` 32; `files.list` 500 rows; `settings.list` (one row per registered setting, 119 today: about 75 KB with `presentation:true`, inside the listing class; `offset?`/`limit?` take a page with no total, a short page is the last); `alert.list`, `capability.list`, `actions.search` and `work.search` take `limit`; `actions.list`, `theme.list` and `layout.template.list` are fixed registries (measured by `every_argumentless_read_action_reply_fits_its_class`). Also capped: `worktree.list` 200 (`MAX_LIST`), `secret.list` 64, `host.list` 64 (`MAX_PROFILES`); `layout.get` is bounded by tab and workspace names (128 bytes), pane titles (256 bytes) and the number of panes, which is the session cap (256): each tab and pane holds a live or restored session. The workspace count has no cap here (an empty workspace is small). Names and titles over those limits in an older layout file are shortened when it loads. Five lists have no verified hard cap or pagination: `checkpoint.list` (lists what git holds), `plugin.list`, `script.list`, `buffer.list` and `connection.list`.
 
-Adjusted from the provisional targets, with the measurement: metadata 256 -> 512 KiB because the registry's own documentation is big and grows with it: `capability.list` 350 KiB, `api.schema` 297 KiB, `actions.list` 311 KiB, 363 KiB with `presentation:true` (the palette's `presentation` is opt-in with `presentation:true` and `offset?`/`limit?` take a page; `actions.search` takes `limit` up to 100 and `offset`), `help` 144 KiB (the 256 KiB figure is kept for an event batch). `every_argumentless_read_action_reply_fits_its_class` calls the 84 read actions that need no argument and fails if one passes its class. `job.log` replies are cut at 48 KiB (`more: true`; resume with `after_seq`); `session.screen` (the JSON dump of a screen: 54 KiB at 80x24, 331 KiB at 200x60, 1.3 MiB at 400x120) is a screen-class reply, not control.
+Adjusted from the provisional targets, with the measurement: metadata 256 -> 512 KiB because the registry's own documentation is big and grows with it: `capability.list` 350 KiB, `api.schema` 297 KiB, `actions.list` 329 KiB, 381 KiB with `presentation:true` (the palette's `presentation` is opt-in with `presentation:true` and `offset?`/`limit?` take a page; `actions.search` takes `limit` up to 100 and `offset`), `help` 144 KiB (the 256 KiB figure is kept for an event batch). `every_argumentless_read_action_reply_fits_its_class` calls the 84 read actions that need no argument and fails if one passes its class. `job.log` replies are cut at 48 KiB (`more: true`; resume with `after_seq`); `session.screen` (the JSON dump of a screen: 54 KiB at 80x24, 331 KiB at 200x60, 1.3 MiB at 400x120) is a screen-class reply, not control.
 
 ## Measured payloads (bytes; n = samples; one sample means p50 = p95 = p99 = max)
 
@@ -30,7 +30,7 @@ Adjusted from the provisional targets, with the measurement: metadata 256 -> 512
 |---|---|---|---|---|---|---|
 | `core.info` | 20 | 1,926 | 1,926 | 1,926 | 1,926 | control |
 | `settings.get` (`ui.sidebar`; 711 bytes with `presentation:true`) | 20 | 416 | 416 | 416 | 416 | control |
-| `actions.list` | 5 | 318,504; 371,352 with presentation | | | | metadata |
+| `actions.list` | 5 | 336,623; 389,763 with presentation | | | | metadata |
 | `api.schema`, `help` | 3 each | 304,312; 147,289 | | | | metadata |
 | `capability.list` | 1 | 357,963 | | | | metadata |
 | `layout.get` (1, 12, 50 panes) | 3 | 6,033 | 24,508 | 24,508 | 24,508 | metadata |
@@ -101,7 +101,7 @@ Tests: `crates/seyal-core/tests/waits_cancel.rs`.
 cargo test --release -p seyal-core --test limits_stress -- --nocapture
 ```
 
-128 clients each ask for `actions.list` (about 311 KiB) four times and never read. With a 2 MiB byte budget: queued-bytes high water 2,074,932 (never above the budget), 128 replies refused for want of budget (typed `busy`), the 129th connection refused, peak RSS 4.9 -> 107 MiB (+102 MiB; macOS arm64). The RSS is not the queue: it is the parsed results of at most 32 concurrently served requests (each `actions.list` result is about 3 MiB as a value), which `max_inflight` bounds. Lower `max_inflight` to trade throughput for that figure.
+128 clients each ask for `actions.list` (about 329 KiB) four times and never read. With a 2 MiB byte budget: queued-bytes high water 2,074,932 (never above the budget), 128 replies refused for want of budget (typed `busy`), the 129th connection refused, peak RSS 4.9 -> 107 MiB (+102 MiB; macOS arm64). The RSS is not the queue: it is the parsed results of at most 32 concurrently served requests (each `actions.list` result is about 3 MiB as a value), which `max_inflight` bounds. Lower `max_inflight` to trade throughput for that figure.
 
 ## Not covered here
 

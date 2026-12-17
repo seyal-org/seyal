@@ -284,6 +284,7 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("agent.mail_send", "control frame"),
     ("agent.report", "control frame"),
     ("agent.start", "control frame"),
+    ("agent.start_preset", "control frame"),
     ("agent.delegate", "control frame"),
     ("agent.handover", "control frame"),
     ("request.create", "control frame"),

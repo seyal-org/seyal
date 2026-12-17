@@ -247,3 +247,25 @@ fn a_bad_visibility_is_an_error_not_an_empty_list() {
         .unwrap_err();
     assert_eq!(e.code, "invalid_params");
 }
+
+#[test]
+fn arguments_name_what_they_refer_to_per_action() {
+    let r = Runtime::new();
+    let all = ok(&r, "actions.list", json!({}));
+    let kind = |action: &str, arg: &str| -> Value {
+        all.as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == action)
+            .and_then(|a| a["args"].as_array())
+            .and_then(|args| args.iter().find(|x| x["name"] == arg))
+            .unwrap_or_else(|| panic!("{action} has no {arg}"))["kind"]
+            .clone()
+    };
+    // The new name of an agent is text, the agent being renamed is a picker.
+    assert!(kind("agent.rename", "to").is_null());
+    assert_eq!(kind("agent.rename", "agent"), "agent");
+    assert_eq!(kind("agent.handover", "to"), "agent");
+    assert_eq!(kind("agent.handover", "from"), "agent");
+    assert_eq!(kind("pane.split", "cwd"), "folder");
+}

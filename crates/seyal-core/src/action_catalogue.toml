@@ -5,10 +5,14 @@
 # verb-first title generated from the id.
 
 ["pane.split"]
+popular = true
 title = "Split Pane"
 description = "Open a new terminal beside the current pane."
 group = "Panes"
 visibility = "primary"
+preset = { dir = "right" }
+form = "run"
+variants = [{ title = "Split Pane Down", description = "Open a new terminal below the current pane.", preset = { dir = "down" } }]
 
 ["pane.split_auto"]
 title = "Split Pane Automatically"
@@ -21,6 +25,7 @@ title = "Close Pane"
 description = "Close this pane; you can reopen it for a few seconds."
 group = "Panes"
 visibility = "primary"
+form = "run"
 
 ["pane.close_others"]
 title = "Close Other Panes"
@@ -221,10 +226,12 @@ group = "Panes"
 visibility = "automation"
 
 ["tab.create"]
+popular = true
 title = "New Tab"
 description = "Open a new tab with a terminal."
 group = "Tabs"
 visibility = "primary"
+form = "run"
 
 ["tab.close"]
 title = "Close Tab"
@@ -401,6 +408,7 @@ group = "Layout"
 visibility = "advanced"
 
 ["session.find"]
+popular = true
 title = "Find in Terminal"
 description = "Search this pane's output."
 group = "Terminal"
@@ -491,6 +499,7 @@ group = "Data and Privacy"
 visibility = "advanced"
 
 ["agent.start"]
+popular = true
 title = "Start Agent…"
 description = "Run a coding agent in a new pane or tab."
 group = "Agents"
@@ -501,6 +510,7 @@ title = "Stop Agent"
 description = "End an agent and its pane's program."
 group = "Agents"
 visibility = "primary"
+form = "ask"
 
 ["agent.focus"]
 title = "Go to Agent"
@@ -513,6 +523,8 @@ title = "Hand Over to Another Agent…"
 description = "Give a task and notes to another agent."
 group = "Agents"
 visibility = "primary"
+form = "ask"
+require = ["to"]
 
 ["agent.interrupt"]
 title = "Interrupt Agent"

@@ -57,6 +57,10 @@ keywords = ["carve"]
 visibility = "advanced"
 ```
 
+`popular = true` in the catalogue marks the commands the empty palette suggests. The palette starts without advanced
+commands; "Show advanced" (Tab) lists them and turns off when the palette closes unless `palette.keep_advanced` is true.
+Parameter arguments carry a `kind` (`pane`, `tab`, `workspace`, `session`, `folder`) so a client can offer a picker.
+
 `actions.list` and `actions.search` return this as an additive `presentation` object (the row's `id` stays the
 automation name scripts use). `actions.search` also returns `shortcuts` from the live key table, `unavailable_code` with a reason
 (`needs_scope`, `needs_context`, `nothing_to_reopen`, `only_one_tab`, `only_one_pane`) and accepts

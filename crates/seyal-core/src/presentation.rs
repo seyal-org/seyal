@@ -40,6 +40,20 @@ pub(crate) struct Fields {
     group: Option<String>,
     visibility: Option<String>,
     keywords: Vec<String>,
+    popular: Option<bool>,
+    form: Option<String>,
+    fields: Vec<String>,
+    require: Vec<String>,
+    preset: Option<serde_json::Map<String, Value>>,
+    variants: Vec<Variant>,
+}
+
+/// A second palette row for the same action with some parameters decided ("Split Pane Down").
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Variant {
+    pub title: String,
+    pub description: String,
+    pub preset: serde_json::Map<String, Value>,
 }
 
 /// A fully resolved presentation.
@@ -50,10 +64,54 @@ pub struct Presentation {
     pub group: String,
     pub visibility: String,
     pub keywords: Vec<String>,
+    /// Offered as a starting point when the palette has no history to show.
+    pub popular: bool,
+    /// `run`: a client fills every reference from the current context and runs without asking;
+    /// `ask`: it shows a form. Absent: required parameters are asked, optional ones are not.
+    pub form: Option<String>,
+    /// Optional parameters worth asking, beyond the required ones.
+    pub fields: Vec<String>,
+    /// Parameters the form must ask although the registry marks them optional.
+    pub require: Vec<String>,
+    /// Parameter values this row decides (`dir = "right"` for Split Pane).
+    pub preset: Option<serde_json::Map<String, Value>>,
+    /// Extra rows for the same action with other values decided.
+    pub variants: Vec<Variant>,
     /// Position in the catalogue (unlisted actions sort after every listed one).
     pub order: usize,
     /// False when the action came from the generated fallback.
     pub listed: bool,
+}
+
+/// Parameter names of a TOML array (at most eight, each short).
+fn names(v: Option<&DeValue<'_>>) -> Vec<String> {
+    match v {
+        Some(DeValue::Array(a)) => a
+            .iter()
+            .filter_map(|n| match n.get_ref() {
+                DeValue::String(s) if !s.is_empty() && s.len() <= 40 => Some(s.to_string()),
+                _ => None,
+            })
+            .take(8)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// A table of scalar parameter values as JSON; anything else makes the whole value invalid.
+fn preset_of(v: &DeValue<'_>) -> Option<serde_json::Map<String, Value>> {
+    let DeValue::Table(t) = v else { return None };
+    let mut out = serde_json::Map::new();
+    for (k, v) in t.iter() {
+        let value = match v.get_ref() {
+            DeValue::String(s) => json!(s.as_ref()),
+            DeValue::Boolean(b) => json!(b),
+            DeValue::Integer(i) => json!(i.to_string().parse::<i64>().ok()?),
+            _ => return None,
+        };
+        out.insert(k.get_ref().as_ref().to_owned(), value);
+    }
+    (!out.is_empty() && out.len() <= 6).then_some(out)
 }
 
 fn entries_of(table: &DeTable<'_>) -> Vec<(String, Fields)> {
@@ -77,6 +135,37 @@ fn entries_of(table: &DeTable<'_>) -> Vec<(String, Fields)> {
                 .and_then(|v| text(v, 16))
                 .filter(|v| VISIBILITIES.contains(&v.as_str())),
             keywords: Vec::new(),
+            popular: match get("popular") {
+                Some(DeValue::Boolean(b)) => Some(*b),
+                _ => None,
+            },
+            form: get("form")
+                .and_then(|v| text(v, 8))
+                .filter(|v| matches!(v.as_str(), "run" | "ask")),
+            fields: names(get("fields")),
+            require: names(get("require")),
+            preset: get("preset").and_then(preset_of),
+            variants: match get("variants") {
+                Some(DeValue::Array(a)) => a
+                    .iter()
+                    .filter_map(|v| match v.get_ref() {
+                        DeValue::Table(t) => Some(Variant {
+                            title: match t.get("title")?.get_ref() {
+                                DeValue::String(s) if !s.trim().is_empty() => s.trim().to_owned(),
+                                _ => return None,
+                            },
+                            description: match t.get("description").map(|d| d.get_ref()) {
+                                Some(DeValue::String(s)) => s.trim().to_owned(),
+                                _ => String::new(),
+                            },
+                            preset: preset_of(t.get("preset")?.get_ref())?,
+                        }),
+                        _ => None,
+                    })
+                    .take(4)
+                    .collect(),
+                _ => Vec::new(),
+            },
         };
         if let Some(DeValue::Array(a)) = get("keywords") {
             f.keywords = a
@@ -192,6 +281,14 @@ fn title_case(s: &str) -> String {
         .join(" ")
 }
 
+/// The user's list when they gave one, else the shipped one.
+fn layered<T: Clone>(own: Option<&Vec<T>>, base: Option<&Vec<T>>) -> Vec<T> {
+    own.filter(|v| !v.is_empty())
+        .or(base)
+        .cloned()
+        .unwrap_or_default()
+}
+
 /// Combines the layers for `spec`. `user` is the user's override table.
 pub(crate) fn resolve(spec: &ActionSpec, user: &BTreeMap<String, Fields>) -> Presentation {
     let listed = DEFAULT.by_id.get(spec.name);
@@ -234,6 +331,19 @@ pub(crate) fn resolve(spec: &ActionSpec, user: &BTreeMap<String, Fields>) -> Pre
             fallback_visibility.to_owned(),
         ),
         keywords,
+        popular: u
+            .and_then(|f| f.popular)
+            .or_else(|| base.and_then(|f| f.popular))
+            .unwrap_or(false),
+        form: u
+            .and_then(|f| f.form.clone())
+            .or_else(|| base.and_then(|f| f.form.clone())),
+        fields: layered(u.map(|f| &f.fields), base.map(|f| &f.fields)),
+        require: layered(u.map(|f| &f.require), base.map(|f| &f.require)),
+        preset: u
+            .and_then(|f| f.preset.clone())
+            .or_else(|| base.and_then(|f| f.preset.clone())),
+        variants: layered(u.map(|f| &f.variants), base.map(|f| &f.variants)),
         order,
         listed: base.is_some(),
     }
@@ -248,6 +358,12 @@ pub fn for_plugin(name: &str, description: &str) -> Presentation {
         group: "Plugins".into(),
         visibility: "advanced".into(),
         keywords: Vec::new(),
+        popular: false,
+        form: None,
+        fields: Vec::new(),
+        require: Vec::new(),
+        preset: None,
+        variants: Vec::new(),
         order: usize::MAX,
         listed: false,
     }
@@ -329,6 +445,29 @@ impl Presentation {
         }
         if !self.keywords.is_empty() {
             v["keywords"] = json!(self.keywords);
+        }
+        if self.popular {
+            v["popular"] = json!(true);
+        }
+        if let Some(form) = &self.form {
+            v["form"] = json!(form);
+        }
+        if !self.fields.is_empty() {
+            v["fields"] = json!(self.fields);
+        }
+        if !self.require.is_empty() {
+            v["require"] = json!(self.require);
+        }
+        if let Some(preset) = &self.preset {
+            v["preset"] = json!(preset);
+        }
+        if !self.variants.is_empty() {
+            v["variants"] = json!(
+                self.variants
+                    .iter()
+                    .map(|x| json!({"title": x.title, "description": x.description, "preset": x.preset}))
+                    .collect::<Vec<_>>()
+            );
         }
         v
     }
