@@ -65,7 +65,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "settings.list",
-        description: "Settings with value, default, type, section, scope (client or shared) and whether changed; search by text, filter by section, scope or changed",
+        description: "Settings with value, default, type, section, scope (client or shared), whether changed and a presentation object (window section, label, help, control kind, option labels, unit, group, consent) for clients that draw settings; search by text, filter by section, scope or changed",
         scope: "read",
         params: "{query?, section?, scope?:client|shared, changed?, client?}",
     },

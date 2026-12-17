@@ -43,6 +43,10 @@ const CONSENT_KEYS: [&str; 10] = [
     "timeline.max_age_mins",
 ];
 
+pub(crate) fn is_consent_key(key: &str) -> bool {
+    CONSENT_KEYS.contains(&key)
+}
+
 /// Refuses a consent key to a caller without `approve`.
 pub(crate) fn require_consent(key: &str) -> Result<(), crate::proto::ErrorBody> {
     if CONSENT_KEYS.contains(&key) && !crate::access::current().has("approve") {
@@ -995,7 +999,7 @@ fn row(d: &Def, s: &Settings, client: Option<&str>) -> Value {
     let (value, source) = s.get_for(d.key, client).unwrap_or((json!(null), "default"));
     let section = d.key.split('.').next().unwrap_or("");
     json!({"key": d.key, "value": value, "default": (d.default)(), "description": d.description,
-        "section": section, "scope": scope_of(d.key), "source": source, "portable": scope_of(d.key) == "client",
+        "section": section, "presentation": crate::settings_meta::presentation(d), "scope": scope_of(d.key), "source": source, "portable": scope_of(d.key) == "client",
         "changed": value != (d.default)(), "deep_link": format!("settings:{}", d.key),
         "type": match d.kind { Kind::Bool => json!("bool"), Kind::Int(a, b) => json!({"int": [a, b]}), Kind::Text | Kind::Color | Kind::ColorPalette => json!("text"), Kind::Choice(c) => json!({"choice": c}) }})
 }
@@ -1057,9 +1061,13 @@ impl Runtime {
                     .filter(|d| q.scope.as_deref().is_none_or(|x| scope_of(d.key) == x))
                     .filter_map(|d| {
                         let query = q.query.as_deref().unwrap_or("");
-                        let rank = crate::schema::rank(d.key, query).or_else(|| {
-                            crate::schema::rank(d.description, query).map(|r| r + 20)
-                        })?;
+                        let (label, help) = crate::settings_meta::search_text(d);
+                        let rank = crate::schema::rank(d.key, query)
+                            .or_else(|| crate::schema::rank(&label, query).map(|r| r + 5))
+                            .or_else(|| crate::schema::rank(help, query).map(|r| r + 20))
+                            .or_else(|| {
+                                crate::schema::rank(d.description, query).map(|r| r + 20)
+                            })?;
                         let v = row(d, &s, q.client.as_deref());
                         (!q.changed || v["changed"] == true).then_some((rank, v))
                     })

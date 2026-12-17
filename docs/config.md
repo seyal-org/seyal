@@ -6,6 +6,10 @@
 A bad entry is reported (line, field, message) and its default stays; a syntax error applies nothing and keeps the
 last good settings. The runtime polls the file every 2 s; "Reload configuration" in the palette (`config.reload`) is explicit.
 
+Each `settings.list` / `settings.get` row also has a `presentation` object (section, label, help,
+control kind, option labels, unit, group, `consent`) from `settings_meta.rs`, so any client draws the same
+settings window. A setting with no entry there appears in Advanced with its registry description as help.
+
 `seyal-term --ctl config init | check | print [--changed] | path | reload` (`check` exits 1 on problems; init/check/path
 work with no app running). Actions: `config.init/check/print/path/issues/reload`. Term shows the first problem as a note.
 

@@ -1,0 +1,411 @@
+//! Presentation metadata for the settings registry: which section a setting belongs to, its label,
+//! plain help text, the control that edits it and labels for its options. It is additive data for
+//! `settings.list` and `settings.get` so every client (the Term settings window, a web or mobile
+//! client, an agent) draws the same sections and wording. `settings::DEFS` stays the one list of
+//! settings; a setting with no entry here lands in Advanced with a label made from its key and its
+//! registry description as help, so a new setting is visible without touching this file.
+
+use serde_json::{Value, json};
+
+use crate::settings::{Def, Kind};
+
+/// How a client edits a setting.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Control {
+    Toggle,
+    Segmented,
+    Select,
+    Stepper,
+    Swatch,
+    Font,
+    Text,
+}
+
+impl Control {
+    fn name(self) -> &'static str {
+        match self {
+            Control::Toggle => "toggle",
+            Control::Segmented => "segmented",
+            Control::Select => "select",
+            Control::Stepper => "stepper",
+            Control::Swatch => "swatch",
+            Control::Font => "font",
+            Control::Text => "text",
+        }
+    }
+}
+
+/// Sections in window order: (id, label). `advanced` collects every unmapped setting.
+pub(crate) const SECTIONS: &[(&str, &str)] = &[
+    ("appearance", "Appearance"),
+    ("terminal", "Terminal"),
+    ("workspaces", "Workspaces & tabs"),
+    ("agents", "Agents & attention"),
+    ("notifications", "Notifications"),
+    ("privacy", "Privacy & recording"),
+    ("keyboard", "Keyboard"),
+    ("advanced", "Advanced"),
+];
+
+/// Settings shown together as one row: (id, label, help).
+pub(crate) const GROUPS: &[(&str, &str, &str)] = &[
+    (
+        "status_colours",
+        "Status colours",
+        "Working, needs you, done, failed and idle. Each also has a word and a shape, so colour is never the only signal.",
+    ),
+    (
+        "terminal_font",
+        "Terminal font",
+        "The font and size used inside every pane. Needs a monospaced font.",
+    ),
+];
+
+struct Meta {
+    key: &'static str,
+    section: &'static str,
+    label: &'static str,
+    help: &'static str,
+    /// `None`: derived from the setting's type.
+    control: Option<Control>,
+    /// `(value, label)`; empty: every choice is labelled from its value.
+    options: &'static [(&'static str, &'static str)],
+    unit: &'static str,
+    group: &'static str,
+}
+
+const fn m(
+    key: &'static str,
+    section: &'static str,
+    label: &'static str,
+    help: &'static str,
+) -> Meta {
+    Meta {
+        key,
+        section,
+        label,
+        help,
+        control: None,
+        options: &[],
+        unit: "",
+        group: "",
+    }
+}
+
+impl Meta {
+    const fn c(mut self, c: Control) -> Self {
+        self.control = Some(c);
+        self
+    }
+    const fn o(mut self, o: &'static [(&'static str, &'static str)]) -> Self {
+        self.options = o;
+        self
+    }
+    const fn u(mut self, u: &'static str) -> Self {
+        self.unit = u;
+        self
+    }
+    const fn g(mut self, g: &'static str) -> Self {
+        self.group = g;
+        self
+    }
+}
+
+const APPEARANCE: &[(&str, &str)] = &[("system", "System"), ("light", "Light"), ("dark", "Dark")];
+const LIGHT_PALETTE: &[(&str, &str)] = &[("light", "Default"), ("sand", "Sand")];
+const DARK_PALETTE: &[(&str, &str)] = &[("graphite", "Graphite"), ("aurora", "Aurora")];
+const SIGNALS: &[(&str, &str)] = &[
+    ("classic", "Classic"),
+    ("quiet", "Quiet"),
+    ("full", "Full"),
+];
+const HISTORY_AGE: &[(&str, &str)] = &[
+    ("15", "15 minutes"),
+    ("60", "1 hour"),
+    ("360", "6 hours"),
+    ("1440", "24 hours"),
+];
+const THEME: &[(&str, &str)] = &[
+    ("auto", "Follow my terminal config or the system"),
+    ("dark", "Dark"),
+    ("light", "Light"),
+    ("shell", "Terminal engine defaults"),
+];
+const CHANNEL: &[(&str, &str)] = &[
+    ("in_app", "In the app"),
+    ("system", "System notification"),
+    ("outer", "Outer terminal"),
+    ("off", "Off"),
+];
+const SIDEBAR_MODE: &[(&str, &str)] = &[
+    ("workspaces", "Workspaces"),
+    ("tabs", "Tabs"),
+    ("panes", "Panes"),
+];
+
+/// Settings with presentation. Order within a section is table order.
+const META: &[Meta] = &[
+    // Appearance
+    m("ui.appearance", "appearance", "Appearance", "Follow the system, or always use light or dark chrome. The terminal palette is chosen separately.").o(APPEARANCE),
+    m("ui.light_palette", "appearance", "Light palette", "Colours for the sidebar, tabs and pane headers in light appearance.").o(LIGHT_PALETTE),
+    m("ui.dark_palette", "appearance", "Dark palette", "Colours for the sidebar, tabs and pane headers in dark appearance.").o(DARK_PALETTE),
+    m("ui.accent", "appearance", "Accent colour", "Highlight colour for selection and focus. Empty uses the palette's own accent."),
+    m("ui.workspace_colors", "appearance", "Workspace colours", "Used on tab stripes, focus outlines and the sidebar only. Status colours never use these."),
+    m("ui.status_working", "appearance", "Working", "Colour for verified agent activity.").g("status_colours"),
+    m("ui.status_waiting", "appearance", "Needs you", "Colour for an agent waiting for input or approval.").g("status_colours"),
+    m("ui.status_running", "appearance", "Done", "Colour for a running command or a successful finish.").g("status_colours"),
+    m("ui.status_failed", "appearance", "Failed", "Colour for a verified failure.").g("status_colours"),
+    m("ui.status_idle", "appearance", "Idle", "Colour for a verified idle agent.").g("status_colours"),
+    m("ui.text_size", "appearance", "Interface text size", "Size of sidebar, tabs and dialogs. Does not change terminal text.").u("pt"),
+    m("term.font_family", "appearance", "Terminal font", "The font used inside every pane. Needs a monospaced font.").c(Control::Font).g("terminal_font"),
+    m("term.font_size", "appearance", "Terminal font size", "Size of terminal text.").u("pt").g("terminal_font"),
+    m("ui.pane_header", "appearance", "Pane header detail", "How much each pane header shows."),
+    m("ui.border_width", "appearance", "Border width", "Thickness of pane and sidebar borders.").u("pt"),
+    m("ui.corner_radius", "appearance", "Control corner radius", "Roundness of selections and controls.").u("pt"),
+    m("ui.pane_radius", "appearance", "Pane corner radius", "Roundness of pane corners.").u("pt"),
+    m("term.animations", "appearance", "Animations", "Animate panes and popovers."),
+    m("term.reduced_motion", "appearance", "Reduce motion", "Turn animations off. Seyal also follows the system setting."),
+    // Terminal
+    m("term.theme", "terminal", "Terminal colours", "Which colours the terminal uses, independent of the window appearance.").o(THEME).c(Control::Select),
+    m("term.font_style", "terminal", "Font style", "Normal or italic terminal text."),
+    m("term.font_ligatures", "terminal", "Ligatures", "Join characters such as -> into one symbol when the font supports it."),
+    m("term.line_height", "terminal", "Line height", "Row height as a percentage of the font's own.").u("%"),
+    m("term.cursor_style", "terminal", "Cursor shape", "Shape of the text cursor."),
+    m("term.cursor_blink", "terminal", "Blinking cursor", "Blink the text cursor."),
+    m("term.copy_on_release", "terminal", "Copy on select", "Copy the selection to the clipboard as soon as you release the pointer."),
+    m("term.paste_warning", "terminal", "Warn before risky paste", "Ask before pasting several lines or control characters.").o(&[("unsafe", "When risky"), ("never", "Never")]),
+    m("terminal.click_to_move_cursor", "terminal", "Click to move the cursor", "A plain click on the shell's command line moves the text cursor there."),
+    m("terminal.shell_integration", "terminal", "Shell integration", "Let zsh, bash and fish report prompts and command results. Needed for command status."),
+    m("terminal.image_paste", "terminal", "Paste images", "How an image on the clipboard is pasted into a pane.").c(Control::Select),
+    m("shell.program", "terminal", "Shell", "Program to start in new panes. Empty uses your login shell."),
+    // Workspaces & tabs
+    m("ui.sidebar", "workspaces", "Sidebar", "Show the workspace sidebar in full, as icons, or hide it."),
+    m("ui.sidebar_mode", "workspaces", "Sidebar depth", "What the sidebar lists under each workspace.").o(SIDEBAR_MODE),
+    m("ui.sidebar_width", "workspaces", "Sidebar width", "Width of the expanded sidebar.").u("cells"),
+    m("ui.sidebar_padding", "workspaces", "Sidebar padding", "Space at the sides of the sidebar rows.").u("pt"),
+    m("ui.sidebar_spacing", "workspaces", "Sidebar row spacing", "Space between sidebar rows.").u("pt"),
+    m("ui.right_panel", "workspaces", "Right panel", "Changed files and diff, or the folder, for the focused pane. Auto shows it while the pane has an agent or its repository has changes."),
+    m("ui.show_pane_header", "workspaces", "Show pane headers", "Show each pane's header and its controls."),
+    m("ui.show_pane_cwd", "workspaces", "Show folder in pane details", "Show the working directory in pane details."),
+    m("ui.show_process", "workspaces", "Show running program", "Show the name of the program running in a pane."),
+    m("ui.show_process_icon", "workspaces", "Show program icon", "Show an icon beside the program name."),
+    m("ui.show_pane_status", "workspaces", "Show agent status", "Show verified agent status in pane headers."),
+    m("ui.pane_padding", "workspaces", "Pane padding", "Space between a pane's edge and its text.").u("pt"),
+    m("ui.pane_gap", "workspaces", "Pane gap", "Space between split panes.").u("pt"),
+    m("ui.window_inset", "workspaces", "Window margin", "Margin around the panes so rounded window corners do not clip them. 0 turns it off.").u("pt"),
+    m("mux.last_tab_behavior", "workspaces", "When the last tab closes", "Keep an empty workspace, or end its session.").o(&[("keep_empty", "Keep it empty"), ("close_session", "Close the session")]),
+    m("mux.undo_close_secs", "workspaces", "Undo close for", "How long a closed pane's session is kept so you can reopen it.").u("s"),
+    m("mux.zoom_focus", "workspaces", "Focus while zoomed", "What focusing another pane does while one is zoomed.").c(Control::Select),
+    m("mux.cwd_inherit", "workspaces", "New pane folder", "Where a new split or tab starts: your shell's default, or the folder of the pane it came from.").o(&[("none", "Shell default"), ("source", "Same as the source pane")]),
+    m("layout.autobalance", "workspaces", "Keep splits even", "Share space equally after a split, close or move."),
+    m("confirm.pane", "workspaces", "Ask before closing a pane", "Ask before closing an idle pane."),
+    m("confirm.tab", "workspaces", "Ask before closing a tab", "Ask before closing an idle tab."),
+    m("confirm.workspace", "workspaces", "Ask before closing a workspace", "Ask before closing an idle workspace."),
+    m("ui.swipe", "workspaces", "Trackpad swipe", "What a horizontal swipe does.").o(&[("off", "Nothing"), ("sidebar", "Toggle sidebar"), ("tabs", "Switch tabs")]),
+    m("ui.pinch_zoom", "workspaces", "Pinch to zoom text", "Pinch gestures change the terminal font size."),
+    m("term.focus_follows_pointer", "workspaces", "Focus follows pointer", "Focus the pane under the pointer when it moves."),
+    // Agents & attention
+    m("ui.pane_signals", "agents", "Pane signals", "How a pane shows that an agent needs you or failed. Classic: header status only. Quiet: also marks the pane. Full: adds a ring and motion while the window is focused.").o(SIGNALS),
+    m("agents.autodetect", "agents", "Detect agents automatically", "Notice agents you start in a pane by the program's name."),
+    m("agents.auto_tab_cap", "agents", "Panes per tab for new agents", "New agents split the pane until the tab holds this many, then open a tab. 0 never opens one for that reason."),
+    m("agents.auto_scheme", "agents", "Where new agents split", "Split the longer side of the focused pane, or follow the tab's own scheme.").o(&[("longest_side", "Longer side"), ("tab", "Tab scheme")]),
+    m("agents.spawn_max_children", "agents", "Panes an agent may start", "Most panes a tool inside a pane may start below it. More needs your approval."),
+    m("agents.spawn_max_depth", "agents", "Agent nesting depth", "Deepest spawn tree a tool may create. Deeper needs your approval."),
+    m("agent.human_grace_secs", "agents", "Wait after you type", "Automation waits this long after you last typed.").u("s"),
+    m("integrations.auto_register", "agents", "Register with agent tools", "On start, register Seyal's tool server with the agent command-line tools you have installed."),
+    // Notifications
+    m("notify.channel", "notifications", "Where alerts appear", "For agents that finished or need you.").o(CHANNEL).c(Control::Select),
+    m("notify.position", "notifications", "In-app alert corner", "Corner where in-app alerts appear.").o(&[("top_right", "Top right"), ("top_left", "Top left"), ("bottom_right", "Bottom right"), ("bottom_left", "Bottom left")]).c(Control::Select),
+    m("notify.delay_ms", "notifications", "Alert delay", "Wait before showing an alert. It is dropped if you saw the pane meanwhile.").u("ms"),
+    m("notify.sound_done", "notifications", "Sound when an agent finishes", "Sound name. Empty is silent."),
+    m("notify.sound_request", "notifications", "Sound when an agent needs you", "Sound name. Empty is silent."),
+    m("notify.subagents", "notifications", "Sub-agent alerts", "Whether sub-agents raise their own alerts.").o(&[("suppress", "Hide"), ("show", "Show")]),
+    m("term.bell", "notifications", "Terminal bell", "How a bell from a program is announced.").c(Control::Select),
+    // Privacy & recording
+    m("timeline.snapshots", "privacy", "Screen history", "Keep masked pictures of pane screens in memory so you and agents can look back. They are never written to disk and are gone after a restart."),
+    m("timeline.states", "privacy", "Record state changes", "Remember each pane's working, needs you, failed, done and idle changes. No screen content."),
+    m("timeline.scope", "privacy", "Panes to record", "Record panes that have an agent, or every pane.").o(&[("agents", "Agent panes"), ("all", "Every pane")]),
+    m("timeline.max_age_mins", "privacy", "Keep history for", "Older state changes and screens are deleted automatically.").o(HISTORY_AGE).u("minutes").c(Control::Select),
+    m("update.auto_check", "privacy", "Check for updates", "Once a day, ask the release address whether a newer Seyal exists. It sends nothing else."),
+    m("mcp.grant", "privacy", "Let agents use Seyal's tools", "Allow the tool server to offer agents Seyal's actions. Off, agents cannot drive Seyal."),
+    m("clipboard.remote_write", "privacy", "Let remote programs set the clipboard", "Allow clipboard writes that come from a remote host."),
+    // Keyboard
+    m("keys.prefix", "keyboard", "Sequence prefix", "Chord that starts a key sequence. Separate several with commas."),
+    m("keys.sequence_timeout_ms", "keyboard", "Sequence timeout", "How long a started sequence waits for its next key.").u("ms"),
+    m("keys.repeat_ms", "keyboard", "Repeat window", "How long a repeatable binding stays armed after it ran. 0 never repeats.").u("ms"),
+];
+
+fn meta(key: &str) -> Option<&'static Meta> {
+    META.iter().find(|x| x.key == key)
+}
+
+/// Sentence-case label made from a key's last segment, for settings with no entry.
+fn derived_label(key: &str) -> String {
+    let tail = key.rsplit('.').next().unwrap_or(key).replace('_', " ");
+    let mut c = tail.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+fn value_label(value: &str) -> String {
+    derived_label(value)
+}
+
+fn control_for(d: &Def, m: Option<&Meta>) -> Control {
+    if let Some(c) = m.and_then(|m| m.control) {
+        return c;
+    }
+    match d.kind {
+        Kind::Bool => Control::Toggle,
+        Kind::Choice(c) if c.len() <= 4 => Control::Segmented,
+        Kind::Choice(_) => Control::Select,
+        Kind::Int(..) => Control::Stepper,
+        Kind::Color | Kind::ColorPalette => Control::Swatch,
+        Kind::Text => Control::Text,
+    }
+}
+
+fn options_for(d: &Def, m: Option<&Meta>) -> Vec<Value> {
+    let given = m.map(|m| m.options).unwrap_or(&[]);
+    if !given.is_empty() {
+        return given
+            .iter()
+            .map(|(v, l)| match d.kind {
+                Kind::Int(..) => json!({"value": v.parse::<i64>().unwrap_or_default(), "label": l}),
+                _ => json!({"value": v, "label": l}),
+            })
+            .collect();
+    }
+    match d.kind {
+        Kind::Choice(c) => c
+            .iter()
+            .map(|v| json!({"value": v, "label": value_label(v)}))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The additive `presentation` object of a settings row.
+pub(crate) fn presentation(d: &Def) -> Value {
+    let m = meta(d.key);
+    let section = m.map_or("advanced", |m| m.section);
+    let order = META.iter().position(|x| x.key == d.key);
+    let (section_label, section_order) = SECTIONS
+        .iter()
+        .enumerate()
+        .find(|(_, (id, _))| *id == section)
+        .map_or(("Advanced", SECTIONS.len() - 1), |(i, (_, l))| (*l, i));
+    let group = m
+        .map(|m| m.group)
+        .filter(|g| !g.is_empty())
+        .and_then(|g| GROUPS.iter().find(|(id, ..)| *id == g));
+    json!({
+        "section": section,
+        "section_label": section_label,
+        "section_order": section_order,
+        "order": order.unwrap_or(META.len()),
+        "label": m.map_or_else(|| derived_label(d.key), |m| m.label.to_string()),
+        "help": m.map_or(d.description, |m| m.help),
+        "control": control_for(d, m).name(),
+        "options": options_for(d, m),
+        "unit": m.map_or("", |m| m.unit),
+        "group": group.map(|(id, label, help)| json!({"id": id, "label": label, "help": help})),
+        "consent": crate::settings::is_consent_key(d.key),
+    })
+}
+
+/// Free text a search should match besides the key: label and help.
+pub(crate) fn search_text(d: &Def) -> (String, &'static str) {
+    let m = meta(d.key);
+    (
+        m.map_or_else(|| derived_label(d.key), |m| m.label.to_string()),
+        m.map_or(d.description, |m| m.help),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::DEFS;
+
+    #[test]
+    fn every_setting_has_a_label_and_plain_help() {
+        for d in DEFS {
+            let p = presentation(d);
+            let help = p["help"].as_str().unwrap();
+            assert!(
+                help.len() >= 12,
+                "{} needs help text: add a description to DEFS or an entry to META",
+                d.key
+            );
+            assert!(!p["label"].as_str().unwrap().is_empty(), "{}", d.key);
+        }
+    }
+
+    #[test]
+    fn entries_match_the_registry() {
+        let mut seen = std::collections::BTreeSet::new();
+        for e in META {
+            assert!(seen.insert(e.key), "{} is listed twice", e.key);
+            let d = DEFS
+                .iter()
+                .find(|d| d.key == e.key)
+                .unwrap_or_else(|| panic!("META lists unknown setting {}", e.key));
+            assert!(
+                SECTIONS.iter().any(|(id, _)| *id == e.section && *id != "advanced"),
+                "{} uses unknown section {}",
+                e.key,
+                e.section
+            );
+            assert!(e.help.len() >= 12, "{} needs help text", e.key);
+            assert!(!e.label.is_empty(), "{}", e.key);
+            let control = control_for(d, Some(e));
+            let fits = match d.kind {
+                Kind::Bool => control == Control::Toggle,
+                Kind::Choice(_) => matches!(control, Control::Segmented | Control::Select),
+                Kind::Int(..) => matches!(control, Control::Stepper | Control::Select),
+                Kind::Color | Kind::ColorPalette => control == Control::Swatch,
+                Kind::Text => matches!(control, Control::Text | Control::Font),
+            };
+            assert!(fits, "{}: control {control:?} does not fit its type", e.key);
+            if !e.group.is_empty() {
+                assert!(GROUPS.iter().any(|(id, ..)| *id == e.group), "{}", e.key);
+            }
+            // Option values are exactly the choices the registry accepts.
+            match d.kind {
+                Kind::Choice(c) if !e.options.is_empty() => {
+                    let given: Vec<&str> = e.options.iter().map(|o| o.0).collect();
+                    assert_eq!(given, c.to_vec(), "{} option values", e.key);
+                }
+                Kind::Int(lo, hi) => {
+                    for (v, _) in e.options {
+                        let n: i64 = v.parse().unwrap();
+                        assert!((lo..=hi).contains(&n), "{} option {v}", e.key);
+                    }
+                }
+                _ if !e.options.is_empty() => panic!("{} cannot have options", e.key),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn unmapped_settings_fall_into_advanced() {
+        let d = DEFS.iter().find(|d| d.key == "term.scrollback_bytes").unwrap();
+        let p = presentation(d);
+        assert_eq!(p["section"], "advanced");
+        assert_eq!(p["label"], "Scrollback bytes");
+        assert_eq!(p["help"], d.description);
+    }
+
+    #[test]
+    fn choice_options_cover_every_choice() {
+        for d in DEFS {
+            if let Kind::Choice(c) = d.kind {
+                let o = options_for(d, meta(d.key));
+                assert_eq!(o.len(), c.len(), "{}", d.key);
+            }
+        }
+    }
+}

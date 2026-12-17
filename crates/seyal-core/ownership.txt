@@ -52,6 +52,7 @@ panel_api.rs workspace
 panel_api workspace
 keyactions.rs workspace
 settings.rs workspace
+settings_meta.rs workspace
 themes.rs workspace
 userconfig.rs workspace
 userconfig_edit.rs workspace
