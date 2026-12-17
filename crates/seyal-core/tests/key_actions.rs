@@ -252,3 +252,241 @@ fn foreground_names_the_program_in_front_of_the_shell() {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
+
+#[test]
+fn running_lists_programs_idle_shells_and_the_notice_is_claimed_once() {
+    let rt = Runtime::new();
+    let (tab, a, _b) = two_panes(&rt);
+    // Each shell becomes `sleep` a moment after it starts.
+    wait_until("both shells never became sleep", || {
+        rt.call("session.running", json!({})).unwrap()["items"]
+            .as_array()
+            .is_some_and(|i| i.len() == 2 && i.iter().all(|x| x["name"] == "sleep"))
+    });
+    let all = rt.call("session.running", json!({})).unwrap();
+    let items = all["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{all}");
+    assert!(
+        items
+            .iter()
+            .all(|i| i["kind"] == "program" && i["name"] == "sleep" && i["tab"] == tab.as_str())
+    );
+    assert!(items.iter().any(|i| i["pane"] == a.as_str()));
+    assert_eq!(all["idle_shells"], 0);
+    assert_eq!(all["pending_requests"], 0);
+    assert!(
+        rt.call("session.running", json!({"x": 1})).is_err(),
+        "unknown parameters are refused"
+    );
+
+    // A login shell with nothing in front of it is an idle shell, not an item.
+    let idle = Runtime::new();
+    let ws = idle
+        .call("workspace.create", json!({"name":"idle"}))
+        .unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    idle.call("tab.create", json!({"workspace":ws})).unwrap();
+    // A pane started as an interactive shell with explicit arguments is a shell too.
+    idle.call(
+        "tab.create",
+        json!({"workspace":ws,"argv":["/bin/sh","-i"]}),
+    )
+    .unwrap();
+    // A shell's own start-up scripts may still be running for a moment.
+    wait_until("the shells never settled at their prompts", || {
+        let v = idle.call("session.running", json!({})).unwrap();
+        v["items"].as_array().is_some_and(Vec::is_empty) && v["idle_shells"] == 2
+    });
+
+    // Without a state directory the notice is never remembered.
+    let n = |rt: &std::sync::Arc<Runtime>| rt.call("notice.claim", json!({"notice":"background"}));
+    assert_eq!(n(&rt).unwrap()["first"], true);
+    assert_eq!(n(&rt).unwrap()["first"], true);
+    assert!(rt.call("notice.claim", json!({"notice":"../x"})).is_err());
+}
+
+#[test]
+fn a_notice_is_claimed_once_across_restarts_of_the_same_state() {
+    let dir = common::unique_dir("notice-once");
+    let file = dir.join("terminal-runtime.json");
+    let claim = || {
+        let rt = Runtime::with_state(Some(file.clone()));
+        rt.call("notice.claim", json!({"notice":"background"}))
+            .unwrap()
+    };
+    assert_eq!(claim()["first"], true);
+    assert_eq!(claim()["first"], false);
+    assert!(dir.join("notices").join("background").exists());
+}
+
+#[test]
+fn quit_behavior_defaults_to_ask_and_takes_only_its_choices() {
+    let rt = Runtime::new();
+    let get = || {
+        rt.call("settings.get", json!({"key":"quit.behavior"}))
+            .unwrap()["value"]
+            .clone()
+    };
+    assert_eq!(get(), "ask");
+    for choice in ["keep", "stop", "ask"] {
+        rt.call(
+            "settings.set",
+            json!({"key":"quit.behavior","value":choice}),
+        )
+        .unwrap();
+        assert_eq!(get(), choice);
+    }
+    assert!(
+        rt.call(
+            "settings.set",
+            json!({"key":"quit.behavior","value":"always"})
+        )
+        .is_err()
+    );
+}
+
+fn wait_until(what: &str, mut ready: impl FnMut() -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !ready() {
+        assert!(std::time::Instant::now() < end, "{what}");
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+}
+
+fn new_tab(rt: &std::sync::Arc<Runtime>, argv: serde_json::Value) -> (String, String) {
+    let ws = rt.call("workspace.create", json!({"name":"w"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tab = rt
+        .call("tab.create", json!({"workspace":ws,"argv":argv}))
+        .unwrap();
+    (
+        tab["pane"].as_str().unwrap().to_owned(),
+        tab["session"].as_str().unwrap().to_owned(),
+    )
+}
+
+#[test]
+fn a_pane_started_with_its_own_command_is_running_even_when_that_command_is_a_shell() {
+    for argv in [
+        json!(["sleep", "30"]),
+        json!(["/bin/sh", "-c", "sleep 1; sleep 30"]),
+        json!(["/bin/sh", "-c", "true; sleep 30; true"]),
+    ] {
+        let rt = Runtime::new();
+        let (pane, _) = new_tab(&rt, argv.clone());
+        wait_until("the pane never showed as running", || {
+            rt.call("session.running", json!({"pane": pane})).unwrap()["items"]
+                .as_array()
+                .is_some_and(|i| i.len() == 1)
+        });
+        let one = rt.call("session.running", json!({"pane": pane})).unwrap();
+        assert_eq!(one["idle_shells"], 0, "{argv}: {one}");
+        assert_eq!(one["items"][0]["kind"], "program", "{argv}");
+        assert_eq!(one["items"][0]["pane"], pane.as_str());
+    }
+    let rt = Runtime::new();
+    assert_eq!(
+        rt.call("session.running", json!({"pane": "nope"}))
+            .unwrap_err()
+            .code,
+        "not_found"
+    );
+}
+
+#[test]
+fn work_left_running_behind_the_prompt_counts_and_an_exited_pane_is_not_an_idle_shell() {
+    let rt = Runtime::new();
+    let (pane, session) = new_tab(&rt, json!(["/bin/sh", "-i"]));
+    let one = || rt.call("session.running", json!({"pane": pane})).unwrap();
+    wait_until("the shell never became idle", || one()["idle_shells"] == 1);
+    rt.call(
+        "session.type_text",
+        json!({"session":session,"text":"sleep 30 &\n"}),
+    )
+    .unwrap();
+    wait_until("a background job was not seen", || {
+        one()["items"].as_array().is_some_and(|i| i.len() == 1)
+    });
+    assert_eq!(one()["idle_shells"], 0);
+    assert_eq!(one()["items"][0]["name"], "sleep");
+
+    let gone = Runtime::new();
+    let (pane, _) = new_tab(&gone, json!(["/bin/sh", "-c", "exit 0"]));
+    wait_until("the pane never exited", || {
+        let v = gone.call("session.running", json!({"pane": pane})).unwrap();
+        v["items"].as_array().is_some_and(Vec::is_empty) && v["idle_shells"] == 0
+    });
+}
+
+#[test]
+fn stopping_the_service_denies_every_waiting_request() {
+    let rt = Runtime::new();
+    rt.set_shutdown_hook(|| {});
+    let id = rt
+        .call(
+            "request.create",
+            json!({"kind":"approve","title":"Run the tests?","agent":"alpha"}),
+        )
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        rt.call("attention.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        rt.call("session.running", json!({})).unwrap()["pending_requests"],
+        1
+    );
+    let stop = rt.call("core.stop", json!({})).unwrap();
+    assert_eq!(stop["requests_withdrawn"], 1);
+    assert_eq!(
+        rt.call("session.running", json!({})).unwrap()["pending_requests"],
+        0
+    );
+    assert!(
+        rt.call("attention.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    // The agent waiting on it hears a denial, not silence.
+    let answer = rt
+        .call("request.wait", json!({"id":id,"timeout_ms":1000}))
+        .unwrap();
+    assert_eq!(answer["status"], "cancelled", "{answer}");
+}
+
+#[test]
+fn one_time_notices_are_bounded() {
+    let dir = common::unique_dir("notice-cap");
+    let rt = Runtime::with_state(Some(dir.join("terminal-runtime.json")));
+    for i in 0..32 {
+        assert_eq!(
+            rt.call("notice.claim", json!({"notice": format!("n{i}")}))
+                .unwrap()["first"],
+            true
+        );
+    }
+    assert_eq!(
+        rt.call("notice.claim", json!({"notice":"one-more"}))
+            .unwrap_err()
+            .code,
+        "limit"
+    );
+    // One already kept is still answered.
+    assert_eq!(
+        rt.call("notice.claim", json!({"notice":"n3"})).unwrap()["first"],
+        false
+    );
+}

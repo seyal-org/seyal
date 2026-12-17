@@ -207,6 +207,7 @@ const META: &[Meta] = &[
     m("confirm.pane", "workspaces", "Ask before closing a pane", "Ask before closing an idle pane."),
     m("confirm.tab", "workspaces", "Ask before closing a tab", "Ask before closing an idle tab."),
     m("confirm.workspace", "workspaces", "Ask before closing a workspace", "Ask before closing an idle workspace."),
+    m("quit.behavior", "workspaces", "When you close or quit Seyal", "What closing the window or quitting does while programs or agents are running. Ask lists them first. Stop everything still asks while an agent is working or needs you.").o(&[("ask", "Ask"), ("keep", "Keep running"), ("stop", "Stop everything")]),
     m("ui.swipe", "workspaces", "Trackpad swipe", "What a horizontal swipe does.").o(&[("off", "Nothing"), ("sidebar", "Toggle sidebar"), ("tabs", "Switch tabs")]),
     m("ui.pinch_zoom", "workspaces", "Pinch to zoom text", "Pinch gestures change the terminal font size."),
     m("term.focus_follows_pointer", "workspaces", "Focus follows pointer", "Focus the pane under the pointer when it moves."),

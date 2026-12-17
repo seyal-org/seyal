@@ -78,6 +78,12 @@ pub const DEFS: &[Def] = &[
         description: "Ask before closing a workspace that has nothing running (turned off by \"Don't ask again\")",
     },
     Def {
+        key: "quit.behavior",
+        kind: Kind::Choice(&["ask", "keep", "stop"]),
+        default: || json!("ask"),
+        description: "Closing the window or quitting Seyal: ask what to do with running programs and agents, keep them running in the background, or stop everything (stop still asks while an agent is working or needs you)",
+    },
+    Def {
         key: "mux.last_tab_behavior",
         kind: Kind::Choice(&["keep_empty", "close_session"]),
         default: || json!("keep_empty"),

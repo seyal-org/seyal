@@ -219,12 +219,7 @@ impl Runtime {
                     session: String,
                 }
                 let a: A = params(p)?;
-                let (child, front) = self.get(&a.session)?.pids();
-                let busy = match (child, front) {
-                    (Some(child), Some(front)) => i64::from(front) != i64::from(child),
-                    _ => false,
-                };
-                let name = front.filter(|_| busy).and_then(command_name);
+                let (busy, name) = foreground_of(&*self.get(&a.session)?);
                 Ok(json!({"running": busy, "name": name}))
             }
             "session.click_cursor" => {
@@ -306,8 +301,19 @@ impl Runtime {
     }
 }
 
-/// The command name of a process group leader, as `ps` reports it (no path).
-fn command_name(pgid: i32) -> Option<String> {
+/// Whether something other than the shell holds a session's terminal, and its command name.
+pub(crate) fn foreground_of(session: &crate::session::Session) -> (bool, Option<String>) {
+    let (child, front) = session.pids();
+    let busy = match (child, front) {
+        (Some(child), Some(front)) => i64::from(front) != i64::from(child),
+        _ => false,
+    };
+    (busy, front.filter(|_| busy).and_then(command_name))
+}
+
+/// The command name of a process group leader, as `ps` reports it (no path), made printable and
+/// bounded: what a process calls itself is untrusted text.
+pub(crate) fn command_name(pgid: i32) -> Option<String> {
     let mut c = crate::childenv::command("ps");
     c.args(["-o", "comm=", "-p", &pgid.to_string()]);
     let out = crate::childenv::run_output(c, crate::childenv::PS_TIMEOUT, 1 << 16).ok()?;
@@ -317,7 +323,8 @@ fn command_name(pgid: i32) -> Option<String> {
     let text = String::from_utf8_lossy(&out.stdout);
     let comm = text.trim().trim_start_matches('-');
     let base = comm.rsplit('/').next().unwrap_or(comm);
-    (!base.is_empty()).then(|| base.to_owned())
+    let base = crate::activity::plain(base, crate::activity::MAX_LABEL);
+    (!base.trim().is_empty()).then_some(base)
 }
 
 #[cfg(test)]

@@ -142,6 +142,7 @@ const METADATA_METHODS: &[&str] = &[
     "help",
     "layout.get",
     "session.list",
+    "session.running",
     "keys.export",
     "config.print",
     "plugin.logs",

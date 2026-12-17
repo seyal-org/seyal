@@ -599,6 +599,7 @@ impl Runtime {
             m if crate::termnav::handles(m) => self.termnav_call(m, p),
             m if crate::browser::handles(m) => self.browser_call(m, p),
             m if crate::keyactions::handles(m) => self.key_call(m, p),
+            m if crate::running::handles(m) => self.running_call(m, p),
             m if crate::screen_sync::handles(m) => self.screen_call(m, p),
             m if crate::bulk::handles(m) => self.bulk_call(p),
             m if m.starts_with("request.") || m == "attention.list" => self.request_call(m, p),

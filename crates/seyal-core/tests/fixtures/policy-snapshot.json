@@ -270,6 +270,7 @@
     "market.install": "scope=control effect=authority sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false",
     "market.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "market.unpin": "scope=admin effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false",
+    "notice.claim": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "notify.config": "scope=admin effect=authority sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=false schedulable=false",
     "notify.log": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "notify.test": "scope=admin effect=execute sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false",
@@ -420,6 +421,7 @@
     "session.resize_owner": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=targeted targets=[session:session] approvable=true schedulable=true",
     "session.resume": "scope=control effect=execute sens=normal idem=once cancel=none class=targeted targets=[session:session] approvable=true schedulable=true",
     "session.run": "scope=input effect=execute sens=normal idem=once cancel=cancellable class=targeted targets=[session:session] approvable=true schedulable=true",
+    "session.running": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "session.screen": "scope=read effect=observe sens=content idem=safe cancel=none class=targeted targets=[session:session] approvable=true schedulable=true",
     "session.scroll": "scope=input effect=mutate sens=normal idem=once cancel=none class=targeted targets=[session:session] approvable=true schedulable=true",
     "session.search": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
@@ -537,5 +539,5 @@
     "worktree.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "worktree.remove": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true"
   },
-  "policy_revision": 6
+  "policy_revision": 7
 }
