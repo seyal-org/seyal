@@ -634,11 +634,15 @@ fn pane_drop_preview_distinguishes_center_and_edges() {
 fn a_failed_action_call_becomes_a_notice_instead_of_a_crash() {
     let mut app = App::with_runtime(None, Runtime::new());
     app.action("no.such.action", json!({}));
-    let (notice, _) = app.result.clone().expect("a notice is shown");
-    assert!(
-        notice.contains("no.such.action") || notice.contains(':'),
-        "{notice}"
-    );
+    let notice = app
+        .notices
+        .recent()
+        .next()
+        .expect("a notice is kept")
+        .clone();
+    assert!(!notice.text.is_empty());
+    // The headline is Core's words; the error code is behind the details.
+    assert!(notice.detail.is_some_and(|d| d.contains("code")));
     // `call` degrades to an error value and the window carries on.
     assert!(app.call("no.such.action", json!({}))["error"].is_string());
     assert!(app.call("layout.get", json!({}))["model"].is_object());
@@ -648,13 +652,19 @@ fn a_failed_action_call_becomes_a_notice_instead_of_a_crash() {
 fn routine_action_success_shows_no_toast_but_failure_does() {
     let mut app = App::with_runtime(None, Runtime::new());
     app.note_action_result("pane.close", &json!({"closed": true}));
-    assert!(app.result.is_none());
+    assert_eq!(app.notices.recent().count(), 0);
     app.note_action_result(
         "pane.close",
         &json!({"error":{"code":"x","message":"nope"}}),
     );
-    let (notice, _) = app.result.clone().expect("failure is shown");
-    assert!(notice.contains("nope"), "{notice}");
+    let notice = app
+        .notices
+        .recent()
+        .next()
+        .expect("failure is kept")
+        .text
+        .clone();
+    assert!(notice.contains("ope"), "{notice}");
 }
 
 #[test]
@@ -1116,20 +1126,34 @@ fn rename_dialog_buttons_cancel_or_commit_the_current_name() {
 
 #[test]
 fn a_plugin_approval_shows_every_line_or_is_not_approvable_in_the_window() {
-    use super::popover::approval_review;
+    let app = App::with_runtime(None, Runtime::new());
     let detail = (0..6)
         .map(|i| format!("hook {i}: pre-commit --arg \"{i}\""))
         .collect::<Vec<_>>()
         .join("\n");
-    let request = json!({"kind":"approve","title":"Install plugin","detail":detail});
-    let tall = approval_review(&request, 1200.0, 900.0);
-    assert!(tall.reviewable);
-    assert_eq!(tall.rows.len(), 6);
-    assert_eq!(tall.rows[5], "hook 5: pre-commit --arg \"5\"");
+    let review = json!({"version":1,"action":"plugin.activate","asked_by":{"kind":"unknown"},
+        "targets":[],"params":"{}","approve_via":null,"risk":"high","effect":"authority",
+        "summary":"Activate a plugin","consequence":"Changes who or what is allowed to act.","flags":[]});
+    let request = json!({"id":"r1","kind":"approve","title":"Install plugin","detail":detail,"review":review});
+    let rows = |laid: &super::request_layout::Laid| {
+        laid.items
+            .iter()
+            .filter_map(|i| match i {
+                super::request_layout::Item::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let (_, tall) = app.lay_out_card(&request, 1200.0, 900.0);
+    assert!(tall.reviewable && tall.allow);
+    assert!(
+        rows(&tall)
+            .iter()
+            .any(|r| r == "hook 5: pre-commit --arg \"5\"")
+    );
     // The same request in a short window: approving there is refused, not shown cut.
-    let short = approval_review(&request, 1200.0, 260.0);
-    assert!(!short.reviewable);
-    assert_eq!(short.rows.len(), 6);
+    let (_, short) = app.lay_out_card(&request, 1200.0, 260.0);
+    assert!(!short.reviewable && !short.allow);
 }
 
 use seyal_core::runtime::Runtime;

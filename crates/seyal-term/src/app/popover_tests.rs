@@ -239,35 +239,48 @@ fn the_attention_popover_shows_each_kind_of_request() {
     assert!(has(&drawn(&app, 900.0, 600.0), "No pending requests"));
 
     app.pending_requests = vec![json!({"id":"r1","kind":"pick","title":"Choose one",
-        "detail":"which branch","options":["main","dev"]})];
+        "detail":"which branch","options":["m","d"],
+        "items":[{"id":"m","label":"main"},{"id":"d","label":"dev"}]})];
     app.selected = 1;
     let texts = drawn(&app, 900.0, 600.0);
     for want in [
-        "Pending Request",
+        "CHOOSE ONE",
         "Choose one",
         "which branch",
         "main",
         "dev",
+        "Not now",
+        "Choose",
     ] {
         assert!(has(&texts, want), "{want} missing from {texts:?}");
     }
+    assert!(!has(&texts, "m"), "ids are not shown");
 
     app.pending_requests = vec![json!({"id":"r2","kind":"prompt","title":"Name it","detail":"d"})];
     app.attention_query = "typed-answer".into();
     assert!(has(&drawn(&app, 900.0, 600.0), "typed-answer"));
 
+    let review = json!({"version":1,"action":"pane.close","asked_by":{"kind":"pane","pane":"p1","label":"builder"},
+        "targets":[{"kind":"pane","id":"p1","label":"api"}],"params":"{}","approve_via":null,
+        "risk":"high","effect":"destroy","summary":"Close a pane","consequence":"Closes or deletes something.","flags":[]});
     app.pending_requests = vec![json!({"id":"r3","kind":"approve","title":"Run tool",
-        "detail":"first line\nsecond line"})];
+        "detail":"first line\nsecond line","review":review})];
     let texts = drawn(&app, 900.0, 600.0);
     for want in [
-        "Approval Required",
-        "Run tool",
+        "APPROVAL NEEDED",
+        "Close a pane?",
+        "builder",
         "first line",
         "second line",
-        "Y   Approve",
-        "N   Deny",
+        "Don't allow",
+        "Allow once",
+        "Open pane",
+        "High",
     ] {
-        assert!(has(&texts, want), "{want} missing from {texts:?}");
+        assert!(
+            texts.iter().any(|t| t.contains(want)),
+            "{want} missing from {texts:?}"
+        );
     }
     // Drawing the request in full records it as shown, which starts the approval wait.
     assert_eq!(
@@ -284,14 +297,19 @@ fn an_approval_too_large_for_the_window_is_refused_not_approvable() {
     let mut app = bare_app();
     app.overlay = Overlay::Attention;
     let detail = "x".repeat(20_000);
-    app.pending_requests = vec![json!({"id":"big","kind":"approve","title":"Big","detail":detail})];
+    let review = json!({"version":1,"action":"pane.close","asked_by":{"kind":"unknown"},"targets":[],
+        "params":"{}","approve_via":null,"risk":"high","effect":"destroy","summary":"Close a pane",
+        "consequence":"c","flags":[]});
+    app.pending_requests =
+        vec![json!({"id":"big","kind":"approve","title":"Big","detail":detail,"review":review})];
     let texts = drawn(&app, 900.0, 600.0);
-    assert!(has(&texts, "Request too long to review here"));
-    assert!(has(&texts, "N   Deny"));
-    assert!(!has(&texts, "Y   Approve"));
+    assert!(has(
+        &texts,
+        "This request is too long to review in this window."
+    ));
+    assert!(texts.iter().any(|t| t.starts_with("Don't allow")));
+    assert!(!texts.iter().any(|t| t.starts_with("Allow")));
     assert!(app.drawn_approval.borrow().is_none());
-    assert!(!approval_review(&json!({"title":"Big","detail":detail}), 900.0, 600.0).reviewable);
-    assert!(approval_review(&json!({"title":"ok","detail":"fine"}), 900.0, 600.0).reviewable);
 }
 
 #[test]

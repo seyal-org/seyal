@@ -1,0 +1,382 @@
+//! The window's side of the request card: building it from the pending list, and what keys and
+//! clicks do to it. Every answer is a typed action Core already has (`request.answer`,
+//! `schedule.approve`, `pane.focus`); nothing here decides what is allowed.
+
+use super::request_card::{self as card, Card, Kind};
+use super::request_layout::{self as layout, Laid, Target, View};
+use super::*;
+
+/// A card takes keyboard focus on its own only when the person is not typing.
+const TYPING_QUIET: Duration = Duration::from_millis(1500);
+
+/// Whether a card that just appeared may take keyboard focus: toasts are not off, the window is
+/// the one in front, and no key went to a terminal a moment ago.
+pub(super) fn takes_focus(
+    mode: notices::Mode,
+    window_focused: bool,
+    last_typed: Option<Instant>,
+    now: Instant,
+) -> bool {
+    mode != notices::Mode::Off
+        && window_focused
+        && last_typed.is_none_or(|at| now.saturating_duration_since(at) >= TYPING_QUIET)
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+impl App {
+    pub(super) fn remaining_ms(&self, card: &Card) -> Option<u64> {
+        card.expires_in_ms
+            .map(|ms| ms.saturating_sub(self.pending_read_at.elapsed().as_millis() as u64))
+    }
+
+    fn waiting_cards(&self) -> usize {
+        self.pending_requests
+            .iter()
+            .filter(|r| {
+                !self
+                    .dismissed_approvals
+                    .contains(r["id"].as_str().unwrap_or(""))
+            })
+            .count()
+    }
+
+    /// The card for `request` laid out for a window `w` by `h`.
+    pub(super) fn lay_out_card(&self, request: &Value, w: f32, h: f32) -> (Card, Laid) {
+        let card = Card::from_request(request);
+        let cursor = if matches!(card.kind, Kind::Pick | Kind::Multi { .. }) {
+            self.selected
+        } else {
+            0
+        };
+        let laid = layout::lay_out(&View {
+            card: &card,
+            position: (1, self.waiting_cards().max(1)),
+            remaining_ms: self.remaining_ms(&card),
+            now_ms: unix_ms(),
+            cursor,
+            checked: &self.card_checked,
+            input: &self.attention_query,
+            preedit: &self.preedit,
+            focus: self.card_focus,
+            details_open: self.card_details,
+            has_focus: self.attention_focused,
+            window: (w, h),
+        });
+        (card, laid)
+    }
+
+    /// The button focus a fresh card starts on: Don't allow for an approval, Send for a question.
+    pub(super) fn default_card_focus(request: &Value) -> Target {
+        match Card::from_request(request).kind {
+            Kind::Approve(_) | Kind::Unknown(_) => Target::Deny,
+            _ => Target::Send,
+        }
+    }
+
+    pub(super) fn announce(&mut self, text: String) {
+        self.last_announcement = text;
+        self.pending_announcement = None;
+        self.last_announcement_at = Instant::now();
+    }
+
+    /// A request is first in line and nothing is open: show it, unless toasts are off (then it
+    /// waits as the needs-you mark and in the notification centre until the person asks).
+    pub(super) fn open_attention_if_allowed(&mut self) {
+        if self.overlay != Overlay::None
+            || self.toast_mode == notices::Mode::Off
+            || self.eligible_request().is_none()
+        {
+            return;
+        }
+        let focus = takes_focus(
+            self.toast_mode,
+            self.window_focused,
+            self.last_typed_at,
+            Instant::now(),
+        );
+        self.open_attention(focus);
+    }
+
+    /// Opens the card for the request first in line. `focus`: keyboard focus goes to it too.
+    pub(super) fn open_attention(&mut self, focus: bool) {
+        let Some(request) = self.eligible_request().cloned() else {
+            return;
+        };
+        self.set_overlay(Overlay::Attention);
+        self.attention_focused = focus;
+        let [_, _, w, h] = self.geometry().viewport;
+        let (card, laid) = self.lay_out_card(&request, w, h);
+        let said = match card.facts() {
+            Some(f) if laid.reviewable => format!(
+                "{}. {} asks to: {}. Risk {}.",
+                card.kicker().to_lowercase(),
+                f.asker,
+                f.summary
+                    .as_deref()
+                    .unwrap_or("something Seyal cannot describe"),
+                f.risk.label()
+            ),
+            _ => format!("{}. {}", card.kicker().to_lowercase(), card.title),
+        };
+        self.announce(said);
+    }
+
+    /// Sets the request aside without answering. It stays pending: the notification centre and
+    /// the needs-you mark still reach it, and it is not shown again by itself.
+    pub(super) fn set_aside(&mut self, id: &str) {
+        let id = id.to_owned();
+        self.replace_pending(|app| {
+            app.dismissed_approvals.insert(id);
+        });
+        self.set_overlay(Overlay::None);
+        self.force_dirty = true;
+    }
+
+    /// Runs the typed call that answers the request, then drops it from the list. A refusal from
+    /// Core stays as a notice and leaves the request where it was.
+    fn answer_with(&mut self, id: &str, method: &str, params: Value) {
+        match self.rt.call(method, params) {
+            Ok(_) => self.drop_request(id),
+            Err(error) => {
+                let (text, detail) = notices::failure(method, &error.code, &error.message);
+                self.notify_error(&text, detail);
+                // Another client may have answered it, or it expired: read the list again.
+                self.reload_pending(false);
+            }
+        }
+        if self.eligible_request().is_none() {
+            self.set_overlay(Overlay::None);
+        }
+        self.force_dirty = true;
+    }
+
+    /// What pressing `target` on the card in front does. `by_key` keys are checked against the
+    /// half-second wait; a click is deliberate and takes focus (the wait still applies to Allow).
+    pub(super) fn activate_card(
+        &mut self,
+        target: Target,
+        request: &Value,
+        laid: &Laid,
+        repeat: bool,
+    ) {
+        let now = Instant::now();
+        let card = Card::from_request(request);
+        let id = card.id.clone();
+        let shown = answer_enabled(repeat, true, self.attention_shown_at, now);
+        match target {
+            Target::Allow if laid.allow && shown && self.drawn_long_enough(&id, now) => {
+                if let Some((method, params)) = card.allow_call() {
+                    self.answer_with(&id, &method, params);
+                }
+            }
+            Target::Deny if shown => {
+                let (method, params) = card.deny_call();
+                self.answer_with(&id, &method, params);
+            }
+            Target::OpenPane => {
+                if let Some(pane) = card.pane() {
+                    self.set_aside(&id);
+                    self.action("pane.focus", json!({"pane": pane}));
+                    self.sync();
+                }
+            }
+            Target::NotNow => self.set_aside(&id),
+            Target::Send if laid.send && shown => {
+                let value = match &card.kind {
+                    Kind::Pick => card
+                        .items
+                        .get(self.selected)
+                        .map(|(i, _)| ("value", json!(i))),
+                    Kind::Multi { .. } => Some((
+                        "values",
+                        json!(card::chosen_ids(&card.items, &self.card_checked)),
+                    )),
+                    Kind::Prompt(schema) => card::check_prompt(schema, &self.attention_query)
+                        .ok()
+                        .map(|v| ("value", v)),
+                    _ => None,
+                };
+                if let Some((key, value)) = value {
+                    self.answer_with(&id, "request.answer", json!({"id": id, key: value}));
+                }
+            }
+            Target::Option(i) => {
+                self.selected = i;
+                if matches!(card.kind, Kind::Multi { .. }) && !self.card_checked.remove(&i) {
+                    self.card_checked.insert(i);
+                }
+            }
+            Target::Details => self.card_details = !self.card_details,
+            Target::Panel => self.attention_focused = true,
+            _ => {}
+        }
+        self.force_dirty = true;
+    }
+
+    /// A key while the card has keyboard focus. Only called with the card focused.
+    pub(super) fn attention_key(&mut self, key: &WinitKey, repeat: bool, leader: bool) {
+        let Some(request) = self.eligible_request().cloned() else {
+            if *key == WinitKey::Named(NamedKey::Escape) {
+                self.set_overlay(Overlay::None);
+            }
+            return;
+        };
+        let [_, _, w, h] = self.geometry().viewport;
+        let (card, laid) = self.lay_out_card(&request, w, h);
+        let id = card.id.clone();
+        let now = Instant::now();
+        if *key == WinitKey::Named(NamedKey::Escape) {
+            self.set_aside(&id);
+            return;
+        }
+        let order = layout::focus_order(&laid);
+        let step = |app: &mut App, forward: bool| {
+            if let Some(at) = order.iter().position(|t| *t == app.card_focus) {
+                let next = if forward {
+                    (at + 1) % order.len()
+                } else {
+                    (at + order.len() - 1) % order.len()
+                };
+                app.card_focus = order[next];
+            } else if let Some(first) = order.first() {
+                app.card_focus = *first;
+            }
+        };
+        let typing = matches!(card.kind, Kind::Prompt(_));
+        match key {
+            WinitKey::Named(NamedKey::Tab) => step(self, !self.modifiers.shift_key()),
+            WinitKey::Named(NamedKey::ArrowLeft) if !typing => step(self, false),
+            WinitKey::Named(NamedKey::ArrowRight) if !typing => step(self, true),
+            WinitKey::Named(NamedKey::ArrowDown) if !typing => {
+                self.selected = (self.selected + 1).min(card.items.len().saturating_sub(1));
+            }
+            WinitKey::Named(NamedKey::ArrowUp) if !typing => {
+                self.selected = self.selected.saturating_sub(1);
+            }
+            WinitKey::Named(NamedKey::Space) if matches!(card.kind, Kind::Multi { .. }) => {
+                self.activate_card(Target::Option(self.selected), &request, &laid, repeat);
+            }
+            WinitKey::Named(NamedKey::Space) if matches!(card.kind, Kind::Pick) => {}
+            WinitKey::Named(NamedKey::Enter) => {
+                let target = if order.contains(&self.card_focus) {
+                    self.card_focus
+                } else {
+                    Target::Deny
+                };
+                self.activate_card(target, &request, &laid, repeat);
+            }
+            WinitKey::Named(NamedKey::Backspace) if typing => {
+                self.attention_query.pop();
+            }
+            WinitKey::Character(text) if typing && !leader => {
+                self.attention_query.push_str(text);
+            }
+            WinitKey::Character(text) if matches!(card.kind, Kind::Approve(_)) => {
+                // Y and N answer only a card that was drawn whole for the half second.
+                let reviewable = laid.reviewable && self.drawn_long_enough(&id, now);
+                if !repeat
+                    && let Some(approve) = approval_answer(
+                        text,
+                        reviewable && laid.allow,
+                        self.attention_focused,
+                        self.attention_shown_at,
+                        now,
+                    )
+                {
+                    self.activate_card(
+                        if approve { Target::Allow } else { Target::Deny },
+                        &request,
+                        &laid,
+                        repeat,
+                    );
+                }
+            }
+            _ => {}
+        }
+        self.force_dirty = true;
+    }
+
+    /// A press on the card or outside it. True when the card used it.
+    pub(super) fn attention_click(&mut self) -> bool {
+        let Some(request) = self.eligible_request().cloned() else {
+            return false;
+        };
+        let [_, _, w, h] = self.geometry().viewport;
+        let (_, laid) = self.lay_out_card(&request, w, h);
+        let p = self.logical_pointer();
+        let Some(target) = layout::hit_at(&laid, p) else {
+            return false;
+        };
+        // A click gives the card keyboard focus, then does what the part under it does.
+        self.attention_focused = true;
+        if matches!(
+            target,
+            Target::Allow | Target::Deny | Target::NotNow | Target::OpenPane | Target::Send
+        ) {
+            self.card_focus = target;
+        }
+        self.activate_card(target, &request, &laid, false);
+        self.sync();
+        true
+    }
+}
+
+impl App {
+    /// The pop-ups to draw now, laid out in the workspace.
+    pub(super) fn popup_layout(&self) -> Vec<notices::Popup> {
+        let shown = self.notices.popups(self.toast_mode, Instant::now());
+        notices::layout_popups(self.geometry().workspace, &shown)
+    }
+
+    /// A press on a pop-up: dismiss it or open its details. True when the press landed on one.
+    pub(super) fn toast_click(&mut self) -> bool {
+        let popups = self.popup_layout();
+        let point = self.logical_pointer();
+        if !notices::popup_contains(&popups, point) {
+            return false;
+        }
+        match notices::popup_hit(&popups, point) {
+            Some((id, true)) => self.notices.dismiss_popup(id),
+            Some((id, false)) => self.notices.toggle_details(id),
+            None => {}
+        }
+        self.force_dirty = true;
+        self.sync();
+        true
+    }
+
+    /// What the notification centre lists: requests needing a person (set aside ones too), notices,
+    /// then agents. Each row says what it is in its `type`.
+    pub(super) fn centre_rows(&self) -> Vec<Value> {
+        let mut rows: Vec<Value> = self
+            .pending_requests
+            .iter()
+            .map(|r| {
+                let card = Card::from_request(r);
+                json!({
+                    "type": "request",
+                    "request_id": card.id,
+                    "kind": match card.kind { Kind::Approve(_) => "Approval", Kind::Unknown(_) => "Request", _ => "Question" },
+                    "headline": card.headline(),
+                    "aside": self.dismissed_approvals.contains(&card.id),
+                    "age_secs": r["age_secs"],
+                })
+            })
+            .collect();
+        rows.extend(self.notices.recent().take(12).map(|n| {
+            json!({
+                "type": "notice",
+                "notice_id": n.id,
+                "error": n.level == notices::Level::Error,
+                "headline": n.text,
+                "age_secs": n.at.elapsed().as_secs(),
+            })
+        }));
+        rows
+    }
+}

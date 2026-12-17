@@ -534,7 +534,7 @@ impl App {
 
     pub(super) fn set_panel(&mut self, which: &str, on: bool, take_focus: bool) {
         if let Err(e) = self.rt.call("panel.toggle", json!({"panel":which,"on":on})) {
-            self.toast(format!("{}: {}", e.code, e.message));
+            self.fail(&e.code, &e.message);
             return;
         }
         self.read_panel_settings();
@@ -873,13 +873,13 @@ impl App {
                         clipboard.set_text(id)
                     })();
                     match result {
-                        Ok(()) => self.toast("Workspace ID copied"),
+                        Ok(()) => self.confirm("Workspace ID copied"),
                         Err(error) => self.toast(format!("Could not copy workspace ID: {error}")),
                     }
                 }
                 (RevealDirectory, NavigationTarget::Workspace(id)) => {
                     if let Some(path) = self.workspace_directory(&id) {
-                        self.toast(super::links::reveal_directory(path));
+                        self.confirm(super::links::reveal_directory(path));
                     }
                 }
                 (RenameTab, NavigationTarget::Tab(id)) => self.rename_tab_at(&id),
@@ -1365,19 +1365,55 @@ impl App {
             .filter(|(_, state, _)| matches!(state.as_str(), "blocked" | "done" | "failed"))
             .count()
             + self.pending_total.max(self.pending_requests.len())
+            + self.notices.unseen(self.toast_mode)
     }
 
     pub(super) fn open_bell(&mut self) {
-        self.panels.bell = self.bell_items();
+        self.panels.bell = self.centre_rows();
+        self.panels.bell.extend(self.bell_items());
+        self.notices.mark_all_seen();
         self.selected = 0;
         self.set_overlay(Overlay::Bell);
     }
 
     /// Jumps to the agent a bell row names.
     pub(super) fn bell_activate(&mut self, index: usize) {
-        let Some(agent) = self.panels.bell.get(index).map(|a| a["agent"].clone()) else {
+        let Some(row) = self.panels.bell.get(index).cloned() else {
             return;
         };
+        match row["type"].as_str() {
+            Some("request") => {
+                // Reaching a set-aside request puts it first in line again.
+                let id = row["request_id"].as_str().unwrap_or("").to_owned();
+                self.set_overlay(Overlay::None);
+                self.replace_pending(|app| {
+                    app.dismissed_approvals.remove(&id);
+                    if let Some(at) = app
+                        .pending_requests
+                        .iter()
+                        .position(|r| r["id"] == id.as_str())
+                    {
+                        let request = app.pending_requests.remove(at);
+                        app.pending_requests.insert(0, request);
+                    }
+                });
+                self.attention_shown_at = Some(Instant::now());
+                self.open_attention(true);
+                self.sync();
+                return;
+            }
+            Some("notice") => {
+                if let Some(id) = row["notice_id"].as_u64() {
+                    self.notices.clear(id);
+                }
+                self.panels.bell.remove(index);
+                self.force_dirty = true;
+                self.sync();
+                return;
+            }
+            _ => {}
+        }
+        let agent = row["agent"].clone();
         self.set_overlay(Overlay::None);
         self.action("agent.focus", json!({"agent":agent}));
         self.sync();

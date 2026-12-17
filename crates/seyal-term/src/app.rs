@@ -81,6 +81,8 @@ mod mouse;
 #[cfg(test)]
 #[path = "app/mouse_tests.rs"]
 mod mouse_tests;
+#[path = "notices.rs"]
+mod notices;
 #[cfg(feature = "embedded")]
 #[path = "notify.rs"]
 mod notify;
@@ -111,6 +113,8 @@ mod panel_tests;
 mod panels;
 #[path = "app/param_cache.rs"]
 mod param_cache;
+#[path = "paste_card.rs"]
+mod paste_card;
 #[path = "popover.rs"]
 mod popover;
 #[path = "quit.rs"]
@@ -120,6 +124,15 @@ mod quit_flow;
 #[cfg(test)]
 #[path = "app/quit_tests.rs"]
 mod quit_tests;
+#[path = "request_card.rs"]
+mod request_card;
+#[path = "request_layout.rs"]
+mod request_layout;
+#[path = "app/request_ui.rs"]
+mod request_ui;
+#[cfg(test)]
+#[path = "app/request_ui_tests.rs"]
+mod request_ui_tests;
 #[path = "requests.rs"]
 mod requests;
 #[path = "scene.rs"]
@@ -249,7 +262,7 @@ struct DividerDrag {
     hit: DividerHit,
     origin: f32,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Overlay {
     None,
     Palette,
@@ -266,6 +279,8 @@ enum Overlay {
     Quit,
     /// The bell's list: agents that need a person or finished.
     Bell,
+    /// The risky paste prompt (`App::paste_summary`).
+    Paste,
     WorkspaceMenu,
     /// The Settings sheet (`App::settings_sheet`).
     Settings,
@@ -362,6 +377,22 @@ struct App {
     pending_requests: Vec<Value>,
     /// How many requests wait for a person in all (`pending_requests` holds the ones read).
     pending_total: usize,
+    /// When `pending_requests` was read: `expires_in_ms` counts down from here.
+    pending_read_at: Instant,
+    /// What the request card has been told by the person: checked options, which button has
+    /// focus, whether the exact details are open. Reset when another request comes first.
+    card_checked: std::collections::BTreeSet<usize>,
+    card_focus: request_layout::Target,
+    card_details: bool,
+    /// `ui.toasts`: whether anything pops up.
+    toast_mode: notices::Mode,
+    /// Every notice, for the notification centre.
+    notices: notices::Notices,
+    /// The last key that went to a terminal: a card never takes keyboard focus while typing.
+    last_typed_at: Option<Instant>,
+    /// What the paste prompt shows about `pending_paste`.
+    paste_summary: Option<paste_card::Summary>,
+    paste_focus: request_layout::Target,
     event_seq: u64,
     selecting: Option<String>,
     mouse_drag: Option<(String, CoreMouseButton)>,
@@ -605,6 +636,15 @@ impl App {
             images_pending: false,
             pending_requests: vec![],
             pending_total: 0,
+            pending_read_at: Instant::now(),
+            card_checked: Default::default(),
+            card_focus: request_layout::Target::Deny,
+            card_details: false,
+            toast_mode: notices::Mode::Important,
+            notices: Default::default(),
+            last_typed_at: None,
+            paste_summary: None,
+            paste_focus: request_layout::Target::NotNow,
             event_seq: 0,
             selecting: None,
             mouse_drag: None,
@@ -1071,6 +1111,11 @@ impl App {
         if before != after {
             self.selected = 0;
             self.attention_query.clear();
+            self.card_checked.clear();
+            self.card_details = false;
+            self.card_focus = self
+                .eligible_request()
+                .map_or(request_layout::Target::Deny, Self::default_card_focus);
         }
         self.attention_shown_at = shown_at_after_refresh(
             before.as_deref(),
@@ -1207,7 +1252,7 @@ impl App {
             Err(e) => {
                 // The window keeps running: the failure is logged and shown as a notice.
                 eprintln!("seyal-term: action {n} failed: {}: {}", e.code, e.message);
-                self.result = Some((format!("{}: {}", e.code, e.message), Instant::now()));
+                self.fail(&e.code, &e.message);
             }
         }
         self.refresh_layout();

@@ -231,6 +231,48 @@ fn a_pending_paste_is_sent_only_after_y_and_dropped_by_any_other_key() {
 }
 
 #[test]
+fn a_risky_paste_is_a_persistent_prompt_that_cancels_by_default_and_by_click() {
+    let sock = serve_for_window_tests(Runtime::new());
+    let mut app = window_on(&sock);
+    let session = app.active_session().expect("a focused pane").to_owned();
+    let risky = json!({"sent":false,"needs_confirm":true,"reasons":["more than one line"]});
+    assert!(!app.finish_paste(
+        session.clone(),
+        Some("echo a\necho b\n".into()),
+        Ok(risky.clone())
+    ));
+    assert_eq!(app.overlay, Overlay::Paste);
+    assert!(app.pending_paste.is_some());
+    assert_eq!(
+        app.paste_focus,
+        super::request_layout::Target::NotNow,
+        "Cancel is the default"
+    );
+    assert!(app.last_announcement.contains("Paste needs a check"));
+    // Persistent: no notice and no timer stands in for the prompt.
+    assert_eq!(app.notices.recent().count(), 0);
+    assert!(app.popup_layout().is_empty());
+    // Enter on the default cancels; nothing is pasted.
+    press_named(&mut app, NamedKey::Enter);
+    assert!(app.pending_paste.is_none() && app.paste_summary.is_none());
+    assert_dismissed(&app);
+    // A click on Cancel does the same.
+    assert!(!app.finish_paste(session, Some("echo a\necho b\n".into()), Ok(risky)));
+    let [_, _, w, h] = app.geometry().viewport;
+    let laid =
+        super::paste_card::lay_out(app.paste_summary.as_ref().unwrap(), app.paste_focus, (w, h));
+    let cancel = laid
+        .hits
+        .iter()
+        .find(|x| x.target == super::request_layout::Target::NotNow)
+        .unwrap()
+        .rect;
+    app.move_pointer((f64::from(cancel[0] + 4.0), f64::from(cancel[1] + 4.0)));
+    app.paste_click();
+    assert!(app.pending_paste.is_none());
+}
+
+#[test]
 fn a_user_key_sequence_runs_its_action_and_escape_cancels_a_started_one() {
     let sock = serve_for_window_tests(Runtime::new());
     let mut app = window_on(&sock);

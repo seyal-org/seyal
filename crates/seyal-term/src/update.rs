@@ -321,7 +321,7 @@ impl App {
             return;
         };
         if !automatic {
-            self.toast("Checking for updates…");
+            self.confirm("Checking for updates…");
         }
         let spawned = std::thread::Builder::new()
             .name("update-check".into())
@@ -355,7 +355,7 @@ impl App {
             return;
         }
         match (value["text"].as_str(), value["error"]["message"].as_str()) {
-            (Some(text), _) => self.toast(text),
+            (Some(text), _) => self.confirm(text),
             (None, Some(message)) => self.toast(format!("Update check failed: {message}")),
             _ => {}
         }

@@ -476,6 +476,7 @@ impl App {
             chrome::banner(&mut chrome, geometry.workspace, colors, message);
         }
         popover::draw_pane_close(self, &mut chrome, &geometry);
+        panels::draw_popups(&mut chrome, &self.popup_layout(), colors);
         if !matches!(self.overlay, Overlay::None | Overlay::Work) {
             s.cursor = None;
             draw_overlay(self, &mut chrome, logical_width, logical_height);
@@ -621,24 +622,31 @@ impl App {
         accessible_panes: &[AccessiblePane],
         geometry: &Geometry,
     ) -> TreeUpdate {
-        // The same request the popover draws and the keys answer.
-        let shown_approval = self.eligible_request().filter(|r| r["kind"] == "approve");
-        // The screen reader gets the same escaped text the popover draws.
-        let approval_text = shown_approval.map(|request| {
+        // The same request the popover draws and the keys answer; the screen reader gets the
+        // same escaped text, in reading order.
+        let shown = self.eligible_request().map(|request| {
             let [_, _, w, h] = geometry.viewport;
-            let review = super::popover::approval_review(request, w, h);
-            format!("{} {}", review.title, review.rows.join(" "))
+            let (card, laid) = self.lay_out_card(request, w, h);
+            let text = laid
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    super::request_layout::Item::Text { text, .. } if !text.is_empty() => {
+                        Some(text.as_str())
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join(". ");
+            let drawn = self
+                .drawn_approval
+                .borrow()
+                .as_ref()
+                .is_some_and(|(d, _)| d == request["id"].as_str().unwrap_or(""));
+            let question = !matches!(card.kind, super::request_card::Kind::Approve(_));
+            (text, laid.allow && drawn, question)
         });
-        // Approve is only offered for a request the popover shows in full.
-        let approvable = shown_approval.is_none_or(|request| {
-            let [_, _, w, h] = geometry.viewport;
-            super::popover::approval_review(request, w, h).reviewable
-                && self
-                    .drawn_approval
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|(d, _)| d == request["id"].as_str().unwrap_or(""))
-        });
+        let (approval_text, approvable, question) = shown.unwrap_or((String::new(), false, false));
         let mut panel_nodes = panels::accessible_panels(
             &self.panels,
             geometry.left_panel.is_some(),
@@ -715,8 +723,13 @@ impl App {
                     advanced: self.palette_advanced,
                 },
                 Overlay::Attention => AccessibleOverlay::Attention {
-                    approval_text: approval_text.as_deref().unwrap_or("Approval request"),
+                    approval_text: if approval_text.is_empty() {
+                        "Request"
+                    } else {
+                        &approval_text
+                    },
                     approvable,
+                    question,
                     focused: self.attention_focused,
                 },
                 Overlay::WorkspaceMenu => self

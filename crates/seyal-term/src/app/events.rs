@@ -286,8 +286,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             #[cfg(feature = "embedded")]
             UserEvent::ServerNotice(message) => {
-                self.result = Some((message, Instant::now()));
-                self.force_dirty = true;
+                self.toast(message);
                 self.sync();
             }
             #[cfg(feature = "embedded")]
@@ -302,8 +301,7 @@ impl ApplicationHandler<UserEvent> for App {
                     }),
                 );
                 if newly_registered {
-                    self.result =
-                        Some(("Connected Claude and Codex to Seyal".into(), Instant::now()));
+                    self.confirm("Connected Claude and Codex to Seyal");
                 }
                 self.force_dirty = true;
                 self.sync();
@@ -335,9 +333,7 @@ impl ApplicationHandler<UserEvent> for App {
                 if requests_changed {
                     self.reload_pending(false);
                 }
-                if self.eligible_request().is_some() && self.overlay == Overlay::None {
-                    self.set_overlay(Overlay::Attention);
-                }
+                self.open_attention_if_allowed();
                 self.force_dirty = true;
                 self.sync();
             }
@@ -649,9 +645,7 @@ impl ApplicationHandler<UserEvent> for App {
                 window.set_title(&screen.title);
             }
         }
-        if self.overlay == Overlay::None && self.eligible_request().is_some() {
-            self.set_overlay(Overlay::Attention);
-        }
+        self.open_attention_if_allowed();
         self.toast_tick(Instant::now());
         let active = self.active_transition();
         if active {
@@ -673,8 +667,8 @@ impl ApplicationHandler<UserEvent> for App {
                     self.overlay = Overlay::None;
                 }
                 self.popover_transition = None;
-                if closing && self.eligible_request().is_some() {
-                    self.set_overlay(Overlay::Attention);
+                if closing {
+                    self.open_attention_if_allowed();
                 }
             }
             self.sync();
@@ -714,6 +708,25 @@ impl ApplicationHandler<UserEvent> for App {
                 next.min(self.last_cursor_blink + Duration::from_millis(500))
             } else {
                 next
+            };
+            // The card's expiry countdown moves once a second while it is open; a confirmation
+            // that fades (toasts `all`) redraws once, when it goes.
+            let next = if self.overlay == Overlay::Attention
+                && self
+                    .eligible_request()
+                    .is_some_and(|r| r["expires_in_ms"].is_u64())
+            {
+                self.force_dirty = true;
+                next.min(now + Duration::from_secs(1))
+            } else {
+                next
+            };
+            let next = match self.notices.next_fade(self.toast_mode, now) {
+                Some(fade) => {
+                    self.force_dirty = true;
+                    next.min(fade)
+                }
+                None => next,
             };
             let next = self.poll_drop_hover().map_or(next, |wake| next.min(wake));
             let next = self.toast_wake(now).map_or(next, |wake| next.min(wake));

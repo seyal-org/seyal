@@ -74,7 +74,11 @@ pub(crate) fn start(rt: Arc<Runtime>, windows: Arc<Windows>, sink: Sink) {
                     let source = agent["source"].as_str().unwrap_or("unknown");
                     let previous = states.insert(name.clone(), state.clone());
                     let watched = windows.watching(agent["session"].as_str());
-                    if should_notify(previous.as_deref(), &state, watched) {
+                    // `ui.toasts = off` means nothing interrupts: no system notification either.
+                    let quiet = rt
+                        .call("settings.get", json!({"key": "ui.toasts"}))
+                        .is_ok_and(|v| v["value"] == "off");
+                    if !quiet && should_notify(previous.as_deref(), &state, watched) {
                         sink(
                             &format!("Agent {name}"),
                             &crate::app::agent_ui::notification_body(
@@ -203,6 +207,13 @@ mod tests {
         report("working");
         report("blocked");
         assert!(wait_for(2), "unwatched agent");
+        // With ui.toasts off nothing interrupts, the system notification included.
+        rt.call("settings.set", json!({"key":"ui.toasts","value":"off"}))
+            .unwrap();
+        report("working");
+        report("blocked");
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(seen.lock().unwrap().len(), 2, "quiet with toasts off");
     }
 
     #[test]

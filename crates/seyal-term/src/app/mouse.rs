@@ -179,15 +179,10 @@ impl App {
             Tool::Panel => self.toggle_panel("right"),
             Tool::Attention if self.overlay == Overlay::Bell => self.set_overlay(Overlay::None),
             Tool::Attention => {
-                self.attention_focused = true;
-                self.selected = 0;
-                self.attention_query.clear();
-                self.reload_pending(true);
-                if self.eligible_request().is_some() {
-                    self.set_overlay(Overlay::Attention);
-                } else {
-                    self.open_bell();
-                }
+                // The notification centre: everything that needs a person, set-aside requests
+                // included, and what was routed there. A request opens from its row.
+                self.reload_pending(false);
+                self.open_bell();
                 self.force_dirty = true;
             }
             Tool::Settings => {
@@ -258,7 +253,7 @@ impl App {
             .clamp(8.0, 92.0) as u8;
         let params = json!({"pane":drag.hit.pane,"percent":percent,"available_cells":available,"min_cells":8});
         if let Err(error) = self.rt.call("pane.resize_percent", params) {
-            self.result = Some((format!("Resize blocked: {}", error.message), Instant::now()));
+            self.toast(format!("Resize blocked: {}", error.message));
         } else {
             self.refresh_layout();
         }
@@ -465,6 +460,16 @@ impl App {
         }
         if self.overlay == Overlay::Quit {
             self.quit_click();
+            return;
+        }
+        if self.overlay == Overlay::Paste {
+            self.paste_click();
+            return;
+        }
+        if self.toast_click() {
+            return;
+        }
+        if self.overlay == Overlay::Attention && self.attention_click() {
             return;
         }
         if self.overlay == Overlay::Palette

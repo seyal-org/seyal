@@ -34,7 +34,12 @@ impl App {
     /// A click on a link in output: web links open, file links are only ever revealed, and the
     /// outcome is shown (see `links.rs`).
     pub(super) fn activate_link(&mut self, url: &str) {
-        self.result = Some((super::links::activate(url), Instant::now()));
+        let outcome = super::links::activate(url);
+        if outcome.starts_with("Opened") || outcome.starts_with("Revealed") {
+            self.confirm(outcome);
+        } else {
+            self.toast(outcome);
+        }
         self.force_dirty = true;
     }
     /// Creates and focuses a workspace with the first available default name.
@@ -562,7 +567,7 @@ impl App {
         };
         if self.query.trim().is_empty() {
             if !field.optional {
-                self.result = Some((format!("{} is required", field.name), Instant::now()));
+                self.toast(format!("{} is required", field.name));
                 return;
             }
         } else {

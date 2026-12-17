@@ -33,7 +33,7 @@ mod bell;
 mod tests;
 #[cfg(test)]
 use self::bell::{BELL_MAX_ROWS, age_text};
-pub(in crate::app) use self::bell::{bell_layout, draw_bell};
+pub(in crate::app) use self::bell::{bell_layout, draw_bell, draw_popups};
 use self::draw::*;
 pub(super) use self::draw::{draw_right, draw_sidebar, draw_workspace_menu};
 use super::agent_ui::draw_dot;

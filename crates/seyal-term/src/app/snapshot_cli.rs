@@ -438,6 +438,20 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.modifiers = ModifiersState::empty();
                 continue;
             }
+            if app.overlay == Overlay::Attention && app.attention_focused {
+                let pressed = match (named, key) {
+                    (Some(named), _) => Some(WinitKey::Named(named)),
+                    (None, "Space") => Some(WinitKey::Named(NamedKey::Space)),
+                    (None, single) if single.chars().count() == 1 => {
+                        Some(WinitKey::Character(single.into()))
+                    }
+                    _ => None,
+                };
+                if let Some(pressed) = pressed {
+                    app.attention_key(&pressed, false, false);
+                    continue;
+                }
+            }
             if let Some(named) = named
                 && app.overlay == Overlay::Bell
             {
@@ -482,7 +496,10 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.selected = 0;
                 app.set_overlay(Overlay::Sessions);
             } else if key.eq_ignore_ascii_case("Approval") {
-                app.set_overlay(Overlay::Attention);
+                // The card as a person sees it once it has been in front for a moment.
+                app.reload_pending(false);
+                app.open_attention(true);
+                app.attention_shown_at = Some(Instant::now() - Duration::from_secs(5));
             } else if key.eq_ignore_ascii_case("Enter") && app.overlay == Overlay::Palette {
                 app.run_palette_entry(app.selected);
             } else if key.eq_ignore_ascii_case("CopyMode") {
@@ -560,6 +577,20 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                     "snapshot step {step_index} expected {expected} visible panes, found {}",
                     app.views.len()
                 ));
+            }
+        } else if let Some(text) = step["risky_paste"].as_str() {
+            // The paste prompt through the real path: Core's answer says it needs a check.
+            let session = app.active_session().unwrap_or("").to_owned();
+            let reply =
+                json!({"sent": false, "needs_confirm": true, "reasons": ["multiple lines"]});
+            app.finish_paste(session, Some(text.to_owned()), Ok(reply));
+        } else if let Some(text) = step["notice"].as_str() {
+            // A notice as the window raises it: `error` (with optional `detail`) or a confirmation.
+            let message = step["text"].as_str().unwrap_or("");
+            if text == "error" {
+                app.notify_error(message, step["detail"].as_str().map(str::to_owned));
+            } else {
+                app.confirm(message);
             }
         } else if let Some(action) = step["action"].as_str() {
             let mut params = step.get("params").cloned().unwrap_or_else(|| json!({}));

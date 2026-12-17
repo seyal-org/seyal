@@ -72,7 +72,7 @@ workspace" (leader+`,`), so the window is not bound to it.
 - `Cmd+Shift+P` (macOS) / `Ctrl+Shift+P` (other platforms): open the action palette. Every Core action, including templates and layout options, is available here.
 - In palette: type to filter, `Up`/`Down` selects, `Enter` runs or accepts a parameter, `Esc` closes.
 - Parameter prompts follow the action schema; a `confirm` parameter opens the confirmation card instead of a text box.
-- `Cmd+Shift+A` / `Ctrl+Shift+A`: open pending approvals; `Y` approves, `N` rejects, `Esc` closes.
+- `Cmd+Shift+A` / `Ctrl+Shift+A`: open pending approvals; `Y` allows (once, or the schedule), `N` denies, `Tab` moves between the buttons, `Esc` sets the card aside without answering (it stays in the notification centre). The Y/N hints show only while the card has keyboard focus. A risky paste asks first: `Y` pastes, `N`/`Esc` cancels.
 - `Cmd+Shift+H` / `Ctrl+Shift+H`: find visible URLs, paths and hashes across panes; arrows select, Enter or `1`–`9` copies, `O` opens a selected web URL, `Esc` closes.
 - Pane leader: `Cmd` on macOS; `Ctrl+Shift` elsewhere.
 - Leader+`D` / `S`: split right / down; leader+`W`: close pane (confirmation prompt).
