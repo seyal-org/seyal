@@ -59,13 +59,15 @@ pub(crate) struct Verification {
 
 /// The last non-empty row that starts with the prompt, plus every non-empty row after it (the
 /// continuation rows of a command line that wrapped), must read as the prompt followed by exactly
-/// `sequence`. Blanks between the prompt and the first typed character are ignored. The screen
-/// text has one line per terminal row with no wrap markers and trailing blanks trimmed, so the
-/// rows are joined as given (leading blanks of a continuation row are kept) and the joined text
-/// must either equal `sequence` exactly, or equal it with some of its spaces removed where each
-/// removed space sits exactly at a row break (the row ended with that space and it was trimmed).
-/// A lost, doubled or extra space anywhere else, and any lost, reordered, duplicated or extra
-/// character, fails.
+/// `sequence`. Blanks before the first typed character are ignored (the sequence starts with a
+/// non-blank; at a window as wide as the trimmed prompt the shell's own blank wraps to the next
+/// row). The screen text has one line per terminal row with no wrap markers and trailing blanks
+/// trimmed, so the rows are joined as given (leading blanks of a continuation row are kept) and
+/// the joined text must either equal `sequence` exactly, or equal it with some of its spaces
+/// removed where each removed space sits exactly at a row break (the row ended with that space
+/// and it was trimmed). A lost, doubled or extra space inside the text, and any lost, reordered,
+/// duplicated or extra character, fails. A space typed after the last character, or in the last
+/// column of a row, is trimmed by the screen text and cannot be seen, so it is not detected.
 pub(crate) fn verify_typed(screen_text: &str, prompt: &str, sequence: &str) -> Verification {
     const FOUND_LIMIT: usize = 200;
     let prompt = prompt.trim_end();
@@ -77,12 +79,18 @@ pub(crate) fn verify_typed(screen_text: &str, prompt: &str, sequence: &str) -> V
     let start = rows.iter().rposition(|row| row.starts_with(prompt));
     // The joined typed text and the char indices in it where a row break falls.
     let (found_full, breaks) = start.map_or_else(Default::default, |i| {
-        let mut joined: Vec<char> = rows[i][prompt.len()..].trim_start().chars().collect();
+        let mut joined: Vec<char> = rows[i][prompt.len()..].chars().collect();
         let mut breaks = Vec::new();
         for row in &rows[i + 1..] {
             breaks.push(joined.len());
             joined.extend(row.chars());
         }
+        let lead = joined.iter().take_while(|c| **c == ' ').count();
+        joined.drain(..lead);
+        let breaks = breaks
+            .into_iter()
+            .map(|b| b.saturating_sub(lead))
+            .collect::<Vec<usize>>();
         (joined, breaks)
     });
     let found_full: String = found_full.into_iter().collect();
@@ -241,6 +249,9 @@ mod tests {
             for seq in &corruptions {
                 let screen = wrapped(LONG_PROMPT, seq, width);
                 let v = verify_typed(&screen, LONG_PROMPT, VERIFY_SEQUENCE);
+                // ` {SEQ}` is allowed (blanks before the first character are ignored). The
+                // widths chosen never split the line at the space index (42 or 43 here), so a
+                // break cannot legitimise the space corruptions.
                 assert!(
                     !v.ok || seq.trim_start() == VERIFY_SEQUENCE,
                     "{width} {seq:?}"
@@ -271,6 +282,22 @@ mod tests {
         assert!(!ok(&format!("$ {a} \n  {b}\n")));
         // An extra row after the sequence fails.
         assert!(!ok(&format!("$ {VERIFY_SEQUENCE}\noutput\n")));
+    }
+
+    #[test]
+    fn a_trimmed_prompt_verifies_when_the_window_is_as_narrow_as_it() {
+        // The prompt as the service reads it (trailing blank trimmed) while the real screen
+        // line carries the shell's blank, and sometimes several.
+        let trimmed = LONG_PROMPT.trim_end();
+        for blanks in [1, 3] {
+            let real = format!("{trimmed}{}", " ".repeat(blanks));
+            // Narrower windows split the prompt itself across rows, which is not supported.
+            for width in trimmed.len()..=trimmed.len() + 3 {
+                let screen = wrapped(&real, VERIFY_SEQUENCE, width);
+                let v = verify_typed(&screen, trimmed, VERIFY_SEQUENCE);
+                assert!(v.ok, "blanks {blanks} width {width}: {v:?}");
+            }
+        }
     }
 
     #[test]
