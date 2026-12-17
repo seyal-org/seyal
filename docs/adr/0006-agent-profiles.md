@@ -1,6 +1,6 @@
 # ADR-0006: Agent kinds are data profiles; code exists per integration mechanism, not per agent
 
-Status: accepted (reversible). Covers AGT-052, AGT-053, AGT-054, AGT-066; refines proposed ADR-06 of the retired PRD.
+Status: accepted (reversible). Covers AGT-052, AGT-053, AGT-054, AGT-066; refines [proposed ADR-06](proposed.md).
 
 ## Context
 Supporting another agent CLI (Cursor, Bob, Gemini, …) today means editing five places:
