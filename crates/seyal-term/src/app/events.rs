@@ -553,8 +553,8 @@ impl ApplicationHandler<UserEvent> for App {
             {
                 self.move_pointer((-1.0, -1.0));
             }
-            WindowEvent::MouseWheel { delta, .. } => {
-                self.wheel(delta);
+            WindowEvent::MouseWheel { delta, phase, .. } => {
+                self.wheel_phased(delta, phase);
             }
             WindowEvent::MouseInput {
                 state: ElementState::Released,
