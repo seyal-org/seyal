@@ -9,14 +9,17 @@ Menus cannot be clicked by automation here (System Events is refused), so the mo
    Cmd+M does not hide or minimise (it reaches the terminal or your own binding). macOS may add its own items with the
    system's shortcuts: Enter Full Screen in View, Start Dictation and Emoji & Symbols in Edit (look at Edit and View
    after a couple of seconds and after opening them); those are the system's, and Show Tab Bar / Show All Tabs must
-   not appear.
+   not appear. macOS's Start Dictation and Emoji & Symbols are not Seyal items: check whether they do anything useful
+   with Seyal's text input (unverified; note the result). Also check that Enter Full Screen and ⌃⌘F both toggle full
+   screen once, never twice.
 2. Seyal > Settings… opens the Settings sheet. The palette's Settings… does the same.
 3. File: New Workspace and New Tab create them; Split Pane Right/Down split; Command Palette… opens the palette;
    Go to Workspace… opens it filtered to workspaces; Close Pane/Tab/Other Tabs/Workspace ask as their keys do; Close
    Window behaves like the red button (asks only when something runs).
 4. Edit: select text, Edit > Copy, then Paste into the pane. With no pane focused both are grey. Find… opens find.
 5. View: Toggle Sidebar, Show Changed Files, Show Folder, Background Activity, tab and pane navigation, Bigger/Smaller/
-   Actual Text Size, Toggle Full Screen.
+   Actual Text Size. Enter Full Screen in View is macOS's own item (there is no Seyal item for it: the full-screen
+   command stays on its key and in the palette); it works and shows ⌃⌘F.
 6. Notifications: items grey out with nothing to show; Show Notifications opens the centre; Mark All as Read and
    Clear All Notices follow the counts.
 7. History > Reopen Closed Pane after closing an idle pane.

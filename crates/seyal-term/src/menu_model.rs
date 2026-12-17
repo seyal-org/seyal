@@ -254,8 +254,6 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
                 cmd("Bigger Text", Command::FontLarger, true),
                 cmd("Smaller Text", Command::FontSmaller, true),
                 cmd("Actual Text Size", Command::FontReset, true),
-                Separator,
-                cmd("Toggle Full Screen", Command::ToggleFullscreen, true),
             ],
         },
         Menu {

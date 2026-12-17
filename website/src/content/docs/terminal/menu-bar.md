@@ -14,7 +14,7 @@ Every menu item does something Seyal already does elsewhere, so the menus never 
 | Seyal | About, **Settings…**, **Keep Mac Awake**, Services, Hide, Hide Others, Show All, Quit |
 | File | New workspace and tab, split pane, command palette, go to workspace, close pane, tab, other tabs, workspace or window |
 | Edit | Copy, Paste, Find |
-| View | Sidebar, changed files, folder, background activity, next and previous tab and pane, text size, full screen |
+| View | Sidebar, changed files, folder, background activity, next and previous tab and pane, text size (Enter Full Screen is macOS's own item) |
 | Notifications | Show notifications, jump to the agent that needs you, mark all as read, clear all notices |
 | History | Reopen the last closed pane |
 | Window | Minimize, Zoom, Bring All to Front and the list of windows |
@@ -22,7 +22,9 @@ Every menu item does something Seyal already does elsewhere, so the menus never 
 
 Items that cannot apply right now are greyed out: there is nothing to copy without a pane, no other tab to close with one tab, nothing to mark as read when you have seen everything.
 
-Seyal adds no shortcuts to its menus: none of its items shows or registers one, Hide, Hide Others, Minimize and Quit included. macOS may add a few items of its own, such as Enter Full Screen in View or Start Dictation and Emoji & Symbols in Edit, which carry the system's shortcuts. Seyal's own keys, which you can change, are the only thing that reacts to a key press, so a menu can never take a key away from your terminal or run a command twice. Your keys are listed in [Keyboard shortcuts](/start/keyboard/).
+Seyal adds no shortcuts to its menus: none of its items shows or registers one, Hide, Hide Others, Minimize and Quit included. macOS may add a few items of its own, such as Enter Full Screen in View or Start Dictation and Emoji & Symbols in Edit, which carry the system's shortcuts. Seyal's own items can never take a key away from your terminal or run a command twice.
+
+One exception comes from macOS, not Seyal. macOS adds Enter Full Screen (⌃⌘F) to the View menu, and Emoji & Symbols (⌃⌘Space) and Start Dictation to the Edit menu, and the menu receives a key press before Seyal's own key bindings do. By default nothing changes (⌃⌘F is already Seyal's full-screen key and does the same thing), but if you bind ⌃⌘F or ⌃⌘Space to something else in `[keys]`, macOS takes that chord first and your binding will not run. Pick another chord for those. Whether Start Dictation and Emoji & Symbols work with Seyal's text input has not been verified. Your keys are listed in [Keyboard shortcuts](/start/keyboard/).
 
 **Settings…** has no key. ⌘, already means "previous workspace" in Seyal.
 

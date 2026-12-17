@@ -64,13 +64,16 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 The menu bar (Seyal, File, Edit, View, Notifications, History, Window, Help) runs the same commands the keys run, and
 shows no shortcut on any of its own items. Reason: an AppKit key equivalent can only be shown by registering it, and a registered
 one is handled by the menu before the window sees the key, which would either steal a chord the terminal or the
-keymap uses or fire a command twice. The keymap (`[keys]`, `keys.bind`) therefore stays the only thing that reacts to
-keys; a later change will show the user's own bindings in the menus. Seyal adds no shortcuts to its menus: its own
+keymap uses or fire a command twice. Seyal's own menu items therefore never react to keys; a later change will show the user's own bindings in the
+menus. Seyal adds no shortcuts to its menus: its own
 items carry none, Hide, Hide Others, Minimize and Quit are Seyal items rather than the system's ready-made ones (which
 would bring ⌘H, ⌥⌘H, ⌘M, ⌘Q), and at start-up any key equivalent on one of Seyal's own items is cleared (Cmd+Q is
-handled by the window, as before; a ⌘H or ⌘M binding of yours reaches the terminal or the keymap). macOS itself may
-add items to the menus that carry the system's own shortcuts (Enter Full Screen in View; Start Dictation and Emoji &
-Symbols in Edit); Seyal does not register or show those. It turns off the native tab commands, which it does not use. ⌘W closes the pane, so **Close Window** has no key.
+handled by the window, as before; a ⌘H or ⌘M binding of yours reaches the terminal or the keymap). macOS itself
+adds items that carry the system's own shortcuts: Enter Full Screen (⌃⌘F) in View, and Emoji & Symbols (⌃⌘Space) and
+Start Dictation in Edit. The menu receives a key press before Seyal's keymap does (winit does not override that), so
+those chords always go to macOS first: by default nothing changes (⌃⌘F is also Seyal's full-screen key and does the
+same thing), but if you rebind ⌃⌘F or ⌃⌘Space in `[keys]` / `keys.bind`, macOS takes the chord and your binding will
+not run; use another chord. Whether Start Dictation and Emoji & Symbols work with Seyal's text input is unverified. It turns off the native tab commands, which it does not use. ⌘W closes the pane, so **Close Window** has no key.
 
 ## Settings window
 

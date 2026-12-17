@@ -218,6 +218,8 @@ pub(crate) fn clear_key_equivalents() -> usize {
     };
     let mut ours: std::collections::HashSet<String> =
         SYSTEM_TITLES.iter().map(|t| (*t).to_owned()).collect();
+    // Matching by title is safe: macOS's own items have other titles (the model has no "Enter Full
+    // Screen", "Start Dictation" or "Emoji & Symbols"), so none of them is ever touched.
     for menu in model(&MenuState::default()) {
         for entry in menu.entries {
             if let Entry::Item(item) = entry {
