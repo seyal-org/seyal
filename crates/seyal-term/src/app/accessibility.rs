@@ -414,7 +414,11 @@ pub(super) fn accessibility_tree(
                     }),
                     _ => {}
                 }
-                node.add_action(Action::Click);
+                if hit.disabled {
+                    node.set_disabled();
+                } else {
+                    node.add_action(Action::Click);
+                }
                 let [x, y, w, h] = hit.rect;
                 let px = |v: f32| f64::from(v * scale);
                 node.set_bounds(accesskit::Rect::new(px(x), px(y), px(x + w), px(y + h)));
@@ -427,7 +431,8 @@ pub(super) fn accessibility_tree(
             // Notices and warnings, so they are heard with the controls they belong to.
             for (index, note) in notes.iter().enumerate() {
                 let id = NodeId(A11Y_SETTINGS_FIRST + 0x10_0000 + index as u64);
-                let mut node = Node::new(Role::Label);
+                let mut node = Node::new(Role::Status);
+                node.set_live(Live::Polite);
                 node.set_value(safe_text(note, 800));
                 nodes.push((id, node));
                 kids.push(id);

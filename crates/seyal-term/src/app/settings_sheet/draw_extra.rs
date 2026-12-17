@@ -312,9 +312,16 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
                 true,
             );
         }
-        Popup::Consent { key, .. } => {
+        Popup::Consent { key, value, .. } => {
             let Some(s) = sheet.model.get(key) else {
                 return;
+            };
+            let on = *value == true;
+            let verb = if on { "Turn on" } else { "Change" };
+            let what = if s.consequence.is_empty() {
+                "This setting changes what Seyal records or which address it contacts. Change it only if you mean to."
+            } else {
+                s.consequence.as_str()
             };
             let card = centered(panel, 480.0, 210.0);
             out.shape(
@@ -331,15 +338,12 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
             out.shape(card, c.surface, c.border, 12.0, 30.0);
             out.text(
                 [card[0] + 20.0, card[1] + 16.0, card[2] - 40.0, 26.0],
-                &format!("Turn on {}?", s.label),
+                &format!("{verb} {}?", s.label),
                 c.text,
                 16.0,
                 true,
             );
-            for (i, line) in wrap(&s.consequence, 13.0, card[2] - 40.0, 5)
-                .iter()
-                .enumerate()
-            {
+            for (i, line) in wrap(what, 13.0, card[2] - 40.0, 5).iter().enumerate() {
                 out.text(
                     [
                         card[0] + 20.0,
@@ -363,12 +367,12 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
             );
             out.button(
                 [card[0] + card[2] - 20.0 - 112.0, by, 112.0, 34.0],
-                "Turn on",
+                verb,
                 Target::ConsentAccept,
                 true,
                 true,
             );
-            let spoken = format!("Turn on {}? {}", s.label, s.consequence);
+            let spoken = format!("{verb} {}? {what}", s.label);
             for hit in &mut out.hits {
                 if matches!(hit.target, Target::ConsentCancel | Target::ConsentAccept) {
                     hit.description.clone_from(&spoken);

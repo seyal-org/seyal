@@ -13,6 +13,8 @@ pub(in crate::app) enum Ctl {
     Swatch,
     Font,
     Text,
+    /// A record the program writes: shown as text, never edited or reset.
+    ReadOnly,
 }
 
 impl Ctl {
@@ -24,6 +26,7 @@ impl Ctl {
             "stepper" => Self::Stepper,
             "swatch" => Self::Swatch,
             "font" => Self::Font,
+            "readonly" => Self::ReadOnly,
             _ => Self::Text,
         }
     }
@@ -66,6 +69,20 @@ impl Setting {
     /// The key's prefix, which groups the Advanced section.
     pub(super) fn prefix(&self) -> &str {
         self.key.split('.').next().unwrap_or("")
+    }
+
+    /// The value for a closed select: a value no option matches (set in the config file, say) is
+    /// shown as it is, marked Custom.
+    pub(super) fn display_value(&self) -> String {
+        let shown = self.display(&self.value);
+        if self.ctl == Ctl::Select
+            && !self.options.is_empty()
+            && !self.options.iter().any(|(v, _)| *v == self.value)
+        {
+            format!("Custom: {shown}")
+        } else {
+            shown
+        }
     }
 
     /// The value as a person reads it: an option's label, a number with its unit, or the text.

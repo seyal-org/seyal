@@ -109,6 +109,9 @@ fn segmented_stepper_and_select_controls_write_valid_values() {
     assert!(matches!(sheet(&app).popup, Some(Popup::Select { .. })));
     key(&mut app, NamedKey::ArrowDown);
     key(&mut app, NamedKey::Enter);
+    // A consent setting asks before it changes.
+    assert!(matches!(sheet(&app).popup, Some(Popup::Consent { .. })));
+    app.settings_activate(Target::ConsentAccept);
     assert!(sheet(&app).popup.is_none());
     assert_eq!(value(&app, "timeline.max_age_mins"), 360);
 }
@@ -390,13 +393,13 @@ fn a_text_setting_commits_on_enter_and_cancels_on_escape() {
     let mut app = open();
     goto(&mut app, "Terminal");
     app.settings_activate(Target::Text("shell.program".into()));
-    app.settings_text("/bin/zsh");
+    app.settings_text("/bin/sh");
     key(&mut app, NamedKey::Escape);
     assert_eq!(value(&app, "shell.program"), "");
     app.settings_activate(Target::Text("shell.program".into()));
-    app.settings_text("/bin/zsh");
+    app.settings_text("/bin/sh");
     key(&mut app, NamedKey::Enter);
-    assert_eq!(value(&app, "shell.program"), "/bin/zsh");
+    assert_eq!(value(&app, "shell.program"), "/bin/sh");
 }
 
 #[test]
@@ -533,13 +536,13 @@ fn an_open_text_field_is_saved_when_focus_leaves_it() {
     let mut app = open();
     goto(&mut app, "Terminal");
     app.settings_activate(Target::Text("shell.program".into()));
-    app.settings_text("/bin/zsh");
+    app.settings_text("/bin/sh");
     app.settings_key(&WinitKey::Named(NamedKey::Tab), None, false);
     assert!(sheet(&app).editing.is_none(), "the edit closed");
-    assert_eq!(value(&app, "shell.program"), "/bin/zsh");
+    assert_eq!(value(&app, "shell.program"), "/bin/sh");
     // Further typing goes nowhere near the setting.
     app.settings_text("xyz");
-    assert_eq!(value(&app, "shell.program"), "/bin/zsh");
+    assert_eq!(value(&app, "shell.program"), "/bin/sh");
 }
 
 #[test]
@@ -609,17 +612,19 @@ fn secondary_text_reads_at_four_and_a_half_to_one_on_every_palette() {
     let mut app = App::with_runtime(None, Runtime::new());
     app.snapshot_mode = true;
     for (mode, light, dark) in [
-        ("light", "default", "graphite"),
+        ("light", "light", "graphite"),
         ("light", "sand", "graphite"),
-        ("dark", "default", "graphite"),
-        ("dark", "default", "aurora"),
+        ("dark", "light", "graphite"),
+        ("dark", "light", "aurora"),
     ] {
         for (k, v) in [
             ("ui.appearance", mode),
             ("ui.light_palette", light),
             ("ui.dark_palette", dark),
         ] {
-            app.call("settings.set", json!({"key": k, "value": v}));
+            app.rt
+                .call("settings.set", json!({"key": k, "value": v}))
+                .unwrap_or_else(|e| panic!("{k}={v}: {}", e.message));
         }
         app.settings();
         let c = app.chrome_colors();
@@ -683,6 +688,7 @@ fn portable_settings_are_written_to_the_config_file() {
         .args([
             "--exact",
             "app::settings_sheet::tests::config_write_child",
+            "--ignored",
             "--nocapture",
         ])
         .env("SEYAL_CONFIG", &file)
@@ -699,10 +705,12 @@ fn portable_settings_are_written_to_the_config_file() {
 }
 
 #[test]
+#[ignore = "run in a child process, with its own config file, by portable_settings_are_written_to_the_config_file"]
 fn config_write_child() {
-    if std::env::var_os("SEYAL_SHEET_CHILD").is_none() {
-        return;
-    }
+    assert!(
+        std::env::var_os("SEYAL_SHEET_CHILD").is_some(),
+        "only meant to be run by the test that sets its environment"
+    );
     let mut app = App::with_runtime(None, Runtime::new());
     app.animations = false;
     app.viewport_size = (1300, 820);
@@ -734,4 +742,237 @@ fn moving_the_pointer_asks_for_a_frame_only_when_the_hovered_control_changes() {
     assert!(at(&mut app, x, y), "entering a control redraws");
     assert!(!at(&mut app, x + 3.0, y + 2.0), "moving inside it does not");
     assert!(at(&mut app, 2.0, 2.0), "leaving it does");
+}
+
+#[test]
+fn a_reset_notice_says_what_the_setting_is_now_and_never_points_at_a_missing_switch() {
+    let mut app = open();
+    goto(&mut app, "Privacy & recording");
+    app.settings_activate(Target::Toggle("timeline.states".into()));
+    app.settings_activate(Target::Reset("timeline.states".into()));
+    app.settings_activate(Target::ConsentAccept);
+    let n = sheet(&app).notice.clone().unwrap();
+    assert!(n.contains("It is now on"), "{n}");
+    assert!(!n.contains("switch"), "{n}");
+    // A consent setting that is not a switch.
+    app.settings_activate(Target::Select("timeline.max_age_mins".into()));
+    key(&mut app, NamedKey::ArrowDown);
+    key(&mut app, NamedKey::Enter);
+    assert!(
+        matches!(sheet(&app).popup, Some(Popup::Consent { .. })),
+        "asked first"
+    );
+    app.settings_activate(Target::ConsentAccept);
+    assert_eq!(value(&app, "timeline.max_age_mins"), 360);
+    app.settings_activate(Target::Reset("timeline.max_age_mins".into()));
+    let n = sheet(&app).notice.clone().unwrap();
+    assert!(
+        n.contains("It is now 1 hour") && !n.contains("switch"),
+        "{n}"
+    );
+    assert!(
+        sheet(&app).undo.is_none(),
+        "no Undo through a consent setting"
+    );
+}
+
+#[test]
+fn a_pasted_line_is_cut_to_the_room_in_the_field_and_loses_hidden_characters() {
+    let mut app = open();
+    let long = "a".repeat(500);
+    let mut clip = crate::clipboard::FakeClipboard {
+        text: Some(long),
+        image: None,
+    };
+    app.settings_chord("v", &mut clip);
+    assert_eq!(sheet(&app).query.len(), 120);
+    // Multi-byte text is cut on a character boundary.
+    app.settings_key(&WinitKey::Named(NamedKey::Escape), None, false);
+    app.settings_text(&"é".repeat(70));
+    assert!(
+        sheet(&app).query.len() <= 120
+            && sheet(&app).query.is_char_boundary(sheet(&app).query.len())
+    );
+    app.settings_key(&WinitKey::Named(NamedKey::Escape), None, false);
+    // Bidirectional and zero-width characters are dropped.
+    app.settings_text("a\u{202E}b\u{200B}c\u{2066}d\u{FEFF}");
+    assert_eq!(sheet(&app).query, "abcd");
+    // The colour field holds seven characters at most.
+    goto(&mut app, "Appearance");
+    app.settings_activate(Target::Swatch("ui.workspace_colors".into(), 0));
+    app.settings_text("#123456789abcdef");
+    match &sheet(&app).popup {
+        Some(Popup::Color { hex, .. }) => assert!(hex.len() <= 7, "{hex}"),
+        _ => panic!("colour popup"),
+    }
+}
+
+#[test]
+fn reset_all_looks_and_is_disabled_when_nothing_changed() {
+    let app = open();
+    let (tree, _) = app.settings_tree();
+    let b = tree.iter().find(|h| h.label == "Reset all…").unwrap();
+    assert!(b.disabled && b.description.contains("Unavailable"));
+    assert!(
+        !app.settings_hits()
+            .iter()
+            .any(|h| h.target == Target::ResetAll)
+    );
+    let mut app = app;
+    app.settings_activate(Target::Toggle("term.cursor_blink".into()));
+    let (tree, _) = app.settings_tree();
+    assert!(
+        !tree
+            .iter()
+            .find(|h| h.label == "Reset all…")
+            .unwrap()
+            .disabled
+    );
+    // And the accessibility node says so.
+    let mut app = open();
+    let (hits, _) = app.settings_tree();
+    let mut ids = accessibility::AccessibilityIds::default();
+    let update = accessibility::accessibility_tree(
+        &mut ids,
+        &[],
+        "",
+        1.0,
+        accessibility::AccessibleOverlay::Settings {
+            controls: &hits,
+            focused: None,
+            notes: &[],
+        },
+        "",
+        accessibility::AccessibleLists {
+            panels: &[],
+            tabs: &[],
+        },
+    );
+    let node = update
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some("Reset all…"))
+        .map(|(_, n)| n)
+        .unwrap();
+    assert!(node.is_disabled());
+    app.close_settings();
+}
+
+#[test]
+fn a_program_that_does_not_exist_is_not_saved_and_the_field_stays_open() {
+    let mut app = open();
+    goto(&mut app, "Terminal");
+    app.settings_activate(Target::Text("shell.program".into()));
+    app.settings_text("/bin/zs");
+    app.settings_key(&WinitKey::Named(NamedKey::Tab), None, false);
+    assert!(sheet(&app).editing.is_some(), "the field stays open");
+    assert_eq!(value(&app, "shell.program"), "");
+    let n = sheet(&app).notice.clone().unwrap();
+    assert!(n.contains("not a program") && n.contains("Esc"), "{n}");
+    assert!(!n.contains("shell.program"));
+    // Command+W does not throw the edit away either.
+    app.settings_chord(
+        "w",
+        &mut crate::clipboard::FakeClipboard {
+            text: None,
+            image: None,
+        },
+    );
+    assert!(app.settings_open());
+    // Fixing it saves on a click in blank space.
+    app.settings_key(&WinitKey::Named(NamedKey::Backspace), None, false);
+    app.settings_key(&WinitKey::Named(NamedKey::Backspace), None, false);
+    app.settings_text("sh");
+    app.pointer = (f64::from(sheet_blank_x(&app)), 300.0);
+    app.left_press();
+    assert_eq!(value(&app, "shell.program"), "/bin/sh");
+    assert!(app.settings_open());
+}
+
+fn sheet_blank_x(app: &App) -> f32 {
+    // Inside the panel, on the heading line to the right of its text.
+    let hits = app.settings_hits();
+    let close = hits.iter().find(|h| h.target == Target::Close).unwrap();
+    close.rect[0] - 200.0
+}
+
+#[test]
+fn a_value_that_matches_no_option_is_shown_as_custom() {
+    let mut app = open();
+    goto(&mut app, "Privacy & recording");
+    app.rt
+        .call(
+            "settings.set",
+            json!({"key": "timeline.max_age_mins", "value": 30}),
+        )
+        .unwrap();
+    app.settings_reload();
+    let s = sheet(&app).model.get("timeline.max_age_mins").unwrap();
+    assert_eq!(s.display_value(), "Custom: 30 minutes");
+    let (hits, _) = app.settings_tree();
+    let combo = hits.iter().find(|h| h.label == "Keep history for").unwrap();
+    assert_eq!(combo.value, "Custom: 30 minutes");
+    app.settings_activate(Target::Select("timeline.max_age_mins".into()));
+    let (hits, _) = app.settings_tree();
+    let options: Vec<&str> = hits
+        .iter()
+        .filter(|h| h.kind == HitKind::Option)
+        .map(|h| h.label.as_str())
+        .collect();
+    assert!(
+        options.contains(&"Custom: 30 minutes") && options.contains(&"1 hour"),
+        "{options:?}"
+    );
+}
+
+#[test]
+fn read_only_records_are_text_and_consent_keys_in_advanced_ask_first() {
+    let mut app = open();
+    let s = sheet(&app).model.get("update.last_check_status").unwrap();
+    assert_eq!(s.ctl, model::Ctl::ReadOnly);
+    let hits = app.settings_hits();
+    assert!(
+        !hits.iter().any(|h| h.label == "Last update check"),
+        "no control for a record"
+    );
+    // A consent text setting asks before changing.
+    goto(&mut app, "Advanced");
+    app.settings_activate(Target::Text("update.release_source".into()));
+    app.settings_text("https://example.invalid/latest.json");
+    app.settings_key(&WinitKey::Named(NamedKey::Enter), None, false);
+    assert!(matches!(sheet(&app).popup, Some(Popup::Consent { .. })));
+    assert_eq!(value(&app, "update.release_source"), "");
+    app.settings_activate(Target::ConsentCancel);
+    assert_eq!(value(&app, "update.release_source"), "");
+}
+
+#[test]
+fn undoing_a_group_reset_restores_every_member() {
+    let mut app = open();
+    goto(&mut app, "Appearance");
+    let keys = [
+        "ui.status_working",
+        "ui.status_waiting",
+        "ui.status_running",
+        "ui.status_failed",
+        "ui.status_idle",
+    ];
+    for (i, k) in keys.iter().enumerate() {
+        app.rt
+            .call(
+                "settings.set",
+                json!({"key": k, "value": format!("#10203{i}")}),
+            )
+            .unwrap();
+    }
+    app.settings_reload();
+    let before: Vec<Value> = keys.iter().map(|k| value(&app, k)).collect();
+    app.settings_activate(Target::Reset("ui.status_working".into()));
+    assert!(
+        keys.iter()
+            .all(|k| !sheet(&app).model.get(k).unwrap().changed)
+    );
+    app.settings_activate(Target::Undo);
+    let after: Vec<Value> = keys.iter().map(|k| value(&app, k)).collect();
+    assert_eq!(before, after);
 }

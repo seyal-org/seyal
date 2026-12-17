@@ -157,7 +157,7 @@ impl SettingsSheet {
         }
         let mut list = s.options.clone();
         if !list.iter().any(|(v, _)| *v == s.value) {
-            list.push((s.value.clone(), s.display(&s.value)));
+            list.push((s.value.clone(), s.display_value()));
         }
         list
     }
@@ -261,12 +261,20 @@ impl App {
         let results: Vec<String> = if query.is_empty() {
             Vec::new()
         } else {
-            self.call("settings.list", json!({"query": query}))
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|r| r["key"].as_str().map(str::to_owned))
-                .collect()
+            match self.rt.call("settings.list", json!({"query": query})) {
+                Ok(rows) => rows
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|r| r["key"].as_str().map(str::to_owned))
+                    .collect(),
+                Err(e) => {
+                    if let Some(sheet) = &mut self.settings_sheet {
+                        sheet.notice = Some(format!("Search is not available: {}", e.message));
+                    }
+                    Vec::new()
+                }
+            }
         };
         if let Some(sheet) = &mut self.settings_sheet {
             sheet.results = results;
@@ -328,12 +336,48 @@ impl App {
         self.rt.call("settings.set", params).map(|_| ())
     }
 
+    /// An error message without the raw key name: the window speaks of labels.
+    fn settings_plain(&self, key: &str, message: &str) -> String {
+        let label = self.settings_label(key).to_lowercase();
+        let file = self
+            .settings_sheet
+            .as_ref()
+            .and_then(|s| s.model.get(key))
+            .map(|s| s.file_name());
+        let mut text = message.replace(key, &label);
+        if let Some(f) = file {
+            text = text.replace(&f, &label);
+        }
+        text
+    }
+
+    /// A change to a consent setting (anything but turning a switch off) is asked about first.
     fn settings_set(&mut self, key: &str, value: Value) {
+        if let Some(sheet) = self.settings_sheet.as_mut()
+            && let Some(s) = sheet.model.get(key)
+            && s.consent
+            && s.value != value
+            && value != false
+        {
+            sheet.popup = Some(Popup::Consent {
+                key: key.to_owned(),
+                value,
+                focus: 0,
+                reset: false,
+            });
+            sheet.focus = Target::ConsentCancel;
+            return;
+        }
+        self.settings_set_confirmed(key, value);
+    }
+
+    fn settings_set_confirmed(&mut self, key: &str, value: Value) {
         match self.settings_write(key, value) {
             Ok(()) => self.settings_changed(None),
             Err(e) => {
                 let label = self.settings_label(key);
-                self.settings_changed(Some(format!("Could not change {label}: {}", e.message)));
+                let why = self.settings_plain(key, &e.message);
+                self.settings_changed(Some(format!("Could not change {label}: {why}")));
             }
         }
     }
@@ -402,7 +446,8 @@ impl App {
                 params["config"] = json!(true);
             }
             if let Err(e) = self.rt.call("settings.reset", params) {
-                error = Some(format!("Could not reset {title}: {}", e.message));
+                let why = self.settings_plain(&one.key, &e.message);
+                error = Some(format!("Could not reset {title}: {why}"));
             }
         }
         self.settings_changed(error);
@@ -416,10 +461,16 @@ impl App {
         if let Some(sheet) = &mut self.settings_sheet
             && sheet.notice.is_none()
         {
-            sheet.notice = Some(if undoable {
-                format!("Reset {title} to default.")
-            } else {
-                format!("Reset {title} to default. Use its switch to turn it back on.")
+            // Say what the setting is now, not what to do next.
+            sheet.notice = Some(match (&group, ones.as_slice()) {
+                (None, [one]) => {
+                    let now = sheet.model.get(&one.key).map_or_else(String::new, |s| {
+                        // The model is read again after the reset, so this is the new value.
+                        format!(" It is now {}.", s.display(&s.value).to_lowercase())
+                    });
+                    format!("Reset {title} to default.{now}")
+                }
+                _ => format!("Reset {title} to default."),
             });
             if undoable && !restore.is_empty() {
                 sheet.undo = Some(Undo { restore });
@@ -446,7 +497,7 @@ impl App {
             .model
             .settings
             .iter()
-            .filter(|s| s.changed && !s.consent)
+            .filter(|s| s.changed && !s.consent && s.ctl != Ctl::ReadOnly)
             .map(|s| Change {
                 key: s.key.clone(),
                 label: s.label.clone(),
@@ -484,7 +535,8 @@ impl App {
                 params["config"] = json!(true);
             }
             if let Err(e) = self.rt.call("settings.reset", params) {
-                error = Some(format!("Could not reset {}: {}", c.label, e.message));
+                let why = self.settings_plain(&c.key, &e.message);
+                error = Some(format!("Could not reset {}: {why}", c.label));
             }
         }
         self.settings_changed(error);
@@ -507,7 +559,8 @@ impl App {
         let mut failed = Vec::new();
         for (key, value) in undo.restore {
             if let Err(e) = self.settings_write(&key, value) {
-                failed.push(format!("{}: {}", self.settings_label(&key), e.message));
+                let why = self.settings_plain(&key, &e.message);
+                failed.push(format!("{}: {why}", self.settings_label(&key)));
             }
         }
         let error =
@@ -520,11 +573,25 @@ impl App {
     }
 
     /// Saves an open text field. Used when focus leaves it, so what was typed is not lost or
-    /// left taking keystrokes.
-    fn settings_commit_edit(&mut self) {
-        let Some((key, text)) = self.settings_sheet.as_mut().and_then(|s| s.editing.take()) else {
-            return;
+    /// left taking keystrokes. A program or path that cannot be found is not saved: the field stays
+    /// open with a plain message (Esc discards). Returns whether no edit remains open.
+    fn settings_commit_edit(&mut self) -> bool {
+        let Some((key, text)) = self.settings_sheet.as_ref().and_then(|s| s.editing.clone()) else {
+            return true;
         };
+        if let Some(problem) = program_problem(&key, &text) {
+            let label = self.settings_label(&key);
+            if let Some(sheet) = &mut self.settings_sheet {
+                sheet.notice = Some(format!(
+                    "{label}: {problem} Fix it, or press Esc to discard what you typed."
+                ));
+            }
+            self.force_dirty = true;
+            return false;
+        }
+        if let Some(sheet) = &mut self.settings_sheet {
+            sheet.editing = None;
+        }
         let same = self
             .settings_sheet
             .as_ref()
@@ -533,11 +600,14 @@ impl App {
         if !same {
             self.settings_set(&key, json!(text));
         }
+        true
     }
 
     /// Moves the keyboard focus through the controls in tab order.
     fn settings_move_focus(&mut self, delta: i32) {
-        self.settings_commit_edit();
+        if !self.settings_commit_edit() {
+            return;
+        }
         for _ in 0..2 {
             let Some(built) = self.settings_built() else {
                 return;
@@ -577,6 +647,9 @@ impl App {
     }
 
     pub(super) fn settings_wheel(&mut self, lines: f32) {
+        if !self.settings_commit_edit() {
+            return;
+        }
         let Some(built) = self.settings_built() else {
             return;
         };
@@ -587,6 +660,7 @@ impl App {
             } else if lines < 0.0 {
                 sheet.scroll = (sheet.scroll + 1).min(max);
             }
+            sheet.hover = None;
         }
         self.force_dirty = true;
         self.sync();
@@ -629,6 +703,8 @@ impl App {
                 && point[1] < h.rect[1] + h.rect[3]
         }) {
             self.settings_activate(hit.target.clone());
+        } else if !self.settings_commit_edit() {
+            return;
         } else if self
             .settings_sheet
             .as_ref()
@@ -659,8 +735,9 @@ impl App {
             .as_ref()
             .and_then(|s| s.editing.as_ref())
             .is_some_and(|(k, _)| !matches!(&target, Target::Text(t) if t == k))
+            && !self.settings_commit_edit()
         {
-            self.settings_commit_edit();
+            return;
         }
         let Some(sheet) = self.settings_sheet.as_mut() else {
             return;
@@ -815,7 +892,7 @@ impl App {
                     if reset {
                         self.settings_reset(&key);
                     } else {
-                        self.settings_set(&key, value);
+                        self.settings_set_confirmed(&key, value);
                     }
                 }
             }
@@ -865,24 +942,23 @@ impl App {
         let Some(sheet) = self.settings_sheet.as_mut() else {
             return;
         };
-        let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+        let clean: String = text.chars().filter(|c| !hidden_char(*c)).collect();
         if clean.is_empty() {
             return;
         }
         if let Some(Popup::Color { hex, .. }) = &mut sheet.popup {
-            if hex.len() < 7 {
-                hex.push_str(&clean);
-                if !hex.starts_with('#') {
-                    hex.insert(0, '#');
-                }
+            hex.push_str(&take_room(&clean, 7usize.saturating_sub(hex.len())));
+            if !hex.starts_with('#') {
+                hex.insert(0, '#');
             }
+            hex.truncate(7);
         } else if let Some((_, buffer)) = &mut sheet.editing {
-            if buffer.len() < 1024 {
-                buffer.push_str(&clean);
-            }
-        } else if sheet.popup.is_none() && sheet.focus == Target::Search && sheet.query.len() < 120
-        {
-            sheet.query.push_str(&clean);
+            buffer.push_str(&take_room(&clean, 1024usize.saturating_sub(buffer.len())));
+        } else if sheet.popup.is_none() && sheet.focus == Target::Search {
+            sheet.query.push_str(&take_room(
+                &clean,
+                120usize.saturating_sub(sheet.query.len()),
+            ));
             sheet.scroll = 0;
             self.settings_search();
         }
@@ -930,8 +1006,10 @@ impl App {
                 }
             }
             WinitKey::Named(NamedKey::Enter) => {
-                if let Some((k, buffer)) = sheet.editing.take() {
-                    self.settings_set(&k, json!(buffer));
+                if sheet.editing.is_some() {
+                    self.settings_commit_edit();
+                    self.force_dirty = true;
+                    self.sync();
                     return;
                 }
                 if let Some(Popup::Select { highlight, .. }) = popup {
@@ -1005,7 +1083,12 @@ impl App {
     /// the system's, and does not pass through the sheet).
     pub(super) fn settings_chord(&mut self, bare: &str, clipboard: &mut dyn Clipboard) {
         match bare.to_ascii_lowercase().as_str() {
-            "w" => self.close_settings(),
+            "w" => {
+                // An open edit is saved, or the sheet stays open and says why.
+                if self.settings_commit_edit() {
+                    self.close_settings();
+                }
+            }
             "v" => {
                 if let Ok(text) = clipboard.get_text() {
                     let line = text.lines().next().unwrap_or("").to_owned();
@@ -1020,4 +1103,50 @@ impl App {
     pub(super) fn settings_open(&self) -> bool {
         self.overlay == Overlay::Settings && self.settings_sheet.is_some()
     }
+}
+
+/// Characters that never belong in a setting value: controls, and the invisible format
+/// characters that reorder or hide text (zero-width and bidirectional marks and overrides).
+fn hidden_char(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}' | '\u{FEFF}')
+}
+
+/// The longest prefix of `text` that fits in `room` bytes, cut on a character boundary.
+fn take_room(text: &str, room: usize) -> String {
+    let mut end = text.len().min(room);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].to_owned()
+}
+
+/// A plain-words problem with a program or path setting that Core cannot check: the file must
+/// exist and be runnable, or (for a bare name) be found on PATH. Empty means "use the default".
+fn program_problem(key: &str, text: &str) -> Option<String> {
+    let name = key.rsplit('.').next().unwrap_or("");
+    if !matches!(name, "program" | "executable") || text.trim().is_empty() {
+        return None;
+    }
+    let runnable = |p: &std::path::Path| {
+        p.metadata().is_ok_and(|m| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                m.is_file() && m.permissions().mode() & 0o111 != 0
+            }
+            #[cfg(not(unix))]
+            {
+                m.is_file()
+            }
+        })
+    };
+    let text = text.trim();
+    let found = if text.contains('/') || text.contains('\\') {
+        runnable(std::path::Path::new(text))
+    } else {
+        std::env::var_os("PATH")
+            .is_some_and(|paths| std::env::split_paths(&paths).any(|d| runnable(&d.join(text))))
+    };
+    (!found).then(|| format!("\u{201C}{text}\u{201D} is not a program that can be run here."))
 }

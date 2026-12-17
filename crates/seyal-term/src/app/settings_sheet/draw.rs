@@ -40,6 +40,8 @@ pub(in crate::app) struct Hit {
     pub checked: Option<bool>,
     /// Help, and what turning a consent switch on means, read after the name.
     pub description: String,
+    /// Shown but not available; only the accessibility tree lists it.
+    pub disabled: bool,
 }
 
 pub(super) struct Built {
@@ -245,6 +247,7 @@ impl Out<'_> {
             value: value.to_owned(),
             checked,
             description: String::new(),
+            disabled: false,
         };
         if !active {
             if self.focus == target {
@@ -258,6 +261,30 @@ impl Out<'_> {
             self.shape(ring, [0; 4], accent, 8.0, 0.0);
         }
         self.hits.push(hit);
+    }
+
+    /// A button that does nothing now: dimmed, out of the tab order, and named as unavailable to
+    /// assistive technology.
+    pub(super) fn disabled_button(&mut self, rect: UiRect, label: &str, target: Target) {
+        let c = self.c;
+        self.shape(
+            rect,
+            mix(c.canvas, c.surface, 0.5),
+            mix(c.border, c.surface, 0.4),
+            7.0,
+            0.0,
+        );
+        self.text_aligned(rect, label, mix(c.muted, c.surface, 0.35), 13.0, false, 1);
+        self.covered.push(Hit {
+            rect,
+            target,
+            label: label.to_owned(),
+            kind: HitKind::Button,
+            value: String::new(),
+            checked: None,
+            description: "Unavailable: nothing has changed from its default.".to_owned(),
+            disabled: true,
+        });
     }
 
     pub(super) fn button(
@@ -352,7 +379,7 @@ fn control_width(s: &Setting, in_group: bool, fonts_label: &str) -> f32 {
         Ctl::Swatch if s.key == "ui.workspace_colors" => 4.0 * 36.0,
         Ctl::Swatch if in_group => 28.0 + 8.0 + tw(&s.label, 13.0) + 14.0,
         Ctl::Swatch => 36.0 + 140.0,
-        Ctl::Text => 240.0,
+        Ctl::Text | Ctl::ReadOnly => 240.0,
     }
 }
 
@@ -684,14 +711,16 @@ pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene
     );
     let reset_all = [toggle[0] - 150.0 - 120.0, foot_y + 10.0, 110.0, 32.0];
     // Nothing to reset: the button is shown but not available.
-    let anything = sheet.model.settings.iter().any(|s| s.changed && !s.consent);
-    out.button(
-        reset_all,
-        "Reset all…",
-        Target::ResetAll,
-        false,
-        base && anything,
-    );
+    let anything = sheet
+        .model
+        .settings
+        .iter()
+        .any(|s| s.changed && !s.consent && s.ctl != Ctl::ReadOnly);
+    if anything || !base {
+        out.button(reset_all, "Reset all…", Target::ResetAll, false, base);
+    } else {
+        out.disabled_button(reset_all, "Reset all…", Target::ResetAll);
+    }
 
     // Popups.
     if let Some(popup) = &sheet.popup {
@@ -804,7 +833,7 @@ fn draw_row(
         hit.description.clone_from(&description);
     }
     // Status line: Default, or Changed and Reset.
-    let any_changed = members.iter().any(|s| s.changed);
+    let any_changed = members.iter().any(|s| s.changed && s.ctl != Ctl::ReadOnly);
     let sy = y + 12.0 + CTL_H + 4.0;
     if any_changed {
         let reset = [x + w - 52.0, sy, 52.0, 22.0];
@@ -929,7 +958,7 @@ fn draw_control(
             let shown = if s.ctl == Ctl::Font {
                 sheet.font_label()
             } else {
-                s.display(&s.value)
+                s.display_value()
             };
             out.shape(r, c.canvas, c.border, 8.0, 0.0);
             let inner = if s.ctl == Ctl::Font { "Aa  " } else { "" };
@@ -1069,6 +1098,10 @@ fn draw_control(
                 None,
                 active,
             );
+        }
+        Ctl::ReadOnly => {
+            let shown = s.display(&s.value);
+            out.text_aligned(r, &shown, c.muted, 13.0, false, 2);
         }
         Ctl::Text => {
             let editing = sheet
