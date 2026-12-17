@@ -687,6 +687,71 @@ fn the_embedded_and_daemon_boundaries_deny_the_same_cases_with_the_same_codes() 
 
 // ---- a step cannot upgrade its caller; composed paths keep the initiating caller ----
 
+#[test]
+fn keep_mac_awake_needs_control_or_a_person_approval_but_its_status_is_readable() {
+    let rt = Runtime::new();
+    let p = policy::of_name("power.keep_awake").unwrap();
+    assert_eq!(
+        (p.scope, p.effect, p.approvable),
+        ("control", Effect::Execute, true)
+    );
+    let q = policy::of_name("power.status").unwrap();
+    assert_eq!((q.scope, q.effect), ("read", Effect::Observe));
+    // An agent or MCP grant without `control` is refused: it must ask through `approval.request`.
+    let agent = scoped(&["read", "input", "task"]);
+    let on = json!({"on": true});
+    let e = rt.gate(&agent, "power.keep_awake", &on).unwrap_err();
+    assert_eq!(e.code, "denied");
+    assert!(rt.gate(&agent, "power.status", &json!({})).is_ok());
+    // A person (every scope) acts directly, and the approval flow can carry it.
+    assert!(rt.gate(&Caller::full(), "power.keep_awake", &on).is_ok());
+    assert!(
+        rt.gate(&scoped(&["read", "control"]), "power.keep_awake", &on)
+            .is_ok()
+    );
+}
+
+#[test]
+fn the_real_mcp_profile_cannot_keep_the_mac_awake_and_can_read_the_status() {
+    let rt = Runtime::new();
+    let profile = seyal_core::profiles::find("mcp").expect("the mcp profile exists");
+    let listed = profile.actions();
+    assert!(
+        !listed.iter().any(|a| a == "power.keep_awake"),
+        "{listed:?}"
+    );
+    assert!(listed.iter().any(|a| a == "power.status"));
+    // A caller holding every scope, narrowed by the real profile as an MCP adapter is.
+    let mut mcp = Caller::full();
+    profile.narrow(&mut mcp);
+    let on = json!({"on": true});
+    let e = rt.gate(&mcp, "power.keep_awake", &on).unwrap_err();
+    assert_eq!(e.code, "denied", "{}", e.message);
+    assert!(rt.gate(&mcp, "power.status", &json!({})).is_ok());
+    // Nothing was turned on, and the profile has no way to turn it on later by itself: it cannot
+    // reach `approval.request` either (approvals are authority a person holds).
+    assert!(
+        rt.gate(
+            &mcp,
+            "approval.request",
+            &json!({"action": "power.keep_awake", "params": on})
+        )
+        .is_err()
+    );
+    assert_eq!(rt.call("power.status", json!({})).unwrap()["on"], false);
+    // The approval flow itself works for a caller that holds it: a request is made, nothing runs.
+    let made = rt
+        .call(
+            "approval.request",
+            json!({"action": "power.keep_awake", "params": {"on": true}}),
+        )
+        .unwrap();
+    assert!(made["request"].is_string(), "{made}");
+    assert_eq!(rt.call("power.status", json!({})).unwrap()["on"], false);
+    // A person's direct call still works.
+    assert!(rt.gate(&Caller::full(), "power.keep_awake", &on).is_ok());
+}
+
 fn scoped(scopes: &[&str]) -> Caller {
     Caller {
         trust: Trust::Managed,

@@ -33,7 +33,7 @@ pub struct Profile {
 pub const PROFILES: &[Profile] = &[
     Profile {
         name: "mcp",
-        description: "An MCP adapter driving the user's terminals: look at sessions, type, run jobs, manage panes and agents. No remote hosts unless the token names them; settings, config, keys and plugins are observe-only; no tokens, secrets or approvals.",
+        description: "An MCP adapter driving the user's terminals: look at sessions, type, run jobs, manage panes and agents. No remote hosts unless the token names them; settings, config, keys, plugins and power are observe-only; no tokens, secrets or approvals.",
         scopes: &["read", "input", "task", "control"],
         only: None,
         max_ttl_secs: 7 * 24 * 3600,
@@ -79,7 +79,7 @@ fn has_host_target(action: &str) -> bool {
 
 /// Families a granted caller may only observe, never change: its own consent and configuration
 /// (`settings.set` would let an adapter turn on `mcp.grant`), key bindings, plugins, the clipboard
-/// and approvals. Read-only actions of these families (`settings.get`, `plugin.list`, ...) stay.
+/// approvals and power (Keep Mac Awake). Read-only actions of these families (`settings.get`, `plugin.list`, ...) stay.
 const OBSERVE_ONLY: &[&str] = &[
     "settings.",
     "config.",
@@ -87,6 +87,8 @@ const OBSERVE_ONLY: &[&str] = &[
     "plugin.",
     "clipboard.",
     "approval.",
+    // Keeping the Mac awake changes the person's machine: only a person turns it on.
+    "power.",
 ];
 
 /// Never in a profile, even for a grant that names hosts: they add or rewrite the host list, or

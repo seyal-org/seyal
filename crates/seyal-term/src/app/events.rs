@@ -2,7 +2,20 @@ use super::*;
 
 impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
-        macos_menu::release_quit_shortcut();
+        #[cfg(target_os = "macos")]
+        if let Some(proxy) = self.proxy.clone() {
+            macos_menu::install(move |action| {
+                let _ = proxy.send_event(UserEvent::Menu(action));
+            });
+        }
+        #[cfg(target_os = "macos")]
+        self.read_keep_awake();
+        let left = macos_menu::clear_key_equivalents();
+        if cfg!(debug_assertions) && left > 0 {
+            eprintln!(
+                "seyal-term: debug: {left} of Seyal's own menu items still have a key equivalent"
+            );
+        }
         if self.window.is_some() {
             return;
         }
@@ -194,6 +207,9 @@ impl ApplicationHandler<UserEvent> for App {
                 });
                 request.complete(frame, metadata, "presented");
             }
+
+            #[cfg(target_os = "macos")]
+            UserEvent::Menu(action) => self.run_menu_action(el, action),
 
             UserEvent::Accessibility(event) => match event.window_event {
                 accesskit_winit::WindowEvent::InitialTreeRequested => {

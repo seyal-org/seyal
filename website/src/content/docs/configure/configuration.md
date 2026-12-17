@@ -15,7 +15,7 @@ Initialization preserves an existing file. The running service checks for change
 
 ## Change the theme
 
-Press **Cmd+Shift+P** on macOS or **Ctrl+Shift+P** on Linux and type the command you want. The settings gear opens the same preferences.
+Press **Cmd+Shift+P** on macOS or **Ctrl+Shift+P** on Linux and type the command you want. On macOS, **Seyal > Settings…** in the menu bar opens the same preferences; the palette entry **Settings…** does so on every platform.
 
 | To change | Search the palette for |
 | --- | --- |
@@ -24,6 +24,17 @@ Press **Cmd+Shift+P** on macOS or **Ctrl+Shift+P** on Linux and type the command
 | Terminal colors | **Terminal Theme: Follow System and Config**, **Terminal Theme: Light**, **Terminal Theme: Dark**, or **Terminal Theme: Shell Defaults** |
 
 The app palette colors the sidebar, tabs, and pane headers. Light and Sand are available in light appearance. Graphite and Aurora are available in dark appearance. The terminal theme controls the colors used inside the terminal, independently of the app palette.
+
+## Keep your Mac awake
+
+(Not in release 2026.12.16.) Choose **Keep Mac Awake** in the action palette to stop the Mac from sleeping when idle while long jobs and agents run. It only holds while Seyal's service runs and is off every time Seyal starts. It uses the battery like any awake Mac, so turn it off on battery when you do not need it. The display can still sleep, and closing the lid still sleeps a laptop. It works on macOS only; elsewhere the command reports that it is not supported.
+
+```sh
+seyalctl power.keep_awake '{"on":true}'
+seyalctl power.status
+```
+
+`on` is required (`true` or `false`). An agent connected through MCP cannot turn it on: the call is refused. You turn it on yourself, from the menu, the palette or the command line.
 
 ## Back up and share preferences
 

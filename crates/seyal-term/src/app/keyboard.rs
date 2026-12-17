@@ -106,7 +106,19 @@ impl App {
             )
         })
     }
-    fn handle_paste(&mut self) {
+    /// Puts the focused pane's selected text on the clipboard (nothing when nothing is selected).
+    pub(super) fn copy_selection(&mut self) {
+        if let Some(session) = self.active_session() {
+            let selection = self.call("session.selection", json!({"session":session}));
+            if let Some(text) = selection["text"].as_str()
+                && let Ok(mut clipboard) = arboard::Clipboard::new()
+            {
+                let _ = clipboard.set_text(text.to_owned());
+            }
+        }
+    }
+
+    pub(super) fn handle_paste(&mut self) {
         let Some(session) = self.active_session().map(str::to_owned) else {
             return;
         };
@@ -592,14 +604,7 @@ impl App {
             && (shortcut_text.eq_ignore_ascii_case("c") || shortcut_text.eq_ignore_ascii_case("v"))
         {
             if shortcut_text.eq_ignore_ascii_case("c") {
-                if let Some(session) = self.active_session() {
-                    let selection = self.call("session.selection", json!({"session":session}));
-                    if let Some(text) = selection["text"].as_str()
-                        && let Ok(mut clipboard) = arboard::Clipboard::new()
-                    {
-                        let _ = clipboard.set_text(text.to_owned());
-                    }
-                }
+                self.copy_selection();
             } else {
                 self.handle_paste();
             }

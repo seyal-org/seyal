@@ -750,6 +750,12 @@ const SITES: &[Site] = &[
         why: "the notification provider command",
     },
     Site {
+        file: "power.rs",
+        spawns: &["power.keep_awake"],
+        complete: Some(&["power.status"]),
+        why: "the system sleep-hold program, run with fixed arguments",
+    },
+    Site {
         file: "work/tools.rs",
         spawns: &["tool.call", "tool.discover"],
         complete: None,

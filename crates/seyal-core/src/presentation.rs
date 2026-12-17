@@ -396,7 +396,7 @@ pub(crate) fn resolve(spec: &ActionSpec, user: &BTreeMap<String, Fields>) -> Pre
     let category = spec.name.split('.').next().unwrap_or("");
     let mut keywords = base.map(|f| f.keywords.clone()).unwrap_or_default();
     keywords.extend(u.map(|f| f.keywords.clone()).unwrap_or_default());
-    Presentation {
+    let mut presentation = Presentation {
         title: pick(
             u.and_then(|f| f.title.as_ref()),
             base.and_then(|f| f.title.as_ref()),
@@ -433,7 +433,12 @@ pub(crate) fn resolve(spec: &ActionSpec, user: &BTreeMap<String, Fields>) -> Pre
         variants: layered(u.map(|f| &f.variants), base.map(|f| &f.variants)),
         order,
         listed: base.is_some(),
+    };
+    // An action that does nothing on this platform is not offered in the palette.
+    if spec.name == "power.keep_awake" && !cfg!(target_os = "macos") {
+        presentation.visibility = "automation".to_owned();
     }
+    presentation
 }
 
 /// The presentation of a plugin's action, which no catalogue lists: a title from its id, the

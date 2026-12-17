@@ -68,6 +68,8 @@ impl App {
             self.rt.follow(shown);
         }
         self.publish_window_state();
+        #[cfg(target_os = "macos")]
+        self.refresh_menu();
         let restarts = self.rt.restarts();
         if restarts != self.seen_restarts {
             // A different service run: its terminals are new ones, whatever their ids.

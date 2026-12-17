@@ -1,0 +1,190 @@
+//! What the macOS menu bar does inside the window: every item runs something the window already
+//! does (see `menu_model.rs`), on the UI thread, from a `UserEvent`.
+
+use super::menu_model::{AgentState, MenuAction, MenuState, StatusAgent, StatusState, safe_label};
+use super::*;
+use winit::platform::macos::ActiveEventLoopExtMacOS;
+
+impl App {
+    /// What the menus need to know, cheap enough to compute after every update.
+    pub(super) fn menu_state(&self) -> MenuState {
+        let workspaces = self.last_layout["model"]["workspaces"]
+            .as_array()
+            .map_or(0, Vec::len);
+        MenuState {
+            has_pane: !self.focused.is_empty(),
+            tabs: active_workspace_tabs(&self.last_layout).len(),
+            workspaces,
+            blocked_agents: self.blocked_agent_count(),
+            notices: self.notices.len(),
+            unseen_notices: self.notices.unseen(),
+            keep_awake: self.keep_awake,
+        }
+    }
+
+    /// Agents waiting for a person: what `attention.jump` can reach.
+    fn blocked_agent_count(&self) -> usize {
+        self.agent_status
+            .values()
+            .filter(|(_, state, _)| state == "blocked")
+            .count()
+    }
+
+    /// What the menu-bar icon's menu shows. Names come from outside, so each is made safe.
+    pub(super) fn status_state(&self) -> StatusState {
+        let workspace_name = |id: &str| {
+            self.last_layout["model"]["workspaces"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|w| w["id"] == id)
+                .and_then(|w| w["name"].as_str())
+                .unwrap_or("")
+                .to_owned()
+        };
+        let agents = self
+            .agents
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|agent| {
+                let id = agent["agent"].as_str()?;
+                let state = AgentState::parse(agent["state"].as_str().unwrap_or(""));
+                let place = agent["workspace"].as_str().map(&workspace_name);
+                Some(StatusAgent::new(id, place.as_deref().unwrap_or(""), state))
+            })
+            .collect();
+        StatusState {
+            agents,
+            needs_you: self.attention_count(),
+            blocked_agents: self.blocked_agent_count(),
+            latest_notices: self
+                .notices
+                .recent()
+                .take(3)
+                .map(|n| safe_label(&n.text))
+                .collect(),
+            notices: self.notices.len(),
+            unseen_notices: self.notices.unseen(),
+            keep_awake: self.keep_awake,
+        }
+    }
+
+    /// Keeps the menu bar's enabled states in line with the window.
+    pub(super) fn refresh_menu(&self) {
+        if !macos_menu::ready() {
+            return;
+        }
+        macos_menu::update(&self.menu_state());
+        // Off, the icon costs nothing: no state is built or compared.
+        if self.status_item {
+            macos_status::update(&self.status_state());
+        } else {
+            macos_status::remove();
+        }
+    }
+
+    /// Runs the action of a chosen menu item.
+    pub(super) fn run_menu_action(&mut self, el: &ActiveEventLoop, action: MenuAction) {
+        match action {
+            MenuAction::CloseWindow => self.window_close_requested(el),
+            MenuAction::HideApp => el.hide_application(),
+            MenuAction::HideOthers => el.hide_other_applications(),
+            MenuAction::Quit => el.exit(),
+            other => self.apply_menu_action(other),
+        }
+        self.force_dirty = true;
+        self.sync();
+    }
+
+    /// The actions that need nothing from the event loop (the rest are in `run_menu_action`).
+    pub(super) fn apply_menu_action(&mut self, action: MenuAction) {
+        match action {
+            MenuAction::OpenSettings => {
+                self.set_overlay(Overlay::None);
+                self.open_settings(None);
+            }
+            MenuAction::Command(command) => self.run_command(command),
+            MenuAction::Palette => self.open_palette_list(""),
+            MenuAction::GoToWorkspace => self.open_palette_list("workspace."),
+            MenuAction::Copy => self.copy_selection(),
+            MenuAction::Paste => self.handle_paste(),
+            MenuAction::CloseTab => {
+                let tab = self.tab.clone();
+                self.confirm_action("tab.close", "tab", &tab);
+            }
+            MenuAction::CloseOtherTabs => {
+                let tab = self.tab.clone();
+                self.confirm_action("tab.close_others", "tab", &tab);
+            }
+            MenuAction::CloseWorkspace => {
+                let workspace = self.workspace.clone();
+                self.confirm_action("workspace.close", "workspace", &workspace);
+            }
+            MenuAction::ShowNotifications => self.show_notifications(),
+            MenuAction::MarkAllRead => self.notices.mark_all_seen(),
+            MenuAction::ClearAllNotices => self.notices.clear_all(),
+            MenuAction::Help(page) => self.activate_link(page.url()),
+            MenuAction::RaiseWindow => self.raise_window(),
+            MenuAction::JumpToAgent(agent) => {
+                self.raise_window();
+                self.set_overlay(Overlay::None);
+                self.action("agent.focus", json!({"agent":agent}));
+            }
+            MenuAction::ToggleKeepAwake => {
+                // Core wants an explicit answer, so a repeated call cannot flip the state: ask what
+                // it is now, then ask for the opposite.
+                self.read_keep_awake();
+                let want = self.keep_awake != Some(true);
+                match self.rt.call("power.keep_awake", json!({"on": want})) {
+                    Ok(v) => self.keep_awake = v["on"].as_bool(),
+                    Err(e) => self.fail(&e.code, &e.message),
+                }
+                // A checkmark flips when it is clicked, whatever came of the click: draw what is true.
+                macos_menu::invalidate();
+                macos_status::invalidate();
+            }
+            MenuAction::Minimize => {
+                if let Some(window) = &self.window {
+                    window.set_minimized(true);
+                }
+            }
+            MenuAction::CloseWindow
+            | MenuAction::HideApp
+            | MenuAction::HideOthers
+            | MenuAction::Quit => {}
+        }
+    }
+
+    /// Brings the window back from the Dock, another Space or behind other apps.
+    fn raise_window(&self) {
+        use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
+        if let Some(window) = &self.window {
+            window.set_visible(true);
+            window.set_minimized(false);
+            window.focus_window();
+        }
+        // The window alone cannot bring the app forward after Hide, or from another app: unhide
+        // and activate it, all windows with it.
+        let me = NSRunningApplication::currentApplication();
+        me.unhide();
+        me.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+    }
+
+    /// A `power.keep_awake` event from Core: Keep Mac Awake was turned on or off (by anyone).
+    pub(super) fn apply_power_event(&mut self, event: &Value) {
+        if event["kind"] == "power.keep_awake" {
+            self.keep_awake = event["on"].as_bool();
+        }
+    }
+
+    /// Reads whether Keep Mac Awake is on (Core says when it is not available here).
+    pub(super) fn read_keep_awake(&mut self) {
+        self.keep_awake = self
+            .rt
+            .call("power.status", json!({}))
+            .ok()
+            .filter(|v| v["supported"] != false)
+            .and_then(|v| v["on"].as_bool());
+    }
+}

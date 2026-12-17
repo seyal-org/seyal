@@ -150,6 +150,21 @@ impl Notices {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn unseen(&self) -> usize {
+        self.items.iter().filter(|n| !n.seen).count()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn clear_all(&mut self) {
+        self.items.clear();
+    }
+
     pub(super) fn clear(&mut self, id: u64) {
         self.items.retain(|n| n.id != id);
     }

@@ -59,10 +59,27 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 - Dropping files on the window types their shell-quoted paths into the pane under the pointer (the focused pane when none is); nothing is ever submitted. The pane under the dragged files is outlined while they hover; macOS sends no pointer events during a drag, so the window reads the pointer position itself.
 - Drag a divider to resize; double-click a pane header to zoom.
 
+## Menu bar (macOS)
+
+The menu bar (Seyal, File, Edit, View, Notifications, History, Window, Help) runs the same commands the keys run, and
+shows no shortcut on any of its own items. Reason: an AppKit key equivalent can only be shown by registering it, and a registered
+one is handled by the menu before the window sees the key, which would either steal a chord the terminal or the
+keymap uses or fire a command twice. Seyal's own menu items therefore never react to keys; a later change will show the user's own bindings in the
+menus. Seyal adds no shortcuts to its menus: its own
+items carry none, Hide, Hide Others, Minimize and Quit are Seyal items rather than the system's ready-made ones (which
+would bring ⌘H, ⌥⌘H, ⌘M, ⌘Q), and at start-up any key equivalent on one of Seyal's own items is cleared (Cmd+Q is
+handled by the window, as before; a ⌘H or ⌘M binding of yours reaches the terminal or the keymap). macOS itself
+adds items that carry the system's own shortcuts: Enter Full Screen (⌃⌘F) in View, and Emoji & Symbols (⌃⌘Space) and
+Start Dictation in Edit. The menu receives a key press before Seyal's keymap does (winit does not override that), so
+those chords always go to macOS first: by default nothing changes (⌃⌘F is also Seyal's full-screen key and does the
+same thing), but if you rebind ⌃⌘F or ⌃⌘Space in `[keys]` / `keys.bind`, macOS takes the chord and your binding will
+not run; use another chord. Whether Start Dictation and Emoji & Symbols work with Seyal's text input is unverified. It turns off the native tab commands, which it does not use. ⌘W closes the pane, so **Close Window** has no key.
+
 ## Settings window
 
-The **Settings…** palette entry and the gear in the top bar open the Settings sheet. It lists every Core setting
-(sections, labels, help and controls come from the registry), applies changes at once, and shows for each where it is
+On macOS, **Seyal > Settings…** in the app menu and the **Settings…** palette entry open the Settings sheet (elsewhere only the palette entry does; there is no icon in the top bar). It lists every Core setting
+except the resource limits that are config file only (`file_only` in `docs/config.md`; they stay ordinary settings for
+`settings.get`/`settings.set` and the config file) (sections, labels, help and controls come from the registry), applies changes at once, and shows for each where it is
 saved. Tab and Shift+Tab move between controls, Space or Enter presses, arrows move between a section's options, Esc
 closes a popup, then clears the search, then closes the sheet. No default key opens it: ⌘, is already "previous
 workspace" (leader+`,`), so the window is not bound to it.

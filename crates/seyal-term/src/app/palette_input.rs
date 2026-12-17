@@ -299,6 +299,23 @@ impl App {
         self.start_palette_action(name, &row, true);
     }
 
+    /// Opens the palette listing every action, or only those whose name starts with `prefix`.
+    pub(super) fn open_palette_list(&mut self, prefix: &str) {
+        self.query = prefix.to_owned();
+        self.pending_action = None;
+        self.reset_palette_items();
+        if !prefix.is_empty() {
+            self.filtered.retain(|action| {
+                action["name"]
+                    .as_str()
+                    .is_some_and(|name| name.starts_with(prefix))
+            });
+        }
+        self.selected = 0;
+        self.set_overlay(Overlay::Palette);
+        self.force_dirty = true;
+    }
+
     pub(super) fn open_palette_for(&mut self, name: &str) {
         let local = self
             .palette_extras()

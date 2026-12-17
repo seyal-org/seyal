@@ -31,6 +31,7 @@ export default defineConfig({
             'terminal/git-review',
             'terminal/tasks',
             'terminal/notifications',
+            'terminal/menu-bar',
             'terminal/session-state',
             'terminal/connecting-machines',
             'terminal/browser',

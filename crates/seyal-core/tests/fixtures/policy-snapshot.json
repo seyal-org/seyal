@@ -334,7 +334,9 @@
     "plugin.stage": "scope=control effect=authority sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false",
     "plugin.unlink": "scope=control effect=authority sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=false schedulable=false",
     "port.discover": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
+    "power.keep_awake": "scope=control effect=execute sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "power.report": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
+    "power.status": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "privacy.config": "scope=admin effect=authority sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=false schedulable=false",
     "privacy.delete": "scope=admin effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=false schedulable=false",
     "privacy.export": "scope=admin effect=observe sens=secret idem=safe cancel=none class=untargeted targets=[] approvable=false schedulable=false",
@@ -539,5 +541,5 @@
     "worktree.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "worktree.remove": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true"
   },
-  "policy_revision": 7
+  "policy_revision": 8
 }

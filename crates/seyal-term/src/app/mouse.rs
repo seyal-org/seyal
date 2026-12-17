@@ -178,36 +178,14 @@ impl App {
             Tool::Sidebar => self.toggle_panel("sidebar"),
             Tool::Panel => self.toggle_panel("right"),
             Tool::Attention if self.overlay == Overlay::Bell => self.set_overlay(Overlay::None),
-            Tool::Attention => {
-                // The notification centre: everything that needs a person, set-aside requests
-                // included, and what was routed there. A request opens from its row.
-                self.reload_pending(false);
-                self.open_bell();
-                self.force_dirty = true;
-            }
-            Tool::Settings => {
-                self.open_settings(None);
-                return true;
-            }
+            Tool::Attention => self.show_notifications(),
             Tool::Palette | Tool::Connections => {
                 let prefix = if matches!(tool, Tool::Connections) {
                     "host."
                 } else {
                     ""
                 };
-                self.query = prefix.to_owned();
-                self.pending_action = None;
-                self.reset_palette_items();
-                if !prefix.is_empty() {
-                    self.filtered.retain(|action| {
-                        action["name"]
-                            .as_str()
-                            .is_some_and(|name| name.starts_with(prefix))
-                    });
-                }
-                self.selected = 0;
-                self.set_overlay(Overlay::Palette);
-                self.force_dirty = true;
+                self.open_palette_list(prefix);
             }
             Tool::NewTab => self.new_tab(),
             Tool::TabClose(id) => self.confirm_action("tab.close", "tab", id),

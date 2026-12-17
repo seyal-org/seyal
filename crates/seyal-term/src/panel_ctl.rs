@@ -1377,6 +1377,19 @@ impl App {
         )
     }
 
+    /// Opens the notification centre, or closes it when it is open.
+    pub(super) fn show_notifications(&mut self) {
+        if self.overlay == Overlay::Bell {
+            self.set_overlay(Overlay::None);
+            return;
+        }
+        // The notification centre: everything that needs a person, set-aside requests
+        // included, and what was routed there. A request opens from its row.
+        self.reload_pending(false);
+        self.open_bell();
+        self.force_dirty = true;
+    }
+
     pub(super) fn open_bell(&mut self) {
         self.panels.bell = self.centre_rows();
         self.panels.bell.extend(self.bell_items());
