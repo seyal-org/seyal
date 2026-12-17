@@ -39,6 +39,29 @@ PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 CARGO = re.compile(r"\bcargo\s+(?:\+\S+\s+)?(build|check|clippy|test|run|install|tree|metadata|doc|bench|fetch)\b")
 
 
+GOOD_PAGES_WF = """name: pages
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+"""
+
+
 def indent(line):
     return len(line) - len(line.lstrip())
 
@@ -60,12 +83,21 @@ def check_workflow(name, text):
             in_jobs = False
     ends = list(jobs.values())[1:] + [len(lines)]
     publish_lines = range(0)
+    deploy_lines = range(0)
     for (job, start), end in zip(jobs.items(), ends):
         block = code[start:end]
         if not any(re.match(r"^    permissions:", l) for l in block):
             bad.append(f"{name}: job '{job}' declares no permissions (least privilege: contents: read)")
         if name == "release.yml" and job == "publish":
             publish_lines = range(start, end)
+        if name == "pages.yml" and job == "deploy":
+            deploy_lines = range(start, end)
+    if deploy_lines:
+        block = [code[k].strip() for k in deploy_lines if code[k].strip()]
+        steps = [b for b in block if b.startswith("- ")]
+        uses = [b for b in block if b.startswith("uses:") or b.startswith("- uses:")]
+        if len(steps) != 1 or len(uses) != 1 or "actions/deploy-pages@" not in uses[0] or any(b.startswith(("run:", "- run:")) for b in block):
+            bad.append(f"{name}: the deploy job holds pages: write and may only run actions/deploy-pages")
     for i, l in enumerate(code):
         if re.match(r"^\s*-\s*\{", l) or re.match(r"^\s*permissions:\s*\{", l):
             bad.append(f"{name}:{i + 1}: flow-style step or permissions are not checked; use block style: {l.strip()}")
@@ -77,6 +109,9 @@ def check_workflow(name, text):
                 if code[k].strip() and indent(code[k]) <= len(pm.group(1)):
                     break
                 if k in publish_lines and len(pm.group(1)) == 4 and code[k] == "      contents: write":
+                    continue
+                # GitHub Pages deployment needs exactly these two scopes, only in pages.yml's deploy job.
+                if k in deploy_lines and len(pm.group(1)) == 4 and code[k] in ("      pages: write", "      id-token: write"):
                     continue
                 if re.match(r"^\s*[\w-]+:\s*(?!read\b|none\b)\S", code[k]):
                     bad.append(f"{name}:{k + 1}: only read or none permissions allowed: {code[k].strip()}")
@@ -434,6 +469,17 @@ def self_test():
         ("cargo without --locked rejected", lambda t: t.replace("cargo test --locked", "cargo test"), "--locked"),
     ]:
         expect(label, check_workflow("bad.yml", mutate(GOOD_WF)), needle, results)
+    # the Pages deploy job may hold pages: write and id-token: write, and nothing else, nowhere else
+    results.append(("pages deploy job with its two scopes passes", check_workflow("pages.yml", GOOD_PAGES_WF) == [], str(check_workflow("pages.yml", GOOD_PAGES_WF))))
+    for label, name, mutate, needle in [
+        ("pages: write outside pages.yml rejected", "other.yml", lambda t: t, "only read or none"),
+        ("pages: write in the build job rejected", "pages.yml", lambda t: t.replace("      contents: read\n", "      contents: read\n      pages: write\n", 1), "only read or none"),
+        ("contents: write in the deploy job rejected", "pages.yml", lambda t: t.replace("      pages: write\n", "      pages: write\n      contents: write\n"), "only read or none"),
+        ("another write scope in the deploy job rejected", "pages.yml", lambda t: t.replace("      pages: write\n", "      pages: write\n      issues: write\n"), "only read or none"),
+        ("extra step in the deploy job rejected", "pages.yml", lambda t: t + "      - run: echo hi\n", "may only run actions/deploy-pages"),
+        ("id-token: write in a differently named job rejected", "pages.yml", lambda t: t.replace("  deploy:", "  publish:"), "only read or none"),
+    ]:
+        expect(label, check_workflow(name, mutate(GOOD_PAGES_WF)), needle, results)
     # unsafe boundary
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)

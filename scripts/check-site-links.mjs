@@ -1,18 +1,21 @@
 // Check a built Starlight site: every local href/src resolves to a file, every #fragment resolves to
 // an id in its target page, and every page has a title, one h1 and an html lang. External links are
 // listed (not fetched) so a reviewer or a separate job can check them.
-// Usage: node scripts/check-site-links.mjs website/dist [--external] [--lockfile website/package-lock.json]
+// With --base /seyal every root-relative link must carry that prefix (the site is served under it) and is
+// then resolved from the build directory without it.
+// Usage: node scripts/check-site-links.mjs website/dist [--base /seyal] [--external] [--lockfile website/package-lock.json]
 //        node scripts/check-site-links.mjs --self-test
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { prefixBase } from '../website/src/plugins/base-links.mjs';
 
 const walk = (dir) => readdirSync(dir).flatMap((name) => {
   const path = join(dir, name);
   return statSync(path).isDirectory() ? walk(path) : [path];
 });
 
-function checkSite(root) {
+function checkSite(root, base = '') {
   const pages = walk(root).filter((f) => f.endsWith('.html'));
   const problems = [];
   const external = new Set();
@@ -36,7 +39,11 @@ function checkSite(root) {
       if (/^(https?:)?\/\//.test(url)) { external.add(url); continue; }
       if (/^(mailto:|data:|javascript:)/.test(url)) continue;
       const [path, hash] = url.split('#');
-      const clean = decodeURIComponent(path.split('?')[0]);
+      let clean = decodeURIComponent(path.split('?')[0]);
+      if (base && clean.startsWith('/')) {
+        if (clean !== base && !clean.startsWith(`${base}/`)) { problems.push(`${name}: link without the ${base} base path ${url}`); continue; }
+        clean = clean.slice(base.length) || '/';
+      }
       // Absolute paths resolve from the site root; relative ones from the page's own folder.
       let target = clean === '' ? page : clean.startsWith('/') ? join(root, clean) : join(dirname(page), clean);
       if (clean.endsWith('/')) target = join(target, 'index.html');
@@ -79,6 +86,15 @@ function selfTest() {
     rmSync(empty, { recursive: true });
     writeFileSync(join(dir, 'lock.json'), JSON.stringify({ packages: { '': {}, 'node_modules/x': { version: '1' } } }));
     expect('a lockfile entry without integrity is reported', checkLockfile(join(dir, 'lock.json')).length === 1);
+    expect('root-relative links get the base path', prefixBase('<a href="/a/">x</a><img src="/i.png">', '/seyal') === '<a href="/seyal/a/">x</a><img src="/seyal/i.png">');
+    expect('prefixed, protocol-relative and external links are left alone', prefixBase('<a href="/seyal/a/">x</a><a href="//cdn/x">y</a><a href="https://e.org/">z</a>', '/seyal') === '<a href="/seyal/a/">x</a><a href="//cdn/x">y</a><a href="https://e.org/">z</a>');
+    const siteDir = mkdtempSync(join(tmpdir(), 'site-base-'));
+    mkdirSync(join(siteDir, 'a'), { recursive: true });
+    writeFileSync(join(siteDir, 'index.html'), page('<a href="/seyal/a/">ok</a>'));
+    writeFileSync(join(siteDir, 'a/index.html'), page('<a href="/a/">bad</a>'));
+    const based = checkSite(siteDir, '/seyal');
+    expect('a link without the base path is reported', based.problems.length === 1 && /without the \/seyal base path/.test(based.problems[0]));
+    rmSync(siteDir, { recursive: true });
     writeFileSync(join(dir, 'lock2.json'), JSON.stringify({ packages: { 'node_modules/x': { resolved: 'https://example.invalid/x.tgz', integrity: 'sha512-x' } } }));
     expect('a lockfile entry outside the npm registry is reported', checkLockfile(join(dir, 'lock2.json')).length === 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -88,12 +104,13 @@ function selfTest() {
 const args = process.argv.slice(2);
 if (args.includes('--self-test')) selfTest();
 const lockIndex = args.indexOf('--lockfile');
-const root = args.find((a, i) => !a.startsWith('--') && !(lockIndex >= 0 && i === lockIndex + 1));
+const baseIndex = args.indexOf('--base');
+const root = args.find((a, i) => !a.startsWith('--') && !(lockIndex >= 0 && i === lockIndex + 1) && !(baseIndex >= 0 && i === baseIndex + 1));
 if (!root || !existsSync(root)) {
   console.error('usage: node scripts/check-site-links.mjs <built site directory> [--external] [--lockfile FILE] | --self-test');
   process.exit(2);
 }
-const { pages, problems, external } = checkSite(root);
+const { pages, problems, external } = checkSite(root, baseIndex >= 0 ? args[baseIndex + 1] : '');
 if (lockIndex >= 0) problems.push(...checkLockfile(args[lockIndex + 1]));
 console.log(`${pages} pages, ${problems.length} problems`);
 for (const p of problems) console.log(`  ${p}`);
