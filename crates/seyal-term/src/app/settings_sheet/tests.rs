@@ -765,6 +765,12 @@ fn a_reset_notice_says_what_the_setting_is_now_and_never_points_at_a_missing_swi
     app.settings_activate(Target::ConsentAccept);
     assert_eq!(value(&app, "timeline.max_age_mins"), 360);
     app.settings_activate(Target::Reset("timeline.max_age_mins".into()));
+    assert!(
+        matches!(sheet(&app).popup, Some(Popup::Consent { reset: true, .. })),
+        "a reset asks whenever a change would"
+    );
+    assert_eq!(value(&app, "timeline.max_age_mins"), 360);
+    app.settings_activate(Target::ConsentAccept);
     let n = sheet(&app).notice.clone().unwrap();
     assert!(
         n.contains("It is now 1 hour") && !n.contains("switch"),
@@ -975,4 +981,151 @@ fn undoing_a_group_reset_restores_every_member() {
     app.settings_activate(Target::Undo);
     let after: Vec<Value> = keys.iter().map(|k| value(&app, k)).collect();
     assert_eq!(before, after);
+}
+
+#[test]
+fn consent_settings_that_are_not_switches_ask_before_a_reset_too() {
+    let mut app = open();
+    goto(&mut app, "Privacy & recording");
+    let (key, other) = ("timeline.scope", json!("all"));
+    app.rt
+        .call("settings.set", json!({"key": key, "value": other}))
+        .unwrap();
+    app.settings_reload();
+    app.settings_activate(Target::Reset(key.into()));
+    assert!(
+        matches!(sheet(&app).popup, Some(Popup::Consent { .. })),
+        "{key}"
+    );
+    app.settings_activate(Target::ConsentCancel);
+    assert_eq!(value(&app, key), other, "Cancel changes nothing");
+}
+
+#[test]
+fn a_notice_keeps_the_case_of_the_new_value() {
+    let mut app = open();
+    goto(&mut app, "Terminal");
+    app.rt
+        .call(
+            "settings.set",
+            json!({"key": "term.font_fallbacks", "value": "x"}),
+        )
+        .unwrap();
+    app.settings_reload();
+    app.settings_activate(Target::Reset("term.font_fallbacks".into()));
+    let n = sheet(&app).notice.clone().unwrap();
+    assert!(n.contains("It is now JetBrains Mono,SF Mono,Menlo"), "{n}");
+}
+
+#[test]
+fn command_w_never_hides_a_refused_edit_or_a_pending_card() {
+    // Core refuses the value: the sheet stays open with the field and the message.
+    let mut app = open();
+    goto(&mut app, "Keyboard");
+    let key = sheet(&app)
+        .model
+        .settings
+        .iter()
+        .find(|s| s.key == "keys.prefix")
+        .map(|s| s.key.clone())
+        .expect("keys.prefix is a setting");
+    app.settings_activate(Target::Text(key.clone()));
+    app.settings_text("not a valid prefix !!");
+    app.settings_chord(
+        "w",
+        &mut crate::clipboard::FakeClipboard {
+            text: None,
+            image: None,
+        },
+    );
+    assert!(app.settings_open(), "Command+W did not close it");
+    assert!(sheet(&app).editing.is_some(), "the field is still there");
+    let n = sheet(&app).notice.clone().unwrap();
+    assert!(n.starts_with("Could not change"), "{n}");
+    assert!(!n.contains("keys.prefix"), "{n}");
+    app.settings_key(&WinitKey::Named(NamedKey::Escape), None, false);
+    // A value that opens the consent card.
+    goto(&mut app, "Advanced");
+    app.settings_activate(Target::Text("update.release_source".into()));
+    app.settings_text("https://example.invalid/latest.json");
+    app.settings_chord(
+        "w",
+        &mut crate::clipboard::FakeClipboard {
+            text: None,
+            image: None,
+        },
+    );
+    assert!(app.settings_open(), "the card keeps the sheet open");
+    assert!(matches!(sheet(&app).popup, Some(Popup::Consent { .. })));
+    assert_eq!(value(&app, "update.release_source"), "");
+}
+
+#[test]
+fn multibyte_text_never_panics_or_splits_a_character_in_any_field() {
+    let samples = [
+        "é",
+        "12345é",
+        "#12345é",
+        "😀",
+        "ab😀",
+        "e\u{301}e\u{301}e\u{301}",
+        "a\u{202E}é\u{200B}b",
+        "日本語のテキスト",
+    ];
+    for sample in samples {
+        for repeat in [1usize, 200] {
+            let text = sample.repeat(repeat);
+            // Search field, entered a piece at a time as well as all at once.
+            let mut app = open();
+            app.settings_text(&text);
+            app.settings_text(sample);
+            let q = sheet(&app).query.clone();
+            assert!(
+                q.len() <= 120 && q.chars().all(|c| c != '\u{202E}'),
+                "{sample}"
+            );
+            // Text field.
+            goto(&mut app, "Terminal");
+            app.settings_activate(Target::Text("term.font_fallback".into()));
+            app.settings_text(&text);
+            app.settings_text(&text);
+            let e = sheet(&app).editing.clone().unwrap().1;
+            assert!(e.len() <= 1024, "{sample}");
+            app.settings_key(&WinitKey::Named(NamedKey::Escape), None, false);
+            // Colour field: from empty and with a few characters already in it.
+            goto(&mut app, "Appearance");
+            for pre in ["", "#", "#12"] {
+                app.settings_activate(Target::Swatch("ui.workspace_colors".into(), 0));
+                for _ in 0..10 {
+                    app.settings_key(&WinitKey::Named(NamedKey::Backspace), None, false);
+                }
+                app.settings_text(pre);
+                app.settings_text(&text);
+                app.settings_text(sample);
+                match &sheet(&app).popup {
+                    Some(Popup::Color { hex, .. }) => {
+                        assert!(hex.len() <= 7 && hex.starts_with('#'), "{sample}: {hex}");
+                    }
+                    _ => panic!("colour popup"),
+                }
+                app.settings_key(&WinitKey::Named(NamedKey::Escape), None, false);
+            }
+            // Paste goes through the same cut.
+            let mut clip = crate::clipboard::FakeClipboard {
+                text: Some(text.clone()),
+                image: None,
+            };
+            app.settings_activate(Target::Search);
+            app.settings_chord("v", &mut clip);
+            assert!(sheet(&app).query.len() <= 120);
+        }
+    }
+    // The reported case: a seven-byte paste into an empty colour field.
+    let mut app = open();
+    app.settings_activate(Target::Swatch("ui.workspace_colors".into(), 0));
+    for _ in 0..10 {
+        app.settings_key(&WinitKey::Named(NamedKey::Backspace), None, false);
+    }
+    app.settings_text("12345é");
+    assert!(matches!(&sheet(&app).popup, Some(Popup::Color { hex, .. }) if hex.len() <= 7));
 }

@@ -92,7 +92,7 @@ pub(super) fn wrap(text: &str, size: f32, width: f32, max_lines: usize) -> Vec<S
 
 pub(super) fn parse_hex(s: &str) -> Option<UiColor> {
     let h = s.trim().strip_prefix('#')?;
-    if h.len() != 6 {
+    if h.len() != 6 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let n = u32::from_str_radix(h, 16).ok()?;

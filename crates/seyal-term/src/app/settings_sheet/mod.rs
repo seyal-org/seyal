@@ -94,6 +94,16 @@ pub(super) enum Popup {
     },
 }
 
+/// What became of a value handed to Core from the window.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Commit {
+    Applied,
+    /// A confirmation card is open; nothing is changed yet.
+    NeedsConsent,
+    /// Core refused it; the message is in plain words and shown in the sheet.
+    Rejected(String),
+}
+
 /// What "Undo" puts back after a reset of many settings.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Undo {
@@ -188,8 +198,9 @@ fn installed_monospace_families() -> Vec<String> {
 }
 
 impl App {
-    /// Every row with its presentation. A full list exceeds one protocol frame, so it is read in
-    /// pages; the loop is bounded so a server that ignores the offset cannot hold the window.
+    /// Every row with its presentation. The whole list fits one reply; it is still read in pages
+    /// of 40 (a short page is the last) and the loop is bounded, so a server that ignores the
+    /// offset cannot hold the window.
     fn settings_rows(&self) -> Result<Value, ErrorBody> {
         let mut all: Vec<Value> = Vec::new();
         for _ in 0..20 {
@@ -351,13 +362,19 @@ impl App {
         text
     }
 
+    /// Whether changing `key` to `value` asks first: a consent setting, unless it is a switch
+    /// being turned off or the value is already set.
+    fn needs_consent(&self, key: &str, value: &Value) -> bool {
+        self.settings_sheet
+            .as_ref()
+            .and_then(|s| s.model.get(key))
+            .is_some_and(|s| s.consent && s.value != *value && *value != false)
+    }
+
     /// A change to a consent setting (anything but turning a switch off) is asked about first.
-    fn settings_set(&mut self, key: &str, value: Value) {
-        if let Some(sheet) = self.settings_sheet.as_mut()
-            && let Some(s) = sheet.model.get(key)
-            && s.consent
-            && s.value != value
-            && value != false
+    fn settings_set(&mut self, key: &str, value: Value) -> Commit {
+        if self.needs_consent(key, &value)
+            && let Some(sheet) = self.settings_sheet.as_mut()
         {
             sheet.popup = Some(Popup::Consent {
                 key: key.to_owned(),
@@ -366,33 +383,37 @@ impl App {
                 reset: false,
             });
             sheet.focus = Target::ConsentCancel;
-            return;
+            return Commit::NeedsConsent;
         }
-        self.settings_set_confirmed(key, value);
+        self.settings_set_confirmed(key, value)
     }
 
-    fn settings_set_confirmed(&mut self, key: &str, value: Value) {
+    fn settings_set_confirmed(&mut self, key: &str, value: Value) -> Commit {
         match self.settings_write(key, value) {
-            Ok(()) => self.settings_changed(None),
+            Ok(()) => {
+                self.settings_changed(None);
+                Commit::Applied
+            }
             Err(e) => {
                 let label = self.settings_label(key);
                 let why = self.settings_plain(key, &e.message);
-                self.settings_changed(Some(format!("Could not change {label}: {why}")));
+                let message = format!("Could not change {label}: {why}");
+                self.settings_changed(Some(message.clone()));
+                Commit::Rejected(message)
             }
         }
     }
 
-    /// What a Reset button does. A consent setting whose default is ON is not switched on here:
-    /// that goes through the same confirmation as its switch.
+    /// What a Reset button does. It asks whenever changing the setting to its default would ask
+    /// (a consent setting whose default is not a switch being off).
     fn settings_reset_request(&mut self, key: &str) {
         let Some(sheet) = self.settings_sheet.as_mut() else {
             return;
         };
         if let Some(s) = sheet.model.get(key)
             && s.consent
-            && s.default == true
             && s.value != s.default
-            && !s.consequence.is_empty()
+            && s.default != false
         {
             sheet.popup = Some(Popup::Consent {
                 key: key.to_owned(),
@@ -465,8 +486,13 @@ impl App {
             sheet.notice = Some(match (&group, ones.as_slice()) {
                 (None, [one]) => {
                     let now = sheet.model.get(&one.key).map_or_else(String::new, |s| {
-                        // The model is read again after the reset, so this is the new value.
-                        format!(" It is now {}.", s.display(&s.value).to_lowercase())
+                        // The model is read again after the reset, so this is the new value,
+                        // kept as written (a path or font name keeps its case).
+                        let shown = match &s.value {
+                            Value::Bool(on) => if *on { "on" } else { "off" }.to_owned(),
+                            other => s.display(other),
+                        };
+                        format!(" It is now {shown}.")
                     });
                     format!("Reset {title} to default.{now}")
                 }
@@ -572,22 +598,23 @@ impl App {
         }
     }
 
-    /// Saves an open text field. Used when focus leaves it, so what was typed is not lost or
-    /// left taking keystrokes. A program or path that cannot be found is not saved: the field stays
-    /// open with a plain message (Esc discards). Returns whether no edit remains open.
-    fn settings_commit_edit(&mut self) -> bool {
+    /// Saves an open text field and reports what became of it. Used when focus leaves the field, so
+    /// what was typed is not lost or left taking keystrokes. A program or path that cannot be run,
+    /// or a value Core refuses, keeps the field open with a plain message (Esc discards); a value
+    /// that needs consent opens the card. Only `Applied` lets the caller move on.
+    fn settings_commit_edit(&mut self) -> Commit {
         let Some((key, text)) = self.settings_sheet.as_ref().and_then(|s| s.editing.clone()) else {
-            return true;
+            return Commit::Applied;
         };
+        self.force_dirty = true;
         if let Some(problem) = program_problem(&key, &text) {
             let label = self.settings_label(&key);
+            let message =
+                format!("{label}: {problem} Fix it, or press Esc to discard what you typed.");
             if let Some(sheet) = &mut self.settings_sheet {
-                sheet.notice = Some(format!(
-                    "{label}: {problem} Fix it, or press Esc to discard what you typed."
-                ));
+                sheet.notice = Some(message.clone());
             }
-            self.force_dirty = true;
-            return false;
+            return Commit::Rejected(message);
         }
         if let Some(sheet) = &mut self.settings_sheet {
             sheet.editing = None;
@@ -597,15 +624,27 @@ impl App {
             .as_ref()
             .and_then(|s| s.model.get(&key))
             .is_some_and(|s| s.value.as_str() == Some(text.as_str()));
-        if !same {
-            self.settings_set(&key, json!(text));
+        if same {
+            return Commit::Applied;
         }
-        true
+        let outcome = self.settings_set(&key, json!(text));
+        if matches!(outcome, Commit::Rejected(_))
+            && let Some(sheet) = &mut self.settings_sheet
+        {
+            // Keep what was typed in view, next to the message.
+            sheet.editing = Some((key, text));
+        }
+        outcome
+    }
+
+    /// Whether no edit is left open or unsettled (the caller may move focus or close).
+    fn settings_edit_settled(&mut self) -> bool {
+        self.settings_commit_edit() == Commit::Applied
     }
 
     /// Moves the keyboard focus through the controls in tab order.
     fn settings_move_focus(&mut self, delta: i32) {
-        if !self.settings_commit_edit() {
+        if !self.settings_edit_settled() {
             return;
         }
         for _ in 0..2 {
@@ -647,7 +686,7 @@ impl App {
     }
 
     pub(super) fn settings_wheel(&mut self, lines: f32) {
-        if !self.settings_commit_edit() {
+        if !self.settings_edit_settled() {
             return;
         }
         let Some(built) = self.settings_built() else {
@@ -703,7 +742,7 @@ impl App {
                 && point[1] < h.rect[1] + h.rect[3]
         }) {
             self.settings_activate(hit.target.clone());
-        } else if !self.settings_commit_edit() {
+        } else if !self.settings_edit_settled() {
             return;
         } else if self
             .settings_sheet
@@ -735,7 +774,7 @@ impl App {
             .as_ref()
             .and_then(|s| s.editing.as_ref())
             .is_some_and(|(k, _)| !matches!(&target, Target::Text(t) if t == k))
-            && !self.settings_commit_edit()
+            && !self.settings_edit_settled()
         {
             return;
         }
@@ -947,11 +986,12 @@ impl App {
             return;
         }
         if let Some(Popup::Color { hex, .. }) = &mut sheet.popup {
-            hex.push_str(&take_room(&clean, 7usize.saturating_sub(hex.len())));
-            if !hex.starts_with('#') {
-                hex.insert(0, '#');
+            // Add the '#', then cut to seven characters on a character boundary.
+            let mut next = format!("{hex}{clean}");
+            if !next.starts_with('#') {
+                next.insert(0, '#');
             }
-            hex.truncate(7);
+            *hex = take_room(&next, 7);
         } else if let Some((_, buffer)) = &mut sheet.editing {
             buffer.push_str(&take_room(&clean, 1024usize.saturating_sub(buffer.len())));
         } else if sheet.popup.is_none() && sheet.focus == Target::Search {
@@ -1007,7 +1047,7 @@ impl App {
             }
             WinitKey::Named(NamedKey::Enter) => {
                 if sheet.editing.is_some() {
-                    self.settings_commit_edit();
+                    let _ = self.settings_commit_edit();
                     self.force_dirty = true;
                     self.sync();
                     return;
@@ -1085,7 +1125,7 @@ impl App {
         match bare.to_ascii_lowercase().as_str() {
             "w" => {
                 // An open edit is saved, or the sheet stays open and says why.
-                if self.settings_commit_edit() {
+                if self.settings_edit_settled() {
                     self.close_settings();
                 }
             }
