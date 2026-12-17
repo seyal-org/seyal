@@ -16,6 +16,8 @@ mod plan;
 #[cfg(target_os = "macos")]
 mod proof;
 #[cfg(target_os = "macos")]
+mod request;
+#[cfg(target_os = "macos")]
 mod result;
 #[cfg(target_os = "macos")]
 mod run;
@@ -57,6 +59,12 @@ fn main() {
 fn dispatch(command: cli::Command) -> std::io::Result<i32> {
     match command {
         cli::Command::Check => run::check(),
+        cli::Command::Request => {
+            let state = mac::permissions::read();
+            let mut prompter = mac::permissions::Prompter;
+            println!("{}", request::request(&state, &mut prompter));
+            Ok(0)
+        }
         cli::Command::Run(args) => run::run(&args),
         cli::Command::Stop => {
             let home = std::env::var_os("HOME")

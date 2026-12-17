@@ -1,8 +1,15 @@
-//! Permission and session state, read without prompting. Nothing here posts an event, opens a
-//! capture stream or asks the system to show a permission dialog.
+//! Permission and session state, read without prompting. Nothing here posts an event or opens a
+//! capture stream. The one exception to "never prompts" is [`Prompter`], which only the
+//! `request` command constructs (`main.rs`); `read` and `check` never reach it.
 
-use objc2_application_services::AXIsProcessTrusted;
-use objc2_core_graphics::{CGDisplayIsAsleep, CGMainDisplayID, CGPreflightScreenCaptureAccess};
+use objc2_application_services::{
+    AXIsProcessTrusted, AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt,
+};
+use objc2_core_foundation::{CFDictionary, kCFBooleanTrue};
+use objc2_core_graphics::{
+    CGDisplayIsAsleep, CGMainDisplayID, CGPreflightScreenCaptureAccess,
+    CGRequestScreenCaptureAccess,
+};
 use objc2_foundation::NSBundle;
 
 /// What the helper may do, as the system currently reports it for this binary.
@@ -31,6 +38,30 @@ pub(crate) fn read() -> State {
         screen_recording: CGPreflightScreenCaptureAccess(),
         display_asleep: CGDisplayIsAsleep(CGMainDisplayID()),
         console_locked: console_locked(),
+    }
+}
+
+/// Asks macOS to show its standard permission prompts for this binary. Both calls return at once;
+/// the user answers in System Settings, so nothing here reports a grant.
+pub(crate) struct Prompter;
+
+impl crate::request::Requester for Prompter {
+    fn request_accessibility(&mut self) {
+        // SAFETY: the dictionary is a `CFDictionary<CFString, CFBoolean>` holding the documented
+        // option key `kAXTrustedCheckOptionPrompt` with `kCFBooleanTrue`, which is what
+        // AXIsProcessTrustedWithOptions expects; both statics are immutable system constants that
+        // live for the whole process. The call retains nothing and only asks the system to
+        // show its prompt asynchronously.
+        unsafe {
+            if let Some(yes) = kCFBooleanTrue {
+                let options = CFDictionary::from_slices(&[kAXTrustedCheckOptionPrompt], &[yes]);
+                let _ = AXIsProcessTrustedWithOptions(Some(options.as_opaque()));
+            }
+        }
+    }
+
+    fn request_screen_recording(&mut self) {
+        let _ = CGRequestScreenCaptureAccess();
     }
 }
 

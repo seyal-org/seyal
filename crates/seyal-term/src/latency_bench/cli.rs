@@ -1,9 +1,14 @@
-//! Command line: `check`, `run` and `stop`. Parsing only; nothing here touches the system.
+//! Command line: `check`, `request`, `run` and `stop`. Parsing only; nothing here touches the system.
 
 pub(crate) const USAGE: &str = "usage:
   seyal-latency-bench check
       print identity, Accessibility and Screen Recording state (never prompts), whether the
       display is awake and unlocked, and the bench window id if one is running; sends no input
+  seyal-latency-bench request
+      ask macOS to show its standard Accessibility and Screen Recording prompts for this binary
+      (only for a permission not yet granted; run it once in the bench account, then toggle the
+      app on in System Settings > Privacy & Security and run `check`); captures nothing, sends
+      no input, starts no window, writes no files
   seyal-latency-bench run --seyal <path/to/seyal-term> --seyal-sha256 <hex> --out <result.json>
                           [--seyal-commit <hex>] [--trials N] [--calibration N] [--seed N] [--save-proof <dir>]
       launch the bench window (refused unless the binary's SHA-256 matches) in a private HOME, calibrate the capture floor, time N keys
@@ -30,6 +35,7 @@ pub(crate) struct RunArgs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Command {
     Check,
+    Request,
     Run(RunArgs),
     Stop,
     Help,
@@ -81,9 +87,10 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, UsageError> {
     };
     match command.as_str() {
         "-h" | "--help" | "help" => Ok(Command::Help),
-        "check" | "stop" => match rest.first() {
+        "check" | "stop" | "request" => match rest.first() {
             Some(extra) => Err(usage(format!("{command} takes no arguments (got {extra})"))),
             None if command == "check" => Ok(Command::Check),
+            None if command == "request" => Ok(Command::Request),
             None => Ok(Command::Stop),
         },
         "run" => parse_run(rest).map(Command::Run),
@@ -163,6 +170,8 @@ mod tests {
     fn simple_commands_take_no_arguments() {
         assert_eq!(parse(&args(&["check"])), Ok(Command::Check));
         assert_eq!(parse(&args(&["stop"])), Ok(Command::Stop));
+        assert_eq!(parse(&args(&["request"])), Ok(Command::Request));
+        assert!(parse(&args(&["request", "--now"])).is_err());
         assert_eq!(parse(&args(&[])), Ok(Command::Help));
         assert!(parse(&args(&["check", "--now"])).is_err());
         assert!(parse(&args(&["start"])).is_err());
