@@ -496,6 +496,8 @@ fn a_handed_off_runtime_never_writes_over_its_successor() {
     rt.call("task.create", json!({"title": "a"})).unwrap();
     rt.release_state_lock();
     let successor = std::fs::read(d.join("work").join("work.json")).unwrap();
+    // Settings were written at start (the approved record); the handoff must leave them be.
+    let settings = std::fs::read(d.join("settings.json")).unwrap();
     for e in [
         rt.call("task.create", json!({"title": "b"})).unwrap_err(),
         rt.call(
@@ -512,7 +514,11 @@ fn a_handed_off_runtime_never_writes_over_its_successor() {
         successor,
         "the old runtime wrote over the successor"
     );
-    assert!(!d.join("settings.json").exists());
+    assert_eq!(
+        std::fs::read(d.join("settings.json")).unwrap(),
+        settings,
+        "the old runtime wrote settings over its successor"
+    );
     let h = rt.call("core.health", json!({})).unwrap();
     assert_eq!(h["status"], "degraded", "{h}");
     // The handoff did not happen.

@@ -421,6 +421,14 @@ impl Session {
         (child, foreground)
     }
 
+    /// The child's pid and the terminal device its programs hold as their controlling terminal.
+    pub(crate) fn process_identity(&self) -> (Option<u32>, Option<String>) {
+        (
+            self.child.locked().process_id(),
+            self.pty.locked().tty_name(),
+        )
+    }
+
     /// Whether the child is the login shell (false for a pane started with its own command).
     pub(crate) fn is_login_shell(&self) -> bool {
         self.login_shell

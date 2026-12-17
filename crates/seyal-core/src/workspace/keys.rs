@@ -8,6 +8,36 @@ use std::{collections::BTreeMap, path::Path, sync::Arc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// Actions that decide who may do what, or change settings a person owns. A key runs its action
+/// with the window's own authority, so these are never bound to one (they would otherwise let a
+/// caller that may only edit keys run them with values it chose).
+const SETTLES_ITSELF: &[&str] = &[
+    "settings.set",
+    "settings.reset",
+    "config.reload",
+    "config.reload_if_changed",
+    "config.init",
+    "request.answer",
+    "request.cancel",
+    "keys.bind",
+    "keys.unbind",
+    "keys.reset",
+    "privacy.delete",
+    "token.issue",
+    "core.stop",
+    "core.shutdown",
+    "state.rollback",
+];
+
+/// Whether `action` may never be bound to a key, by a caller or by the config file: it holds
+/// `approve` or `admin`, or is one of [`SETTLES_ITSELF`].
+pub(crate) fn key_refused(action: &str) -> bool {
+    SETTLES_ITSELF.contains(&action)
+        || ACTIONS
+            .iter()
+            .any(|x| x.name == action && matches!(x.scope, "approve" | "admin"))
+}
+
 use crate::runtime::{ACTIONS, CallResult, Runtime, err, params};
 
 const DEFAULTS: &[(&str, &str)] = &[
@@ -490,6 +520,19 @@ impl Runtime {
             #[serde(default)]
             unavailable: bool,
         }
+        // A binding runs with the window's own authority when its key is pressed, so only a
+        // person (no token: the window, or the command line from a terminal) sets one up. A
+        // token, even one with `control`, could otherwise run actions its own limits forbid.
+        if matches!(
+            m,
+            "keys.bind" | "keys.unbind" | "keys.reset" | "keys.preset"
+        ) && crate::access::current().token.is_some()
+        {
+            return Err(err(
+                "denied",
+                "key bindings run with your own authority when you press the key, so they can only be changed by you, not by a token or an agent: change them in the Seyal window, or run seyalctl from a terminal outside Seyal",
+            ));
+        }
         if m != "keys.list"
             && m != "keys.conflicts"
             && let Some(r) = self.keymap_call(m, &p)
@@ -565,6 +608,14 @@ impl Runtime {
                 };
                 if !ACTIONS.iter().any(|x| x.name == action) {
                     return Err(err("not_found", format!("no action {action}")));
+                }
+                if key_refused(&action) {
+                    return Err(err(
+                        "denied",
+                        format!(
+                            "{action} cannot be bound to a key: it changes settings, approvals or access, which a person makes from Seyal itself; a key can open it but not run it with preset values"
+                        ),
+                    ));
                 }
                 if !params.is_null() && !params.is_object() {
                     return Err(err("invalid_params", "params must be an object"));

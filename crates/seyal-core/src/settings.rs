@@ -30,7 +30,7 @@ pub struct Def {
 /// what is recorded or how long it is kept (turning snapshots on exposes past screens, turning
 /// anything off or shrinking the age erases records). A caller without `approve` cannot set or
 /// reset them.
-const CONSENT_KEYS: [&str; 10] = [
+pub(crate) const CONSENT_KEYS: [&str; 10] = [
     "mcp.grant",
     "update.auto_check",
     "update.release_source",
@@ -886,6 +886,8 @@ pub struct Settings {
     pub store: crate::store_schema::StoreStatus,
     /// Counts changes not yet written; shared with the runtime's writer (`store_writer`).
     pub(crate) dirty: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// What a person approved for each consent key, and what they declined (`consent.rs`).
+    pub(crate) consent: crate::consent::Consent,
 }
 
 /// On-disk schema of settings.json (0 was the bare map).
@@ -899,6 +901,7 @@ impl Settings {
             per_client: BTreeMap::new(),
             store: Default::default(),
             dirty: Default::default(),
+            consent: Default::default(),
         };
         let mut loaded: BTreeMap<String, Value> = BTreeMap::new();
         if let Some(f) = &s.file {
@@ -910,6 +913,8 @@ impl Settings {
             s.store = st;
             loaded = payload.unwrap_or_default();
         }
+        let record = loaded.remove(crate::consent::STORE_KEY);
+        let had_store = s.file.is_some() && !loaded.is_empty() || record.is_some();
         // Unknown or invalid stored values are dropped, never trusted.
         for (k, v) in loaded {
             if DEFS
@@ -920,6 +925,14 @@ impl Settings {
                 s.values.insert(k, v);
             }
         }
+        // The approved record comes from the store alone, never from the config file: a
+        // missing or damaged store means the defaults, and the file is held against them. A
+        // store from before the record existed (it holds values, no record) adopts the
+        // consent values it already stores, once.
+        s.consent = match record {
+            Some(c) => crate::consent::Consent::from_store(&c),
+            None => crate::consent::Consent::adopting(&s.values, had_store),
+        };
         s
     }
 
@@ -969,7 +982,14 @@ impl Settings {
             self.store.note_dropped();
             return Snap::Skip { seq };
         }
-        match crate::store_schema::encode(STORE_SCHEMA, &self.values) {
+        let mut stored = self.values.clone();
+        if self.consent.initialised {
+            stored.insert(
+                crate::consent::STORE_KEY.to_owned(),
+                self.consent.to_store(),
+            );
+        }
+        match crate::store_schema::encode(STORE_SCHEMA, &stored) {
             Ok(bytes) => Snap::Write {
                 seq,
                 file: f,
@@ -1237,6 +1257,8 @@ impl Runtime {
                         }
                         None => {
                             s.values.insert(a.key.clone(), a.value.clone());
+                            // A person's own change is the new approved value.
+                            s.consent.approve(d.key, &a.value);
                             s.save()
                         }
                     }
@@ -1247,6 +1269,9 @@ impl Runtime {
                     "settings.changed",
                     json!({"key": a.key, "value": a.value, "scope": scope_of(&a.key), "client": a.client}),
                 );
+                if is_consent_key(&a.key) {
+                    self.consent_settle();
+                }
                 // Turning the opt-in off stops what opted-in adapters started, now (F09).
                 if a.key == "mcp.grant" {
                     self.opt_in_changed();
@@ -1320,6 +1345,9 @@ impl Runtime {
                             }
                             None => {
                                 s.values.remove(*k);
+                                if let Some(d) = DEFS.iter().find(|d| d.key == *k) {
+                                    s.consent.approve(k, &(d.default)());
+                                }
                             }
                         }
                     }
@@ -1331,6 +1359,9 @@ impl Runtime {
                         "settings.changed",
                         json!({"key": k, "reset": true, "client": a.client}),
                     );
+                }
+                if keys.iter().any(|k| is_consent_key(k)) {
+                    self.consent_settle();
                 }
                 if keys.contains(&"mcp.grant") {
                     self.opt_in_changed();

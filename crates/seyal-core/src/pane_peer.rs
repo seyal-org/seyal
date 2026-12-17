@@ -1,0 +1,429 @@
+//! Where a socket client runs (consent hardening): inside a Seyal pane, inside a managed job, or
+//! somewhere else. A program in a pane can unset its pane's token and connect as an unrestricted
+//! same-user client, so the connection itself is classified: the peer's process id (from the
+//! operating system, see `peer::peer_pid_of`) is walked up its parents, and a process also counts
+//! as inside a pane when it holds that pane's terminal as its controlling terminal or leads a
+//! process group the pane's shell started. Anything inside is capped at what a pane token may do,
+//! whatever token or environment it presents. See `docs/design/consent-hardening.md` for what this
+//! does and does not protect (a program that detached itself from the tree and its terminal on purpose, such as with a new session and a double fork, is not recognised).
+
+use std::sync::Arc;
+
+use crate::runtime::Runtime;
+use crate::sync::LockExt;
+
+/// Parent links followed from the peer before giving up (a real shell tree is a handful deep).
+const MAX_DEPTH: usize = 64;
+/// `ps` is a bounded helper (the process table is also read for activity).
+const PS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Where the connecting program runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Origin {
+    /// Inside the pane (or detached session) whose shell is the tree's root.
+    Pane {
+        session: String,
+        pane: Option<String>,
+    },
+    /// Inside a managed job's process tree: started by Core on someone's behalf, not typed.
+    Job,
+    /// Panes or jobs exist and this client could not be placed (it already left, or the
+    /// process table cannot be read): treated as a job, read only.
+    Unplaced,
+}
+
+impl Origin {
+    /// The scopes this origin may ever hold: a pane token's own (read and input), a job's only
+    /// read. A token can only narrow these further.
+    pub(crate) fn scopes(&self) -> Vec<String> {
+        match self {
+            Origin::Pane { .. } => vec!["read".into(), "input".into()],
+            Origin::Job | Origin::Unplaced => vec!["read".into()],
+        }
+    }
+}
+
+struct Row {
+    pid: i32,
+    ppid: i32,
+    pgid: i32,
+    tty: String,
+}
+
+fn parse(text: &str) -> Vec<Row> {
+    text.lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace();
+            Some(Row {
+                pid: it.next()?.parse().ok()?,
+                ppid: it.next()?.parse().ok()?,
+                pgid: it.next()?.parse().ok()?,
+                tty: it.next()?.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// What the system says about one process.
+enum Probe {
+    Row(Row),
+    /// No such process (it exited).
+    Gone,
+    /// The process table could not be read.
+    Failed,
+}
+
+/// Runs `ps` for one pid and waits for it as soon as it exits (the shared bounded runner polls
+/// every 10 ms, ten times the cost of `ps` itself). A `ps` that does not finish in time is killed.
+fn run_ps(pid: i32) -> Option<(Option<i32>, String)> {
+    use std::process::Stdio;
+    let ps = if std::path::Path::new("/bin/ps").exists() {
+        "/bin/ps"
+    } else {
+        "ps"
+    };
+    let child = crate::childenv::command(ps)
+        .args(["-o", "pid=,ppid=,pgid=,tty=", "-p", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let child_pid = i32::try_from(child.id()).ok()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    match rx.recv_timeout(PS_TIMEOUT) {
+        Ok(Ok(o)) => Some((
+            o.status.code(),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+        )),
+        Ok(Err(_)) => None,
+        Err(_) => {
+            if let Some(p) = rustix::process::Pid::from_raw(child_pid) {
+                let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
+            }
+            None
+        }
+    }
+}
+
+/// A fresh read of one process (never a cached one: a program started a moment ago is exactly
+/// the one to place). A targeted `ps -p` costs a tenth of reading the whole table.
+fn probe(pid: i32) -> Probe {
+    let Some((code, out)) = run_ps(pid) else {
+        return Probe::Failed;
+    };
+    match parse(&out).into_iter().find(|r| r.pid == pid) {
+        Some(r) => Probe::Row(r),
+        None if code == Some(1) => Probe::Gone,
+        None => Probe::Failed,
+    }
+}
+
+/// One root of the walk: a program Core started and what it holds.
+struct Root {
+    origin: Origin,
+    pid: i32,
+    tty: Option<String>,
+}
+
+fn same_tty(a: &str, b: &str) -> bool {
+    !matches!(a, "?" | "??" | "-") && a == b
+}
+
+/// Processes found to be outside every pane and job, with their session and group when seen. A
+/// process cannot move into a pane's tree later (its ancestors only change by being reparented
+/// away), so a recent "outside" answer saves the walk for the next connection of a long-lived
+/// client (the window, a shell). Checked against the system's current session and group of the
+/// same pid, so a reused pid is not mistaken for the old one. Bounded.
+const OUTSIDE_TTL: std::time::Duration = std::time::Duration::from_secs(10);
+const OUTSIDE_MAX: usize = 512;
+
+type Outside = std::sync::Mutex<std::collections::HashMap<i32, (i32, i32, std::time::Instant)>>;
+
+fn outside_cache() -> &'static Outside {
+    static C: std::sync::OnceLock<Outside> = std::sync::OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+fn known_outside(pid: i32, sid: i32, pgid: i32) -> bool {
+    outside_cache()
+        .locked()
+        .get(&pid)
+        .is_some_and(|(s, g, at)| *s == sid && *g == pgid && at.elapsed() < OUTSIDE_TTL)
+}
+
+fn remember_outside(pids: &[i32]) {
+    let mut c = outside_cache().locked();
+    if c.len() + pids.len() > OUTSIDE_MAX {
+        c.clear();
+    }
+    for pid in pids {
+        if let Some((s, g)) = session_and_group(*pid) {
+            c.insert(*pid, (s, g, std::time::Instant::now()));
+        }
+    }
+}
+
+/// The session and process group of `pid`, from the system (safe calls, no process started).
+/// None when the process is gone.
+fn session_and_group(pid: i32) -> Option<(i32, i32)> {
+    let p = rustix::process::Pid::from_raw(pid)?;
+    let s = rustix::process::getsid(Some(p)).ok()?;
+    let g = rustix::process::getpgid(Some(p)).ok()?;
+    Some((s.as_raw_nonzero().get(), g.as_raw_nonzero().get()))
+}
+
+/// Places the process id the system reports for a connection. `None` means outside every pane
+/// and job (the window, a shell in another terminal) or no panes or jobs exist at all. When
+/// panes or jobs exist and the peer cannot be placed (it already exited, or the process table
+/// cannot be read), it is capped like a program inside: failing open would let a program that
+/// exits right after connecting keep the connection with full scopes.
+pub(crate) fn classify(rt: &Arc<Runtime>, peer: Option<u32>) -> Option<Origin> {
+    let roots = roots(rt);
+    if roots.is_empty() {
+        return None;
+    }
+    let Some(peer) = peer.and_then(|p| i32::try_from(p).ok()) else {
+        // A platform that cannot name the peer cannot place it either.
+        return cfg!(any(target_os = "linux", target_os = "macos")).then_some(Origin::Unplaced);
+    };
+    if peer as u32 == std::process::id() {
+        return None;
+    }
+    let Some((sid, pgid)) = session_and_group(peer) else {
+        return Some(Origin::Unplaced);
+    };
+    // Same session or group as a pane shell or a job: inside, with no process started.
+    if let Some(r) = roots
+        .iter()
+        .find(|r| r.pid > 0 && (sid == r.pid || pgid == r.pid))
+    {
+        return Some(r.origin.clone());
+    }
+    if known_outside(peer, sid, pgid) {
+        return None;
+    }
+    let (found, seen) = walk(&roots, peer, &mut probe);
+    match found {
+        Walk::Inside(o) => Some(o),
+        Walk::Outside => {
+            remember_outside(&seen);
+            None
+        }
+        Walk::Unplaced => Some(Origin::Unplaced),
+    }
+}
+
+fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
+    let mut roots: Vec<Root> = vec![];
+    let sessions: Vec<(String, Arc<crate::session::Session>)> = rt
+        .sessions
+        .locked()
+        .iter()
+        .map(|(id, s)| (id.clone(), s.clone()))
+        .collect();
+    if !sessions.is_empty() {
+        let panes: Vec<(String, String)> = rt
+            .model
+            .locked()
+            .panes
+            .iter()
+            .map(|p| (p.session.clone(), p.id.clone()))
+            .collect();
+        for (sid, s) in sessions {
+            let (child, tty) = s.process_identity();
+            let origin = Origin::Pane {
+                pane: panes.iter().find(|p| p.0 == sid).map(|p| p.1.clone()),
+                session: sid,
+            };
+            // A pid of an exited shell may be someone else's now: only a live one is a root.
+            let alive = child.filter(|_| s.exit_info().is_none());
+            if alive.is_some() || tty.is_some() {
+                roots.push(Root {
+                    origin,
+                    pid: alive.map_or(-1, |c| c as i32),
+                    tty,
+                });
+            }
+        }
+    }
+    let job_roots: Vec<i32> = rt
+        .jobs
+        .locked()
+        .map
+        .values()
+        .filter_map(|j| {
+            let g = j.0.locked();
+            (g.finished.is_none() && g.pid > 0).then_some(g.pid)
+        })
+        .collect();
+    roots.extend(job_roots.into_iter().map(|pid| Root {
+        origin: Origin::Job,
+        pid,
+        tty: None,
+    }));
+    roots
+}
+
+enum Walk {
+    Inside(Origin),
+    Outside,
+    /// A process on the way could not be read.
+    Unplaced,
+}
+
+/// Follows parents from `peer`. Also returns the processes seen, for the outside cache.
+fn walk(roots: &[Root], peer: i32, probe: &mut dyn FnMut(i32) -> Probe) -> (Walk, Vec<i32>) {
+    let mut seen = vec![];
+    let mut cur = peer;
+    for _ in 0..MAX_DEPTH {
+        if cur != peer
+            && let Some((s, g)) = session_and_group(cur)
+            && known_outside(cur, s, g)
+        {
+            return (Walk::Outside, seen);
+        }
+        let row = match probe(cur) {
+            Probe::Row(r) => r,
+            Probe::Gone | Probe::Failed => return (Walk::Unplaced, seen),
+        };
+        for r in roots {
+            let by_tree = r.pid > 0 && (row.pid == r.pid || row.pgid == r.pid);
+            let by_tty = r.tty.as_deref().is_some_and(|t| same_tty(&row.tty, t));
+            if by_tree || by_tty {
+                return (Walk::Inside(r.origin.clone()), seen);
+            }
+        }
+        seen.push(cur);
+        if row.ppid <= 1 || row.ppid == cur {
+            return (Walk::Outside, seen);
+        }
+        cur = row.ppid;
+    }
+    // A chain this deep is not a shell tree: treat it as unplaced.
+    (Walk::Unplaced, seen)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows(text: &str) -> Vec<Row> {
+        parse(text)
+    }
+
+    /// The walk over a fixed table; a missing row is a process that is gone.
+    fn place(rows: &[Row], roots: &[Root], peer: i32) -> Option<Origin> {
+        let mut p = |pid: i32| match rows.iter().find(|r| r.pid == pid) {
+            Some(r) => Probe::Row(Row {
+                pid: r.pid,
+                ppid: r.ppid,
+                pgid: r.pgid,
+                tty: r.tty.clone(),
+            }),
+            None => Probe::Gone,
+        };
+        match walk(roots, peer, &mut p).0 {
+            Walk::Inside(o) => Some(o),
+            Walk::Outside => None,
+            Walk::Unplaced => Some(Origin::Unplaced),
+        }
+    }
+
+    fn pane(pid: i32, tty: Option<&str>) -> Root {
+        Root {
+            origin: Origin::Pane {
+                session: "s1".into(),
+                pane: Some("p1".into()),
+            },
+            pid,
+            tty: tty.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_descendant_of_the_pane_shell_is_inside() {
+        let t = rows("100 1 100 ttys001\n200 100 200 ttys001\n300 200 200 ttys001\n900 1 900 ??\n");
+        let roots = [pane(100, Some("ttys001"))];
+        assert!(place(&t, &roots, 300).is_some());
+        assert!(place(&t, &roots, 900).is_none());
+    }
+
+    #[test]
+    fn a_program_whose_parent_exited_stays_inside_by_terminal_or_group() {
+        // Reparented to init (`( cmd & )`): still on the pane's terminal.
+        let t = rows("100 1 100 ttys001\n400 1 100 ttys001\n500 1 500 ttys001\n600 1 600 ??\n");
+        let roots = [pane(100, Some("ttys001"))];
+        assert!(place(&t, &roots, 400).is_some());
+        assert!(place(&t, &roots, 500).is_some());
+        // A daemon that dropped the terminal and its group (setsid, double fork) is not seen.
+        assert!(place(&t, &roots, 600).is_none());
+    }
+
+    #[test]
+    fn no_terminal_is_never_a_match_and_other_panes_do_not_count() {
+        let t = rows("100 1 100 ??\n300 100 300 ??\n700 1 700 ttys009\n");
+        let roots = [pane(-1, Some("??"))];
+        assert!(place(&t, &roots, 300).is_none());
+        let roots = [pane(100, None)];
+        assert!(place(&t, &roots, 300).is_some());
+        assert!(place(&t, &roots, 700).is_none());
+    }
+
+    #[test]
+    fn a_parent_loop_or_a_missing_row_is_capped() {
+        let t = rows("10 20 10 ??\n20 10 20 ??\n");
+        // A chain that never ends cannot be shown to be outside.
+        assert_eq!(place(&t, &[pane(5, None)], 10), Some(Origin::Unplaced));
+        // The peer already exited: it cannot be shown to be outside, so it is capped.
+        assert_eq!(place(&t, &[pane(5, None)], 99), Some(Origin::Unplaced));
+    }
+
+    #[test]
+    fn a_job_tree_is_capped_to_read() {
+        assert_eq!(Origin::Job.scopes(), ["read"]);
+        assert_eq!(
+            Origin::Pane {
+                session: "s".into(),
+                pane: None
+            }
+            .scopes(),
+            ["read", "input"]
+        );
+    }
+
+    /// A process id that is surely gone.
+    fn exited_pid() -> u32 {
+        let mut c = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        let pid = c.id();
+        c.wait().unwrap();
+        pid
+    }
+
+    #[test]
+    fn an_exited_peer_is_capped_while_panes_exist_and_served_when_none_do() {
+        let rt = Runtime::new();
+        let gone = exited_pid();
+        // No pane or job: nothing to protect, nothing capped (and no process table needed).
+        assert_eq!(classify(&rt, Some(gone)), None);
+        rt.call(
+            "pane.new",
+            serde_json::json!({"argv": ["/bin/sh", "-c", "sleep 30"]}),
+        )
+        .unwrap();
+        // The peer left after connecting: it cannot be placed, so it is capped, 200 times over.
+        for _ in 0..200 {
+            assert_eq!(classify(&rt, Some(gone)), Some(Origin::Unplaced));
+        }
+        // A platform or call that cannot name the peer is capped the same way.
+        assert_eq!(
+            classify(&rt, None),
+            cfg!(any(target_os = "linux", target_os = "macos")).then_some(Origin::Unplaced)
+        );
+        // This very process (the embedding application) is never capped.
+        assert_eq!(classify(&rt, Some(std::process::id())), None);
+    }
+}

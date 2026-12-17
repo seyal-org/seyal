@@ -256,11 +256,13 @@ impl Runtime {
                     json!({"ok": r.problems.is_empty(), "source": src, "errors": r.problems.iter().map(|x| x.json()).collect::<Vec<_>>(),
                     "values": r.values.iter().map(|(k, (v, l))| (k.clone(), json!({"value": v, "line": l}))).collect::<BTreeMap<_, _>>(),
                     "workspace_colors": r.workspace_colors,
+                    "held": self.consent_preview(&r.values),
                     "keys": r.keys.iter().map(|k| json!({"name": k.name, "chord": k.chord, "action": k.action, "line": k.line})).collect::<Vec<_>>()}),
                 )
             }
             "config.issues" => {
-                let issues = self.sx.config_issues.locked().clone();
+                let mut issues = self.sx.config_issues.locked().clone();
+                issues.extend(self.consent_issues());
                 Ok(json!({"issues": issues, "count": issues.len()}))
             }
             "config.print" => {
@@ -366,16 +368,13 @@ impl Runtime {
         }
         let mut changed = Vec::new();
         let previous: Vec<_> = self.sx.config_keys.locked().keys().cloned().collect();
-        // Consent keys are checked for every change first, so a refused reload applies nothing.
-        for (key, (value, _)) in &parsed.values {
-            if self.settings.locked().get(key).as_ref() != Some(value) {
-                crate::settings::require_consent(key)?;
-            }
-        }
-        for key in previous.iter().filter(|k| !parsed.values.contains_key(*k)) {
-            crate::settings::require_consent(key)?;
-        }
+        // A consent setting is never applied from the file alone: a different value is held and
+        // a person is asked (`consent.rs`). Every other setting applies as it always did.
+        self.consent_reload(&src, &parsed.values);
         for (key, (value, line)) in &parsed.values {
+            if crate::settings::is_consent_key(key) {
+                continue;
+            }
             let current = self.settings.locked().get(key);
             if current.as_ref() != Some(value) {
                 self.call_core("settings.set", json!({"key": key, "value": value}))?;
@@ -389,7 +388,7 @@ impl Runtime {
         // A removed setting or the disappearance of the file releases its applied values.
         for key in previous
             .into_iter()
-            .filter(|key| !parsed.values.contains_key(key))
+            .filter(|key| !parsed.values.contains_key(key) && !crate::settings::is_consent_key(key))
         {
             self.call_core("settings.reset", json!({"key": key}))?;
             self.sx.config_keys.locked().remove(&key);

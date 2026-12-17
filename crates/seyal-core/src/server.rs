@@ -458,7 +458,26 @@ struct Access {
     /// every request, so turning the opt-in off cuts it off at its next call.
     mcp_opt_in: bool,
     client: String,
+    /// Set when the peer program runs inside a pane or a managed job (see `pane_peer`): its grant
+    /// can never exceed what that place allows, whatever it presents.
+    origin: Option<crate::pane_peer::Origin>,
 }
+
+/// What a connection from inside `origin` starts with: a pane token's scopes on that pane's
+/// session (and pane), or a job's read.
+fn capped_caller(origin: &crate::pane_peer::Origin) -> Caller {
+    let mut caller = Caller::full();
+    caller.scopes = origin.scopes();
+    if let crate::pane_peer::Origin::Pane { session, pane } = origin {
+        caller.sessions = Some(vec![session.clone()]);
+        caller.panes = pane.as_ref().map(|p| vec![p.clone()]);
+        caller.hosts = Some(vec![]);
+    }
+    caller
+}
+
+/// Said to a program that runs inside Seyal when a call needs more than a pane may do.
+const PANE_HINT: &str = " (this program runs inside a Seyal pane or a job started by Seyal, which may only read and type into its own pane unless it presents the token Seyal gave it: a tool started inside a pane, such as an MCP server, must keep the pane's environment, above all SEYAL_PANE_TOKEN, rather than start with a cleaned one; otherwise run it from a terminal outside Seyal, or make the change in the Seyal window)";
 
 fn strings(v: &serde_json::Value) -> Option<Vec<String>> {
     v.as_array().map(|a| {
@@ -524,11 +543,13 @@ fn handle_inner(
     g: &Arc<Gauges>,
 ) -> std::io::Result<()> {
     // A connection starts with every scope (same-user socket) and can only narrow itself.
+    let origin = crate::pane_peer::classify(rt, crate::peer::peer_pid_of(conn));
     let mut acc = Access {
-        caller: Caller::full(),
+        caller: origin.as_ref().map_or_else(Caller::full, capped_caller),
         token: None,
         mcp_opt_in: false,
         client,
+        origin,
     };
     loop {
         let (frame, held) = match next_frame(conn, g) {
@@ -693,10 +714,20 @@ fn handle_inner(
                     let g = strings(&v["scopes"]).unwrap_or_default();
                     // `spawn` is granted by the token, and only to a connection that has not
                     // already narrowed itself.
+                    // A valid token is the grant, from anywhere: inside a pane it replaces the
+                    // cap that applies to a client with no token, and its scopes are exactly
+                    // what it was issued with (a token never carries `approve`; dropped here
+                    // as well so the cap holds even if one ever did).
+                    if acc.origin.is_some() {
+                        acc.caller = Caller::full();
+                    }
                     let untouched = crate::access::ALL_SCOPES
                         .iter()
                         .all(|s| acc.caller.scopes.iter().any(|c| c == s));
                     acc.caller.scopes.retain(|s| g.contains(s));
+                    if acc.origin.is_some() {
+                        acc.caller.scopes.retain(|s| s != "approve");
+                    }
                     if untouched && g.iter().any(|s| s == crate::access::SPAWN_SCOPE) {
                         acc.caller.scopes.push(crate::access::SPAWN_SCOPE.into());
                     }
@@ -754,6 +785,18 @@ fn handle_inner(
                     format!("{method} failed internally; the daemon is running (see core.health)"),
                 ),
             }
+        };
+        // A program inside Seyal that asks for more than it may is told the way forward.
+        let resp = match (&acc.origin, resp) {
+            (Some(_), mut r) if !r.ok && r.error.as_ref().is_some_and(|e| e.code == "denied") => {
+                if let Some(e) = r.error.as_mut()
+                    && !e.message.ends_with(PANE_HINT)
+                {
+                    e.message.push_str(PANE_HINT);
+                }
+                r
+            }
+            (_, r) => r,
         };
         // A wait that a revocation ended answers as the revocation, not as a result.
         let resp = match acc.token.as_deref() {

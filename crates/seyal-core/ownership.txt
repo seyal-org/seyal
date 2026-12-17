@@ -46,7 +46,9 @@ screen_sync.rs terminal
 workspace workspace
 layout workspace
 layout_api.rs workspace
+consent.rs workspace
 pane_env.rs workspace
+pane_peer.rs workspace
 pane_new.rs workspace
 pane_spawn.rs workspace
 panel_api.rs workspace

@@ -11,7 +11,7 @@ seyal --ctl config init
 seyal --ctl config check
 ```
 
-Initialization preserves an existing file. The running service checks for changes. You can also choose **Reload configuration** in the action palette. A TOML syntax error keeps the last good configuration active. Run `config check` for the affected field or line.
+Initialization preserves an existing file. The running service checks for changes. You can also choose **Reload configuration** in the action palette. A TOML syntax error keeps the last good configuration active. Run `config check` for the affected field or line. A few settings only you can change, such as the timeline settings, are held for your approval when the file changes them: see [What Seyal protects](/configure/security/).
 
 ## Change the theme
 

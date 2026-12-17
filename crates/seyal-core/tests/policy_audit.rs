@@ -792,6 +792,12 @@ const SITES: &[Site] = &[
         why: "helper that runs a fixed program with a bounded output",
     },
     Site {
+        file: "pane_peer.rs",
+        spawns: &[],
+        complete: None,
+        why: "reads one process with a fixed `ps` when a socket client connects; no action reaches it",
+    },
+    Site {
         file: "gitsafe.rs",
         spawns: &[],
         complete: None,
