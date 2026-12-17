@@ -559,9 +559,9 @@ fn build(view: &View, refusal: bool) -> Laid {
             }
             if view.has_focus {
                 hint = if allow_offered {
-                    "Y allows. N denies. Esc sets this aside."
+                    "Y allows. N denies. Esc sets this aside without answering."
                 } else {
-                    "N denies. Esc sets this aside."
+                    "N denies. Esc sets this aside without answering."
                 }
                 .into();
             } else {
@@ -581,9 +581,9 @@ fn build(view: &View, refusal: bool) -> Laid {
             }
             hint = if view.has_focus {
                 if matches!(c.kind, Kind::Multi { .. }) {
-                    "Space toggles. Enter sends. Esc sets this aside."
+                    "Space toggles. Enter sends. Esc sets this aside without answering."
                 } else {
-                    "Enter sends. Esc sets this aside."
+                    "Enter sends. Esc sets this aside without answering."
                 }
             } else {
                 "Keyboard focus is in the terminal. Click this card to take focus."

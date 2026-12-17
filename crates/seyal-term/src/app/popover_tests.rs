@@ -325,17 +325,22 @@ fn an_approval_too_large_for_the_window_scrolls_and_waits_for_the_end() {
     let (_, laid) = app.lay_out_card(&request, 900.0, 600.0);
     assert!(laid.reviewable && !laid.allow && laid.scroll_max > 0.0);
     // Scrolling to the end (as Page Down does) unlocks it.
-    for _ in 0..40 {
+    // As many steps as the card needs: its text width (so its height) depends on glyph metrics
+    // that only GPU setup fills in, so a fixed count is order-dependent.
+    for _ in 0..(laid.scroll_max / 200.0).ceil() as usize + 1 {
         app.scroll_card_in(200.0, 900.0, 600.0);
     }
     let (_, laid) = app.lay_out_card(&request, 900.0, 600.0);
     assert!(laid.at_end && laid.allow && app.card_seen_end);
     // A window too small for any of it refuses.
     let texts = drawn(&app, 900.0, 200.0);
-    assert!(has(
-        &texts,
-        "This request is too long to review in this window."
-    ));
+    // The sentence wraps by the card's width, which depends on the glyph metrics.
+    assert!(
+        texts
+            .join(" ")
+            .contains("This request is too long to review in this window."),
+        "{texts:?}"
+    );
     assert!(!texts.iter().any(|t| t.starts_with("Allow")));
 }
 
