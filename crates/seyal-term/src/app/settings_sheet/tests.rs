@@ -41,8 +41,19 @@ fn key(app: &mut App, named: NamedKey) {
 #[test]
 fn every_registry_setting_is_reachable_and_sections_come_from_core() {
     let app = open();
-    let rows = app.call("settings.list", json!({}));
-    let rows = rows.as_array().unwrap();
+    let rows = app.call("settings.list", json!({"presentation": true}));
+    // Every setting is in the window, unless Core marks it as set in the config file only.
+    let rows: Vec<&Value> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["presentation"]["file_only"] != true)
+        .collect();
+    let all = app.call("settings.list", json!({}));
+    assert!(
+        rows.len() < all.as_array().unwrap().len(),
+        "some are file only"
+    );
     let sheet = sheet(&app);
     assert_eq!(sheet.model.settings.len(), rows.len());
     let sections = sheet.model.sections();
@@ -73,7 +84,7 @@ fn every_registry_setting_is_reachable_and_sections_come_from_core() {
     assert!(
         advanced
             .iter()
-            .any(|i| matches!(i, model::Item::Heading(h) if h == "browser"))
+            .any(|i| matches!(i, model::Item::Heading(h) if h == "Agent browser"))
     );
 }
 
@@ -412,9 +423,9 @@ fn the_sheet_scrolls_whole_rows_and_the_keyboard_follows_into_hidden_rows() {
         .find(|h| h.target.in_rows())
         .unwrap()
         .target;
-    app.settings_wheel(1);
+    app.settings_step(1);
     assert_eq!(sheet(&app).scroll, 1);
-    app.settings_wheel(-1);
+    app.settings_step(-1);
     assert_eq!(sheet(&app).scroll, 0);
     // Tabbing past the last drawn row control brings the next rows into view.
     app.settings_activate(first);
@@ -1150,4 +1161,307 @@ fn multibyte_text_never_panics_or_splits_a_character_in_any_field() {
     }
     app.settings_text("12345é");
     assert!(matches!(&sheet(&app).popup, Some(Popup::Color { hex, .. }) if hex.len() <= 7));
+}
+
+fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[0] + b[2] - 0.5
+        && b[0] < a[0] + a[2] - 0.5
+        && a[1] < b[1] + b[3] - 0.5
+        && b[1] < a[1] + a[3] - 0.5
+}
+
+/// On every page, at a large and a small window, with and without setting names, from every
+/// scroll position: no two rows share any space, every row stays inside the rows area, and
+/// within a row the title, help, caption, controls and status line never share space.
+#[test]
+fn no_row_or_part_of_a_row_overlaps_another_on_any_page_or_size() {
+    for size in [(1300u32, 820u32), (900, 600)] {
+        let mut app = open();
+        app.viewport_size = size;
+        app.setup_layout();
+        assert!(
+            !app.key_bindings.is_empty(),
+            "the Keyboard page needs bindings to list"
+        );
+        let sections = sheet(&app).model.sections();
+        for (index, (_, label)) in sections.iter().enumerate() {
+            for names in [false, true] {
+                app.settings_activate(Target::Section(index));
+                app.settings_sheet.as_mut().unwrap().show_names = names;
+                for px in [0.0, 7.5, 31.0] {
+                    let mut scroll = 0usize;
+                    loop {
+                        app.settings_sheet.as_mut().unwrap().scroll = scroll;
+                        app.settings_sheet.as_mut().unwrap().scroll_px = px;
+                        let built = app.settings_built().expect("sheet");
+                        let at = format!(
+                            "{label} at {size:?}, names {names}, scroll {scroll} + {px} px"
+                        );
+                        assert!(
+                            built.visible > 0 || !built.row_rects.is_empty() || built.total == 0,
+                            "{at}"
+                        );
+                        let area = built.rows_area;
+                        for hit in built.hits.iter().filter(|h| h.target.in_rows()) {
+                            assert!(
+                                hit.rect[1] >= area[1] - 0.5
+                                    && hit.rect[1] + hit.rect[3] <= area[1] + area[3] + 0.5,
+                                "{} is reachable outside the rows area: {at}",
+                                hit.label
+                            );
+                        }
+                        for (i, r) in built.row_rects.iter().enumerate() {
+                            for (j, s) in built.row_rects.iter().enumerate().skip(i + 1) {
+                                assert!(!overlaps(*r, *s), "rows {i} and {j} overlap: {at}");
+                            }
+                        }
+                        for (i, (ra, pa, a)) in built.parts.iter().enumerate() {
+                            let row = built.row_rects[*ra];
+                            assert!(
+                                a[0] >= row[0] - 0.5
+                                    && a[0] + a[2] <= row[0] + row[2] + 0.5
+                                    && a[1] >= row[1] - 0.5
+                                    && a[1] + a[3] <= row[1] + row[3] + 0.5,
+                                "{pa} of row {ra} leaves its row: {at}"
+                            );
+                            for (rb, pb, b) in built.parts.iter().skip(i + 1) {
+                                assert!(
+                                    ra != rb || !overlaps(*a, *b),
+                                    "{pa} and {pb} of row {ra} overlap: {at}"
+                                );
+                            }
+                        }
+                        if built.visible == 0 || scroll + built.visible >= built.total {
+                            break;
+                        }
+                        scroll += built.visible;
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn file_only_settings_are_not_listed_or_found_but_still_exist() {
+    let mut app = open();
+    assert!(sheet(&app).model.get("timeline.pane_bytes").is_none());
+    assert!(sheet(&app).model.get("ui.pane_signals").is_some());
+    assert_eq!(value(&app, "timeline.pane_bytes"), 4_194_304);
+    for query in ["pane bytes", "history memory", "scrollback"] {
+        app.settings_sheet.as_mut().unwrap().query = query.to_owned();
+        app.settings_search();
+        let sheet = sheet(&app);
+        assert!(
+            sheet.results.iter().all(|k| sheet.model.get(k).is_some()),
+            "{query}: {:?}",
+            sheet.results
+        );
+        assert!(
+            !sheet.results.iter().any(|k| k.ends_with("_bytes")),
+            "{query}"
+        );
+    }
+}
+
+fn finger(app: &mut App, physical_dy: f64) {
+    use winit::dpi::PhysicalPosition;
+    use winit::event::{MouseScrollDelta, TouchPhase};
+    app.wheel_phased(
+        MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, physical_dy)),
+        TouchPhase::Moved,
+    );
+}
+
+/// How far the content has moved from the top, in logical points.
+fn content_offset(app: &App) -> f32 {
+    let built = app.settings_built().expect("sheet");
+    let sheet = sheet(app);
+    built.heights[..sheet.scroll].iter().sum::<f32>() + sheet.scroll_px
+}
+
+#[test]
+fn the_sheet_follows_the_fingers_exactly_in_physical_pixels() {
+    let mut app = open();
+    app.scale = 2.0;
+    app.viewport_size = (2600, 1640);
+    app.cell = (16.0, 34.0);
+    app.setup_layout();
+    goto(&mut app, "Keyboard");
+    let built = app.settings_built().unwrap();
+    let total: f32 = built.heights.iter().sum();
+    let max = total - built.rows_h;
+    assert!(max > 100.0, "the Keyboard page is longer than the window");
+    assert_eq!(content_offset(&app), 0.0);
+    // Fingers up 60 physical pixels (natural scrolling gives a negative delta): the content
+    // moves 30 points toward its end, at scale 2.
+    finger(&mut app, -60.0);
+    assert!((content_offset(&app) - 30.0).abs() < 0.01);
+    // Many small events add up to the same distance as one.
+    for _ in 0..10 {
+        finger(&mut app, -6.0);
+    }
+    assert!((content_offset(&app) - 60.0).abs() < 0.01);
+    // The other way moves it back by the same distance.
+    finger(&mut app, 40.0);
+    assert!((content_offset(&app) - 40.0).abs() < 0.01);
+    // A notched wheel moves one row-equivalent (a cell, 17 points) a notch.
+    app.wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0));
+    assert!((content_offset(&app) - 57.0).abs() < 0.01);
+    // Clamped at both ends.
+    finger(&mut app, 100_000.0);
+    assert_eq!(content_offset(&app), 0.0);
+    finger(&mut app, -1_000_000.0);
+    assert!((content_offset(&app) - max).abs() < 0.01);
+    // Reaching the end shows the last item whole, and no control outside the area is reachable.
+    let built = app.settings_built().unwrap();
+    for hit in built.hits.iter().filter(|h| h.target.in_rows()) {
+        assert!(hit.rect[1] + hit.rect[3] <= built.rows_area[1] + built.rows_area[3] + 0.5);
+    }
+    // Non-finite deltas change nothing.
+    let before = content_offset(&app);
+    finger(&mut app, f64::NAN);
+    assert_eq!(content_offset(&app), before);
+}
+
+/// Every control of every page can be reached with Tab and with Shift+Tab, at a large and a small
+/// window, with and without the setting names, and with the arrow keys moving between. A control
+/// counts as reached only when it has focus and is wholly in view at that moment, and focus
+/// never falls back to the first control because the page moved.
+#[test]
+fn tab_and_shift_tab_reach_every_control_of_every_page_wholly_in_view() {
+    let tab = |app: &mut App, back: bool| {
+        app.settings_key(&WinitKey::Named(NamedKey::Tab), None, back);
+    };
+    for size in [(1300u32, 820u32), (900, 600)] {
+        for names in [false, true] {
+            let mut app = open();
+            app.viewport_size = size;
+            app.setup_layout();
+            app.settings_sheet.as_mut().unwrap().show_names = names;
+            let sections = sheet(&app).model.sections();
+            for (index, (_, label)) in sections.iter().enumerate() {
+                app.settings_activate(Target::Section(index));
+                let full = |app: &App| {
+                    super::draw::build_with(sheet(app), &app.settings_env(), None, true).hits
+                };
+                let order: Vec<Target> = full(&app).into_iter().map(|h| h.target).collect();
+                let expected: Vec<&Target> = order.iter().filter(|t| t.in_rows()).collect();
+                for back in [false, true] {
+                    let place = format!("{label} at {size:?}, names {names}, back {back}");
+                    app.settings_sheet.as_mut().unwrap().scroll = 0;
+                    app.settings_sheet.as_mut().unwrap().scroll_px = 0.0;
+                    app.settings_sheet.as_mut().unwrap().focus = Target::Section(index);
+                    let mut reached: Vec<Target> = Vec::new();
+                    let mut at = order.iter().position(|t| *t == Target::Section(index));
+                    for _ in 0..order.len() + 2 {
+                        tab(&mut app, back);
+                        let focus = sheet(&app).focus.clone();
+                        let want = at.map(|i| {
+                            (i as i32 + if back { -1 } else { 1 }).rem_euclid(order.len() as i32)
+                                as usize
+                        });
+                        assert_eq!(
+                            order.iter().position(|t| *t == focus),
+                            want,
+                            "{place}: focus left the tab order"
+                        );
+                        at = want;
+                        let built = app.settings_built().unwrap();
+                        assert!(
+                            built.hits.iter().any(|h| h.target == focus),
+                            "{place}: {focus:?} has focus but is not wholly in view"
+                        );
+                        if focus.in_rows() && !reached.contains(&focus) {
+                            reached.push(focus);
+                        }
+                    }
+                    let missed: Vec<&&Target> =
+                        expected.iter().filter(|t| !reached.contains(t)).collect();
+                    assert!(missed.is_empty(), "{place}: never reached {missed:?}");
+                }
+                // Arrow keys scroll, and the focus stays on a control that can be seen.
+                let first = expected.first().map(|t| (*t).clone());
+                if let Some(first) = first {
+                    app.settings_sheet.as_mut().unwrap().focus = first;
+                    for key in [NamedKey::ArrowDown, NamedKey::ArrowUp] {
+                        for _ in 0..order.len() {
+                            app.settings_key(&WinitKey::Named(key), None, false);
+                            let focus = sheet(&app).focus.clone();
+                            if focus.in_rows() {
+                                let built = app.settings_built().unwrap();
+                                assert!(
+                                    built.hits.iter().any(|h| h.target == focus),
+                                    "{label} at {size:?}, names {names}: {key:?} left {focus:?} off screen"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Real glyph widths of the system UI face, to check that text fits its box. `None` when the
+/// machine has no usable face (the check is then skipped and says so).
+fn glyph_table() -> Option<Vec<f32>> {
+    crate::app::gpu::measure_system_ui_glyphs()
+}
+
+/// No text on any page is wider than the box it is drawn in (a renderer cuts such text with an
+/// ellipsis), at a large and a small window.
+#[test]
+fn no_text_on_any_page_is_wider_than_its_box() {
+    // The system's face when there is one; otherwise the estimate the layout itself falls back
+    // to (so the check still runs on a machine with no fonts). Another test in the same process
+    // may already have recorded glyph widths for the layout to use; then the layout's own
+    // measure is the one to hold the boxes to.
+    let recorded = crate::app::approval::glyph_px('m', 13.0).is_some();
+    let table = glyph_table();
+    let width = |s: &str, size: f32| -> f32 {
+        if recorded {
+            return super::measure::tw(s, size);
+        }
+        s.chars()
+            .map(|c| match &table {
+                Some(table) if (' '..='~').contains(&c) => {
+                    table[(c as u32 - ' ' as u32) as usize] * size
+                }
+                _ => size * 0.6,
+            })
+            .sum()
+    };
+    for size in [(1300u32, 820u32), (900, 600)] {
+        let mut app = open();
+        app.viewport_size = size;
+        app.setup_layout();
+        let sections = sheet(&app).model.sections();
+        for (index, (_, label)) in sections.iter().enumerate() {
+            app.settings_activate(Target::Section(index));
+            let items = app.settings_built().unwrap().heights.len();
+            for names in [false, true] {
+                app.settings_sheet.as_mut().unwrap().show_names = names;
+                for scroll in 0..=items {
+                    app.settings_sheet.as_mut().unwrap().scroll = scroll;
+                    let mut scene = UiScene::default();
+                    app.draw_settings(&mut scene);
+                    for t in scene.texts() {
+                        assert!(
+                            !t.text.contains('\u{2026}') || t.text == "Reset all\u{2026}",
+                            "{label} at {size:?}: {:?} is cut with an ellipsis",
+                            t.text
+                        );
+                        let wide = width(&t.text, t.size);
+                        assert!(
+                            wide <= t.rect[2] + 0.5,
+                            "{label} at {size:?}: {:?} is {wide:.1} wide in a {:.1} box",
+                            t.text,
+                            t.rect[2]
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

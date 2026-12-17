@@ -2,7 +2,8 @@
 
 use serde_json::Value;
 
-use super::draw::{CTL_H, HitKind, Out, mix, parse_hex, status_shape, tw, wrap};
+use super::draw::{CTL_H, HitKind, Out, mix, parse_hex, status_shape};
+use super::measure::{tw, wrap};
 use super::{Popup, SettingsSheet, Target};
 use crate::app::appearance::{PaneSignals, Status};
 use crate::app::gpu::UiRect;
@@ -107,58 +108,20 @@ pub(super) fn draw_signal_preview(out: &mut Out, rect: UiRect, value: &Value) {
             false,
         );
     }
-    out.text(
-        [rect[0] + 16.0, rect[1] + 112.0, rect[2] - 32.0, 32.0],
-        blurb,
-        c.muted,
-        12.5,
-        false,
-    );
-}
-
-pub(super) fn draw_keyboard(out: &mut Out, bindings: &[Value], rect: UiRect) {
-    let c = out.c;
-    let [x, y, w, h] = rect;
-    let mut yy = y + 4.0;
-    out.text(
-        [x, yy, w, 20.0],
-        "Current bindings (read-only)",
-        c.muted,
-        12.0,
-        true,
-    );
-    yy += 26.0;
-    let rows = ((h - 100.0) / 24.0).max(1.0) as usize;
-    for b in bindings.iter().take(rows) {
-        let chord = b["chord"].as_str().unwrap_or("");
-        let action = b["action"].as_str().unwrap_or("");
-        out.text([x, yy, 200.0, 22.0], chord, c.text, 13.0, true);
+    for (i, line) in wrap(blurb, 12.5, rect[2] - 32.0, 2).iter().enumerate() {
         out.text(
-            [x + 210.0, yy, w - 210.0, 22.0],
-            action,
-            c.muted,
-            13.0,
-            false,
-        );
-        yy += 24.0;
-    }
-    if bindings.len() > rows {
-        out.text(
-            [x, yy, w, 22.0],
-            &format!("and {} more", bindings.len() - rows),
+            [
+                rect[0] + 16.0,
+                rect[1] + 112.0 + i as f32 * 16.0,
+                rect[2] - 32.0,
+                16.0,
+            ],
+            line,
             c.muted,
             12.5,
             false,
         );
-        yy += 24.0;
     }
-    out.text(
-        [x, yy + 8.0, w, 22.0],
-        "To change a binding, edit [keys] in your config file (see docs/term-keys.md).",
-        c.muted,
-        12.5,
-        false,
-    );
 }
 
 /// Colours offered by the picker, besides the setting's own default.

@@ -22,7 +22,7 @@ Every snapshot row goes through the masking exports use (credential shapes and `
 
 ## Bounds
 
-`timeline.pane_bytes` (4 MiB) per pane, `timeline.total_bytes` (32 MiB) overall, `timeline.max_age_mins` (60). A pane's count includes its state segments (about 48 bytes each) and the last live screen it holds so it can save the screen from before a state change; that screen is counted at an estimate of its heap size (a 24x80 screen about 93 KB, 50x200 about 481 KB, in the worst case of distinct text in every cell) and is dropped when it would not fit. Over a cap, the oldest snapshots go first, then held screens, then the oldest segments of the pane with most (every pane keeps one). Identical rows are one allocation and count once. One snapshot is at most 2 MiB encoded. Settings are in [config](config.md); budgets in [limits](limits.md).
+`timeline.pane_bytes` (4 MiB) per pane, `timeline.total_bytes` (32 MiB) overall (both config file only; the settings window does not list them), `timeline.max_age_mins` (60). A pane's count includes its state segments (about 48 bytes each) and the last live screen it holds so it can save the screen from before a state change; that screen is counted at an estimate of its heap size (a 24x80 screen about 93 KB, 50x200 about 481 KB, in the worst case of distinct text in every cell) and is dropped when it would not fit. Over a cap, the oldest snapshots go first, then held screens, then the oldest segments of the pane with most (every pane keeps one). Identical rows are one allocation and count once. One snapshot is at most 2 MiB encoded. Settings are in [config](config.md); budgets in [limits](limits.md).
 
 ## Actions
 

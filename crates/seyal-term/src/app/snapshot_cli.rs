@@ -333,6 +333,19 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 .and_then(|sheet| sheet.section_index(label))
                 .ok_or_else(|| format!("no settings section {label}"))?;
             app.settings_activate(settings_sheet::Target::Section(index));
+        } else if let Some(points) = step["settings_scroll"].as_f64() {
+            // A trackpad swipe over the open Settings sheet: the fingers move `points` logical
+            // points (negative moves up, showing later rows); `"end": true` lifts them.
+            let delta = winit::event::MouseScrollDelta::PixelDelta(
+                winit::dpi::PhysicalPosition::new(0.0, points * f64::from(scale)),
+            );
+            app.wheel_phased(delta, winit::event::TouchPhase::Moved);
+            if step["end"] == true {
+                let none = winit::event::MouseScrollDelta::PixelDelta(
+                    winit::dpi::PhysicalPosition::new(0.0, 0.0),
+                );
+                app.wheel_phased(none, winit::event::TouchPhase::Ended);
+            }
         } else if let Some(label) = step["settings_press"].as_str() {
             // Presses the control of the open Settings sheet with this accessible label.
             let hit = app

@@ -71,6 +71,18 @@ pub(super) fn char_px(c: char, size: f32) -> f32 {
     bound
 }
 
+/// The measured width of `c` at `size` in the loaded UI face, with the same margin as
+/// [`char_px`]; `None` before the face was measured or for a character outside printable ASCII.
+pub(super) fn glyph_px(c: char, size: f32) -> Option<f32> {
+    if !(' '..='~').contains(&c) {
+        return None;
+    }
+    let em = f32::from_bits(
+        GLYPH_EM[(c as u32 - ' ' as u32) as usize].load(std::sync::atomic::Ordering::Relaxed),
+    );
+    (em > 0.0).then_some(em * GLYPH_MARGIN * size)
+}
+
 /// Margin over the measured glyph for kerning and contextual shaping.
 const MEASURE_MARGIN: f32 = 1.02;
 
