@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// Version of the `review` object, so a client can tell what it may rely on.
-pub const REVIEW_VERSION: u32 = 1;
+pub(crate) const REVIEW_VERSION: u32 = 1;
 const MAX_PARAMS_CHARS: usize = 2_000;
 
 /// Risk from the registry row alone. Lower is quieter.
