@@ -960,6 +960,9 @@ impl Settings {
 struct Key {
     key: String,
     client: Option<String>,
+    /// Adds the row's `presentation` object.
+    #[serde(default)]
+    presentation: bool,
 }
 #[derive(Deserialize)]
 struct Set {
@@ -972,15 +975,20 @@ struct Set {
 #[derive(Deserialize, Default)]
 struct Query {
     query: Option<String>,
+    /// Matches the key's first part (`ui`, `term`, `timeline`), not `presentation.section`, which
+    /// is the window's section.
     section: Option<String>,
     scope: Option<String>,
     #[serde(default)]
     changed: bool,
     client: Option<String>,
-    /// Adds each row's `presentation` object (it makes a full list too big for one frame: page it).
+    /// Adds each row's `presentation` object (the window's section, label, help and control).
     #[serde(default)]
     presentation: bool,
     #[serde(default)]
+    /// Skip this many matching rows, then return at most `limit`. There is no total or cursor:
+    /// a page shorter than `limit` is the last. Not needed for size (the whole presented list is
+    /// about 75 KB, well inside a listing reply).
     offset: usize,
     limit: Option<usize>,
 }
@@ -1074,8 +1082,11 @@ impl Runtime {
                         let (label, help) = crate::settings_meta::search_text(d);
                         // Free text matches only as words or substrings: a loose
                         // letters-in-order match on a long sentence finds almost everything.
+                        // Colour and color are one word, as are their derived forms.
+                        let fold = |s: &str| s.to_lowercase().replace("colour", "color");
+                        let query = fold(query);
                         let strict = |text: &str, bonus: usize| {
-                            crate::schema::rank(text, query)
+                            crate::schema::rank(&fold(text), &query)
                                 .filter(|r| *r < 1000)
                                 .map(|r| r + bonus)
                         };
@@ -1144,7 +1155,7 @@ impl Runtime {
                     .iter()
                     .find(|d| d.key == a.key)
                     .ok_or_else(|| err("not_found", format!("no setting {}", a.key)))?;
-                let mut v = row(d, &s, a.client.as_deref(), true);
+                let mut v = row(d, &s, a.client.as_deref(), a.presentation);
                 v["key"] = json!(a.key);
                 Ok(v)
             }

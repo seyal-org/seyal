@@ -65,15 +65,15 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "settings.list",
-        description: "Settings with value, default, type, section, scope (client or shared), whether changed; presentation:true adds a presentation object (window section, label, help, control kind, option labels, unit, group, consent) and offset/limit page the list (a full presented list exceeds one frame); search by text, filter by section, scope or changed",
+        description: "Settings with value, default, type, section, scope (client or shared), whether changed; presentation:true adds a presentation object (window section, label, help, control kind, option labels, unit, group, consent, readonly); search by text (colour and color match alike), filter by section (the key's first part, not the window section), scope or changed; offset/limit take a page (no total or cursor: a page shorter than limit is the last)",
         scope: "read",
         params: "{query?, section?, scope?:client|shared, changed?, client?, presentation?:bool, offset?:int, limit?:int}",
     },
     ActionSpec {
         name: "settings.get",
-        description: "One setting, with where its value comes from (default, shared or this client)",
+        description: "One setting, with where its value comes from (default, shared or this client); presentation:true adds the presentation object",
         scope: "read",
-        params: "{key, client?}",
+        params: "{key, client?, presentation?:bool}",
     },
     ActionSpec {
         name: "settings.set",

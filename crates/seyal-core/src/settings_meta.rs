@@ -19,6 +19,8 @@ pub(crate) enum Control {
     Swatch,
     Font,
     Text,
+    /// A record the program writes (shown as text, never edited).
+    ReadOnly,
 }
 
 impl Control {
@@ -31,6 +33,7 @@ impl Control {
             Control::Swatch => "swatch",
             Control::Font => "font",
             Control::Text => "text",
+            Control::ReadOnly => "readonly",
         }
     }
 }
@@ -121,11 +124,7 @@ impl Meta {
 const APPEARANCE: &[(&str, &str)] = &[("system", "System"), ("light", "Light"), ("dark", "Dark")];
 const LIGHT_PALETTE: &[(&str, &str)] = &[("light", "Default"), ("sand", "Sand")];
 const DARK_PALETTE: &[(&str, &str)] = &[("graphite", "Graphite"), ("aurora", "Aurora")];
-const SIGNALS: &[(&str, &str)] = &[
-    ("classic", "Classic"),
-    ("quiet", "Quiet"),
-    ("full", "Full"),
-];
+const SIGNALS: &[(&str, &str)] = &[("classic", "Classic"), ("quiet", "Quiet"), ("full", "Full")];
 const HISTORY_AGE: &[(&str, &str)] = &[
     ("15", "15 minutes"),
     ("60", "1 hour"),
@@ -233,6 +232,8 @@ const META: &[Meta] = &[
     m("timeline.states", "privacy", "Record state changes", "Remember each pane's working, needs you, failed, done and idle changes. No screen content.").x("Seyal remembers each pane's state changes in memory, up to the age you choose, so you and agents can see what happened. It records no screen content, writes nothing to disk, and a restart empties it."),
     m("timeline.scope", "privacy", "Panes to record", "Record panes that have an agent, or every pane.").o(&[("agents", "Agent panes"), ("all", "Every pane")]),
     m("timeline.max_age_mins", "privacy", "Keep history for", "Older state changes and screens are deleted automatically.").o(HISTORY_AGE).u("minutes").c(Control::Select),
+    m("integrations.auto_register_status", "agents", "Last tool registration", "What the latest automatic registration with the agent command-line tools reported. A record, not a preference.").c(Control::ReadOnly),
+    m("update.last_check_status", "privacy", "Last update check", "Date of the latest automatic update check. A record, not a preference.").c(Control::ReadOnly),
     m("update.auto_check", "privacy", "Check for updates", "Once a day, ask the release address whether a newer Seyal exists. It sends nothing else.").x("Once a day Seyal contacts the release address to ask whether a newer version exists. It sends nothing else. Turn it off to stop."),
     m("mcp.grant", "privacy", "Let agents use Seyal's tools", "Allow the tool server to offer agents Seyal's actions. Off, agents cannot drive Seyal.").x("Agent tools you connect to Seyal's tool server can then use its actions within the chosen tool set. Turning it off stops what they started, at once."),
     m("clipboard.remote_write", "privacy", "Let remote programs set the clipboard", "Allow clipboard writes that come from a remote host."),
@@ -318,6 +319,7 @@ pub(crate) fn presentation(d: &Def) -> Value {
         "options": options_for(d, m),
         "unit": m.map_or("", |m| m.unit),
         "group": group.map(|(id, label, help)| json!({"id": id, "label": label, "help": help})),
+        "readonly": control_for(d, m) == Control::ReadOnly,
         "consent": crate::settings::is_consent_key(d.key),
         "consequence": m.map_or("", |m| m.consequence),
     })
@@ -361,7 +363,9 @@ mod tests {
                 .find(|d| d.key == e.key)
                 .unwrap_or_else(|| panic!("META lists unknown setting {}", e.key));
             assert!(
-                SECTIONS.iter().any(|(id, _)| *id == e.section && *id != "advanced"),
+                SECTIONS
+                    .iter()
+                    .any(|(id, _)| *id == e.section && *id != "advanced"),
                 "{} uses unknown section {}",
                 e.key,
                 e.section
@@ -374,7 +378,7 @@ mod tests {
                 Kind::Choice(_) => matches!(control, Control::Segmented | Control::Select),
                 Kind::Int(..) => matches!(control, Control::Stepper | Control::Select),
                 Kind::Color | Kind::ColorPalette => control == Control::Swatch,
-                Kind::Text => matches!(control, Control::Text | Control::Font),
+                Kind::Text => matches!(control, Control::Text | Control::Font | Control::ReadOnly),
             };
             assert!(fits, "{}: control {control:?} does not fit its type", e.key);
             if !e.group.is_empty() {
@@ -414,7 +418,10 @@ mod tests {
 
     #[test]
     fn unmapped_settings_fall_into_advanced() {
-        let d = DEFS.iter().find(|d| d.key == "term.scrollback_bytes").unwrap();
+        let d = DEFS
+            .iter()
+            .find(|d| d.key == "term.scrollback_bytes")
+            .unwrap();
         let p = presentation(d);
         assert_eq!(p["section"], "advanced");
         assert_eq!(p["label"], "Scrollback bytes");
