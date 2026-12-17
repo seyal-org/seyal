@@ -1,6 +1,6 @@
 # Status
 
-One place for what is shipped, what is verified and what is open. Detail lives in the linked documents; the former per-feature log is in git history (`git log -p -- docs/status.md`). Requirements and their milestones: `terminal_feature_backlog.csv`. Decisions: [ADRs](adr/).
+One place for what is shipped, what is verified and what is open. Detail lives in the linked documents; the former per-feature log is in git history (`git log -p -- docs/status.md`). Requirements: the GitHub issues (ID in the title). Decisions: [ADRs](adr/).
 
 ## What exists
 

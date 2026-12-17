@@ -3,7 +3,7 @@
 **Status:** Proposed product requirements for review, 14 December 2026  
 **Scope:** Future product development after the [Engineering Foundation milestone](https://github.com/seyal-org/seyal/milestone/1).
 
-**Baseline:** [Product PRD and ADRs](../../terminal_prd_and_adrs.md), [feature backlog](../../terminal_feature_backlog.csv), [Engineering Foundation tracker](https://github.com/seyal-org/seyal/issues/3). This is an extension of the existing product requirements. It preserves the existing 310 requirements, current UI behavior, bug fixes, terminal fidelity, security boundaries and agent orchestration. It introduces no implementation or approval of an architecture change.
+**Baseline:** [Requirement issues](https://github.com/seyal-org/seyal/issues) (the former PRD and backlog are in git history), [Engineering Foundation tracker](https://github.com/seyal-org/seyal/issues/3). This is an extension of the existing product requirements. It preserves the existing 310 requirements, current UI behavior, bug fixes, terminal fidelity, security boundaries and agent orchestration. It introduces no implementation or approval of an architecture change.
 
 ## 1. Product intent
 
@@ -183,7 +183,7 @@ Record local verification by risk per PR. At milestone close qualify the complet
 
 ## 7. Primary references
 
-- [Seyal baseline PRD](../../terminal_prd_and_adrs.md) and [310-item inventory](../../terminal_feature_backlog.csv) — current product requirements.
+- [Requirement issues](https://github.com/seyal-org/seyal/issues) — current product requirements.
 - [Kubernetes: organizing cluster access using kubeconfig](https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/) and [kubectl config](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_config/) — context and config precedence; shared file writes and untrusted config concerns.
 - [Microsoft AKS kubelogin authentication](https://learn.microsoft.com/en-us/azure/aks/kubelogin-authentication) — existing exec-plugin authentication modes.
 - [OpenSSH ssh_config](https://man.openbsd.org/ssh_config) — host aliases, connection configuration and ProxyJump.
