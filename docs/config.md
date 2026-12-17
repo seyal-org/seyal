@@ -58,7 +58,7 @@ visibility = "advanced"
 ```
 
 `popular = true` in the catalogue marks the commands the empty palette suggests. The palette starts without advanced
-commands; "Show advanced" (Tab) lists them and turns off when the palette closes unless `palette.keep_advanced` is true.
+commands (agent-to-agent orchestration such as `agent.start` and `agent.handover` is advanced); "Show advanced" (Tab) lists them and turns off when the palette closes unless `palette.keep_advanced` is true.
 Parameter arguments carry a `kind` (`pane`, `tab`, `workspace`, `session`, `agent`, `folder`) so a client can offer a picker; the
 action decides what `from`, `to`, `parent` and `target` refer to. An `[actions."id"]` entry may also set the form hints a
 client uses: `form` (`run` runs at once, `ask` always asks), `fields` (optional parameters to ask), `require` (parameters

@@ -90,6 +90,17 @@ fn the_palette_lists_titles_descriptions_chips_and_the_footer() {
         "an unavailable row shows its reason instead"
     );
     assert!(!has(&texts, "pane.split"), "no raw id is the primary text");
+    for gone in ["tab", "esc", "Advanced", "Close"] {
+        assert!(
+            !has(&texts, gone),
+            "no key hint for Tab or Esc ({gone}): {texts:?}"
+        );
+    }
+    // With nothing to select or run, no hint for keys that would do nothing.
+    app.filtered.clear();
+    let texts = drawn(&app, 900.0, 600.0);
+    assert!(!has(&texts, "Run") && !has(&texts, "Select"), "{texts:?}");
+    assert!(has(&texts, "Show advanced"));
 }
 
 #[test]

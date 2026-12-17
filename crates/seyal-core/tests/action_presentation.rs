@@ -269,3 +269,73 @@ fn arguments_name_what_they_refer_to_per_action() {
     assert_eq!(kind("agent.handover", "from"), "agent");
     assert_eq!(kind("pane.split", "cwd"), "folder");
 }
+
+/// A person starts `claude` or `codex` in a shell pane and Seyal recognises it, so the agent to
+/// agent orchestration actions are for the CLI, MCP and protocol, not the default palette list.
+/// Presentation only: the registry still lists and runs them.
+#[test]
+fn agent_orchestration_is_out_of_the_default_palette_but_still_in_the_registry() {
+    const ORCHESTRATION: [&str; 10] = [
+        "agent.start",
+        "agent.start_preset",
+        "agent.handover",
+        "agent.delegate",
+        "agent.mail_send",
+        "agent.mail_grant",
+        "agent.wait",
+        "agent.presets",
+        "agent.handovers",
+        "agent.result",
+    ];
+    let r = Runtime::new();
+    let plain = ok(&r, "actions.list", json!({}));
+    let all = ok(&r, "actions.list", json!({"presentation": true}));
+    let primary = ok(
+        &r,
+        "actions.search",
+        json!({"query": "", "visibility": ["primary"], "limit": 100}),
+    );
+    for id in ORCHESTRATION {
+        assert!(
+            plain.as_array().unwrap().iter().any(|a| a["id"] == id),
+            "{id} stays in the registry"
+        );
+        let row = all
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == id)
+            .unwrap_or_else(|| panic!("{id} listed with presentation"));
+        assert_ne!(row["presentation"]["visibility"], "primary", "{id}");
+        assert!(
+            !primary["results"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|a| a["id"] == id),
+            "{id} is not in the default palette list"
+        );
+    }
+    // The two a person could once pick by hand are advanced, not hidden from the palette.
+    for id in ["agent.start", "agent.handover"] {
+        let row = all
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == id)
+            .unwrap();
+        assert_eq!(row["presentation"]["visibility"], "advanced", "{id}");
+    }
+    // What a person does by hand with an agent stays in the default list.
+    for id in ["agent.close", "agent.interrupt", "attention.jump"] {
+        let row = all
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == id)
+            .unwrap();
+        assert_eq!(row["presentation"]["visibility"], "primary", "{id}");
+    }
+    // Callers can still run them.
+    ok(&r, "agent.presets", json!({}));
+}

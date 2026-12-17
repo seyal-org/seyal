@@ -70,9 +70,9 @@ workspace" (leader+`,`), so the window is not bound to it.
 ## More
 
 - `Cmd+Shift+P` (macOS) / `Ctrl+Shift+P` (other platforms): open the action palette. Every Core action, including templates and layout options, is available here.
-- In palette: type to filter, `Up`/`Down` selects, `Enter` runs or accepts a parameter, `Esc` closes.
+- In palette: type to filter, `Up`/`Down` selects, `Enter` runs or accepts a parameter, `Tab` toggles Show advanced, `Esc` closes. The footer names only `Up`/`Down` and `Enter`, and only while there are rows; Show advanced is the visible switch and `Esc` needs no hint. Forms show no key footer, only the reason they cannot run yet. Agent-to-agent orchestration (Start Agent, Hand Over) is advanced in the palette: a person starts `claude` or `codex` in a pane and Seyal recognises it, while the CLI and MCP keep every agent action.
 - Parameter prompts follow the action schema; a `confirm` parameter opens the confirmation card instead of a text box.
-- `Cmd+Shift+A` / `Ctrl+Shift+A`: open pending approvals; `Y` allows (once, or the schedule; only while Allow is unlocked), `N` denies, `Tab` moves between the buttons, `Esc` sets the card aside without answering (it stays in the notification centre). The Y/N hints show only while the card has keyboard focus. A risky paste asks first: `Y` pastes, `N`/`Esc` cancels.
+- `Cmd+Shift+A` / `Ctrl+Shift+A`: open pending approvals; `Y` allows (once, or the schedule; only while Allow is unlocked), `N` denies, `Tab` moves between the buttons (not hinted on the card), `Esc` sets the card aside without answering (it stays in the notification centre). The Y/N hints show only while the card has keyboard focus. A risky paste asks first: `Y` pastes, `N`/`Esc` cancels.
 - `Cmd+Shift+H` / `Ctrl+Shift+H`: find visible URLs, paths and hashes across panes; arrows select, Enter or `1`–`9` copies, `O` opens a selected web URL, `Esc` closes.
 - Pane leader: `Cmd` on macOS; `Ctrl+Shift` elsewhere.
 - Leader+`D` / `S`: split right / down; leader+`W`: close pane (confirmation prompt).
