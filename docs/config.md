@@ -6,6 +6,10 @@
 A bad entry is reported (line, field, message) and its default stays; a syntax error applies nothing and keeps the
 last good settings. The runtime polls the file every 2 s; "Reload configuration" in the palette (`config.reload`) is explicit.
 
+`settings.get` and `settings.list` rows carry a `presentation` object when asked with `presentation:true` (section, label, help,
+control kind, option labels, unit, group, `consent`, `readonly` for records the program writes). The whole presented list is about 75 KB and fits one reply; `offset` and `limit` take a page if wanted (no total or cursor: a page shorter than `limit` is the last). The `section` filter matches the key's first part (`ui`, `term`), while `presentation.section` is the window's section; free-text `query` matches labels and help, and colour/color alike. These come from `settings_meta.rs`, so any client draws the same
+settings window. A setting with no entry there appears in Advanced with its registry description as help.
+
 `seyal-term --ctl config init | check | print [--changed] | path | reload` (`check` exits 1 on problems; init/check/path
 work with no app running). Actions: `config.init/check/print/path/issues/reload`. Term shows the first problem as a note.
 

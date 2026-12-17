@@ -16,7 +16,7 @@ Limits (a reviewer must catch these): a command that is run but whose effect is 
 other way (a script edited to exit 0, a `run:` that is never reached because of a job `needs:`
 that cannot succeed), environment set elsewhere (`env:` blocks), and matrix variations.
 
-Usage: check-ci-parity.py [root] | --self-test
+Usage: check-ci-coverage.py [root] | --self-test
 """
 import re
 import sys
@@ -260,7 +260,7 @@ def main():
     for e in errs:
         print(e, file=sys.stderr)
     if not errs:
-        print("ci parity: CI runs every script and flag set of `make check`")
+        print("ci coverage: CI runs every script and flag set of `make check`")
     return 1 if errs else 0
 
 

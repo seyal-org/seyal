@@ -1,6 +1,6 @@
 //! The typed client against scripted services: typed errors, negotiation checks, and an event
 //! subscription that resumes after a dropped connection. The real service is exercised in
-//! crates/seyal-core/tests/typed_client_parity.rs.
+//! crates/seyal-core/tests/typed_client_consistency.rs.
 
 use std::{
     os::unix::net::UnixListener,

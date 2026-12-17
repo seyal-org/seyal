@@ -1,7 +1,7 @@
 # AGENTS.md — mandatory instructions
 
 Seyal: headless-first execution workspace + native GPU terminal. Rust monorepo.
-Requirements source of truth: `terminal_prd_and_adrs.md`, `terminal_feature_backlog.csv` (keep IDs stable).
+Requirements source of truth: the GitHub issues (requirement ID in the title, for example `AGT-052: ...`; keep IDs stable). Requirements already complete are recorded in `docs/status.md`. The retired PRD and CSV backlog remain in git history.
 Use the issue and PR for evidence. Update `docs/status.md` only when product status changes.
 
 ## Architecture
@@ -12,7 +12,7 @@ Use the issue and PR for evidence. Update `docs/status.md` only when product sta
 - Modules and bins over new crates. No speculative SDK/web/mobile/plugin packages. Stack (ADR-0001): wgpu + winit custom cell renderer + libghostty-vt. GPUI is not used.
 
 ## Rules
-- Build an original, coherent native terminal experience. Prioritize real customer workflows and the approved Seyal design over feature-count parity; do not copy another product's interface, code, assets or branding. Keep external product research private. Translate useful lessons into original requirements and verifiable outcomes.
+- Build an original, coherent native terminal experience. Prioritize real customer workflows and the approved Seyal design over feature count; do not copy another product's interface, code, assets or branding. Keep external product research private. Translate useful lessons into original requirements and verifiable outcomes.
 - No hardcoded assumptions about the user's environment (tool names, wrapper commands, fonts, shells, paths, themes, key bindings): every such list is data — a documented default plus a setting or manifest the user can extend or override, discovered from the system where possible (installed fonts, PATH, Ghostty config). Public users run different tools than the author.
 - Keep ordinary decisions in the PR. Write a short design note only for consequential changes to authority, compatibility or recovery. Preserve existing behavior or explain intentional changes.
 - Preserve real PTY behavior; terminal output, escapes, plugins, remote input are untrusted.
@@ -36,6 +36,6 @@ Review actual rendered evidence with matching dimensions and fixture; use [nativ
 
 Use the applicable contributor skill for [choosing work](.agents/skills/seyal-whats-next/SKILL.md), [planning](.agents/skills/seyal-plan/SKILL.md), [implementation](.agents/skills/seyal-implement/SKILL.md), or [independent review](.agents/skills/seyal-review/SKILL.md). Open the linked file directly if the client does not discover it.
 
-Follow [engineering checks](docs/engineering.md) for every PR and [performance qualification](docs/performance.md) at each milestone end. Run checks with isolated test state and leave running application sessions alone.
+Documentation is part of acceptance (customer docs under `website/`; `docs/status.md` is separate): a change that alters what a user sees, runs, configures or can rely on is not done until the customer docs match it, verified against the candidate (see [customer documentation](docs/engineering.md#customer-documentation)). Follow [engineering checks](docs/engineering.md) for every PR and [performance qualification](docs/performance.md) at each milestone end. Run checks with isolated test state and leave running application sessions alone.
 
 Open focused PRs against the repository’s default branch. Include local test evidence and an independent review of the proposed revision. Respect branch protections. Maintainers control merges, release signing, and repository administration.

@@ -15,15 +15,33 @@ Save the SSH hostname and account you already use. Replace the example values wi
 seyal --ctl host.add '{"label":"Project server","host":"build.example.com","user":"alice"}'
 ```
 
-Use the returned host ID in place of `HOST_ID` below. The check reports reachability, authentication, host trust, remote Seyal, and protocol compatibility. Verify the host identity before connecting. A plain SSH shell can work on a machine that lacks the remote Seyal runtime.
+The reply carries a `host_id` such as `h1`. Add `"port"` or `"identity_file"` when you need them. Saving a host connects to nothing and trusts nothing. `host.list` shows saved hosts and their last known state without touching the network.
+
+### Trust the host key yourself
+
+Seyal never trusts a host key for you. The first `host.check` or `host.connect` to a host your `~/.ssh/known_hosts` does not know fails with:
+
+```text
+host key is unknown or changed. Verify the fingerprint out of band and update known_hosts yourself; nothing was trusted automatically
+```
+
+This is the intended behavior. Get the fingerprint from the machine's owner or its console, compare it with what your SSH client shows (`ssh-keyscan HOST | ssh-keygen -lf -`), and add the key to `known_hosts` only when they match. Then retry with `force`, because a failed connection is remembered and not retried automatically:
 
 ```sh
+seyal --ctl host.connect '{"host_id":"HOST_ID","force":true}'
 seyal --ctl host.check '{"host_id":"HOST_ID"}'
-seyal --ctl host.connect '{"host_id":"HOST_ID"}'
 seyal --ctl host.status '{"host_id":"HOST_ID"}'
 ```
 
-Use `seyal --ctl host.list` to find saved IDs later. When you finish, `seyal --ctl host.disconnect '{"host_id":"HOST_ID"}'` closes the managed connection and its forwards.
+### Read the check
+
+`host.check` reports each step separately: `link`, `host_trust`, `authentication` and `platform`. On a machine without the remote Seyal runtime the last item, `seyald_installed`, is false and the overall `ok` is false. The earlier steps can all be true, and a plain SSH shell works. Seyal does not install anything on the remote machine.
+
+`host.status` shows `connected`, `disconnected` or `failed` (with an `error` that says why) and whether the information is stale. When you finish, `seyal --ctl host.disconnect '{"host_id":"HOST_ID"}'` closes the managed connection and its forwards.
+
+### Known limit
+
+`remote.exec` takes an SSH destination, not a saved host ID. It does not use the saved port or key, so it reaches the default port 22 of whatever name you give. Use a saved host for `host.connect` and the forwards below, and test `remote.exec` against a host that SSH can reach with plain settings.
 
 ## Preview a service on that machine
 
@@ -39,4 +57,8 @@ Close the forward with `forward.close` and its returned `forward_id`. For file t
 
 ## Recover a dropped connection
 
-If a remote write returns `outcome_uncertain`, inspect the remote state before retrying. A lost response can follow a successful write. See [CLI error handling](/reference/cli/) and the [upgrade notes](https://github.com/seyal-org/seyal/blob/main/docs/upgrade.md).
+If a remote write returns `outcome_uncertain`, inspect the remote state before retrying. A lost response can follow a successful write. See [CLI error handling](/reference/cli/) and the [upgrade notes](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/upgrade.md).
+
+## Kubernetes and other contexts
+
+Release 2026.12.16 has no Kubernetes actions, settings or context labels. Run `kubectl` and your usual tools in a pane. Seyal does not read or change your kube context and does not warn about the wrong cluster. Until there is first-class support, put the environment in the pane or tab name so it is visible, and check the context with `kubectl config current-context` before a change that matters. Use a test cluster, not a production one, while you learn the setup.

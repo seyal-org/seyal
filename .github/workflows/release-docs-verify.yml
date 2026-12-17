@@ -1,0 +1,61 @@
+name: Verify release documentation
+# Run by a maintainer after a release is published, against the default branch's pages. A release
+# publishes with the workflow token, which cannot start other workflows, so no release event is used.
+# The archive digest cannot be written into the commit that produces the archive, so this check runs
+# afterwards. Red means the customer pages do not yet describe that release.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag in vYYYY.MM.DD format
+        required: true
+        type: string
+
+concurrency:
+  group: release-docs-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Download the published archive and its digest
+        run: |
+          python3 -I - "$RELEASE_TAG" <<'PY'
+          import re, sys
+          if not re.fullmatch(r"v[0-9]{4}\.[0-9]{2}\.[0-9]{2}", sys.argv[1]):
+              sys.exit("Expected a tag in vYYYY.MM.DD format")
+          PY
+          version="${RELEASE_TAG#v}"
+          mkdir -p "$RUNNER_TEMP/release"
+          gh release download "$RELEASE_TAG" --pattern "Seyal-$version-darwin-arm64.app.zip" --dir "$RUNNER_TEMP/release"
+          ditto -x -k "$RUNNER_TEMP/release/Seyal-$version-darwin-arm64.app.zip" "$RUNNER_TEMP/release/app"
+          published=$(gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" --jq ".assets[] | select(.name==\"Seyal-$version-darwin-arm64.app.zip\") | .digest")
+          computed=$(shasum -a 256 "$RUNNER_TEMP/release/Seyal-$version-darwin-arm64.app.zip" | cut -d' ' -f1)
+          test -n "$published" || { echo "GitHub recorded no digest for this release asset; nothing to compare."; exit 1; }
+          test "$published" = "sha256:$computed" || { echo "The downloaded archive does not match the digest GitHub recorded."; exit 1; }
+          printf 'SHA256=%s\n' "$computed" >> "$GITHUB_ENV"
+      - name: Verify the pages and quick start against the release
+        run: |
+          version="${RELEASE_TAG#v}"
+          python3 -I scripts/verify-release-quickstart.py --release "$version" \
+            --app "$RUNNER_TEMP/release/app/Seyal.app" \
+            --zip "$RUNNER_TEMP/release/Seyal-$version-darwin-arm64.app.zip" --sha256 "$SHA256" \
+            --docs website/src/content/docs --report "$RUNNER_TEMP/release-docs-report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: release-docs-report
+          path: ${{ runner.temp }}/release-docs-report.json
+          if-no-files-found: ignore

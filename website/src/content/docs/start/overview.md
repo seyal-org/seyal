@@ -1,0 +1,47 @@
+---
+title: Product overview
+description: What Seyal is for, what the current release includes, and where it stops.
+---
+
+Seyal is for people who run several long-lived terminal tasks at once, such as a coding agent in one pane, tests in another, and an interactive shell for yourself, and who want to leave and return without losing them.
+
+## The problem it solves
+
+Terminal tabs end with their window, and it is hard to tell which of several panes is waiting on you. Seyal splits the two jobs apart. A **background service** owns the shells. The **window** is a native client of that service. You can close the window, reopen it, and find the same shells running.
+
+![Seyal 2026.12.16 with a workspace tree, two split terminal panes, and a Changes panel](/images/release-2026-12-16/workspace-and-changes.png)
+
+*A sample project in release 2026.12.16: workspaces and tabs on the left, two split panes in the middle, and changed files with a diff on the right. The sample is synthetic.*
+
+## What you can do in release 2026.12.16
+
+[Release status](/help/release-status/) lists what was run against the released app and what was not. Shortcuts, MCP, and live agent status are described here but have not all been exercised end to end.
+
+- **Keep shells alive.** Close the window and reopen it to return to the same running shells. If the service itself stops, Seyal restores the layout with fresh shells. [Session state](/terminal/session-state/)
+- **Arrange work.** Workspaces, tabs, and split panes, with a navigable workspace tree. [Layouts](/terminal/layout/)
+- **Find an action.** Press **Cmd+Shift+P** to search every action by name. [Keyboard](/start/keyboard/)
+- **See what needs you.** When an agent reports that it is waiting, or Seyal recognizes it, the sidebar and bell show it, and **Cmd+J** jumps to it. [Notifications](/terminal/notifications/)
+- **Review changes.** Show changed files and a diff beside the terminal in a Git checkout. [Worktrees and diffs](/terminal/git-review/)
+- **Script it.** The same actions are available from `seyal --ctl`, a local socket, and MCP. [CLI](/reference/cli/)
+
+![Seyal 2026.12.16 activity view with one agent blocked, one working, and one finished](/images/release-2026-12-16/agent-activity.png)
+
+*Activity view from the release's own test scene, rendered offscreen with synthetic agents. It shows the interface, not a recording of a live agent.*
+
+## Limits to know before you install
+
+| Area | Today |
+| --- | --- |
+| Platform | Apple Silicon macOS. Intel Macs, Linux desktop, and Windows have no supported desktop build. |
+| Signing | Ad-hoc signed, not notarized, and no build provenance. macOS may refuse to open it. A checksum shows file integrity only. Tracked as public-release blocker [#26](https://github.com/seyal-org/seyal/issues/26). |
+| Remote | Local only. There is no remote network transport. SSH host connections are experimental. |
+| Agents | Seyal runs the agent CLIs you install. Live sessions with Claude Code and Codex have not been verified. |
+| Accessibility | An accessibility tree exists, but it has not been tested with a screen reader. |
+| Updates | Seyal can check for a newer release when you ask, and tells you the Homebrew command. It never downloads or installs one. |
+
+## Where to go next
+
+- [Install Seyal](/start/install/) and follow the [quick start](/start/quick-start/).
+- Check [platform support](/help/platforms/), [release status](/help/release-status/), and [updates](/help/updates/).
+- Get [support](/help/support/). Report vulnerabilities privately through the [security policy](https://github.com/seyal-org/seyal/blob/v2026.12.16/SECURITY.md).
+- Read the [source and license](https://github.com/seyal-org/seyal). Developer internals live in the repository’s `docs/` directory and are not part of this site.

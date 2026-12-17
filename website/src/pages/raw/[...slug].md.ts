@@ -11,6 +11,6 @@ export const getStaticPaths = (async () => {
 }) satisfies GetStaticPaths;
 
 export const GET: APIRoute = ({ props }) =>
-  new Response(`# ${props.title}\n\n${props.body ?? ''}`, {
+  new Response(`# ${props.title}\n\n${(props.body ?? '').replace(/\]\(\/(?!\/)/g, `](${import.meta.env.BASE_URL.replace(/\/+$/, '')}/`)}`, {
     headers: { 'Content-Type': 'text/markdown; charset=utf-8' },
   });

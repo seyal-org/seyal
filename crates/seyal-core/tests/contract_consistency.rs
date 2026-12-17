@@ -38,7 +38,7 @@ fn runtime(name: &str) -> Arc<Runtime> {
 
 fn daemon(rt: Arc<Runtime>) -> PathBuf {
     server::set_frame_timeout(Duration::from_millis(2000));
-    let sock = common::unique_socket("parity");
+    let sock = common::unique_socket("consistency");
     let s = sock.clone();
     thread::spawn(move || server::serve_with(rt, &s, &[]).unwrap());
     common::wait_ready(&sock);
@@ -107,9 +107,9 @@ fn run_corpus(b: &mut dyn Boundary) -> Vec<(String, Result<(), String>)> {
 
 #[test]
 fn embedded_and_daemon_give_the_same_typed_outcome_for_every_fixture() {
-    let rt = runtime("parity-a");
+    let rt = runtime("consistency-a");
     let embedded = run_corpus(&mut Embedded(rt));
-    let rt = runtime("parity-b");
+    let rt = runtime("consistency-b");
     let sock = daemon(rt);
     let wire = run_corpus(&mut Daemon(sock));
     assert_eq!(embedded, wire);

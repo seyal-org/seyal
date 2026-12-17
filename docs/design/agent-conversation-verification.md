@@ -4,25 +4,24 @@ Seyal already has the actions needed for a conversation across two panes. The im
 
 ## Verification
 
-Compared Seyal Core at `be1aa1d` with another product TUI 0.9.5 on macOS. The isolated runs used separate homes, project directories, state, and Unix sockets. The local Codex CLI was 0.177.3 and Claude Code was 2.1.332.
+Verified Seyal Core at `be1aa1d` on macOS. The isolated runs used separate homes, project directories, state, and Unix sockets. The local Codex CLI was 0.177.3 and Claude Code was 2.1.332.
 
-| Check | Seyal | another product |
-| --- | --- | --- |
-| Two panes, two messages per pane, visible replies, cleanup | Passed through the CLI using `agent.start`, `agent.prompt`, `session.wait`, and `agent.close` with real PTYs and deterministic shell fixtures. | Passed with the same shell fixture using the pane CLI. The fixture could report lifecycle state and be renamed. another product rejected it as an active target for a prompt wait, so this run provides no comparison of successful agent-level waits. |
-| Existing blocked state | A fresh blocked report caused `agent.prompt` to reject the call before submission. | A blocked fixture target returned `agent_blocked`. |
-| Output search | Verified visible substring matching against a unique fixture response. | Verified an anchored regex against earlier output in the unwrapped recent buffer. |
-| Old completion on a living PTY | Reproduced. Set `agent.report` to `done` for a live fixture, then call `agent.prompt` with `wait:true`. The response says `outcome:"exited"` while `session.read` says `exited:false`. | The documented wait requires fresh activity when starting from a settled agent. It can still match an already-running turn when prompting a working agent. |
-| Real CLI startup with a clean home | Both agents rendered startup screens. Codex was reported idle and ready while its sign-in choices were visible. Claude was also reported idle with its welcome screen visible. | Codex was reported ready on its sign-in screen. Claude timed out at the theme chooser with a 4.5-second startup deadline. |
+| Check | Result |
+| --- | --- |
+| Two panes, two messages per pane, visible replies, cleanup | Passed through the CLI using `agent.start`, `agent.prompt`, `session.wait`, and `agent.close` with real PTYs and deterministic shell fixtures. |
+| Existing blocked state | A fresh blocked report caused `agent.prompt` to reject the call before submission. |
+| Output search | Verified visible substring matching against a unique fixture response. |
+| Old completion on a living PTY | Reproduced. Set `agent.report` to `done` for a live fixture, then call `agent.prompt` with `wait:true`. The response says `outcome:"exited"` while `session.read` says `exited:false`. |
+| Real CLI startup with a clean home | Both agents rendered startup screens. Codex was reported idle and ready while its sign-in choices were visible. Claude was also reported idle with its welcome screen visible. |
 
-The isolated Seyal MCP server advertised placement but omitted anchor, direction, startup wait, and a direct agent-close tool from its 21-tool curated catalog. The action registry offers those controls. The prior live Seyal chat separately verified authenticated Codex and Claude replies through raw pane operations. The private comparison tested real CLI startup and fixture prompts. It did not measure authenticated reply latency, GPU performance, or remote behavior.
+The isolated Seyal MCP server advertised placement but omitted anchor, direction, startup wait, and a direct agent-close tool from its 21-tool curated catalog. The action registry offers those controls. The prior live Seyal chat separately verified authenticated Codex and Claude replies through raw pane operations. The verification run tested real CLI startup and fixture prompts. It did not measure authenticated reply latency, GPU performance, or remote behavior.
 
 Seyal's `agent_lifecycle`, `agents_ext` and `agents_finish` suites returned 59 passes, one failure and one ignored test. The failure reproduced on its own. The Docker wrapper test expected `unknown` and got `screen_only` after the fixture printed the agent name. The classification still reported `confirmed:false`. Track this separately under AGT-033.
 
-## Where each works well
+## Where Seyal stands
 
-- **Seyal** can launch the program directly in a new PTY, choose its placement, set an explicit working directory, and assign an isolated worktree. The same actions are available through Core's registry and exposed to CLI and MCP. Agent handover adds explicit context, parent/child permissions and result mail. Group wait supports any/all. Prompt guards protect human drafts and held panes, and approval handling can bind an explicit answer to a fingerprint. The targeted suites exercise those lifecycle and coordination paths. [Existing action map](../another product-parity.md)
-- **another product** can launch a named agent in an existing idle shell pane. Its CLI guide is explicit about choosing raw terminal control or agent control. A single `agent prompt --wait --until` combines ordered submission with a state-specific wait, and `agent read` supports unwrapped history, including bounded recovery from supported idle alternate-screen agents. Its TUI tracks viewed completions per client. [Agent automation](https://example.invalid/) · [CLI reference](https://example.invalid/)
-- **Wider comparison**. another product documents broader built-in harness detection, a saved-SSH-machine workflow, and a plugin marketplace. Seyal has configurable manifests, host actions, and plugin staging and activation. These surfaces need separate qualification before making parity claims. Existing-shell launch is a deliberate Seyal design choice. Client-local seen state is already tracked as MUX-026. [Agents](https://example.invalid/) · [SSH machines](https://example.invalid/) · [Plugins](https://example.invalid/) · [Seyal backlog](../../terminal_feature_backlog.csv)
+- **Seyal** can launch the program directly in a new PTY, choose its placement, set an explicit working directory, and assign an isolated worktree. The same actions are available through Core's registry and exposed to CLI and MCP. Agent handover adds explicit context, parent/child permissions and result mail. Group wait supports any/all. Prompt guards protect human drafts and held panes, and approval handling can bind an explicit answer to a fingerprint. The targeted suites exercise those lifecycle and coordination paths. [Existing action map](../agent-lifecycle-actions.md)
+- **Wider qualification.** Broader built-in harness detection, a saved-SSH-machine workflow, and a plugin marketplace need separate qualification. Seyal has configurable manifests, host actions, and plugin staging and activation. Existing-shell launch is a deliberate Seyal design choice. Client-local seen state is already tracked as MUX-026.
 
 ## Implementation brief
 
@@ -40,6 +39,6 @@ For a standalone repro, start a fixture that remains alive and reads lines. Subm
 
 ### Follow-up work
 
-- Add a bounded recent-output wait with literal or regex matching and an optional generation baseline if scripting actual build logs needs it. Seyal's current `session.wait` supports a visible substring and generation waits. [another product output waiting](https://example.invalid/)
-- Investigate long answers independently. Start with existing agent history and structured thread APIs. Compare a full alternate-screen answer, preserve viewport and user input, and gate any active collection on an explicit request and a compatible idle agent.
+- Add a bounded recent-output wait with literal or regex matching and an optional generation baseline if scripting actual build logs needs it. Seyal's current `session.wait` supports a visible substring and generation waits.
+- Investigate long answers independently. Start with existing agent history and structured thread APIs. Check a full alternate-screen answer, preserve viewport and user input, and gate any active collection on an explicit request and a compatible idle agent.
 - Use AGT-015/018 for harness qualification and MUX-026 for client-local seen state. Benchmark remote reconnection, plugin UX, and renderer performance separately.

@@ -34,7 +34,7 @@ Read the target's screen before sending anything. These examples use the agent n
 ```sh
 seyal --ctl agent.read '{"agent":"review","lines":30}'
 seyal --ctl agent.prompt '{"agent":"review","text":"Inspect the current diff and summarize the changes."}'
-seyal --ctl agent.wait '{"agents":["review"],"until":["blocked","done","failed","idle"],"timeout_ms":30000}'
+seyal --ctl agent.wait '{"agents":["review"],"until":["blocked","done","idle"],"timeout_ms":30000}'
 seyal --ctl agent.read '{"agent":"review","lines":30}'
 ```
 

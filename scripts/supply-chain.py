@@ -39,6 +39,29 @@ PINNED = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 CARGO = re.compile(r"\bcargo\s+(?:\+\S+\s+)?(build|check|clippy|test|run|install|tree|metadata|doc|bench|fetch)\b")
 
 
+GOOD_PAGES_WF = """name: pages
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+"""
+
+
 def indent(line):
     return len(line) - len(line.lstrip())
 
@@ -60,12 +83,21 @@ def check_workflow(name, text):
             in_jobs = False
     ends = list(jobs.values())[1:] + [len(lines)]
     publish_lines = range(0)
+    deploy_lines = range(0)
     for (job, start), end in zip(jobs.items(), ends):
         block = code[start:end]
         if not any(re.match(r"^    permissions:", l) for l in block):
             bad.append(f"{name}: job '{job}' declares no permissions (least privilege: contents: read)")
         if name == "release.yml" and job == "publish":
             publish_lines = range(start, end)
+        if name == "pages.yml" and job == "deploy":
+            deploy_lines = range(start, end)
+    if deploy_lines:
+        block = [code[k].strip() for k in deploy_lines if code[k].strip()]
+        steps = [b for b in block if b.startswith("- ")]
+        uses = [b for b in block if b.startswith("uses:") or b.startswith("- uses:")]
+        if len(steps) != 1 or len(uses) != 1 or "actions/deploy-pages@" not in uses[0] or any(b.startswith(("run:", "- run:")) for b in block):
+            bad.append(f"{name}: the deploy job holds pages: write and may only run actions/deploy-pages")
     for i, l in enumerate(code):
         if re.match(r"^\s*-\s*\{", l) or re.match(r"^\s*permissions:\s*\{", l):
             bad.append(f"{name}:{i + 1}: flow-style step or permissions are not checked; use block style: {l.strip()}")
@@ -77,6 +109,9 @@ def check_workflow(name, text):
                 if code[k].strip() and indent(code[k]) <= len(pm.group(1)):
                     break
                 if k in publish_lines and len(pm.group(1)) == 4 and code[k] == "      contents: write":
+                    continue
+                # GitHub Pages deployment needs exactly these two scopes, only in pages.yml's deploy job.
+                if k in deploy_lines and len(pm.group(1)) == 4 and code[k] in ("      pages: write", "      id-token: write"):
                     continue
                 if re.match(r"^\s*[\w-]+:\s*(?!read\b|none\b)\S", code[k]):
                     bad.append(f"{name}:{k + 1}: only read or none permissions allowed: {code[k].strip()}")
@@ -122,8 +157,15 @@ def strip_rust(text):
     return RUST_TOKEN.sub(lambda m: "\n" * m.group().count("\n"), text)
 
 
-def check_unsafe(root, allowlist):
-    """Unsafe is allowed only as documented blocks in listed files (docs/rust-standards.md, Unsafe)."""
+AUTO_TRAITS = ("Send", "Sync", "Unpin", "UnwindSafe", "RefUnwindSafe")
+
+
+def check_unsafe(root, allowlist, impl_ok=None):
+    """Unsafe is allowed only as documented blocks in listed files (docs/rust-standards.md, Unsafe).
+    `impl_ok` maps a file to the one type for which `unsafe impl <Protocol> for <Type>` is also
+    allowed there (an Objective-C protocol conformance declared with objc2's `define_class!` has no
+    other spelling). `unsafe impl` of Send, Sync and the other auto traits is never allowed."""
+    impl_ok = impl_ok or {}
     bad, seen = [], set()
     for d in SRC_DIRS:
         for f in sorted((root / d).rglob("*.rs")):
@@ -131,7 +173,13 @@ def check_unsafe(root, allowlist):
             code = strip_rust(f.read_text())
             for m in re.finditer(r"\bunsafe\b\s*(\w*)", code):
                 line = code.count("\n", 0, m.start()) + 1
-                if m.group(1) in ("fn", "impl", "trait", "extern"):
+                if m.group(1) == "impl" and rel in impl_ok:
+                    seen.add(rel)
+                    head = code[m.start():code.find("\n", m.start())]
+                    conf = re.match(r"unsafe\s+impl\s+(\w+)\s+for\s+(\w+)\b", head)
+                    if not conf or conf.group(2) != impl_ok[rel] or conf.group(1) in AUTO_TRAITS:
+                        bad.append(f"{rel}:{line}: 'unsafe impl' is allowed here only as `unsafe impl <Protocol> for {impl_ok[rel]}` (never an auto trait)")
+                elif m.group(1) in ("fn", "impl", "trait", "extern"):
                     bad.append(f"{rel}:{line}: 'unsafe {m.group(1)}' is outside the unsafe boundary (blocks only)")
                 else:
                     seen.add(rel)
@@ -145,7 +193,9 @@ def check_unsafe(root, allowlist):
 
 def static_unsafe():
     lines = (ROOT / "scripts/unsafe-allowlist.txt").read_text().splitlines()
-    return check_unsafe(ROOT, {l.strip() for l in lines if l.strip() and not l.startswith("#")})
+    entries = [l.split() for l in lines if l.strip() and not l.startswith("#")]
+    impls = {e[0]: e[1][len("+impl:"):] for e in entries if e[1:] and e[1].startswith("+impl:")}
+    return check_unsafe(ROOT, {e[0] for e in entries}, impls)
 
 
 # --------------------------------------------------------------- exceptions
@@ -419,6 +469,17 @@ def self_test():
         ("cargo without --locked rejected", lambda t: t.replace("cargo test --locked", "cargo test"), "--locked"),
     ]:
         expect(label, check_workflow("bad.yml", mutate(GOOD_WF)), needle, results)
+    # the Pages deploy job may hold pages: write and id-token: write, and nothing else, nowhere else
+    results.append(("pages deploy job with its two scopes passes", check_workflow("pages.yml", GOOD_PAGES_WF) == [], str(check_workflow("pages.yml", GOOD_PAGES_WF))))
+    for label, name, mutate, needle in [
+        ("pages: write outside pages.yml rejected", "other.yml", lambda t: t, "only read or none"),
+        ("pages: write in the build job rejected", "pages.yml", lambda t: t.replace("      contents: read\n", "      contents: read\n      pages: write\n", 1), "only read or none"),
+        ("contents: write in the deploy job rejected", "pages.yml", lambda t: t.replace("      pages: write\n", "      pages: write\n      contents: write\n"), "only read or none"),
+        ("another write scope in the deploy job rejected", "pages.yml", lambda t: t.replace("      pages: write\n", "      pages: write\n      issues: write\n"), "only read or none"),
+        ("extra step in the deploy job rejected", "pages.yml", lambda t: t + "      - run: echo hi\n", "may only run actions/deploy-pages"),
+        ("id-token: write in a differently named job rejected", "pages.yml", lambda t: t.replace("  deploy:", "  publish:"), "only read or none"),
+    ]:
+        expect(label, check_workflow(name, mutate(GOOD_PAGES_WF)), needle, results)
     # unsafe boundary
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
@@ -433,6 +494,16 @@ def self_test():
         expect("unsafe fn rejected", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}), "unsafe fn", results)
         src.write_text("unsafe impl Send for X {}\n")
         expect("unsafe impl rejected", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}), "unsafe impl", results)
+        allow_sink = {"crates/seyal-core/src/ffi.rs": "Sink"}
+        src.write_text("unsafe impl SCStreamOutput for Sink {}\n")
+        results.append(("protocol impl for the named type passes", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}, allow_sink) == [], str(check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}, allow_sink))))
+        expect("the same impl in a file without the marker fails", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}), "unsafe impl", results)
+        src.write_text("unsafe impl Send for Sink {}\n")
+        expect("unsafe impl Send fails even where the marker applies", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}, allow_sink), "never an auto trait", results)
+        src.write_text("unsafe impl Proto for Other {}\n")
+        expect("unsafe impl for another type fails", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}, allow_sink), "only as", results)
+        src.write_text("unsafe fn g() {}\n")
+        expect("unsafe fn still rejected where the marker applies", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}, allow_sink), "unsafe fn", results)
         src.write_text("fn f() {}\n")
         for crate in ("seyal-client", "seyal-protocol"):
             (t / "crates" / crate / "src/x.rs").write_text("fn f() {\n // SAFETY: none.\n unsafe { libc::getuid() };\n}\n")

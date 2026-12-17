@@ -1,0 +1,204 @@
+//! One measured trial, and the calibration trial that uses the same procedure: start a capture
+//! of the window, take a quiet baseline frame, run the stimulus at a recorded host time, find
+//! the first frame in which the watched region changed, restore the screen, stop the capture.
+
+use std::{io, time::Duration};
+
+use objc2::rc::Retained;
+use objc2_screen_capture_kit::SCWindow;
+
+use crate::{
+    diff::{self, Rect},
+    mac::{
+        capture::{Capture, Shared, Watch},
+        now_ns,
+    },
+    result::Trial,
+};
+
+/// Detection parameters shared by every trial of a run.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Settings {
+    /// Per-pixel colour difference (sum over B, G, R) that counts as changed.
+    pub(crate) pixel_threshold: u16,
+    /// Changed pixels in the region that make a frame "shows the glyph".
+    pub(crate) min_changed: usize,
+    pub(crate) baseline_timeout: Duration,
+    pub(crate) change_timeout: Duration,
+}
+
+pub(crate) const SETTINGS: Settings = Settings {
+    pixel_threshold: 48,
+    min_changed: 12,
+    baseline_timeout: Duration::from_secs(3),
+    change_timeout: Duration::from_millis(700),
+};
+
+const POLL: Duration = Duration::from_millis(2);
+const QUIET: Duration = Duration::from_millis(80);
+
+/// What a trial reports besides the latency.
+pub(crate) struct Outcome {
+    pub(crate) trial: Trial,
+    /// Whether the screen returned to its baseline after `restore`.
+    pub(crate) restored: bool,
+}
+
+/// How the trial waits (a plain sleep for Seyal, a window-event loop for the calibration window).
+pub(crate) type Wait<'a> = &'a mut dyn FnMut(Duration);
+
+fn invalid(reason: &str, restored: bool) -> Outcome {
+    Outcome {
+        trial: Trial::Invalid {
+            reason: reason.to_string(),
+        },
+        restored,
+    }
+}
+
+/// Runs one trial. `stimulus` is the action being timed (a posted key, a colour flip);
+/// `restore` puts the screen back for the next trial.
+pub(crate) fn measure_once(
+    window: &Retained<SCWindow>,
+    watch: Watch,
+    stimulus: &mut dyn FnMut() -> io::Result<()>,
+    restore: &mut dyn FnMut() -> io::Result<()>,
+    wait: Wait,
+    s: &Settings,
+) -> io::Result<Outcome> {
+    let shared = Shared::default();
+    shared.watch(watch, s.pixel_threshold);
+    let capture = Capture::start(window, &shared)?;
+    let outcome = run_started(&shared, stimulus, restore, wait, s);
+    let stopped = capture.stop();
+    let outcome = outcome?;
+    stopped?;
+    Ok(outcome)
+}
+
+fn run_started(
+    shared: &Shared,
+    stimulus: &mut dyn FnMut() -> io::Result<()>,
+    restore: &mut dyn FnMut() -> io::Result<()>,
+    wait: Wait,
+    s: &Settings,
+) -> io::Result<Outcome> {
+    let mut waited = Duration::ZERO;
+    while !shared.rebase() {
+        if waited >= s.baseline_timeout {
+            return Ok(invalid("no baseline frame arrived from the capture", true));
+        }
+        wait(POLL);
+        waited += POLL;
+    }
+    wait(QUIET);
+    if diff::changed_before(&shared.samples(), u64::MAX, s.min_changed) {
+        return Ok(invalid(
+            "the region was not quiet before the stimulus",
+            true,
+        ));
+    }
+    shared.rebase();
+    let t_post = now_ns();
+    stimulus()?;
+    let mut waited = Duration::ZERO;
+    let found = loop {
+        let samples = shared.samples();
+        if let Some(sample) = diff::first_visible(&samples, t_post, s.min_changed) {
+            break Some(*sample);
+        }
+        if waited >= s.change_timeout {
+            break None;
+        }
+        wait(POLL);
+        waited += POLL;
+    };
+    let before_post = diff::changed_before(&shared.samples(), t_post, s.min_changed);
+    restore()?;
+    let restored = settled(shared, wait, s);
+    let trial = match found {
+        None => Trial::Censored {
+            min_ms: s.change_timeout.as_millis() as f64,
+        },
+        Some(_) if before_post => Trial::Invalid {
+            reason: "a frame changed before the stimulus was posted".to_string(),
+        },
+        Some(sample) => Trial::Valid {
+            raw_ms: sample.pts_ns.saturating_sub(t_post) as f64 / 1e6,
+        },
+    };
+    Ok(Outcome { trial, restored })
+}
+
+/// Waits until the newest frame matches the baseline again (true) or the timeout (false).
+fn settled(shared: &Shared, wait: Wait, s: &Settings) -> bool {
+    let mut waited = Duration::ZERO;
+    loop {
+        if shared
+            .samples()
+            .last()
+            .is_some_and(|last| last.changed < s.min_changed)
+        {
+            return true;
+        }
+        if waited >= s.change_timeout {
+            return false;
+        }
+        wait(POLL);
+        waited += POLL;
+    }
+}
+
+/// Finds the rectangle where one typed key changes the window: the bounding box of the pixels
+/// that differ between the frame before and the frame after `stimulus`, grown by `margin`.
+pub(crate) fn probe_region(
+    window: &Retained<SCWindow>,
+    stimulus: &mut dyn FnMut() -> io::Result<()>,
+    restore: &mut dyn FnMut() -> io::Result<()>,
+    wait: Wait,
+    s: &Settings,
+    margin: usize,
+) -> io::Result<Rect> {
+    let shared = Shared::default();
+    shared.watch(Watch::Off, s.pixel_threshold);
+    shared.keep_full_frames(true);
+    let capture = Capture::start(window, &shared)?;
+    let result = (|| {
+        let mut waited = Duration::ZERO;
+        while shared.latest_full().is_none() {
+            if waited >= s.baseline_timeout {
+                return Err(io::Error::other("no frame arrived from the capture"));
+            }
+            wait(POLL);
+            waited += POLL;
+        }
+        wait(QUIET);
+        let before = shared
+            .latest_full()
+            .ok_or_else(|| io::Error::other("no baseline frame"))?;
+        let seen = shared.frames_seen();
+        stimulus()?;
+        let mut waited = Duration::ZERO;
+        while shared.frames_seen() == seen && waited < s.change_timeout {
+            wait(POLL);
+            waited += POLL;
+        }
+        wait(QUIET * 2);
+        let after = shared
+            .latest_full()
+            .ok_or_else(|| io::Error::other("no frame after the probe key"))?;
+        restore()?;
+        wait(QUIET * 2);
+        diff::change_bounds(&before.view(), &after.view(), s.pixel_threshold)
+            .map(|bounds| bounds.grown(margin, before.width, before.height))
+            .ok_or_else(|| {
+                io::Error::other(
+                    "the probe key changed nothing on screen; the window may not be receiving input",
+                )
+            })
+    })();
+    let stopped = capture.stop();
+    let rect = result?;
+    stopped?;
+    Ok(rect)
+}

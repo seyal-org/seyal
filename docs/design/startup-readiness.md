@@ -11,7 +11,7 @@ When an agent starts (Codex, Claude, etc.), it may display:
 
 These are "not ready for a prompt" states, but current observation treats them as idle (ready). If a first prompt is queued before the agent dismisses these screens, the prompt can be lost or misdirected.
 
-Evidence from another product TUI 0.9.5: both products reported Codex "ready" on a sign-in screen; Claude timed out at a theme chooser.
+Evidence from an isolated run: Codex was reported "ready" on a sign-in screen; Claude timed out at a theme chooser.
 
 ## Design
 

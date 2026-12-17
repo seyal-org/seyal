@@ -1,6 +1,6 @@
 # ADR-0007: Event-sourced agent runs, monitoring, audit and orchestration
 
-Status: accepted (reversible). Covers AGT-055..064, AGT-068..079; builds on PRD ADR-05, ADR-07,
+Status: accepted (reversible). Covers AGT-055..064, AGT-068..079; builds on proposed [ADR-05 and ADR-07](proposed.md),
 ADR-11 and ADR-14. Overview: design/agent-platform.md.
 
 ## Context

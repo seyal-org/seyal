@@ -30,7 +30,7 @@ Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), 
 | CI step | Local command |
 | --- | --- |
 | hygiene: file size, licences, script syntax | `make check` (also runs fmt, clippy and independence below) |
-| fmt (every file), all-target clippy `-D warnings`, `unreachable_pub`, service-only clippy, test hygiene, perf-harness selftest | `make check` (workspace; full CI runs the same checks; `scripts/check-ci-parity.py` fails when `make check` runs a script or flag set CI does not) |
+| fmt (every file), all-target clippy `-D warnings`, `unreachable_pub`, service-only clippy, test hygiene, perf-harness selftest | `make check` (workspace; full CI runs the same checks; `scripts/check-ci-coverage.py` fails when `make check` runs a script or flag set CI does not) |
 | tests, hermetic | `scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins` (PR and main) or `scripts/test.sh hosted` (weekly and manual), or `make test-full` locally; one binary: `scripts/test.sh --release --locked -p seyal-core --test <name>` |
 | Core independence | `make check` (runs `LOCKED=1 sh scripts/check-independence.sh`) |
 
@@ -90,6 +90,18 @@ The build also fetches Ghostty's source at the commit `libghostty-vt-sys` pins (
 | Exceptions | Every relaxation in `deny.toml` needs an entry in `scripts/supply-chain-exceptions.toml` with kind, id, rationale, owner and `expires` (at most 180 days out). Expired, unmatched or wildcard entries fail. None exist today. | expired, ownerless, unmatched, wildcard |
 
 `python3 -I scripts/supply-chain.py self-test` runs all fixtures (51). CI mirrors this: the `supply-chain` job is blocking and includes `cargo deny check advisories` (so a new advisory fails CI by design); only the `advisories` job (`cargo audit`, a second feed reader) is `continue-on-error`. Lockfile drift fails because every cargo call is `--locked`; the toolchain is pinned in `rust-toolchain.toml`. Reporting: `SECURITY.md` (private reporting setup is pending).
+
+## Customer documentation
+
+**Documentation is part of acceptance.** A change is not done until the docs match it. In the same PR, either update the pages under `website/` or say why no user-visible behavior changed. User-visible means: an action, setting, key binding, CLI flag or exit code, a default, an install, upgrade or uninstall step, an error message people will search for, a limit, or a security, privacy or data-handling fact.
+
+- Show the changed behavior with a command or screenshot taken from the candidate build (a built app, or the offscreen scene runner with synthetic content), not from memory or code reading. Copy only output you ran.
+- Mark behavior that is not in the latest release as **Not in release X**, on the same line or table row as the action, setting or command it marks (the verification script exempts only that line). Never describe unreleased behavior as available.
+- Add or update the replay in `scripts/verify-release-quickstart.py` when a guide's commands change, and keep `make docs-check` passing.
+- Published screenshots come from the release itself or the offscreen scene runner with synthetic content, and the caption says which.
+- An issue's acceptance criteria name the docs it changes. Review checks them like any other criterion.
+
+The site in `website/` describes one released artifact, so verify it against that artifact. `make verify-release-docs RELEASE=2026.12.16 APP=/path/Seyal.app ZIP=/path/archive.zip SHA256=<hex>` runs `scripts/verify-release-quickstart.py`: it checks the archive digest and bundle version, replays the quick start against the app with a private `HOME` and synthetic fixtures (add `VERIFY_FLAGS=--window` for the real window, `--ui` for scripted key chords on a GPU), and checks that every action, setting and command the pages name exists in that release. It installs and removes nothing. `python3 -I scripts/verify-release-quickstart.py --release R --self-test --sha256 <hex>` proves the static checks fail on broken pages. `make docs-check` is the pull-request gate (CI job `docs`): it takes the release and digest the pages claim, runs the static checks and their self-test, builds the site from the committed lockfile, and checks every rendered link, anchor, image alt text, title, `lang` and single `h1` (`scripts/check-site-links.mjs`, which also has a self-test and rejects a lockfile entry without an integrity hash). `.github/workflows/release-docs-verify.yml` is run by a maintainer (workflow dispatch with the tag) after a release is published: it checks the default branch's pages against that release's archive (an archive digest cannot be written into the commit that produces it, and a release published with the workflow token cannot trigger another workflow). A red run means the pages do not yet describe that release. Rendered review (390, 768 and 1440 px, both themes) and independent review stay manual: [website/README.md](../website/README.md).
 
 ## Review the boundaries the change touches
 

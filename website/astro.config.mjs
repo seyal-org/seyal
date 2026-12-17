@@ -1,7 +1,14 @@
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
+import { baseLinks } from './src/plugins/base-links.mjs';
+
+// The site is served by GitHub Pages as a project site: https://seyal-org.github.io/seyal/
+const site = 'https://seyal-org.github.io';
+const base = '/seyal';
 
 export default defineConfig({
+  site,
+  base,
   integrations: [
     starlight({
       title: 'Seyal Docs',
@@ -10,16 +17,17 @@ export default defineConfig({
       description: 'Install, use, and automate the Seyal terminal and execution workspace.',
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/seyal-org/seyal' }],
       sidebar: [
-        { label: 'Overview', link: '/' },
+        { label: 'Home', link: '/' },
         {
           label: 'Start here',
-          items: ['start/install', 'start/quick-start', 'start/concepts', 'start/keyboard'],
+          items: ['start/overview', 'start/install', 'start/quick-start', 'start/concepts', 'start/keyboard'],
         },
         {
           label: 'Use Seyal',
           items: [
             'terminal/workflows',
             'terminal/layout',
+            'terminal/test-in-a-worktree',
             'terminal/git-review',
             'terminal/tasks',
             'terminal/notifications',
@@ -30,7 +38,7 @@ export default defineConfig({
         },
         {
           label: 'Agents',
-          items: ['agents', 'agents/coordination', 'agents/automation', 'agents/integrations', 'agents/agent-guide'],
+          items: ['agents', 'agents/coordination', 'agents/side-by-side', 'agents/automation', 'agents/integrations', 'agents/agent-guide'],
         },
         {
           label: 'Configure',
@@ -43,9 +51,10 @@ export default defineConfig({
         { label: 'Build for Seyal', items: ['build/agent-reporting'] },
         {
           label: 'Help',
-          items: ['help/troubleshooting', 'help/platforms', 'help/updates', 'help/support'],
+          items: ['help/troubleshooting', 'help/release-status', 'help/platforms', 'help/updates', 'help/support'],
         },
       ],
     }),
+    baseLinks({ base }),
   ],
 });

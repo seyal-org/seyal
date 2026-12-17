@@ -92,6 +92,7 @@ runtime_modules! {
     pub mod service;
     pub mod session;
     pub mod settings;
+    pub(crate) mod settings_meta;
     pub mod seyalctl;
     pub mod shell_integ;
     pub mod standalone;

@@ -527,11 +527,13 @@ pub struct Preview {
 /// What restoring `id` would do, without doing it: files written, files removed, and ignored
 /// files that exist now and would be overwritten.
 pub fn restore_preview(path: &Path, id: &str) -> R<Preview> {
-    let target = cp_commit(path, id)?;
-    let target_tree = git(path, &["rev-parse", &format!("{target}^{{tree}}")], None)?;
-    let current = snapshot_tree(path)?;
+    let root = crate::vcs::root_of(path).map_err(|e| e.to_string())?;
+    let target = cp_commit(&root, id)?;
+    crate::vcs::check_same_root(&root, &target).map_err(|e| e.to_string())?;
+    let target_tree = git(&root, &["rev-parse", &format!("{target}^{{tree}}")], None)?;
+    let current = snapshot_tree(&root)?;
     let out = git(
-        path,
+        &root,
         &[
             "diff",
             "--name-status",
@@ -553,8 +555,8 @@ pub fn restore_preview(path: &Path, id: &str) -> R<Preview> {
     }
     let excluded_conflicts: Vec<String> = write
         .iter()
-        .filter(|f| path.join(f).exists())
-        .filter(|f| git(path, &["check-ignore", "-q", "--no-index", f], None).is_ok())
+        .filter(|f| root.join(f).exists())
+        .filter(|f| git(&root, &["check-ignore", "-q", "--no-index", f], None).is_ok())
         .cloned()
         .collect();
     Ok(Preview {
@@ -565,9 +567,17 @@ pub fn restore_preview(path: &Path, id: &str) -> R<Preview> {
     })
 }
 
+fn matches_tree(now: R<String>, want: &str) -> bool {
+    now.is_ok_and(|t| t == want)
+}
+
 /// Restores after refusing unresolved overwrites of ignored files, then verifies the working
-/// tree equals the checkpoint. Returns (safety checkpoint, verified).
-pub fn restore_checked(path: &Path, id: &str, allow_excluded: &[String]) -> R<(String, bool)> {
+/// tree equals the checkpoint. Returns (safety checkpoint, verified, files that could not be removed).
+pub fn restore_checked(
+    path: &Path,
+    id: &str,
+    allow_excluded: &[String],
+) -> R<(String, bool, Vec<String>)> {
     let pv = restore_preview(path, id)?;
     let open: Vec<&String> = pv
         .excluded_conflicts
@@ -579,7 +589,25 @@ pub fn restore_checked(path: &Path, id: &str, allow_excluded: &[String]) -> R<(S
             "excluded_overwrite: restoring would overwrite ignored files {open:?}; list them in allow_excluded to proceed"
         ));
     }
-    let safety = crate::vcs::checkpoint_restore(path, id)?;
-    let after = snapshot_tree(path)?;
-    Ok((safety, after == pv.target_tree))
+    let (safety, failed) =
+        crate::vcs::checkpoint_restore_report(path, id).map_err(|e| e.to_string())?;
+    // The tree has already changed: a failed check is reported as not verified, never as an error
+    // that would hide the safety checkpoint.
+    Ok((
+        safety,
+        matches_tree(snapshot_tree(path), &pv.target_tree),
+        failed,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_tree;
+
+    #[test]
+    fn a_failed_verification_counts_as_not_verified() {
+        assert!(matches_tree(Ok("t".into()), "t"));
+        assert!(!matches_tree(Ok("u".into()), "t"));
+        assert!(!matches_tree(Err("git failed".into()), "t"));
+    }
 }

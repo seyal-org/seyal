@@ -5,15 +5,13 @@ terminal, so the browser exists **for the agent**. It must be easy for a model t
 enough signal to decide well, and talk both ways: agent → browser (drive it) and browser → agent (the
 page, the console, network failures and the human can reach the agent).
 
-## What others ship (researched 2026-12)
+## Existing agent-facing browser tooling (researched 2026-12)
 
 | Product | Engine | How agents drive it |
 |---|---|---|
-| another product | Chromium (patch set on a pinned revision); earlier builds a native web view | CLI + Unix socket API "ported from agent-browser": accessibility snapshot with element refs, click, fill, eval, console/network |
 | agent-browser | Chrome for Testing over CDP, background daemon per session | `snapshot -i` → `- link "Learn more" [ref=e1]`, then `click @e1`; refs valid for one snapshot; clicks fail loudly when covered/hidden |
 | playwright-mcp | Playwright | accessibility snapshot by default, opt-in vision (coordinates) mode; warns that tree + tool schemas cost tokens |
 | chrome-devtools-mcp | Chrome via Puppeteer, dedicated profile | snapshot, click/fill, console and network listing, screenshots, traces |
-| Wave | Electron web blocks (inferred) | human browsing; no agent control documented |
 
 The consistent lesson: models act reliably on a **compact accessibility snapshot with stable short
 refs**, not on screenshots or raw DOM. Screenshots stay available for visual checks.

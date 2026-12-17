@@ -139,3 +139,23 @@ main h1 {
 .docs-jump-grid li:hover {
   border-color: var(--sl-color-accent);
 }
+
+.sl-markdown-content img {
+  border: 1px solid var(--sl-color-hairline-light);
+  border-radius: 0.6rem;
+  height: auto;
+  max-width: 100%;
+}
+
+.sl-markdown-content p > em:only-child {
+  color: var(--sl-color-gray-3);
+  display: block;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  margin-top: -0.5rem;
+}
+
+.sl-markdown-content table {
+  display: block;
+  overflow-x: auto;
+}
