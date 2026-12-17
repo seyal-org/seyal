@@ -220,7 +220,7 @@ Issue #12 made the Pass-1 CI gates production-shaped: external workflow actions 
 From a new clone with the prerequisites above:
 
 ```sh
-git clone https://github.com/mahboobmonnamd/seyal.git
+git clone https://github.com/seyal-org/seyal.git
 cd seyal
 make bootstrap
 make build
