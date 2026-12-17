@@ -123,6 +123,14 @@ impl Pty {
         self.master.get_size().ok().map(|s| (s.cols, s.rows))
     }
 
+    /// The terminal device name the programs in this pane have as their controlling terminal
+    /// (`ttys004`, `pts/3`), without the `/dev/` prefix, when the system can say.
+    pub fn tty_name(&self) -> Option<String> {
+        let path = self.master.tty_name()?;
+        let name = path.to_string_lossy();
+        Some(name.strip_prefix("/dev/").unwrap_or(&name).to_owned())
+    }
+
     /// The process group currently in front, if the system can say.
     pub fn foreground(&self) -> Option<i32> {
         self.master.process_group_leader()

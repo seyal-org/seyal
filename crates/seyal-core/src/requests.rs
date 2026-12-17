@@ -451,13 +451,18 @@ impl Runtime {
 impl Runtime {
     /// Marks overdue requests expired and tells every client to withdraw them. Called by the
     /// runtime's sweeper so a timeout reaches clients without anyone asking.
-    pub(crate) fn sweep_requests(&self) {
+    pub(crate) fn sweep_requests(self: &Arc<Self>) {
         let changed = self.requests.locked().expire();
         if !changed.is_empty() {
             self.request_cv.notify_all();
         }
+        let any = !changed.is_empty();
         for id in changed {
             self.emit("request.withdrawn", json!({"id": id, "reason": "expired"}));
+        }
+        if any {
+            // A held config change whose request lapsed keeps the approved value.
+            self.consent_settle();
         }
     }
 
@@ -689,6 +694,8 @@ impl Runtime {
                     "request.withdrawn",
                     json!({"id": a.id, "reason": reason, "by": client}),
                 );
+                // A held config-file change takes effect (or is declined) as soon as it is answered.
+                self.consent_settle();
                 if let Some(sched) = bind {
                     self.call(
                         "schedule.approve",

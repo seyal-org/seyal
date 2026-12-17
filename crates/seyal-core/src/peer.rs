@@ -26,6 +26,13 @@ pub fn peer_uid_of(conn: &UnixStream) -> Option<u32> {
     peer_uid(conn)
 }
 
+/// The process at the other end of `conn` as the system reports it at connect time (the peer's
+/// pid), when it can say. A hint for classifying a client, never a credential: a process that
+/// passed the descriptor on is not who connected.
+pub fn peer_pid_of(conn: &UnixStream) -> Option<u32> {
+    peer_pid(conn)
+}
+
 /// True when the peer has closed its end of the connection entirely: nothing can be answered to
 /// it any more. A peer that only half-closed (shut down its writing side after sending, as
 /// `socat` and `nc -N` do) still reads, so it is not gone: its reply is wanted. Never blocks and
@@ -111,6 +118,25 @@ fn peer_uid(conn: &UnixStream) -> Option<u32> {
         .map(|cred| cred.uid())
 }
 
+#[cfg(target_os = "linux")]
+fn peer_pid(conn: &UnixStream) -> Option<u32> {
+    nix::sys::socket::getsockopt(conn, nix::sys::socket::sockopt::PeerCredentials)
+        .ok()
+        .and_then(|cred| u32::try_from(cred.pid()).ok())
+}
+
+#[cfg(target_os = "macos")]
+fn peer_pid(conn: &UnixStream) -> Option<u32> {
+    nix::sys::socket::getsockopt(conn, nix::sys::socket::sockopt::LocalPeerPid)
+        .ok()
+        .and_then(|pid| u32::try_from(pid).ok())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn peer_pid(_conn: &UnixStream) -> Option<u32> {
+    None
+}
+
 /// No credential check is implemented on any other target: the answer is "unknown", which
 /// `peer_allowed` refuses (fail closed), as `platform::report` states.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -129,6 +155,9 @@ mod tests {
         let mine = crate::platform::sys::uid();
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         assert_eq!(peer_uid_of(&a), Some(mine));
+        // A socket pair's peer is this very process.
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        assert_eq!(peer_pid_of(&a), Some(std::process::id()));
         // Any other target has no check, so nothing is ever allowed.
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         assert!(!peer_allowed(peer_uid_of(&a), mine));

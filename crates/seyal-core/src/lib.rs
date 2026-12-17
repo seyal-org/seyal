@@ -65,7 +65,9 @@ runtime_modules! {
     mod layout_api;
     pub mod mcp;
     mod mcp_tools;
+    mod consent;
     mod pane_env;
+    mod pane_peer;
     mod pane_new;
     mod pane_spawn;
     pub mod paging;
