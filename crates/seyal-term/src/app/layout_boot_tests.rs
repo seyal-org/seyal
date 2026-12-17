@@ -141,10 +141,52 @@ fn waiting_is_bounded_and_a_dead_thread_is_an_error() {
     let started = Instant::now();
     let result = Pending(rx).wait(Duration::from_millis(30));
     assert!(started.elapsed() < Duration::from_secs(5));
-    assert!(matches!(result, Bootstrap::Unreadable(ref m) if m.contains("timed out")));
+    assert_eq!(result, Bootstrap::Slow);
     drop(tx);
     let (tx, rx) = std::sync::mpsc::channel::<Bootstrap>();
     drop(tx);
     let result = Pending(rx).wait(Duration::from_secs(1));
     assert!(matches!(result, Bootstrap::Unreadable(ref m) if m.contains("failed")));
+}
+
+#[test]
+fn a_started_bootstrap_creates_exactly_one_workspace_even_with_setup_layout_after_it() {
+    let rt = Runtime::new();
+    let boot = Pending::start(Backend::Local(rt.clone())).expect("thread starts");
+    let result = boot.wait(Duration::from_secs(30));
+    assert!(
+        matches!(result, Bootstrap::Ready { created: Some(_) }),
+        "{result:?}"
+    );
+    let layout = rt.call("layout.get", json!({})).unwrap();
+    assert_eq!(layout["model"]["workspaces"].as_array().unwrap().len(), 1);
+    // A window that then runs setup_layout without a pending bootstrap sees a layout with a
+    // workspace and so creates none.
+    let mut app = App::with_runtime(None, rt.clone());
+    app.setup_layout();
+    let layout = rt.call("layout.get", json!({})).unwrap();
+    assert_eq!(layout["model"]["workspaces"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_slow_service_says_so_without_layout_advice() {
+    // The refresh after a slow wait fails here too, so the notice stays to be read.
+    let rt = Runtime::new();
+    let mut app = App::with_runtime(None, rt.clone());
+    rt.shutdown(Duration::from_secs(2));
+    app.apply_bootstrap(Bootstrap::Slow);
+    let notice = app.layout_notice.clone().expect("a notice");
+    assert!(notice.contains("slow to start"), "{notice}");
+    assert!(!notice.contains("layout.json"), "{notice}");
+}
+
+#[test]
+fn a_layout_that_reads_clears_either_notice() {
+    let rt = Runtime::new();
+    let mut app = App::with_runtime(None, rt.clone());
+    for notice in ["slow to start", "Could not read the layout (io)"] {
+        app.layout_notice = Some(notice.into());
+        app.refresh_layout();
+        assert_eq!(app.layout_notice, None);
+    }
 }

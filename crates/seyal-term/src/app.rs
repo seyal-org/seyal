@@ -594,6 +594,14 @@ impl Drop for App {
     }
 }
 
+/// An action's result for the window: the reply, or `{"error": message}` after logging why.
+fn reply_value(n: &str, result: backend::CallResult) -> Value {
+    result.unwrap_or_else(|e| {
+        eprintln!("seyal-term: action {n} failed: {}: {}", e.code, e.message);
+        json!({"error":e.message})
+    })
+}
+
 impl App {
     #[cfg(feature = "embedded")]
     fn with_runtime(proxy: Option<EventLoopProxy<UserEvent>>, rt: Arc<Runtime>) -> Self {
@@ -852,14 +860,15 @@ impl App {
         }
     }
     fn call(&self, n: &str, p: Value) -> Value {
-        self.rt.call(n, p).unwrap_or_else(|e| {
-            eprintln!("seyal-term: action {n} failed: {}: {}", e.code, e.message);
-            json!({"error":e.message})
-        })
+        reply_value(n, self.rt.call(n, p))
     }
     fn setup_layout(&mut self) {
         self.warm_param_cache();
-        match self.take_bootstrap() {
+        let result = self.take_bootstrap();
+        self.apply_bootstrap(result);
+    }
+    fn apply_bootstrap(&mut self, result: layout_boot::Bootstrap) {
+        match result {
             layout_boot::Bootstrap::Unreadable(reason) => {
                 // Stays on the banner line (a toast would be gone in two seconds, before the
                 // first frame) and names what to do.
@@ -867,6 +876,12 @@ impl App {
                     "Could not read the layout ({reason}) · restart Seyal; if it persists, move layout.json aside in the state directory"
                 ));
                 return;
+            }
+            layout_boot::Bootstrap::Slow => {
+                // The layout is unknown, not bad: no advice to discard it. The refresh below
+                // reads whatever the service has by now, and a good read clears this.
+                self.layout_notice =
+                    Some("The Seyal service is slow to start · waiting for it".into());
             }
             layout_boot::Bootstrap::Ready { created } => {
                 self.layout_notice = None;
@@ -929,6 +944,8 @@ impl App {
         let Some(workspaces) = l["model"]["workspaces"].as_array() else {
             return;
         };
+        // A layout that reads clears the "could not read" and "slow service" notices.
+        self.layout_notice = None;
         if workspaces.is_empty() {
             self.clear_layout(l);
             return;

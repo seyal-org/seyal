@@ -15,6 +15,9 @@ const BOOTSTRAP_DEADLINE: Duration = Duration::from_secs(10);
 pub(super) enum Bootstrap {
     /// The layout could not be read; nothing was created. Carries the reason.
     Unreadable(String),
+    /// The service did not answer within the wait. Nothing is known about the layout (it is
+    /// not "unreadable"), and the bootstrap thread may still finish.
+    Slow,
     /// The layout was read; `created` is the id of the workspace made over an empty layout.
     Ready { created: Option<String> },
 }
@@ -67,19 +70,17 @@ pub(super) fn bootstrap_layout(call: &dyn Fn(&str, Value) -> Value, remote: bool
 pub(super) struct Pending(Receiver<Bootstrap>);
 
 impl Pending {
-    /// Starts the bootstrap on its own connection. If the window exits first, the thread
-    /// finishes its RPCs and its result is dropped.
+    /// Starts the bootstrap on its own connection, kept for all of its calls. If the window
+    /// exits first, the thread finishes its RPCs and its result is dropped.
     pub(super) fn start(rt: Backend) -> Option<Self> {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("layout-bootstrap".into())
             .spawn(move || {
                 let remote = rt.is_remote();
+                let conn = std::cell::RefCell::new(None);
                 let call = |n: &str, p: Value| {
-                    rt.call_background(n, p).unwrap_or_else(|e| {
-                        eprintln!("seyal-term: action {n} failed: {}: {}", e.code, e.message);
-                        json!({"error":e.message})
-                    })
+                    reply_value(n, rt.call_background_with(&mut conn.borrow_mut(), n, p))
                 };
                 let _ = tx.send(bootstrap_layout(&call, remote));
             })
@@ -87,12 +88,10 @@ impl Pending {
             .map(|_| Self(rx))
     }
 
-    /// Blocks only for what remains of `deadline`.
+    /// Waits up to `deadline`, counted from this call, for the result.
     pub(super) fn wait(self, deadline: Duration) -> Bootstrap {
         self.0.recv_timeout(deadline).unwrap_or_else(|e| match e {
-            RecvTimeoutError::Timeout => {
-                Bootstrap::Unreadable("timed out starting the first shell".into())
-            }
+            RecvTimeoutError::Timeout => Bootstrap::Slow,
             RecvTimeoutError::Disconnected => {
                 Bootstrap::Unreadable("start-up thread failed".into())
             }
