@@ -1,0 +1,56 @@
+[
+ {
+  "action": "workspace.rename",
+  "params": {
+   "workspace": "active",
+   "name": "seyal"
+  }
+ },
+ {
+  "action": "tab.rename",
+  "params": {
+   "tab": "active",
+   "name": "approved-ui"
+  }
+ },
+ {
+  "action": "pane.split",
+  "params": {
+   "dir": "right",
+   "argv": [
+    "/bin/sh",
+    "-i"
+   ]
+  }
+ },
+ {
+  "wait_ms": 300
+ },
+ {
+  "open_confirm": {
+   "action": "privacy.delete",
+   "params": {
+    "what": [
+     "history",
+     "layout",
+     "settings",
+     "keys",
+     "inbox",
+     "work_records",
+     "browser",
+     "clipboard",
+     "audit",
+     "tokens",
+     "artifacts",
+     "attachments"
+    ]
+   }
+  }
+ },
+ {
+  "confirm_type": "delete"
+ },
+ {
+  "snapshot": "confirm-typed-delete-all.png"
+ }
+]

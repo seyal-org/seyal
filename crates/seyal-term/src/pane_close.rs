@@ -113,6 +113,11 @@ pub(crate) struct Strip {
 /// The name a pane goes by, as its header shows it: the folder it is in ("Home" for the home
 /// folder), else its own title, else "Shell".
 pub(crate) fn pane_name(cwd: Option<&str>, pane: Option<&Value>) -> String {
+    // A folder or title can carry characters that reorder or hide text; none reach the strip.
+    super::confirm_generic::clean(&raw_pane_name(cwd, pane))
+}
+
+fn raw_pane_name(cwd: Option<&str>, pane: Option<&Value>) -> String {
     if let Some(cwd) = cwd {
         let home = std::env::var("HOME").unwrap_or_default();
         if !home.is_empty() && cwd.trim_end_matches('/') == home.trim_end_matches('/') {

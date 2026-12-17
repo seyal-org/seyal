@@ -28,6 +28,8 @@ pub(super) struct AccessibleTab {
 }
 /// Node ids of the tab strip (below the pane id range, clear of the panels' ranges).
 const A11Y_TABS: u64 = 0x7000_C000;
+/// The lead, rows, warning and typed field of a confirmation card.
+const A11Y_CONFIRM_BODY: u64 = 0x7400_0000;
 const MAX_TABS: usize = 0x3fff;
 
 // The navigation list has its own range below the pane IDs (which start at 1 << 32).
@@ -516,16 +518,63 @@ pub(super) fn accessibility_tree(
             let accept_id = NodeId::from(9u64);
             let mut dialog = Node::new(Role::AlertDialog);
             dialog.set_label(safe_text(&card.title, 200));
-            dialog.set_description(safe_text(
-                &format!("{}. {}", card.subject, card.detail),
-                1000,
-            ));
-            dialog.set_children(vec![cancel_id, accept_id]);
+            let spoken = [card.subject.as_str(), card.detail.as_str()]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(". ");
+            dialog.set_description(safe_text(&spoken, 1000));
+            // What the card says, read in order: the lead, each row, the warning, the typed word.
+            let mut kids: Vec<NodeId> = vec![];
+            if let Some(rich) = &card.rich {
+                let mut push = |id: u64, role: Role, text: String, kids: &mut Vec<NodeId>| {
+                    let mut item = Node::new(role);
+                    item.set_label(safe_text(&text, 400));
+                    kids.push(NodeId::from(id));
+                    nodes.push((NodeId::from(id), item));
+                };
+                push(A11Y_CONFIRM_BODY, Role::Label, rich.lead.clone(), &mut kids);
+                for (i, (label, value)) in rich.rows.iter().enumerate().take(64) {
+                    let text = if value.is_empty() {
+                        label.clone()
+                    } else {
+                        format!("{label}: {value}")
+                    };
+                    push(
+                        A11Y_CONFIRM_BODY + 1 + i as u64,
+                        Role::ListItem,
+                        text,
+                        &mut kids,
+                    );
+                }
+                if let Some(note) = &rich.note {
+                    push(
+                        A11Y_CONFIRM_BODY + 100,
+                        Role::Label,
+                        format!("Warning. {}", note.replace('\n', ". ")),
+                        &mut kids,
+                    );
+                }
+                if let Some(typed) = &rich.typed {
+                    let id = NodeId::from(A11Y_CONFIRM_BODY + 101);
+                    let mut field = Node::new(Role::TextInput);
+                    field.set_label(safe_text(&typed.prompt, 200));
+                    field.set_value(safe_text(&typed.input, 100));
+                    kids.push(id);
+                    nodes.push((id, field));
+                }
+            }
+            kids.extend([cancel_id, accept_id]);
+            dialog.set_children(kids);
             let mut cancel = Node::new(Role::Button);
             cancel.set_label("Cancel");
             cancel.set_keyboard_shortcut("Escape");
             let mut accept = Node::new(Role::Button);
             accept.set_label(safe_text(&card.label, 100));
+            if !card.accept_enabled() {
+                accept.set_disabled();
+                accept.set_description("Turns on when the word matches");
+            }
             nodes.extend([
                 (dialog_id, dialog),
                 (cancel_id, cancel),

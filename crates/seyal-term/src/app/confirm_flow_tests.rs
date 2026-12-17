@@ -74,6 +74,10 @@ fn deleting_stored_data_needs_the_typed_word_and_then_really_deletes() {
     key(&mut app, WinitKey::Named(NamedKey::Backspace));
     assert!(!app.confirm.as_ref().expect("card").accept_enabled());
     type_word(&mut app, "e");
+    // The word matches: the button is the default, and Cancel is still one Tab (or Esc) away.
+    assert_eq!(app.confirm.as_ref().expect("card").focus, 1);
+    key(&mut app, WinitKey::Named(NamedKey::Tab));
+    assert_eq!(app.confirm.as_ref().expect("card").focus, 0);
     key(&mut app, WinitKey::Named(NamedKey::Tab));
     assert_eq!(app.confirm.as_ref().expect("card").focus, 1);
     let params = app.confirm.as_ref().expect("card").accepted_params();
@@ -190,4 +194,304 @@ fn quit_and_end_all_from_the_palette_uses_the_quit_dialog_only_when_something_ru
     );
     assert!(app.confirm.is_none());
     assert_eq!(app.quit.as_ref().expect("dialog").focus, quit::Focus::Stop);
+}
+
+#[test]
+fn a_word_that_stops_matching_hands_the_default_back_to_cancel() {
+    let mut app = app();
+    app.open_confirm("privacy.delete", json!({"what":["history"]}));
+    type_word(&mut app, "delete");
+    assert_eq!(app.confirm.as_ref().expect("card").focus, 1);
+    key(&mut app, WinitKey::Named(NamedKey::Backspace));
+    assert_eq!(app.confirm.as_ref().expect("card").focus, 0);
+    key(&mut app, WinitKey::Named(NamedKey::Enter));
+    assert!(app.confirm.is_none(), "Enter on Cancel cancels");
+}
+
+#[test]
+fn a_command_chord_never_types_its_letter_into_the_word_field() {
+    let mut app = app();
+    app.open_confirm("privacy.delete", json!({"what":["history"]}));
+    app.modifiers = winit::keyboard::ModifiersState::SUPER;
+    type_word(&mut app, "a");
+    app.modifiers = winit::keyboard::ModifiersState::CONTROL;
+    type_word(&mut app, "a");
+    let typed = &app
+        .confirm
+        .as_ref()
+        .expect("card")
+        .rich
+        .as_ref()
+        .expect("rich")
+        .typed;
+    assert_eq!(typed.as_ref().expect("typed").input, "");
+}
+
+#[test]
+fn pasted_text_is_one_bounded_line_without_control_or_bidi_characters() {
+    let mut app = app();
+    app.open_confirm("privacy.delete", json!({"what":["history"]}));
+    let card = app.confirm.as_mut().expect("card");
+    card.type_text(&format!("de\u{202e}le\u{200b}te\u{7}{}", "x".repeat(200)));
+    let typed = card
+        .rich
+        .as_ref()
+        .expect("rich")
+        .typed
+        .as_ref()
+        .expect("typed");
+    assert!(typed.input.starts_with("delete"));
+    assert_eq!(typed.input.chars().count(), 64, "bounded");
+    assert!(!typed.input.contains(['\u{202e}', '\u{200b}', '\u{7}']));
+}
+
+#[test]
+fn deleting_every_kind_of_data_lists_every_kind() {
+    let mut app = app();
+    let all = [
+        "history",
+        "layout",
+        "settings",
+        "keys",
+        "inbox",
+        "work_records",
+        "browser",
+        "clipboard",
+        "audit",
+        "tokens",
+        "artifacts",
+        "attachments",
+    ];
+    app.open_confirm("privacy.delete", json!({"what": all}));
+    let rich = app
+        .confirm
+        .as_ref()
+        .expect("card")
+        .rich
+        .clone()
+        .expect("rich");
+    assert_eq!(rich.rows.len(), 12, "all twelve, never 'and N more'");
+    assert!(rich.rows.iter().any(|(l, _)| l == "Artifacts"));
+    assert!(rich.rows.iter().any(|(l, _)| l == "Attachments"));
+    assert!(rich.list_only());
+    let layout = confirm::Layout::of(app.confirm.as_ref().expect("card"), 1300.0, 820.0);
+    assert!(layout.panel[3] <= 820.0 - 32.0 + 0.5, "fits the window");
+    assert_eq!(rich.row_lines(), 6, "two columns");
+}
+
+#[test]
+fn an_action_that_wants_the_previewed_digest_asks_for_it_instead_of_showing_a_card() {
+    let mut app = app();
+    app.open_confirm("ship.commit", json!({}));
+    assert!(
+        app.confirm.is_none(),
+        "no card for a value only the person has"
+    );
+    assert!(app.overlay == Overlay::Palette);
+    let order: Vec<&str> = app.param_fields.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(
+        order,
+        ["plan", "message", "confirm"],
+        "the value is asked last"
+    );
+}
+
+#[test]
+fn history_clear_and_discard_are_answered_with_the_word_core_checks() {
+    let app = app();
+    for (name, word) in [("history.clear", "clear"), ("core.stop", "discard")] {
+        let schema = app
+            .rt
+            .call("api.schema", json!({"action": name}))
+            .expect(name);
+        assert_eq!(
+            confirm_generic::kind(Some(&schema["methods"][0])),
+            confirm_generic::Kind::Word(word.to_owned()),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_hostile_folder_name_cannot_reorder_or_hide_text_on_a_card_or_in_the_strip() {
+    let evil = "proj\u{202e}fdp.exe\u{200b}\u{2066}";
+    let card = confirm_generic::generic(
+        "plugin.cleanup",
+        &json!({"name": evil, "path": format!("/a/{evil}")}),
+        None,
+    );
+    let rich = card.rich.expect("rich");
+    for (label, value) in &rich.rows {
+        for text in [label, value] {
+            assert!(
+                !text.contains(['\u{202e}', '\u{200b}', '\u{2066}']),
+                "{text}"
+            );
+        }
+    }
+    assert_eq!(pane_close::pane_name(Some("/x/a\u{202e}b"), None), "ab");
+}
+
+#[test]
+fn the_accessible_card_has_rows_a_warning_a_typed_field_and_a_disabled_button() {
+    use accesskit::{Role, Toggled};
+    let _ = Toggled::False;
+    let card = confirm_generic::generic(
+        "privacy.delete",
+        &json!({"what":["history","layout"]}),
+        None,
+    );
+    let tree = accessibility_tree(
+        &mut AccessibilityIds::default(),
+        &[],
+        "",
+        1.0,
+        AccessibleOverlay::Confirm(&card),
+        "",
+        AccessibleLists {
+            panels: &[],
+            tabs: &[],
+        },
+    );
+    let roles: Vec<Role> = tree.nodes.iter().map(|(_, n)| n.role()).collect();
+    assert!(roles.contains(&Role::AlertDialog));
+    assert_eq!(roles.iter().filter(|r| **r == Role::ListItem).count(), 2);
+    assert!(roles.contains(&Role::TextInput));
+    let field = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == Role::TextInput)
+        .expect("field");
+    assert!(field.1.label().is_some_and(|l| l.contains("delete")));
+    assert_eq!(field.1.value(), Some(""));
+    let accept = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some("Delete 2 Kinds of Data"))
+        .expect("accept");
+    assert!(accept.1.is_disabled());
+    let dialog = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == Role::AlertDialog)
+        .expect("dialog");
+    assert!(
+        !dialog.1.description().unwrap_or("").starts_with(". "),
+        "no stray separator when there is no subject"
+    );
+}
+
+#[test]
+fn trusting_git_says_which_way_and_always_sends_the_word() {
+    let app = app();
+    let schema = app
+        .rt
+        .call("api.schema", json!({"action": "git.trust"}))
+        .expect("schema");
+    let entry = schema["methods"][0].clone();
+    let off = confirm_generic::generic(
+        "git.trust",
+        &json!({"path":"/r","trusted":false}),
+        Some(&entry),
+    );
+    assert_eq!(off.title, "Stop trusting this repository?");
+    assert_eq!(off.accepted_params()["confirm"], json!("trust"));
+    let on = confirm_generic::generic(
+        "git.trust",
+        &json!({"path":"/r","trusted":true}),
+        Some(&entry),
+    );
+    assert_eq!(on.title, "Trust this repository?");
+}
+
+#[test]
+fn the_lead_is_a_sentence_for_people_not_a_programmer_note() {
+    let e = json!({"name":"x.y","description":"Commit all changes; confirm must equal the previewed digest",
+        "inputs":[{"name":"confirm","type":"any","required":true}]});
+    let card = confirm_generic::generic("x.y", &json!({}), Some(&e));
+    let lead = card.rich.expect("rich").lead;
+    assert_eq!(lead, "Commit all changes.");
+    assert!(!lead.contains("confirm"));
+}
+
+#[test]
+fn removing_a_worktree_with_changes_through_real_git_asks_then_removes() {
+    let git = |dir: &std::path::Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .output()
+            .expect("git");
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    let base = crate::test_support::root().join(format!("wt-flow-{}", std::process::id()));
+    let _ = crate::test_support::remove_own(&base);
+    std::fs::create_dir_all(&base).expect("dir");
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).expect("repo");
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("a.txt"), "a").expect("file");
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    let mut app = app();
+    let repo_s = repo.to_string_lossy().into_owned();
+    let created = app.rt.call(
+        "worktree.create",
+        json!({"repo": repo_s, "name": "api-fix"}),
+    );
+    let Ok(created) = created else {
+        let _ = crate::test_support::remove_own(&base);
+        panic!("worktree.create failed: {created:?}");
+    };
+    let path = created["path"].as_str().expect("path").to_owned();
+    std::fs::write(std::path::Path::new(&path).join("new.txt"), "x").expect("dirty");
+    // The first, plain removal is refused by Core; the card asks for the name.
+    app.launch_action(
+        "worktree.remove".into(),
+        json!({"repo": repo_s, "name": "api-fix"}),
+    );
+    assert!(
+        app.overlay == Overlay::Confirm,
+        "Core's refusal opens the question"
+    );
+    type_word(&mut app, "api-fix");
+    key(&mut app, WinitKey::Named(NamedKey::Enter));
+    assert!(app.confirm.is_none());
+    assert!(
+        !std::path::Path::new(&path).exists(),
+        "removed after the name was typed"
+    );
+    let _ = crate::test_support::remove_own(&base);
+}
+
+#[test]
+fn quit_and_end_all_with_nothing_running_ends_the_shells_without_asking() {
+    let mut app = app();
+    let ws = app.call("workspace.create", json!({"name":"W"}))["workspace"]
+        .as_str()
+        .expect("workspace")
+        .to_owned();
+    app.call(
+        "tab.create",
+        json!({"workspace":ws,"name":"p","argv":["/bin/sh","-i"]}),
+    );
+    app.refresh_layout();
+    let end = Instant::now() + Duration::from_secs(10);
+    while app.call("session.running", json!({}))["idle_shells"] == 0 {
+        assert!(Instant::now() < end, "the shell never showed as idle");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    app.open_confirm("app.quit_all", json!({}));
+    assert!(
+        app.overlay != Overlay::Quit && app.confirm.is_none(),
+        "nothing to lose: no dialog"
+    );
 }

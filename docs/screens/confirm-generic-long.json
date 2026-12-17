@@ -1,0 +1,41 @@
+[
+ {
+  "action": "workspace.rename",
+  "params": {
+   "workspace": "active",
+   "name": "seyal"
+  }
+ },
+ {
+  "action": "tab.rename",
+  "params": {
+   "tab": "active",
+   "name": "approved-ui"
+  }
+ },
+ {
+  "action": "pane.split",
+  "params": {
+   "dir": "right",
+   "argv": [
+    "/bin/sh",
+    "-i"
+   ]
+  }
+ },
+ {
+  "wait_ms": 300
+ },
+ {
+  "open_confirm": {
+   "action": "plugin.cleanup",
+   "params": {
+    "name": "notes",
+    "path": "/Users/someone/Developer/a-very-long-project-name/with/many/nested/folders/and-the-end-that-matters"
+   }
+  }
+ },
+ {
+  "snapshot": "confirm-generic-long.png"
+ }
+]

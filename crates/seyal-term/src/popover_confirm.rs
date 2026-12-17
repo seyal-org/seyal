@@ -1,7 +1,7 @@
 //! Drawing of the card for a registry-derived question (see `confirm_generic.rs`): a lead line,
 //! one row per parameter, a warning box, and the field for typed confirmation.
 
-use super::{CLEAR, Colors, shape, text};
+use super::{CLEAR, Colors, UiText, paint_text, shape, text};
 use crate::app::confirm::{Confirm, Layout, MAX_NOTE_LINES, MAX_ROWS};
 use crate::app::gpu::{UiColor, UiRect, UiScene};
 
@@ -49,7 +49,36 @@ pub(super) fn draw(scene: &mut UiScene, card: &Confirm, layout: &Layout, colors:
         false,
     );
     y += 30.0;
-    for (label, value) in rich.rows.iter().take(MAX_ROWS) {
+    if rich.list_only() {
+        let per_column = rich.row_lines();
+        let column_w = ((inner - 32.0) / 2.0).max(0.0);
+        for (i, (label, _)) in rich.rows.iter().enumerate() {
+            let (col, line) = (i / per_column, i % per_column);
+            paint_text(
+                scene,
+                UiText {
+                    rect: [
+                        x + 32.0 + col as f32 * column_w,
+                        y + line as f32 * 26.0,
+                        column_w - 8.0,
+                        22.0,
+                    ],
+                    text: label.clone(),
+                    color: colors.primary,
+                    size: 13.0,
+                    ellipsize_middle: true,
+                    ..Default::default()
+                },
+            );
+        }
+        y += per_column as f32 * 26.0;
+    }
+    for (label, value) in rich
+        .rows
+        .iter()
+        .take(MAX_ROWS)
+        .filter(|_| !rich.list_only())
+    {
         text(
             scene,
             [x + 32.0, y, 150.0, 22.0],
@@ -58,17 +87,21 @@ pub(super) fn draw(scene: &mut UiScene, card: &Confirm, layout: &Layout, colors:
             13.0,
             false,
         );
-        text(
+        // The end of a path or name is what tells it apart: cut the middle, not the end.
+        paint_text(
             scene,
-            [x + 32.0 + 154.0, y, (inner - 32.0 - 154.0).max(0.0), 22.0],
-            value,
-            colors.primary,
-            13.0,
-            false,
+            UiText {
+                rect: [x + 32.0 + 154.0, y, (inner - 32.0 - 154.0).max(0.0), 22.0],
+                text: value.clone(),
+                color: colors.primary,
+                size: 13.0,
+                ellipsize_middle: true,
+                ..Default::default()
+            },
         );
         y += 26.0;
     }
-    if rich.rows.len() > MAX_ROWS {
+    if !rich.list_only() && rich.rows.len() > MAX_ROWS {
         text(
             scene,
             [x + 32.0, y, inner - 32.0, 22.0],
@@ -161,7 +194,12 @@ pub(super) fn draw(scene: &mut UiScene, card: &Confirm, layout: &Layout, colors:
         } else {
             (CLEAR, colors.border, colors.muted)
         };
-        shape(scene, rect, fill, border, 7.0, 0.0);
+        if index == 1 && !enabled {
+            // Not available yet: a dashed outline, so it never reads as a button that works.
+            dashed(scene, rect, colors.muted);
+        } else {
+            shape(scene, rect, fill, border, 7.0, 0.0);
+        }
         if card.focus == index {
             shape(
                 scene,
@@ -180,5 +218,25 @@ pub(super) fn draw(scene: &mut UiScene, card: &Confirm, layout: &Layout, colors:
             13.0,
             true,
         );
+    }
+}
+
+/// A dashed rectangle outline (no fill), drawn as short segments.
+fn dashed(scene: &mut UiScene, rect: UiRect, color: UiColor) {
+    let [x, y, w, h] = rect;
+    let (dash, gap, t) = (6.0_f32, 4.0_f32, 1.5_f32);
+    let mut at = 0.0;
+    while at < w {
+        let len = dash.min(w - at);
+        shape(scene, [x + at, y, len, t], color, CLEAR, 0.0, 0.0);
+        shape(scene, [x + at, y + h - t, len, t], color, CLEAR, 0.0, 0.0);
+        at += dash + gap;
+    }
+    at = 0.0;
+    while at < h {
+        let len = dash.min(h - at);
+        shape(scene, [x, y + at, t, len], color, CLEAR, 0.0, 0.0);
+        shape(scene, [x + w - t, y + at, t, len], color, CLEAR, 0.0, 0.0);
+        at += dash + gap;
     }
 }

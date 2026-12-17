@@ -16,6 +16,48 @@ pub(crate) fn entry<'a>(actions: &'a [Value], name: &str) -> Option<&'a Value> {
     actions.iter().find(|a| a["name"] == name)
 }
 
+/// What Core wants for `confirm`: a flag, one fixed word, or a value only the person can supply
+/// (the digest a preview showed). A value is never guessed and never shown as a plain card.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Kind {
+    Flag,
+    Word(String),
+    Value,
+}
+
+pub(crate) fn kind(entry: Option<&Value>) -> Kind {
+    let declared = entry
+        .and_then(|e| e["inputs"].as_array())
+        .and_then(|inputs| inputs.iter().find(|a| a["name"] == "confirm"));
+    let ty = declared.and_then(|a| a["type"].as_str()).map(str::trim);
+    match confirm_value(entry) {
+        Value::String(word) => Kind::Word(word),
+        _ if declared.is_some_and(|a| a["required"] == true) && ty == Some("any") => Kind::Value,
+        _ => Kind::Flag,
+    }
+}
+
+/// Text from outside, safe to show on a card: control characters become spaces and the
+/// characters that reorder or hide text (bidirectional controls, zero-width and format marks)
+/// are removed, so a folder name cannot make the card say something else.
+pub(crate) fn clean(text: &str) -> String {
+    text.chars()
+        .filter(|c| {
+            !matches!(
+                *c,
+                '\u{200B}'..='\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2060}'..='\u{2064}'
+                    | '\u{2066}'..='\u{2069}'
+                    | '\u{FEFF}'
+                    | '\u{061C}'
+                    | '\u{180E}'
+            )
+        })
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
 /// The value Core wants for `confirm`, read from the parameter's declared type in the typed
 /// schema (`api.schema`): a quoted word (`'delete'`) means that one string, anything else is the
 /// flag `true`.
@@ -74,18 +116,20 @@ pub(crate) fn title(name: &str) -> String {
 
 /// The first sentence of a description, without the instructions to callers.
 fn lead(description: &str) -> String {
+    // Notes after a semicolon, and any sentence about `confirm`, are for programs, not people.
     let first = description
-        .split(". ")
+        .split(';')
         .next()
         .unwrap_or("")
-        .trim()
+        .split(". ")
+        .map(str::trim)
+        .find(|s| !s.is_empty() && !s.to_ascii_lowercase().contains("confirm"))
+        .unwrap_or("")
         .trim_end_matches('.');
-    // "Needs confirm:\"delete\"" and "repeat with confirm:true" are for programs, not people.
-    let first = first.split("; needs confirm").next().unwrap_or(first);
     if first.is_empty() {
         String::new()
     } else {
-        format!("{first}.")
+        format!("{}.", clean(first))
     }
 }
 
@@ -99,7 +143,7 @@ fn label(key: &str) -> String {
 
 fn show(value: &Value) -> String {
     match value {
-        Value::String(s) => s.clone(),
+        Value::String(s) => clean(s),
         Value::Bool(true) => "yes".to_owned(),
         Value::Bool(false) => "no".to_owned(),
         Value::Array(items) => items.iter().map(show).collect::<Vec<_>>().join(", "),
@@ -115,7 +159,7 @@ fn rows(params: &Value) -> Vec<(String, String)> {
         .into_iter()
         .flatten()
         .filter(|(k, _)| *k != "confirm")
-        .map(|(k, v)| (label(k), show(v)))
+        .map(|(k, v)| (clean(&label(k)), show(v)))
         .collect()
 }
 
@@ -126,13 +170,24 @@ pub(crate) fn generic(action: &str, params: &Value, entry: Option<&Value>) -> Co
     if action == "privacy.delete" {
         return delete_data(params, value);
     }
-    let title = title(action);
+    let mut title = title(action);
     let (verb, object) = verb_object(action);
-    let button = if object.is_empty() {
+    let mut button = if object.is_empty() {
         verb
     } else {
         format!("{verb} {object}")
     };
+    if action == "git.trust" {
+        // The same action turns trust on and off: the words follow what is being asked.
+        let on = params["trusted"] != false;
+        title = if on {
+            "Trust this repository?"
+        } else {
+            "Stop trusting this repository?"
+        }
+        .into();
+        button = if on { "Trust" } else { "Stop Trusting" }.into();
+    }
     let mut lead = lead(description);
     if lead.is_empty() {
         lead = "This action asks for confirmation before it runs.".to_owned();

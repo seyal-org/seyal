@@ -62,6 +62,23 @@ pub(crate) struct Typed {
     pub prompt: String,
 }
 
+impl Rich {
+    /// A plain list of names (no values): shown in two columns and never cut short, because
+    /// the person must see everything the action touches.
+    pub(crate) fn list_only(&self) -> bool {
+        !self.rows.is_empty() && self.rows.iter().all(|(_, v)| v.is_empty())
+    }
+
+    /// How many lines the rows take.
+    pub(crate) fn row_lines(&self) -> usize {
+        if self.list_only() {
+            self.rows.len().div_ceil(2)
+        } else {
+            self.rows.len().min(MAX_ROWS + 1)
+        }
+    }
+}
+
 impl Typed {
     pub(crate) fn new(word: &str, prompt: String) -> Self {
         Self {
@@ -112,7 +129,7 @@ impl Layout {
         match &card.rich {
             None => Self::new(width, height, &card.label),
             Some(rich) => {
-                let rows = rich.rows.len().min(MAX_ROWS + 1) as f32;
+                let rows = rich.row_lines() as f32;
                 let note = rich.note.as_ref().map_or(0.0, |n| {
                     n.lines().count().min(MAX_NOTE_LINES) as f32 * 20.0 + 30.0
                 });
@@ -153,9 +170,10 @@ impl Layout {
             20.0,
         ];
         let input = [
-            panel[0] + PAD + 14.0,
+            // Under the prompt text, which starts at the card's 20 px margin plus the marker.
+            panel[0] + 52.0,
             row_y - typed + 26.0,
-            (panel[2] - 2.0 * PAD - 28.0).min(300.0),
+            (panel[2] - 72.0).clamp(0.0, 300.0),
             36.0,
         ];
         Self {
@@ -199,9 +217,23 @@ impl Confirm {
     /// Adds text to the typed word (typing or paste): one line, no control characters.
     pub(crate) fn type_text(&mut self, text: &str) {
         if let Some(t) = self.rich.as_mut().and_then(|r| r.typed.as_mut()) {
-            t.input
-                .extend(text.chars().filter(|c| !c.is_control()).take(64));
-            t.input.truncate(64);
+            let room = 64usize.saturating_sub(t.input.chars().count());
+            t.input.extend(
+                super::confirm_generic::clean(text)
+                    .chars()
+                    .filter(|c| !c.is_whitespace() || *c == ' ')
+                    .take(room),
+            );
+        }
+        self.follow_typed();
+    }
+
+    /// The button is the default as soon as the word matches (Tab or Esc still reach Cancel);
+    /// it stops being the default when the word stops matching.
+    fn follow_typed(&mut self) {
+        let matched = self.accept_enabled();
+        if let Some(typed) = self.rich.as_ref().and_then(|r| r.typed.as_ref()) {
+            self.focus = usize::from(typed.matches() && matched);
         }
     }
 
@@ -216,6 +248,7 @@ impl Confirm {
                     if let Some(t) = self.rich.as_mut().and_then(|r| r.typed.as_mut()) {
                         t.input.pop();
                     }
+                    self.follow_typed();
                     return Outcome::Pending;
                 }
                 _ => {}
@@ -273,6 +306,22 @@ impl Confirm {
 /// What the card says for an action, from the layout model. `running` names the program in front
 /// of a session, if one is running there (not the shell itself).
 pub(crate) fn describe(
+    action: &str,
+    params: &Value,
+    layout: &Value,
+    running: &dyn Fn(&str) -> Option<String>,
+    impact: &dyn Fn(&Value) -> Option<Value>,
+) -> Confirm {
+    // Names come from folders, titles and programs: nothing that reorders or hides text is shown.
+    let mut card = describe_raw(action, params, layout, running, impact);
+    let clean = super::confirm_generic::clean;
+    card.subject = clean(&card.subject);
+    card.detail = clean(&card.detail);
+    card.agents = card.agents.map(|a| clean(&a));
+    card
+}
+
+fn describe_raw(
     action: &str,
     params: &Value,
     layout: &Value,

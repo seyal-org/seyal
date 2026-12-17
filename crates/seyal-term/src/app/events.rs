@@ -743,3 +743,32 @@ impl ApplicationHandler<UserEvent> for App {
         }
     }
 }
+
+// Reports this window's focus and GPU to the service (moved out of app.rs unchanged).
+impl App {
+    pub(super) fn publish_window_state(&mut self) {
+        #[cfg(feature = "embedded")]
+        self.report_window_state();
+    }
+    #[cfg(feature = "embedded")]
+    fn report_window_state(&mut self) {
+        let state = windows::WindowState {
+            focused: self.window_focused,
+            session: self
+                .views
+                .iter()
+                .find(|view| view.pane == self.focused)
+                .map(|view| view.session.clone()),
+            gpu: self
+                .gpu
+                .as_ref()
+                .map(|g| diagnostics::gpu_json(&g.adapter_info, g.hardware_adapter)),
+        };
+        if let Some(link) = &mut self.link
+            && link.last != state
+        {
+            link.reporter.set(state.clone());
+            link.last = state;
+        }
+    }
+}

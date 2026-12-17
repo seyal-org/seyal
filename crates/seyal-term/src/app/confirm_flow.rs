@@ -5,17 +5,34 @@
 use super::*;
 use pane_close::{Focus, Strip};
 
+#[cfg(test)]
+#[path = "confirm_flow_tests.rs"]
+mod tests;
+
 impl App {
-    /// The question for an action the registry says needs confirmation.
-    pub(super) fn open_generic_confirm(&mut self, name: &str, params: Value) {
-        self.pending_action = None;
-        self.param_fields.clear();
-        self.param_values.clear();
-        // The typed schema of this action (its parameters and their declared types), with the
-        // registry's description; the list entry is the fallback.
-        let list_entry = confirm_generic::entry(&self.actions, name).cloned();
-        let entry = self
+    /// Remembers a `worktree.remove` without force, to retry it once a dirty checkout is confirmed.
+    pub(super) fn note_worktree_remove(&mut self, name: &str, params: &Value) {
+        if name == "worktree.remove" && params["force"] != true {
+            self.worktree_retry = Some(params.clone());
+        }
+    }
+
+    /// Runs an action on this thread (no event loop): a refusal is read, not dropped.
+    pub(super) fn call_in_place(&mut self, name: &str, params: Value) {
+        let reply = self
             .rt
+            .call(name, params)
+            .unwrap_or_else(|e| json!({"error":{"code":e.code,"message":e.message}}));
+        if name == "worktree.remove" {
+            self.worktree_removed(&reply);
+        }
+    }
+
+    /// This action's typed schema (parameters and declared types) with the registry's
+    /// description; the plain list entry is the fallback.
+    pub(super) fn action_entry(&mut self, name: &str) -> Option<Value> {
+        let list_entry = confirm_generic::entry(&self.actions, name).cloned();
+        self.rt
             .call("api.schema", json!({"action": name}))
             .ok()
             .and_then(|v| v["methods"].get(0).cloned())
@@ -27,7 +44,55 @@ impl App {
                 }
                 m
             })
-            .or(list_entry);
+            .or(list_entry)
+    }
+
+    /// `confirm` here is a value only the person has (the digest a preview showed): the
+    /// remaining parameters are asked first, then that value, in the palette's own form.
+    fn ask_for_value(&mut self, name: &str, params: &Value, entry: Option<&Value>) {
+        // The typed schema lists every parameter, whatever the palette's own list shows.
+        let mut fields: Vec<ParamField> = entry
+            .and_then(|e| e["inputs"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|input| {
+                Some(ParamField {
+                    name: input["name"].as_str()?.to_owned(),
+                    optional: input["required"] == false,
+                    hint: input["type"]
+                        .as_str()
+                        .filter(|t| *t != "any")
+                        .map(str::to_owned),
+                })
+            })
+            .collect();
+        if let Some(at) = fields.iter().position(|f| f.name == "confirm") {
+            let mut confirm = fields.remove(at);
+            confirm.hint = Some("the digest the preview showed".to_owned());
+            fields.push(confirm);
+        }
+        self.set_overlay(Overlay::Palette);
+        self.param_values = params.as_object().cloned().unwrap_or_default();
+        self.param_index = fields
+            .iter()
+            .position(|f| !f.optional && !self.param_values.contains_key(&f.name))
+            .unwrap_or(0);
+        self.param_fields = fields;
+        self.pending_action = Some(name.to_owned());
+        self.query.clear();
+        self.force_dirty = true;
+    }
+
+    /// The question for an action the registry says needs confirmation.
+    pub(super) fn open_generic_confirm(&mut self, name: &str, params: Value) {
+        self.pending_action = None;
+        self.param_fields.clear();
+        self.param_values.clear();
+        let entry = self.action_entry(name);
+        if confirm_generic::kind(entry.as_ref()) == confirm_generic::Kind::Value {
+            self.ask_for_value(name, &params, entry.as_ref());
+            return;
+        }
         let card = confirm_generic::generic(name, &params, entry.as_ref());
         let typed = card.rich.as_ref().is_some_and(|r| r.typed.is_some());
         if !typed
@@ -133,6 +198,7 @@ impl App {
             && let Ok(text) = clipboard.get_text()
             && let Some(card) = self.confirm.as_mut()
         {
+            // One bounded line: the first, cut before any control or bidi character reaches it.
             card.type_text(text.lines().next().unwrap_or(""));
             self.force_dirty = true;
         }

@@ -449,6 +449,11 @@ impl App {
             self.sync();
             return;
         }
+        // A command chord (Cmd+letter, Ctrl+letter) never types its letter into the word field.
+        let chord = self.modifiers.super_key() || self.modifiers.control_key();
+        if chord && matches!(key, WinitKey::Character(_)) {
+            return;
+        }
         let outcome = self.confirm.as_mut().map_or(confirm::Outcome::Cancel, |c| {
             c.key(key, self.modifiers.shift_key())
         });
@@ -526,9 +531,21 @@ impl App {
         if field.name != "confirm" || field.optional {
             return false;
         }
-        let Some(name) = self.pending_action.take() else {
+        let Some(name) = self.pending_action.clone() else {
             return false;
         };
+        // A value only the person has is typed, not confirmed by a card.
+        let entry = self.action_entry(&name);
+        if confirm_generic::kind(entry.as_ref()) == confirm_generic::Kind::Value {
+            // Everything else is asked first; the value comes last.
+            if self.param_index + 1 < self.param_fields.len() {
+                let mut confirm = self.param_fields.remove(self.param_index);
+                confirm.hint = Some("the digest the preview showed".to_owned());
+                self.param_fields.push(confirm);
+            }
+            return false;
+        }
+        self.pending_action = None;
         let params = Value::Object(std::mem::take(&mut self.param_values));
         self.param_fields.clear();
         self.open_confirm(&name, params);

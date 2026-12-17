@@ -35,9 +35,6 @@ mod compose_tests;
 mod confirm;
 #[path = "app/confirm_flow.rs"]
 mod confirm_flow;
-#[cfg(test)]
-#[path = "app/confirm_flow_tests.rs"]
-mod confirm_flow_tests;
 #[path = "confirm_generic.rs"]
 mod confirm_generic;
 #[path = "damage.rs"]
@@ -754,17 +751,9 @@ impl App {
             self.start_update_check();
             return;
         }
-        if name == "worktree.remove" && params["force"] != true {
-            self.worktree_retry = Some(params.clone());
-        }
+        self.note_worktree_remove(&name, &params);
         let Some(proxy) = self.proxy.clone() else {
-            let reply = self
-                .rt
-                .call(&name, params)
-                .unwrap_or_else(|e| json!({"error":{"code":e.code,"message":e.message}}));
-            if name == "worktree.remove" {
-                self.worktree_removed(&reply);
-            }
+            self.call_in_place(&name, params);
             return;
         };
         let rt = self.rt.clone();
@@ -1124,31 +1113,6 @@ impl App {
                 .dismissed_approvals
                 .contains(request["id"].as_str().unwrap_or(""))
         })
-    }
-    fn publish_window_state(&mut self) {
-        #[cfg(feature = "embedded")]
-        self.report_window_state();
-    }
-    #[cfg(feature = "embedded")]
-    fn report_window_state(&mut self) {
-        let state = windows::WindowState {
-            focused: self.window_focused,
-            session: self
-                .views
-                .iter()
-                .find(|view| view.pane == self.focused)
-                .map(|view| view.session.clone()),
-            gpu: self
-                .gpu
-                .as_ref()
-                .map(|g| diagnostics::gpu_json(&g.adapter_info, g.hardware_adapter)),
-        };
-        if let Some(link) = &mut self.link
-            && link.last != state
-        {
-            link.reporter.set(state.clone());
-            link.last = state;
-        }
     }
     /// This window sizes the terminals it shows (one window at a time does), for a service.
     fn take_over_sizing(&mut self) {
