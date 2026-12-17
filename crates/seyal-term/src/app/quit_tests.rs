@@ -305,3 +305,28 @@ fn stop_everything_withdraws_a_waiting_agent_request() {
     let answer = app.call("request.wait", json!({"id":id,"timeout_ms":1000}));
     assert_eq!(answer["status"], "cancelled", "{answer}");
 }
+
+#[test]
+fn stop_as_the_setting_still_asks_while_a_request_waits_or_an_agent_needs_you() {
+    use quit::Verb::Close;
+    let blocked = json!({"items":[{"kind":"agent","state":"blocked"}],"pending_requests":0});
+    let waiting = json!({"items":[{"kind":"program","name":"x"}],"pending_requests":1});
+    assert_eq!(decide(Close, "stop", &blocked), Decision::Ask);
+    assert_eq!(decide(Close, "stop", &waiting), Decision::Ask);
+    // End to end with a real waiting request: the dialog opens and nothing is stopped.
+    let (mut app, stops) = app_with(1, 0, None);
+    app.call(
+        "settings.set",
+        json!({"key":"quit.behavior","value":"stop"}),
+    );
+    app.call(
+        "request.create",
+        json!({"kind":"approve","title":"Run the tests?","agent":"alpha"}),
+    );
+    app.request_quit(quit::Verb::Close);
+    assert!(
+        app.overlay == Overlay::Quit,
+        "stop still asks with a request waiting"
+    );
+    assert_eq!(stops.load(Ordering::SeqCst), 0);
+}
