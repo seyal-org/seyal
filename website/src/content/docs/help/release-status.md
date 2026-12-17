@@ -30,7 +30,7 @@ Present in the release, but with limited or no verification. Don’t depend on t
 | --- | --- |
 | Installing a downloaded copy | The extracted archive's checksum matches the release's (integrity only, not provenance), and the app ran from a fresh user profile. **Not verified:** a Homebrew install, or the normal macOS launch check on a downloaded, quarantined copy, which is expected to block this build because it is not notarized ([#26](https://github.com/seyal-org/seyal/issues/26)). A first-time install may not open without steps this site does not document. See [Install](/start/install/) and the [release page](https://github.com/seyal-org/seyal/releases/tag/v2026.12.16). |
 | Coding-agent integrations | Status comes from recognition or reports your agent sends. Live sessions with Claude Code and Codex have not been run; tests use stand-in agents. |
-| SSH hosts | Tested against a loopback SSH server only, not real remote machines. |
+| SSH hosts | Saving a host, the refusal of an unknown host key, `host.check`, `host.connect`, `host.status` and `host.disconnect` were run against a loopback SSH server. Real remote machines, port forwards, file copy and `remote.exec` were not tested. |
 | Agent browser | Verified headless on Linux. Headed mode and macOS have not been verified. |
 | Plugins and marketplace | Not exercised on the released app for this review. |
 | Accessibility | An accessibility tree exists and has unit tests. No screen reader, zoom, or contrast run has happened. |
@@ -43,6 +43,7 @@ Present in the release, but with limited or no verification. Don’t depend on t
 | Intel Mac, Linux desktop, Windows | No supported desktop build. Linux core and compatibility tests ran in a container only. |
 | Remote network transport | None. The service listens on a local socket only. |
 | Developer signing, notarization, and build provenance | The app is ad-hoc signed and not notarized, and the release has no SBOM, signature, or build attestation. This blocks public distribution ([#26](https://github.com/seyal-org/seyal/issues/26)). A checksum shows that a download matches the published file, not who built it. |
+| Kubernetes context or cluster awareness | None. No actions, settings or labels. Run `kubectl` in a pane; Seyal does not read or warn about the context. |
 | In-app installer | None. Seyal can check for a newer release when you ask, but you install it with Homebrew or a new archive. |
 | Pane signals (`ui.pane_signals`), the waiting-reason display (approval, input, background work), the pane timeline, the image-paste fix, and later interface polish | On the development branch, **not in 2026.12.16**. |
 

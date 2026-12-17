@@ -365,6 +365,7 @@ def runtime_checks(box: Sandbox, release: str, docs: Path | None, window: bool) 
                 failed.append(f"{page}: {command} -> rc {done.returncode}")
         check("docs: every replayable documented command succeeds", not failed and ran > 0, f"{ran} run; " + "; ".join(failed))
         worktree_guide_checks(box)
+        ssh_guide_checks(box)
 
 
 def worktree_guide_checks(box: Sandbox) -> None:
@@ -411,6 +412,29 @@ def worktree_guide_checks(box: Sandbox) -> None:
               gone.get("branch_kept") is True and not Path(cwd).exists() and "seyal/fix-login" in branches)
     except (RuntimeError, KeyError, OSError, subprocess.SubprocessError) as error:
         check("guide: the worktree walkthrough runs", False, str(error)[:200])
+
+
+def ssh_guide_checks(box: Sandbox) -> None:
+    """Replays the saved-host steps of terminal/connecting-machines.md.
+
+    Only an unreachable loopback port is used, so nothing can connect or be trusted. The system ssh
+    still reads the real ~/.ssh/config and known_hosts (it ignores $HOME for those); this check only
+    reads them and writes nothing. The unknown-key refusal and the trusted-host path were run by hand
+    against a loopback sshd with the owner's approval (recorded in the pull request), not by this script.
+    """
+    try:
+        added = box.call("host.add", {"label": "Test box", "host": "127.0.0.1", "user": "fixture", "port": 9})
+        check("guide: host.add saves a host and connects to nothing",
+              added.get("host_id") == "h1" and added.get("state") == "disconnected")
+        listed = box.call("host.list")
+        check("guide: host.list shows the saved host without network access",
+              "h1" in json.dumps(listed))
+        refused = box.ctl("host.connect", json.dumps({"host_id": "h1"}))
+        check("guide: connecting to an unreachable or untrusted host fails explicitly, nothing is trusted",
+              refused.returncode != 0 and bool((refused.stdout + refused.stderr).strip()))
+        box.call("host.remove", {"host_id": "h1"})
+    except (RuntimeError, KeyError, OSError, subprocess.SubprocessError) as error:
+        check("guide: the saved-host walkthrough runs", False, str(error)[:200])
 
 
 def ui_checks(box: Sandbox, app: Path) -> None:
