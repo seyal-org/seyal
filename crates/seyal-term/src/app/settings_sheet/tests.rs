@@ -412,9 +412,9 @@ fn the_sheet_scrolls_whole_rows_and_the_keyboard_follows_into_hidden_rows() {
         .find(|h| h.target.in_rows())
         .unwrap()
         .target;
-    app.settings_wheel(-1.0);
+    app.settings_wheel(1);
     assert_eq!(sheet(&app).scroll, 1);
-    app.settings_wheel(1.0);
+    app.settings_wheel(-1);
     assert_eq!(sheet(&app).scroll, 0);
     // Tabbing past the last drawn row control brings the next rows into view.
     app.settings_activate(first);

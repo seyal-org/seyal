@@ -1,5 +1,5 @@
 use super::*;
-use winit::event::MouseScrollDelta;
+use winit::event::{MouseScrollDelta, TouchPhase};
 
 impl App {
     pub(super) fn logical_pointer(&self) -> Point {
@@ -651,6 +651,7 @@ enum WheelDestination {
     Sidebar,
     RightPanel,
     Card,
+    Settings,
 }
 
 #[derive(Default)]
@@ -665,8 +666,14 @@ impl WheelRemainder {
         destination: &WheelDestination,
         modifiers: ModifiersState,
         delta: MouseScrollDelta,
+        phase: TouchPhase,
         cell_height: f32,
     ) -> i32 {
+        // A new gesture starts from a whole row, so a leftover part of the last one never turns
+        // into a surprise row.
+        if phase == TouchPhase::Started {
+            self.lines = 0.0;
+        }
         if !self
             .destination
             .as_ref()
@@ -686,6 +693,9 @@ impl WheelRemainder {
         }
         let lines = self.lines - delta;
         self.lines = lines.fract();
+        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.lines = 0.0;
+        }
         lines.trunc() as i32
     }
 }
@@ -697,21 +707,34 @@ fn wheel_accumulates_fractional_pixels_and_lines_until_the_target_changes() {
     let terminal = WheelDestination::Terminal("s1".into());
     let pixels = |y| MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, y));
     let no_mods = ModifiersState::empty();
-    assert_eq!(wheel.accumulate(&terminal, no_mods, pixels(5.0), 20.0), 0);
-    assert_eq!(wheel.accumulate(&terminal, no_mods, pixels(23.0), 20.0), -1);
+    assert_eq!(
+        wheel.accumulate(&terminal, no_mods, pixels(5.0), MOVED, 20.0),
+        0
+    );
+    assert_eq!(
+        wheel.accumulate(&terminal, no_mods, pixels(23.0), MOVED, 20.0),
+        -1
+    );
     assert_eq!(
         wheel.accumulate(
             &terminal,
             no_mods,
             MouseScrollDelta::LineDelta(0.0, 0.75),
+            MOVED,
             20.0
         ),
         -1
     );
-    assert_eq!(wheel.accumulate(&terminal, no_mods, pixels(-9.0), 20.0), 0);
-    assert_eq!(wheel.accumulate(&terminal, no_mods, pixels(-20.0), 20.0), 1);
     assert_eq!(
-        wheel.accumulate(&terminal, ModifiersState::SHIFT, pixels(-12.0), 20.0),
+        wheel.accumulate(&terminal, no_mods, pixels(-9.0), MOVED, 20.0),
+        0
+    );
+    assert_eq!(
+        wheel.accumulate(&terminal, no_mods, pixels(-20.0), MOVED, 20.0),
+        1
+    );
+    assert_eq!(
+        wheel.accumulate(&terminal, ModifiersState::SHIFT, pixels(-12.0), MOVED, 20.0),
         0
     );
     assert_eq!(
@@ -719,20 +742,91 @@ fn wheel_accumulates_fractional_pixels_and_lines_until_the_target_changes() {
             &WheelDestination::Sidebar,
             ModifiersState::SHIFT,
             pixels(-12.0),
+            MOVED,
             20.0
         ),
         0
     );
 }
 
+#[cfg(test)]
+const MOVED: TouchPhase = TouchPhase::Moved;
+
+#[cfg(test)]
+#[test]
+fn a_gesture_never_leaves_a_partial_row_for_the_next_one() {
+    let mut wheel = WheelRemainder::default();
+    let terminal = WheelDestination::Terminal("s1".into());
+    let none = ModifiersState::empty();
+    let pixels = |y| MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, y));
+    // The sign is the one the system already chose for natural scrolling or not.
+    assert_eq!(
+        wheel.accumulate(&terminal, none, pixels(-30.0), MOVED, 20.0),
+        1
+    );
+    // The leftover half row is dropped when the finger lifts or momentum ends.
+    assert_eq!(
+        wheel.accumulate(&terminal, none, pixels(0.0), TouchPhase::Ended, 20.0),
+        0
+    );
+    assert_eq!(
+        wheel.accumulate(&terminal, none, pixels(-12.0), MOVED, 20.0),
+        0
+    );
+    // A fresh gesture also starts clean.
+    assert_eq!(
+        wheel.accumulate(&terminal, none, pixels(-12.0), TouchPhase::Started, 20.0),
+        0
+    );
+    assert_eq!(
+        wheel.accumulate(&terminal, none, pixels(-12.0), MOVED, 20.0),
+        1
+    );
+    // Fast flicks keep every row.
+    assert_eq!(
+        wheel.accumulate(&terminal, none, pixels(-110.0), MOVED, 20.0),
+        5
+    );
+    assert_eq!(
+        wheel.accumulate(&terminal, none, pixels(-10.0), MOVED, 20.0),
+        1
+    );
+    // Line deltas from a notched wheel carry over fractions the same way.
+    let line = MouseScrollDelta::LineDelta(0.0, -0.5);
+    assert_eq!(wheel.accumulate(&terminal, none, line, MOVED, 20.0), 0);
+    assert_eq!(wheel.accumulate(&terminal, none, line, MOVED, 20.0), 1);
+}
+
+#[cfg(test)]
+#[test]
+fn the_settings_sheet_gets_rows_not_one_row_per_event() {
+    let mut wheel = WheelRemainder::default();
+    let none = ModifiersState::empty();
+    let pixels = |y| MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, y));
+    let mut rows = 0;
+    for _ in 0..10 {
+        rows += wheel.accumulate(&WheelDestination::Settings, none, pixels(-4.0), MOVED, 20.0);
+    }
+    assert_eq!(rows, 2);
+}
+
 impl App {
     pub(super) fn wheel(&mut self, delta: MouseScrollDelta) {
+        self.wheel_phased(delta, TouchPhase::Moved);
+    }
+
+    pub(super) fn wheel_phased(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
         if self.settings_open() {
-            let lines = match delta {
-                MouseScrollDelta::LineDelta(_, y) => y,
-                MouseScrollDelta::PixelDelta(p) => p.y as f32,
-            };
-            self.settings_wheel(lines);
+            let rows = self.wheel_remainder.accumulate(
+                &WheelDestination::Settings,
+                self.modifiers,
+                delta,
+                phase,
+                self.cell.1,
+            );
+            if rows != 0 {
+                self.settings_wheel(rows);
+            }
             return;
         }
         let point = self.logical_pointer();
@@ -742,6 +836,7 @@ impl App {
                 &WheelDestination::Card,
                 self.modifiers,
                 delta,
+                phase,
                 self.cell.1,
             );
             if lines != 0 {
@@ -770,9 +865,9 @@ impl App {
             self.wheel_remainder = WheelRemainder::default();
             return;
         };
-        let lines = self
-            .wheel_remainder
-            .accumulate(&target, self.modifiers, delta, self.cell.1);
+        let lines =
+            self.wheel_remainder
+                .accumulate(&target, self.modifiers, delta, phase, self.cell.1);
         if lines == 0 {
             return;
         }

@@ -685,7 +685,8 @@ impl App {
         self.force_dirty = true;
     }
 
-    pub(super) fn settings_wheel(&mut self, lines: f32) {
+    /// Scrolls the sheet by `rows` (positive moves toward the end, as for the terminal).
+    pub(super) fn settings_wheel(&mut self, rows: i32) {
         if !self.settings_edit_settled() {
             return;
         }
@@ -694,11 +695,7 @@ impl App {
         };
         if let Some(sheet) = &mut self.settings_sheet {
             let max = built.total.saturating_sub(built.visible.max(1));
-            if lines > 0.0 {
-                sheet.scroll = sheet.scroll.saturating_sub(1);
-            } else if lines < 0.0 {
-                sheet.scroll = (sheet.scroll + 1).min(max);
-            }
+            sheet.scroll = (sheet.scroll as i64 + i64::from(rows)).clamp(0, max as i64) as usize;
             sheet.hover = None;
         }
         self.force_dirty = true;
@@ -1093,7 +1090,7 @@ impl App {
                     self.settings_activate(Target::Section(next));
                     return;
                 }
-                self.settings_wheel(if down { -1.0 } else { 1.0 });
+                self.settings_wheel(if down { 1 } else { -1 });
             }
             WinitKey::Named(NamedKey::Backspace) => {
                 if let Some(Popup::Color { hex, .. }) = &mut sheet.popup {
