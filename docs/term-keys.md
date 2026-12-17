@@ -72,7 +72,7 @@ workspace" (leader+`,`), so the window is not bound to it.
 - `Cmd+Shift+P` (macOS) / `Ctrl+Shift+P` (other platforms): open the action palette. Every Core action, including templates and layout options, is available here.
 - In palette: type to filter, `Up`/`Down` selects, `Enter` runs or accepts a parameter, `Esc` closes.
 - Parameter prompts follow the action schema; a `confirm` parameter opens the confirmation card instead of a text box.
-- `Cmd+Shift+A` / `Ctrl+Shift+A`: open pending approvals; `Y` approves, `N` rejects, `Esc` closes.
+- `Cmd+Shift+A` / `Ctrl+Shift+A`: open pending approvals; `Y` allows (once, or the schedule; only while Allow is unlocked), `N` denies, `Tab` moves between the buttons, `Esc` sets the card aside without answering (it stays in the notification centre). The Y/N hints show only while the card has keyboard focus. A risky paste asks first: `Y` pastes, `N`/`Esc` cancels.
 - `Cmd+Shift+H` / `Ctrl+Shift+H`: find visible URLs, paths and hashes across panes; arrows select, Enter or `1`–`9` copies, `O` opens a selected web URL, `Esc` closes.
 - Pane leader: `Cmd` on macOS; `Ctrl+Shift` elsewhere.
 - Leader+`D` / `S`: split right / down; leader+`W`: close pane (confirmation prompt).
@@ -80,6 +80,7 @@ workspace" (leader+`,`), so the window is not bound to it.
 - Leader+`Z`: zoom or restore; leader+`B`: balance; leader+`R`: rotate split.
 - Leader+`P`: reopen the last closed pane.
 - Leader+`PageUp` / `PageDown`: previous / next tab; leader+`,` / `.` or `Home` / `End`: previous / next workspace.
+- Palette leader (Cmd+Shift on macOS, Ctrl+Shift elsewhere)+`Backspace`: dismiss the newest pop-up (errors stay up until dismissed; the notification centre keeps them).
 - Leader+`T`: new tab; leader+`N`: new workspace.
 - Leader+`M`: master-stack parameters; `C`: columns parameters.
 - Leader then `Q` (a separate key press, unrelated to Cmd+Q, which quits): reorder pane; `I`: move pane; `A`: reorder tab. Resize ratio / percentage are palette actions.

@@ -140,8 +140,34 @@ impl App {
         }
     }
 
+    /// Tells the person something went wrong, in words. It pops up unless toasts are off, stays
+    /// until dismissed, is announced, and is kept in the notification centre.
     pub(super) fn toast(&mut self, message: impl Into<String>) {
-        self.result = Some((message.into(), Instant::now()));
+        let message = message.into();
+        self.notify_error(&message, None);
+    }
+
+    /// A failed call: Core's message as the headline, the code behind a disclosure.
+    pub(super) fn fail(&mut self, code: &str, message: &str) {
+        let (text, detail) = super::notices::failure("", code, message);
+        self.notify_error(&text, detail);
+    }
+
+    pub(super) fn notify_error(&mut self, text: &str, detail: Option<String>) {
+        self.notices
+            .push(super::notices::Level::Error, text, detail, Instant::now());
+        if self.toast_mode != super::notices::Mode::Off {
+            self.announce(format!("Error. {text}"));
+        }
+        self.force_dirty = true;
+    }
+
+    /// A short confirmation. Shown (and fading) only when `ui.toasts` is `all`; always kept in
+    /// the notification centre.
+    pub(super) fn confirm(&mut self, message: impl Into<String>) {
+        let message = message.into();
+        self.notices
+            .push(super::notices::Level::Info, &message, None, Instant::now());
         self.force_dirty = true;
     }
 
@@ -149,7 +175,12 @@ impl App {
     pub(super) fn note_action_result(&mut self, name: &str, value: &Value) {
         if let Some(error) = value.get("error") {
             let message = error["message"].as_str().or_else(|| error.as_str());
-            self.toast(format!("{name}: {}", message.unwrap_or("failed")));
+            let (text, detail) = super::notices::failure(
+                name,
+                error["code"].as_str().unwrap_or("error"),
+                message.unwrap_or("That did not work"),
+            );
+            self.notify_error(&text, detail);
         } else {
             self.after_action(name, value);
         }
@@ -180,7 +211,7 @@ impl App {
                 .as_array()
                 .and_then(|all| all.iter().find(|w| w["id"] == id))
                 .and_then(|w| w["name"].as_str());
-            self.toast(match closed {
+            self.confirm(match closed {
                 Some(name) => format!("Closed workspace {name}; reopen is unavailable"),
                 None => "Closed the emptied workspace; reopen is unavailable".to_owned(),
             });
@@ -239,12 +270,12 @@ impl App {
             ),
             Command::ClosePane => self.confirm_focused_pane_close(),
             Command::JumpToAttention => match self.rt.call("attention.jump", json!({})) {
-                Ok(v) if v["jumped"] == false => self.toast("No agent is waiting for you"),
+                Ok(v) if v["jumped"] == false => self.confirm("No agent is waiting for you"),
                 Ok(_) => {
                     self.refresh_layout();
                     self.force_dirty = true;
                 }
-                Err(e) => self.toast(format!("{}: {}", e.code, e.message)),
+                Err(e) => self.fail(&e.code, &e.message),
             },
             Command::ToggleSidebar => self.toggle_panel("sidebar"),
             Command::ToggleChanges => self.toggle_panel("changes"),
@@ -274,9 +305,9 @@ impl App {
                     Ok(v) => {
                         // The setting is shared; reload it here without waiting for the event.
                         self.settings();
-                        self.toast(format!("Font size {}", v["size"]));
+                        self.confirm(format!("Font size {}", v["size"]));
                     }
-                    Err(e) => self.toast(format!("{}: {}", e.code, e.message)),
+                    Err(e) => self.fail(&e.code, &e.message),
                 }
             }
             Command::Find => self.open_find(),
@@ -285,13 +316,13 @@ impl App {
                 Ok(v) => {
                     let on = v["broadcast"] == true;
                     self.refresh_layout();
-                    self.toast(if on {
+                    self.confirm(if on {
                         "Broadcast on · typing goes to every pane of this tab"
                     } else {
                         "Broadcast off"
                     });
                 }
-                Err(e) => self.toast(format!("{}: {}", e.code, e.message)),
+                Err(e) => self.fail(&e.code, &e.message),
             },
             Command::ScrollLines(n) => self.scroll(session, json!({"lines":n})),
             Command::ScrollPages(n) => self.scroll(session, json!({"pages":n})),
@@ -308,7 +339,7 @@ impl App {
                         "session.prompt_jump",
                         json!({"session":session,"direction":direction}),
                     ) {
-                        self.toast(format!("{}: {}", e.code, e.message));
+                        self.fail(&e.code, &e.message);
                     }
                 }
             }
@@ -489,10 +520,7 @@ impl App {
             )
         {
             self.pending_link = None;
-            self.result = Some((
-                "Link changed under the pointer; not opened".to_owned(),
-                Instant::now(),
-            ));
+            self.toast("Link changed under the pointer; not opened");
         }
         if pane_move_gesture(cfg!(target_os = "macos"), mods_of(self.modifiers)) {
             self.pane_drag = Some(pane_id);

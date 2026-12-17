@@ -27,9 +27,10 @@ fn font_setting(app: &App) -> i64 {
 }
 
 fn toast_text(app: &App) -> String {
-    app.result
-        .as_ref()
-        .map(|(m, _)| m.clone())
+    app.notices
+        .recent()
+        .next()
+        .map(|n| n.text.clone())
         .unwrap_or_default()
 }
 
@@ -143,7 +144,7 @@ fn reopen_with_nothing_closed_reports_it() {
     let (mut app, _) = app_with_real_tabs(1);
     app.run_command(Command::ReopenClosed);
     assert!(
-        toast_text(&app).contains("no closed pane"),
+        toast_text(&app).to_lowercase().contains("no closed pane"),
         "{}",
         toast_text(&app)
     );
@@ -334,7 +335,7 @@ fn a_failed_action_is_toasted_and_a_successful_one_is_not() {
     app.toast("old");
     app.note_action_result("tab.close", &json!({"closed":true}));
     app.note_action_result("tab.close", &json!({"error":"plain failure"}));
-    assert_eq!(toast_text(&app), "tab.close: plain failure");
+    assert_eq!(toast_text(&app), "Plain failure.");
     assert!(app.force_dirty);
 }
 

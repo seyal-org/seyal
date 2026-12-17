@@ -32,8 +32,10 @@ mod bell;
 #[path = "panels/tests.rs"]
 mod tests;
 #[cfg(test)]
+pub(in crate::app) use self::bell::bell_title;
+#[cfg(test)]
 use self::bell::{BELL_MAX_ROWS, age_text};
-pub(in crate::app) use self::bell::{bell_layout, draw_bell};
+pub(in crate::app) use self::bell::{bell_layout, draw_bell, draw_popups};
 use self::draw::*;
 pub(super) use self::draw::{draw_right, draw_sidebar, draw_workspace_menu};
 use super::agent_ui::draw_dot;
@@ -1270,6 +1272,12 @@ fn run_text(secs: u64) -> String {
 
 const A11Y_ACTIVITY: u64 = 0x7000_4000;
 const A11Y_RIGHT: u64 = 0x7000_8000;
+
+/// The one rule for "needs you": agents waiting, requests nobody answered, errors not cleared.
+/// The bell's badge and the centre's header both use it.
+pub(super) fn needs_you_count(agents: usize, requests: usize, errors: usize) -> usize {
+    agents + requests + errors
+}
 
 /// A panel as a screen reader sees it: a named list of rows, one of them selected.
 pub(super) struct AccessiblePanel {

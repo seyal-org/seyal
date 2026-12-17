@@ -55,6 +55,8 @@ pub(crate) fn start(rt: Arc<Runtime>, windows: Arc<Windows>, sink: Sink) {
                     std::thread::sleep(Duration::from_millis(500));
                     continue;
                 };
+                // Read once per poll, not per event: `ui.toasts = off` means nothing interrupts.
+                let quiet = !events.is_empty() && toasts_off(&rt);
                 for e in events {
                     after = after.max(e["seq"].as_u64().unwrap_or(0));
                     if e["kind"] != "agent.state" {
@@ -74,7 +76,7 @@ pub(crate) fn start(rt: Arc<Runtime>, windows: Arc<Windows>, sink: Sink) {
                     let source = agent["source"].as_str().unwrap_or("unknown");
                     let previous = states.insert(name.clone(), state.clone());
                     let watched = windows.watching(agent["session"].as_str());
-                    if should_notify(previous.as_deref(), &state, watched) {
+                    if !quiet && should_notify(previous.as_deref(), &state, watched) {
                         sink(
                             &format!("Agent {name}"),
                             &crate::app::agent_ui::notification_body(
@@ -90,6 +92,12 @@ pub(crate) fn start(rt: Arc<Runtime>, windows: Arc<Windows>, sink: Sink) {
     {
         eprintln!("notifications unavailable: {error}");
     }
+}
+
+/// Whether `ui.toasts` is `off`: the one rule both the service and the window obey.
+fn toasts_off(rt: &Arc<Runtime>) -> bool {
+    rt.call("settings.get", json!({"key": "ui.toasts"}))
+        .is_ok_and(|v| v["value"] == "off")
 }
 
 /// Shows a notification and waits (briefly) for it to be handed over, for a window that is about
@@ -203,6 +211,13 @@ mod tests {
         report("working");
         report("blocked");
         assert!(wait_for(2), "unwatched agent");
+        // With ui.toasts off nothing interrupts, the system notification included.
+        rt.call("settings.set", json!({"key":"ui.toasts","value":"off"}))
+            .unwrap();
+        report("working");
+        report("blocked");
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(seen.lock().unwrap().len(), 2, "quiet with toasts off");
     }
 
     #[test]

@@ -371,6 +371,10 @@ impl GpuPainter {
         super::approval::note_measured_em(
             ui_gpu::widest_ascii_em(&mut font_system, ui_family.as_deref()).0,
         );
+        super::approval::note_glyph_ems(&ui_gpu::ascii_em_table(
+            &mut font_system,
+            ui_family.as_deref(),
+        ));
         let ui = UiRenderer::new(&device, format, &pipeline_layout, ui_family);
         let images = ImagePainter::new(&device, format, &bind_layout, TEXTURE_CACHE_BYTES);
         Self {

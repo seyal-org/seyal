@@ -239,35 +239,48 @@ fn the_attention_popover_shows_each_kind_of_request() {
     assert!(has(&drawn(&app, 900.0, 600.0), "No pending requests"));
 
     app.pending_requests = vec![json!({"id":"r1","kind":"pick","title":"Choose one",
-        "detail":"which branch","options":["main","dev"]})];
+        "detail":"which branch","options":["m","d"],
+        "items":[{"id":"m","label":"main"},{"id":"d","label":"dev"}]})];
     app.selected = 1;
     let texts = drawn(&app, 900.0, 600.0);
     for want in [
-        "Pending Request",
+        "CHOOSE ONE",
         "Choose one",
         "which branch",
         "main",
         "dev",
+        "Not now",
+        "Choose",
     ] {
         assert!(has(&texts, want), "{want} missing from {texts:?}");
     }
+    assert!(!has(&texts, "m"), "ids are not shown");
 
     app.pending_requests = vec![json!({"id":"r2","kind":"prompt","title":"Name it","detail":"d"})];
     app.attention_query = "typed-answer".into();
     assert!(has(&drawn(&app, 900.0, 600.0), "typed-answer"));
 
+    let review = json!({"version":1,"action":"pane.close","asked_by":{"kind":"pane","pane":"p1","label":"builder"},
+        "targets":[{"kind":"pane","id":"p1","label":"api"}],"params":"{}","approve_via":null,
+        "risk":"high","effect":"destroy","summary":"Close a pane","consequence":"Closes or deletes something.","flags":[]});
     app.pending_requests = vec![json!({"id":"r3","kind":"approve","title":"Run tool",
-        "detail":"first line\nsecond line"})];
+        "detail":"first line\nsecond line","review":review})];
     let texts = drawn(&app, 900.0, 600.0);
     for want in [
-        "Approval Required",
-        "Run tool",
+        "APPROVAL NEEDED",
+        "Close a pane?",
+        "builder",
         "first line",
         "second line",
-        "Y   Approve",
-        "N   Deny",
+        "Don't allow",
+        "Allow once",
+        "Open pane",
+        "High",
     ] {
-        assert!(has(&texts, want), "{want} missing from {texts:?}");
+        assert!(
+            texts.iter().any(|t| t.contains(want)),
+            "{want} missing from {texts:?}"
+        );
     }
     // Drawing the request in full records it as shown, which starts the approval wait.
     assert_eq!(
@@ -280,18 +293,39 @@ fn the_attention_popover_shows_each_kind_of_request() {
 }
 
 #[test]
-fn an_approval_too_large_for_the_window_is_refused_not_approvable() {
+fn an_approval_too_large_for_the_window_scrolls_and_waits_for_the_end() {
     let mut app = bare_app();
     app.overlay = Overlay::Attention;
     let detail = "x".repeat(20_000);
-    app.pending_requests = vec![json!({"id":"big","kind":"approve","title":"Big","detail":detail})];
+    let review = json!({"version":1,"action":"pane.close","asked_by":{"kind":"unknown"},"targets":[],
+        "params":"{}","approve_via":null,"risk":"high","effect":"destroy","summary":"Close a pane",
+        "consequence":"c","flags":[]});
+    app.pending_requests =
+        vec![json!({"id":"big","kind":"approve","title":"Big","detail":detail,"review":review})];
     let texts = drawn(&app, 900.0, 600.0);
-    assert!(has(&texts, "Request too long to review here"));
-    assert!(has(&texts, "N   Deny"));
-    assert!(!has(&texts, "Y   Approve"));
-    assert!(app.drawn_approval.borrow().is_none());
-    assert!(!approval_review(&json!({"title":"Big","detail":detail}), 900.0, 600.0).reviewable);
-    assert!(approval_review(&json!({"title":"ok","detail":"fine"}), 900.0, 600.0).reviewable);
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("Scroll or press Page Down"))
+    );
+    assert!(texts.iter().any(|t| t.starts_with("Don't allow")));
+    // The Allow button is drawn but disabled until the end has been in view: not answerable.
+    let request = app.pending_requests[0].clone();
+    let (_, laid) = app.lay_out_card(&request, 900.0, 600.0);
+    assert!(laid.reviewable && !laid.allow && laid.scroll_max > 0.0);
+    // Scrolling to the end (as Page Down does) unlocks it.
+    for _ in 0..40 {
+        app.scroll_card_in(200.0, 900.0, 600.0);
+    }
+    let (_, laid) = app.lay_out_card(&request, 900.0, 600.0);
+    assert!(laid.at_end && laid.allow && app.card_seen_end);
+    // A window too small for any of it refuses.
+    let texts = drawn(&app, 900.0, 200.0);
+    assert!(has(
+        &texts,
+        "This request is too long to review in this window."
+    ));
+    assert!(!texts.iter().any(|t| t.starts_with("Allow")));
 }
 
 #[test]

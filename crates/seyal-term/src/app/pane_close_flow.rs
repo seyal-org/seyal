@@ -53,12 +53,8 @@ impl App {
         let Some((toast, asked_at)) = self.pending_undo.take() else {
             return;
         };
-        // `ui.toasts` may not exist yet in this build: absent means toasts are on.
-        let off = self
-            .rt
-            .call("settings.get", json!({"key":"ui.toasts"}))
-            .is_ok_and(|v| v["value"] == "off");
-        if ok && !off && toast.secs > 0 {
+        // With `ui.toasts` off there is no undo toast; leader+P still reopens within Core's window.
+        if ok && self.toast_mode != notices::Mode::Off && toast.secs > 0 {
             self.undo_toast = Some(pane_close::UndoToast::new(toast, asked_at));
             self.force_dirty = true;
         }

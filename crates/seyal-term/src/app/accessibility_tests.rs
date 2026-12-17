@@ -1,4 +1,5 @@
 use super::*;
+use accesskit::Toggled;
 
 fn accessible_test_pane(screen: Screen) -> AccessiblePane {
     AccessiblePane {
@@ -253,7 +254,9 @@ fn text_from_programs_reaches_the_reader_with_no_raw_bidi_zero_width_or_control_
         1.0,
         AccessibleOverlay::Attention {
             approval_text: hostile,
-            approvable: true,
+            controls: &[],
+            focus: super::request_layout::Target::Deny,
+            question: false,
             focused: false,
         },
         hostile,
@@ -651,4 +654,89 @@ fn a_form_exposes_a_name_role_and_state_for_every_control() {
         .find(|n| n.label() == Some("Start"))
         .unwrap();
     assert!(run.is_disabled());
+}
+
+/// Each id base has its own range, so no two kinds of node can share an id. Add new bases here.
+#[test]
+fn every_accessibility_id_base_is_distinct_and_leaves_room_for_its_rows() {
+    // (name, base, rows it can use)
+    let bases: &[(&str, u64, u64)] = &[
+        ("tabs", A11Y_TABS, 0x4000),
+        ("sidebar menu", A11Y_SIDEBAR_MENU_FIRST, 0x1_0000),
+        ("navigation", A11Y_NAVIGATION, 0x100_0000),
+        ("card", A11Y_CARD, 4096),
+        ("settings", A11Y_SETTINGS_FIRST, 0x20_0000),
+        ("popups", A11Y_POPUPS, 16),
+        ("confirmation body", A11Y_CONFIRM_BODY, 0x1000),
+        ("palette form", A11Y_FORM, 0x1_0000),
+    ];
+    for (i, (a, base_a, room_a)) in bases.iter().enumerate() {
+        for (b, base_b, room_b) in &bases[i + 1..] {
+            assert!(
+                base_a + room_a <= *base_b || base_b + room_b <= *base_a,
+                "{a} ({base_a:#x}..+{room_a:#x}) overlaps {b} ({base_b:#x}..+{room_b:#x})"
+            );
+        }
+    }
+    let mut starts: Vec<u64> = bases.iter().map(|(_, b, _)| *b).collect();
+    starts.sort_unstable();
+    starts.dedup();
+    assert_eq!(starts.len(), bases.len(), "two bases are equal");
+}
+
+#[test]
+fn radio_and_check_controls_can_be_pressed_and_say_whether_they_are_on() {
+    use super::request_layout::{Control, ControlKind, Target};
+    let control = |kind, target, checked, enabled| Control {
+        target,
+        kind,
+        label: "x".into(),
+        value: None,
+        checked,
+        enabled,
+    };
+    let controls = [
+        control(ControlKind::Radio, Target::Option(0), true, true),
+        control(ControlKind::Check, Target::Option(1), false, true),
+        control(ControlKind::Check, Target::Option(2), false, false),
+        control(ControlKind::Text, Target::Send, false, true),
+    ];
+    let update = accessibility_tree(
+        &mut AccessibilityIds::default(),
+        &[],
+        "",
+        1.0,
+        AccessibleOverlay::Attention {
+            approval_text: "pick",
+            controls: &controls,
+            focus: Target::Option(0),
+            question: true,
+            focused: true,
+        },
+        "",
+        AccessibleLists {
+            panels: &[],
+            tabs: &[],
+        },
+    );
+    let node = |role| {
+        update
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.role() == role)
+            .map(|(_, n)| n)
+            .collect::<Vec<_>>()
+    };
+    let radios = node(Role::RadioButton);
+    assert!(radios[0].supports_action(Action::Click), "Click selects it");
+    assert_eq!(radios[0].toggled(), Some(Toggled::True));
+    let checks = node(Role::CheckBox);
+    // AccessKit has no separate Toggle action: Click on a check box toggles it.
+    assert!(checks[0].supports_action(Action::Click));
+    assert_eq!(checks[0].toggled(), Some(Toggled::False));
+    assert!(
+        !checks[1].supports_action(Action::Click) && checks[1].is_disabled(),
+        "a disabled one cannot be pressed"
+    );
+    assert!(!node(Role::TextInput)[0].supports_action(Action::Click));
 }

@@ -8,6 +8,11 @@ impl App {
         if self.overlay == Overlay::Palette {
             self.palette_closed();
         }
+        // Another overlay replacing the paste prompt is a Cancel: a later Y must not paste.
+        if self.overlay == Overlay::Paste && next != Overlay::Paste {
+            self.pending_paste = None;
+            self.paste_summary = None;
+        }
         if next == Overlay::None {
             *self.drawn_approval.borrow_mut() = None;
             self.attention_focused = false;
@@ -34,7 +39,12 @@ impl App {
     /// A click on a link in output: web links open, file links are only ever revealed, and the
     /// outcome is shown (see `links.rs`).
     pub(super) fn activate_link(&mut self, url: &str) {
-        self.result = Some((super::links::activate(url), Instant::now()));
+        let outcome = super::links::activate(url);
+        if outcome.done {
+            self.confirm(outcome.text);
+        } else {
+            self.toast(outcome.text);
+        }
         self.force_dirty = true;
     }
     /// Creates and focuses a workspace with the first available default name.
@@ -562,7 +572,7 @@ impl App {
         };
         if self.query.trim().is_empty() {
             if !field.optional {
-                self.result = Some((format!("{} is required", field.name), Instant::now()));
+                self.toast(format!("{} is required", field.name));
                 return;
             }
         } else {

@@ -128,6 +128,90 @@ impl App {
         }
     }
 
+    /// A key while the paste prompt is up. Y pastes; Enter does what the focused button says (Cancel
+    /// is focused first); Tab and the arrows move focus; modifier keys alone do nothing; any other
+    /// key cancels, so a stray key never pastes.
+    pub(super) fn paste_key(&mut self, key: &WinitKey) {
+        use super::request_layout::Target;
+        let finish = |app: &mut Self, accept: bool| app.paste_finish(accept);
+        match key {
+            WinitKey::Named(
+                NamedKey::Shift
+                | NamedKey::Control
+                | NamedKey::Alt
+                | NamedKey::Super
+                | NamedKey::Meta
+                | NamedKey::CapsLock
+                | NamedKey::Fn,
+            ) => {}
+            WinitKey::Named(
+                NamedKey::Tab
+                | NamedKey::ArrowLeft
+                | NamedKey::ArrowRight
+                | NamedKey::ArrowUp
+                | NamedKey::ArrowDown,
+            ) => {
+                self.paste_focus = if self.paste_focus == Target::Send {
+                    Target::NotNow
+                } else {
+                    Target::Send
+                };
+            }
+            WinitKey::Named(NamedKey::Enter) => {
+                let accept = self.paste_focus == Target::Send;
+                finish(self, accept);
+            }
+            WinitKey::Character(c) if c.eq_ignore_ascii_case("y") => finish(self, true),
+            _ => finish(self, false),
+        }
+    }
+
+    /// A press while the paste prompt is up.
+    pub(super) fn paste_click(&mut self) {
+        use super::request_layout::{Target, hit_at};
+        let Some(summary) = &self.paste_summary else {
+            return;
+        };
+        let [_, _, w, h] = self.geometry().viewport;
+        let laid = super::paste_card::lay_out(summary, self.paste_focus, (w, h));
+        match hit_at(&laid, self.logical_pointer()) {
+            Some(Target::Send) => self.paste_finish(true),
+            Some(Target::NotNow) => self.paste_finish(false),
+            _ => {}
+        }
+        self.force_dirty = true;
+        self.sync();
+    }
+
+    /// Ends the paste prompt: pastes when `accept`, otherwise drops the text.
+    pub(super) fn paste_finish(&mut self, accept: bool) {
+        self.paste_summary = None;
+        let pending = self.pending_paste.take();
+        self.set_overlay(Overlay::None);
+        if let Some((session, text)) = pending
+            && accept
+        {
+            self.confirm_paste(session, text);
+        }
+    }
+
+    /// The title a pane shows, for words about it.
+    pub(super) fn pane_title(&self, id: &str) -> String {
+        self.last_layout["model"]["panes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|p| p["id"] == id)
+            .and_then(|p| {
+                p["title_override"]
+                    .as_str()
+                    .filter(|t| !t.is_empty())
+                    .or_else(|| p["title"].as_str().filter(|t| !t.is_empty()))
+            })
+            .unwrap_or("this terminal")
+            .to_owned()
+    }
+
     fn confirm_paste(&mut self, session: String, text: String) {
         if let (Some(worker), Some(proxy)) = (&self.input_dispatch, self.proxy.clone()) {
             if worker.submit(move |worker| {
@@ -167,8 +251,23 @@ impl App {
         match result {
             Ok(value) if value["needs_confirm"] == true => {
                 if let Some(text) = text {
+                    let reasons: Vec<String> = value["reasons"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|r| r.as_str().map(str::to_owned))
+                        .collect();
+                    let pane = self.pane_title(&self.focused.clone());
+                    let summary = super::paste_card::summarize(&text, &reasons, &pane);
+                    self.announce(format!(
+                        "Paste needs a check. {}",
+                        super::paste_card::title(&summary)
+                    ));
+                    self.paste_summary = Some(summary);
+                    self.paste_focus = super::request_layout::Target::NotNow;
                     self.pending_paste = Some((session, text));
-                    self.toast("Paste contains control characters or multiple lines. Y to paste, Esc to cancel.");
+                    // A persistent prompt, not a toast: it stays until answered.
+                    self.set_overlay(Overlay::Paste);
                 }
                 // Only accept an answer typed after the confirmation is visible.
                 false
@@ -348,6 +447,9 @@ impl App {
     /// a `winit::event::KeyEvent` has a platform-private field and cannot be built outside winit.
     pub(super) fn handle_key(&mut self, input: &KeyInput) {
         let key = input.logical.clone();
+        if self.overlay == Overlay::None {
+            self.last_typed_at = Some(Instant::now());
+        }
         if self.popover_transition.is_some_and(|(started, opening)| {
             !opening && started.elapsed() < Duration::from_millis(150)
         }) {
@@ -459,6 +561,19 @@ impl App {
             self.sync();
             return;
         }
+        // Dismiss the newest pop-up from the keyboard (Esc belongs to the terminal here): the
+        // palette leader with Backspace, a chord nothing else uses on any platform. With no pop-up
+        // up, the chord goes on to whatever else wants it.
+        if palette_leader
+            && self.overlay == Overlay::None
+            && matches!(key, WinitKey::Named(NamedKey::Backspace))
+            && let Some(popup) = self.popup_layout().first().map(|p| p.id)
+        {
+            self.notices.dismiss_popup(popup);
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
         if palette_leader && matches!(key,WinitKey::Character(ref c) if c.eq_ignore_ascii_case("h"))
         {
             self.refresh_hint_results();
@@ -490,11 +605,8 @@ impl App {
             }
             return;
         }
-        if let Some((session, text)) = self.pending_paste.take() {
-            let accept = matches!(&key,WinitKey::Character(c) if c.eq_ignore_ascii_case("y"));
-            if accept {
-                self.confirm_paste(session, text);
-            }
+        if self.pending_paste.is_some() {
+            self.paste_key(&key);
             self.force_dirty = true;
             self.sync();
             return;
@@ -758,107 +870,13 @@ impl App {
             } else {
                 self.palette_list_key(&key, leader);
             }
-            if self.overlay == Overlay::None && self.eligible_request().is_some() {
-                self.set_overlay(Overlay::Attention);
-            }
+            self.open_attention_if_allowed();
             self.force_dirty = true;
             self.sync();
             return;
         }
         if self.overlay == Overlay::Attention && self.attention_focused {
-            if let Some(request) = self.eligible_request().cloned() {
-                let id = request["id"].as_str().unwrap_or("").to_owned();
-                match request["kind"].as_str().unwrap_or("") {
-                    "approve" => {
-                        let [_, _, w, h] = self.geometry().viewport;
-                        // Fits now, and a frame showed this very request in full.
-                        let reviewable = super::popover::approval_review(&request, w, h).reviewable
-                            && self.drawn_long_enough(&id, Instant::now());
-                        if let WinitKey::Character(ref c) = key
-                            && !input.repeat
-                            && let Some(approve) = approval_answer(
-                                c,
-                                reviewable,
-                                self.attention_focused,
-                                self.attention_shown_at,
-                                Instant::now(),
-                            )
-                        {
-                            let _ = self
-                                .rt
-                                .call("request.answer", json!({"id":id,"approve":approve}));
-                            self.drop_request(&id);
-                        }
-                    }
-                    "pick" => match key {
-                        WinitKey::Named(NamedKey::ArrowDown) => {
-                            self.selected = (self.selected + 1).min(
-                                request["options"]
-                                    .as_array()
-                                    .map_or(0, |a| a.len().saturating_sub(1)),
-                            )
-                        }
-                        WinitKey::Named(NamedKey::ArrowUp) => {
-                            self.selected = self.selected.saturating_sub(1)
-                        }
-                        WinitKey::Named(NamedKey::Enter) => {
-                            if answer_enabled(
-                                input.repeat,
-                                self.attention_focused,
-                                self.attention_shown_at,
-                                Instant::now(),
-                            ) && let Some(value) = request["options"]
-                                .as_array()
-                                .and_then(|a| a.get(self.selected))
-                                .cloned()
-                            {
-                                let _ = self
-                                    .rt
-                                    .call("request.answer", json!({"id":id,"value":value}));
-                                self.drop_request(&id);
-                            }
-                        }
-                        _ => {}
-                    },
-                    "prompt" => match key {
-                        WinitKey::Named(NamedKey::Enter) => {
-                            if answer_enabled(
-                                input.repeat,
-                                self.attention_focused,
-                                self.attention_shown_at,
-                                Instant::now(),
-                            ) {
-                                let value = std::mem::take(&mut self.attention_query);
-                                let _ = self
-                                    .rt
-                                    .call("request.answer", json!({"id":id,"value":value}));
-                                self.drop_request(&id);
-                            }
-                        }
-                        WinitKey::Named(NamedKey::Backspace) => {
-                            self.attention_query.pop();
-                        }
-                        WinitKey::Character(ref text) if !leader => {
-                            self.attention_query.push_str(text)
-                        }
-                        _ => {}
-                    },
-                    _ => {}
-                }
-            }
-            if key == WinitKey::Named(NamedKey::Escape) {
-                if let Some(request) = self.eligible_request()
-                    && request["kind"] == "approve"
-                    && let Some(id) = request["id"].as_str()
-                {
-                    let id = id.to_owned();
-                    self.replace_pending(|app| {
-                        app.dismissed_approvals.insert(id);
-                    });
-                }
-                self.set_overlay(Overlay::None);
-                self.force_dirty = true;
-            }
+            self.attention_key(&key, input.repeat, leader);
             self.force_dirty = true;
             self.sync();
             return;
@@ -1227,6 +1245,7 @@ impl App {
         } else if !self.copy_mode
             && (self.overlay == Overlay::None || self.overlay == Overlay::Attention)
         {
+            self.last_typed_at = Some(Instant::now());
             for session in self.input_sessions() {
                 self.terminal_input("session.type_text", json!({"session":session,"text":t}));
             }

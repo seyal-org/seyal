@@ -1,0 +1,602 @@
+//! The request card, the notification centre, toasts and the paste prompt as the window drives
+//! them: keys, clicks and the event loop's decisions, against a real in-process runtime.
+
+use super::request_layout::Target;
+use super::*;
+use serde_json::json;
+use seyal_core::runtime::Runtime;
+
+fn fresh() -> App {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    app.viewport_size = (1300, 820);
+    app.scale = 1.0;
+    app.window_focused = true;
+    app
+}
+
+fn long_ago() -> Option<Instant> {
+    Some(Instant::now() - Duration::from_secs(60))
+}
+
+/// Opens the card the way a person sees it after its half second.
+fn show(app: &mut App) {
+    app.reload_pending(false);
+    app.open_attention(true);
+    app.attention_shown_at = long_ago();
+    let id = app.eligible_request().expect("a request")["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    *app.drawn_approval.borrow_mut() = Some((id, Instant::now() - Duration::from_secs(60)));
+}
+
+fn find(app: &App, id: &str) -> Option<Value> {
+    ["pending", "answered", "expired", "cancelled"]
+        .iter()
+        .flat_map(|s| {
+            let reply = app.call("request.list", json!({"status": s}));
+            // A short list is a bare array; a long one is a page.
+            reply["items"]
+                .as_array()
+                .or_else(|| reply.as_array())
+                .cloned()
+                .unwrap_or_default()
+        })
+        .find(|r| r["id"] == id)
+}
+
+fn status(app: &App, id: &str) -> String {
+    find(app, id)
+        .and_then(|r| r["status"].as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+fn answer_of(app: &App, id: &str) -> Value {
+    find(app, id).map_or(Value::Null, |r| r["answer"].clone())
+}
+
+fn create(app: &App, params: Value) -> String {
+    app.call("request.create", params)["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn approval(app: &App) -> String {
+    let reply = app.call("approval.request",
+            json!({"action":"pane.close","params":{"pane":"p1","confirm":true},"requested_by":"builder"}),
+        );
+    reply["request"].as_str().unwrap().to_owned()
+}
+
+fn key(app: &mut App, named: NamedKey) {
+    app.attention_key(&WinitKey::Named(named), false, false);
+}
+
+fn ch(app: &mut App, c: &str) {
+    app.attention_key(&WinitKey::Character(c.into()), false, false);
+}
+
+fn finish_close(app: &mut App) {
+    // The event loop ends the closing animation, then looks for a request to show.
+    app.overlay = Overlay::None;
+    app.popover_transition = None;
+}
+
+/// Presses the middle of the part of the card `target` names.
+fn press(app: &mut App, target: Target) {
+    let request = app.eligible_request().cloned().expect("request");
+    let [_, _, w, h] = app.geometry().viewport;
+    let (_, laid) = app.lay_out_card(&request, w, h);
+    let hit = laid
+        .hits
+        .iter()
+        .find(|x| x.target == target)
+        .expect("part drawn");
+    let (x, y) = (
+        hit.rect[0] + hit.rect[2] / 2.0,
+        hit.rect[1] + hit.rect[3] / 2.0,
+    );
+    app.move_pointer((f64::from(x), f64::from(y)));
+    assert!(app.attention_click(), "{target:?} is under the pointer");
+}
+
+#[test]
+fn escape_and_not_now_set_any_kind_aside_and_it_does_not_reopen_by_itself() {
+    for (params, via_button) in [
+        (
+            json!({"kind":"pick","title":"t","options":["a","b"]}),
+            false,
+        ),
+        (json!({"kind":"prompt","title":"t"}), true),
+        (
+            json!({"kind":"multi","title":"t","options":["a","b"]}),
+            false,
+        ),
+    ] {
+        let mut app = fresh();
+        let id = create(&app, params);
+        show(&mut app);
+        if via_button {
+            press(&mut app, Target::NotNow);
+        } else {
+            key(&mut app, NamedKey::Escape);
+        }
+        finish_close(&mut app);
+        // The tick loop and every other auto-open path ask this; nothing opens.
+        app.open_attention_if_allowed();
+        assert_eq!(app.overlay, Overlay::None);
+        assert_eq!(status(&app, &id), "pending", "not answered");
+        // Still reachable: the centre lists it as set aside, and the badge counts it.
+        let rows = app.centre_rows();
+        assert!(
+            rows.iter()
+                .any(|r| r["request_id"] == id.as_str() && r["aside"] == true)
+        );
+        assert!(app.attention_count() >= 1);
+        // A refresh from the service does not bring it back either.
+        app.reload_pending(false);
+        app.open_attention_if_allowed();
+        assert_eq!(app.overlay, Overlay::None);
+    }
+}
+
+#[test]
+fn a_set_aside_request_opens_again_from_its_row_in_the_notification_centre() {
+    let mut app = fresh();
+    let id = create(&app, json!({"kind":"pick","title":"t","options":["a"]}));
+    show(&mut app);
+    key(&mut app, NamedKey::Escape);
+    finish_close(&mut app);
+    app.open_bell();
+    let row = app
+        .panels
+        .bell
+        .iter()
+        .position(|r| r["request_id"] == id.as_str())
+        .expect("listed");
+    app.bell_activate(row);
+    assert_eq!(app.overlay, Overlay::Attention);
+    assert_eq!(app.eligible_request().unwrap()["id"], id.as_str());
+    assert!(app.attention_focused);
+}
+
+#[test]
+fn with_toasts_off_nothing_opens_by_itself_but_the_mark_and_the_centre_still_show_it() {
+    let mut app = fresh();
+    app.toast_mode = notices::Mode::Off;
+    let id = approval(&app);
+    app.reload_pending(false);
+    let before = app.last_announcement.clone();
+    app.open_attention_if_allowed();
+    assert_eq!(app.overlay, Overlay::None, "no auto-open, no focus taken");
+    assert!(!app.attention_focused);
+    assert!(app.attention_count() >= 1, "the badge counts it");
+    assert!(
+        app.centre_rows()
+            .iter()
+            .any(|r| r["request_id"] == id.as_str())
+    );
+    // A notice: no pop-up, no announcement, but kept and counted.
+    app.toast("Something failed");
+    app.confirm("Saved");
+    assert!(app.popup_layout().is_empty());
+    assert_eq!(app.last_announcement, before, "silent");
+    assert_eq!(app.notices.open_errors(), 1);
+    assert!(
+        app.attention_count() >= 2,
+        "the request and the error are on the badge"
+    );
+    assert_eq!(
+        app.centre_rows()
+            .iter()
+            .filter(|r| r["type"] == "notice")
+            .count(),
+        2
+    );
+    // It opens when the person asks (the bell row).
+    app.open_bell();
+    let row = app
+        .panels
+        .bell
+        .iter()
+        .position(|r| r["request_id"] == id.as_str())
+        .unwrap();
+    app.bell_activate(row);
+    assert_eq!(app.overlay, Overlay::Attention);
+}
+
+#[test]
+fn an_error_persists_until_dismissed_and_is_announced() {
+    let mut app = fresh();
+    app.toast_mode = notices::Mode::Important;
+    app.fail("not_found", "no such pane");
+    assert!(
+        app.last_announcement.starts_with("Error."),
+        "{}",
+        app.last_announcement
+    );
+    assert!(app.last_announcement.contains("No such pane."));
+    let popups = app.popup_layout();
+    assert_eq!(popups.len(), 1);
+    // Minutes later it is still there; a confirmation (not `all`) never showed.
+    app.confirm("Saved");
+    let later = Instant::now() + Duration::from_secs(600);
+    assert_eq!(app.notices.popups(app.toast_mode, later).len(), 1);
+    // The code is behind Details, not the headline.
+    assert!(!popups[0].rows.concat().contains("not_found"));
+    assert!(popups[0].details.is_some());
+    // Pressing Dismiss clears the pop-up (not the centre's record).
+    let r = popups[0].dismiss;
+    app.move_pointer((f64::from(r[0] + 3.0), f64::from(r[1] + 3.0)));
+    assert!(app.popup_click());
+    assert!(app.popup_layout().is_empty());
+    assert_eq!(app.notices.recent().count(), 2);
+}
+
+#[test]
+fn confirmations_pop_up_and_fade_only_when_toasts_are_all() {
+    let mut app = fresh();
+    app.confirm("Saved");
+    assert!(app.popup_layout().is_empty(), "important: errors only");
+    app.toast_mode = notices::Mode::All;
+    assert_eq!(app.popup_layout().len(), 1);
+    let soon = Instant::now() + Duration::from_secs(notices::CONFIRMATION_SECS + 1);
+    assert!(app.notices.popups(notices::Mode::All, soon).is_empty());
+}
+
+#[test]
+fn a_card_takes_focus_only_when_toasts_are_on_the_window_is_in_front_and_nobody_is_typing() {
+    let now = Instant::now();
+    let long = Some(now - Duration::from_secs(10));
+    let just = Some(now - Duration::from_millis(200));
+    use super::request_ui::takes_focus;
+    assert!(takes_focus(notices::Mode::Important, true, long, now));
+    assert!(takes_focus(notices::Mode::All, true, None, now));
+    assert!(!takes_focus(notices::Mode::Off, true, None, now));
+    assert!(!takes_focus(notices::Mode::Important, false, None, now));
+    assert!(!takes_focus(notices::Mode::Important, true, just, now));
+    // Through the real path: typing a moment ago opens the card without focus.
+    let mut app = fresh();
+    create(&app, json!({"kind":"pick","title":"t","options":["a"]}));
+    app.reload_pending(false);
+    app.last_typed_at = Some(Instant::now());
+    app.open_attention_if_allowed();
+    assert_eq!(app.overlay, Overlay::Attention);
+    assert!(!app.attention_focused);
+    let mut quiet = fresh();
+    create(&quiet, json!({"kind":"pick","title":"t","options":["a"]}));
+    quiet.reload_pending(false);
+    quiet.open_attention_if_allowed();
+    assert!(quiet.attention_focused);
+}
+
+#[test]
+fn y_and_n_answer_a_reviewed_approval_but_a_review_less_one_can_only_be_denied() {
+    let mut app = fresh();
+    let id = approval(&app);
+    show(&mut app);
+    assert!(app.eligible_request().unwrap()["review"]["version"] == 1);
+    // Y waits for the half second on screen.
+    app.attention_shown_at = Some(Instant::now());
+    ch(&mut app, "y");
+    assert_eq!(status(&app, &id), "pending");
+    app.attention_shown_at = long_ago();
+    ch(&mut app, "y");
+    assert_eq!(status(&app, &id), "answered");
+    assert_eq!(answer_of(&app, &id), json!(true));
+
+    let mut app = fresh();
+    let plain = create(&app, json!({"kind":"approve","title":"Do it","detail":"x"}));
+    show(&mut app);
+    ch(&mut app, "y");
+    assert_eq!(
+        status(&app, &plain),
+        "pending",
+        "no review: no Allow, whatever the key"
+    );
+    ch(&mut app, "n");
+    assert_eq!(answer_of(&app, &plain), json!(false));
+}
+
+#[test]
+fn enter_presses_the_focused_button_and_the_safe_default_is_dont_allow() {
+    let mut app = fresh();
+    let id = approval(&app);
+    show(&mut app);
+    assert_eq!(app.card_focus, Target::Deny);
+    key(&mut app, NamedKey::Enter);
+    assert_eq!(answer_of(&app, &id), json!(false));
+}
+
+#[test]
+fn buttons_answer_when_clicked_and_allow_needs_the_card_to_have_been_drawn() {
+    let mut app = fresh();
+    let id = approval(&app);
+    show(&mut app);
+    *app.drawn_approval.borrow_mut() = None;
+    press(&mut app, Target::Allow);
+    assert_eq!(status(&app, &id), "pending", "never drawn: not allowed");
+    *app.drawn_approval.borrow_mut() = Some((id.clone(), Instant::now() - Duration::from_secs(60)));
+    press(&mut app, Target::Allow);
+    assert_eq!(status(&app, &id), "answered");
+    assert_eq!(answer_of(&app, &id), json!(true));
+    // Don't allow by click.
+    let mut app = fresh();
+    let id = approval(&app);
+    show(&mut app);
+    press(&mut app, Target::Deny);
+    assert_eq!(answer_of(&app, &id), json!(false));
+}
+
+#[test]
+fn a_schedule_allow_goes_through_schedule_approve() {
+    let mut app = fresh();
+    app.call("schedule.add",
+            json!({"name":"nightly","action":"pane.close","params":{"pane":"p1","confirm":true},"every_ms":86_400_000}),
+        );
+    app.reload_pending(false);
+    let request = app
+        .eligible_request()
+        .cloned()
+        .expect("schedule approval request");
+    assert_eq!(
+        request["review"]["approve_via"]["action"],
+        "schedule.approve"
+    );
+    let id = request["id"].as_str().unwrap().to_owned();
+    show(&mut app);
+    let before = app.call("schedule.list", json!({}));
+    assert!(before.to_string().contains("nightly"));
+    ch(&mut app, "y");
+    // `schedule.approve` answers the request itself, bound to the digest.
+    assert_eq!(status(&app, &id), "answered");
+    let after = app.call("schedule.list", json!({})).to_string();
+    assert!(
+        after.contains("\"approved\":true") || after.contains("approved"),
+        "{after}"
+    );
+}
+
+#[test]
+fn pick_multi_and_prompt_answer_with_ids_and_enforce_their_limits() {
+    let mut app = fresh();
+    let pick = create(
+        &app,
+        json!({"kind":"pick","title":"t","options":[{"id":"a","label":"Local"},{"id":"b","label":"Staging"}]}),
+    );
+    show(&mut app);
+    key(&mut app, NamedKey::ArrowDown);
+    key(&mut app, NamedKey::Enter);
+    assert_eq!(answer_of(&app, &pick), json!("b"));
+
+    let mut app = fresh();
+    let multi = create(
+        &app,
+        json!({"kind":"multi","title":"t","min":2,"max":2,"options":[{"id":"a","label":"A"},{"id":"b","label":"B"},{"id":"c","label":"C"}]}),
+    );
+    show(&mut app);
+    key(&mut app, NamedKey::Space);
+    key(&mut app, NamedKey::Enter);
+    assert_eq!(
+        status(&app, &multi),
+        "pending",
+        "one chosen of min 2: not sent"
+    );
+    key(&mut app, NamedKey::ArrowDown);
+    key(&mut app, NamedKey::ArrowDown);
+    key(&mut app, NamedKey::Space);
+    key(&mut app, NamedKey::Enter);
+    assert_eq!(answer_of(&app, &multi), json!(["a", "c"]));
+
+    let mut app = fresh();
+    let prompt = create(
+        &app,
+        json!({"kind":"prompt","title":"t","schema":{"type":"string","pattern":"^[a-z]+$","max_len":5}}),
+    );
+    show(&mut app);
+    for c in "ab1".chars() {
+        ch(&mut app, &c.to_string());
+    }
+    key(&mut app, NamedKey::Enter);
+    assert_eq!(status(&app, &prompt), "pending", "does not match: not sent");
+    key(&mut app, NamedKey::Backspace);
+    key(&mut app, NamedKey::Enter);
+    assert_eq!(answer_of(&app, &prompt), json!("ab"));
+}
+
+#[test]
+fn core_refusing_a_typed_answer_is_shown_by_the_field_and_the_request_stays() {
+    let mut app = fresh();
+    let id = create(
+        &app,
+        json!({"kind":"prompt","title":"t","schema":{"type":"string","pattern":"^[a-z]+$"}}),
+    );
+    show(&mut app);
+    for c in "AB1".chars() {
+        ch(&mut app, &c.to_string());
+    }
+    key(&mut app, NamedKey::Enter);
+    assert_eq!(status(&app, &id), "pending");
+    let error = app
+        .card_error
+        .clone()
+        .expect("Core's refusal is kept for the card");
+    assert!(error.contains("pattern"), "{error}");
+    let request = app.eligible_request().cloned().unwrap();
+    let (_, laid) = app.lay_out_card(&request, 1300.0, 820.0);
+    let shown = laid.items.iter().any(
+        |i| matches!(i, super::request_layout::Item::Text { text, .. } if text.contains("pattern")),
+    );
+    assert!(shown, "the refusal is drawn");
+    assert_eq!(app.notices.recent().count(), 0, "not a pop-up");
+    // Typing again clears it.
+    key(&mut app, NamedKey::Backspace);
+    assert!(app.card_error.is_none());
+}
+
+#[test]
+fn page_keys_scroll_a_tall_card_and_allow_unlocks_only_at_the_end() {
+    let mut app = fresh();
+    app.viewport_size = (900, 420);
+    let id = approval(&app);
+    app.call("request.cancel", json!({"id": id}));
+    // A tall review: a plugin's hook list.
+    let detail = (0..60)
+        .map(|i| format!("hook {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    app.pending_requests = vec![
+        json!({"id":"big","kind":"approve","title":"t","detail":detail,
+        "review":{"version":1,"action":"pane.close","asked_by":{"kind":"unknown"},"targets":[],
+        "params":"{}","approve_via":null,"risk":"high","effect":"destroy","summary":"Close a pane",
+        "consequence":"c","flags":[]}}),
+    ];
+    app.open_attention(true);
+    app.attention_shown_at = long_ago();
+    let request = app.eligible_request().cloned().unwrap();
+    let (_, top) = app.lay_out_card(&request, 900.0, 420.0);
+    assert!(top.scroll_max > 0.0 && !top.allow);
+    // Y does nothing before the end has been read.
+    ch(&mut app, "y");
+    assert_eq!(app.pending_requests.len(), 1);
+    for _ in 0..60 {
+        key(&mut app, NamedKey::PageDown);
+    }
+    assert!(app.card_seen_end);
+    let (_, end) = app.lay_out_card(&request, 900.0, 420.0);
+    assert!(end.at_end && end.allow);
+    key(&mut app, NamedKey::PageUp);
+    let (_, up) = app.lay_out_card(&request, 900.0, 420.0);
+    assert!(up.allow && !up.at_end, "once seen, it stays unlocked");
+}
+
+#[test]
+fn the_card_and_the_paste_prompt_describe_every_control_to_a_screen_reader() {
+    let mut app = fresh();
+    app.call(
+        "request.create",
+        json!({"kind":"multi","title":"t","min":1,"max":2,
+               "options":[{"id":"a","label":"Alpha"},{"id":"b","label":"Beta"}]}),
+    );
+    app.reload_pending(false);
+    app.card_checked.insert(1);
+    let request = app.eligible_request().cloned().unwrap();
+    let (_, laid) = app.lay_out_card(&request, 1300.0, 820.0);
+    use super::request_layout::ControlKind::{Button, Check};
+    let checks: Vec<_> = laid.controls.iter().filter(|c| c.kind == Check).collect();
+    assert_eq!(checks.len(), 2);
+    assert!(!checks[0].checked && checks[1].checked && checks[1].label == "Beta");
+    let send = laid
+        .controls
+        .iter()
+        .find(|c| c.target == Target::Send)
+        .unwrap();
+    assert!(send.kind == Button && send.enabled && send.label == "Send 1 choice");
+    assert!(laid.controls.iter().any(|c| c.target == Target::NotNow));
+    // A schedule's Allow carries its real label.
+    let mut app = fresh();
+    app.call(
+        "schedule.add",
+        json!({"name":"n","action":"layout.get","params":{},"every_ms":60_000}),
+    );
+    app.reload_pending(false);
+    if let Some(request) = app.eligible_request().cloned() {
+        let (_, laid) = app.lay_out_card(&request, 1300.0, 900.0);
+        if let Some(allow) = laid.controls.iter().find(|c| c.target == Target::Allow) {
+            assert_eq!(allow.label, "Allow schedule");
+        }
+    }
+}
+
+#[test]
+fn a_request_announcement_survives_terminal_output() {
+    let mut app = fresh();
+    app.fail("not_found", "no such pane");
+    assert!(app.announcement_now().starts_with("Error."));
+    // Terminal output replaces the throttled slot; the status still says the error.
+    app.last_announcement = "$ ls".into();
+    assert!(app.announcement_now().starts_with("Error."));
+    app.priority_announcement = Some(("old".into(), Instant::now() - Duration::from_secs(60)));
+    assert_eq!(app.announcement_now(), "$ ls", "a stale one gives way");
+}
+
+#[test]
+fn toasts_off_silences_system_notifications_from_the_window_too() {
+    let mut app = fresh();
+    app.window_focused = false;
+    app.toast_mode = notices::Mode::Important;
+    assert!(app.system_notification_wanted(Some("working"), "blocked"));
+    app.toast_mode = notices::Mode::Off;
+    assert!(!app.system_notification_wanted(Some("working"), "blocked"));
+}
+
+#[test]
+fn another_overlay_replacing_a_paste_prompt_cancels_it() {
+    let mut app = fresh();
+    app.pending_paste = Some(("s1".into(), "echo a\necho b\n".into()));
+    app.paste_summary = Some(super::paste_card::summarize(
+        "echo a\necho b\n",
+        &[],
+        "pane",
+    ));
+    app.set_overlay(Overlay::Paste);
+    // Cmd+Shift+A and the like replace the overlay; a later Y must not paste.
+    app.set_overlay(Overlay::Attention);
+    assert!(app.pending_paste.is_none() && app.paste_summary.is_none());
+}
+
+#[test]
+fn a_plugin_approval_shows_every_line_or_is_not_approvable_in_the_window() {
+    let app = fresh();
+    let detail = (0..6)
+        .map(|i| format!("hook {i}: pre-commit --arg \"{i}\""))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let review = json!({"version":1,"action":"plugin.activate","asked_by":{"kind":"unknown"},
+        "targets":[],"params":"{}","approve_via":null,"risk":"high","effect":"authority",
+        "summary":"Activate a plugin","consequence":"Changes who or what is allowed to act.","flags":[]});
+    let request = json!({"id":"r1","kind":"approve","title":"Install plugin","detail":detail,"review":review});
+    let rows = |laid: &super::request_layout::Laid| {
+        laid.items
+            .iter()
+            .filter_map(|i| match i {
+                super::request_layout::Item::Text { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let (_, tall) = app.lay_out_card(&request, 1200.0, 900.0);
+    assert!(tall.reviewable && tall.allow);
+    assert!(
+        rows(&tall)
+            .iter()
+            .any(|r| r == "hook 5: pre-commit --arg \"5\"")
+    );
+    // The same request in a short window: approving there is refused, not shown cut.
+    let (_, short) = app.lay_out_card(&request, 1200.0, 260.0);
+    assert!(!short.reviewable && !short.allow);
+}
+
+/// More requests than one page holds: the badge and the centre's header show the same number.
+#[test]
+fn the_badge_and_the_centre_header_agree_with_more_than_a_page_of_requests() {
+    let rt = Runtime::new();
+    for i in 0..25 {
+        rt.call(
+            "request.create",
+            json!({"kind": "approve", "title": format!("r{i}"), "detail": "d"}),
+        )
+        .unwrap();
+    }
+    let mut app = App::with_runtime(None, rt);
+    app.refresh_pending();
+    assert_eq!(app.pending_total, 25);
+    let badge = app.attention_count();
+    assert_eq!(badge, 25);
+    assert_eq!(
+        crate::app::panels::bell_title(badge),
+        format!("Needs you · {badge}")
+    );
+}

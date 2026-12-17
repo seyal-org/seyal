@@ -173,6 +173,7 @@ impl super::App {
             read_pending(|o| self.call("request.list", pending_query(o)), &dismissed);
         self.pending_total = total.max(items.len());
         self.pending_requests = items;
+        self.pending_read_at = std::time::Instant::now();
     }
 }
 

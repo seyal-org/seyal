@@ -247,48 +247,81 @@ pub(super) fn open_web(url: &str) -> Result<(), String> {
     run_limited(program, &args)
 }
 
+/// What a link or reveal did, for the person: `done` is a confirmation, otherwise it is a refusal
+/// or a failure. The kind is carried, not guessed from the words.
+pub(super) struct Outcome {
+    pub text: String,
+    pub done: bool,
+}
+
+impl Outcome {
+    fn done(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            done: true,
+        }
+    }
+
+    fn failed(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            done: false,
+        }
+    }
+}
+
 /// Reveals an existing configured local workspace directory.
-pub(super) fn reveal_directory(path: &Path) -> String {
+pub(super) fn reveal_directory(path: &Path) -> Outcome {
     if !path.is_absolute() || !path.is_dir() {
-        return "Workspace directory is unavailable".into();
+        return Outcome::failed("Workspace directory is unavailable");
     }
     if let Some(reason) = refuse_reveal(path) {
-        return reason.into();
+        return Outcome::failed(reason);
     }
     match reveal_plan(path, cfg!(target_os = "macos")).map(|(tool, args)| run_limited(tool, &args))
     {
-        Some(Ok(())) => "Revealed workspace directory".into(),
-        Some(Err(error)) => format!("Could not reveal workspace directory: {error}"),
-        None => "No file manager on this platform".into(),
+        Some(Ok(())) => Outcome::done("Revealed workspace directory"),
+        Some(Err(error)) => {
+            Outcome::failed(format!("Could not reveal workspace directory: {error}"))
+        }
+        None => Outcome::failed("No file manager on this platform"),
     }
 }
 
 /// What a click on a link does, as text for the person: web links open, file links are revealed
 /// when safe, everything else is refused.
-pub(super) fn activate(url: &str) -> String {
+pub(super) fn activate(url: &str) -> Outcome {
     match classify(url) {
         Link::Web => match open_web(url) {
-            Ok(()) => "Opened link".into(),
-            Err(e) => format!("Link not opened: {e}"),
+            Ok(()) => Outcome::done("Opened link"),
+            Err(e) => Outcome::failed(format!("Link not opened: {e}")),
         },
         Link::File => {
             let path = match file_path(url) {
                 Ok(p) => p,
-                Err(e) => return format!("Link not opened: {e}"),
+                Err(e) => return Outcome::failed(format!("Link not opened: {e}")),
             };
             if let Some(why) = refuse_reveal(&path) {
-                return format!("{why}: {}", shorten(&path.display().to_string(), 80));
+                return Outcome::failed(format!(
+                    "{why}: {}",
+                    shorten(&path.display().to_string(), 80)
+                ));
             }
             if !path.exists() {
-                return "Link not opened: the file does not exist".into();
+                return Outcome::failed("Link not opened: the file does not exist");
             }
             match reveal_plan(&path, cfg!(target_os = "macos")).map(|(p, a)| run_limited(p, &a)) {
-                Some(Ok(())) => format!("Revealed {}", shorten(&path.display().to_string(), 80)),
-                Some(Err(e)) => format!("Link not opened: {e}"),
-                None => "Link not opened: no file manager on this platform".into(),
+                Some(Ok(())) => Outcome::done(format!(
+                    "Revealed {}",
+                    shorten(&path.display().to_string(), 80)
+                )),
+                Some(Err(e)) => Outcome::failed(format!("Link not opened: {e}")),
+                None => Outcome::failed("Link not opened: no file manager on this platform"),
             }
         }
-        Link::Refused => "Link not opened: only http, https and file links are known".into(),
+        Link::Refused => {
+            Outcome::failed("Link not opened: only http, https and file links are known")
+        }
     }
 }
 
@@ -463,10 +496,10 @@ mod tests {
     #[test]
     fn activating_a_risky_file_link_runs_nothing_and_says_so() {
         let msg = activate("file:///Applications/Calculator.app");
-        assert!(msg.starts_with("refused"), "{msg}");
+        assert!(msg.text.starts_with("refused") && !msg.done, "{}", msg.text);
         let msg = activate("file:///tmp/x/run.command");
-        assert!(msg.starts_with("refused"), "{msg}");
-        assert!(activate("ssh://h").starts_with("Link not opened"));
+        assert!(msg.text.starts_with("refused") && !msg.done, "{}", msg.text);
+        assert!(activate("ssh://h").text.starts_with("Link not opened"));
     }
 
     #[test]

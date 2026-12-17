@@ -177,9 +177,7 @@ fn undo_says_so_when_a_different_pane_came_back_and_when_the_window_has_passed()
 
 #[test]
 fn undo_off_means_no_undo_toast() {
-    // `mux.undo_close_secs` 0 turns undo off, so there is nothing to offer. The notification
-    // preference `ui.toasts` (all, important, off) is not in this build yet; when it lands the
-    // undo toast counts as "important" and only `off` hides it.
+    // `mux.undo_close_secs` 0 turns undo off, so there is nothing to offer.
     let (mut app, _busy, idle) = app_with_panes();
     app.call(
         "settings.set",
@@ -187,6 +185,26 @@ fn undo_off_means_no_undo_toast() {
     );
     app.request_pane_close(&idle);
     assert!(app.undo_toast.is_none());
+}
+
+#[test]
+fn with_toasts_off_closing_an_idle_pane_shows_no_undo_toast_and_leader_p_still_reopens() {
+    let (mut app, _busy, idle) = app_with_panes();
+    app.toast_mode = notices::Mode::Off;
+    let before = app.call("layout.get", json!({}))["model"]["panes"]
+        .as_array()
+        .map_or(0, Vec::len);
+    app.request_pane_close(&idle);
+    assert!(app.undo_toast.is_none(), "no undo toast with ui.toasts off");
+    let closed = app.call("layout.get", json!({}))["model"]["panes"]
+        .as_array()
+        .map_or(0, Vec::len);
+    assert_eq!(closed + 1, before, "the pane closed");
+    app.action("pane.reopen", json!({}));
+    let after = app.call("layout.get", json!({}))["model"]["panes"]
+        .as_array()
+        .map_or(0, Vec::len);
+    assert_eq!(after, before, "leader+P brought it back");
 }
 
 fn session_of(app: &mut App, pane: &str) -> String {

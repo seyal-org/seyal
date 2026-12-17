@@ -211,6 +211,11 @@ impl ApplicationHandler<UserEvent> for App {
                 {
                     self.finish_workspace_rename(request.target_node == A11Y_RENAME_ACCEPT);
                 }
+                // Pop-up rows first, by their own id range, whatever else is open.
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
+                        && self.accessible_popup_click(request.target_node) => {}
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
@@ -223,6 +228,18 @@ impl ApplicationHandler<UserEvent> for App {
                     if let Some(hit) = self.settings_hits().get(index as usize) {
                         self.settings_activate(hit.target.clone());
                     }
+                }
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
+                        && matches!(self.overlay, Overlay::Attention | Overlay::Paste)
+                        && let Some(index) = request
+                            .target_node
+                            .0
+                            .checked_sub(accessibility::A11Y_CARD)
+                            .filter(|i| *i < 4096) =>
+                {
+                    self.accessible_card_click(index as usize);
                 }
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
@@ -286,8 +303,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             #[cfg(feature = "embedded")]
             UserEvent::ServerNotice(message) => {
-                self.result = Some((message, Instant::now()));
-                self.force_dirty = true;
+                self.toast(message);
                 self.sync();
             }
             #[cfg(feature = "embedded")]
@@ -302,8 +318,7 @@ impl ApplicationHandler<UserEvent> for App {
                     }),
                 );
                 if newly_registered {
-                    self.result =
-                        Some(("Connected Claude and Codex to Seyal".into(), Instant::now()));
+                    self.confirm("Connected Claude and Codex to Seyal");
                 }
                 self.force_dirty = true;
                 self.sync();
@@ -317,10 +332,12 @@ impl ApplicationHandler<UserEvent> for App {
                             .is_some_and(|kind| kind.starts_with("agent."))
                     })
                 }) {
-                    self.last_announcement = format!(
-                        "Agent state: {}",
-                        event["kind"].as_str().unwrap_or("changed")
-                    );
+                    let who = event["agent"].as_str().filter(|n| !n.is_empty());
+                    self.last_announcement = match (who, event["state"].as_str()) {
+                        (Some(who), Some(state)) => format!("Agent {who} is now {state}."),
+                        (Some(who), None) => format!("Agent {who} changed."),
+                        _ => "An agent changed state.".to_owned(),
+                    };
                     self.pending_announcement = None;
                     self.last_announcement_at = Instant::now();
                 }
@@ -335,9 +352,7 @@ impl ApplicationHandler<UserEvent> for App {
                 if requests_changed {
                     self.reload_pending(false);
                 }
-                if self.eligible_request().is_some() && self.overlay == Overlay::None {
-                    self.set_overlay(Overlay::Attention);
-                }
+                self.open_attention_if_allowed();
                 self.force_dirty = true;
                 self.sync();
             }
@@ -649,9 +664,7 @@ impl ApplicationHandler<UserEvent> for App {
                 window.set_title(&screen.title);
             }
         }
-        if self.overlay == Overlay::None && self.eligible_request().is_some() {
-            self.set_overlay(Overlay::Attention);
-        }
+        self.open_attention_if_allowed();
         self.toast_tick(Instant::now());
         let active = self.active_transition();
         if active {
@@ -673,8 +686,8 @@ impl ApplicationHandler<UserEvent> for App {
                     self.overlay = Overlay::None;
                 }
                 self.popover_transition = None;
-                if closing && self.eligible_request().is_some() {
-                    self.set_overlay(Overlay::Attention);
+                if closing {
+                    self.open_attention_if_allowed();
                 }
             }
             self.sync();
@@ -715,6 +728,23 @@ impl ApplicationHandler<UserEvent> for App {
             } else {
                 next
             };
+            // The card's expiry countdown moves once a second while it is open; a confirmation
+            // that fades (toasts `all`) redraws once, when it goes.
+            let next = if self.overlay == Overlay::Attention
+                && self
+                    .eligible_request()
+                    .is_some_and(|r| request_card::Card::from_request(r).shows_countdown())
+            {
+                self.force_dirty = true;
+                next.min(now + Duration::from_secs(1))
+            } else {
+                next
+            };
+            if self.fade_due.is_some_and(|due| due <= now) {
+                self.force_dirty = true;
+            }
+            self.fade_due = self.notices.next_fade(self.toast_mode, now);
+            let next = self.fade_due.map_or(next, |fade| next.min(fade));
             let next = self.poll_drop_hover().map_or(next, |wake| next.min(wake));
             let next = self.toast_wake(now).map_or(next, |wake| next.min(wake));
             let next = self

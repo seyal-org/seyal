@@ -102,7 +102,7 @@ impl App {
                 json!({"session":session,"path":path}),
             );
         } else {
-            self.result = Some(("Dropped path is not valid UTF-8".into(), Instant::now()));
+            self.toast("Dropped path is not valid UTF-8");
         }
         self.force_dirty = true;
         self.sync();

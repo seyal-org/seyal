@@ -639,6 +639,34 @@ fn secondary_text_reads_at_four_and_a_half_to_one_on_every_palette() {
 }
 
 #[test]
+fn a_popup_over_the_settings_sheet_has_its_own_node_ids_and_its_row_changes_no_setting() {
+    use super::super::accessibility::{A11Y_POPUPS, A11Y_SETTINGS_FIRST};
+    let mut app = open();
+    app.fail("not_found", "a problem");
+    assert_eq!(app.popup_layout().len(), 1);
+    let before = app.call("settings.list", json!({}));
+    // Every node id in the tree is unique with both the sheet and the pop-up in it.
+    let geometry = app.geometry();
+    let update = app.accessible_tree(&mut AccessibilityIds::default(), &[], &geometry);
+    let mut ids: Vec<u64> = update.nodes.iter().map(|(id, _)| id.0).collect();
+    let total = ids.len();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), total, "duplicate node ids");
+    assert!(ids.contains(&(A11Y_POPUPS + 1)), "the pop-up row is there");
+    assert!(ids.contains(&A11Y_SETTINGS_FIRST), "and the sheet");
+    // A press on a sheet control is not taken for a pop-up row; a press on the row dismisses it.
+    assert!(!app.accessible_popup_click(accesskit::NodeId(A11Y_SETTINGS_FIRST + 1)));
+    assert!(app.accessible_popup_click(accesskit::NodeId(A11Y_POPUPS + 1)));
+    assert!(app.popup_layout().is_empty());
+    assert_eq!(
+        app.call("settings.list", json!({})),
+        before,
+        "no setting changed"
+    );
+}
+
+#[test]
 fn consent_text_and_notices_are_in_the_accessibility_tree() {
     let mut app = open();
     goto(&mut app, "Privacy & recording");

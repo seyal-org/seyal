@@ -1,4 +1,6 @@
-use super::approval;
+#[path = "popover_card.rs"]
+mod card;
+
 use super::chrome::LOCAL_HOST;
 use super::confirm::Layout as ConfirmLayout;
 use super::gpu::{UiColor, UiRect, UiScene, UiShape, UiText};
@@ -161,29 +163,6 @@ fn text(
             color,
             size,
             weight,
-            ..Default::default()
-        },
-    );
-}
-
-/// Approval title and rows: drawn like `text`, but the renderer must not cut them.
-fn approval_text(
-    scene: &mut UiScene,
-    rect: UiRect,
-    value: impl Into<String>,
-    color: UiColor,
-    size: f32,
-    weight: bool,
-) {
-    paint_text(
-        scene,
-        UiText {
-            rect,
-            text: value.into(),
-            color,
-            size,
-            weight,
-            must_fit: true,
             ..Default::default()
         },
     );
@@ -705,83 +684,7 @@ fn field<'a>(value: &'a Value, key: &str, fallback: &'a str) -> &'a str {
 }
 
 fn draw_attention(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
-    let request = app.eligible_request();
-    let kind = request.map_or("", |r| field(r, "kind", ""));
-    if kind == "approve"
-        && let Some(request) = request
-    {
-        // Record what this frame shows in full: a request that was never drawn (or that no longer
-        // fits) cannot be approved.
-        {
-            let mut drawn = app.drawn_approval.borrow_mut();
-            if approval_review(request, width, height).reviewable {
-                let id = field(request, "id", "");
-                // The wait starts at the first frame that showed it in full.
-                if drawn.as_ref().is_none_or(|(d, _)| d != id) {
-                    *drawn = Some((id.to_owned(), std::time::Instant::now()));
-                }
-            } else {
-                *drawn = None;
-            }
-        }
-        draw_approval(scene, width, height, request, colors);
-        return;
-    }
-    let options = request
-        .filter(|_| kind == "pick")
-        .and_then(|request| request["options"].as_array())
-        .map_or(&[][..], Vec::as_slice);
-    let (first, count) = palette_window(options.len(), app.selected, row_capacity(height, 84.0, 9));
-    let body_height = match kind {
-        "prompt" => 124.0,
-        "pick" => 84.0 + ROW * count as f32,
-        _ => 76.0,
-    };
-    let panel = Panel::centered(width, height, 532.0, body_height);
-    panel.draw(scene, colors);
-    heading(scene, panel.band(0.0, 24.0), "Pending Request", colors);
-    let Some(request) = request else {
-        text(
-            scene,
-            panel.band(30.0, ROW),
-            "No pending requests",
-            colors.muted,
-            14.0,
-            false,
-        );
-        return;
-    };
-    request_title(scene, panel, request, colors);
-    text(
-        scene,
-        panel.band(55.0, 24.0),
-        field(request, "detail", ""),
-        colors.muted,
-        14.0,
-        false,
-    );
-    for (index, option) in options.iter().enumerate().skip(first).take(count) {
-        let rect = panel.band(84.0 + (index - first) as f32 * ROW, ROW);
-        let color = row_color(scene, rect, index == app.selected, colors);
-        text(
-            scene,
-            inset(rect, GUTTER, 0.0),
-            option.as_str().unwrap_or(""),
-            color,
-            14.0,
-            false,
-        );
-    }
-    if kind == "prompt" {
-        input(
-            scene,
-            panel.band(82.0, 36.0),
-            &app.attention_query,
-            &app.preedit,
-            "",
-            colors,
-        );
-    }
+    card::draw_request(app, scene, width, height, colors);
 }
 
 /// The confirmation card: question, what it is about, what will end, and two buttons. The action
@@ -886,107 +789,6 @@ fn draw_confirm(app: &App, scene: &mut UiScene, width: f32, height: f32, colors:
         }
         text(scene, inset(rect, GUTTER, 0.0), label, ink, 13.0, true);
     }
-}
-
-fn request_title(scene: &mut UiScene, panel: Panel, request: &Value, colors: &Colors) {
-    text(
-        scene,
-        panel.band(29.0, 25.0),
-        field(request, "title", "Request"),
-        colors.primary,
-        15.0,
-        true,
-    );
-}
-
-/// The detail of a request as the rows the approval popover will show for this window.
-pub(super) fn approval_review(request: &Value, width: f32, height: f32) -> approval::Review {
-    let text_w = (width - 2.0 * MARGIN).clamp(0.0, APPROVAL_W) - 2.0 * PAD - 2.0 * GUTTER;
-    approval::review(
-        field(request, "title", "Request"),
-        field(request, "detail", ""),
-        text_w,
-        height,
-    )
-}
-
-const APPROVAL_W: f32 = 540.0;
-
-fn draw_approval(scene: &mut UiScene, width: f32, height: f32, request: &Value, colors: &Colors) {
-    let review = approval_review(request, width, height);
-    // A request that cannot be read in full here is not approvable here.
-    let rows: Vec<&str> = if review.reviewable {
-        review.rows.iter().map(String::as_str).collect()
-    } else {
-        approval::REFUSAL.to_vec()
-    };
-    let detail_h = rows.len() as f32 * approval::ROW_H;
-    let panel = Panel::centered(
-        width,
-        height,
-        APPROVAL_W,
-        approval::CHROME_H - 16.0 + detail_h,
-    );
-    panel.draw(scene, colors);
-    heading(scene, panel.band(0.0, 24.0), "Approval Required", colors);
-    // The title is escaped and bounded like the rows; one that cannot be shown whole is not shown.
-    approval_text(
-        scene,
-        panel.band(29.0, 25.0),
-        if review.reviewable {
-            review.title.as_str()
-        } else {
-            "Request too long to review here"
-        },
-        colors.primary,
-        15.0,
-        true,
-    );
-    for (i, row) in rows.iter().enumerate() {
-        approval_text(
-            scene,
-            inset(
-                panel.band(55.0 + i as f32 * approval::ROW_H, approval::ROW_H),
-                GUTTER,
-                0.0,
-            ),
-            *row,
-            if review.reviewable {
-                colors.muted
-            } else {
-                colors.primary
-            },
-            approval::SIZE,
-            false,
-        );
-    }
-    let row = panel.band(55.0 + detail_h + 8.0, ROW);
-    let button_width = ((row[2] - 8.0) * 0.5).clamp(0.0, 124.0);
-    let buttons: &[(f32, &str)] = if review.reviewable {
-        &[(0.0, "Y   Approve"), (button_width + 8.0, "N   Deny")]
-    } else {
-        &[(0.0, "N   Deny")]
-    };
-    for (x, label) in buttons {
-        let rect = column(row, *x, button_width);
-        shape(scene, rect, colors.inset, colors.border, 7.0, 0.0);
-        text(
-            scene,
-            inset(rect, GUTTER, 0.0),
-            *label,
-            colors.primary,
-            13.0,
-            true,
-        );
-    }
-    text(
-        scene,
-        panel.band(55.0 + detail_h + 8.0 + ROW + 5.0, 26.0),
-        "Safety checks apply · approval never captures terminal input",
-        colors.muted,
-        12.0,
-        false,
-    );
 }
 
 fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
@@ -1129,6 +931,7 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
             scene,
             width,
             &app.panels.bell,
+            app.attention_count(),
             app.selected,
             app.logical_pointer(),
             chrome,
@@ -1159,6 +962,7 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
         Overlay::Attention => draw_attention(app, scene, width, height, &colors),
         Overlay::Confirm => draw_confirm(app, scene, width, height, &colors),
         Overlay::Quit => quit_draw::draw(app, scene, width, height, &colors),
+        Overlay::Paste => card::draw_paste(app, scene, width, height, &colors),
         _ => draw_legacy(app, scene, width, height, &colors),
     }
 }

@@ -86,7 +86,7 @@ impl App {
         }
         let resolved = self.call("theme.resolve", json!({"appearance": appearance}));
         if let Some(error) = resolved["error"].as_str() {
-            self.result = Some((format!("Theme: {error}"), Instant::now()));
+            self.toast(format!("Theme: {error}"));
         }
         let shell_palette = resolved["source"] == "shell";
         let theme = serde_json::from_value::<Theme>(resolved["theme"].clone())
@@ -103,6 +103,9 @@ impl App {
                 }
             }
         }
+        self.toast_mode = super::notices::Mode::parse(
+            self.call("settings.get", json!({"key":"ui.toasts"}))["value"].as_str(),
+        );
         self.force_dirty = true;
         self.cursor_blink_setting = cursor_blink;
         self.cursor_visible = true;
@@ -134,14 +137,11 @@ impl App {
             1 => String::new(),
             n => format!(" (+{} more: seyal-term --ctl config check)", n - 1),
         };
-        self.result = Some((
-            format!(
-                "Config issue, line {}: {}{}{more}",
-                first["line"],
-                field.map(|f| format!("{f}: ")).unwrap_or_default(),
-                first["message"].as_str().unwrap_or("")
-            ),
-            Instant::now(),
+        self.toast(format!(
+            "Config issue, line {}: {}{}{more}",
+            first["line"],
+            field.map(|f| format!("{f}: ")).unwrap_or_default(),
+            first["message"].as_str().unwrap_or("")
         ));
     }
     /// Most panes that animate at once. More panes in a signal state still show it, standing

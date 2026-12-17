@@ -885,6 +885,46 @@ pub(super) fn widest_ascii_em(
     widest
 }
 
+/// Each printable ASCII glyph's width in em in `family` (the larger of normal and semibold), in
+/// the order of `' '..='~'`: what `approval::char_px` lays rows out with.
+pub(super) fn ascii_em_table(
+    fonts: &mut cosmic_text::FontSystem,
+    family: Option<&str>,
+) -> Vec<f32> {
+    (' '..='~')
+        .map(|c| {
+            [(13.0_f32, false), (15.0, true)]
+                .into_iter()
+                .map(|(size, semibold)| {
+                    let attrs = Attrs::new()
+                        .family(family.map_or(Family::SansSerif, Family::Name))
+                        .cache_key_flags(cosmic_text::CacheKeyFlags::DISABLE_HINTING)
+                        .weight(if semibold {
+                            Weight::SEMIBOLD
+                        } else {
+                            Weight::NORMAL
+                        });
+                    let mut buffer = Buffer::new(fonts, Metrics::new(size, size * 1.2));
+                    buffer.set_wrap(Wrap::None);
+                    buffer.set_size(Some(10_000.0), None);
+                    buffer.set_text(
+                        &c.to_string(),
+                        &attrs,
+                        Shaping::Advanced,
+                        Some(cosmic_text::Align::Left),
+                    );
+                    buffer.shape_until_scroll(fonts, false);
+                    let w: f32 = buffer
+                        .layout_runs()
+                        .flat_map(|r| r.glyphs.iter().map(|g| g.w).collect::<Vec<_>>())
+                        .sum();
+                    w / size
+                })
+                .fold(0.0, f32::max)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod advance_bound {
     use super::*;

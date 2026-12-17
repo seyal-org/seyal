@@ -476,6 +476,7 @@ impl App {
             chrome::banner(&mut chrome, geometry.workspace, colors, message);
         }
         popover::draw_pane_close(self, &mut chrome, &geometry);
+        panels::draw_popups(&mut chrome, &self.popup_layout(), colors);
         if !matches!(self.overlay, Overlay::None | Overlay::Work) {
             s.cursor = None;
             draw_overlay(self, &mut chrome, logical_width, logical_height);
@@ -615,35 +616,87 @@ impl App {
         self.profiler.sync_end();
     }
     /// The accessibility tree of the current frame.
-    fn accessible_tree(
+    pub(super) fn accessible_tree(
         &self,
         ids: &mut AccessibilityIds,
         accessible_panes: &[AccessiblePane],
         geometry: &Geometry,
     ) -> TreeUpdate {
-        // The same request the popover draws and the keys answer.
-        let shown_approval = self.eligible_request().filter(|r| r["kind"] == "approve");
-        // The screen reader gets the same escaped text the popover draws.
-        let approval_text = shown_approval.map(|request| {
+        // The same request the popover draws and the keys answer; the screen reader gets the
+        // same escaped text, in reading order.
+        let shown = self.eligible_request().map(|request| {
             let [_, _, w, h] = geometry.viewport;
-            let review = super::popover::approval_review(request, w, h);
-            format!("{} {}", review.title, review.rows.join(" "))
+            let (card, laid) = self.lay_out_card(request, w, h);
+            let text = laid
+                .items
+                .iter()
+                .filter_map(|item| match item {
+                    super::request_layout::Item::Text { text, .. } if !text.is_empty() => {
+                        Some(text.as_str())
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join(". ");
+            let drawn = self
+                .drawn_approval
+                .borrow()
+                .as_ref()
+                .is_some_and(|(d, _)| d == request["id"].as_str().unwrap_or(""));
+            let question = !matches!(card.kind, super::request_card::Kind::Approve(_));
+            let _ = drawn;
+            (text, laid.controls, question)
         });
-        // Approve is only offered for a request the popover shows in full.
-        let approvable = shown_approval.is_none_or(|request| {
-            let [_, _, w, h] = geometry.viewport;
-            super::popover::approval_review(request, w, h).reviewable
-                && self
-                    .drawn_approval
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|(d, _)| d == request["id"].as_str().unwrap_or(""))
-        });
+        let (approval_text, card_controls, question) =
+            shown.unwrap_or((String::new(), vec![], false));
+        // The paste prompt is read the same way: its text and its two buttons.
+        let paste = (self.overlay == Overlay::Paste)
+            .then_some(self.paste_summary.as_ref())
+            .flatten()
+            .map(|summary| {
+                let [_, _, w, h] = geometry.viewport;
+                let laid = super::paste_card::lay_out(summary, self.paste_focus, (w, h));
+                let text = laid
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        super::request_layout::Item::Text { text, .. } if !text.is_empty() => {
+                            Some(text.as_str())
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join(". ");
+                (text, laid.controls)
+            });
         let mut panel_nodes = panels::accessible_panels(
             &self.panels,
             geometry.left_panel.is_some(),
             geometry.right_panel.is_some(),
         );
+        // Pop-ups that are up: one row each (press it to dismiss), so a reader can reach them.
+        let popups = self.popup_layout();
+        if !popups.is_empty() {
+            panel_nodes.push(panels::AccessiblePanel {
+                id: accessibility::A11Y_POPUPS,
+                label: "Notifications".into(),
+                rows: popups
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        (
+                            accessibility::A11Y_POPUPS + 1 + i as u64,
+                            format!(
+                                "{}{} Press to dismiss.",
+                                if p.error { "Problem. " } else { "" },
+                                p.rows.join(" ")
+                            ),
+                            false,
+                        )
+                    })
+                    .collect(),
+            });
+        }
         if geometry.left_panel.is_some() {
             panel_nodes.insert(0, ids.navigation_panel(&self.panels, self.appearance));
         } else {
@@ -715,9 +768,25 @@ impl App {
                     advanced: self.palette_advanced,
                 },
                 Overlay::Attention => AccessibleOverlay::Attention {
-                    approval_text: approval_text.as_deref().unwrap_or("Approval request"),
-                    approvable,
+                    approval_text: if approval_text.is_empty() {
+                        "Request"
+                    } else {
+                        &approval_text
+                    },
+                    controls: &card_controls,
+                    focus: self.card_focus,
+                    question,
                     focused: self.attention_focused,
+                },
+                Overlay::Paste => match &paste {
+                    Some((text, controls)) => AccessibleOverlay::Attention {
+                        approval_text: text,
+                        controls,
+                        focus: self.paste_focus,
+                        question: false,
+                        focused: true,
+                    },
+                    None => AccessibleOverlay::None,
                 },
                 Overlay::WorkspaceMenu => self
                     .panels
@@ -747,7 +816,7 @@ impl App {
             },
             toast_announcement
                 .as_deref()
-                .unwrap_or(&self.last_announcement),
+                .unwrap_or_else(|| self.announcement_now()),
             AccessibleLists {
                 panels: &panel_nodes,
                 tabs: &accessible_tabs,
