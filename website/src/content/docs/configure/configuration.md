@@ -15,7 +15,7 @@ Initialization preserves an existing file. The running service checks for change
 
 ## Change the theme
 
-Press **Cmd+Shift+P** on macOS or **Ctrl+Shift+P** on Linux and type the command you want. The settings gear opens the same preferences.
+Press **Cmd+Shift+P** on macOS or **Ctrl+Shift+P** on Linux and type the command you want. On macOS, **Seyal > Settings…** in the menu bar opens the same preferences; the palette entry **Settings…** does so on every platform.
 
 | To change | Search the palette for |
 | --- | --- |

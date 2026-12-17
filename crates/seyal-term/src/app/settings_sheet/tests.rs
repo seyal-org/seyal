@@ -590,29 +590,6 @@ fn reset_all_is_unavailable_when_nothing_changed() {
 }
 
 #[test]
-fn the_gear_icon_opens_the_sheet() {
-    let mut app = App::with_runtime(None, Runtime::new());
-    app.snapshot_mode = true;
-    app.viewport_size = (1300, 820);
-    app.setup_layout();
-    let width = app.geometry().viewport[2];
-    let toolbar = Toolbar::new(&app, width);
-    let mut at = None;
-    'find: for y in (2..34).step_by(2) {
-        for x in (0..width as i32).step_by(2) {
-            if matches!(toolbar.hit([x as f32, y as f32]), Some(Tool::Settings)) {
-                at = Some((x, y));
-                break 'find;
-            }
-        }
-    }
-    let (x, y) = at.expect("the toolbar has a Settings control");
-    app.pointer = (f64::from(x), f64::from(y));
-    app.left_press();
-    assert!(app.settings_open());
-}
-
-#[test]
 fn secondary_text_reads_at_four_and_a_half_to_one_on_every_palette() {
     let mut app = App::with_runtime(None, Runtime::new());
     app.snapshot_mode = true;

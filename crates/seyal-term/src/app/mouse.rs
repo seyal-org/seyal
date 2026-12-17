@@ -185,10 +185,6 @@ impl App {
                 self.open_bell();
                 self.force_dirty = true;
             }
-            Tool::Settings => {
-                self.open_settings(None);
-                return true;
-            }
             Tool::Palette | Tool::Connections => {
                 let prefix = if matches!(tool, Tool::Connections) {
                     "host."

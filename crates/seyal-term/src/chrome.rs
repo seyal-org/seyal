@@ -103,7 +103,6 @@ pub(super) enum Icon {
     ChevronDown,
     Attention,
     Search,
-    Settings,
     PanelRight,
     Add,
     Overflow,
@@ -181,13 +180,6 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
             shape(scene, [x - 7.5, y - 5.0, 15.0, 10.0], 5.0, NONE, color);
             dot(scene, 0.0, 0.0, 2.0);
         }
-        Icon::Settings => {
-            shape(scene, [x - 4.5, y - 4.5, 9.0, 9.0], 4.5, NONE, color);
-            for [dx, dy] in [[-5.5, 0.0], [5.5, 0.0], [0.0, -5.5], [0.0, 5.5]] {
-                dot(scene, dx, dy, 1.1);
-            }
-            dot(scene, 0.0, 0.0, 1.1);
-        }
         Icon::Search => {
             shape(scene, [x - 5.0, y - 5.0, 8.5, 8.5], 4.25, NONE, color);
             diagonal(scene, 2.0, 2.0, 5.0, 5.0);
@@ -242,7 +234,6 @@ pub(super) enum Tool {
     Attention,
     Palette,
     Connections,
-    Settings,
     Panel,
     NewTab,
     Tab(String),
@@ -266,7 +257,7 @@ impl Toolbar {
         let mut controls = Vec::new();
         let mut slots = Vec::new();
         let mut tools_left = right;
-        for tool in [Tool::Panel, Tool::Sidebar, Tool::Settings, Tool::Attention] {
+        for tool in [Tool::Panel, Tool::Sidebar, Tool::Attention] {
             if tools_left - 28.0 >= title_x + 48.0 {
                 tools_left -= 28.0;
                 controls.push(([tools_left, CONTROL_Y, 28.0, CONTROL_HEIGHT], tool));
@@ -424,7 +415,6 @@ impl Toolbar {
             let kind = match tool {
                 Tool::Sidebar => Icon::Sidebar,
                 Tool::Sessions => Icon::Overflow,
-                Tool::Settings => Icon::Settings,
                 Tool::Connections => {
                     if hot {
                         shape(scene, rect, colors.metrics.radius, colors.surface, NONE);

@@ -2,6 +2,12 @@ use super::*;
 
 impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
+        #[cfg(target_os = "macos")]
+        if let Some(proxy) = self.proxy.clone() {
+            macos_menu::install(move |action| {
+                let _ = proxy.send_event(UserEvent::Menu(action));
+            });
+        }
         macos_menu::release_quit_shortcut();
         if self.window.is_some() {
             return;
@@ -193,6 +199,12 @@ impl ApplicationHandler<UserEvent> for App {
                     window_metadata(window, self.window_occluded)
                 });
                 request.complete(frame, metadata, "presented");
+            }
+
+            #[cfg(target_os = "macos")]
+            UserEvent::Menu(macos_menu::MenuAction::OpenSettings) => {
+                self.set_overlay(Overlay::None);
+                self.open_settings(None);
             }
 
             UserEvent::Accessibility(event) => match event.window_event {

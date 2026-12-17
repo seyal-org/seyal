@@ -61,6 +61,8 @@ png = "0.18.1"
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# The app menu's Settings… item (src/macos_menu.rs): a safe menu API, so no `unsafe` of ours.
+muda = { version = "0.22", default-features = false }
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSEvent", "NSScreen", "NSApplication", "NSMenu", "NSMenuItem", "NSResponder", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSWindow"] }
 # Names the empty key equivalent of the app menu's Quit item (src/macos_menu.rs); the palette's folder

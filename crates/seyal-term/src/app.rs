@@ -333,6 +333,9 @@ enum UserEvent {
         status: String,
     },
     Accessibility(accesskit_winit::Event),
+    /// An item of the macOS app menu was chosen.
+    #[cfg(target_os = "macos")]
+    Menu(macos_menu::MenuAction),
 }
 impl From<accesskit_winit::Event> for UserEvent {
     fn from(event: accesskit_winit::Event) -> Self {
