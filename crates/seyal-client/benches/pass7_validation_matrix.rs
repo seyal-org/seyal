@@ -22,7 +22,7 @@ use seyal_runtime::pass7_benchmark::{
     pass7_benchmark_now_ns, pass7_runtime_benchmark_marks, reset_pass7_runtime_benchmark_marks,
 };
 #[cfg(target_os = "macos")]
-use seyal_runtime::{ExecutionId, LocalIpcMode, Runtime, RuntimeConfig};
+use seyal_runtime::{ExecutionId, Runtime, RuntimeConfig};
 
 const PERFORMANCE_CLAIM: &str = "performance_claim=false";
 #[cfg(target_os = "macos")]

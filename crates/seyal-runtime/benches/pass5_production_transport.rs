@@ -33,7 +33,7 @@ use seyal_runtime::{
             Resize, Role, ServerHello, HEADER_LEN,
         },
     },
-    ExecutionId, LocalIpcMode, Runtime, RuntimeConfig,
+    ExecutionId, Runtime, RuntimeConfig,
 };
 
 #[cfg(target_os = "macos")]
