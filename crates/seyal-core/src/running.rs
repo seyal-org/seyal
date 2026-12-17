@@ -10,17 +10,14 @@ use serde_json::{Value, json};
 
 use crate::sync::LockExt;
 
-use crate::{
-    keyactions,
-    runtime::{ActionSpec, CallResult, Runtime, err, params},
-};
+use crate::runtime::{ActionSpec, CallResult, Runtime, err, params};
 
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "session.running",
-        description: "Everything running across all panes, in one call: items of kind agent (with its state: working, blocked when it needs a person, idle, done or failed) or program (a foreground program other than the shell), each with its session, pane, tab and workspace, plus how many idle shells there are and how many agent requests are waiting. The program comes from the terminal's foreground process, so it cannot see inside ssh, tmux or a container (they show as ssh, tmux or the container tool), nor jobs the shell runs in the background",
+        description: "Everything that would end with a stop, in one call: agents (with their state: working, blocked when it needs a person, idle, done or failed), programs in front of a shell, work the shell left running behind its prompt (a command ending in &), a pane's own command, and managed jobs, each with its session, pane, tab and workspace where it has one; plus how many idle shells there are and how many agent requests are waiting. Optional pane limits it to one pane. It reads the shared process table, so it cannot see inside another login session, a terminal multiplexer or a container (they show as the tool itself). Program names are printable and bounded; at most one item per session plus 64 jobs",
         scope: "read",
-        params: "{}",
+        params: "{pane?}",
     },
     ActionSpec {
         name: "notice.claim",
@@ -34,8 +31,16 @@ pub(crate) fn handles(m: &str) -> bool {
     SPECS.iter().any(|s| s.name == m)
 }
 
-/// The most busy sessions looked at by name (each name is one `ps`); the rest count as idle.
-const MAX_NAMED: usize = 64;
+/// Managed jobs listed (the rest are counted).
+const MAX_JOBS: usize = 64;
+/// Notices kept in the state directory.
+const MAX_NOTICES: usize = 32;
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct Running {
+    pane: Option<String>,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,8 +74,8 @@ impl Runtime {
     pub(crate) fn running_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         match m {
             "session.running" => {
-                params::<serde_json::Map<String, Value>>(p)?;
-                self.running_items()
+                let a: Running = params(p)?;
+                self.running_items(a.pane.as_deref())
             }
             "notice.claim" => {
                 let a: Notice = params(p)?;
@@ -90,6 +95,11 @@ impl Runtime {
                 };
                 crate::private::create_dir(&dir)
                     .map_err(|e| err("internal", format!("notice state: {:?}", e.kind())))?;
+                // A bounded store: only a notice already kept may be asked after the cap.
+                let kept = std::fs::read_dir(&dir).map_or(0, Iterator::count);
+                if kept >= MAX_NOTICES && !dir.join(&a.notice).exists() {
+                    return Err(err("limit", "too many one-time notices are recorded"));
+                }
                 match std::fs::OpenOptions::new()
                     .write(true)
                     .create_new(true)
@@ -106,7 +116,7 @@ impl Runtime {
         }
     }
 
-    fn running_items(self: &Arc<Self>) -> CallResult {
+    fn running_items(self: &Arc<Self>, only_pane: Option<&str>) -> CallResult {
         // Where each pane is: (session, pane, tab, workspace).
         let places: Vec<(String, String, String, String)> = {
             let m = self.model.locked();
@@ -118,6 +128,9 @@ impl Runtime {
                         r.panes(&mut ids);
                     }
                     for pane in ids {
+                        if only_pane.is_some_and(|o| o != pane) {
+                            continue;
+                        }
                         if let Some(p) = m.panes.iter().find(|p| p.id == pane) {
                             out.push((p.session.clone(), pane, t.id.clone(), w.id.clone()));
                         }
@@ -126,15 +139,26 @@ impl Runtime {
             }
             out
         };
-        let pending: Vec<Option<String>> = {
+        if let Some(pane) = only_pane
+            && places.is_empty()
+        {
+            return Err(err("not_found", format!("no pane {pane}")));
+        }
+        let (pending, swept): (Vec<Option<String>>, Vec<String>) = {
             let mut rq = self.requests.locked();
-            rq.expire();
-            rq.items
+            let swept = rq.expire();
+            let pending = rq
+                .items
                 .values()
                 .filter(|r| r.status == crate::requests::Status::Pending)
                 .map(|r| r.agent.clone())
-                .collect()
+                .collect();
+            (pending, swept)
         };
+        // An overdue request is withdrawn for every client, as the sweeper would.
+        for id in swept {
+            self.emit("request.withdrawn", json!({"id": id, "reason": "expired"}));
+        }
         let mut names: Vec<String> = self.agents.locked().keys().cloned().collect();
         names.sort();
         let mut items = vec![];
@@ -144,55 +168,153 @@ impl Runtime {
                 continue;
             };
             let session = v["session"].as_str().unwrap_or("").to_owned();
+            if only_pane.is_some() && !places.iter().any(|p| p.0 == session) {
+                continue;
+            }
             let waiting = pending
                 .iter()
                 .filter(|a| a.as_deref() == v["agent"].as_str())
                 .count();
-            items.push(json!({"kind": "agent", "agent": v["agent"], "name": v["kind"],
+            items.push(
+                json!({"kind": "agent", "agent": v["agent"], "name": v["kind"],
                 "state": v["state"], "session": session, "pane": v["pane"],
-                "tab": v["tab"]["id"], "workspace": v["workspace"], "pending_requests": waiting}));
+                "tab": v["tab"]["id"], "workspace": v["workspace"], "pending_requests": waiting}),
+            );
             with_agent.push(session);
         }
+        // One read of the shared process table for every pane (at most one `ps` a second).
+        let table = crate::activity::process_snapshot();
+        let ignore = crate::activity::list_setting(self, "activity.ignore");
+        let tree = table
+            .as_ref()
+            .map(|t| crate::activity::Tree::new(t.as_slice()));
         let mut idle_shells = 0usize;
-        let mut named = 0usize;
         for (sid, pane, tab, ws) in &places {
             if with_agent.contains(sid) {
                 continue;
             }
             let Ok(session) = self.get(sid) else { continue };
-            // A pane started with its own command (not the login shell) is that program running,
-            // even though it holds its own terminal, unless that command is itself a shell.
-            let child = session.pids().0;
-            let own_name = (!session.is_login_shell()
-                && session.process_evidence().1.is_none()
-                && named < MAX_NAMED)
-                .then(|| child.and_then(|c| keyactions::command_name(c as i32)))
-                .flatten()
-                .filter(|n| !is_shell(n));
-            let (busy, name) = if named >= MAX_NAMED {
-                (false, None)
-            } else if own_name.is_some() {
-                (true, own_name)
-            } else {
-                keyactions::foreground_of(&session)
+            // A pane whose program has exited is neither running nor an idle shell.
+            if session.process_evidence().1.is_some() || session.snapshot().exited {
+                continue;
+            }
+            let (child, front) = session.pids();
+            let Some(child) = child.map(|c| c as i32) else {
+                continue;
             };
-            if busy {
-                named += 1;
-                items.push(json!({"kind": "program", "name": name, "session": sid,
-                    "pane": pane, "tab": tab, "workspace": ws}));
-            } else {
-                idle_shells += 1;
+            let row = |pid: i32| {
+                table
+                    .as_ref()
+                    .and_then(|t| t.iter().find(|r| r.pid == pid))
+                    .cloned()
+            };
+            let label = |r: Option<&crate::activity::Row>| {
+                r.map(|r| crate::activity::process_label(&r.args, false))
+                    .filter(|n| !n.trim().is_empty())
+            };
+            let child_row = row(child);
+            let mut found: Option<Option<String>> = None;
+            // 1. The pane's own command (not the login shell, not an interactive shell).
+            if !session.is_login_shell()
+                && child_row
+                    .as_ref()
+                    .is_none_or(|r| !interactive_shell(&r.args))
+            {
+                found = Some(label(child_row.as_ref()));
+            }
+            // 2. A program holding the terminal in front of the shell.
+            if found.is_none()
+                && let Some(front) = front
+                && front != child
+                && i64::from(front) != i64::from(child)
+            {
+                found = Some(label(row(front).as_ref()));
+            }
+            // 3. Work the shell left behind its prompt (`cmd &`).
+            if found.is_none()
+                && let Some(tree) = &tree
+            {
+                let behind = tree.background(child, front, &ignore, 1);
+                if let Some(first) = behind.first() {
+                    found = Some(label(Some(first)));
+                }
+            }
+            match found {
+                Some(name) => items.push(json!({"kind": "program", "name": name, "session": sid,
+                    "pane": pane, "tab": tab, "workspace": ws})),
+                None => idle_shells += 1,
+            }
+        }
+        // Managed jobs end with the service too.
+        let mut jobs_total = 0usize;
+        if only_pane.is_none() {
+            let jobs = self
+                .call("job.list", json!({}))
+                .ok()
+                .and_then(|v| v.as_array().cloned())
+                .unwrap_or_default();
+            for j in jobs.iter().filter(|j| j["state"] == "running") {
+                jobs_total += 1;
+                if jobs_total <= MAX_JOBS {
+                    items.push(
+                        json!({"kind": "job", "id": j["job"], "name": crate::activity::plain(
+                        &crate::activity::redact(j["command"].as_str().unwrap_or("")),
+                        crate::activity::MAX_LABEL)}),
+                    );
+                }
             }
         }
         Ok(json!({"items": items, "idle_shells": idle_shells,
             "pending_requests": pending.len(),
-            "limits": "foreground programs only: ssh, tmux and containers show as themselves, and background jobs are not seen"}))
+            "jobs_not_listed": jobs_total.saturating_sub(MAX_JOBS),
+            "process_table": table.is_some(),
+            "limits": "programs in front of the shell, work it left running behind the prompt and managed jobs are listed; nothing inside another login session, a terminal multiplexer or a container can be seen (they show as the tool itself)"}))
     }
+}
+
+/// Whether a command line is an interactive shell: a shell with no command to run (`-c`) and no
+/// script operand, or with `-i`. A shell started with a command (`sh -c "a; b"`) or a script is
+/// the program the pane runs, not an idle prompt.
+fn interactive_shell(args: &str) -> bool {
+    let mut words = args.split_whitespace();
+    let name = words
+        .next()
+        .map(|w| w.trim_start_matches('-').rsplit('/').next().unwrap_or(w))
+        .unwrap_or("");
+    if !is_shell(name) {
+        return false;
+    }
+    let (mut command, mut interactive, mut operand) = (false, false, false);
+    for w in words {
+        if let Some(flags) = w.strip_prefix('-').filter(|f| !f.starts_with('-')) {
+            command |= flags.contains('c');
+            interactive |= flags.contains('i');
+        } else if !w.starts_with("--") {
+            operand = true;
+        }
+    }
+    !command && (interactive || !operand)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shell_with_a_command_or_a_script_is_not_an_interactive_prompt() {
+        for idle in ["/bin/sh", "-zsh", "bash -i", "sh -i", "/bin/bash --norc"] {
+            assert!(interactive_shell(idle), "{idle}");
+        }
+        for busy in [
+            "/bin/sh -c sleep 1; sleep 30",
+            "bash -lc make",
+            "sh script.sh",
+            "sleep 30",
+            "node server.js",
+        ] {
+            assert!(!interactive_shell(busy), "{busy}");
+        }
+    }
 
     #[test]
     fn notice_names_are_bounded() {

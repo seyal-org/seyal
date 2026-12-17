@@ -272,12 +272,16 @@ impl Runtime {
                     self.save_layout();
                 }
                 crate::persistence::restore::save_all(self);
+                // Nobody will be here to answer: a request still waiting is denied now, so the
+                // agent behind it hears "stopped" instead of waiting for a service that is gone.
+                let withdrawn = self.withdraw_pending_requests("stopped");
                 self.st.restart.store(a.restart, Ordering::SeqCst);
                 if let Some(h) = hook.as_ref() {
                     h();
                 }
                 Ok(
                     json!({"stopping": true, "restart": a.restart, "discarded": a.discard,
+                    "requests_withdrawn": withdrawn,
                     "restore_next_start": a.restore != Some(false) && !a.discard}),
                 )
             }

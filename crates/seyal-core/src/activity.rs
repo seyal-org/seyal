@@ -44,7 +44,7 @@ pub(crate) fn handles(m: &str) -> bool {
 
 /// Subagents one agent may have registered at a time.
 pub(crate) const MAX_SUBAGENTS: usize = 64;
-const MAX_LABEL: usize = 160;
+pub(crate) const MAX_LABEL: usize = 160;
 const DEFAULT_MAX_ITEMS: u64 = 100;
 /// Background processes read per terminal before ranking and the item cap.
 const SCAN_CAP: usize = 1000;
@@ -177,7 +177,7 @@ fn elapsed(t: &str) -> u64 {
 }
 
 /// Program name of a command line: the base name of its first word.
-fn program(args: &str) -> &str {
+pub(crate) fn program(args: &str) -> &str {
     let first = args.split_whitespace().next().unwrap_or("");
     first
         .trim_start_matches('-')
@@ -263,7 +263,7 @@ fn mask_url_password(w: &str) -> String {
 }
 
 /// The text a background process shows: its program, or with `show` its redacted command line.
-fn process_label(args: &str, show: bool) -> String {
+pub(crate) fn process_label(args: &str, show: bool) -> String {
     if show {
         plain(&redact(args), MAX_LABEL)
     } else {
@@ -318,7 +318,7 @@ impl<'a> Tree<'a> {
     }
 }
 
-fn list_setting(rt: &Runtime, key: &str) -> HashSet<String> {
+pub(crate) fn list_setting(rt: &Runtime, key: &str) -> HashSet<String> {
     let raw = rt
         .settings
         .locked()

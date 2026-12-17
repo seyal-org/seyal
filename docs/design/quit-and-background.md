@@ -1,5 +1,12 @@
 # Closing, quitting and background work (MUX-049, MUX-050)
 
+> **Superseded in part.** What shipped is simpler: the setting is `quit.behavior` (`ask` | `keep` |
+> `stop`), the list of what would be lost comes from `session.running`, and the one-time notice
+> is recorded by `notice.claim` in the state directory (no `app.on_close`, `app.quit_impact` or
+> `app.background_notice_secs`). One dialog serves Cmd+Q, the window's close button and the
+> menu's Quit; see `docs/term-keys.md`. The status item below is not built. Stopping the service
+> withdraws every waiting agent request (`requests_withdrawn` in the `core.stop` answer).
+
 **Problem.** The service keeps every shell, server and agent running when the window closes (MUX-001,
 like a tmux server). That is the point of the design, but today it is invisible: closing the window
 looks like stopping, and the only way to end everything is the palette entry "Quit and end all

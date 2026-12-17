@@ -301,7 +301,6 @@ impl Runtime {
     }
 }
 
-/// The command name of a process group leader, as `ps` reports it (no path).
 /// Whether something other than the shell holds a session's terminal, and its command name.
 pub(crate) fn foreground_of(session: &crate::session::Session) -> (bool, Option<String>) {
     let (child, front) = session.pids();
@@ -312,6 +311,8 @@ pub(crate) fn foreground_of(session: &crate::session::Session) -> (bool, Option<
     (busy, front.filter(|_| busy).and_then(command_name))
 }
 
+/// The command name of a process group leader, as `ps` reports it (no path), made printable and
+/// bounded: what a process calls itself is untrusted text.
 pub(crate) fn command_name(pgid: i32) -> Option<String> {
     let mut c = crate::childenv::command("ps");
     c.args(["-o", "comm=", "-p", &pgid.to_string()]);
@@ -322,7 +323,8 @@ pub(crate) fn command_name(pgid: i32) -> Option<String> {
     let text = String::from_utf8_lossy(&out.stdout);
     let comm = text.trim().trim_start_matches('-');
     let base = comm.rsplit('/').next().unwrap_or(comm);
-    (!base.is_empty()).then(|| base.to_owned())
+    let base = crate::activity::plain(base, crate::activity::MAX_LABEL);
+    (!base.trim().is_empty()).then_some(base)
 }
 
 #[cfg(test)]

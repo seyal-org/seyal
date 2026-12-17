@@ -313,6 +313,36 @@ impl Runtime {
         }
     }
 
+    /// Resolves every pending request as cancelled with `reason`, so whoever waits on one (an
+    /// agent) gets a denied answer instead of hanging, and tells every client to withdraw it.
+    /// Used when the service stops; returns how many were withdrawn.
+    pub(crate) fn withdraw_pending_requests(&self, reason: &str) -> usize {
+        let ids: Vec<String> = {
+            let mut rq = self.requests.locked();
+            let mut ids = vec![];
+            for (id, r) in rq.items.iter_mut() {
+                if r.status == Status::Pending {
+                    r.status = Status::Cancelled;
+                    r.reason = Some(reason.to_owned());
+                    r.answer = Some(json!({"cancelled": true, "reason": reason}));
+                    r.resolved_by = Some("core".into());
+                    ids.push(id.clone());
+                }
+            }
+            ids
+        };
+        if !ids.is_empty() {
+            self.request_cv.notify_all();
+        }
+        for id in &ids {
+            self.emit(
+                "request.withdrawn",
+                json!({"id": id, "reason": reason, "by": "core"}),
+            );
+        }
+        ids.len()
+    }
+
     pub(crate) fn request_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
         match method {
             "request.create" => {
