@@ -202,10 +202,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
 
             #[cfg(target_os = "macos")]
-            UserEvent::Menu(macos_menu::MenuAction::OpenSettings) => {
-                self.set_overlay(Overlay::None);
-                self.open_settings(None);
-            }
+            UserEvent::Menu(action) => self.run_menu_action(el, action),
 
             UserEvent::Accessibility(event) => match event.window_event {
                 accesskit_winit::WindowEvent::InitialTreeRequested => {

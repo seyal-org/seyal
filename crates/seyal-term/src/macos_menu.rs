@@ -1,76 +1,136 @@
-//! macOS app menu. It keeps what the system gives a window (Services, Hide, Quit) and adds
-//! **Settings…**, which opens the same Settings sheet as the palette's "Settings…" row.
+//! macOS menu bar. `menu_model.rs` says what the menus hold; this file turns that into the real
+//! menu bar with `muda` (a safe Rust menu API, so this crate adds no `unsafe`).
 //!
-//! The menu is built with `muda` (a safe Rust menu API) so this crate adds no `unsafe`. A click
-//! arrives on AppKit's main thread; the handler only posts a `UserEvent` to the winit loop, which
-//! opens the sheet on the UI thread like any other event. Cmd+Q is freed from the Quit item so the
-//! window sees it as a key press and can ask what to do with running work (`quit_flow.rs`). The
-//! Quit item itself stays, so the menu bar still reads "Quit Seyal"; choosing it, or Dock > Quit,
-//! still ends this window's process directly, which leaves the service and its shells running.
-//! Settings… has no key equivalent: Cmd+, is "previous workspace" in the keymap.
+//! A click arrives on AppKit's main thread; the handler only posts a `UserEvent` to the winit loop,
+//! which runs the action on the UI thread like any other event. Items carry no key equivalent (see
+//! `menu_model.rs`). Cmd+Q is freed from the Quit item so the window sees it as a key press and can
+//! ask what to do with running work (`quit_flow.rs`). The Quit item itself stays, so the menu bar
+//! still reads "Quit Seyal"; choosing it, or Dock > Quit, still ends this window's process
+//! directly, which leaves the service and its shells running.
 
-/// What a menu item asks the window to do.
-#[cfg(any(target_os = "macos", test))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MenuAction {
-    OpenSettings,
+#[cfg(target_os = "macos")]
+use super::menu_model::{Entry, MenuAction, MenuState, Role, System, action_for, id_of, model};
+
+/// The installed menu bar. Its one owner is this thread (AppKit's main thread); AppKit holds only
+/// what it was handed.
+#[cfg(target_os = "macos")]
+struct Installed {
+    _menu: muda::Menu,
+    items: std::collections::HashMap<String, muda::MenuItem>,
+    /// The last state shown, so an unchanged state touches nothing.
+    shown: MenuState,
 }
 
-#[cfg(any(target_os = "macos", test))]
-const SETTINGS_ID: &str = "seyal.menu.settings";
-
-/// The window action for a menu item id, `None` for the system's own items.
-#[cfg(any(target_os = "macos", test))]
-pub(crate) fn action_for(id: &str) -> Option<MenuAction> {
-    (id == SETTINGS_ID).then_some(MenuAction::OpenSettings)
+#[cfg(target_os = "macos")]
+thread_local! {
+    static INSTALLED: std::cell::RefCell<Option<Installed>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Installs the app menu once and sends each Seyal item's action to `send`. Call on the main
+#[cfg(target_os = "macos")]
+fn system_item(system: System, name: &str) -> muda::PredefinedMenuItem {
+    use muda::PredefinedMenuItem as P;
+    match system {
+        System::About => P::about(Some(&format!("About {name}")), None),
+        System::Services => P::services(None),
+        System::Hide => P::hide(Some(&format!("Hide {name}"))),
+        System::HideOthers => P::hide_others(None),
+        System::ShowAll => P::show_all(None),
+        System::Quit => P::quit(Some(&format!("Quit {name}"))),
+        System::Minimize => P::minimize(None),
+        System::Zoom => P::zoom(None),
+        System::BringAllToFront => P::bring_all_to_front(None),
+    }
+}
+
+/// Installs the menu bar once and sends each Seyal item's action to `send`. Call on the main
 /// thread after the application has finished launching (the first `resumed`).
 #[cfg(target_os = "macos")]
 pub(crate) fn install(send: impl Fn(MenuAction) + Send + Sync + 'static) {
-    use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
-    use std::cell::RefCell;
+    use muda::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+    use std::collections::HashMap;
+    use std::sync::Arc;
 
-    thread_local! {
-        /// The one owner of the installed menu; AppKit holds only what it was handed.
-        static INSTALLED: RefCell<Option<Menu>> = const { RefCell::new(None) };
-    }
     if INSTALLED.with(|m| m.borrow().is_some()) {
         return;
     }
     let name = app_name();
-    let settings = MenuItem::with_id(SETTINGS_ID, "Settings\u{2026}", true, None);
-    let hide = format!("Hide {name}");
-    let quit = format!("Quit {name}");
-    let app = Submenu::with_items(
-        &name,
-        true,
-        &[
-            &settings,
-            &PredefinedMenuItem::separator(),
-            &PredefinedMenuItem::services(None),
-            &PredefinedMenuItem::separator(),
-            &PredefinedMenuItem::hide(Some(&hide)),
-            &PredefinedMenuItem::hide_others(None),
-            &PredefinedMenuItem::show_all(None),
-            &PredefinedMenuItem::separator(),
-            &PredefinedMenuItem::quit(Some(&quit)),
-        ],
-    );
-    let Ok(app) = app else {
-        return;
-    };
-    let Ok(menu) = Menu::with_items(&[&app]) else {
-        return;
-    };
-    MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |event: MenuEvent| {
+    let state = MenuState::default();
+    let bar = Menu::new();
+    let mut items: HashMap<String, MenuItem> = HashMap::new();
+    for def in model(&state) {
+        let mut built: Vec<Box<dyn IsMenuItem>> = Vec::new();
+        for entry in &def.entries {
+            built.push(match entry {
+                Entry::Separator => Box::new(PredefinedMenuItem::separator()),
+                Entry::Item(item) => {
+                    let id = id_of(item.action);
+                    let made = MenuItem::with_id(id.clone(), &item.title, item.enabled, None);
+                    items.insert(id, made.clone());
+                    Box::new(made)
+                }
+                Entry::System(system) => Box::new(system_item(*system, &name)),
+            });
+        }
+        let refs: Vec<&dyn IsMenuItem> = built.iter().map(|b| b.as_ref()).collect();
+        let title = if def.role == Role::App {
+            name.as_str()
+        } else {
+            def.title
+        };
+        let Ok(submenu) = Submenu::with_items(title, true, &refs) else {
+            continue;
+        };
+        if bar.append(&submenu).is_err() {
+            continue;
+        }
+        match def.role {
+            Role::Window => submenu.set_as_windows_menu_for_nsapp(),
+            Role::Help => submenu.set_as_help_menu_for_nsapp(),
+            _ => {}
+        }
+    }
+    MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
         if let Some(action) = action_for(&event.id().0) {
             send(action);
         }
     })));
-    menu.init_for_nsapp();
-    INSTALLED.with(|m| *m.borrow_mut() = Some(menu));
+    bar.init_for_nsapp();
+    INSTALLED.with(|m| {
+        *m.borrow_mut() = Some(Installed {
+            _menu: bar,
+            items,
+            shown: state,
+        });
+    });
+}
+
+/// Brings the items in line with the window's state. Does nothing when the state is unchanged.
+#[cfg(target_os = "macos")]
+pub(crate) fn update(state: &MenuState) {
+    INSTALLED.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        let Some(installed) = cell.as_mut() else {
+            return;
+        };
+        if installed.shown == *state {
+            return;
+        }
+        for menu in model(state) {
+            for entry in menu.entries {
+                if let Entry::Item(item) = entry
+                    && let Some(handle) = installed.items.get(&id_of(item.action))
+                {
+                    if handle.is_enabled() != item.enabled {
+                        handle.set_enabled(item.enabled);
+                    }
+                    if handle.text() != item.title {
+                        handle.set_text(&item.title);
+                    }
+                }
+            }
+        }
+        installed.shown = state.clone();
+    });
 }
 
 /// The name the system menu already shows ("Quit <name>"), so the labels stay the same.
@@ -118,15 +178,3 @@ pub(crate) fn release_quit_shortcut() {
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn release_quit_shortcut() {}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_settings_item_opens_settings_and_system_items_are_left_alone() {
-        assert_eq!(action_for(SETTINGS_ID), Some(MenuAction::OpenSettings));
-        assert_eq!(action_for(""), None);
-        assert_eq!(action_for("quit"), None);
-    }
-}

@@ -78,6 +78,14 @@ mod layout_boot;
 mod links;
 #[path = "macos_menu.rs"]
 mod macos_menu;
+// Platform-neutral on purpose: another platform's menu bar can render the same model. Only the
+// macOS renderer (`macos_menu.rs`) uses it today.
+#[cfg(target_os = "macos")]
+#[path = "app/menu_actions.rs"]
+mod menu_actions;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[path = "menu_model.rs"]
+mod menu_model;
 #[path = "app/mouse.rs"]
 mod mouse;
 #[cfg(test)]
@@ -335,7 +343,7 @@ enum UserEvent {
     Accessibility(accesskit_winit::Event),
     /// An item of the macOS app menu was chosen.
     #[cfg(target_os = "macos")]
-    Menu(macos_menu::MenuAction),
+    Menu(menu_model::MenuAction),
 }
 impl From<accesskit_winit::Event> for UserEvent {
     fn from(event: accesskit_winit::Event) -> Self {
