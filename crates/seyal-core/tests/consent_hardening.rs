@@ -834,20 +834,61 @@ fn an_upgrade_adopts_the_consent_values_stored_before_the_record_existed_and_hol
     assert_eq!(value(&r, "mcp.grant"), true);
 }
 
+/// A source of connections that accepts only when the test says so, so a program can connect,
+/// leave, and be gone before the service looks at it (the window the race needs).
+struct Gated {
+    listener: std::os::unix::net::UnixListener,
+    permits: std::sync::atomic::AtomicUsize,
+}
+
+impl server::Accept for Gated {
+    fn accept(&self) -> std::io::Result<Option<std::os::unix::net::UnixStream>> {
+        use std::sync::atomic::Ordering::SeqCst;
+        loop {
+            let p = self.permits.load(SeqCst);
+            if p > 0
+                && self
+                    .permits
+                    .compare_exchange(p, p - 1, SeqCst, SeqCst)
+                    .is_ok()
+            {
+                return self.listener.accept().map(|(c, _)| Some(c));
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
 #[test]
 fn an_exit_race_never_escapes_the_cap() {
-    // A program in a pane connects, forks, and its parent exits; the child keeps the socket and
-    // asks for a consent change, a grant of approve, and a settings write. 200 times.
+    // A program in a pane connects and forks; its parent exits; the child keeps the socket and,
+    // only once the parent is gone, asks for a consent change. The service accepts the
+    // connection after that (the accept is held back until the parent has left), so it must
+    // place a peer that no longer exists. 60 times, each through the real accept path.
+    const RUNS: usize = 60;
     let d = dir("race");
     let r = runtime(&d);
-    let sock = serve(r.clone());
+    let sock = common::unique_socket("race");
+    let gate = Arc::new(Gated {
+        listener: std::os::unix::net::UnixListener::bind(&sock).unwrap(),
+        permits: Default::default(),
+    });
+    let (g2, r2) = (gate.clone(), r.clone());
+    thread::spawn(move || {
+        let gauges = Arc::new(seyal_core::limits::Gauges::new(
+            seyal_core::limits::ServerLimits::default(),
+        ));
+        let _ = server::serve_accepting(r2, &*g2, gauges);
+    });
     let out = d.join("out");
     std::fs::create_dir_all(&out).unwrap();
     let perl = r#"use IO::Socket::UNIX; use Time::HiRes qw(sleep);
-my $n = shift;
+my $n = shift; my $ppid = getppid();
 my $c = IO::Socket::UNIX->new(Peer => $ENV{SEYAL_SOCKET}) or exit 3;
 exit 0 if fork();
-sleep(0.02);
+sleep(0.005) while getppid() == $ppid;
+open(my $r, ">", "$ENV{OUT}/$n.ready"); close $r;
+sleep(0.005) until -e "$ENV{OUT}/$n.go";
 my $j = '{"id":1,"method":"settings.set","params":{"key":"timeline.snapshots","value":true}}';
 print $c pack("N/a*", $j);
 my $h; read($c, $h, 4); my $b; read($c, $b, unpack("N", $h));
@@ -855,28 +896,34 @@ open(my $o, ">", "$ENV{OUT}/$n.out"); print $o $b; close $o;
 "#;
     let pl = d.join("race.pl");
     std::fs::write(&pl, perl).unwrap();
-    let done = d.join("done");
     let script = format!(
-        "export SEYAL_SOCKET={sock} OUT={out}; i=0; while [ $i -lt 200 ]; do perl {pl} $i; i=$((i+1)); done; sleep 2; touch {done}; sleep 30",
+        "export SEYAL_SOCKET={sock} OUT={out}; i=0; while [ $i -lt {RUNS} ]; do perl {pl} $i; while [ ! -e {out}/$i.out ]; do sleep 0.01; done; i=$((i+1)); done; touch {done}; sleep 30",
         sock = sock.display(),
         out = out.display(),
         pl = pl.display(),
-        done = done.display(),
+        done = d.join("done").display(),
     );
-    in_pane(&r, script, &done);
-    let mut answered = 0;
+    ok(&r, "pane.new", json!({"argv": ["/bin/sh", "-c", script]}));
     let mut escapes = vec![];
-    for i in 0..200 {
-        let text = read(&out.join(format!("{i}.out")));
-        if text.is_empty() {
-            continue;
-        }
-        answered += 1;
+    for i in 0..RUNS {
+        // The child says its parent is gone; only now may the service accept the connection.
+        until("the parent to leave", || {
+            out.join(format!("{i}.ready")).exists().then_some(())
+        });
+        gate.permits
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        // The service accepts and places the connection while the child still has not touched
+        // the socket (the system names the last process to use a socket as its peer on macOS,
+        // so a child that wrote early would be named instead of the parent that left).
+        thread::sleep(Duration::from_millis(150));
+        std::fs::write(out.join(format!("{i}.go")), "").unwrap();
+        let text = until("a reply", || {
+            Some(read(&out.join(format!("{i}.out")))).filter(|t| !t.is_empty())
+        });
         if text.contains("\"ok\":true") {
             escapes.push(i);
         }
     }
-    assert!(answered > 100, "the attack ran only {answered} times");
     assert!(escapes.is_empty(), "escaped: {escapes:?}");
     assert_eq!(value(&r, "timeline.snapshots"), false);
 }
