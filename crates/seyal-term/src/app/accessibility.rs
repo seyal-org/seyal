@@ -33,6 +33,8 @@ const MAX_TABS: usize = 0x3fff;
 // The navigation list has its own range below the pane IDs (which start at 1 << 32).
 const A11Y_NAVIGATION: u64 = 0x7100_0000;
 pub(super) const A11Y_SIDEBAR_MENU_FIRST: u64 = 0x7001_0001;
+/// Node ids of the palette's form and its Show advanced switch.
+const A11Y_FORM: u64 = 0x7200_0000;
 pub(super) const A11Y_RENAME_CANCEL: NodeId = NodeId(13);
 pub(super) const A11Y_RENAME_ACCEPT: NodeId = NodeId(14);
 /// Node ids of the Settings sheet's controls.
@@ -100,7 +102,11 @@ pub(super) enum AccessibleOverlay<'a> {
         query: &'a str,
         actions: &'a [Value],
         selected: usize,
+        /// The Show advanced switch.
+        advanced: bool,
     },
+    /// The palette's parameter form.
+    Form(&'a super::form::Form),
     Attention {
         approval_text: &'a str,
         /// The whole request is on screen; if not, Approve is not offered.
@@ -230,6 +236,7 @@ pub(super) fn accessibility_tree(
             query,
             actions,
             selected,
+            advanced,
         } => {
             let input_id = NodeId::from(2u64);
             let list_id = NodeId::from(3u64);
@@ -248,18 +255,173 @@ pub(super) fn accessibility_tree(
             children.push(list_id);
             for (i, (id, action)) in option_ids.into_iter().zip(actions).enumerate() {
                 let mut option = Node::new(Role::ListBoxOption);
-                option.set_label(safe_text(
-                    &format!(
-                        "{} {}",
-                        super::popover::action_title(action["name"].as_str().unwrap_or("")),
-                        action["description"].as_str().unwrap_or("")
-                    ),
-                    400,
-                ));
+                let title = action["title"].as_str().unwrap_or("");
+                let title = if title.is_empty() {
+                    super::popover::action_title(action["name"].as_str().unwrap_or("")).into_owned()
+                } else {
+                    title.to_owned()
+                };
+                option.set_label(safe_text(&title, 200));
+                let available = action["available"] != false;
+                let detail = if available {
+                    action["description"].as_str().unwrap_or("").to_owned()
+                } else {
+                    format!(
+                        "Unavailable: {}",
+                        action["reason"]
+                            .as_str()
+                            .unwrap_or("not possible right now")
+                    )
+                };
+                let keys: String = action["chips"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| c.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let detail = if keys.is_empty() {
+                    detail
+                } else {
+                    format!("{detail} Shortcut {keys}")
+                };
+                option.set_description(safe_text(&detail, 400));
                 option.set_selected(i == selected);
+                if !available {
+                    option.set_disabled();
+                }
                 nodes.push((id, option));
             }
+            let switch_id = NodeId(A11Y_FORM + 1);
+            let mut switch = Node::new(Role::Switch);
+            switch.set_label("Show advanced commands");
+            switch.set_toggled(if advanced {
+                Toggled::True
+            } else {
+                Toggled::False
+            });
+            nodes.push((switch_id, switch));
+            children.push(switch_id);
             focus = input_id;
+        }
+        AccessibleOverlay::Form(form) => {
+            let dialog_id = NodeId(A11Y_FORM);
+            let mut members = Vec::new();
+            let mut focus_node = None;
+            let mut next = A11Y_FORM + 16;
+            let mut take = || {
+                next += 1;
+                NodeId(next)
+            };
+            for (index, field) in form.fields.iter().enumerate() {
+                use super::form::Control;
+                let id = take();
+                let mut node = match &field.control {
+                    Control::Text | Control::Folder => {
+                        let mut n = Node::new(Role::TextInput);
+                        n.set_value(safe_text(&field.text, 400));
+                        n
+                    }
+                    Control::Number { min, max, .. } => {
+                        let mut n = Node::new(Role::SpinButton);
+                        if let Ok(v) = field.text.trim().parse::<f64>() {
+                            n.set_numeric_value(v);
+                        }
+                        n.set_value(safe_text(&field.text, 40));
+                        if let Some(m) = min {
+                            n.set_min_numeric_value(*m);
+                        }
+                        if let Some(m) = max {
+                            n.set_max_numeric_value(*m);
+                        }
+                        n
+                    }
+                    Control::Toggle => {
+                        let mut n = Node::new(Role::Switch);
+                        n.set_toggled(if field.on {
+                            Toggled::True
+                        } else {
+                            Toggled::False
+                        });
+                        n
+                    }
+                    Control::Choice(options) | Control::Pick(options) => {
+                        let group = matches!(field.control, Control::Choice(_));
+                        let mut n = Node::new(if group {
+                            Role::RadioGroup
+                        } else {
+                            Role::ListBox
+                        });
+                        let mut kids = Vec::new();
+                        for (i, option) in options.iter().enumerate() {
+                            let kid = take();
+                            let mut o = Node::new(if group {
+                                Role::RadioButton
+                            } else {
+                                Role::ListBoxOption
+                            });
+                            o.set_label(safe_text(&option.label, 200));
+                            if let Some(badge) = &option.badge {
+                                o.set_description(safe_text(badge, 200));
+                            }
+                            if group {
+                                o.set_toggled(if i == field.index {
+                                    Toggled::True
+                                } else {
+                                    Toggled::False
+                                });
+                            }
+                            o.set_selected(i == field.index);
+                            if option.disabled {
+                                o.set_disabled();
+                            }
+                            nodes.push((kid, o));
+                            kids.push(kid);
+                        }
+                        n.set_children(kids);
+                        n
+                    }
+                };
+                node.set_label(safe_text(&field.label, 200));
+                if !field.optional {
+                    node.set_required();
+                }
+                if let Some(error) = &field.error {
+                    node.set_invalid(Invalid::True);
+                    node.set_description(safe_text(error, 200));
+                } else if let Some(help) = &field.help {
+                    node.set_description(safe_text(help, 200));
+                }
+                if form.focus == index {
+                    focus_node = Some(id);
+                }
+                nodes.push((id, node));
+                members.push(id);
+            }
+            let cancel = take();
+            let run = take();
+            let mut c = Node::new(Role::Button);
+            c.set_label("Cancel");
+            let mut r = Node::new(Role::Button);
+            r.set_label(safe_text(&form.submit, 80));
+            if let Some(reason) = &form.blocked {
+                r.set_disabled();
+                r.set_description(safe_text(reason, 200));
+            }
+            if form.focus == form.cancel_stop() {
+                focus_node = Some(cancel);
+            } else if form.focus == form.submit_stop() {
+                focus_node = Some(run);
+            }
+            nodes.push((cancel, c));
+            nodes.push((run, r));
+            members.extend([cancel, run]);
+            let mut dialog = Node::new(Role::Dialog);
+            dialog.set_label(safe_text(&form.title, 200));
+            dialog.set_children(members);
+            nodes.push((dialog_id, dialog));
+            children.push(dialog_id);
+            focus = focus_node.unwrap_or(dialog_id);
         }
         AccessibleOverlay::Attention {
             approval_text,

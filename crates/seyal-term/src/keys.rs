@@ -184,6 +184,105 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
     None
 }
 
+/// The registry action (and the one fixed parameter that tells variants apart) a default-key
+/// command runs, so the palette can show the key beside the action. Commands without a palette
+/// action of their own are left out.
+fn command_action(
+    command: Command,
+) -> Option<(&'static str, Option<(&'static str, &'static str)>)> {
+    use Command::*;
+    Some(match command {
+        NewTab => ("tab.create", None),
+        NewWorkspace => ("workspace.create", None),
+        SplitRight => ("pane.split", Some(("dir", "right"))),
+        SplitDown => ("pane.split", Some(("dir", "down"))),
+        ClosePane => ("pane.close", None),
+        JumpToAttention => ("attention.jump", None),
+        FontLarger => ("font.adjust", None),
+        Find => ("session.find", None),
+        ReopenClosed => ("pane.reopen", None),
+        ToggleBroadcast => ("tab.broadcast", None),
+        _ => return None,
+    })
+}
+
+/// The default chord of `action` (with `dir` for a split), found by asking [`command`] itself, so
+/// the table above stays the only source. Fewest modifiers first.
+pub(crate) fn default_chord(mac: bool, action: &str, dir: Option<&str>) -> Option<(Mods, Key)> {
+    type Entry = (&'static str, Option<&'static str>, Mods, Key);
+    static TABLES: [std::sync::OnceLock<Vec<Entry>>; 2] =
+        [std::sync::OnceLock::new(), std::sync::OnceLock::new()];
+    // The table of default keys is fixed code, so every chord is found once per platform; a
+    // user's own bindings come from Core's live key table, not from here.
+    let table = TABLES[usize::from(mac)].get_or_init(|| default_table(mac));
+    table
+        .iter()
+        .find(|(name, variant, _, _)| *name == action && (variant.is_none() || *variant == dir))
+        .map(|(_, _, mods, key)| (*mods, *key))
+}
+
+/// Every default chord with its action, fewest modifiers first.
+fn default_table(mac: bool) -> Vec<(&'static str, Option<&'static str>, Mods, Key)> {
+    let named = [Key::PageUp, Key::PageDown, Key::Up, Key::Down, Key::F11];
+    let keys: Vec<Key> = ('a'..='z')
+        .chain('0'..='9')
+        .chain(['=', '-', '[', ']', '\\'])
+        .map(Key::Char)
+        .chain(named)
+        .collect();
+    let mut combos: Vec<Mods> = (0u8..16)
+        .map(|bits| Mods {
+            ctrl: bits & 1 != 0,
+            alt: bits & 2 != 0,
+            shift: bits & 4 != 0,
+            logo: bits & 8 != 0,
+        })
+        .collect();
+    combos.sort_by_key(|m| {
+        [m.ctrl, m.alt, m.shift, m.logo]
+            .iter()
+            .filter(|b| **b)
+            .count()
+    });
+    let mut out = Vec::new();
+    for mods in combos {
+        for key in &keys {
+            if let Some((name, fixed)) = command(mac, mods, *key).and_then(command_action) {
+                out.push((name, fixed.map(|(_, v)| v), mods, *key));
+            }
+        }
+    }
+    out
+}
+
+/// A chord as separate labels for key caps: `["⌘", "⇧", "D"]` on macOS, `["Ctrl", "Shift", "D"]`
+/// elsewhere.
+pub(crate) fn chord_labels(mac: bool, mods: Mods, key: Key) -> Vec<String> {
+    let mut out = Vec::new();
+    let modifiers = [
+        (mods.logo, "\u{2318}", "Super"),
+        (mods.ctrl, "\u{2303}", "Ctrl"),
+        (mods.alt, "\u{2325}", "Alt"),
+        (mods.shift, "\u{21e7}", "Shift"),
+    ];
+    for (on, mac_label, label) in modifiers {
+        if on {
+            out.push((if mac { mac_label } else { label }).to_owned());
+        }
+    }
+    out.push(match key {
+        Key::Char(c) => c.to_ascii_uppercase().to_string(),
+        Key::PageUp => "PgUp".into(),
+        Key::PageDown => "PgDn".into(),
+        Key::Home => "Home".into(),
+        Key::End => "End".into(),
+        Key::Up => "\u{2191}".into(),
+        Key::Down => "\u{2193}".into(),
+        Key::F11 => "F11".into(),
+    });
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,5 +435,27 @@ mod tests {
         assert_eq!(base_char(')'), '0');
         assert_eq!(base_char('D'), 'd');
         assert_eq!(base_char('|'), '\\');
+    }
+
+    #[test]
+    fn the_default_chord_of_an_action_comes_from_the_command_table() {
+        let labels = |mac, action, dir| {
+            default_chord(mac, action, dir).map(|(m, k)| chord_labels(mac, m, k))
+        };
+        assert_eq!(labels(true, "tab.create", None).unwrap(), ["\u{2318}", "T"]);
+        assert_eq!(
+            labels(true, "pane.split", Some("down")).unwrap(),
+            ["\u{2318}", "\u{21e7}", "D"]
+        );
+        assert_eq!(
+            labels(false, "pane.split", Some("right")).unwrap(),
+            ["Ctrl", "Shift", "D"]
+        );
+        // Fewest modifiers first: Command and = rather than Command, Shift and =.
+        assert_eq!(
+            labels(true, "font.adjust", None).unwrap(),
+            ["\u{2318}", "="]
+        );
+        assert!(labels(true, "pane.zoom_toggle", None).is_none());
     }
 }

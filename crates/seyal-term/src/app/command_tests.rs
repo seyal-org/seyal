@@ -353,7 +353,7 @@ fn the_palette_offers_the_update_check_and_runs_it_in_term() {
     let extras = app.palette_extras();
     let entry = extras
         .iter()
-        .find(|e| e["name"] == "update: check for updates")
+        .find(|e| e["name"] == "Check for Updates")
         .expect("the update check is in the palette");
     assert_eq!(entry["run"]["action"], update::ACTION);
 }

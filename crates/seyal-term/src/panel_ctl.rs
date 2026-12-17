@@ -2,6 +2,7 @@
 //! does. Every effect is a Core action (`panel.toggle`, `tab.activate`, `pane.focus`,
 //! `diff.view`, `files.list`, `session.insert_path`); the panels hold no behaviour of their own.
 
+use super::palette_rows;
 use super::{
     App, Overlay, UserEvent,
     accessibility::NavigationTarget,
@@ -49,11 +50,18 @@ use preferences::{appearance_palette_entries, appearance_setting_params};
 
 impl App {
     pub(super) fn action_accepts_param(&self, method: &str, param: &str) -> bool {
-        self.base_actions
-            .iter()
-            .find(|action| action["name"] == method)
-            .and_then(|action| action["args"].as_array())
-            .is_some_and(|args| args.iter().any(|arg| arg["name"] == param))
+        self.rt
+            .call("actions.search", json!({"query": method, "limit": 30}))
+            .ok()
+            .and_then(|found| {
+                found["results"]
+                    .as_array()?
+                    .iter()
+                    .find(|action| action["id"] == method)?["args"]
+                    .as_array()
+                    .map(|args| args.iter().any(|arg| arg["name"] == param))
+            })
+            .unwrap_or(false)
     }
 
     pub(super) fn saves_portable_preferences(&self, method: &str) -> bool {
@@ -1282,7 +1290,7 @@ impl App {
 
     // ----------------------------------------------------------- palette
 
-    /// The palette's entries for the tabs and agents there are right now: each runs a Core action.
+    /// The palette's rows for the tabs and agents there are right now: each runs a Core action.
     pub(super) fn palette_extras(&self) -> Vec<Value> {
         let mut out = Vec::new();
         for (index, tab) in super::active_workspace_tabs(&self.last_layout)
@@ -1293,67 +1301,75 @@ impl App {
                 continue;
             };
             let name = super::panels::plain(&super::tabstrip::tab_title(tab, index), 60);
-            out.push(json!({
-                "name": format!("tab: {name}"),
-                "description": format!("Switch to the tab {name} (tab.activate)"),
-                "params": "{}",
-                "run": {"action":"tab.activate","params":{"tab":id}},
-            }));
+            out.push(palette_rows::local_row(
+                &format!("Go to Tab: {name}"),
+                "Switch to this tab.",
+                "Tabs",
+                json!({"action":"tab.activate","params":{"tab":id}}),
+            ));
         }
-        for agent in self
-            .call("agent.list", json!({}))
-            .as_array()
-            .into_iter()
-            .flatten()
-        {
+        for agent in &self.palette_agents {
             let Some(name) = agent["agent"].as_str() else {
                 continue;
             };
             let name = super::panels::plain(name, 48);
             let state = agent["state"].as_str().unwrap_or("unknown");
-            out.push(json!({
-                "name": format!("agent: {name}"),
-                "description": format!("Focus the agent {name}, {state} (agent.focus)"),
-                "params": "{}",
-                "run": {"action":"agent.focus","params":{"agent":agent["agent"]}},
-            }));
+            out.push(palette_rows::local_row(
+                &format!("Go to Agent: {name}"),
+                &format!("Focus this agent ({state})."),
+                "Agents",
+                json!({"action":"agent.focus","params":{"agent":agent["agent"]}}),
+            ));
         }
-        out.push(json!({
-            "name": "Settings…",
-            "description": "Open the settings window",
-            "params": "{}",
-        }));
-        out.push(json!({
-            "name": "update: check for updates",
-            "description": "Look for a newer Seyal release (update.latest)",
-            "params": "{}",
-            "run": {"action": super::update::ACTION, "params": {}},
-        }));
+        out.push(palette_rows::local_row(
+            "Settings…",
+            "Open the settings window.",
+            "Settings",
+            Value::Null,
+        ));
+        out.push(palette_rows::local_row(
+            "Check for Updates",
+            "Look for a newer Seyal release.",
+            "Help",
+            json!({"action": super::update::ACTION, "params": {}}),
+        ));
         out
     }
 
-    /// Opens the palette with every action, tab and agent.
-    pub(super) fn reset_palette_items(&mut self) {
-        let mut all = self.base_actions.clone();
+    pub(super) fn preset_rows(&self) -> Vec<Value> {
         let portable_settings = self.action_accepts_param("settings.set", "config");
         let portable_themes = self.saves_portable_preferences("theme.apply");
-        let legacy_settings =
+        let legacy =
             (!portable_settings).then(|| self.call("settings.list", json!({"section":"ui"})));
-        all.extend(
-            appearance_palette_entries(portable_settings && !self.snapshot_mode, portable_themes)
-                .filter(|preset| {
-                    let key = &preset["run"]["params"]["key"];
-                    key.is_null()
-                        || legacy_settings.as_ref().is_none_or(|settings| {
-                            settings
-                                .as_array()
-                                .is_some_and(|rows| rows.iter().any(|row| row["key"] == *key))
-                        })
-                }),
-        );
-        all.extend(self.palette_extras());
-        self.actions = all;
-        self.filtered = self.actions.clone();
+        appearance_palette_entries(portable_settings && !self.snapshot_mode, portable_themes)
+            .filter(|preset| {
+                let key = &preset["run"]["params"]["key"];
+                key.is_null()
+                    || legacy.as_ref().is_none_or(|settings| {
+                        settings
+                            .as_array()
+                            .is_some_and(|rows| rows.iter().any(|row| row["key"] == *key))
+                    })
+            })
+            .map(|mut row| {
+                row["title"] = row["name"].clone();
+                row["group"] = json!("Appearance and settings");
+                row["description"] = json!("");
+                row["available"] = json!(true);
+                row
+            })
+            .collect()
+    }
+
+    /// Opens the palette: the form and query are cleared and the list is asked for.
+    pub(super) fn reset_palette_items(&mut self) {
+        self.form = None;
+        self.pending_action = None;
+        self.param_fields.clear();
+        self.palette_presets = self.preset_rows();
+        self.palette_keep_advanced =
+            self.call("settings.get", json!({"key":"palette.keep_advanced"}))["value"] == true;
+        self.refilter();
     }
 
     // ------------------------------------------------------------- bell

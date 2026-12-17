@@ -5,6 +5,9 @@ impl App {
         if next == self.overlay {
             return;
         }
+        if self.overlay == Overlay::Palette {
+            self.palette_closed();
+        }
         if next == Overlay::None {
             *self.drawn_approval.borrow_mut() = None;
             self.attention_focused = false;
@@ -360,78 +363,6 @@ impl App {
         self.workspace_name_caret += insertion.len();
     }
 
-    pub(super) fn run_palette_entry(&mut self, index: usize) {
-        if let Some(action) = self.filtered.get(index) {
-            let name = action["name"].as_str().unwrap_or("").to_owned();
-            let spec = action["params"].as_str().unwrap_or("{}").to_owned();
-            self.start_palette_action(name, &spec);
-        }
-    }
-
-    pub(super) fn start_palette_action(&mut self, name: String, spec: &str) {
-        match name.as_str() {
-            "Settings…" => {
-                self.set_overlay(Overlay::None);
-                return self.open_settings(None);
-            }
-            "workspace.create" => return self.new_workspace(),
-            "workspace.rename" | "tab.rename" | "pane.title" => {
-                self.rename_focused(&name, &Value::Null);
-                return;
-            }
-            "workspace.close" => {
-                return self.confirm_action(
-                    "workspace.close",
-                    "workspace",
-                    &self.workspace.clone(),
-                );
-            }
-            _ => {}
-        }
-        // A tab or agent entry runs its own action at once.
-        if let Some(run) = self
-            .actions
-            .iter()
-            .find(|a| a["name"] == name.as_str() && a["run"].is_object())
-            .map(|a| a["run"].clone())
-        {
-            self.set_overlay(Overlay::None);
-            let method = run["action"].as_str().unwrap_or("");
-            if self.proxy.is_some() {
-                self.launch_action(method.to_owned(), run["params"].clone());
-            } else {
-                self.action(method, run["params"].clone());
-            }
-            return;
-        }
-        let focused_agent = self.agent_status.get(&self.focused).map(|a| a.0.clone());
-        let resolved = agent_ui::resolve(&name, &self.focused, focused_agent.as_deref());
-        let name = resolved.action;
-        self.param_fields = parse_param_fields(spec);
-        self.param_index = 0;
-        self.param_values.clear();
-        self.param_values.extend(resolved.preset);
-        if self.param_fields.is_empty() {
-            self.launch_action(name, json!({}));
-            self.set_overlay(Overlay::None);
-        } else {
-            self.pending_action = Some(name);
-            self.query.clear();
-            self.force_dirty = true;
-            self.confirm_if_next_is_confirm();
-        }
-    }
-    pub(super) fn open_palette_for(&mut self, name: &str) {
-        let spec = self
-            .actions
-            .iter()
-            .find(|a| a["name"] == name)
-            .and_then(|a| a["params"].as_str())
-            .unwrap_or("{}")
-            .to_owned();
-        self.set_overlay(Overlay::Palette);
-        self.start_palette_action(name.to_owned(), &spec);
-    }
     pub(super) fn confirm_action(&mut self, name: &str, target_key: &str, target: &str) {
         self.open_confirm(name, json!({ target_key: target }));
     }

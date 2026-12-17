@@ -424,6 +424,11 @@ impl ApplicationHandler<UserEvent> for App {
                 self.panel_state_finished(state);
                 self.sync();
             }
+            UserEvent::PaletteReady => {
+                self.poll_palette();
+                self.sync();
+            }
+            UserEvent::ChooseFolder(at) => self.run_folder_chooser(at),
             UserEvent::ActionComplete(name, value) => {
                 if name == "app.quit_all" && value.get("error").is_none() {
                     el.exit();

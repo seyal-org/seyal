@@ -138,6 +138,7 @@ fn every_interactive_accessibility_node_has_a_role_and_a_text_name_and_state_is_
             query: "sp",
             actions: &actions,
             selected: 1,
+            advanced: false,
         },
         AccessibleOverlay::Attention {
             approval_text: "Allow the agent to run `rm -r build`?",

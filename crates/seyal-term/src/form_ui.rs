@@ -1,0 +1,615 @@
+//! Drawing and hit-testing of the parameter form: a header with Back, labelled controls with
+//! help and inline errors, and Cancel / Run. Child of `popover` for its drawing helpers. When the
+//! fields do not fit, whole fields scroll so the focused one stays visible.
+
+use super::{
+    CLEAR, Colors, GUTTER, MARGIN, UiColor, UiRect, UiScene, UiText, inset, paint_text, shape, text,
+};
+use crate::app::{
+    App,
+    form::{Control, Field, Form},
+};
+
+const WIDTH: f32 = 600.0;
+const HEADER: f32 = 48.0;
+const FOOTER: f32 = 60.0;
+const LABEL: f32 = 22.0;
+const INPUT: f32 = 34.0;
+const OPTION: f32 = 30.0;
+const NOTE: f32 = 18.0;
+const GAP: f32 = 10.0;
+const GLYPH: f32 = 7.4;
+const ERROR: UiColor = [214, 76, 66, 255];
+
+/// Where one field's parts are.
+pub(super) struct FieldBox {
+    pub index: usize,
+    pub label: UiRect,
+    pub control: UiRect,
+    /// One rect per option of a choice or picker.
+    pub options: Vec<UiRect>,
+    /// Choose… for a folder, or the minus of a number stepper.
+    pub aux: Option<UiRect>,
+    /// The plus of a number stepper.
+    pub aux2: Option<UiRect>,
+    pub note: UiRect,
+}
+
+pub(super) struct Layout {
+    pub panel: UiRect,
+    pub back: UiRect,
+    pub fields: Vec<FieldBox>,
+    pub cancel: UiRect,
+    pub run: UiRect,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum Hit {
+    Back,
+    Cancel,
+    Run,
+    /// A text, number or folder box, a toggle, or an option (`Some`) of a choice or picker.
+    Field(usize, Option<usize>),
+    Choose(usize),
+    Plus(usize),
+    Minus(usize),
+}
+
+fn control_height(field: &Field) -> f32 {
+    match &field.control {
+        Control::Choice(_) => OPTION,
+        Control::Pick(options) => OPTION * options.len().max(1) as f32,
+        Control::Toggle => 28.0,
+        _ => INPUT,
+    }
+}
+
+/// What a choice says about the option it is on (a warning about a permission mode).
+fn option_note(field: &Field) -> Option<&str> {
+    match field.control {
+        Control::Choice(_) => field.picked().and_then(|c| c.detail.as_deref()),
+        _ => None,
+    }
+}
+
+fn note_height(field: &Field) -> f32 {
+    if field.error.is_some() || field.help.is_some() || option_note(field).is_some() {
+        NOTE
+    } else {
+        0.0
+    }
+}
+
+fn field_height(field: &Field) -> f32 {
+    LABEL + control_height(field) + note_height(field) + GAP
+}
+
+fn option_width(label: &str) -> f32 {
+    label.chars().count() as f32 * GLYPH + 26.0
+}
+
+/// The first field to draw so the focused one is visible within `room`.
+fn first_field(form: &Form, room: f32) -> usize {
+    let at = form.focus.min(form.fields.len().saturating_sub(1));
+    if form.fields.is_empty() {
+        return 0;
+    }
+    let mut first = at;
+    let mut used = field_height(&form.fields[at]);
+    while first > 0 && used + field_height(&form.fields[first - 1]) <= room {
+        first -= 1;
+        used += field_height(&form.fields[first]);
+    }
+    // From the top whenever everything above fits too.
+    if form.fields[..first].iter().map(field_height).sum::<f32>() + used <= room {
+        first = 0;
+    }
+    first
+}
+
+pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
+    let w = (width - 2.0 * MARGIN).clamp(0.0, WIDTH);
+    let room_total = (height - 2.0 * MARGIN).max(HEADER + FOOTER + 60.0);
+    let room = room_total - HEADER - FOOTER - GAP;
+    let first = first_field(form, room);
+    let x = (width - w) * 0.5 + 20.0;
+    let inner = w - 40.0;
+    let mut y = 0.0;
+    let mut used = 0.0;
+    let mut fields = Vec::new();
+    for (index, field) in form.fields.iter().enumerate().skip(first) {
+        if used + field_height(field) > room {
+            break;
+        }
+        let top = y;
+        let label = [x, top, inner, LABEL];
+        let control_y = top + LABEL;
+        let control_h = control_height(field);
+        let mut options = Vec::new();
+        let mut aux = None;
+        let mut aux2 = None;
+        let mut control = [x, control_y, inner, control_h];
+        match &field.control {
+            Control::Choice(list) => {
+                let mut at = x;
+                for o in list {
+                    let ow = option_width(&o.label);
+                    options.push([at, control_y, ow, OPTION]);
+                    at += ow + 4.0;
+                }
+                control[2] = (at - x).min(inner);
+            }
+            Control::Pick(list) => {
+                for i in 0..list.len() {
+                    options.push([x, control_y + i as f32 * OPTION, inner, OPTION]);
+                }
+            }
+            Control::Folder => aux = Some([x + inner - 96.0, control_y, 96.0, INPUT]),
+            Control::Number { .. } => {
+                control[2] = 160.0;
+                aux = Some([x + 164.0, control_y, INPUT, INPUT]);
+                aux2 = Some([x + 164.0 + INPUT + 4.0, control_y, INPUT, INPUT]);
+            }
+            Control::Toggle => control[2] = 48.0,
+            Control::Text => {}
+        }
+        fields.push(FieldBox {
+            index,
+            label,
+            control,
+            options,
+            aux,
+            aux2,
+            note: [x, control_y + control_h + 2.0, inner, NOTE],
+        });
+        y += field_height(field);
+        used += field_height(field);
+    }
+    let body = used.max(40.0);
+    let panel_h = HEADER + body + GAP + FOOTER;
+    let top = ((height - panel_h) * 0.5).max(MARGIN).min(height * 0.12);
+    let panel = [(width - w) * 0.5, top, w, panel_h];
+    // Everything above was laid out from zero; move it into the panel.
+    let dy = top + HEADER + GAP;
+    let shift = |r: UiRect| [r[0], r[1] + dy, r[2], r[3]];
+    for f in &mut fields {
+        f.label = shift(f.label);
+        f.control = shift(f.control);
+        f.note = shift(f.note);
+        f.options = f.options.iter().map(|r| shift(*r)).collect();
+        f.aux = f.aux.map(shift);
+        f.aux2 = f.aux2.map(shift);
+    }
+    let foot_y = top + panel_h - FOOTER;
+    Layout {
+        panel,
+        back: [panel[0] + 14.0, top + 8.0, 64.0, 32.0],
+        fields,
+        cancel: [
+            panel[0] + w - 20.0 - 96.0 - 8.0 - 110.0,
+            foot_y + 14.0,
+            96.0,
+            34.0,
+        ],
+        run: [panel[0] + w - 20.0 - 110.0, foot_y + 14.0, 110.0, 34.0],
+        // `inner` keeps text clear of the panel edge on both sides.
+    }
+}
+
+pub(super) fn hit(app: &App, width: f32, height: f32, p: crate::app::scene::Point) -> Option<Hit> {
+    let form = app.form.as_ref()?;
+    let l = layout(form, width, height);
+    let inside = |r: UiRect| crate::app::scene::contains(r, p);
+    if inside(l.back) {
+        return Some(Hit::Back);
+    }
+    if inside(l.cancel) {
+        return Some(Hit::Cancel);
+    }
+    if inside(l.run) {
+        return Some(Hit::Run);
+    }
+    for f in &l.fields {
+        if f.aux.is_some_and(inside) {
+            return Some(match form.fields[f.index].control {
+                Control::Folder => Hit::Choose(f.index),
+                _ => Hit::Minus(f.index),
+            });
+        }
+        if f.aux2.is_some_and(inside) {
+            return Some(Hit::Plus(f.index));
+        }
+        if let Some(o) = f.options.iter().position(|r| inside(*r)) {
+            return Some(Hit::Field(f.index, Some(o)));
+        }
+        if inside(f.control) {
+            return Some(Hit::Field(f.index, None));
+        }
+    }
+    None
+}
+
+fn input_box(
+    scene: &mut UiScene,
+    rect: UiRect,
+    field: &Field,
+    focused: bool,
+    preedit: &str,
+    colors: &Colors,
+) {
+    let border = if field.error.is_some() {
+        ERROR
+    } else if focused {
+        colors.blue
+    } else {
+        colors.border
+    };
+    shape(scene, rect, colors.inset, border, 8.0, 0.0);
+    let inner = inset(rect, GUTTER, 0.0);
+    let value = if focused {
+        format!("{}{preedit}", field.text)
+    } else {
+        field.text.clone()
+    };
+    paint_text(
+        scene,
+        UiText {
+            rect: inner,
+            text: value,
+            color: colors.primary,
+            size: 14.0,
+            caret: focused,
+            ..Default::default()
+        },
+    );
+}
+
+fn small_button(scene: &mut UiScene, rect: UiRect, label: &str, focused: bool, colors: &Colors) {
+    shape(
+        scene,
+        rect,
+        colors.inset,
+        if focused { colors.blue } else { colors.border },
+        8.0,
+        0.0,
+    );
+    paint_text(
+        scene,
+        UiText {
+            rect,
+            text: label.into(),
+            color: colors.primary,
+            size: 14.0,
+            align_center: true,
+            ..Default::default()
+        },
+    );
+}
+
+pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
+    let Some(form) = &app.form else {
+        return;
+    };
+    let l = layout(form, width, height);
+    shape(scene, l.panel, colors.surface, colors.border, 14.0, 22.0);
+    text(
+        scene,
+        [l.back[0], l.back[1], l.back[2], l.back[3]],
+        "\u{2039} Back",
+        colors.muted,
+        14.0,
+        false,
+    );
+    text(
+        scene,
+        [
+            l.panel[0] + 92.0,
+            l.panel[1] + 12.0,
+            l.panel[2] - 220.0,
+            26.0,
+        ],
+        form.title.as_str(),
+        colors.primary,
+        17.0,
+        true,
+    );
+    paint_text(
+        scene,
+        UiText {
+            rect: [
+                l.panel[0] + l.panel[2] - 120.0,
+                l.panel[1] + 14.0,
+                100.0,
+                22.0,
+            ],
+            text: "Step 1 of 1".into(),
+            color: colors.muted,
+            size: 13.0,
+            align_right: true,
+            ..Default::default()
+        },
+    );
+    shape(
+        scene,
+        [l.panel[0], l.panel[1] + HEADER, l.panel[2], 1.0],
+        colors.border,
+        CLEAR,
+        0.0,
+        0.0,
+    );
+    for f in &l.fields {
+        let field = &form.fields[f.index];
+        let focused = form.focus == f.index && !form.on_choose;
+        let label = if field.optional && !matches!(field.control, Control::Toggle) {
+            format!("{} (optional)", field.label)
+        } else {
+            field.label.clone()
+        };
+        text(scene, f.label, label, colors.primary, 13.0, true);
+        match &field.control {
+            Control::Text => input_box(scene, f.control, field, focused, &app.preedit, colors),
+            Control::Folder => {
+                let mut box_rect = f.control;
+                box_rect[2] -= 104.0;
+                input_box(scene, box_rect, field, focused, &app.preedit, colors);
+                if let Some(a) = f.aux {
+                    if focused && form.on_choose {
+                        shape(scene, a, CLEAR, colors.blue, 8.0, 0.0);
+                    }
+                    paint_text(
+                        scene,
+                        UiText {
+                            rect: a,
+                            text: "Choose\u{2026}".into(),
+                            color: colors.blue_text,
+                            size: 14.0,
+                            weight: true,
+                            align_center: true,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+            Control::Number { .. } => {
+                input_box(scene, f.control, field, focused, &app.preedit, colors);
+                if let (Some(minus), Some(plus)) = (f.aux, f.aux2) {
+                    small_button(scene, minus, "\u{2212}", false, colors);
+                    small_button(scene, plus, "+", false, colors);
+                }
+            }
+            Control::Toggle => {
+                let r = [f.control[0], f.control[1] + 4.0, 40.0, 20.0];
+                shape(
+                    scene,
+                    r,
+                    if field.on { colors.blue } else { colors.border },
+                    if focused { colors.blue } else { CLEAR },
+                    10.0,
+                    0.0,
+                );
+                let knob = if field.on { r[0] + 22.0 } else { r[0] + 2.0 };
+                shape(
+                    scene,
+                    [knob, r[1] + 2.0, 16.0, 16.0],
+                    [255; 4],
+                    CLEAR,
+                    8.0,
+                    0.0,
+                );
+                text(
+                    scene,
+                    [r[0] + 50.0, r[1] - 2.0, 120.0, 24.0],
+                    if field.on { "On" } else { "Off" },
+                    colors.muted,
+                    13.0,
+                    false,
+                );
+            }
+            Control::Choice(options) => {
+                for (i, (o, r)) in options.iter().zip(&f.options).enumerate() {
+                    let on = i == field.index && !field.unset;
+                    let fill = if on { colors.blue_tint } else { CLEAR };
+                    let border = if on && focused {
+                        colors.blue
+                    } else if on {
+                        colors.blue_text
+                    } else {
+                        colors.border
+                    };
+                    shape(scene, *r, fill, border, 8.0, 0.0);
+                    paint_text(
+                        scene,
+                        UiText {
+                            rect: *r,
+                            text: o.label.clone(),
+                            color: if o.disabled {
+                                colors.muted
+                            } else {
+                                colors.primary
+                            },
+                            size: 13.0,
+                            weight: on,
+                            align_center: true,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+            Control::Pick(options) => {
+                if options.is_empty() {
+                    text(
+                        scene,
+                        f.control,
+                        "Nothing to choose from.",
+                        colors.muted,
+                        13.0,
+                        false,
+                    );
+                }
+                for (i, (o, r)) in options.iter().zip(&f.options).enumerate() {
+                    let on = i == field.index && !field.unset;
+                    if on {
+                        shape(
+                            scene,
+                            *r,
+                            colors.blue_tint,
+                            if focused { colors.blue } else { CLEAR },
+                            7.0,
+                            0.0,
+                        );
+                    }
+                    let ink = if o.disabled {
+                        colors.muted
+                    } else {
+                        colors.primary
+                    };
+                    // Radio mark.
+                    shape(
+                        scene,
+                        [r[0] + 10.0, r[1] + 8.0, 14.0, 14.0],
+                        CLEAR,
+                        if on { colors.blue } else { colors.muted },
+                        7.0,
+                        0.0,
+                    );
+                    if on {
+                        shape(
+                            scene,
+                            [r[0] + 13.0, r[1] + 11.0, 8.0, 8.0],
+                            colors.blue,
+                            CLEAR,
+                            4.0,
+                            0.0,
+                        );
+                    }
+                    let label = [r[0] + 34.0, r[1], 150.0, r[3]];
+                    text(scene, label, o.label.as_str(), ink, 14.0, true);
+                    let badge_w = o.badge.as_ref().map_or(0.0, |b| option_width(b));
+                    if let Some(detail) = &o.detail {
+                        text(
+                            scene,
+                            [
+                                label[0] + 150.0,
+                                r[1],
+                                (r[2] - 34.0 - 150.0 - badge_w - 12.0).max(0.0),
+                                r[3],
+                            ],
+                            detail.as_str(),
+                            colors.muted,
+                            13.0,
+                            false,
+                        );
+                    }
+                    if let Some(badge) = &o.badge {
+                        paint_text(
+                            scene,
+                            UiText {
+                                rect: [r[0] + r[2] - badge_w - 8.0, r[1], badge_w, r[3]],
+                                text: badge.clone(),
+                                color: if o.disabled {
+                                    colors.muted
+                                } else {
+                                    colors.blue_text
+                                },
+                                size: 12.0,
+                                align_right: true,
+                                ..Default::default()
+                            },
+                        );
+                    }
+                }
+            }
+        }
+        if let Some(err) = &field.error {
+            text(scene, f.note, err.as_str(), ERROR, 12.0, false);
+        } else if let Some(detail) = option_note(field) {
+            text(scene, f.note, detail, colors.primary, 12.0, true);
+        } else if let Some(help) = &field.help {
+            text(scene, f.note, help.as_str(), colors.muted, 12.0, false);
+        }
+    }
+    let (note, ink) = match &form.blocked {
+        Some(reason) => (reason.as_str(), ERROR),
+        None if form.can_back => ("Tab  Next field     Esc  Back", colors.muted),
+        None => ("Tab  Next field     Esc  Cancel", colors.muted),
+    };
+    text(
+        scene,
+        [l.panel[0] + 20.0, l.cancel[1] + 6.0, 300.0, 22.0],
+        note,
+        ink,
+        12.0,
+        false,
+    );
+    shape(
+        scene,
+        [l.panel[0], l.cancel[1] - 14.0, l.panel[2], 1.0],
+        colors.border,
+        CLEAR,
+        0.0,
+        0.0,
+    );
+    let cancel_focus = form.focus == form.cancel_stop();
+    let run_focus = form.focus == form.submit_stop();
+    shape(
+        scene,
+        l.cancel,
+        CLEAR,
+        if cancel_focus {
+            colors.blue
+        } else {
+            colors.border
+        },
+        8.0,
+        0.0,
+    );
+    paint_text(
+        scene,
+        UiText {
+            rect: l.cancel,
+            text: "Cancel".into(),
+            color: colors.primary,
+            size: 14.0,
+            align_center: true,
+            ..Default::default()
+        },
+    );
+    let run_fill = if !form.can_run() {
+        colors.border
+    } else {
+        colors.blue
+    };
+    shape(
+        scene,
+        l.run,
+        run_fill,
+        if run_focus { colors.primary } else { run_fill },
+        8.0,
+        0.0,
+    );
+    paint_text(
+        scene,
+        UiText {
+            rect: l.run,
+            text: run_label(form),
+            color: colors.on_blue,
+            size: 14.0,
+            weight: true,
+            align_center: true,
+            ..Default::default()
+        },
+    );
+}
+
+/// "Start claude" style: the submit word plus the chosen agent, when the form picks one.
+fn run_label(form: &Form) -> String {
+    match form.kind {
+        crate::app::form::Kind::StartAgent { .. } => {
+            form.fields.first().and_then(Field::picked).map_or_else(
+                || form.submit.clone(),
+                |c| format!("{} {}", form.submit, c.label),
+            )
+        }
+        _ => form.submit.clone(),
+    }
+}

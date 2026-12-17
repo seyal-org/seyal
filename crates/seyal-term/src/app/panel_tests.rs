@@ -308,27 +308,35 @@ fn the_palette_lists_every_tab_and_agent_as_an_action() {
         "agent.start",
         json!({"name":"bot","kind":"shell","argv":["/bin/sh","-c","sleep 30"]}),
     );
+    app.palette_agents = app
+        .call("agent.list", json!({}))
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     let extras = app.palette_extras();
     let names: Vec<&str> = extras.iter().filter_map(|e| e["name"].as_str()).collect();
     assert!(
-        names.contains(&"tab: t0") && names.contains(&"tab: t1"),
+        names.contains(&"Go to Tab: t0") && names.contains(&"Go to Tab: t1"),
         "{names:?}"
     );
-    assert!(names.contains(&"agent: bot"), "{names:?}");
-    let tab = extras.iter().find(|e| e["name"] == "tab: t1").unwrap();
+    assert!(names.contains(&"Go to Agent: bot"), "{names:?}");
+    let tab = extras
+        .iter()
+        .find(|e| e["name"] == "Go to Tab: t1")
+        .unwrap();
     assert_eq!(tab["run"]["action"], "tab.activate");
     assert_eq!(tab["run"]["params"]["tab"], tabs[1].as_str());
-    app.base_actions = vec![json!({"name":"base","description":"","params":"{}"})];
-    app.reset_palette_items();
-    // Order: the base actions, the appearance entries, then the tab and agent extras.
+    // A query lists them next to Core's rows; an empty query leaves the list to Core.
+    app.query = "go to tab".into();
+    app.refilter_now();
     assert!(
-        app.actions.len() > 1 + extras.len(),
-        "appearance entries are listed too"
+        app.filtered
+            .iter()
+            .any(|row| row["name"] == "Go to Tab: t1")
     );
-    assert_eq!(app.filtered.len(), app.actions.len());
-    assert_eq!(app.actions[0]["name"], "base");
-    let tail = &app.actions[app.actions.len() - extras.len()..];
-    assert_eq!(tail, extras.as_slice());
+    app.query.clear();
+    app.refilter_now();
+    assert!(app.filtered.iter().all(|row| !row["run"].is_object()));
 }
 
 #[test]

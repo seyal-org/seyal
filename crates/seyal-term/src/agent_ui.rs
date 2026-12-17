@@ -2,76 +2,16 @@
 //! forwards what a person chooses; it holds no lifecycle rules of its own, so everything here can
 //! also be done from `seyalctl`, MCP or a tool inside an agent pane.
 //!
-//! - Palette entries: "Start agent…" (new tab / split / auto grid) and "Hand over to…". They are
-//!   the registry's `agent.start` and `agent.handover` with the choice already made.
 //! - A state dot in the header of a pane that runs an agent.
 //! - Handover cards: who -> whom, the task and how far it got.
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::{
     chrome::{ChromeColors, label, shape},
     gpu::UiScene,
     scene::Rect,
 };
-
-const START_TAB: &str = "agent.start_tab";
-const START_SPLIT: &str = "agent.start_split";
-const START_AUTO: &str = "agent.start_auto";
-const HANDOVER_TO: &str = "agent.handover_to";
-const KINDS: &str = "claude|codex|gemini|opencode|amp|pi|droid|copilot";
-
-/// Entries added to the palette beside the registry's own actions.
-pub(super) fn palette_entries() -> Vec<Value> {
-    let start = format!("{{kind:{KINDS}, name?, prompt?}}");
-    vec![
-        json!({"name": START_TAB, "scope": "control", "params": start,
-            "description": "Start agent… in a new tab named after it"}),
-        json!({"name": START_AUTO, "scope": "control", "params": start,
-            "description": "Start agent… beside this pane, filling the tab as a grid"}),
-        json!({"name": START_SPLIT, "scope": "control", "params": start,
-            "description": "Start agent… splitting this pane to the right"}),
-        json!({"name": HANDOVER_TO, "scope": "control", "params": "{to, task, notes?}",
-            "description": "Hand over to… another agent with a task and context"}),
-    ]
-}
-
-/// A palette choice made concrete: the real action and the values already decided.
-pub(super) struct Resolved {
-    pub action: String,
-    pub preset: Map<String, Value>,
-}
-
-/// Maps a palette entry to its action. `focused_pane` anchors a placement; `focused_agent` is the
-/// sender of a handover (the agent in the pane in front).
-pub(super) fn resolve(name: &str, focused_pane: &str, focused_agent: Option<&str>) -> Resolved {
-    let mut preset = Map::new();
-    let action = match name {
-        START_TAB | START_SPLIT | START_AUTO => {
-            let placement = match name {
-                START_TAB => "tab",
-                START_SPLIT => "split",
-                _ => "auto",
-            };
-            preset.insert("placement".into(), json!(placement));
-            if !focused_pane.is_empty() {
-                preset.insert("anchor".into(), json!(focused_pane));
-            }
-            "agent.start"
-        }
-        HANDOVER_TO => {
-            if let Some(from) = focused_agent {
-                preset.insert("from".into(), json!(from));
-            }
-            "agent.handover"
-        }
-        other => other,
-    };
-    Resolved {
-        action: action.to_owned(),
-        preset,
-    }
-}
 
 /// `notes` entered in the handover form belong under `context`.
 pub(super) fn shape_params(action: &str, mut params: Value) -> Value {
@@ -382,20 +322,7 @@ mod tests {
     use crate::app::appearance::Status;
 
     #[test]
-    fn start_entries_choose_placement_and_anchor() {
-        let r = resolve(START_AUTO, "p3", None);
-        assert_eq!(r.action, "agent.start");
-        assert_eq!(r.preset["placement"], "auto");
-        assert_eq!(r.preset["anchor"], "p3");
-        assert_eq!(resolve(START_TAB, "", None).preset.get("anchor"), None);
-        assert_eq!(resolve("pane.close", "p1", None).action, "pane.close");
-    }
-
-    #[test]
     fn a_handover_is_sent_by_the_agent_in_front() {
-        let r = resolve(HANDOVER_TO, "p1", Some("lead"));
-        assert_eq!(r.action, "agent.handover");
-        assert_eq!(r.preset["from"], "lead");
         let p = shape_params(
             "agent.handover",
             json!({"to": "b", "task": "t", "notes": "n"}),
@@ -495,14 +422,6 @@ mod tests {
             notification_body("done", "claimed", &json!({"kind":"input"})),
             "State: done (claimed)"
         );
-    }
-
-    #[test]
-    fn the_palette_entries_name_real_parameters() {
-        for e in palette_entries() {
-            assert!(e["params"].as_str().unwrap().starts_with('{'));
-            assert!(e["name"].as_str().unwrap().starts_with("agent."));
-        }
     }
 
     #[test]

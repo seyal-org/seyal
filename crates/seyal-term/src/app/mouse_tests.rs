@@ -526,6 +526,7 @@ fn toolbar_buttons_open_the_palette_and_toggle_the_sidebar() {
     assert_eq!(app.panels.sidebar_on, was);
     ck!(app, tool_point(&app, |t| *t == Tool::Palette));
     assert!(app.overlay == Overlay::Palette);
+    app.settle_palette();
     assert!(!app.filtered.is_empty(), "the palette lists actions");
 }
 

@@ -260,24 +260,20 @@ fn row_color(scene: &mut UiScene, rect: UiRect, selected: bool, colors: &Colors)
     }
 }
 
-const PALETTE_TOP: f32 = 76.0;
-const PALETTE_FOOT: f32 = 28.0;
+#[path = "form_ui.rs"]
+mod form_ui;
+#[path = "palette_ui.rs"]
+mod palette_ui;
+pub(super) use form_ui::Hit as FormHit;
+pub(super) use palette_ui::Hit as PaletteHit;
 
-fn palette_layout(app: &App, width: f32, height: f32) -> (Panel, usize, usize, f32) {
-    let capacity = row_capacity(height, PALETTE_TOP + PALETTE_FOOT, 10);
-    let (first, count) = palette_window(app.filtered.len(), app.selected, capacity);
-    let visible = if app.filtered.is_empty() {
-        capacity.min(1)
-    } else {
-        count
-    };
-    let bottom = PALETTE_TOP + visible as f32 * ROW;
-    (
-        Panel::centered(width, height, 640.0, bottom + PALETTE_FOOT),
-        first,
-        count,
-        bottom,
-    )
+pub(super) fn form_hit(
+    app: &App,
+    width: f32,
+    height: f32,
+    pointer: super::scene::Point,
+) -> Option<FormHit> {
+    form_ui::hit(app, width, height, pointer)
 }
 
 pub(super) fn palette_hit(
@@ -285,13 +281,8 @@ pub(super) fn palette_hit(
     width: f32,
     height: f32,
     pointer: super::scene::Point,
-) -> Option<usize> {
-    let (panel, first, count, _) = palette_layout(app, width, height);
-    (0..count)
-        .find(|index| {
-            super::scene::contains(panel.band(PALETTE_TOP + *index as f32 * ROW, ROW), pointer)
-        })
-        .map(|index| first + index)
+) -> Option<PaletteHit> {
+    palette_ui::hit(app, width, height, pointer)
 }
 
 /// The title a palette row shows. A registry name such as `session.send_text` reads as
@@ -315,98 +306,6 @@ pub(super) fn action_title(name: &str) -> std::borrow::Cow<'_, str> {
             .collect::<Vec<_>>()
             .join(" \u{b7} "),
     )
-}
-
-fn draw_palette(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
-    let (panel, first, count, bottom) = palette_layout(app, width, height);
-    panel.draw(scene, colors);
-    heading(scene, panel.band(0.0, 25.0), "Actions", colors);
-    input(
-        scene,
-        panel.band(30.0, 36.0),
-        &app.query,
-        &app.preedit,
-        "Filter actions…",
-        colors,
-    );
-    if app.filtered.is_empty() && bottom > PALETTE_TOP {
-        text(
-            scene,
-            inset(panel.band(PALETTE_TOP, ROW), GUTTER, 0.0),
-            "No matching actions",
-            colors.muted,
-            13.0,
-            false,
-        );
-    }
-    for (index, action) in app.filtered.iter().enumerate().skip(first).take(count) {
-        let rect = panel.band(PALETTE_TOP + (index - first) as f32 * ROW, ROW);
-        let selected = index == app.selected;
-        let primary = row_color(scene, rect, selected, colors);
-        let muted = if selected {
-            colors.on_blue_muted
-        } else {
-            colors.muted
-        };
-        let label = inset(rect, GUTTER, 0.0);
-        let hint = if selected && label[2] > 180.0 {
-            24.0
-        } else {
-            0.0
-        };
-        let setting_preset = matches!(
-            action["run"]["action"].as_str(),
-            Some("settings.set" | "theme.apply")
-        );
-        let name_width = if setting_preset {
-            (label[2] - hint).max(0.0)
-        } else {
-            (label[2] * 0.38).min(192.0)
-        };
-        text(
-            scene,
-            column(label, 0.0, name_width),
-            action_title(field(action, "name", "")),
-            primary,
-            14.0,
-            true,
-        );
-        if !setting_preset {
-            text(
-                scene,
-                column(
-                    label,
-                    name_width + GUTTER,
-                    (label[2] - name_width - GUTTER - hint).max(0.0),
-                ),
-                field(action, "description", ""),
-                muted,
-                13.0,
-                false,
-            );
-        }
-        if hint > 0.0 {
-            paint_text(
-                scene,
-                UiText {
-                    rect: column(label, label[2] - hint, hint),
-                    text: "↵".into(),
-                    color: muted,
-                    size: 13.0,
-                    align_right: true,
-                    ..Default::default()
-                },
-            );
-        }
-    }
-    text(
-        scene,
-        inset(panel.band(bottom + 4.0, 24.0), 2.0, 0.0),
-        "↑ ↓  Select     ↵  Run",
-        colors.muted,
-        12.0,
-        false,
-    );
 }
 
 pub(super) struct WorkspaceRenameLayout {
@@ -1251,10 +1150,11 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
         Overlay::Palette if app.renaming_sidebar_item() => {
             draw_workspace_rename(app, scene, width, height, &colors)
         }
+        Overlay::Palette if app.form.is_some() => form_ui::draw(app, scene, width, height, &colors),
         Overlay::Palette if app.pending_action.is_some() => {
             draw_parameters(app, scene, width, height, &colors)
         }
-        Overlay::Palette => draw_palette(app, scene, width, height, &colors),
+        Overlay::Palette => palette_ui::draw(app, scene, width, height, &colors),
         Overlay::Sessions => draw_sessions(app, scene, width, height, &colors),
         Overlay::Attention => draw_attention(app, scene, width, height, &colors),
         Overlay::Confirm => draw_confirm(app, scene, width, height, &colors),

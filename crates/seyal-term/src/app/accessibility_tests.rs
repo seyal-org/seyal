@@ -513,3 +513,142 @@ fn a_workspace_row_names_the_states_its_dots_show() {
             .any(|(_, text, _)| text == "Workspace Build, expanded")
     );
 }
+
+fn overlay_nodes(overlay: AccessibleOverlay<'_>) -> Vec<(NodeId, Node)> {
+    let mut ids = AccessibilityIds::default();
+    accessibility_tree(
+        &mut ids,
+        &[],
+        "",
+        1.0,
+        overlay,
+        "",
+        AccessibleLists {
+            panels: &[],
+            tabs: &[],
+        },
+    )
+    .nodes
+}
+
+#[test]
+fn palette_options_say_title_description_shortcut_and_why_one_is_unavailable() {
+    let rows = vec![
+        json!({"name":"pane.split","title":"Split Pane","description":"Divide the pane.","chips":["\u{2318}","D"],"available":true}),
+        json!({"name":"tab.close_others","title":"Close Other Tabs","description":"x","reason":"There is only one tab","available":false}),
+    ];
+    let nodes = overlay_nodes(AccessibleOverlay::Palette {
+        query: "",
+        actions: &rows,
+        selected: 0,
+        advanced: true,
+    });
+    let option = |label: &str| {
+        nodes
+            .iter()
+            .map(|(_, n)| n)
+            .find(|n| n.role() == Role::ListBoxOption && n.label() == Some(label))
+            .unwrap_or_else(|| panic!("no option {label}"))
+    };
+    let split = option("Split Pane");
+    assert_eq!(split.is_selected(), Some(true));
+    assert!(split.description().unwrap().contains("Divide the pane."));
+    assert!(split.description().unwrap().contains("Shortcut"));
+    let close = option("Close Other Tabs");
+    assert!(close.is_disabled());
+    assert!(
+        close
+            .description()
+            .unwrap()
+            .contains("There is only one tab")
+    );
+    let switch = nodes
+        .iter()
+        .map(|(_, n)| n)
+        .find(|n| n.role() == Role::Switch)
+        .unwrap();
+    assert_eq!(switch.label(), Some("Show advanced commands"));
+    assert_eq!(switch.toggled(), Some(Toggled::True));
+}
+
+#[test]
+fn a_form_exposes_a_name_role_and_state_for_every_control() {
+    use crate::app::form::{Choice, Control, Field, Form};
+    let mut off = Choice::new("b", "Beta");
+    off.disabled = true;
+    off.badge = Some("Not installed".into());
+    let mut fields = vec![
+        Field::new("name", "Name", Control::Text),
+        Field::new(
+            "count",
+            "Count",
+            Control::Number {
+                min: Some(1.0),
+                max: Some(9.0),
+                integer: true,
+            },
+        ),
+        Field::new("flag", "Follow", Control::Toggle),
+        Field::new(
+            "where",
+            "Where",
+            Control::Choice(vec![Choice::new("a", "New tab"), Choice::new("c", "Split")]),
+        ),
+        Field::new(
+            "kind",
+            "Agent",
+            Control::Pick(vec![Choice::new("a", "Alpha"), off]),
+        ),
+        Field::new("cwd", "Folder", Control::Folder),
+    ];
+    fields[0].optional = true;
+    fields[1].text = "3".into();
+    fields[2].on = true;
+    fields[3].index = 1;
+    fields[5].error = Some("Folder is required.".into());
+    let mut form = Form::new("x.y", "Start Agent", "Start", fields);
+    form.focus = 1;
+    let nodes = overlay_nodes(AccessibleOverlay::Form(&form));
+    let role = |r: Role| nodes.iter().map(|(_, n)| n).filter(move |n| n.role() == r);
+    let labelled = |r: Role, label: &str| {
+        role(r)
+            .find(|n| n.label() == Some(label))
+            .unwrap_or_else(|| panic!("no {r:?} {label}"))
+    };
+    assert_eq!(labelled(Role::Dialog, "Start Agent").children().len(), 8);
+    assert!(!labelled(Role::TextInput, "Name").is_required());
+    assert_eq!(
+        labelled(Role::SpinButton, "Count").numeric_value(),
+        Some(3.0)
+    );
+    assert_eq!(
+        labelled(Role::Switch, "Follow").toggled(),
+        Some(Toggled::True)
+    );
+    labelled(Role::RadioGroup, "Where");
+    assert_eq!(
+        labelled(Role::RadioButton, "Split").toggled(),
+        Some(Toggled::True)
+    );
+    assert_eq!(
+        labelled(Role::RadioButton, "New tab").toggled(),
+        Some(Toggled::False)
+    );
+    labelled(Role::ListBox, "Agent");
+    let beta = labelled(Role::ListBoxOption, "Beta");
+    assert!(beta.is_disabled());
+    assert_eq!(beta.description(), Some("Not installed"));
+    let folder = labelled(Role::TextInput, "Folder");
+    assert_eq!(folder.invalid(), Some(Invalid::True));
+    assert_eq!(folder.description(), Some("Folder is required."));
+    labelled(Role::Button, "Cancel");
+    labelled(Role::Button, "Start");
+    form.blocked = Some("No agent is installed.".into());
+    let nodes = overlay_nodes(AccessibleOverlay::Form(&form));
+    let run = nodes
+        .iter()
+        .map(|(_, n)| n)
+        .find(|n| n.label() == Some("Start"))
+        .unwrap();
+    assert!(run.is_disabled());
+}
