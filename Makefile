@@ -37,6 +37,7 @@ run: build
 
 test:
 	@$(ZIG) scripts/test.sh fast
+	@$(ZIG) scripts/test.sh --release --locked -p seyal-term --features latency-bench --bin seyal-latency-bench
 
 test-full:
 	@$(ZIG) scripts/test.sh full
@@ -54,6 +55,8 @@ check:
 	@for f in scripts/*.sh crates/seyal-core/scripts/*.sh; do sh -n "$$f" || exit 1; done
 	@$(ZIG) env LOCKED=1 sh scripts/check-independence.sh
 	@$(ZIG) cargo clippy --release --locked -p seyal-term --no-default-features -- -D warnings
+	@$(ZIG) cargo clippy --release --locked -p seyal-term --features latency-bench --all-targets -- -D warnings
+	@$(ZIG) cargo clippy --release --locked -p seyal-term --features latency-bench --bins -- -D warnings -D unreachable_pub
 	@python3 -I scripts/supply-chain.py static
 	@python3 -I scripts/check-ci-coverage.py --self-test >/dev/null && python3 -I scripts/check-ci-coverage.py
 	@python3 -I scripts/check-standards-counts.py --self-test >/dev/null && python3 -I scripts/check-standards-counts.py
