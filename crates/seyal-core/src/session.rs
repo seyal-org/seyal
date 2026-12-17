@@ -785,9 +785,9 @@ impl Write for InputQueue {
 
 /// Starts the thread that owns the PTY writer and returns the queue feeding it. The thread ends
 /// when the engine drops the queue or a write fails. It is deliberately not joined: while the
-/// child holds a full input buffer it can sit in `write` for as long as the child lives, and
-/// joining it would hang `Session::drop`. At most one such thread (and `INPUT_QUEUE` chunks of
-/// input) is held per session.
+/// child holds a full input buffer it can sit in `write` until process exit (a dead child does not
+/// wake it), and joining it would hang `Session::drop`. At most one such thread (and `INPUT_QUEUE`
+/// chunks of input) is held per session.
 fn spawn_input_writer(mut sink: Box<dyn Write + Send>) -> Result<Box<dyn Write + Send>> {
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE);
     thread::Builder::new()
