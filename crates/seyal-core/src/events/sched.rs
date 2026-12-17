@@ -199,14 +199,28 @@ pub fn approved(action: &str, params: &Value, hash: &Option<String>) -> bool {
         || hash.as_deref() == Some(&digest(action, params))
 }
 
-/// Opens an approval request naming the exact action; best effort (the approval itself is
-/// `schedule.approve`, bound to the digest).
-pub fn open_request(rt: &Arc<Runtime>, what: &str, action: &str, params: &Value) -> Option<String> {
+/// Opens an approval request naming the exact action; best effort. The decision itself is
+/// `schedule.approve` on `id`, bound to the digest: the request's `review.approve_via` tells a
+/// client to answer through that action, so approving in any window sets the same binding.
+pub fn open_request(
+    rt: &Arc<Runtime>,
+    what: &str,
+    id: &str,
+    action: &str,
+    params: &Value,
+    unattended: Value,
+) -> Option<String> {
+    let mut review = rt.approval_review(
+        action,
+        params,
+        Some(json!({"action": "schedule.approve", "params": {"id": id}})),
+    );
+    review["unattended"] = unattended;
     let r = access::as_embedding(|| {
-        rt.call(
-            "request.create",
+        rt.request_create_reviewed(
             json!({"kind": "approve", "title": format!("Approve unattended {what}: {action}"),
                 "detail": format!("digest {}", digest(action, params)), "timeout_ms": 86_400_000}),
+            review,
         )
     })
     .ok()?;
@@ -327,8 +341,11 @@ pub fn add(rt: &Arc<Runtime>, n: New) -> CallResult {
             open_request(
                 rt,
                 &format!("schedule {}", clip(&n.name, 40)),
+                &id,
                 &n.action,
                 &n.params,
+                json!({"kind": "schedule", "name": clip(&n.name, 64), "id": id,
+                    "every_ms": n.every_ms, "at_ms": n.at_ms, "remove_action": "schedule.remove"}),
             )
         })
         .flatten();

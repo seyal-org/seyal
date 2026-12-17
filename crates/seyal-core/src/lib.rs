@@ -43,6 +43,7 @@ runtime_modules! {
     mod agents_api;
     pub mod api_schema;
     pub mod approvals;
+    mod approval_review;
     pub mod browser;
     pub mod bulk;
     pub mod childenv;

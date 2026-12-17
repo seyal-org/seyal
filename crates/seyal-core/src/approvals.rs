@@ -204,10 +204,11 @@ impl Runtime {
         if open.items.len() >= MAX_OPEN {
             return Err(err("busy", "too many open approvals"));
         }
-        let req = self.request_call(
-            "request.create",
+        let review = self.approval_review(&a.action, &args, None);
+        let req = self.request_create_reviewed(
             json!({"kind":"approve","title":format!("{who} asks to run {}", a.action),
                 "detail": detail, "agent": who, "timeout_ms": ttl, "on_timeout": false}),
+            review,
         )?;
         let request = req["id"].as_str().unwrap_or("").to_string();
         open.next += 1;
