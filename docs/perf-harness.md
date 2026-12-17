@@ -37,7 +37,8 @@ Each result holds metadata (commit, dirty state, OS, CPU, RAM, power, load avera
 
 ```sh
 cargo build --release --locked -p seyal-term --features latency-bench --bin seyal-latency-bench   # via with-zig.sh
-seyal-latency-bench check                    # permission and session state; sends no input, never prompts
+scripts/package-latency-bench.sh target/release/seyal-latency-bench ~/bench-app   # ad-hoc signed bundle, id dev.seyal.latency-bench; rebuild means repackage and grant again
+~/bench-app/seyal-latency-bench.app/Contents/MacOS/seyal-latency-bench check   # permission and session state; sends no input, never prompts
 seyal-latency-bench run --seyal target/release/seyal-term --seyal-sha256 "$(shasum -a 256 target/release/seyal-term | cut -d" " -f1)" --trials 200 --out result.json
 seyal-latency-bench stop                     # ends the bench window and service, removes its directory
 python3 -I scripts/perf-harness.py run --only latency --latency-result result.json --out latency.json
