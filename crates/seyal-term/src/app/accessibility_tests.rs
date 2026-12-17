@@ -653,4 +653,60 @@ fn a_form_exposes_a_name_role_and_state_for_every_control() {
         .find(|n| n.label() == Some("Start"))
         .unwrap();
     assert!(run.is_disabled());
+
+#[test]
+fn radio_and_check_controls_can_be_pressed_and_say_whether_they_are_on() {
+    use super::request_layout::{Control, ControlKind, Target};
+    let control = |kind, target, checked, enabled| Control {
+        target,
+        kind,
+        label: "x".into(),
+        value: None,
+        checked,
+        enabled,
+    };
+    let controls = [
+        control(ControlKind::Radio, Target::Option(0), true, true),
+        control(ControlKind::Check, Target::Option(1), false, true),
+        control(ControlKind::Check, Target::Option(2), false, false),
+        control(ControlKind::Text, Target::Send, false, true),
+    ];
+    let update = accessibility_tree(
+        &mut AccessibilityIds::default(),
+        &[],
+        "",
+        1.0,
+        AccessibleOverlay::Attention {
+            approval_text: "pick",
+            controls: &controls,
+            focus: Target::Option(0),
+            question: true,
+            focused: true,
+        },
+        "",
+        AccessibleLists {
+            panels: &[],
+            tabs: &[],
+        },
+    );
+    let node = |role| {
+        update
+            .nodes
+            .iter()
+            .filter(|(_, n)| n.role() == role)
+            .map(|(_, n)| n)
+            .collect::<Vec<_>>()
+    };
+    let radios = node(Role::RadioButton);
+    assert!(radios[0].supports_action(Action::Click), "Click selects it");
+    assert_eq!(radios[0].toggled(), Some(accesskit::Toggled::True));
+    let checks = node(Role::CheckBox);
+    // AccessKit has no separate Toggle action: Click on a check box toggles it.
+    assert!(checks[0].supports_action(Action::Click));
+    assert_eq!(checks[0].toggled(), Some(accesskit::Toggled::False));
+    assert!(
+        !checks[1].supports_action(Action::Click) && checks[1].is_disabled(),
+        "a disabled one cannot be pressed"
+    );
+    assert!(!node(Role::TextInput)[0].supports_action(Action::Click));
 }

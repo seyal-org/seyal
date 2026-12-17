@@ -106,8 +106,8 @@ outline of the same single width.
 `ui.toasts` controls pop-up notices: `important` (default) pops up only errors and questions that need a
 person, `all` also shows short confirmations that fade after a few seconds, and `off` shows no pop-up, takes no
 focus and makes no sound, keeping every notice in the notification centre with a count. Errors and questions
-stay until dismissed and are announced to assistive technology. Approvals and questions are never lost: with
-toasts off they show as the needs-you mark and in the notification centre, and open only when asked for.
+stay until dismissed and are announced to assistive technology. With toasts off, approvals and
+questions show as the needs-you mark and in the notification centre, and open only when asked for.
 Use `ui.text_size`, `ui.sidebar_width`, `ui.sidebar_padding`, `ui.sidebar_spacing`, `ui.pane_padding`,
 `ui.pane_gap`, `ui.window_inset` (macOS: side margin so the rounded window corners do not clip a pane; 0 turns it off, full screen has none), `ui.border_width`, `ui.corner_radius` and `ui.pane_radius` to adjust the interface.
 Use `term.font_size` to size the terminal text. A program can suppress its own ANSI colours when

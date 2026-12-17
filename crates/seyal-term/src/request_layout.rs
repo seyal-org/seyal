@@ -601,6 +601,12 @@ fn build(view: &View, refusal: bool) -> Laid {
             y: 0.0,
             w,
         };
+        // Y does nothing while Allow is locked, so the hint does not offer it.
+        let hint = if ready {
+            hint.clone()
+        } else {
+            hint.replace("Y allows. ", "")
+        };
         if !hint.is_empty() {
             f.y += 10.0;
             let rows = wrap(&hint, w, 12.0);
@@ -864,7 +870,10 @@ fn exact(b: &mut Builder, view: &View, f: &card::Facts) {
     }
     b.y += ROW + 4.0;
     if open {
-        let text = format!("action: {}\nparams: {}", f.action, f.params);
+        let mut text = format!("action: {}\nparams: {}", f.action, f.params);
+        if let Some(d) = &f.description {
+            text.push_str(&format!("\nregistry description: {d}"));
+        }
         b.wrapped(&text, approval::SIZE, false, Tone::Muted, ROW);
     }
 }

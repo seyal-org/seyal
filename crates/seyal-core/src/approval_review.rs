@@ -179,7 +179,12 @@ impl Runtime {
         out["scope"] = json!(p.scope);
         out["effect"] = json!(p.effect.name());
         out["risk"] = json!(level(p.effect, p.sensitivity));
-        out["summary"] = json!(spec.description);
+        out["summary"] = json!(crate::presentation::approval_summary(
+            action,
+            spec.description
+        ));
+        // The registry's own, technical description: shown only under the exact details.
+        out["description"] = json!(spec.description);
         out["consequence"] = json!(consequence(p.effect));
         out["flags"] = json!(flags(p.effect, p.sensitivity, p.idempotency));
         out

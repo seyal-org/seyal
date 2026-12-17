@@ -63,6 +63,8 @@ pub(super) struct Facts {
     pub asker_pane: Option<String>,
     pub action: String,
     pub summary: Option<String>,
+    /// The registry's own, technical description: shown only under the exact details.
+    pub description: Option<String>,
     pub consequence: String,
     pub targets: Vec<String>,
     pub risk: Risk,
@@ -218,6 +220,7 @@ fn facts(review: &Value) -> Option<Facts> {
         asker_pane,
         action: text(review, "action"),
         summary: review["summary"].as_str().map(str::to_owned),
+        description: review["description"].as_str().map(str::to_owned),
         consequence: text(review, "consequence"),
         targets,
         risk: Risk::parse(review["risk"].as_str()),
@@ -650,9 +653,14 @@ pub(super) fn stop_words(u: &Unattended) -> String {
     } else {
         "schedule"
     };
+    let what_cap = if what == "subscription" {
+        "Subscription"
+    } else {
+        "Schedule"
+    };
     let id = format!("{{\"id\":\"{}\"}}", u.id);
     format!(
-        "Choose Don't allow to refuse it now. Seyal has no screen for {what}s yet; to remove it later run: seyal --ctl {} '{id}'",
+        "Choose Don't allow to refuse it now. {what_cap}s can be removed from the command line: seyal --ctl {} '{id}'",
         if u.remove_action.is_empty() {
             "schedule.remove"
         } else {

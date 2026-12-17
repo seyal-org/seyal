@@ -255,7 +255,7 @@ pub const DEFS: &[Def] = &[
         key: "ui.toasts",
         kind: Kind::Choice(&["all", "important", "off"]),
         default: || json!("important"),
-        description: "Pop-up notices: important shows only errors and questions that need a person, all also shows short confirmations, off shows none and keeps everything in the notification centre with a count (approvals and questions are never lost)",
+        description: "Pop-up notices: important shows only errors and questions that need a person, all also shows short confirmations, off shows none and keeps everything in the notification centre with a count",
     },
     Def {
         key: "ui.pane_padding",

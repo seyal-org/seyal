@@ -25,10 +25,17 @@ pub(in crate::app) fn bell_layout(window_width: f32, count: usize) -> (Rect, Vec
     ([x, y, w, h], rects)
 }
 
+/// The centre's header. The number is the badge's own (`App::attention_count`), passed in: the
+/// rows read are one page of requests, so counting them here could disagree with the badge.
+pub(in crate::app) fn bell_title(needs_you: usize) -> String {
+    format!("Needs you · {needs_you}")
+}
+
 pub(in crate::app) fn draw_bell(
     scene: &mut UiScene,
     window_width: f32,
     items: &[Value],
+    needs_you: usize,
     selected: usize,
     pointer: Point,
     colors: ChromeColors,
@@ -38,14 +45,7 @@ pub(in crate::app) fn draw_bell(
     label(
         scene,
         [frame[0] + 14.0, frame[1] + 8.0, frame[2] - 28.0, 22.0],
-        &format!(
-            "Needs you · {}",
-            super::needs_you_count(
-                items.iter().filter(|i| i["type"].is_null()).count(),
-                items.iter().filter(|i| i["type"] == "request").count(),
-                items.iter().filter(|i| i["error"] == true).count(),
-            )
-        ),
+        &bell_title(needs_you),
         12.5,
         colors.text,
         true,

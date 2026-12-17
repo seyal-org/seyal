@@ -307,7 +307,11 @@ fn the_newest_popup_is_dismissed_from_the_keyboard_and_the_chord_passes_on_when_
     app.fail("not_found", "first problem");
     app.fail("not_found", "second problem");
     assert_eq!(app.popup_layout().len(), 2);
-    press_char(&mut app, palette_chord(), ".");
+    press(
+        &mut app,
+        palette_chord(),
+        WinitKey::Named(NamedKey::Backspace),
+    );
     let left = app.popup_layout();
     assert_eq!(left.len(), 1, "the newest went (listed first)");
     assert!(
@@ -315,10 +319,48 @@ fn the_newest_popup_is_dismissed_from_the_keyboard_and_the_chord_passes_on_when_
         "{:?}",
         left[0].rows
     );
-    press_char(&mut app, palette_chord(), ".");
+    press(
+        &mut app,
+        palette_chord(),
+        WinitKey::Named(NamedKey::Backspace),
+    );
     assert!(app.popup_layout().is_empty());
     // The record stays in the notification centre.
     assert_eq!(app.notices.recent().count(), 2);
+}
+
+#[test]
+fn the_workspace_chords_do_not_dismiss_a_popup_on_either_platform() {
+    let sock = serve_for_window_tests(Runtime::new());
+    let mut app = window_on(&sock);
+    app.fail("not_found", "a problem");
+    // The leader is Command on macOS and Ctrl+Shift elsewhere; leader+"." is next workspace.
+    let leader = if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL | ModifiersState::SHIFT
+    };
+    press_char(&mut app, leader, ".");
+    press_char(&mut app, leader, ",");
+    assert_eq!(app.popup_layout().len(), 1, "a workspace chord left it up");
+    // Backspace alone, or with only part of the chord, leaves it too.
+    press(
+        &mut app,
+        ModifiersState::empty(),
+        WinitKey::Named(NamedKey::Backspace),
+    );
+    press(
+        &mut app,
+        ModifiersState::SHIFT,
+        WinitKey::Named(NamedKey::Backspace),
+    );
+    assert_eq!(app.popup_layout().len(), 1);
+    press(
+        &mut app,
+        palette_chord(),
+        WinitKey::Named(NamedKey::Backspace),
+    );
+    assert!(app.popup_layout().is_empty());
 }
 
 #[test]

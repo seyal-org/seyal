@@ -561,11 +561,12 @@ impl App {
             self.sync();
             return;
         }
-        // Dismiss the newest pop-up from the keyboard (Esc belongs to the terminal here). With none
+        // Dismiss the newest pop-up from the keyboard (Esc belongs to the terminal here): the
+        // palette leader with Backspace, a chord nothing else uses on any platform. With no pop-up
         // up, the chord goes on to whatever else wants it.
         if palette_leader
             && self.overlay == Overlay::None
-            && matches!(key, WinitKey::Character(ref c) if c == "." || c == ">")
+            && matches!(key, WinitKey::Named(NamedKey::Backspace))
             && let Some(popup) = self.popup_layout().first().map(|p| p.id)
         {
             self.notices.dismiss_popup(popup);

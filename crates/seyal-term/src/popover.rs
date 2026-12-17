@@ -931,6 +931,7 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
             scene,
             width,
             &app.panels.bell,
+            app.attention_count(),
             app.selected,
             app.logical_pointer(),
             chrome,

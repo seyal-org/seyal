@@ -1415,6 +1415,28 @@ fn the_snapshot_driver_adds_the_pane_only_where_an_action_takes_one() {
     assert!(other.get("pane").is_none());
 }
 
+/// More requests than one page holds: the badge and the centre's header show the same number.
+#[test]
+fn the_badge_and_the_centre_header_agree_with_more_than_a_page_of_requests() {
+    let rt = Runtime::new();
+    for i in 0..25 {
+        rt.call(
+            "request.create",
+            json!({"kind": "approve", "title": format!("r{i}"), "detail": "d"}),
+        )
+        .unwrap();
+    }
+    let mut app = App::with_runtime(None, rt);
+    app.refresh_pending();
+    assert_eq!(app.pending_total, 25);
+    let badge = app.attention_count();
+    assert!(badge >= 25, "{badge}");
+    assert_eq!(
+        super::panels::bell_title(badge),
+        format!("Needs you · {badge}")
+    );
+}
+
 /// 120 approvals whose details are the largest allowed and four bytes a character: a page holds
 /// only a few of them, so the first 110 dismissed ones span far more pages than any fixed page
 /// count would cover. The window must still find the first one it can show, and count them all.

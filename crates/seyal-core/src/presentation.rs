@@ -32,6 +32,93 @@ const MAX_DESCRIPTION: usize = 200;
 const MAX_GROUP: usize = 40;
 const MAX_KEYWORDS: usize = 16;
 
+/// What approving the action does, in plain words, for the approval card. Only the actions people
+/// are commonly asked to approve are listed; the rest fall back to the first sentence of the
+/// registry description (`approval_summary`). Not user-overridable: it is Seyal's own statement of
+/// what a decision means.
+const APPROVAL_SUMMARIES: &[(&str, &str)] = &[
+    ("pane.close", "Close a pane and the program running in it."),
+    ("pane.close_others", "Close every other pane in this tab."),
+    ("pane.terminate", "Stop the program in a pane and close it."),
+    ("tab.close", "Close a tab and every pane in it."),
+    (
+        "tab.close_others",
+        "Close every other tab in this workspace.",
+    ),
+    ("workspace.close", "Close a workspace and everything in it."),
+    ("session.close", "End a shell session."),
+    (
+        "session.send_text",
+        "Type text into a session, as if you had typed it.",
+    ),
+    (
+        "session.type_text",
+        "Type text into a session, as if you had typed it.",
+    ),
+    (
+        "session.send_key",
+        "Press a key in a session, as if you had pressed it.",
+    ),
+    (
+        "pane.broadcast_text",
+        "Type the same text into several panes.",
+    ),
+    (
+        "pane.new",
+        "Open a new terminal pane, which can run a program.",
+    ),
+    (
+        "agent.start",
+        "Start an agent that runs a program on this computer.",
+    ),
+    (
+        "schedule.add",
+        "Run an action on a timetable, even when you are away.",
+    ),
+    (
+        "plugin.activate",
+        "Turn on a plugin so it can run its commands.",
+    ),
+    (
+        "clipboard.request",
+        "Let a program read or write your clipboard.",
+    ),
+    (
+        "checkpoint.restore",
+        "Put files back to how they were at a checkpoint.",
+    ),
+    ("publish.push", "Send your commits to a remote repository."),
+    ("publish.commit", "Record your changes as a commit."),
+    ("remote.exec", "Run a command on a remote machine."),
+    ("job.start", "Start a command as a background job."),
+];
+
+/// The plain-language statement of what approving `action` does: the table above, else the first
+/// sentence of the registry `description`.
+pub(crate) fn approval_summary(action: &str, description: &str) -> String {
+    if let Some((_, text)) = APPROVAL_SUMMARIES.iter().find(|(id, _)| *id == action) {
+        return (*text).to_owned();
+    }
+    let end = description
+        .char_indices()
+        .find(|(i, c)| {
+            matches!(c, '.' | ';')
+                && description[i + 1..]
+                    .chars()
+                    .next()
+                    .is_none_or(|n| n.is_whitespace())
+        })
+        .map_or(description.len(), |(i, _)| i + 1);
+    let first = description[..end].trim();
+    let first = first.strip_suffix(';').unwrap_or(first);
+    let first = first.trim_end();
+    if first.ends_with('.') || end == description.len() {
+        first.to_owned()
+    } else {
+        format!("{first}.")
+    }
+}
+
 /// The fields of one entry; absent fields keep the layer below.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Fields {
@@ -546,5 +633,33 @@ mod tests {
         assert_eq!(close.visibility, "advanced");
         assert_eq!(close.group, "Panes", "non-string group keeps the default");
         assert!(user_entries("not = [toml").is_empty());
+    }
+
+    #[test]
+    fn approval_summaries_name_real_actions_and_the_rest_use_the_first_sentence() {
+        for (id, text) in APPROVAL_SUMMARIES {
+            assert!(
+                ACTIONS.iter().any(|a| a.name == *id),
+                "{id} is not an action"
+            );
+            assert!(text.ends_with('.') && text.len() < 80, "{id}: {text}");
+        }
+        let mut ids: Vec<_> = APPROVAL_SUMMARIES.iter().map(|(id, _)| *id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), APPROVAL_SUMMARIES.len(), "an id is listed twice");
+        assert_eq!(
+            approval_summary("pane.close", "Technical text; with detail."),
+            "Close a pane and the program running in it."
+        );
+        assert_eq!(
+            approval_summary("x.unlisted", "Does a thing; see more. Then another."),
+            "Does a thing."
+        );
+        assert_eq!(
+            approval_summary("x.unlisted", "Reads v1.2 of it. Then more."),
+            "Reads v1.2 of it."
+        );
+        assert_eq!(approval_summary("x.unlisted", "No stop"), "No stop");
     }
 }

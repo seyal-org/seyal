@@ -236,6 +236,29 @@ fn wrap_never_drops_or_splits_characters_and_escapes_non_ascii() {
 }
 
 #[test]
+fn the_registry_description_is_only_under_the_exact_details() {
+    let mut r = review("high", Some("destroy"), None);
+    r["summary"] = json!("Close a pane and the program running in it.");
+    r["description"] = json!("Close a pane; close_empty_workspace:true also closes the workspace");
+    let (_, laid) = laid_for(&approval(r), 1300.0, 820.0);
+    let all = texts(&laid);
+    let exact = all
+        .iter()
+        .position(|t| t.starts_with("Exact details"))
+        .expect("exact details");
+    let tech = all
+        .iter()
+        .position(|t| t.contains("close_empty_workspace"))
+        .expect("the technical text is there");
+    assert!(tech > exact, "after the exact-details heading");
+    let plain = all
+        .iter()
+        .position(|t| t.contains("program running in it"))
+        .expect("plain summary");
+    assert!(plain < exact);
+}
+
+#[test]
 fn a_card_taller_than_the_window_scrolls_and_allow_waits_for_the_end() {
     let mut request = approval(review("high", Some("destroy"), None));
     request["detail"] = json!(
@@ -247,6 +270,10 @@ fn a_card_taller_than_the_window_scrolls_and_allow_waits_for_the_end() {
     let (card, laid) = laid_for(&request, 900.0, 500.0);
     assert!(laid.reviewable && laid.scroll_max > 0.0 && !laid.at_end);
     assert!(!laid.allow, "Allow waits until the end has been in view");
+    assert!(
+        !joined(&laid).contains("Y allows"),
+        "no hint to press Y while Allow is locked"
+    );
     assert!(laid.hits.iter().any(|h| h.target == Target::Deny));
     assert!(joined(&laid).contains("Scroll or press Page Down"));
     // Nothing is cut: every drawn row lies inside the panel.
@@ -281,6 +308,7 @@ fn a_card_taller_than_the_window_scrolls_and_allow_waits_for_the_end() {
     };
     let end = at(laid.scroll_max, false);
     assert!(end.at_end && end.allow);
+    assert!(joined(&end).contains("Y allows"));
     assert!(
         joined(&end).contains("params:"),
         "exact parameters are in the card"

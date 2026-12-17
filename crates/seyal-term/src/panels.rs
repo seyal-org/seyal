@@ -32,6 +32,8 @@ mod bell;
 #[path = "panels/tests.rs"]
 mod tests;
 #[cfg(test)]
+pub(in crate::app) use self::bell::bell_title;
+#[cfg(test)]
 use self::bell::{BELL_MAX_ROWS, age_text};
 pub(in crate::app) use self::bell::{bell_layout, draw_bell, draw_popups};
 use self::draw::*;
