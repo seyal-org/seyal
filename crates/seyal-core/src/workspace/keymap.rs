@@ -423,6 +423,10 @@ impl Runtime {
             /// Rows skipped before the page; `matches` is the whole count.
             #[serde(default)]
             offset: usize,
+            /// Rows without `args`, `params` and the long technical text; `actions.describe`
+            /// gives those for the one row a person chooses.
+            #[serde(default)]
+            brief: bool,
         }
         let a: S = params(p)?;
         let query = a.query.unwrap_or_default();
@@ -474,6 +478,10 @@ impl Runtime {
                 continue;
             };
             let mut row = plugin.clone();
+            if a.brief {
+                // The long technical text is for the one row a person chooses.
+                row = json!({"name": name, "id": name, "scope": plugin["scope"], "plugin": plugin["plugin"]});
+            }
             row["presentation"] = shown.to_json_for(Some(&desc));
             row["shortcuts"] = json!([]);
             row["available"] = json!(true);
@@ -542,7 +550,12 @@ impl Runtime {
                 continue;
             }
             let all = chords(spec.name);
-            let mut row = crate::schema::describe_with(spec, "core", &shown);
+            let mut row = if a.brief {
+                json!({"name": spec.name, "id": spec.name, "scope": spec.scope,
+                    "presentation": shown.to_json_for(Some(spec.description))})
+            } else {
+                crate::schema::describe_with(spec, "core", &shown)
+            };
             row["shortcut"] = json!(
                 all.iter()
                     .find(|(_, p, _)| p.is_null())

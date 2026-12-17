@@ -397,7 +397,21 @@ impl Runtime {
         }
         let (argv, applied) = self.preset_argv(kind, p)?;
         let mut sp = json!({"name": name, "kind": kind, "argv": argv});
-        for k in ["workspace", "parent", "role", "lifetime"] {
+        // Where and how it starts is `agent.start`'s own business; the preset only adds options.
+        for k in [
+            "workspace",
+            "parent",
+            "role",
+            "lifetime",
+            "placement",
+            "anchor",
+            "tab",
+            "dir",
+            "cwd",
+            "prompt",
+            "focus",
+            "from",
+        ] {
             if !p[k].is_null() {
                 sp[k] = p[k].clone();
             }

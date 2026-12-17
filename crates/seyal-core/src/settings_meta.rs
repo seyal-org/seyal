@@ -242,6 +242,7 @@ const META: &[Meta] = &[
     m("keys.prefix", "keyboard", "Sequence prefix", "Chord that starts a key sequence. Separate several with commas."),
     m("keys.sequence_timeout_ms", "keyboard", "Sequence timeout", "How long a started sequence waits for its next key.").u("ms"),
     m("keys.repeat_ms", "keyboard", "Repeat window", "How long a repeatable binding stays armed after it ran. 0 never repeats.").u("ms"),
+    m("palette.keep_advanced", "keyboard", "Keep advanced commands visible", "Keep advanced commands in the command palette when you open it again."),
 ];
 
 fn meta(key: &str) -> Option<&'static Meta> {
