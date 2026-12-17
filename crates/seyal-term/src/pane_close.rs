@@ -103,8 +103,11 @@ pub(crate) struct Strip {
     pub irreversible: bool,
     pub focus: Focus,
     pub params: Value,
-    /// What the notice says once the close has run.
-    pub toast: Toast,
+    /// The action the red button runs: `pane.close` for a close, anything else for a generic
+    /// question that targets this pane.
+    pub action: String,
+    /// What the notice says once the close has run (none for a generic action).
+    pub toast: Option<Toast>,
 }
 
 /// The name a pane goes by, as its header shows it: the folder it is in ("Home" for the home
@@ -315,7 +318,8 @@ pub(crate) fn plan(f: &Facts, confirm_pane: bool) -> Plan {
         irreversible: f.closes_workspace,
         focus: Focus::Keep,
         params,
-        toast,
+        action: "pane.close".to_owned(),
+        toast: Some(toast),
     }))
 }
 

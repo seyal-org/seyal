@@ -1,0 +1,40 @@
+[
+ {
+  "action": "workspace.rename",
+  "params": {
+   "workspace": "active",
+   "name": "seyal"
+  }
+ },
+ {
+  "action": "tab.rename",
+  "params": {
+   "tab": "active",
+   "name": "approved-ui"
+  }
+ },
+ {
+  "action": "pane.split",
+  "params": {
+   "dir": "right",
+   "argv": [
+    "/bin/sh",
+    "-i"
+   ]
+  }
+ },
+ {
+  "wait_ms": 300
+ },
+ {
+  "open_confirm": {
+   "action": "pane.timeline_clear",
+   "params": {
+    "pane": "focused"
+   }
+  }
+ },
+ {
+  "snapshot": "confirm-pane-strip.png"
+ }
+]

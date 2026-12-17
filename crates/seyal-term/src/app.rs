@@ -33,6 +33,13 @@ mod compose;
 mod compose_tests;
 #[path = "confirm.rs"]
 mod confirm;
+#[path = "app/confirm_flow.rs"]
+mod confirm_flow;
+#[cfg(test)]
+#[path = "app/confirm_flow_tests.rs"]
+mod confirm_flow_tests;
+#[path = "confirm_generic.rs"]
+mod confirm_generic;
 #[path = "damage.rs"]
 mod damage;
 #[cfg(feature = "embedded")]
@@ -388,6 +395,8 @@ struct App {
     quit: Option<quit::Dialog>,
     /// The inline close question of one pane, while it is open.
     strip: Option<pane_close::Strip>,
+    /// The parameters of the last `worktree.remove` without force, to retry once it is confirmed.
+    worktree_retry: Option<Value>,
     /// The undo notice after a pane closed, and the one waiting for its close to finish.
     undo_toast: Option<pane_close::UndoToast>,
     pending_undo: Option<(pane_close::Toast, Instant)>,
@@ -619,6 +628,7 @@ impl App {
             confirm: None,
             quit: None,
             strip: None,
+            worktree_retry: None,
             undo_toast: None,
             pending_undo: None,
             copy_sessions: Vec::new(),
@@ -744,8 +754,17 @@ impl App {
             self.start_update_check();
             return;
         }
+        if name == "worktree.remove" && params["force"] != true {
+            self.worktree_retry = Some(params.clone());
+        }
         let Some(proxy) = self.proxy.clone() else {
-            let _ = self.rt.call(&name, params);
+            let reply = self
+                .rt
+                .call(&name, params)
+                .unwrap_or_else(|e| json!({"error":{"code":e.code,"message":e.message}}));
+            if name == "worktree.remove" {
+                self.worktree_removed(&reply);
+            }
             return;
         };
         let rt = self.rt.clone();

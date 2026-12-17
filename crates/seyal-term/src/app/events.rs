@@ -437,6 +437,9 @@ impl ApplicationHandler<UserEvent> for App {
                 if name == "pane.close" {
                     self.finish_pane_close(value.get("error").is_none());
                 }
+                if name == "worktree.remove" {
+                    self.worktree_removed(&value);
+                }
                 if name == "pane.reopen" && value.get("error").is_none() {
                     self.undo_toast = None;
                 }

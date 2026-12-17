@@ -6,6 +6,8 @@ use super::palette::palette_window;
 use super::{App, Overlay, active_workspace_tabs};
 use serde_json::Value;
 
+#[path = "popover_confirm.rs"]
+mod confirm_draw;
 #[path = "popover_quit.rs"]
 mod quit_draw;
 #[path = "popover_strip.rs"]
@@ -794,7 +796,11 @@ fn draw_confirm(app: &App, scene: &mut UiScene, width: f32, height: f32, colors:
     let Some(card) = &app.confirm else {
         return;
     };
-    let layout = ConfirmLayout::new(width, height, &card.label);
+    let layout = ConfirmLayout::of(card, width, height);
+    if card.rich.is_some() {
+        confirm_draw::draw(scene, card, &layout, colors);
+        return;
+    }
     let panel = Panel::new(layout.panel);
     panel.draw(scene, colors);
     heading(scene, panel.band(0.0, 24.0), &card.title, colors);
