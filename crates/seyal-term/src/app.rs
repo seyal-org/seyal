@@ -486,7 +486,7 @@ struct App {
     /// What `core.health` says is wrong (frozen stores, failing saves), shown on the banner line.
     health: health_banner::Watch,
     health_pending: bool,
-    /// The layout could not be read: shown on the banner line until a read works.
+    /// The layout could not be read, or the service is slow to start: shown on the banner line until a read works.
     layout_notice: Option<String>,
     /// The start-up layout bootstrap running on a thread (service-backed windows), until
     /// `setup_layout` takes its result.

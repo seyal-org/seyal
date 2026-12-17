@@ -6,7 +6,7 @@
 use super::*;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 
-/// How long `setup_layout` waits for the background bootstrap before it reports an error.
+/// How long `setup_layout` waits for the background bootstrap before it reports that the service is slow.
 /// Generous: the bootstrap is a handful of local RPCs, so only a stuck service reaches it.
 const BOOTSTRAP_DEADLINE: Duration = Duration::from_secs(10);
 
