@@ -92,6 +92,12 @@ def check_workflow(name, text):
             publish_lines = range(start, end)
         if name == "pages.yml" and job == "deploy":
             deploy_lines = range(start, end)
+    if deploy_lines:
+        block = [code[k].strip() for k in deploy_lines if code[k].strip()]
+        steps = [b for b in block if b.startswith("- ")]
+        uses = [b for b in block if b.startswith("uses:") or b.startswith("- uses:")]
+        if len(steps) != 1 or len(uses) != 1 or "actions/deploy-pages@" not in uses[0] or any(b.startswith(("run:", "- run:")) for b in block):
+            bad.append(f"{name}: the deploy job holds pages: write and may only run actions/deploy-pages")
     for i, l in enumerate(code):
         if re.match(r"^\s*-\s*\{", l) or re.match(r"^\s*permissions:\s*\{", l):
             bad.append(f"{name}:{i + 1}: flow-style step or permissions are not checked; use block style: {l.strip()}")
@@ -470,6 +476,7 @@ def self_test():
         ("pages: write in the build job rejected", "pages.yml", lambda t: t.replace("      contents: read\n", "      contents: read\n      pages: write\n", 1), "only read or none"),
         ("contents: write in the deploy job rejected", "pages.yml", lambda t: t.replace("      pages: write\n", "      pages: write\n      contents: write\n"), "only read or none"),
         ("another write scope in the deploy job rejected", "pages.yml", lambda t: t.replace("      pages: write\n", "      pages: write\n      issues: write\n"), "only read or none"),
+        ("extra step in the deploy job rejected", "pages.yml", lambda t: t + "      - run: echo hi\n", "may only run actions/deploy-pages"),
         ("id-token: write in a differently named job rejected", "pages.yml", lambda t: t.replace("  deploy:", "  publish:"), "only read or none"),
     ]:
         expect(label, check_workflow(name, mutate(GOOD_PAGES_WF)), needle, results)
