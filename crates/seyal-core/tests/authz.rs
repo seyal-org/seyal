@@ -687,6 +687,30 @@ fn the_embedded_and_daemon_boundaries_deny_the_same_cases_with_the_same_codes() 
 
 // ---- a step cannot upgrade its caller; composed paths keep the initiating caller ----
 
+#[test]
+fn keep_mac_awake_needs_control_or_a_person_approval_but_its_status_is_readable() {
+    let rt = Runtime::new();
+    let p = policy::of_name("power.keep_awake").unwrap();
+    assert_eq!(
+        (p.scope, p.effect, p.approvable),
+        ("control", Effect::Execute, true)
+    );
+    let q = policy::of_name("power.status").unwrap();
+    assert_eq!((q.scope, q.effect), ("read", Effect::Observe));
+    // An agent or MCP grant without `control` is refused: it must ask through `approval.request`.
+    let agent = scoped(&["read", "input", "task"]);
+    let on = json!({"on": true});
+    let e = rt.gate(&agent, "power.keep_awake", &on).unwrap_err();
+    assert_eq!(e.code, "denied");
+    assert!(rt.gate(&agent, "power.status", &json!({})).is_ok());
+    // A person (every scope) acts directly, and the approval flow can carry it.
+    assert!(rt.gate(&Caller::full(), "power.keep_awake", &on).is_ok());
+    assert!(
+        rt.gate(&scoped(&["read", "control"]), "power.keep_awake", &on)
+            .is_ok()
+    );
+}
+
 fn scoped(scopes: &[&str]) -> Caller {
     Caller {
         trust: Trust::Managed,

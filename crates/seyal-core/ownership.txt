@@ -29,6 +29,7 @@ pty.rs execution
 pool.rs execution
 jobs.rs execution
 job_spool.rs execution
+power.rs execution
 remote.rs execution
 runtime/lifecycle.rs execution
 runtime/shutdown.rs execution

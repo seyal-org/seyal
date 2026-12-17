@@ -70,6 +70,7 @@ runtime_modules! {
     mod pane_spawn;
     pub mod paging;
     pub mod policy;
+    mod power;
     pub mod statelock;
     mod policy_table;
     mod panel_api;

@@ -22,6 +22,7 @@ use crate::{
     persistence::{handoff, restore},
     plugins::{compat, market},
     remote::modes as remote,
+    power,
     runtime::capability,
     runtime::{ActionSpec, CallResult, Runtime, err},
     security::{gittrust, secure},
@@ -62,6 +63,8 @@ pub struct State {
     /// Versioned-file status of more.json (resume rules, schedules, ...).
     pub(crate) store: Mutex<crate::store_schema::StoreStatus>,
     pub(crate) d: Mutex<Data>,
+    /// Keep Mac awake: a live child, never saved (`power.rs`).
+    pub(crate) power: crate::power::KeepAwake,
     pub(crate) live: Mutex<integ::Live>,
     pub(crate) plive: Mutex<dispatch::Live>,
     pub(crate) rlive: Mutex<remote::Live>,
@@ -94,6 +97,7 @@ impl State {
             dir,
             store: Mutex::new(store),
             d: Mutex::new(data),
+            power: Default::default(),
             live: Mutex::default(),
             plive: Mutex::default(),
             rlive: Mutex::default(),
@@ -229,7 +233,7 @@ macro_rules! families {
 
 families!(
     restore, sched, script, handoff, integ, attrib, flow, dispatch, secure, compat, remote, views,
-    notify, market, alerts, capability, tools, gittrust,
+    notify, market, alerts, capability, tools, gittrust, power,
 );
 
 pub(crate) fn digest(action: &str, params: &Value) -> String {

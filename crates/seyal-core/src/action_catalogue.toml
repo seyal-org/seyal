@@ -651,6 +651,18 @@ description = "Show one setting's value."
 group = "Settings"
 visibility = "automation"
 
+["power.keep_awake"]
+title = "Keep Mac awake"
+description = "Hold off idle sleep while Seyal runs; off at every start."
+group = "Settings"
+visibility = "primary"
+
+["power.status"]
+title = "Show Keep Mac awake"
+description = "Show whether the Mac is being kept awake."
+group = "Settings"
+visibility = "automation"
+
 ["theme.apply"]
 title = "Choose Terminal Theme…"
 description = "Change the terminal colours."

@@ -25,6 +25,17 @@ Press **Cmd+Shift+P** on macOS or **Ctrl+Shift+P** on Linux and type the command
 
 The app palette colors the sidebar, tabs, and pane headers. Light and Sand are available in light appearance. Graphite and Aurora are available in dark appearance. The terminal theme controls the colors used inside the terminal, independently of the app palette.
 
+## Keep your Mac awake
+
+(Not in release 2026.12.16.) Choose **Keep Mac awake** in the action palette to stop the Mac from sleeping when idle while long jobs and agents run. It only holds while Seyal's service runs and is off every time Seyal starts. It uses the battery like any awake Mac, so turn it off on battery when you do not need it. The display can still sleep, and closing the lid still sleeps a laptop. It works on macOS only; elsewhere the command reports that it is not supported.
+
+```sh
+seyalctl power.keep_awake '{"on":true}'
+seyalctl power.status
+```
+
+Leave out `on` to toggle. An agent that calls it through MCP needs your approval.
+
 ## Back up and share preferences
 
 Palette preferences, sidebar width, and workspace colors save to the active TOML file, including when the path is a symlink. Keep that file in your dotfiles repository or copy the sections you want to share. For a GNU Stow package named `seyal`, store the file as `seyal/.config/seyal/config.toml` within the dotfiles repository and run this command from its root.
