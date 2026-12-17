@@ -1064,7 +1064,7 @@ impl App {
                 self.config_note();
             }
             #[cfg(target_os = "macos")]
-            self.apply_power_event(&e);
+            self.apply_power_event(e);
             if e["kind"] == "keys.changed" {
                 self.user_bindings = self.call("keys.list", json!({}))["bindings"]
                     .as_array()
