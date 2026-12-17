@@ -393,7 +393,9 @@ fn build(view: &View, refusal: bool) -> Laid {
                     );
                 }
                 if !c.allow_offered() {
-                    let why = if f.risk == Risk::Unrated || !f.rated {
+                    let why = if f.params_truncated {
+                        "The exact details Core can show are cut short, so this cannot be allowed from here."
+                    } else if f.risk == Risk::Unrated || !f.rated {
                         "Seyal has no safety rating for this action, so it cannot be allowed from here."
                     } else {
                         "Seyal could not confirm how to record an allow for this request, so it cannot be allowed from here."

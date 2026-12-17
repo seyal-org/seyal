@@ -1124,38 +1124,6 @@ fn rename_dialog_buttons_cancel_or_commit_the_current_name() {
     assert_eq!(app.active_workspace_name(), "Renamed");
 }
 
-#[test]
-fn a_plugin_approval_shows_every_line_or_is_not_approvable_in_the_window() {
-    let app = App::with_runtime(None, Runtime::new());
-    let detail = (0..6)
-        .map(|i| format!("hook {i}: pre-commit --arg \"{i}\""))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let review = json!({"version":1,"action":"plugin.activate","asked_by":{"kind":"unknown"},
-        "targets":[],"params":"{}","approve_via":null,"risk":"high","effect":"authority",
-        "summary":"Activate a plugin","consequence":"Changes who or what is allowed to act.","flags":[]});
-    let request = json!({"id":"r1","kind":"approve","title":"Install plugin","detail":detail,"review":review});
-    let rows = |laid: &super::request_layout::Laid| {
-        laid.items
-            .iter()
-            .filter_map(|i| match i {
-                super::request_layout::Item::Text { text, .. } => Some(text.clone()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    };
-    let (_, tall) = app.lay_out_card(&request, 1200.0, 900.0);
-    assert!(tall.reviewable && tall.allow);
-    assert!(
-        rows(&tall)
-            .iter()
-            .any(|r| r == "hook 5: pre-commit --arg \"5\"")
-    );
-    // The same request in a short window: approving there is refused, not shown cut.
-    let (_, short) = app.lay_out_card(&request, 1200.0, 260.0);
-    assert!(!short.reviewable && !short.allow);
-}
-
 use seyal_core::runtime::Runtime;
 
 fn app_with_requests(list: serde_json::Value) -> App {

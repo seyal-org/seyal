@@ -72,6 +72,8 @@ pub(super) struct Facts {
     pub approve_via: Option<(String, Value)>,
     /// Core named a way to record the allow that this client does not know. Nothing is offered.
     pub via_unknown: bool,
+    /// Core cut the parameters it shows: they are not the whole story, so nothing is allowed.
+    pub params_truncated: bool,
     /// The registry effect (`input`, `execute`, `destroy`, `authority`, ...).
     pub effect: Option<String>,
     pub unattended: Option<Unattended>,
@@ -124,15 +126,29 @@ fn facts(review: &Value) -> Option<Facts> {
         return None;
     }
     let asked = &review["asked_by"];
+    // Names the asking program or the target chose for itself travel in `claimed`, apart from the
+    // facts Core verified. They are shown marked as claimed, never as Seyal's own words.
+    let claimed = &review["claimed"];
+    let claimed_name = |label: Option<&str>| {
+        label
+            .filter(|l| !l.is_empty())
+            .map(|l| format!(", named \"{l}\" (a name the program chose)"))
+            .unwrap_or_default()
+    };
     let (asker, asker_pane) = match asked["kind"].as_str() {
-        Some("pane") => (
-            asked["label"]
+        Some("pane") => {
+            let label = claimed["asker_label"]
                 .as_str()
-                .or_else(|| asked["pane"].as_str())
-                .unwrap_or("a terminal pane")
-                .to_owned(),
-            asked["pane"].as_str().map(str::to_owned),
-        ),
+                .or_else(|| asked["label"].as_str());
+            (
+                format!(
+                    "a terminal pane ({}){}",
+                    asked["pane"].as_str().unwrap_or("?"),
+                    claimed_name(label)
+                ),
+                asked["pane"].as_str().map(str::to_owned),
+            )
+        }
         Some("client") => (
             format!("client {}", asked["client"].as_str().unwrap_or("?")),
             None,
@@ -145,14 +161,19 @@ fn facts(review: &Value) -> Option<Facts> {
         .flatten()
         .map(|t| {
             let id = t["id"].as_str().unwrap_or("");
-            match t["label"].as_str().filter(|l| !l.is_empty() && *l != id) {
-                Some(label) => format!(
-                    "{} {} ({id})",
-                    t["kind"].as_str().unwrap_or("target"),
-                    label
-                ),
-                None => format!("{} {id}", t["kind"].as_str().unwrap_or("target")),
-            }
+            let label = claimed["target_labels"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|c| c["id"].as_str() == Some(id))
+                .and_then(|c| c["label"].as_str())
+                .or_else(|| t["label"].as_str())
+                .filter(|l| *l != id);
+            format!(
+                "{} {id}{}",
+                t["kind"].as_str().unwrap_or("target"),
+                claimed_name(label)
+            )
         })
         .collect();
     // Only the one typed action Core names for schedules is ever called from a card.
@@ -172,9 +193,9 @@ fn facts(review: &Value) -> Option<Facts> {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_owned(),
-        name: u
-            .get("name")
-            .and_then(Value::as_str)
+        name: claimed["name"]
+            .as_str()
+            .or_else(|| u.get("name").and_then(Value::as_str))
             .unwrap_or("")
             .to_owned(),
         every_ms: u.get("every_ms").and_then(Value::as_u64),
@@ -203,6 +224,7 @@ fn facts(review: &Value) -> Option<Facts> {
         rated: review["effect"].as_str().is_some(),
         approve_via,
         via_unknown,
+        params_truncated: review["params_truncated"].as_bool() == Some(true),
         effect: review["effect"].as_str().map(str::to_owned),
         unattended,
         params: text(review, "params"),
@@ -296,6 +318,7 @@ impl Card {
                 && f.risk != Risk::Unrated
                 && f.summary.is_some()
                 && !f.via_unknown
+                && !f.params_truncated
                 && (f.approve_via.is_some() || f.unattended.is_none())
         })
     }
