@@ -174,7 +174,7 @@ lives in `seyal-term`, so Core and `seyalctl` still make no network calls. Linux
 
 One row per entry of the settings registry, grouped as the Settings window groups them, with the default the registry
 ships (the same values as [config.example.toml](config.example.toml)). A setting saved to the *config file* is
-`portable`; the others are saved in the app data. A setting marked *needs consent* can only be changed through an action by a caller holding the `approve` scope, so no agent profile or token can turn it on. This does not stop a process running as the user: a file entry applies without that check, and anything that can run as the user can edit the file or connect to Seyal. A test in `seyal-core` (`tests/config_docs.rs`) fails when a registry setting is missing from this
+`portable`; the others are saved in the app data. A setting marked *needs consent* can only be changed through an action by a caller holding the `approve` scope, so no agent profile or token can turn it on. The config file does not apply one by itself: a different file value is held, the approved value stays, an approval request is raised, and `config.issues` lists it as held. See [consent hardening](design/consent-hardening.md), [security](security.md) and [upgrade](upgrade.md). A test in `seyal-core` (`tests/config_docs.rs`) fails when a registry setting is missing from this
 table or from the website's settings reference, or when a default differs.
 
 ### Appearance

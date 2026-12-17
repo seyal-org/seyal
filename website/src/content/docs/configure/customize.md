@@ -110,6 +110,12 @@ Keep Mac Awake is not a setting. It is off every time Seyal starts and is not sa
 
 ## Who can change what
 
-A few settings are your choice: `mcp.grant`, `update.auto_check`, `update.release_source` and the `timeline.` settings (**Not in release 2026.12.16**). Saving a setting to the file with `config:true` is also yours to decide. Seyal refuses to change these through its actions when the caller is an agent profile or a token without the approve scope.
+A few settings are your choice alone: `mcp.grant`, `update.auto_check`, `update.release_source` and the `timeline.` settings. (**Not in release 2026.12.16**: before it, a change in the file applied by itself.) Editing the file does not change them by itself. When the file asks for a different value, Seyal keeps the value you approved, asks you to apply the change, and lists it as held for approval in `seyal --ctl config.issues`. Only you can answer: in the window, or with `seyalctl request.list` and `request.answer` from a terminal outside Seyal. Agents and tokens can never answer. If you say no, Seyal does not ask again for the same file content, and asks again at most every 10 minutes if the file keeps changing.
 
-This protects the actions, not the machine. Anything that runs as you can edit your config file or connect to Seyal, and the file is applied without that check. That includes a shell in a pane and an agent that has shell access. Treat an agent with shell access as having your user's powers. Give agents the narrowed MCP profile, and review the changes to your config file, for example by keeping it in version control and reading its diff. See [Agents and configuration](/agents/configuration/).
+After an upgrade, Seyal adopts the values it had already stored, and a value that only the config file had set is asked about once.
+
+Programs started inside a Seyal pane, or by a job, can read and type in their own pane but cannot change settings or key bindings. To change settings yourself, use the Settings window, or run `seyalctl` in a terminal outside Seyal. Start Seyal from Finder, the Dock or a terminal outside Seyal: a window started from a pane is limited too. Tools an agent starts in a pane, such as an MCP server, must inherit the pane's environment.
+
+Key bindings in the file are checked too: a `[keys]` entry for an action that approves, administers, or changes settings or access is ignored and listed by `config check` and `config.issues` as not allowed in the config file.
+
+Not covered: Seyal runs as you, and so do your other programs. A program that deliberately detaches from its pane, another login or system job, malware running as you, and edits to Seyal's own state files are outside this protection. Treat an agent with shell access carefully and review changes to your config file. Details: [What Seyal protects](/configure/security/) and [Agents and configuration](/agents/configuration/).
