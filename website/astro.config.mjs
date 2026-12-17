@@ -20,6 +20,7 @@ export default defineConfig({
           items: [
             'terminal/workflows',
             'terminal/layout',
+            'terminal/test-in-a-worktree',
             'terminal/git-review',
             'terminal/tasks',
             'terminal/notifications',

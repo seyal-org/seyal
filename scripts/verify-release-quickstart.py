@@ -364,6 +364,53 @@ def runtime_checks(box: Sandbox, release: str, docs: Path | None, window: bool) 
             if done.returncode != 0:
                 failed.append(f"{page}: {command} -> rc {done.returncode}")
         check("docs: every replayable documented command succeeds", not failed and ran > 0, f"{ran} run; " + "; ".join(failed))
+        worktree_guide_checks(box)
+
+
+def worktree_guide_checks(box: Sandbox) -> None:
+    """Replays terminal/test-in-a-worktree.md on a synthetic repository."""
+    repo = box.home / "guide-repo"
+    repo.mkdir()
+    git = ["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"]
+    (repo / "test.sh").write_text('#!/bin/sh\necho "running 3 checks"\necho "ok 1\nok 2\nok 3"\n')
+    (repo / "test.sh").chmod(0o755)
+    subprocess.run([*git, "init", "-q", "-b", "main"], cwd=repo, check=True, env=box.git_env)
+    subprocess.run([*git, "add", "-A"], cwd=repo, check=True, env=box.git_env)
+    subprocess.run([*git, "commit", "-q", "-m", "first commit"], cwd=repo, check=True, env=box.git_env)
+    try:
+        made = box.call("worktree.create", {"repo": str(repo), "name": "fix-login"})
+        check("guide: worktree.create makes seyal/<name> inside the repository",
+              made.get("branch") == "seyal/fix-login" and made.get("path", "").endswith("worktrees/fix-login"))
+        listed = box.call("worktree.list", {"repo": str(repo)})["worktrees"]
+        check("guide: worktree.list shows the base checkout and the new one",
+              any(w.get("is_base") for w in listed) and len(listed) == 2)
+        cwd = made["path"]
+
+        def run_job() -> dict:
+            job = box.call("job.start", {"argv": ["./test.sh"], "cwd": cwd})["job"]
+            done = box.call("job.wait", {"job": job, "timeout_ms": 10000})
+            return {"done": done, "text": box.call("job.output", {"job": job}).get("text", "")}
+
+        ok = run_job()
+        check("guide: a passing job exits 0 and prints the documented lines",
+              ok["done"].get("exit") == 0 and "running 3 checks" in ok["text"] and "ok 3" in ok["text"])
+        (Path(cwd) / "test.sh").write_text('#!/bin/sh\necho "FAIL 2"\nexit 1\n')
+        bad = run_job()
+        check("guide: a failing job exits 1 and shows its output",
+              bad["done"].get("exit") == 1 and "FAIL 2" in bad["text"])
+        refused = box.ctl("worktree.remove", json.dumps({"repo": str(repo), "name": "fix-login"}))
+        check("guide: removal refuses a checkout with uncommitted changes",
+              refused.returncode != 0 and "uncommitted" in refused.stdout + refused.stderr)
+        subprocess.run([*git, "commit", "-q", "-am", "work"], cwd=cwd, check=True, env=box.git_env)
+        refused = box.ctl("worktree.remove", json.dumps({"repo": str(repo), "name": "fix-login"}))
+        check("guide: removal refuses commits beyond the baseline until forced",
+              refused.returncode != 0 and "beyond its baseline" in refused.stdout + refused.stderr)
+        gone = box.call("worktree.remove", {"repo": str(repo), "name": "fix-login", "force": True})
+        branches = subprocess.run(["git", "branch", "--list", "seyal/fix-login"], cwd=repo, capture_output=True, text=True, env=box.git_env).stdout
+        check("guide: forced removal deletes the checkout but keeps the branch and its commit",
+              gone.get("branch_kept") is True and not Path(cwd).exists() and "seyal/fix-login" in branches)
+    except (RuntimeError, KeyError, OSError, subprocess.SubprocessError) as error:
+        check("guide: the worktree walkthrough runs", False, str(error)[:200])
 
 
 def ui_checks(box: Sandbox, app: Path) -> None:
