@@ -49,21 +49,6 @@ mod tree_click;
 use preferences::{appearance_palette_entries, appearance_setting_params};
 
 impl App {
-    pub(super) fn action_accepts_param(&self, method: &str, param: &str) -> bool {
-        self.rt
-            .call("actions.search", json!({"query": method, "limit": 30}))
-            .ok()
-            .and_then(|found| {
-                found["results"]
-                    .as_array()?
-                    .iter()
-                    .find(|action| action["id"] == method)?["args"]
-                    .as_array()
-                    .map(|args| args.iter().any(|arg| arg["name"] == param))
-            })
-            .unwrap_or(false)
-    }
-
     pub(super) fn saves_portable_preferences(&self, method: &str) -> bool {
         !self.snapshot_mode && self.action_accepts_param(method, "config")
     }
@@ -1367,8 +1352,7 @@ impl App {
         self.pending_action = None;
         self.param_fields.clear();
         self.palette_presets = self.preset_rows();
-        self.palette_keep_advanced =
-            self.call("settings.get", json!({"key":"palette.keep_advanced"}))["value"] == true;
+        // Whether to keep "Show advanced" comes back with the search, off the UI thread.
         self.refilter();
     }
 

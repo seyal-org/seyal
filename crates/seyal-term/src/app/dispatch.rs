@@ -22,16 +22,21 @@ impl ServiceWorker {
 }
 
 pub(super) struct Dispatch {
-    queue: mpsc::SyncSender<Job>,
+    queue: Option<mpsc::SyncSender<Job>>,
     stopped: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
+
+/// How long dropping a dispatcher waits for a job already running to finish. A service that
+/// never answers must not keep the window open, so after this the thread is left to the process.
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 impl Dispatch {
     pub(super) fn start(rt: Backend, name: &str) -> Option<Self> {
         let (queue, rx) = mpsc::sync_channel::<Job>(QUEUE_CAPACITY);
         let stopped = Arc::new(AtomicBool::new(false));
         let stop = stopped.clone();
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name(name.into())
             .spawn(move || {
                 let mut worker = ServiceWorker { rt, conn: None };
@@ -43,17 +48,35 @@ impl Dispatch {
                 }
             })
             .ok()?;
-        Some(Self { queue, stopped })
+        Some(Self {
+            queue: Some(queue),
+            stopped,
+            thread: Some(thread),
+        })
     }
 
     pub(super) fn submit(&self, job: impl FnOnce(&mut ServiceWorker) + Send + 'static) -> bool {
-        self.queue.try_send(Box::new(job)).is_ok()
+        self.queue
+            .as_ref()
+            .is_some_and(|queue| queue.try_send(Box::new(job)).is_ok())
     }
 }
 
 impl Drop for Dispatch {
     fn drop(&mut self) {
+        // Queued jobs are skipped, the queue closes so the thread ends, and a job in flight gets a
+        // moment to finish so no service code runs on after the window starts to go away.
         self.stopped.store(true, Ordering::Release);
+        self.queue = None;
+        if let Some(thread) = self.thread.take() {
+            let end = std::time::Instant::now() + STOP_WAIT;
+            while !thread.is_finished() && std::time::Instant::now() < end {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            if thread.is_finished() {
+                let _ = thread.join();
+            }
+        }
     }
 }
 

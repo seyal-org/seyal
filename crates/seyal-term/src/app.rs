@@ -105,6 +105,8 @@ mod panel_ctl;
 mod panel_tests;
 #[path = "panels.rs"]
 mod panels;
+#[path = "app/param_cache.rs"]
+mod param_cache;
 #[path = "popover.rs"]
 mod popover;
 #[path = "quit.rs"]
@@ -459,6 +461,12 @@ struct App {
     palette_pending: bool,
     /// A command chosen whose parameters, presets or agents are being fetched off the UI thread.
     form_prep: Option<PendingForm>,
+    /// Parameter names per action, asked of the service once (`param_cache.rs`).
+    portable_keys: std::sync::Mutex<Option<std::collections::HashSet<String>>>,
+    param_cache: std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,
+    /// What a paste into the palette reads in tests: no test touches the system clipboard.
+    #[cfg(test)]
+    fake_clipboard: Option<String>,
     prep_seq: u64,
     prep_tx: std::sync::mpsc::Sender<(u64, Value)>,
     prep_rx: std::sync::mpsc::Receiver<(u64, Value)>,
@@ -658,6 +666,10 @@ impl App {
             palette_latest: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             palette_pending: false,
             form_prep: None,
+            param_cache: Default::default(),
+            portable_keys: Default::default(),
+            #[cfg(test)]
+            fake_clipboard: None,
             prep_seq: 0,
             prep_tx,
             prep_rx,
@@ -758,6 +770,7 @@ impl App {
         })
     }
     fn setup_layout(&mut self) {
+        self.warm_param_cache();
         let l = self.call("layout.get", json!({}));
         // A layout that could not be read is not an empty one: nothing is created over it.
         if let Some(e) = l.get("error") {

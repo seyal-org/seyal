@@ -459,12 +459,13 @@ fn a_chord_never_types_a_letter_into_a_form_field_and_a_and_v_work() {
     );
     form.fields[0].optional = true;
     app.form = Some(form);
+    app.fake_clipboard = Some("pasted".into());
     for c in ["v", "a", "c", "x", "z", "q"] {
         press(&mut app, ch(c), chord_mods());
     }
-    // Only a clipboard paste could have put text there; the rest typed nothing.
+    // Only the paste put text there; the rest typed nothing.
     let typed = app.form.as_ref().unwrap().fields[0].text.clone();
-    assert!(!typed.contains(['a', 'c', 'x', 'z', 'q']), "{typed:?}");
+    assert!(!typed.contains(['c', 'x', 'z', 'q']), "{typed:?}");
     press(&mut app, ch("h"), ModifiersState::empty());
     press(&mut app, ch("i"), ModifiersState::empty());
     let typed = app.form.as_ref().unwrap().fields[0].text.clone();
@@ -480,13 +481,8 @@ fn a_chord_never_types_a_letter_into_a_form_field_and_a_and_v_work() {
 
 #[test]
 fn cmd_v_pastes_the_first_clean_line_into_the_focused_field() {
-    let Ok(mut clipboard) = arboard::Clipboard::new() else {
-        return;
-    };
-    if clipboard.set_text("first line\nsecond\u{202e}").is_err() {
-        return;
-    }
     let mut app = opened();
+    app.fake_clipboard = Some("first line\nsecond\u{202e}".into());
     app.form = Some(form::Form::new(
         "x.y",
         "T",
@@ -621,4 +617,53 @@ fn a_huge_paste_into_the_search_is_cut_and_cleaned() {
     assert!(!app.query.contains('\u{202e}') && !app.query.contains('\u{7}'));
     app.push_palette_query("more");
     assert!(app.query.chars().count() <= 200);
+}
+
+#[test]
+fn the_key_after_the_leader_is_not_typed_into_the_search() {
+    let mut app = opened();
+    app.palette_list_key(&ch("x"), true);
+    assert!(app.query.is_empty());
+    app.palette_list_key(&ch("x"), false);
+    assert_eq!(app.query, "x");
+}
+
+#[test]
+fn typing_while_a_form_loads_edits_nothing() {
+    let mut app = opened();
+    app.query = "stop agent".into();
+    app.refilter_now();
+    let at = row_titled(&app, "Stop Agent");
+    app.run_palette_entry(at);
+    assert!(app.form_prep.is_some());
+    let seq = app.palette_seq;
+    app.palette_list_key(&ch("z"), false);
+    assert_eq!(app.query, "stop agent");
+    assert_eq!(app.palette_seq, seq, "no new search was started");
+    app.settle_palette();
+}
+
+#[test]
+fn a_dispatcher_waits_for_the_job_it_is_running_when_it_is_dropped() {
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = done.clone();
+    let queue = dispatch::Dispatch::start(backend::Backend::Local(Runtime::new()), "test-stop")
+        .expect("a worker");
+    assert!(queue.submit(move |_| {
+        std::thread::sleep(Duration::from_millis(150));
+        flag.store(true, std::sync::atomic::Ordering::Release);
+    }));
+    // Let the worker pick the job up, then drop: the drop must not return before it finishes.
+    std::thread::sleep(Duration::from_millis(30));
+    drop(queue);
+    assert!(done.load(std::sync::atomic::Ordering::Acquire));
+}
+
+#[test]
+fn what_an_action_accepts_is_asked_once() {
+    let app = opened();
+    assert!(app.action_accepts_param("settings.set", "config"));
+    assert!(!app.action_accepts_param("settings.set", "nonsense"));
+    assert!(app.param_cache.lock().unwrap().contains_key("settings.set"));
+    assert!(app.is_portable_setting("ui.appearance") || !app.is_portable_setting("no.such.key"));
 }

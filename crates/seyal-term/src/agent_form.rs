@@ -7,10 +7,11 @@ use serde_json::{Value, json};
 use super::form::{Choice, Control, Field, Form, Kind};
 use super::form_build::{Context, humanize};
 
-const WHERE: [(&str, &str); 3] = [
+const WHERE: [(&str, &str); 4] = [
     ("tab", "New tab"),
     ("right", "Split right"),
     ("down", "Split below"),
+    ("auto", "Auto layout"),
 ];
 
 /// A "not installed" explanation that does not assume where the command should be.
@@ -207,6 +208,9 @@ pub(super) fn submit(form: &Form) -> Option<(String, Value)> {
                 params.insert("anchor".into(), anchor.clone());
             }
         }
+        Some("auto") => {
+            params.insert("placement".into(), json!("auto"));
+        }
         _ => {
             params.insert("placement".into(), json!("tab"));
         }
@@ -349,6 +353,12 @@ mod tests {
         assert_eq!(params["placement"], "split");
         assert_eq!(params["dir"], "down");
         assert_eq!(params["anchor"], "p1");
+        form.fields[place].index = 3;
+        let (_, params) = submit(&form).unwrap();
+        assert_eq!(
+            params["placement"], "auto",
+            "the grid layout the old palette offered"
+        );
         // Choosing a mode that does not weaken removes the switch and sends no consent.
         assert!(form.select(3, 1));
         assert!(form.fields.iter().all(|f| f.key != "allow_weaken"));

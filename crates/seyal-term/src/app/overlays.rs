@@ -526,9 +526,9 @@ impl App {
                     && values["client"].is_null()
                     && values["config"].is_null()
                     && self.saves_portable_preferences(&name)
-                    && values["key"].as_str().is_some_and(|key| {
-                        self.call("settings.get", json!({"key":key}))["portable"] == true
-                    })
+                    && values["key"]
+                        .as_str()
+                        .is_some_and(|key| self.is_portable_setting(key))
                 {
                     values["config"] = json!(true);
                 }

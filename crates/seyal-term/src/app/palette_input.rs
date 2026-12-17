@@ -85,6 +85,9 @@ impl App {
                     None => json!({
                         "search": worker.call("actions.search", request).unwrap_or(Value::Null),
                         "agents": worker.call("agent.list", json!({})).unwrap_or(Value::Null),
+                        "keep": worker
+                            .call("settings.get", json!({"key": "palette.keep_advanced"}))
+                            .unwrap_or(Value::Null),
                     }),
                 };
                 let _ = tx.send((seq, offset, reply));
@@ -133,6 +136,9 @@ impl App {
         let mac = cfg!(target_os = "macos");
         if let Some(agents) = reply["agents"].as_array() {
             self.palette_agents = agents.clone();
+        }
+        if let Some(keep) = reply["keep"]["value"].as_bool() {
+            self.palette_keep_advanced = keep;
         }
         let claimed = |chord: &str| {
             !matches!(
@@ -432,9 +438,9 @@ impl App {
                 && values["client"].is_null()
                 && values["config"].is_null()
                 && self.saves_portable_preferences(&name)
-                && values["key"].as_str().is_some_and(|key| {
-                    self.call("settings.get", json!({"key":key}))["portable"] == true
-                })
+                && values["key"]
+                    .as_str()
+                    .is_some_and(|key| self.is_portable_setting(key))
             {
                 values["config"] = json!(true);
             }
@@ -514,10 +520,14 @@ impl App {
 
     /// The first line of the clipboard, cleaned and bounded.
     fn clipboard_line(&self) -> Option<String> {
-        arboard::Clipboard::new()
+        // Tests read a stand-in, never the person's clipboard.
+        #[cfg(test)]
+        let text = self.fake_clipboard.clone();
+        #[cfg(not(test))]
+        let text = arboard::Clipboard::new()
             .and_then(|mut c| c.get_text())
-            .ok()
-            .map(|t| form::clean_line(&t, 1024))
+            .ok();
+        text.map(|t| form::clean_line(&t, 1024))
             .filter(|t| !t.is_empty())
     }
 
@@ -572,7 +582,14 @@ impl App {
     }
 
     /// Keys while the palette list is showing. Returns after handling.
-    pub(super) fn palette_list_key(&mut self, key: &WinitKey, _leader: bool) {
+    pub(super) fn palette_list_key(&mut self, key: &WinitKey, leader: bool) {
+        // While a chosen command's form loads there is no list: only Esc does anything.
+        if self.form_prep.is_some() {
+            if matches!(key, WinitKey::Named(NamedKey::Escape)) {
+                self.set_overlay(Overlay::None);
+            }
+            return;
+        }
         if self.chord_held() {
             // A shortcut is never text; V pastes the first line into the search.
             if matches!(key, WinitKey::Character(c) if c.eq_ignore_ascii_case("v"))
@@ -610,7 +627,8 @@ impl App {
                 self.query.pop();
                 self.refilter();
             }
-            WinitKey::Character(t) => {
+            // The key after the leader is a shortcut of its own, never text.
+            WinitKey::Character(t) if !leader => {
                 self.push_palette_query(t);
                 self.refilter();
             }

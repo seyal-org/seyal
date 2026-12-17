@@ -1202,6 +1202,8 @@ impl App {
         } else if self.overlay == Overlay::Palette {
             if self.form.is_some() {
                 self.form_text(&t);
+            } else if self.form_prep.is_some() {
+                // Loading a form: the hidden search is not edited.
             } else {
                 self.push_palette_query(&t);
                 if self.pending_action.is_none() {
