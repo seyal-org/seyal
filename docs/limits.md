@@ -30,7 +30,7 @@ Adjusted from the provisional targets, with the measurement: metadata 256 -> 512
 |---|---|---|---|---|---|---|
 | `core.info` | 20 | 1,926 | 1,926 | 1,926 | 1,926 | control |
 | `settings.get` (`ui.sidebar`; 711 bytes with `presentation:true`) | 20 | 416 | 416 | 416 | 416 | control |
-| `actions.list` | 5 | 338,592; 391,900 with presentation | | | | metadata |
+| `actions.list` | 5 | 338,630; 391,938 with presentation | | | | metadata |
 | `api.schema`, `help` | 3 each | 304,312; 147,289 | | | | metadata |
 | `capability.list` | 1 | 357,963 | | | | metadata |
 | `layout.get` (1, 12, 50 panes) | 3 | 6,033 | 24,508 | 24,508 | 24,508 | metadata |

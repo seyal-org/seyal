@@ -189,7 +189,6 @@ const META: &[Meta] = &[
     m("ui.sidebar_spacing", "workspaces", "Sidebar row spacing", "Space between sidebar rows.").u("pt"),
     m("ui.right_panel", "workspaces", "Right panel", "Changed files and diff, or the folder, for the focused pane. Auto shows it while the pane has an agent or its repository has changes."),
     m("ui.show_pane_header", "workspaces", "Show pane headers", "Show each pane's header and its controls."),
-    m("palette.keep_advanced", "workspaces", "Keep advanced commands visible", "Keep advanced commands in the command palette when you open it again."),
     m("ui.show_pane_cwd", "workspaces", "Show folder in pane details", "Show the working directory in pane details."),
     m("ui.show_process", "workspaces", "Show running program", "Show the name of the program running in a pane."),
     m("ui.show_process_icon", "workspaces", "Show program icon", "Show an icon beside the program name."),
@@ -243,6 +242,7 @@ const META: &[Meta] = &[
     m("keys.prefix", "keyboard", "Sequence prefix", "Chord that starts a key sequence. Separate several with commas."),
     m("keys.sequence_timeout_ms", "keyboard", "Sequence timeout", "How long a started sequence waits for its next key.").u("ms"),
     m("keys.repeat_ms", "keyboard", "Repeat window", "How long a repeatable binding stays armed after it ran. 0 never repeats.").u("ms"),
+    m("palette.keep_advanced", "keyboard", "Keep advanced commands visible", "Keep advanced commands in the command palette when you open it again."),
 ];
 
 fn meta(key: &str) -> Option<&'static Meta> {

@@ -21,7 +21,7 @@ Rows marked **Not in release 2026.12.16** are not in the release. They are on th
 | Pane header | `ui.pane_header`, `ui.show_pane_header` | Choose `minimal` for one line, `compact` for two lines, or `detailed` for three lines. To hide the headers, set visibility to `false`. |
 | Pane details | `ui.show_pane_cwd`, `ui.show_process`, `ui.show_process_icon`, `ui.show_pane_status` | Toggle the working directory, process name, process icon, and verified status. |
 | Pane signals (Not in release 2026.12.16) | `ui.pane_signals` | `quiet` (default) marks a pane that needs you or failed with a coloured edge and a header tint; `full` adds a ring and GPU-driven motion while the window is visible and focused (off with reduced motion); `classic` shows only the header status. |
-| Command palette | `palette.keep_advanced` | Keep advanced commands visible when you open the command palette again. Default is `false`; "Show advanced" (Tab) is otherwise off each time. |
+| Command palette (Not in release 2026.12.16) | `palette.keep_advanced` | Keep advanced commands visible when you open the command palette again. Default is `false`; "Show advanced" (Tab) is otherwise off each time. |
 | Pane spacing | `ui.pane_gap`, `ui.pane_padding` | Set the gap between panes and the padding around terminal text in logical points. |
 | Panels | `ui.right_panel` | Pick `auto`, `hidden`, `changes`, or `files`. |
 | File browsing | `files.roots` | Control which directories the file panel may browse. |

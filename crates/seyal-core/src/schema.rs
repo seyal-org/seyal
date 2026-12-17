@@ -314,26 +314,27 @@ pub fn keywords(spec: &ActionSpec) -> Vec<String> {
     k
 }
 
+/// Names that mean different things on different actions (`agent.rename {to}` is the new name,
+/// `pane.split {pane, ...}` is the pane to split), so the action decides.
+const BY_ACTION: [(&str, &str, &str); 13] = [
+    ("agent.handover", "from", "agent"),
+    ("agent.handover", "to", "agent"),
+    ("agent.mail_send", "from", "agent"),
+    ("agent.mail_send", "to", "agent"),
+    ("agent.mail_grant", "from", "agent"),
+    ("agent.start", "from", "agent"),
+    ("agent.start", "parent", "agent"),
+    ("agent.start_preset", "from", "agent"),
+    ("agent.start_preset", "parent", "agent"),
+    ("agent.delegate", "parent", "agent"),
+    ("context.pack", "from", "agent"),
+    ("context.pack", "to", "agent"),
+    ("pane.retile", "target", "pane"),
+];
+
 /// What a string argument refers to, by its name, so a client can offer the right control: a
 /// live pane, tab, workspace or session to choose from, or a folder to pick. `None` is plain text.
 pub fn reference_kind(action: &str, name: &str) -> Option<&'static str> {
-    // These names mean different things on different actions (`agent.rename {to}` is the new
-    // name, `pane.split {pane, ...}` is the pane to split), so the action decides.
-    const BY_ACTION: [(&str, &str, &str); 13] = [
-        ("agent.handover", "from", "agent"),
-        ("agent.handover", "to", "agent"),
-        ("agent.mail_send", "from", "agent"),
-        ("agent.mail_send", "to", "agent"),
-        ("agent.mail_grant", "from", "agent"),
-        ("agent.start", "from", "agent"),
-        ("agent.start", "parent", "agent"),
-        ("agent.start_preset", "from", "agent"),
-        ("agent.start_preset", "parent", "agent"),
-        ("agent.delegate", "parent", "agent"),
-        ("context.pack", "from", "agent"),
-        ("context.pack", "to", "agent"),
-        ("pane.retile", "target", "pane"),
-    ];
     if matches!(name, "from" | "to" | "parent" | "target") {
         return BY_ACTION
             .iter()
@@ -353,14 +354,28 @@ pub fn reference_kind(action: &str, name: &str) -> Option<&'static str> {
 
 /// The full description of an action (what `actions.list` and the palette return).
 pub fn describe(spec: &ActionSpec, origin: &str) -> Value {
+    let args = parse(spec.params);
+    // An action that can run on another host takes a folder on that host, which a local folder
+    // picker cannot choose.
+    let remote = args.iter().any(|a| a.name == "host");
     json!({"name": spec.name, "id": spec.name, "title": title(spec.name),
         "category": spec.name.split('.').next().unwrap_or(""),
         "keywords": keywords(spec), "description": spec.description,
         "scope": spec.scope, "permissions": [spec.scope], "origin": origin,
         "params": spec.params,
-        "args": parse(spec.params).iter().map(|a| json!({"name": a.name, "required": a.required,
+        "args": args.iter().map(|a| json!({"name": a.name, "required": a.required,
             "type": a.ty.name(), "choices": a.choices,
-            "kind": reference_kind(spec.name, &a.name)})).collect::<Vec<_>>()})
+            "kind": arg_kind(spec.name, a, remote)})).collect::<Vec<_>>()})
+}
+
+/// The `kind` of one argument: what it refers to, unless it lists its own choices (an `agent`
+/// that is `claude|codex` is a choice, not a running agent) or is a folder on another host.
+fn arg_kind(action: &str, arg: &Arg, remote: bool) -> Option<&'static str> {
+    if !arg.choices.is_empty() {
+        return None;
+    }
+    let kind = reference_kind(action, &arg.name)?;
+    (!(remote && kind == "folder")).then_some(kind)
 }
 
 /// [`describe`] with the row's additive `presentation` object (omitting a description that is
@@ -414,6 +429,36 @@ pub fn rank(text: &str, query: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn an_argument_with_its_own_choices_or_a_remote_folder_gets_no_kind() {
+        let kind = |action: &str, arg: &str| -> Value {
+            let spec = crate::runtime::ACTIONS
+                .iter()
+                .find(|a| a.name == action)
+                .unwrap();
+            describe(spec, "core")["args"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a["name"] == arg)
+                .unwrap()["kind"]
+                .clone()
+        };
+        // hooks.install {agent:claude|codex}: a choice, not a running agent.
+        assert!(kind("hooks.install", "agent").is_null());
+        // A folder on another host is not for the local picker; the same name without a host is.
+        assert!(kind("agent.start_preset", "cwd").is_null());
+        assert_eq!(kind("pane.split", "cwd"), "folder");
+        // Every `agent` argument that lists choices has no agent kind.
+        for spec in crate::runtime::ACTIONS.iter() {
+            for a in describe(spec, "core")["args"].as_array().unwrap() {
+                if a["name"] == "agent" && !a["choices"].as_array().unwrap().is_empty() {
+                    assert!(a["kind"].is_null(), "{} agent", spec.name);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn from_and_to_are_agents_only_where_the_action_says_so() {
         // agent.rename's `to` is the new name: text, not a second agent picker.
         assert_eq!(reference_kind("agent.rename", "to"), None);
@@ -430,26 +475,26 @@ mod tests {
                 "{action} {name}"
             );
         }
-        // Every table entry names a real parameter of a real action, and an unlisted `from`,
-        // `to`, `parent` or `target` is plain text or data.
-        for (action, name) in [
-            ("agent.start", "parent"),
-            ("agent.delegate", "parent"),
-            ("context.pack", "to"),
-            ("pane.retile", "target"),
-        ] {
+        // Every table entry names a real parameter of a real action.
+        for (action, name, kind) in BY_ACTION {
             let spec = crate::runtime::ACTIONS
                 .iter()
                 .find(|a| a.name == action)
-                .unwrap();
+                .unwrap_or_else(|| panic!("{action} is not an action"));
             assert!(
                 parse(spec.params).iter().any(|a| a.name == name),
-                "{action} {name}"
+                "{action} has no {name}"
             );
-            assert!(reference_kind(action, name).is_some());
+            assert_eq!(reference_kind(action, name), Some(kind));
         }
+        // An unlisted `from`, `to`, `parent` or `target` is plain text or data.
+        let receipt = crate::runtime::ACTIONS
+            .iter()
+            .find(|a| a.name == "receipt.start")
+            .unwrap();
+        assert!(parse(receipt.params).iter().any(|a| a.name == "target"));
+        assert_eq!(reference_kind("receipt.start", "target"), None);
         assert_eq!(reference_kind("agent.list", "parent"), None);
-        assert_eq!(reference_kind("dispatch.offer", "target"), None);
     }
 
     use super::*;
