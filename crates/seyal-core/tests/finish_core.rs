@@ -1421,8 +1421,14 @@ fn registry_describes_every_action_and_the_palette_ranks_and_filters() {
     assert_eq!(s["results"][0]["id"], "tab.create", "{s}");
     assert_eq!(s["results"][0]["shortcut"], "ctrl+shift+t");
     let z = ok(&r, "actions.search", json!({"query": "zoom"}));
-    let zoom = &z["results"][0];
-    assert_eq!(zoom["id"], "pane.zoom");
+    // The title "Zoom Pane" (pane.zoom_toggle) outranks the lower-level setter.
+    assert_eq!(z["results"][0]["id"], "pane.zoom_toggle", "{z}");
+    let zoom = z["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "pane.zoom")
+        .unwrap();
     assert_eq!(zoom["available"], false, "no pane in context");
     assert_eq!(zoom["unavailable_reason"], "needs a pane");
     let z = ok(

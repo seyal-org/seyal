@@ -342,7 +342,30 @@ impl Runtime {
             "actions.list" => {
                 let mut r = self.call_core(method, p.clone());
                 if let Ok(Value::Array(v)) = &mut r {
-                    v.extend(self.plugin_action_specs());
+                    let with = p["presentation"] == true;
+                    v.extend(self.plugin_action_specs().into_iter().map(|mut row| {
+                        if with {
+                            let shown = crate::presentation::for_plugin(
+                                row["name"].as_str().unwrap_or(""),
+                                row["description"].as_str().unwrap_or(""),
+                            );
+                            row["presentation"] = shown.to_json_for(row["description"].as_str());
+                        }
+                        row
+                    }));
+                    // A page of the list: `offset` rows skipped, at most `limit` returned; a short
+                    // page is the last. Absent both, the whole registry.
+                    let offset = p["offset"].as_u64().unwrap_or(0) as usize;
+                    let limit = p["limit"]
+                        .as_u64()
+                        .map_or(usize::MAX, |l| l.min(1000) as usize);
+                    if p["offset"].is_u64() || p["limit"].is_u64() {
+                        *v = std::mem::take(v)
+                            .into_iter()
+                            .skip(offset)
+                            .take(limit)
+                            .collect();
+                    }
                 }
                 Some(r)
             }

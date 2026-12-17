@@ -118,7 +118,12 @@ fn flatten<'a>(
     depth: usize,
 ) {
     for (k, v) in table.iter() {
-        if prefix.is_empty() && k.get_ref().as_ref() == crate::userconfig_edit::WORKSPACE_COLORS {
+        if prefix.is_empty()
+            && matches!(
+                k.get_ref().as_ref(),
+                crate::userconfig_edit::WORKSPACE_COLORS | crate::presentation::USER_TABLE
+            )
+        {
             continue;
         }
         let key = if prefix.is_empty() {
@@ -247,6 +252,21 @@ pub fn parse(text: &str) -> Parsed {
                     "expected a workspace name and a #RRGGBB colour",
                 ));
             }
+        }
+    }
+    if let Some(value) = doc.get_ref().get(crate::presentation::USER_TABLE) {
+        match value.get_ref() {
+            DeValue::Table(table) => {
+                for (field, at, message) in crate::presentation::user_problems(table) {
+                    out.problems
+                        .push(problem(line_of(text, at), field, message));
+                }
+            }
+            _ => out.problems.push(problem(
+                0,
+                crate::presentation::USER_TABLE,
+                "expected tables named by action id",
+            )),
         }
     }
     let mut entries = vec![];

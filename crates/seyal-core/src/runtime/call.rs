@@ -261,12 +261,25 @@ impl Runtime {
     /// The action table proper; `call` first lets `runtime::scripting` guard or extend a few actions.
     pub(crate) fn call_core(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
         match method {
-            "actions.list" => Ok(json!(
-                self.action_specs()
-                    .iter()
-                    .map(|a| crate::schema::describe(a, "core"))
-                    .collect::<Vec<_>>()
-            )),
+            "actions.list" => {
+                // The presentation of every row is opt-in: it is most of the reply's growth, and
+                // the palette reads `actions.search`. The overrides file is read once.
+                let with = p["presentation"] == true;
+                let user = with.then(crate::presentation::user_overrides);
+                Ok(json!(
+                    self.action_specs()
+                        .iter()
+                        .map(|a| match &user {
+                            Some(user) => crate::schema::describe_with(
+                                a,
+                                "core",
+                                &crate::presentation::resolve(a, user)
+                            ),
+                            None => crate::schema::describe(a, "core"),
+                        })
+                        .collect::<Vec<_>>()
+                ))
+            }
             "actions.search" => self.actions_search(p),
             "core.info" => Ok(crate::remote::version::info()),
             "session.create" => {

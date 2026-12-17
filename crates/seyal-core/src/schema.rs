@@ -325,6 +325,34 @@ pub fn describe(spec: &ActionSpec, origin: &str) -> Value {
             "type": a.ty.name(), "choices": a.choices})).collect::<Vec<_>>()})
 }
 
+/// [`describe`] with the row's additive `presentation` object (omitting a description that is
+/// the row's own).
+pub fn describe_with(
+    spec: &ActionSpec,
+    origin: &str,
+    shown: &crate::presentation::Presentation,
+) -> Value {
+    let mut row = describe(spec, origin);
+    row["presentation"] = shown.to_json_for(Some(spec.description));
+    row
+}
+
+/// Ranks a multi-word `query` whose every word starts a word of `text` ("close pane" finds
+/// "Close Other Panes"); a single word is left to [`rank`]. Lower is better.
+pub fn rank_words(text: &str, query: &str) -> Option<usize> {
+    let words = |s: &str| {
+        s.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+    };
+    let (t, q) = (words(text), words(query));
+    (q.len() > 1
+        && q.iter()
+            .all(|w| t.iter().any(|x| x.starts_with(w.as_str()))))
+    .then_some(3)
+}
+
 /// Ranks `query` against `text`: prefix, word start, substring, then in-order letters.
 /// Lower is better; None when it does not match.
 pub fn rank(text: &str, query: &str) -> Option<usize> {

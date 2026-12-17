@@ -4,6 +4,74 @@ use super::*;
 use crate::sync::LockExt;
 
 impl Runtime {
+    /// Why `action` cannot do anything right now because of what exists (not who asks): a
+    /// machine-readable code and a sentence for a person. `None` when it can run. Only actions
+    /// whose effect is empty by the current state are listed; every other action is left to its
+    /// own validation.
+    pub(crate) fn state_unavailable(
+        &self,
+        action: &str,
+        context: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<(&'static str, &'static str)> {
+        match action {
+            "pane.reopen" if self.undo_closed.locked().is_empty() => {
+                Some(("nothing_to_reopen", "no pane has been closed recently"))
+            }
+            "tab.close_others" | "pane.close_others" => {
+                let model = self.model.locked();
+                let want = |k: &str| context.get(k).and_then(|v| v.as_str());
+                // The pane or tab the context names; the active ones when it names none.
+                let pane_tab = want("pane").and_then(|p| {
+                    model.workspaces.iter().find_map(|w| {
+                        w.tabs
+                            .iter()
+                            .find(|t| {
+                                let mut panes = Vec::new();
+                                if let Some(root) = &t.root {
+                                    root.panes(&mut panes);
+                                }
+                                panes.iter().any(|id| id.as_str() == p)
+                            })
+                            .map(|t| (w, t))
+                    })
+                });
+                let named_tab = want("tab").and_then(|id| {
+                    model
+                        .workspaces
+                        .iter()
+                        .find_map(|w| w.tabs.iter().find(|t| t.id == id).map(|t| (w, t)))
+                });
+                let named_workspace =
+                    want("workspace").and_then(|id| model.workspaces.iter().find(|w| w.id == id));
+                let active = model.workspaces.get(model.active_workspace);
+                if action == "tab.close_others" {
+                    let ws = named_tab
+                        .map(|(w, _)| w)
+                        .or(pane_tab.map(|(w, _)| w))
+                        .or(named_workspace)
+                        .or(active);
+                    return ws
+                        .is_none_or(|w| w.tabs.len() < 2)
+                        .then_some(("only_one_tab", "this workspace has only one tab"));
+                }
+                let tab = pane_tab
+                    .map(|(_, t)| t)
+                    .or(named_tab.map(|(_, t)| t))
+                    .or_else(|| {
+                        named_workspace
+                            .or(active)
+                            .and_then(|w| w.tabs.get(w.active_tab))
+                    });
+                let mut panes = Vec::new();
+                if let Some(root) = tab.and_then(|t| t.root.as_ref()) {
+                    root.panes(&mut panes);
+                }
+                (panes.len() < 2).then_some(("only_one_pane", "this tab has only one pane"))
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn new_session(
         &self,
         argv: &[String],

@@ -20,6 +20,8 @@ const LEGACY: &[(&str, &str)] = &[
 ];
 const NEEDS_PROTOCOL: &[&str] = &["enter", "tab", "backspace", "space"];
 
+const VISIBILITIES: [&str; 3] = ["primary", "advanced", "automation"];
+
 type Entry = (&'static str, &'static str, &'static str, &'static str, bool);
 
 /// Extra prefix-style bindings: (context, chord, action, params, repeat).
@@ -415,41 +417,106 @@ impl Runtime {
             context: serde_json::Map<String, Value>,
             #[serde(default)]
             available: bool,
+            /// Only these visibilities (primary, advanced, automation). Absent: every action.
+            visibility: Option<Vec<String>>,
             limit: Option<usize>,
+            /// Rows skipped before the page; `matches` is the whole count.
+            #[serde(default)]
+            offset: usize,
         }
         let a: S = params(p)?;
         let query = a.query.unwrap_or_default();
+        if let Some(only) = &a.visibility
+            && let Some(bad) = only
+                .iter()
+                .find(|v| !crate::presentation::VISIBILITIES.contains(&v.as_str()))
+        {
+            return Err(err(
+                "invalid_params",
+                format!(
+                    "visibility {bad:?} is not one of {:?}",
+                    crate::presentation::VISIBILITIES
+                ),
+            ));
+        }
         let prefixes = self.key_prefixes();
         let keys = self.st.keys.locked().effective(&prefixes);
-        let shortcut = |name: &str| -> Option<String> {
-            keys.iter()
-                .filter(|((c, _), (b, _))| c == "global" && b.action == name && b.params.is_null())
-                .map(|((_, k), _)| k.clone())
-                .min_by_key(|k| (k.split(' ').count(), k.len()))
+        let user = crate::presentation::user_overrides();
+        let chords = |name: &str| -> Vec<(String, Value, String)> {
+            let mut v: Vec<_> = keys
+                .iter()
+                .filter(|((c, _), (b, _))| c == "global" && b.action == name)
+                .map(|((_, k), (b, src))| (k.clone(), b.params.clone(), src.name()))
+                .collect();
+            v.sort_by_key(|(k, _, _)| (k.split(' ').count(), k.len(), k.clone()));
+            v
         };
-        let mut rows: Vec<(usize, Value)> = Vec::new();
+        let mut rows: Vec<(usize, usize, Value)> = Vec::new();
+        for plugin in self.plugin_action_specs() {
+            let name = plugin["name"].as_str().unwrap_or("").to_owned();
+            let desc = plugin["description"].as_str().unwrap_or("").to_owned();
+            let shown = crate::presentation::for_plugin(&name, &desc);
+            if let Some(only) = &a.visibility
+                && !only.contains(&shown.visibility)
+            {
+                continue;
+            }
+            let plain = |text: &str| crate::schema::rank(text, &query).filter(|r| *r < 1000);
+            let Some(best) = [
+                crate::schema::rank_words(&shown.title, &query),
+                crate::schema::rank(&shown.title, &query),
+                plain(&name).map(|r| r + 1),
+                plain(&desc).map(|r| r + 20),
+            ]
+            .into_iter()
+            .flatten()
+            .min() else {
+                continue;
+            };
+            let mut row = plugin.clone();
+            row["presentation"] = shown.to_json_for(Some(&desc));
+            row["shortcuts"] = json!([]);
+            row["available"] = json!(true);
+            rows.push((best, 900_000, row));
+        }
         for spec in ACTIONS.iter() {
-            let title = crate::schema::title(spec.name);
-            let words = crate::schema::keywords(spec);
+            let shown = crate::presentation::resolve(spec, &user);
+            if let Some(only) = &a.visibility
+                && !only.contains(&shown.visibility)
+            {
+                continue;
+            }
+            // The customer title ranks first; the id and keywords only as a plain match, so a
+            // scattered-letter hit never comes from text the person was not shown.
+            let plain = |text: &str| crate::schema::rank(text, &query).filter(|r| *r < 1000);
             let best = [
-                crate::schema::rank(&title, &query),
-                crate::schema::rank(spec.name, &query).map(|r| r + 1),
-                words
+                crate::schema::rank_words(&shown.title, &query),
+                crate::schema::rank(&shown.title, &query),
+                plain(spec.name).map(|r| r + 1),
+                crate::schema::rank_words(spec.name, &query).map(|r| r + 1),
+                shown
+                    .keywords
                     .iter()
-                    .filter_map(|w| crate::schema::rank(w, &query))
+                    .chain(&crate::schema::keywords(spec))
+                    .filter_map(|w| plain(w))
                     .min()
                     .map(|r| r + 5),
+                plain(&shown.description).map(|r| r + 20),
             ]
             .into_iter()
             .flatten()
             .min();
             let Some(best) = best else { continue };
-            let mut why = None;
+            let mut why: Option<(&str, String, Option<String>)> = None;
             if let Some(scopes) = &a.scopes
                 && !scopes.iter().any(|s| s == spec.scope)
                 && !(spec.scope == "task" && scopes.iter().any(|s| s == "control"))
             {
-                why = Some(format!("needs scope {}", spec.scope));
+                why = Some((
+                    "needs_scope",
+                    format!("needs scope {}", spec.scope),
+                    Some(spec.scope.to_owned()),
+                ));
             }
             if why.is_none() {
                 for arg in crate::schema::parse(spec.params) {
@@ -457,26 +524,56 @@ impl Runtime {
                         && matches!(arg.name.as_str(), "pane" | "tab" | "session" | "workspace")
                         && a.context.get(&arg.name).is_none_or(Value::is_null)
                     {
-                        why = Some(format!("needs a {}", arg.name));
+                        why = Some((
+                            "needs_context",
+                            format!("needs a {}", arg.name),
+                            Some(arg.name.clone()),
+                        ));
                         break;
                     }
                 }
             }
+            if why.is_none()
+                && let Some((code, reason)) = self.state_unavailable(spec.name, &a.context)
+            {
+                why = Some((code, reason.to_owned(), None));
+            }
             if a.available && why.is_some() {
                 continue;
             }
-            let mut row = crate::schema::describe(spec, "core");
-            row["shortcut"] = json!(shortcut(spec.name));
+            let all = chords(spec.name);
+            let mut row = crate::schema::describe_with(spec, "core", &shown);
+            row["shortcut"] = json!(
+                all.iter()
+                    .find(|(_, p, _)| p.is_null())
+                    .map(|(k, _, _)| k.clone())
+            );
+            row["shortcuts"] = json!(
+                all.iter()
+                    .take(4)
+                    .map(|(k, p, src)| json!({"chord": k, "params": p, "source": src}))
+                    .collect::<Vec<_>>()
+            );
             row["available"] = json!(why.is_none());
-            row["unavailable_reason"] = json!(why);
-            rows.push((best, row));
+            row["unavailable_reason"] = json!(why.as_ref().map(|w| w.1.clone()));
+            row["unavailable_code"] = json!(why.as_ref().map(|w| w.0));
+            row["unavailable_detail"] = json!(why.as_ref().and_then(|w| w.2.clone()));
+            let tier = VISIBILITIES.iter().position(|v| *v == shown.visibility);
+            rows.push((
+                best,
+                tier.unwrap_or(9) * 100_000 + shown.order.min(99_999),
+                row,
+            ));
         }
-        rows.sort_by(|x, y| (x.0, x.1["name"].as_str()).cmp(&(y.0, y.1["name"].as_str())));
+        rows.sort_by(|x, y| {
+            (x.0, x.1, x.2["name"].as_str()).cmp(&(y.0, y.1, y.2["name"].as_str()))
+        });
         let total = rows.len();
         let shown: Vec<Value> = rows
             .into_iter()
+            .skip(a.offset)
             .take(a.limit.unwrap_or(30).min(100))
-            .map(|r| r.1)
+            .map(|r| r.2)
             .collect();
         Ok(json!({"results": shown, "matches": total}))
     }

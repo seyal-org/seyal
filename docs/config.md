@@ -43,6 +43,25 @@ layout state through the API takes priority until you change that workspace's co
 of the short names listed in the example file. Sequences use spaces (`"ctrl+b d"`). Precedence: default < file < `keys.bind`.
 Limit: Term's fixed leader shortcuts (docs/term-keys.md) are not in the registry, so `"none"` cannot disable them.
 
+**Command names**: the palette shows customer titles and descriptions that Core ships as data
+(`crates/seyal-core/src/action_catalogue.toml`: title, one-line description, group, visibility `primary`,
+`advanced` or `automation`). An action the catalogue does not list gets a verb-first title generated from its id
+(`pane.split_auto` reads "Split auto pane") and `advanced` visibility (`automation` for read-only and input
+actions). Override any field, or add keywords, per action id; a bad value is ignored and the default stays:
+
+```toml
+[actions."pane.split"]
+title = "Slice Pane"
+keywords = ["carve"]
+[actions."pane.close"]
+visibility = "advanced"
+```
+
+`actions.list` and `actions.search` return this as an additive `presentation` object (the row's `id` stays the
+automation name scripts use). `actions.search` also returns `shortcuts` from the live key table, `unavailable_code` with a reason
+(`needs_scope`, `needs_context`, `nothing_to_reopen`, `only_one_tab`, `only_one_pane`) and accepts
+`visibility: [..]` to filter.
+
 **Theme**: `term.theme = "auto"` (default) follows Ghostty's config (`theme = light:X,dark:Y`, theme files, colour lines),
 else the system appearance (macOS `defaults`, GNOME `gsettings`); Term reports its window appearance and reacts to changes.
 `dark` and `light` are built in. `shell` uses the terminal engine's defaults. Set `term.theme_file` to a theme file
