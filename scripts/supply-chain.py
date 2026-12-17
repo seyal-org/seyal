@@ -122,8 +122,10 @@ def strip_rust(text):
     return RUST_TOKEN.sub(lambda m: "\n" * m.group().count("\n"), text)
 
 
-def check_unsafe(root, allowlist):
-    """Unsafe is allowed only as documented blocks in listed files (docs/rust-standards.md, Unsafe)."""
+def check_unsafe(root, allowlist, impl_ok=frozenset()):
+    """Unsafe is allowed only as documented blocks in listed files (docs/rust-standards.md, Unsafe).
+    `unsafe impl` is also allowed in files listed with the `+impl` marker (an Objective-C protocol
+    conformance declared with objc2's `define_class!` has no other spelling)."""
     bad, seen = [], set()
     for d in SRC_DIRS:
         for f in sorted((root / d).rglob("*.rs")):
@@ -131,7 +133,9 @@ def check_unsafe(root, allowlist):
             code = strip_rust(f.read_text())
             for m in re.finditer(r"\bunsafe\b\s*(\w*)", code):
                 line = code.count("\n", 0, m.start()) + 1
-                if m.group(1) in ("fn", "impl", "trait", "extern"):
+                if m.group(1) == "impl" and rel in impl_ok:
+                    seen.add(rel)
+                elif m.group(1) in ("fn", "impl", "trait", "extern"):
                     bad.append(f"{rel}:{line}: 'unsafe {m.group(1)}' is outside the unsafe boundary (blocks only)")
                 else:
                     seen.add(rel)
@@ -145,7 +149,8 @@ def check_unsafe(root, allowlist):
 
 def static_unsafe():
     lines = (ROOT / "scripts/unsafe-allowlist.txt").read_text().splitlines()
-    return check_unsafe(ROOT, {l.strip() for l in lines if l.strip() and not l.startswith("#")})
+    entries = [l.split() for l in lines if l.strip() and not l.startswith("#")]
+    return check_unsafe(ROOT, {e[0] for e in entries}, {e[0] for e in entries if e[1:] == ["+impl"]})
 
 
 # --------------------------------------------------------------- exceptions
@@ -433,6 +438,9 @@ def self_test():
         expect("unsafe fn rejected", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}), "unsafe fn", results)
         src.write_text("unsafe impl Send for X {}\n")
         expect("unsafe impl rejected", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}), "unsafe impl", results)
+        results.append(("unsafe impl allowed in a +impl file", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}, {"crates/seyal-core/src/ffi.rs"}) == [], "unsafe impl in a +impl file"))
+        src.write_text("unsafe fn g() {}\n")
+        expect("unsafe fn still rejected in a +impl file", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}, {"crates/seyal-core/src/ffi.rs"}), "unsafe fn", results)
         src.write_text("fn f() {}\n")
         for crate in ("seyal-client", "seyal-protocol"):
             (t / "crates" / crate / "src/x.rs").write_text("fn f() {\n // SAFETY: none.\n unsafe { libc::getuid() };\n}\n")

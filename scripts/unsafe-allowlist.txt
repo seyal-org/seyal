@@ -1,6 +1,11 @@
 # Source files that may contain documented unsafe blocks (OS FFI only; docs/rust-standards.md).
-# A new entry needs review. An entry with no unsafe left must be removed (the check fails).
+# A new entry needs review. A trailing `+impl` also allows `unsafe impl` (objc2 `define_class!` protocol conformance). An entry with no unsafe left must be removed (the check fails).
 crates/seyal-browser/src/launch.rs
 crates/seyal-core/src/persistence/live.rs
 crates/seyal-core/src/platform/process.rs
 crates/seyal-term/src/service.rs
+crates/seyal-term/src/latency_bench/mac/calibration.rs
+crates/seyal-term/src/latency_bench/mac/capture.rs +impl
+crates/seyal-term/src/latency_bench/mac/input.rs
+crates/seyal-term/src/latency_bench/mac/mod.rs
+crates/seyal-term/src/latency_bench/mac/permissions.rs

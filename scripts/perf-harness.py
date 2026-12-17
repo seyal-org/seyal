@@ -24,6 +24,7 @@ PANE_SCALE = (1, 4, 16, 50)
 MATCH_KEYS = ("os", "arch", "cpu", "ncpu", "mem_bytes", "build_mode", "renderer_class", "mode", "fixture")
 # Rows the harness cannot measure yet; recorded explicitly instead of omitted.
 UNSUPPORTED = {
+    "input_to_visible_latency": "not run: needs the opt-in seyal-latency-bench helper (docs/perf-harness.md, Input-to-visible latency) and `run --only latency --latency-result result.json`; no number is recorded without that file",
     "input_to_present_latency": "seyal-term logs key press to presentation-queue time (SEYAL_PERF_TRACE, key_to_next_present_queued_us), but nothing here injects real key events, and queued is not visible on the panel; needs an OS-level injector and an external capture",
     "gpu_default_vs_high_performance": "adapter choice is not selectable from outside gpu.rs; needs a benchmark switch",
     "atlas_pressure_rebuild": "atlas occupancy/rebuild counters are not exported by seyal-term",
@@ -550,7 +551,51 @@ def synthetic(ctx):
                                       note=f"slowdown injected: {ctx['slowdown']}%")}
 
 
-WORKLOADS = {"pty": pty_flood, "startup": service_startup, "service": service_ipc_and_scale, "gpu": term_bench, "window": window_launch, "window_service": window_service, "synthetic": synthetic}
+LATENCY_SCHEMA = "seyal-latency/1"
+
+
+def latency_ingest(ctx):
+    """Row `input_to_visible_latency` from a `seyal-latency-bench run` result.json. Nothing is invented: a missing,
+    unreadable, foreign-schema or invalid file gives a failed row (never a number), and no file gives no row here
+    (cmd_run then records the unsupported/not-run row)."""
+    path = ctx.get("latency_result")
+    owner = "seyal-latency-bench (external window capture; floor-subtracted)"
+    if not path:
+        return {}
+    try:
+        with open(path) as f:
+            doc = json.load(f)
+    except (OSError, ValueError) as e:
+        return {"input_to_visible_latency": failed(owner, f"{path}: unreadable: {e}")}
+    if not isinstance(doc, dict) or doc.get("schema") != LATENCY_SCHEMA:
+        return {"input_to_visible_latency": failed(owner, f"{path}: not a {LATENCY_SCHEMA} result")}
+    if doc.get("status") != "ok":
+        return {"input_to_visible_latency": failed(owner, "helper reported invalid: " + "; ".join(map(str, doc.get("problems") or ["no reason given"])))}
+    ms = doc.get("latency_ms")
+    floor = doc.get("floor_ms")
+    ok_num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    if not isinstance(ms, list) or not ms or not all(ok_num(v) and v >= 0 for v in ms) or not ok_num(floor):
+        return {"input_to_visible_latency": failed(owner, f"{path}: latency_ms or floor_ms missing or not numeric")}
+    calib = doc.get("calibration") if isinstance(doc.get("calibration"), dict) else {}
+    row = make_row("input_to_visible_latency", "ms", owner, ms,
+                   note=f"key post to first captured frame that shows the glyph, minus a measured capture floor of {floor:.2f} ms (calibration n={calib.get('n')}); capture timestamps, not photons")
+    row["floor_ms"] = floor
+    row["calibration"] = {k: calib.get(k) for k in ("n", "stats")}
+    row["machine"] = doc.get("machine")
+    row["parameters"] = doc.get("parameters")
+    row["seyal_trace"] = doc.get("seyal_trace")
+    row["raw_stats"] = doc.get("raw_stats")
+    invalid = [x for x in (doc.get("invalid_trials") or []) if isinstance(x, dict)]
+    if invalid:
+        row["invalid_samples"] = invalid
+        row["note"] = f"INCOMPLETE: {len(invalid)} trial(s) excluded as invalid. " + row["note"]
+    hz = (doc.get("machine") or {}).get("refresh_hz") if isinstance(doc.get("machine"), dict) else None
+    if ok_num(hz):
+        ctx["refresh_hz"] = hz
+    return {"input_to_visible_latency": row}
+
+
+WORKLOADS = {"latency": latency_ingest, "pty": pty_flood, "startup": service_startup, "service": service_ipc_and_scale, "gpu": term_bench, "window": window_launch, "window_service": window_service, "synthetic": synthetic}
 
 
 def clean_env(priv):
@@ -573,7 +618,7 @@ def cmd_run(a):
     env = clean_env(priv)
     os.makedirs(env["HOME"]); os.makedirs(env["SEYAL_STATE_DIR"])
     ctx = {"bin": os.path.abspath(a.bin_dir) if a.bin_dir else os.path.join(tree, "target", "release"), "env": env, "samples": a.samples, "warmup": a.warmup, "pty_bytes": bytes_,
-           "panes": [int(x) for x in a.panes.split(",")], "slowdown": a.inject_slowdown, "gpu": None, "idle_s": a.idle_seconds, "settle_s": a.settle_seconds, "service_sessions": a.service_sessions, "service_scenarios": a.service_scenarios.split(",")}
+           "panes": [int(x) for x in a.panes.split(",")], "slowdown": a.inject_slowdown, "gpu": None, "idle_s": a.idle_seconds, "settle_s": a.settle_seconds, "service_sessions": a.service_sessions, "service_scenarios": a.service_scenarios.split(","), "latency_result": a.latency_result}
     fixture = fixture_identity(bytes_, a)
     results = {}
     try:
@@ -589,6 +634,8 @@ def cmd_run(a):
                     "hardware" if ctx["gpu"] else "none (no renderer measured)")
     if ctx["gpu"]:
         meta["gpu"] = ctx["gpu"]
+    if ctx.get("refresh_hz"):
+        meta["refresh_hz"] = ctx["refresh_hz"]
     meta["pty_fixture_bytes_full"] = FIXTURE_BYTES
     try:  # the binaries actually measured (--bin-dir builds share the tree's commit)
         import hashlib
@@ -857,6 +904,34 @@ def selftest():
     check(fixture_identity(1, argparse.Namespace(**{**vars(ns), "settle_seconds": 1.0})) != f0, "settle duration is part of the fixture identity")
     check(any("malformed" in p for p in trace_of(ps, '{"t_us":9,"ev":"present"}', "garbage")["problems"]), "a complete but unparsable last line is a problem")
     check(any("dropped" in p for p in trace_of(ps, '{"t_us":9,"ev":"dropped_records","count":"x"}')["problems"]), "a bad drop count still counts as dropped, not a crash")
+    # input_to_visible_latency ingestion: real numbers only from a valid helper file
+    import tempfile as _tf
+    def latency_file(**over):
+        d = {"schema": LATENCY_SCHEMA, "status": "ok", "unit": "ms", "floor_ms": 8.0, "latency_ms": [10.0, 12.0, 11.0, 30.0],
+             "calibration": {"n": 40, "stats": {"p50": 8.0}}, "machine": {"cpu": "c", "refresh_hz": 120.0},
+             "invalid_trials": [{"trial": 3, "reason": "no change within 700 ms"}], "parameters": {"seed": 1}, "seyal_trace": None}
+        d.update(over)
+        f = _tf.NamedTemporaryFile("w", suffix=".json", delete=False)
+        json.dump(d, f); f.close()
+        return f.name
+    def ingest(path):
+        c = {"latency_result": path}
+        return latency_ingest(c).get("input_to_visible_latency"), c
+    good, c = ingest(latency_file())
+    check(good and good["status"] == "ok" and good["unit"] == "ms" and good["n"] == 4 and good["p50"] == 11.0 and good["p99"] == 30.0, "latency result becomes an ms row with percentiles")
+    check(good["floor_ms"] == 8.0 and good["calibration"]["n"] == 40 and good["machine"]["cpu"] == "c" and c["refresh_hz"] == 120.0, "floor, calibration and machine metadata are carried")
+    check(good["invalid_samples"] == [{"trial": 3, "reason": "no change within 700 ms"}] and "INCOMPLETE" in good["note"], "invalid trials are listed with their reason")
+    check(latency_ingest({"latency_result": None}) == {} and latency_ingest({}) == {}, "no file: no row from the ingester")
+    check(UNSUPPORTED["input_to_visible_latency"].startswith("not run"), "absent file leaves a not-run row")
+    for label, over in (("invalid helper status", {"status": "invalid", "problems": ["x"]}), ("missing floor", {"floor_ms": None}), ("empty latencies", {"latency_ms": []}),
+                        ("negative latency", {"latency_ms": [-1.0]}), ("wrong schema", {"schema": "other/1"}), ("non-numeric", {"latency_ms": ["a"]})):
+        row, _ = ingest(latency_file(**over))
+        check(row and row["status"] == "failed", f"{label} gives a failed row, not a number")
+    check(ingest("/nonexistent/latency.json")[0]["status"] == "failed", "an unreadable file fails the row")
+    lb, lc = doc([1.0]), doc([1.0])
+    lb["workloads"]["input_to_visible_latency"], lc["workloads"]["input_to_visible_latency"] = good, ingest(latency_file(latency_ms=[x * 1.5 for x in [10.0, 12.0, 11.0, 30.0]]))[0]
+    cmp_rows = compare(lb, lc)[0]
+    check(any(r["metric"] == "input_to_visible_latency" and r["verdict"] == "investigate" for r in cmp_rows), "compare ingests latency rows and flags a 50% slowdown")
     if fails:
         print("selftest FAILED:\n  " + "\n  ".join(fails), file=sys.stderr)
         return 1
@@ -877,6 +952,7 @@ def main():
     r.add_argument("--service-scenarios", default="absent,existing,active", help="window_service scenarios to run: absent, existing, active")
     r.add_argument("--service-sessions", type=int, default=4, help="extra running sessions in the window_service active scenario")
     r.add_argument("--settle-seconds", type=float, default=3.0, help="wait after first content before idle sampling (window workload)")
+    r.add_argument("--latency-result", help="result.json written by seyal-latency-bench; ingested by `--only latency` as input_to_visible_latency")
     r.add_argument("--inject-slowdown", type=float, default=0.0, help="percent extra work in the synthetic workload (harness validation)")
     ab = sub.add_parser("ab", help="interleaved base-vs-candidate measurement of two built trees (the UI-change gate)")
     ab.add_argument("--base", required=True); ab.add_argument("--cand", required=True)

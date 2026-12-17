@@ -11,6 +11,18 @@ default = ["embedded"]
 # and the window-to-service bridge. Without it the binary is only a client of a running service
 # and does not link seyal-core at all (docs/architecture.md).
 embedded = ["dep:seyal-core"]
+# The opt-in input-to-visible latency helper (`seyal-latency-bench`, docs/perf-harness.md). Off by
+# default; its macOS bindings are optional so the default and service-only builds do not link them.
+latency-bench = [
+    "dep:objc2-screen-capture-kit",
+    "dep:objc2-core-graphics",
+    "dep:objc2-core-media",
+    "dep:objc2-core-video",
+    "dep:objc2-application-services",
+    "dep:objc2-foundation",
+    "dep:dispatch2",
+    "dep:block2",
+]
 
 [dependencies]
 accesskit = "0.25"
@@ -40,7 +52,22 @@ ureq = { version = "3", default-features = false, features = ["native-tls-no-def
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSEvent", "NSScreen"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSEvent", "NSScreen", "NSApplication", "NSResponder", "NSWindow", "NSRunningApplication", "NSColor", "NSGraphics", "libc"] }
+# The latency helper only (feature `latency-bench`, macOS): window capture, key posting, focus.
+# Narrow feature sets keep the lock file growth to the bindings the helper calls.
+objc2-screen-capture-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "SCShareableContent", "SCStream", "SCError", "block2", "dispatch2", "objc2-core-media", "objc2-core-graphics", "objc2-core-foundation", "libc"] }
+objc2-core-graphics = { version = "0.3", optional = true, default-features = false, features = ["std", "CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "CGDirectDisplay", "libc", "CGDisplayConfiguration", "CGSession", "CGWindow"] }
+objc2-core-media = { version = "0.3", optional = true, default-features = false, features = ["std", "CMSampleBuffer", "CMTime", "CMSync", "objc2-core-video"] }
+objc2-core-video = { version = "0.3", optional = true, default-features = false, features = ["std", "CVPixelBuffer", "CVImageBuffer", "CVBuffer", "CVBase", "CVReturn"] }
+objc2-application-services = { version = "0.3", optional = true, default-features = false, features = ["std", "HIServices", "AXUIElement"] }
+objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSArray", "NSError", "NSString", "NSDate", "NSRunLoop"] }
+dispatch2 = { version = "0.3", optional = true, default-features = false, features = ["std", "objc2"] }
+block2 = { version = "0.6", optional = true }
+
+[[bin]]
+name = "seyal-latency-bench"
+path = "src/latency_bench/main.rs"
+required-features = ["latency-bench"]
 
 [lints]
 workspace = true
