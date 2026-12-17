@@ -378,7 +378,7 @@ pub fn starter_text() -> String {
     let mut s = String::from(
         "# Seyal configuration (TOML).\n\
          # Uncomment a line to change it. A mistake never stops Seyal: the entry is reported\n\
-         # (`seyal-term --ctl config check` lists every problem) and its default is used.\n\
+         # (`seyal --ctl config check` lists every problem) and its default is used.\n\
          # Precedence: built-in default < this file < a setting changed at runtime (settings.set).\n\
          # Reload without restarting: run \"Reload configuration\" from the action palette.\n\n",
     );

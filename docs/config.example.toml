@@ -1,6 +1,6 @@
 # Seyal configuration (TOML).
 # Uncomment a line to change it. A mistake never stops Seyal: the entry is reported
-# (`seyal-term --ctl config check` lists every problem) and its default is used.
+# (`seyal --ctl config check` lists every problem) and its default is used.
 # Precedence: built-in default < this file < a setting changed at runtime (settings.set).
 # Reload without restarting: run "Reload configuration" from the action palette.
 

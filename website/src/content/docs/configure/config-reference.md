@@ -185,6 +185,6 @@ The Settings window does not show these. Set them in the config file.
 
 ## Change keyboard actions
 
-Use the `[keys]` TOML section for keyboard mappings. Enter `"none"` to disable a configurable default. Some fixed window shortcuts have their own handling. Check the effective mapping with **Cmd+?**. Actions that change settings, approvals or access cannot be bound to a key; such a line is reported by `seyalctl config check` as not allowed and ignored.
+Use the `[keys]` TOML section for keyboard mappings. Enter `"none"` to disable a configurable default. Some fixed window shortcuts have their own handling. Check the effective mapping with **Cmd+?**. Actions that change settings, approvals or access cannot be bound to a key; such a line is reported by `seyal --ctl config check` as not allowed and ignored.
 
 See [configuration](/configure/configuration/) for editing, validation, reload, and precedence.
