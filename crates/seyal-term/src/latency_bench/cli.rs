@@ -1,15 +1,68 @@
-//! Command line: `check`, `run` and `stop`. Parsing only; nothing here touches the system.
+//! Command line: `check`, `request`, `run` and `stop`. Parsing only; nothing here touches the system.
 
-pub(crate) const USAGE: &str = "usage:
-  seyal-latency-bench check
+pub(crate) const USAGE: &str = "usage (every command must be started through Launch Services, so macOS charges
+the permissions to this app and not to the terminal that typed the command):
+  open -W -n --stdout OUT --stderr ERR /path/seyal-latency-bench.app --args <command ...>; cat OUT ERR
+  (docs/perf-harness.md has a copy-pasteable `bench` shell function; run it from a shell in the
+  bench account's own desktop session, not su or ssh; put OUT and ERR in a mode-700 directory in
+  its home; path options must be absolute because the app starts with / as its directory;
+  Ctrl-C only ends `open`: run `stop`)
+
+commands:
+  check
       print identity, Accessibility and Screen Recording state (never prompts), whether the
-      display is awake and unlocked, and the bench window id if one is running; sends no input
-  seyal-latency-bench run --seyal <path/to/seyal-term> --seyal-sha256 <hex> --out <result.json>
-                          [--seyal-commit <hex>] [--trials N] [--calibration N] [--seed N] [--save-proof <dir>]
+      display is awake and unlocked, and the bench window id if one is running; sends no input.
+      Warns when not started through Launch Services: the state is then the terminal's
+  request
+      ask macOS to show its standard Accessibility and Screen Recording prompts for this app
+      (only for a permission not yet granted; run it once in the bench account, then toggle the
+      app on in System Settings > Privacy & Security and run `check`); captures nothing, sends
+      no input, starts no window, writes no files. Refused unless started through Launch Services
+  run --seyal <path/to/seyal-term> --seyal-sha256 <hex> --out <result.json>
+      [--seyal-commit <hex>] [--trials N] [--calibration N] [--seed N] [--save-proof <dir>]
       launch the bench window (refused unless the binary's SHA-256 matches) in a private HOME, calibrate the capture floor, time N keys
-      (default 200), type a known sequence and verify the screen, write result.json, clean up
-  seyal-latency-bench stop
+      (default 200), type a known sequence and verify the screen, write result.json, clean up.
+      Refused unless started through Launch Services and both permissions are granted
+  stop
       end the bench window and its service, stop capture, remove its private directory";
+
+/// The `open` recipe every refusal and warning points to.
+const RECIPE: &str = "start it through Launch Services: open -W -n --stdout OUT --stderr ERR \
+/path/seyal-latency-bench.app --args <command>; cat OUT ERR (see docs/perf-harness.md)";
+
+/// Whether a command may proceed, given how the helper was started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Launch {
+    Proceed,
+    /// Proceed, but print this line first.
+    Warn(String),
+    /// Do not run; print this message.
+    Refuse(String),
+}
+
+/// macOS charges Accessibility and Screen Recording to the "responsible process". A helper typed
+/// into a shell is charged to that shell's app; one started by Launch Services (`open`) has the
+/// launchd parent (pid 1) and is charged to itself. The test catches accidental shell starts only;
+/// it is not a guarantee (an orphaned shell-started process also has parent 1 and would still be
+/// charged to the terminal), so the owner must read the app name in the permission prompt. `request` and `run` need the latter; `check`
+/// and `stop` still work but `check` says whose state it reports.
+pub(crate) fn launch_policy(command: &Command, parent_pid: u32) -> Launch {
+    let by_launchd = parent_pid == 1;
+    match command {
+        Command::Request | Command::Run(_) if !by_launchd => Launch::Refuse(format!(
+            "{} must not be typed into a shell: macOS would charge the permissions to the terminal, not this app; {RECIPE}",
+            if matches!(command, Command::Request) {
+                "request"
+            } else {
+                "run"
+            }
+        )),
+        Command::Check if !by_launchd => Launch::Warn(format!(
+            "warning: not started through Launch Services (parent pid {parent_pid}); the permissions below belong to the launching app, not the helper, and `identity:` is only the bundle id; {RECIPE}"
+        )),
+        _ => Launch::Proceed,
+    }
+}
 
 pub(crate) const DEFAULT_TRIALS: usize = 200;
 pub(crate) const DEFAULT_CALIBRATION: usize = 40;
@@ -30,6 +83,7 @@ pub(crate) struct RunArgs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Command {
     Check,
+    Request,
     Run(RunArgs),
     Stop,
     Help,
@@ -68,6 +122,19 @@ fn hex(flag: &str, value: Option<&String>, len: usize) -> Result<String, UsageEr
     }
 }
 
+/// A path option must be absolute: Launch Services starts the app with `/` as its directory, so
+/// a relative output path would only fail after the trials and lose the run.
+fn absolute(flag: &str, value: Option<&String>) -> Result<String, UsageError> {
+    let v = value.ok_or_else(|| usage(format!("{flag} needs a path")))?;
+    if v.starts_with('/') {
+        Ok(v.clone())
+    } else {
+        Err(usage(format!(
+            "{flag} needs an absolute path (the app starts with / as its directory), got {v}"
+        )))
+    }
+}
+
 fn number<T: std::str::FromStr>(flag: &str, value: Option<&String>) -> Result<T, UsageError> {
     value
         .ok_or_else(|| usage(format!("{flag} needs a value")))?
@@ -81,9 +148,10 @@ pub(crate) fn parse(args: &[String]) -> Result<Command, UsageError> {
     };
     match command.as_str() {
         "-h" | "--help" | "help" => Ok(Command::Help),
-        "check" | "stop" => match rest.first() {
+        "check" | "stop" | "request" => match rest.first() {
             Some(extra) => Err(usage(format!("{command} takes no arguments (got {extra})"))),
             None if command == "check" => Ok(Command::Check),
+            None if command == "request" => Ok(Command::Request),
             None => Ok(Command::Stop),
         },
         "run" => parse_run(rest).map(Command::Run),
@@ -99,17 +167,11 @@ fn parse_run(rest: &[String]) -> Result<RunArgs, UsageError> {
     while let Some(flag) = it.next() {
         let value = it.next();
         match flag.as_str() {
-            "--seyal" => seyal = Some(value.ok_or_else(|| usage("--seyal needs a path"))?.clone()),
+            "--seyal" => seyal = Some(absolute(flag, value)?),
             "--seyal-sha256" => sha = Some(hex(flag, value, 64)?),
             "--seyal-commit" => commit = Some(hex(flag, value, 40)?),
-            "--out" => out = Some(value.ok_or_else(|| usage("--out needs a path"))?.clone()),
-            "--save-proof" => {
-                save_proof = Some(
-                    value
-                        .ok_or_else(|| usage("--save-proof needs a directory"))?
-                        .clone(),
-                )
-            }
+            "--out" => out = Some(absolute(flag, value)?),
+            "--save-proof" => save_proof = Some(absolute(flag, value)?),
             "--trials" => trials = number(flag, value)?,
             "--calibration" => calibration = number(flag, value)?,
             "--seed" => seed = number(flag, value)?,
@@ -154,15 +216,43 @@ mod tests {
 
     /// `run` with the mandatory options plus `extra`.
     fn run_with(extra: &[&str]) -> Result<Command, UsageError> {
-        let mut list = vec!["run", "--seyal", "s", "--seyal-sha256", SHA, "--out", "o"];
+        let mut list = vec!["run", "--seyal", "/s", "--seyal-sha256", SHA, "--out", "/o"];
         list.extend_from_slice(extra);
         parse(&args(&list))
+    }
+
+    #[test]
+    fn only_a_launchd_parent_may_request_or_run() {
+        let run = run_with(&[]).unwrap();
+        for (command, name) in [(Command::Request, "request"), (run, "run")] {
+            assert_eq!(launch_policy(&command, 1), Launch::Proceed);
+            for parent in [0, 2, 4321] {
+                let Launch::Refuse(why) = launch_policy(&command, parent) else {
+                    panic!("{name} was not refused for parent {parent}");
+                };
+                assert!(why.contains(name) && why.contains("open -W -n"));
+            }
+        }
+    }
+
+    #[test]
+    fn check_warns_and_stop_proceeds_whatever_the_parent() {
+        assert_eq!(launch_policy(&Command::Check, 1), Launch::Proceed);
+        let Launch::Warn(line) = launch_policy(&Command::Check, 777) else {
+            panic!("check did not warn");
+        };
+        assert!(line.contains("belong to the launching app") && line.contains("bundle id"));
+        assert_eq!(launch_policy(&Command::Stop, 1), Launch::Proceed);
+        assert_eq!(launch_policy(&Command::Stop, 777), Launch::Proceed);
+        assert_eq!(launch_policy(&Command::Help, 777), Launch::Proceed);
     }
 
     #[test]
     fn simple_commands_take_no_arguments() {
         assert_eq!(parse(&args(&["check"])), Ok(Command::Check));
         assert_eq!(parse(&args(&["stop"])), Ok(Command::Stop));
+        assert_eq!(parse(&args(&["request"])), Ok(Command::Request));
+        assert!(parse(&args(&["request", "--now"])).is_err());
         assert_eq!(parse(&args(&[])), Ok(Command::Help));
         assert!(parse(&args(&["check", "--now"])).is_err());
         assert!(parse(&args(&["start"])).is_err());
@@ -184,15 +274,48 @@ mod tests {
             "--seed",
             "9",
             "--save-proof",
-            "d",
+            "/d",
             "--seyal-commit",
             "ABCDEF1",
         ]) else {
             panic!("run did not parse");
         };
         assert_eq!((b.trials, b.calibration, b.seed), (5, 12, 9));
-        assert_eq!(b.save_proof.as_deref(), Some("d"));
+        assert_eq!(b.save_proof.as_deref(), Some("/d"));
         assert_eq!(b.seyal_commit.as_deref(), Some("abcdef1"));
+    }
+
+    #[test]
+    fn path_options_must_be_absolute() {
+        for (flag, relative) in [("--seyal", "s"), ("--out", "o"), ("--save-proof", "d")] {
+            let mut list = vec!["run", "--seyal", "/s", "--seyal-sha256", SHA, "--out", "/o"];
+            let position = list.iter().position(|a| *a == flag);
+            match position {
+                Some(i) => list[i + 1] = relative,
+                None => list.extend_from_slice(&[flag, relative]),
+            }
+            let Err(error) = parse(&args(&list)) else {
+                panic!("{flag} {relative} was accepted");
+            };
+            assert!(
+                error.0.contains(flag) && error.0.contains("absolute"),
+                "{error}"
+            );
+        }
+        assert!(
+            parse(&args(&[
+                "run",
+                "--seyal",
+                "/s",
+                "--seyal-sha256",
+                SHA,
+                "--out",
+                "/o",
+                "--save-proof",
+                "/d"
+            ]))
+            .is_ok()
+        );
     }
 
     #[test]

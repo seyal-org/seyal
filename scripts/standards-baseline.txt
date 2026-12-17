@@ -2,7 +2,8 @@
 # The source must equal these numbers. A number may only go UP together with a new
 # `growth-approved: <reason>` line in the same change (compared with the merge base).
 result-string=153
-unsafe-blocks=22
+unsafe-blocks=23
 growth-approved: agent browser launch needs one pre_exec block (fcntl/dup2) to place the DevTools pipe on fds 3 and 4
 growth-approved: opt-in latency bench helper (feature latency-bench, macOS) needs 17 FFI blocks for ScreenCaptureKit, CGEvent, CoreVideo pixel locking and an AppKit calibration window; objc2 exposes these calls only as unsafe and no safe wrapper exists
+growth-approved: latency bench `request` command needs one FFI block for AXIsProcessTrustedWithOptions with the prompt option; objc2 exposes it and the CFBoolean/option-key statics only as unsafe
 unsafe-in-tests=55
