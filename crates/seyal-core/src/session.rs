@@ -27,6 +27,8 @@ use crate::{
 
 /// Output chunks queued between the PTY reader and the engine.
 const OUTPUT_QUEUE: usize = 32;
+/// Chunks of PTY input queued between the engine thread and the thread that writes them.
+const INPUT_QUEUE: usize = 64;
 /// How long a call that waits for the engine thread's answer waits before it reports a timeout.
 pub const ENGINE_REPLY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -299,7 +301,7 @@ impl Session {
                     }
                 })?;
 
-        let mut writer = spawned.writer;
+        let mut writer = spawn_input_writer(spawned.writer)?;
         let state = shared.clone();
         // The engine is not `Send`: it is created, used and dropped on its own thread.
         let (ready_tx, ready) = mpsc::channel::<Result<(), String>>();
@@ -757,6 +759,47 @@ fn reap_after_eof(
         thread::sleep(gap);
         gap = (gap * 2).min(REAP_MAX_GAP);
     }
+}
+
+/// The engine thread's end of the PTY input. A child that never reads its input fills the kernel
+/// buffer and a blocking `write` on the master then waits until the child reads, and a child that
+/// dies does not wake it (measured on Linux 6.18). Doing that write on the engine thread stalled
+/// the whole session and made `Drop` hang joining it, so the writes happen on their own thread
+/// (`spawn_input_writer`) behind a bounded queue. A full queue refuses the chunk (`WouldBlock`):
+/// the input is dropped, which is what the kernel would have done with it, and nothing else waits.
+struct InputQueue(mpsc::SyncSender<Vec<u8>>);
+
+impl Write for InputQueue {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        match self.0.try_send(buf.to_vec()) {
+            Ok(()) => Ok(buf.len()),
+            Err(mpsc::TrySendError::Full(_)) => Err(std::io::ErrorKind::WouldBlock.into()),
+            Err(mpsc::TrySendError::Disconnected(_)) => Err(std::io::ErrorKind::BrokenPipe.into()),
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Starts the thread that owns the PTY writer and returns the queue feeding it. The thread ends
+/// when the engine drops the queue or a write fails. It is deliberately not joined: while the
+/// child holds a full input buffer it can sit in `write` for as long as the child lives, and
+/// joining it would hang `Session::drop`. At most one such thread (and `INPUT_QUEUE` chunks of
+/// input) is held per session.
+fn spawn_input_writer(mut sink: Box<dyn Write + Send>) -> Result<Box<dyn Write + Send>> {
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE);
+    thread::Builder::new()
+        .name("seyal-pty-write".into())
+        .spawn(move || {
+            while let Ok(chunk) = rx.recv() {
+                if sink.write_all(&chunk).and_then(|()| sink.flush()).is_err() {
+                    break;
+                }
+            }
+        })?;
+    Ok(Box::new(InputQueue(tx)))
 }
 
 fn run(
@@ -1228,6 +1271,35 @@ mod tests {
         released.store(true, Ordering::SeqCst);
         assert!(s.click_move_within(1, 1, Duration::from_secs(30)).is_ok());
         assert!(s.hyperlink_at_within(1, 1, Duration::from_secs(30)).is_ok());
+    }
+
+    /// F04/#58: a child that never reads its input (raw mode, no echo) fills the kernel input
+    /// buffer. Writing it on the engine thread once stalled the session (every engine request
+    /// timed out) and hung `drop`; the writes now run on their own thread, so the engine keeps
+    /// answering and the session ends while the child is still holding unread input.
+    #[cfg(unix)]
+    #[test]
+    fn child_that_never_reads_input_does_not_stall_the_engine_or_the_drop() {
+        let argv = [
+            "/bin/sh".to_string(),
+            "-c".into(),
+            "stty raw -echo; echo ready; exec sleep 60".into(),
+        ];
+        let s = Session::spawn(&argv, 80, 24, || {}).unwrap();
+        assert!(wait_for(&s, "ready"));
+        // Far more than the kernel buffer and `INPUT_QUEUE` hold: the excess is dropped.
+        for _ in 0..(INPUT_QUEUE * 4) {
+            s.write_raw(vec![b'x'; 16 * 1024]);
+        }
+        assert!(s.hyperlink_at_within(1, 1, Duration::from_secs(10)).is_ok());
+        assert!(s.resize(100, 30).is_ok());
+        let (tx, rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            drop(s);
+            let _ = tx.send(());
+        });
+        rx.recv_timeout(Duration::from_secs(60))
+            .expect("dropping a session whose child holds unread input hung");
     }
 
     /// The same with a child that keeps writing: the engine queue is full, so queuing the request
