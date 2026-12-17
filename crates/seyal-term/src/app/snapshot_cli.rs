@@ -408,8 +408,15 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 } else {
                     ModifiersState::empty()
                 };
+                // The real key path, so the scene shows what a key press does.
+                let input = KeyInput {
+                    logical: WinitKey::Named(named),
+                    bare: WinitKey::Named(named),
+                    text: None,
+                    repeat: false,
+                };
                 if app.strip.is_some() {
-                    app.strip_key(&WinitKey::Named(named));
+                    app.handle_key(&input);
                 } else {
                     app.quit_key(&WinitKey::Named(named));
                 }

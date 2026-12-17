@@ -1,0 +1,66 @@
+[
+  {
+    "action": "workspace.rename",
+    "params": {
+      "workspace": "active",
+      "name": "seyal"
+    }
+  },
+  {
+    "action": "tab.rename",
+    "params": {
+      "tab": "active",
+      "name": "approved-ui"
+    }
+  },
+  {
+    "action": "pane.split",
+    "params": {
+      "dir": "down",
+      "argv": [
+        "/bin/sh",
+        "-i"
+      ]
+    }
+  },
+  {
+    "action": "pane.split",
+    "params": {
+      "dir": "down",
+      "argv": [
+        "/bin/sh",
+        "-i"
+      ]
+    }
+  },
+  {
+    "action": "pane.split",
+    "params": {
+      "dir": "down",
+      "argv": [
+        "/bin/sh",
+        "-i"
+      ]
+    }
+  },
+  {
+    "action": "pane.split",
+    "params": {
+      "dir": "down",
+      "argv": [
+        "/bin/sh",
+        "-c",
+        "exec sleep 600"
+      ]
+    }
+  },
+  {
+    "wait_ms": 700
+  },
+  {
+    "key": "Cmd+W"
+  },
+  {
+    "snapshot": "pane-close-strip-short.png"
+  }
+]

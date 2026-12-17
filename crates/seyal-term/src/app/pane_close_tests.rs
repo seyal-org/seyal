@@ -35,11 +35,14 @@ fn app_with_panes() -> (App, String, String) {
     app.activate_tab(&busy_tab);
     app.refresh_layout();
     let end = Instant::now() + Duration::from_secs(10);
-    while app.call("session.running", json!({}))["items"]
-        .as_array()
-        .is_none_or(|items| !items.iter().any(|i| i["pane"] == busy_pane))
-    {
-        assert!(Instant::now() < end, "sleep never showed as running");
+    // The shells settle at their prompts and the program starts: wait for both.
+    loop {
+        let seen = app.call("session.running", json!({}));
+        let items = seen["items"].as_array().cloned().unwrap_or_default();
+        if items.len() == 1 && items[0]["pane"] == busy_pane && seen["idle_shells"] == 3 {
+            break;
+        }
+        assert!(Instant::now() < end, "the panes never settled");
         std::thread::sleep(Duration::from_millis(25));
     }
     assert!(
@@ -132,7 +135,10 @@ fn a_second_close_replaces_the_open_strip_and_an_idle_one_just_closes() {
 }
 
 #[test]
-fn toasts_off_means_no_undo_toast() {
+fn undo_off_means_no_undo_toast() {
+    // `mux.undo_close_secs` 0 turns undo off, so there is nothing to offer. The notification
+    // preference `ui.toasts` (all, important, off) is not in this build yet; when it lands the
+    // undo toast counts as "important" and only `off` hides it.
     let (mut app, _busy, idle) = app_with_panes();
     app.call(
         "settings.set",
@@ -140,4 +146,132 @@ fn toasts_off_means_no_undo_toast() {
     );
     app.request_pane_close(&idle);
     assert!(app.undo_toast.is_none());
+}
+
+fn session_of(app: &mut App, pane: &str) -> String {
+    app.call("layout.get", json!({}))["model"]["panes"]
+        .as_array()
+        .and_then(|p| p.iter().find(|p| p["id"] == pane))
+        .and_then(|p| p["session"].as_str())
+        .expect("session")
+        .to_owned()
+}
+
+/// A pane running `cat` echoes what reaches it, so the screen says what the program received.
+fn app_with_cat() -> (App, String, String) {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.viewport_size = (1300, 820);
+    let ws = app.call("workspace.create", json!({"name":"W"}))["workspace"]
+        .as_str()
+        .expect("workspace id")
+        .to_owned();
+    let tab = app.call(
+        "tab.create",
+        json!({"workspace":ws,"name":"cat","argv":["/bin/cat"]}),
+    );
+    let pane = tab["pane"].as_str().expect("pane").to_owned();
+    app.call(
+        "pane.split",
+        json!({"pane":pane,"dir":"right","argv":["/bin/sh","-i"]}),
+    );
+    app.activate_tab(tab["tab"].as_str().expect("tab"));
+    app.refresh_layout();
+    app.focused = pane.clone();
+    let session = session_of(&mut app, &pane);
+    (app, pane, session)
+}
+
+fn screen_has(app: &mut App, session: &str, needle: &str) -> bool {
+    app.call("session.read", json!({"session":session}))
+        .to_string()
+        .contains(needle)
+}
+
+#[test]
+fn typed_and_composed_text_never_reach_the_program_while_its_strip_asks() {
+    let (mut app, pane, session) = app_with_cat();
+    let end = Instant::now() + Duration::from_secs(10);
+    while app.call("session.running", json!({"pane":pane}))["items"]
+        .as_array()
+        .is_none_or(Vec::is_empty)
+    {
+        assert!(Instant::now() < end, "cat never showed as running");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    app.request_pane_close(&pane);
+    assert!(app.strip.is_some());
+    // A key with text, then composed text (a dead key or an input method commit).
+    app.handle_key(&KeyInput {
+        logical: WinitKey::Character("q".into()),
+        bare: WinitKey::Character("q".into()),
+        text: Some("q".into()),
+        repeat: false,
+    });
+    app.ime_commit("zz\u{e9}".into());
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(app.strip.is_some(), "a letter does not answer the strip");
+    assert!(
+        !screen_has(&mut app, &session, "zz") && !screen_has(&mut app, &session, "q"),
+        "the program received nothing while the strip was open"
+    );
+    // After Keep the same input reaches it (the control).
+    named(&mut app, NamedKey::Escape);
+    app.ime_commit("zz".into());
+    eprintln!(
+        "READ {}",
+        app.call("session.read", json!({"session":session}))
+    );
+    let end = Instant::now() + Duration::from_secs(5);
+    while !screen_has(&mut app, &session, "zz") {
+        assert!(
+            Instant::now() < end,
+            "text never reached the program after Keep"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[test]
+fn a_click_elsewhere_keeps_and_passes_through_and_keys_for_another_pane_go_there() {
+    let (mut app, busy, idle) = app_with_panes();
+    app.request_pane_close(&busy);
+    assert!(app.strip.is_some());
+    // The focus is on another pane: its keys are not the strip's.
+    app.focused = idle.clone();
+    assert!(!app.strip_has_keys());
+    app.focused = busy.clone();
+    assert!(app.strip_has_keys());
+    // A click outside the strip counts as Keep and is not used up.
+    app.pointer = (5.0, 5.0);
+    let used = app.strip_click();
+    assert!(!used, "the click goes on to what it hit");
+    assert!(app.strip.is_none());
+}
+
+#[test]
+fn an_unresolvable_pane_asks_with_the_card_instead_of_doing_nothing() {
+    let (mut app, _busy, _idle) = app_with_panes();
+    app.request_pane_close("p-missing");
+    assert!(app.overlay == Overlay::Confirm, "never a silent no-op");
+}
+
+#[test]
+fn a_pane_that_is_not_on_screen_asks_with_the_card() {
+    let (mut app, busy, _idle) = app_with_panes();
+    // Another tab is shown; the busy pane is in the model but not on screen.
+    app.refresh_layout();
+    let ws = app.last_layout["model"]["workspaces"][0]["id"]
+        .as_str()
+        .expect("workspace")
+        .to_owned();
+    let other = app.call(
+        "tab.create",
+        json!({"workspace":ws,"name":"other","argv":["/bin/sh","-i"]}),
+    );
+    app.activate_tab(other["tab"].as_str().expect("tab"));
+    app.refresh_layout();
+    assert!(!app.views.iter().any(|v| v.pane == busy));
+    app.request_pane_close(&busy);
+    assert!(app.strip.is_none());
+    assert!(app.overlay == Overlay::Confirm);
 }

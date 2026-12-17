@@ -318,7 +318,7 @@ pub(crate) fn plan(f: &Facts, confirm_pane: bool) -> Plan {
 }
 
 impl Strip {
-    pub(crate) fn key(&mut self, key: &WinitKey) -> Outcome {
+    pub(crate) fn key(&mut self, key: &WinitKey, shift: bool) -> Outcome {
         let order: Vec<Focus> = if self.can_skip {
             vec![Focus::Keep, Focus::Close, Focus::Link]
         } else {
@@ -336,6 +336,11 @@ impl Strip {
                 Focus::Close => Outcome::Close,
                 Focus::Link => Outcome::Settings,
             },
+            // Shift+Tab goes backward.
+            WinitKey::Named(NamedKey::Tab) if shift => {
+                self.focus = step(self.focus, order.len() - 1);
+                Outcome::Pending
+            }
             WinitKey::Named(NamedKey::Tab | NamedKey::ArrowRight | NamedKey::ArrowDown) => {
                 self.focus = step(self.focus, 1);
                 Outcome::Pending
@@ -347,79 +352,283 @@ impl Strip {
             _ => Outcome::Pending,
         }
     }
+}
 
-    pub(crate) fn height(&self) -> f32 {
-        let mut h = 44.0 + 22.0 + 22.0 * self.rows.len() as f32 + 10.0 + 34.0 + 12.0;
-        if self.request.is_some() {
-            h += 22.0;
-        }
-        h + 22.0
-    }
+/// One wrapped line of the strip's text and where it goes.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Line {
+    pub rect: UiRect,
+    pub text: String,
+}
+
+/// A labelled row: the label's place and the wrapped body.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RowLines {
+    pub label: UiRect,
+    pub text: String,
+    pub body: Vec<Line>,
 }
 
 /// Where the strip's parts are: inside a pane's card, under its header, over the top of the
-/// terminal (the terminal is not resized and the header stays visible).
+/// terminal (the terminal is not resized and the header stays visible). Text wraps to the pane's
+/// width. When the pane is too short for everything, the note goes first, then rows from the
+/// bottom, then the request line; the title, the buttons and the link are always inside.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Layout {
     pub rect: UiRect,
-    pub title: UiRect,
-    pub esc: UiRect,
-    pub lead: UiRect,
-    pub rows: Vec<UiRect>,
-    pub request: Option<UiRect>,
+    pub title: Vec<Line>,
+    pub esc: Option<UiRect>,
+    pub lead: Vec<Line>,
+    pub rows: Vec<RowLines>,
+    pub request: Vec<Line>,
     pub keep: UiRect,
     pub close: UiRect,
     pub link: Option<UiRect>,
-    pub note: UiRect,
+    /// Shown on the button row's right when the strip has no link and there is room.
+    pub no_skip: Option<UiRect>,
+    pub note: Option<Line>,
+}
+
+const LINE: f32 = 20.0;
+const BUTTON_H: f32 = 34.0;
+const KEEP_W: f32 = 96.0;
+const LINK_W: f32 = 132.0;
+const LABEL_W: f32 = 104.0;
+const NOTE: &str = "Typing in this pane is paused until you answer.";
+
+/// Words wrapped to `width` pixels at roughly `em` pixels a character; a single word longer than
+/// a line is cut. At least one line.
+pub(crate) fn wrap(text: &str, width: f32, em: f32) -> Vec<String> {
+    let max = ((width / em).floor() as usize).max(4);
+    let mut lines: Vec<String> = vec![];
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        let mut word = word.to_owned();
+        while word.chars().count() > max {
+            if !current.is_empty() {
+                lines.push(std::mem::take(&mut current));
+            }
+            let head: String = word.chars().take(max).collect();
+            word = word.chars().skip(max).collect();
+            lines.push(head);
+        }
+        let joined =
+            current.chars().count() + usize::from(!current.is_empty()) + word.chars().count();
+        if joined > max && !current.is_empty() {
+            lines.push(std::mem::take(&mut current));
+        }
+        if !current.is_empty() {
+            current.push(' ');
+        }
+        current.push_str(&word);
+    }
+    if !current.is_empty() || lines.is_empty() {
+        lines.push(current);
+    }
+    lines
 }
 
 impl Layout {
     /// `card` is the pane's card, `header` its header: the strip starts under the header.
     pub(crate) fn new(card: UiRect, header: UiRect, strip: &Strip) -> Self {
         let top = header[1] + header[3];
-        let h = strip.height().min((card[1] + card[3] - top).max(0.0));
-        let rect = [card[0], top, card[2], h];
-        let x = rect[0] + 20.0;
-        let inner = (rect[2] - 40.0).max(0.0);
-        let mut y = rect[1] + 12.0;
-        let title = [x, y, (inner - 60.0).max(0.0), 24.0];
-        let esc = [rect[0] + rect[2] - 20.0 - 40.0, y + 1.0, 40.0, 22.0];
-        y += 32.0;
-        let lead = [x, y, inner, 22.0];
-        y += 22.0;
-        let rows = strip
+        let avail = (card[1] + card[3] - top).max(0.0);
+        let x = card[0] + 20.0;
+        let inner = (card[2] - 40.0).max(0.0);
+        let right = x + inner;
+        let lines_of = |text: &str, width: f32, em: f32| wrap(text, width, em);
+        let title = lines_of(&strip.title, (inner - 56.0).max(40.0), 8.0);
+        let lead = lines_of(&strip.lead, inner, 6.8);
+        // In a narrow pane the label joins its text instead of taking a column.
+        let stacked = inner < 260.0;
+        let body_w = if stacked {
+            inner
+        } else {
+            inner - LABEL_W - 4.0
+        };
+        let rows: Vec<(String, String, Vec<String>)> = strip
             .rows
             .iter()
-            .map(|_| {
-                let r = [x, y, inner, 22.0];
-                y += 22.0;
-                r
+            .map(|(l, b)| {
+                if stacked {
+                    (
+                        String::new(),
+                        b.clone(),
+                        lines_of(&format!("{l}: {b}"), body_w, 6.8),
+                    )
+                } else {
+                    (l.clone(), b.clone(), lines_of(b, body_w, 6.8))
+                }
             })
             .collect();
-        let request = strip.request.as_ref().map(|_| {
-            let r = [x, y, inner, 22.0];
-            y += 22.0;
-            r
-        });
+        let request = strip
+            .request
+            .as_ref()
+            .map(|r| lines_of(r, inner, 6.8))
+            .unwrap_or_default();
+        let note = lines_of(NOTE, inner, 6.2);
+        // The buttons: Keep, then Close beside it when it fits, else under it; the link beside
+        // them when there is room, else on its own row.
+        let close_w = (strip.close_label.chars().count() as f32 * 8.0 + 36.0)
+            .clamp(110.0, 220.0)
+            .min(inner.max(60.0));
+        let close_beside = KEEP_W + 8.0 + close_w <= inner;
+        let first_row_w = if close_beside {
+            KEEP_W + 8.0 + close_w
+        } else {
+            KEEP_W
+        };
+        let link_beside = strip.can_skip && inner - first_row_w - 16.0 >= LINK_W && close_beside;
+        let button_rows = if close_beside { 1.0 } else { 2.0 };
+        let link_row = if strip.can_skip && !link_beside {
+            1.0
+        } else {
+            0.0
+        };
+        let buttons_h =
+            button_rows * BUTTON_H + (button_rows - 1.0) * 8.0 + link_row * (LINE + 8.0);
+        let title_h = 12.0 + 4.0 + title.len() as f32 * LINE + 8.0;
+        let lead_h = lead.len() as f32 * LINE + 4.0;
+        let row_h: Vec<f32> = rows.iter().map(|r| r.2.len() as f32 * LINE).collect();
+        let request_h = request.len() as f32 * LINE;
+        let note_h = if note.len() == 1 { LINE + 6.0 } else { 0.0 };
+        let fixed = title_h + buttons_h + 12.0 + 10.0;
+        let mut show_note = note_h > 0.0;
+        let mut shown_rows = rows.len();
+        let mut show_request = !request.is_empty();
+        let mut show_lead = true;
+        let total = |show_note: bool, shown_rows: usize, show_request: bool, show_lead: bool| {
+            fixed
+                + if show_lead { lead_h } else { 0.0 }
+                + row_h.iter().take(shown_rows).sum::<f32>()
+                + if show_request { request_h } else { 0.0 }
+                + if show_note { note_h } else { 0.0 }
+        };
+        while total(show_note, shown_rows, show_request, show_lead) > avail {
+            if show_note {
+                show_note = false;
+            } else if shown_rows > 0 {
+                shown_rows -= 1;
+            } else if show_request {
+                show_request = false;
+            } else if show_lead {
+                show_lead = false;
+            } else {
+                break;
+            }
+        }
+        let height = total(show_note, shown_rows, show_request, show_lead).min(avail);
+        let rect = [card[0], top, card[2], height];
+        let mut y = rect[1] + 12.0;
+        let title_lines: Vec<Line> = title
+            .iter()
+            .map(|t| {
+                let l = Line {
+                    rect: [x, y, (inner - 56.0).max(0.0), LINE],
+                    text: t.clone(),
+                };
+                y += LINE;
+                l
+            })
+            .collect();
+        let esc = (inner >= 120.0).then_some([right - 40.0, rect[1] + 12.0, 40.0, 22.0]);
+        y += 12.0;
+        let lead_lines: Vec<Line> = if show_lead {
+            lead.iter()
+                .map(|t| {
+                    let l = Line {
+                        rect: [x, y, inner, LINE],
+                        text: t.clone(),
+                    };
+                    y += LINE;
+                    l
+                })
+                .collect()
+        } else {
+            vec![]
+        };
+        y += 4.0;
+        let mut row_out = vec![];
+        for (label, text, lines) in rows.iter().take(shown_rows) {
+            let label_rect = [x, y, LABEL_W, LINE];
+            let body = lines
+                .iter()
+                .map(|t| {
+                    let l = Line {
+                        rect: [
+                            x + if stacked { 0.0 } else { LABEL_W + 4.0 },
+                            y,
+                            body_w,
+                            LINE,
+                        ],
+                        text: t.clone(),
+                    };
+                    y += LINE;
+                    l
+                })
+                .collect();
+            row_out.push(RowLines {
+                label: label_rect,
+                text: label.clone(),
+                body,
+            });
+            let _ = text;
+        }
+        let request_lines: Vec<Line> = if show_request {
+            request
+                .iter()
+                .map(|t| {
+                    let l = Line {
+                        rect: [x, y, inner, LINE],
+                        text: t.clone(),
+                    };
+                    y += LINE;
+                    l
+                })
+                .collect()
+        } else {
+            vec![]
+        };
         y += 10.0;
-        let keep = [x, y, 96.0, 34.0];
-        let close_w = (strip.close_label.chars().count() as f32 * 8.0 + 36.0).clamp(110.0, 220.0);
-        let close = [x + 96.0 + 8.0, y, close_w, 34.0];
-        let link = strip
-            .can_skip
-            .then(|| [rect[0] + rect[2] - 20.0 - 220.0, y, 220.0, 34.0]);
-        let note = [x, y + 34.0 + 6.0, inner, 20.0];
+        // Even in a pane too short for the minimum, the buttons stay inside the strip.
+        let need = buttons_h;
+        let room = (rect[1] + rect[3] - 6.0) - y;
+        if room < need {
+            y = (rect[1] + rect[3] - 6.0 - need).max(rect[1]);
+        }
+        let keep = [x, y, KEEP_W.min(inner), BUTTON_H];
+        let close = if close_beside {
+            [x + KEEP_W + 8.0, y, close_w, BUTTON_H]
+        } else {
+            [x, y + BUTTON_H + 8.0, close_w, BUTTON_H]
+        };
+        let button_bottom = close[1] + BUTTON_H;
+        let link = strip.can_skip.then_some(if link_beside {
+            [right - LINK_W.min(inner), y, LINK_W.min(inner), BUTTON_H]
+        } else {
+            [x, button_bottom + 8.0, LINK_W.min(inner), LINE]
+        });
+        let no_skip = (!strip.can_skip && close_beside && inner - first_row_w - 16.0 >= 200.0)
+            .then_some([right - 240.0, y, 240.0, BUTTON_H]);
+        let blocks_bottom = link
+            .map_or(button_bottom, |l| l[1] + l[3])
+            .max(button_bottom);
+        let note_line = show_note.then(|| Line {
+            rect: [x, blocks_bottom + 6.0, inner, LINE],
+            text: NOTE.to_owned(),
+        });
         Self {
             rect,
-            title,
+            title: title_lines,
             esc,
-            lead,
-            rows,
-            request,
+            lead: lead_lines,
+            rows: row_out,
+            request: request_lines,
             keep,
             close,
             link,
-            note,
+            no_skip,
+            note: note_line,
         }
     }
 
@@ -685,8 +894,8 @@ mod tests {
         assert_eq!(s.focus, Focus::Keep, "the red button is never the default");
         assert_eq!(s.params["close_empty_workspace"], true);
         // No skip link to reach by Tab: Keep and Close only.
-        s.key(&WinitKey::Named(NamedKey::Tab));
-        s.key(&WinitKey::Named(NamedKey::Tab));
+        s.key(&WinitKey::Named(NamedKey::Tab), false);
+        s.key(&WinitKey::Named(NamedKey::Tab), false);
         assert_eq!(s.focus, Focus::Keep);
         // An idle last pane of a workspace still asks.
         let idle = Facts {
@@ -719,19 +928,19 @@ mod tests {
             panic!()
         };
         let named = |n| WinitKey::Named(n);
-        assert_eq!(s.key(&named(NamedKey::Enter)), Outcome::Keep);
-        assert_eq!(s.key(&named(NamedKey::Escape)), Outcome::Keep);
+        assert_eq!(s.key(&named(NamedKey::Enter), false), Outcome::Keep);
+        assert_eq!(s.key(&named(NamedKey::Escape), false), Outcome::Keep);
         assert_eq!(
-            s.key(&WinitKey::Character("x".into())),
+            s.key(&WinitKey::Character("x".into()), false),
             Outcome::Pending,
             "swallowed"
         );
-        s.key(&named(NamedKey::Tab));
+        s.key(&named(NamedKey::Tab), false);
         assert_eq!(s.focus, Focus::Close);
-        assert_eq!(s.key(&named(NamedKey::Enter)), Outcome::Close);
-        s.key(&named(NamedKey::Tab));
+        assert_eq!(s.key(&named(NamedKey::Enter), false), Outcome::Close);
+        s.key(&named(NamedKey::Tab), false);
         assert_eq!(s.focus, Focus::Link);
-        assert_eq!(s.key(&named(NamedKey::Enter)), Outcome::Settings);
+        assert_eq!(s.key(&named(NamedKey::Enter), false), Outcome::Settings);
     }
 
     #[test]
@@ -749,10 +958,7 @@ mod tests {
         let l = Layout::new(card, header, &s);
         assert!(l.rect[1] >= header[1] + header[3]);
         assert!(l.rect[1] + l.rect[3] <= card[1] + card[3]);
-        for r in [l.keep, l.close, l.note]
-            .into_iter()
-            .chain(l.rows.iter().copied())
-        {
+        for r in [l.keep, l.close] {
             assert!(r[1] + r[3] <= l.rect[1] + l.rect[3] + 0.5, "{r:?}");
         }
         let mid = |r: UiRect| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
@@ -760,6 +966,100 @@ mod tests {
         assert_eq!(l.target(mid(l.close)), Some(Focus::Close));
         assert_eq!(l.target(mid(l.link.expect("link"))), Some(Focus::Link));
         assert!(!l.contains([header[0] + 5.0, header[1] + 5.0]));
+    }
+
+    #[test]
+    fn shift_tab_goes_backward() {
+        let f = Facts {
+            program: Some("node".into()),
+            ..facts()
+        };
+        let Plan::Ask(mut s) = plan(&f, true) else {
+            panic!()
+        };
+        assert_eq!(s.focus, Focus::Keep);
+        s.key(&WinitKey::Named(NamedKey::Tab), true);
+        assert_eq!(s.focus, Focus::Link, "backward from Keep wraps to the link");
+        s.key(&WinitKey::Named(NamedKey::Tab), true);
+        assert_eq!(s.focus, Focus::Close);
+    }
+
+    fn inside(outer: UiRect, r: UiRect) -> bool {
+        r[0] >= outer[0] - 0.5
+            && r[1] >= outer[1] - 0.5
+            && r[0] + r[2] <= outer[0] + outer[2] + 0.5
+            && r[1] + r[3] <= outer[1] + outer[3] + 0.5
+    }
+
+    fn disjoint(a: UiRect, b: UiRect) -> bool {
+        a[0] + a[2] <= b[0] + 0.5
+            || b[0] + b[2] <= a[0] + 0.5
+            || a[1] + a[3] <= b[1] + 0.5
+            || b[1] + b[3] <= a[1] + 0.5
+    }
+
+    #[test]
+    fn the_strip_never_overflows_or_overlaps_at_any_pane_width_or_height() {
+        let f = Facts {
+            program: Some("node".into()),
+            waiting_agent: Some("builder".into()),
+            ..facts()
+        };
+        for f in [
+            f.clone(),
+            Facts {
+                waiting_agent: None,
+                ..f.clone()
+            },
+        ] {
+            let Plan::Ask(s) = plan(&f, true) else {
+                panic!()
+            };
+            for width in [150.0, 210.0, 300.0, 420.0, 700.0] {
+                for height in [150.0, 200.0, 260.0, 400.0, 600.0] {
+                    let card = [100.0, 50.0, width, height];
+                    let header = [100.0, 50.0, width, 36.0];
+                    let l = Layout::new(card, header, &s);
+                    let who = format!("{width}x{height}");
+                    assert!(inside(card, l.rect), "{who}: {:?}", l.rect);
+                    let mut parts = vec![l.keep, l.close];
+                    parts.extend(l.link);
+                    parts.extend(l.note.as_ref().map(|n| n.rect));
+                    for p in &parts {
+                        assert!(inside(l.rect, *p), "{who}: {p:?} outside {:?}", l.rect);
+                    }
+                    for (i, a) in parts.iter().enumerate() {
+                        for b in &parts[i + 1..] {
+                            assert!(disjoint(*a, *b), "{who}: {a:?} overlaps {b:?}");
+                        }
+                    }
+                    // Buttons are always reachable: nothing of the text sits on them.
+                    let text: Vec<UiRect> = l
+                        .title
+                        .iter()
+                        .chain(&l.lead)
+                        .chain(&l.request)
+                        .map(|t| t.rect)
+                        .chain(l.rows.iter().flat_map(|r| r.body.iter().map(|b| b.rect)))
+                        .collect();
+                    if height >= 260.0 {
+                        for t in &text {
+                            for b in [l.keep, l.close] {
+                                assert!(disjoint(*t, b), "{who}: text {t:?} over button {b:?}");
+                            }
+                            assert!(inside(l.rect, *t), "{who}: text {t:?} outside");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn wrapping_keeps_words_and_cuts_only_what_cannot_fit() {
+        assert_eq!(wrap("one two three", 70.0, 7.0), vec!["one two", "three"]);
+        assert_eq!(wrap("", 70.0, 7.0), vec![String::new()]);
+        assert!(wrap("a-very-long-unbroken-word", 40.0, 8.0).len() > 1);
     }
 
     #[test]

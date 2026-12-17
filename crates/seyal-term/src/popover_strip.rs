@@ -36,10 +36,11 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: 
     if let Some(strip) = &app.strip
         && let Some(l) = app.strip_layout()
     {
-        let (accent, tint) = amber(colors);
+        let (accent, _) = amber(colors);
         let red = danger(colors);
         let bar = if strip.irreversible { red } else { accent };
-        shape(scene, l.rect, tint, colors.border, 0.0, 14.0);
+        // The card's own surface with an amber bar on its left edge; it covers the terminal's top.
+        shape(scene, l.rect, colors.surface, colors.border, 0.0, 14.0);
         shape(
             scene,
             [l.rect[0], l.rect[1], 4.0, l.rect[3]],
@@ -48,54 +49,42 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: 
             0.0,
             0.0,
         );
-        text(scene, l.title, &strip.title, colors.primary, 15.0, true);
-        shape(scene, l.esc, CLEAR, colors.border, 5.0, 0.0);
-        text(
-            scene,
-            [l.esc[0] + 8.0, l.esc[1], l.esc[2] - 8.0, l.esc[3]],
-            "esc",
-            colors.muted,
-            12.0,
-            false,
-        );
-        text(scene, l.lead, &strip.lead, colors.primary, 13.0, false);
-        for (rect, (label, body)) in l.rows.iter().zip(&strip.rows) {
+        for line in &l.title {
+            text(scene, line.rect, &line.text, colors.primary, 15.0, true);
+        }
+        if let Some(esc) = l.esc {
+            shape(scene, esc, CLEAR, colors.border, 5.0, 0.0);
             text(
                 scene,
-                [rect[0], rect[1], 104.0, rect[3]],
-                label,
+                [esc[0] + 8.0, esc[1], esc[2] - 8.0, esc[3]],
+                "esc",
                 colors.muted,
-                13.0,
-                true,
-            );
-            text(
-                scene,
-                [
-                    rect[0] + 108.0,
-                    rect[1],
-                    (rect[2] - 108.0).max(0.0),
-                    rect[3],
-                ],
-                body,
-                colors.primary,
-                13.0,
+                12.0,
                 false,
             );
         }
-        if let (Some(rect), Some(line)) = (l.request, &strip.request) {
-            text(scene, rect, line, accent, 13.0, true);
+        for line in &l.lead {
+            text(scene, line.rect, &line.text, colors.primary, 13.0, false);
         }
-        // Keep: the default, filled.
-        shape(scene, l.keep, colors.blue, CLEAR, 8.0, 0.0);
+        for row in &l.rows {
+            text(scene, row.label, &row.text, colors.muted, 13.0, false);
+            for line in &row.body {
+                text(scene, line.rect, &line.text, colors.primary, 13.0, false);
+            }
+        }
+        for line in &l.request {
+            text(scene, line.rect, &line.text, accent, 13.0, true);
+        }
+        // Keep: the default, outlined (the focus ring marks it); Close: outlined red.
+        shape(scene, l.keep, CLEAR, colors.border, 8.0, 0.0);
         text(
             scene,
             [l.keep[0] + 14.0, l.keep[1], l.keep[2] - 14.0, l.keep[3]],
             "Keep  \u{21b5}",
-            colors.on_blue,
+            colors.primary,
             14.0,
             true,
         );
-        // Close: outlined red, never filled and never the default.
         shape(scene, l.close, CLEAR, red, 8.0, 0.0);
         text(
             scene,
@@ -124,29 +113,24 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: 
             text(
                 scene,
                 [link[0], link[1], link[2], link[3]],
-                "Don\u{2019}t ask again \u{b7} opens Settings",
+                "Don\u{2019}t ask again",
                 colors.blue_text,
                 13.0,
                 false,
             );
-        } else {
+        } else if let Some(r) = l.no_skip {
             text(
                 scene,
-                [l.rect[0] + l.rect[2] - 260.0, l.keep[1], 240.0, l.keep[3]],
+                r,
                 "No \u{201c}don\u{2019}t ask again\u{201d} for this one",
                 colors.muted,
                 12.0,
                 false,
             );
         }
-        text(
-            scene,
-            l.note,
-            "Typing in this pane is paused until you answer.",
-            colors.muted,
-            12.0,
-            false,
-        );
+        if let Some(note) = &l.note {
+            text(scene, note.rect, &note.text, colors.muted, 12.0, false);
+        }
     }
     if let Some(t) = &app.undo_toast {
         let layout = ToastLayout::new(geometry.workspace, t.toast.can_undo);

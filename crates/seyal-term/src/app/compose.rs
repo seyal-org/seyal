@@ -676,6 +676,15 @@ impl App {
                 .iter()
                 .position(|hit| hit.target == sheet.focus)
         });
+        // A closed pane's undo notice is announced like any other status change.
+        let toast_announcement = self.undo_toast.as_ref().map(|t| {
+            let undo = if t.toast.can_undo {
+                " Undo is available."
+            } else {
+                ""
+            };
+            format!("{}. {}{undo}", t.toast.title, t.toast.body)
+        });
         accessibility_tree(
             ids,
             accessible_panes,
@@ -725,9 +734,15 @@ impl App {
                     .confirm
                     .as_ref()
                     .map_or(AccessibleOverlay::None, AccessibleOverlay::Confirm),
-                _ => AccessibleOverlay::None,
+                _ => self
+                    .strip
+                    .as_ref()
+                    .filter(|s| self.views.iter().any(|v| v.pane == s.pane))
+                    .map_or(AccessibleOverlay::None, AccessibleOverlay::Strip),
             },
-            &self.last_announcement,
+            toast_announcement
+                .as_deref()
+                .unwrap_or(&self.last_announcement),
             AccessibleLists {
                 panels: &panel_nodes,
                 tabs: &accessible_tabs,

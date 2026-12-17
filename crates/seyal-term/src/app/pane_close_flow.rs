@@ -9,6 +9,9 @@ impl App {
     /// Cmd+W, the header's close button, the palette's Close Pane: the one way a single pane closes.
     pub(super) fn request_pane_close(&mut self, pane: &str) {
         let Some(facts) = self.close_facts(pane) else {
+            // Nothing is known about the pane (or it is not on screen): ask with the card
+            // rather than do nothing.
+            self.open_confirm_card("pane.close", json!({"pane": pane}));
             return;
         };
         let confirm_pane =
@@ -19,7 +22,17 @@ impl App {
             }
             // A second close that asks replaces the open strip (which counts as Keep).
             Plan::Ask(strip) => {
+                // A strip lives in its pane: a pane that is not on screen asks with the card.
+                if !self.views.iter().any(|v| v.pane == pane) {
+                    self.open_confirm_card("pane.close", json!({"pane": pane}));
+                    return;
+                }
                 self.strip = Some(*strip);
+                // The question is answered from the keyboard: the asked pane takes the focus.
+                if self.focused != pane {
+                    self.action("pane.focus", json!({"pane": pane}));
+                    self.focused = pane.to_owned();
+                }
                 self.force_dirty = true;
             }
         }
@@ -112,10 +125,11 @@ impl App {
         facts.undo_secs = self.call("settings.get", json!({"key":"mux.undo_close_secs"}))["value"]
             .as_u64()
             .unwrap_or(10);
+        // Ask about this one pane only: the answer is exact however many panes are busy.
         let running = self
             .rt
-            .call("session.running", json!({}))
-            .unwrap_or_default();
+            .call("session.running", json!({"pane": pane}))
+            .ok()?;
         for item in running["items"].as_array().into_iter().flatten() {
             if item["pane"] != pane {
                 continue;
@@ -144,8 +158,18 @@ impl App {
         shown
     }
 
+    /// Keys belong to the strip only while its own pane has the focus; a key for another pane
+    /// goes to that pane (the strip is not modal).
+    pub(super) fn strip_has_keys(&mut self) -> bool {
+        self.strip_visible() && self.strip.as_ref().is_some_and(|s| s.pane == self.focused)
+    }
+
     pub(super) fn strip_key(&mut self, key: &WinitKey) {
-        let outcome = self.strip.as_mut().map_or(Outcome::Keep, |s| s.key(key));
+        let shift = self.modifiers.shift_key();
+        let outcome = self
+            .strip
+            .as_mut()
+            .map_or(Outcome::Keep, |s| s.key(key, shift));
         self.finish_strip(outcome);
     }
 
@@ -156,8 +180,8 @@ impl App {
         Some(pane_close::Layout::new(pane.card, pane.header, strip))
     }
 
-    /// A click while the strip is open: its buttons act; anywhere else counts as Keep. Either way
-    /// the click is used up.
+    /// A click while the strip is open: its buttons act and a click inside it is used up; anywhere
+    /// else counts as Keep and is not used up.
     pub(super) fn strip_click(&mut self) -> bool {
         if !self.strip_visible() {
             return false;
@@ -168,7 +192,12 @@ impl App {
             Some(Focus::Close) => Outcome::Close,
             Some(Focus::Link) => Outcome::Settings,
             None if self.strip_layout().is_some_and(|l| l.contains(point)) => Outcome::Pending,
-            None => Outcome::Keep,
+            // A click elsewhere counts as Keep and goes on to whatever it hit (another pane,
+            // its close button): the strip is not modal.
+            None => {
+                self.finish_strip(Outcome::Keep);
+                return false;
+            }
         };
         self.finish_strip(outcome);
         true
