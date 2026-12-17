@@ -28,7 +28,7 @@ pub const SPECS: &[ActionSpec] = &[
         name: "git.trust",
         description: "Trust (or stop trusting) a repository's own hooks and filters for commit and push. Bound to its path and to a fingerprint of what it would run: any change withdraws trust. confirm must be \"trust\"",
         scope: "approve",
-        params: "{path, trusted?, confirm}",
+        params: "{path, trusted?, confirm:'trust'}",
     },
 ];
 

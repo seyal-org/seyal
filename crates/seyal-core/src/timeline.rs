@@ -41,7 +41,7 @@ pub(crate) const SPECS: &[ActionSpec] = &[
         name: "pane.timeline_clear",
         description: "Discard the recorded timeline of a pane, or of every pane with all:true; needs confirm:\"clear\". Recording continues if the settings still allow it",
         scope: "control",
-        params: "{pane?|all?, confirm}",
+        params: "{pane?|all?, confirm:'clear'}",
     },
 ];
 

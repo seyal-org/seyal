@@ -1,0 +1,78 @@
+//! Every action that asks for a spoken word as `confirm` (rather than a flag) says which word in
+//! its parameter schema, so a client can read it there and ask the person to type it.
+
+use serde_json::json;
+use seyal_core::runtime::Runtime;
+
+/// (action, the word Core checks `confirm` against).
+const WORDS: &[(&str, &str)] = &[
+    ("privacy.delete", "delete"),
+    ("pane.timeline_clear", "clear"),
+    ("git.trust", "trust"),
+    ("history.clear", "clear"),
+    ("core.stop", "discard"),
+];
+
+fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            sources(&path, out);
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+#[test]
+fn every_word_checked_as_confirm_is_declared_in_the_schema() {
+    let rt = Runtime::new();
+    for (action, word) in WORDS {
+        let schema = rt.call("api.schema", json!({"action": action})).unwrap();
+        let inputs = schema["methods"][0]["inputs"].as_array().unwrap();
+        let confirm = inputs
+            .iter()
+            .find(|i| i["name"] == "confirm")
+            .unwrap_or_else(|| panic!("{action} declares no confirm"));
+        assert_eq!(
+            confirm["type"],
+            format!("'{word}'"),
+            "{action} must declare its word"
+        );
+    }
+}
+
+/// A new word check without a row in `WORDS` fails here, so it cannot be added unnoticed.
+#[test]
+fn no_word_check_is_missing_from_the_table() {
+    let mut files = vec![];
+    sources(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
+    let mut found: Vec<String> = vec![];
+    for file in files {
+        // The schema parser itself mentions the flag form; it is not a word check.
+        if file.ends_with("schema.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        for line in text.lines() {
+            let t = line.trim();
+            if t.contains("confirm")
+                && (t.contains("!= Some(\"") || t.contains("[\"confirm\"] != \""))
+            {
+                let word = t
+                    .split('"')
+                    .nth(if t.contains("[\"confirm\"]") { 3 } else { 1 });
+                if let Some(word) = word {
+                    found.push(word.to_owned());
+                }
+            }
+        }
+    }
+    found.sort();
+    let mut declared: Vec<String> = WORDS.iter().map(|(_, w)| (*w).to_owned()).collect();
+    declared.sort();
+    assert_eq!(found, declared, "update WORDS and the action's params");
+}

@@ -43,7 +43,7 @@ pub const SPECS: &[ActionSpec] = &[
         "core.stop",
         "Stop the daemon. if_idle refuses while jobs run or screens change; discard deletes saved layout and needs confirm:\"discard\"; restore:false turns restore-on-start off; restart:true starts it again",
         "approve",
-        "{if_idle?, discard?, confirm?, restore?, restart?}",
+        "{if_idle?, discard?, confirm?:'discard', restore?, restart?}",
     ),
     spec(
         "core.health",
@@ -199,7 +199,7 @@ pub const SPECS: &[ActionSpec] = &[
         "privacy.delete",
         "Delete stored data: any of settings, layout, jobs (their logs too, including ones set aside as corrupt), history, timeline (the in-memory pane timeline), tokens, keybindings, work_records, receipts, tasks, artifacts, attachments (files too). Needs confirm:\"delete\". Answers {deleted, failed:[{what, problems}], complete}: an item that could not be fully removed is in failed, never in deleted",
         "admin",
-        "{what:[string], confirm}",
+        "{what:[string], confirm:'delete'}",
     ),
     spec(
         "clipboard.write",

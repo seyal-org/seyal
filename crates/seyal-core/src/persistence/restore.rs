@@ -49,7 +49,7 @@ pub const SPECS: &[ActionSpec] = &[
         name: "history.clear",
         description: "Delete saved history of a session or all; needs confirm:\"clear\"",
         scope: "control",
-        params: "{session?, all?, confirm}",
+        params: "{session?, all?, confirm:'clear'}",
     },
     ActionSpec {
         name: "resume.agent",
