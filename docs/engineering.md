@@ -91,6 +91,10 @@ The build also fetches Ghostty's source at the commit `libghostty-vt-sys` pins (
 
 `python3 -I scripts/supply-chain.py self-test` runs all fixtures (51). CI mirrors this: the `supply-chain` job is blocking and includes `cargo deny check advisories` (so a new advisory fails CI by design); only the `advisories` job (`cargo audit`, a second feed reader) is `continue-on-error`. Lockfile drift fails because every cargo call is `--locked`; the toolchain is pinned in `rust-toolchain.toml`. Reporting: `SECURITY.md` (private reporting setup is pending).
 
+## Customer documentation
+
+The site in `website/` describes one released artifact, so verify it against that artifact. `make verify-release-docs RELEASE=2026.12.16 APP=/path/Seyal.app ZIP=/path/archive.zip SHA256=<hex>` runs `scripts/verify-release-quickstart.py`: it checks the archive digest and bundle version, replays the quick start against the app with a private `HOME` and synthetic fixtures (add `VERIFY_FLAGS=--window` for the real window, `--ui` for scripted key chords on a GPU), and checks that every action, setting and command the pages name exists in that release. It installs and removes nothing. `python3 -I scripts/verify-release-quickstart.py --release R --self-test --sha256 <hex>` proves the static checks fail on broken pages. Rendered review (390, 768 and 1440 px, both themes) and independent review stay manual: [website/README.md](../website/README.md).
+
 ## Review the boundaries the change touches
 
 | Boundary | Evidence to look for |
