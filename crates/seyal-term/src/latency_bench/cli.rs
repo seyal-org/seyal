@@ -20,8 +20,13 @@ commands:
       no input, starts no window, writes no files. Refused unless started through Launch Services
   run --seyal <path/to/seyal-term> --seyal-sha256 <hex> --out <result.json>
       [--seyal-commit <hex>] [--trials N] [--calibration N] [--seed N] [--save-proof <dir>]
+      [--output-load]
       launch the bench window (refused unless the binary's SHA-256 matches) in a private HOME, calibrate the capture floor, time N keys
       (default 200), type a known sequence and verify the screen, write result.json, clean up.
+      --output-load adds a second pane to the right of the typing pane that runs /usr/bin/awk
+      printing numbered lines forever (every visible row changes as it scrolls), so keys are
+      timed while the window redraws that pane; the timed region stays inside the typing pane's
+      area. Results are filed under their own row (input_to_visible_latency_under_output)
       Refused unless started through Launch Services and both permissions are granted
   stop
       end the bench window and its service, stop capture, remove its private directory";
@@ -78,6 +83,7 @@ pub(crate) struct RunArgs {
     pub(crate) calibration: usize,
     pub(crate) seed: u64,
     pub(crate) save_proof: Option<String>,
+    pub(crate) output_load: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -163,8 +169,13 @@ fn parse_run(rest: &[String]) -> Result<RunArgs, UsageError> {
     let (mut seyal, mut out, mut save_proof, mut sha, mut commit) = (None, None, None, None, None);
     let (mut trials, mut calibration, mut seed) =
         (DEFAULT_TRIALS, DEFAULT_CALIBRATION, DEFAULT_SEED);
+    let mut output_load = false;
     let mut it = rest.iter();
     while let Some(flag) = it.next() {
+        if flag == "--output-load" {
+            output_load = true;
+            continue;
+        }
         let value = it.next();
         match flag.as_str() {
             "--seyal" => seyal = Some(absolute(flag, value)?),
@@ -201,6 +212,7 @@ fn parse_run(rest: &[String]) -> Result<RunArgs, UsageError> {
         calibration,
         seed,
         save_proof,
+        output_load,
     })
 }
 
@@ -265,6 +277,7 @@ mod tests {
         };
         assert_eq!((a.trials, a.calibration, a.seed), (200, 40, DEFAULT_SEED));
         assert_eq!((a.save_proof, a.seyal_commit), (None, None));
+        assert!(!a.output_load);
         assert_eq!(a.seyal_sha256, SHA);
         let Ok(Command::Run(b)) = run_with(&[
             "--trials",
@@ -283,6 +296,15 @@ mod tests {
         assert_eq!((b.trials, b.calibration, b.seed), (5, 12, 9));
         assert_eq!(b.save_proof.as_deref(), Some("/d"));
         assert_eq!(b.seyal_commit.as_deref(), Some("abcdef1"));
+    }
+
+    #[test]
+    fn output_load_is_an_opt_in_flag_of_run() {
+        let Ok(Command::Run(a)) = run_with(&["--output-load", "--trials", "5"]) else {
+            panic!("run did not parse");
+        };
+        assert!(a.output_load && a.trials == 5);
+        assert!(parse(&args(&["check", "--output-load"])).is_err());
     }
 
     #[test]

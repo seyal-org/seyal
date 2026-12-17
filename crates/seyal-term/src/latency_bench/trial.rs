@@ -10,7 +10,7 @@ use objc2_screen_capture_kit::SCWindow;
 use crate::{
     diff::{self, Rect},
     mac::{
-        capture::{Capture, Shared, Watch},
+        capture::{Capture, OwnedFrame, Shared, Watch},
         now_ns,
     },
     result::Trial,
@@ -35,6 +35,8 @@ pub(crate) const SETTINGS: Settings = Settings {
 };
 
 const POLL: Duration = Duration::from_millis(2);
+/// Frames sampled to find the output load pane's moving pixels.
+pub(crate) const MOVING_FRAMES: usize = 6;
 const QUIET: Duration = Duration::from_millis(80);
 
 /// What a trial reports besides the latency.
@@ -149,8 +151,65 @@ fn settled(shared: &Shared, wait: Wait, s: &Settings) -> bool {
     }
 }
 
+/// The bounding box of the pixels that change across a series of frames while nothing is typed
+/// (the union over every consecutive pair, so slow columns show too): where something keeps
+/// moving (the output-load pane), in frame pixels, with the frame size. At least `MOVING_FRAMES`
+/// frames must arrive within `window`.
+pub(crate) fn moving_bounds(
+    window: &Retained<SCWindow>,
+    wait: Wait,
+    s: &Settings,
+    span: Duration,
+) -> io::Result<(Rect, usize, usize)> {
+    let shared = Shared::default();
+    shared.watch(Watch::Off, s.pixel_threshold);
+    shared.keep_full_frames(true);
+    let capture = Capture::start(window, &shared)?;
+    let result = (|| {
+        let mut waited = Duration::ZERO;
+        while shared.latest_full().is_none() {
+            if waited >= s.baseline_timeout {
+                return Err(io::Error::other("no frame arrived from the capture"));
+            }
+            wait(POLL);
+            waited += POLL;
+        }
+        let step = span / MOVING_FRAMES as u32;
+        let mut frames: Vec<OwnedFrame> = shared.latest_full().into_iter().collect();
+        let mut seen = shared.frames_seen();
+        // A frame counts only if the window really drew a new one since the last.
+        for _ in 0..MOVING_FRAMES * 3 {
+            if frames.len() >= MOVING_FRAMES {
+                break;
+            }
+            wait(step);
+            if shared.frames_seen() != seen {
+                seen = shared.frames_seen();
+                frames.extend(shared.latest_full());
+            }
+        }
+        if frames.len() < MOVING_FRAMES {
+            return Err(io::Error::other(
+                "too few frames arrived while looking for the output load",
+            ));
+        }
+        let views: Vec<_> = frames.iter().map(|f| f.view()).collect();
+        diff::union_bounds(&views, s.pixel_threshold)
+            .map(|bounds| (bounds, frames[0].width, frames[0].height))
+            .ok_or_else(|| {
+                io::Error::other("nothing moved on screen: the output load is not visible")
+            })
+    })();
+    let stopped = capture.stop();
+    let found = result?;
+    stopped?;
+    Ok(found)
+}
+
 /// Finds the rectangle where one typed key changes the window: the bounding box of the pixels
-/// that differ between the frame before and the frame after `stimulus`, grown by `margin`.
+/// that differ between the frame before and the frame after `stimulus`, grown by `margin`. With
+/// `within`, only pixels inside that area are compared (the rest of the window, for example a
+/// pane that keeps scrolling, is ignored), and the grown rectangle must stay inside it.
 pub(crate) fn probe_region(
     window: &Retained<SCWindow>,
     stimulus: &mut dyn FnMut() -> io::Result<()>,
@@ -158,6 +217,7 @@ pub(crate) fn probe_region(
     wait: Wait,
     s: &Settings,
     margin: usize,
+    within: Option<&Rect>,
 ) -> io::Result<Rect> {
     let shared = Shared::default();
     shared.watch(Watch::Off, s.pixel_threshold);
@@ -189,13 +249,32 @@ pub(crate) fn probe_region(
             .ok_or_else(|| io::Error::other("no frame after the probe key"))?;
         restore()?;
         wait(QUIET * 2);
-        diff::change_bounds(&before.view(), &after.view(), s.pixel_threshold)
-            .map(|bounds| bounds.grown(margin, before.width, before.height))
-            .ok_or_else(|| {
-                io::Error::other(
-                    "the probe key changed nothing on screen; the window may not be receiving input",
-                )
-            })
+        if (before.width, before.height) != (after.width, after.height)
+            || within.is_some_and(|area| !area.fits(before.width, before.height))
+        {
+            return Err(io::Error::other(
+                "the window changed size between locating the output load and the probe; run again without touching the window",
+            ));
+        }
+        let bounds = diff::change_bounds_in(
+            &before.view(),
+            &after.view(),
+            s.pixel_threshold,
+            within,
+        )
+        .ok_or_else(|| {
+            io::Error::other(
+                "the probe key changed nothing on screen; the window may not be receiving input",
+            )
+        })?;
+        let grown = bounds.grown(margin, before.width, before.height);
+        match within {
+            Some(area) if !area.contains(&grown) => Err(io::Error::other(format!(
+                "the typed glyph's region ({}x{} at {},{}) is not wholly inside the typing pane's area ({}x{} at {},{}); the run is refused",
+                grown.w, grown.h, grown.x, grown.y, area.w, area.h, area.x, area.y
+            ))),
+            _ => Ok(grown),
+        }
     })();
     let stopped = capture.stop();
     let rect = result?;

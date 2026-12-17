@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::{
     cli::RunArgs,
-    diff::Rect,
+    diff::{self, Rect},
     mac::{
         calibration::{self, Flipper},
         capture::{self, Shared, Watch},
@@ -34,6 +34,29 @@ const REGION_MARGIN: usize = 8;
 /// Consecutive trials whose screen did not return to baseline before the run is abandoned.
 const MAX_UNRESTORED: usize = 3;
 const MAX_CAPTURE_ERRORS: usize = 5;
+/// How long the output-load pane gets to show advancing output (at the start and at the end).
+const FLOOD_CONFIRM: Duration = Duration::from_secs(5);
+/// How long the window is watched (at least `trial::MOVING_FRAMES` frames) to see where the output load moves pixels.
+const FLOOD_LOOK: Duration = Duration::from_millis(600);
+/// Pixels kept clear between the typing area and the output-load pane's moving pixels.
+const FLOOD_GUARD_PX: usize = 2 * REGION_MARGIN;
+/// The widest typed-glyph region accepted under load, in terminal cells (the margin comes on top).
+const MAX_GLYPH_CELLS: usize = 3;
+const FLOOD_ENDED: &str = "the output-load program stopped producing output before the run ended";
+
+/// Marks a built result invalid with one more problem and withdraws its latency series.
+fn invalidate(value: &mut Value, problem: &str) {
+    value["status"] = json!("invalid");
+    if let Some(problems) = value["problems"].as_array_mut() {
+        problems.push(json!(problem));
+    }
+    for key in ["latency_ms", "floor_adjusted_ms"] {
+        value[key] = json!([]);
+    }
+    for key in ["stats", "floor_adjusted_stats"] {
+        value[key] = Value::Null;
+    }
+}
 
 fn home() -> io::Result<PathBuf> {
     std::env::var_os("HOME")
@@ -272,6 +295,17 @@ fn measure(
     bench.wait_for_content(Duration::from_secs(30))?;
     let (info, seyal_window) = wait_for_window(bench)?;
     let session = bench.first_session()?;
+    let flood = if args.output_load {
+        let flood = bench.start_flood(&session)?;
+        if !bench.flood_running(&flood, FLOOD_CONFIRM) {
+            return Err(io::Error::other(
+                "the output-load program is not producing output; the run would not measure latency under load",
+            ));
+        }
+        Some(flood)
+    } else {
+        None
+    };
     let prompt = wait_for_prompt(bench, &session)?;
     let pid = bench.pid();
 
@@ -281,6 +315,24 @@ fn measure(
     sleep(Duration::from_millis(800));
     let key = |ch: char| tap(pid, plan::keycode(ch).unwrap_or(0), Some(ch));
     let erase = || tap(pid, BACKSPACE_KEYCODE, None);
+    // With the output load, the typing pane's pixels are everything left of the load pane. The
+    // layout gives only fractions of an area whose window offset (sidebars, tab bar, inset) is the
+    // window's own (scene::Geometry in seyal-term), so the load pane's pixels are measured
+    // instead: what keeps changing while nothing is typed. The probe, and with it every trial's
+    // region, is confined to the area left of that.
+    let output_load = match &flood {
+        Some(_) => {
+            let (moving, width, height) =
+                trial::moving_bounds(&seyal_window, &mut |d| sleep(d), &SETTINGS, FLOOD_LOOK)?;
+            let area =
+                diff::typing_area(&moving, FLOOD_GUARD_PX, width, height).ok_or_else(|| {
+                    io::Error::other("no room is left of the output-load pane for the typing pane")
+                })?;
+            let size = bench.session_size(&session)?;
+            Some((moving, area, size))
+        }
+        None => None,
+    };
     let region = trial::probe_region(
         &seyal_window,
         &mut || key(TRIAL_CHAR),
@@ -288,7 +340,16 @@ fn measure(
         &mut |d| sleep(d),
         &SETTINGS,
         REGION_MARGIN,
+        output_load.as_ref().map(|(_, area, _)| area),
     )?;
+    if let Some((_, area, (cols, _))) = &output_load
+        && !diff::glyph_width_ok(region.w, area.w, *cols, MAX_GLYPH_CELLS, REGION_MARGIN)
+    {
+        return Err(io::Error::other(format!(
+            "the typed glyph's region is {} px wide, more than {MAX_GLYPH_CELLS} terminal cells of the typing pane ({cols} columns over {} px); it probably reaches the output-load pane, so the run is refused",
+            region.w, area.w
+        )));
+    }
 
     let gaps = plan::schedule(args.trials, args.seed)
         .ok_or_else(|| io::Error::other("invalid trial count"))?;
@@ -305,12 +366,15 @@ fn measure(
     sleep(Duration::from_millis(500));
     let verification = plan::verify_typed(&bench.screen_text(&session)?, &prompt, VERIFY_SEQUENCE);
 
+    let flood_problem = flood
+        .as_ref()
+        .and_then(|f| (!bench.flood_running(f, FLOOD_CONFIRM)).then_some(FLOOD_ENDED));
     let mut value = result::build(
         &trials,
         &calibration,
         Context {
             machine: machine::describe(refresh_hz(), None, permission_state.bundle_id.as_deref()),
-            parameters: parameters(args, &bench.sha256, &info, region),
+            parameters: parameters(args, &bench.sha256, &info, region, output_load.as_ref()),
             input_integrity: json!({
                 "ok": verification.ok && abort.is_none(), "expected": verification.expected,
                 "found": verification.found, "reason": verification.reason,
@@ -319,6 +383,9 @@ fn measure(
             seyal_trace,
         },
     );
+    if let Some(problem) = flood_problem {
+        invalidate(&mut value, problem);
+    }
     if let Some(reason) = &abort
         && let Some(problems) = value["problems"].as_array_mut()
     {
@@ -400,7 +467,13 @@ fn attribution(
     })
 }
 
-fn parameters(args: &RunArgs, sha256: &str, info: &capture::WindowInfo, region: Rect) -> Value {
+fn parameters(
+    args: &RunArgs,
+    sha256: &str,
+    info: &capture::WindowInfo,
+    region: Rect,
+    output_load: Option<&(Rect, Rect, (u64, u64))>,
+) -> Value {
     json!({
         "seyal_sha256": sha256, "seyal_commit": args.seyal_commit,
         "trials": args.trials, "calibration_trials": args.calibration, "seed": args.seed,
@@ -411,6 +484,10 @@ fn parameters(args: &RunArgs, sha256: &str, info: &capture::WindowInfo, region: 
         "trial_key": TRIAL_CHAR.to_string(), "erase_after_trial": true,
         "capture": "ScreenCaptureKit desktopIndependentWindow, one stream per trial, BGRA",
         "cursor_blink": false,
+        "output_load": match output_load {
+            Some((moving, area, size)) => seyal_proc::output_load_record(*size, moving, area),
+            None => json!({"enabled": false}),
+        },
     })
 }
 
@@ -418,6 +495,17 @@ fn parameters(args: &RunArgs, sha256: &str, info: &capture::WindowInfo, region: 
 mod tests {
     use super::*;
     use crate::seyal_trace::TraceSummary;
+
+    #[test]
+    fn a_stopped_flood_invalidates_the_result_and_withdraws_the_series() {
+        let mut value = json!({"status": "ok", "problems": [], "latency_ms": [1.0],
+            "floor_adjusted_ms": [0.5], "stats": {"n": 1}, "floor_adjusted_stats": {"n": 1}});
+        invalidate(&mut value, FLOOD_ENDED);
+        assert_eq!(value["status"], "invalid");
+        assert_eq!(value["problems"], json!([FLOOD_ENDED]));
+        assert_eq!(value["latency_ms"], json!([]));
+        assert!(value["stats"].is_null() && value["floor_adjusted_stats"].is_null());
+    }
 
     #[test]
     fn attribution_pairs_keys_only_when_every_key_has_a_record() {
