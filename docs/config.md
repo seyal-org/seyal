@@ -10,7 +10,7 @@ New here? [Customize Seyal](https://seyal-org.github.io/seyal/configure/customiz
 A bad entry is reported (line, field, message) and its default stays; a syntax error applies nothing and keeps the
 last good settings. The runtime polls the file every 2 s and applies it only when it changed (mtime, size or inode);
 "Reload Configuration File" in the palette (`config.reload`) is explicit. A value set at runtime, in the Settings window
-or with `settings.set`, stays until the file changes again, and then every entry the file holds is applied again.
+or with `settings.set`, lasts until the service restarts or the file changes; after either, every entry the file holds is applied again.
 No action opens the file in an editor: `config.path` prints where it is.
 
 Where a setting lives: the 53 **portable** settings (`portable: true` in `settings.get`: `ui.*`, the font, theme and
@@ -172,9 +172,7 @@ lives in `seyal-term`, so Core and `seyalctl` still make no network calls. Linux
 
 One row per entry of the settings registry, grouped as the Settings window groups them, with the default the registry
 ships (the same values as [config.example.toml](config.example.toml)). A setting saved to the *config file* is
-`portable`; the others are saved in the app data. A setting marked *needs consent* can only be changed through an
-action by a caller holding the `approve` scope, so no agent profile or token can turn it on; a person's own edit of the
-file applies it. A test in `seyal-core` (`tests/config_docs.rs`) fails when a registry setting is missing from this
+`portable`; the others are saved in the app data. A setting marked *needs consent* can only be changed through an action by a caller holding the `approve` scope, so no agent profile or token can turn it on. This does not stop a process running as the user: a file entry applies without that check, and anything that can run as the user can edit the file or connect to Seyal. A test in `seyal-core` (`tests/config_docs.rs`) fails when a registry setting is missing from this
 table or from the website's settings reference, or when a default differs.
 
 ### Appearance

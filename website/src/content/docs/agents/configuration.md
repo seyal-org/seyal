@@ -35,9 +35,9 @@ Ask the running Seyal, never a remembered list. Settings differ between versions
 
    The run reported scope `read`, inputs `text` and `path`, and `mutating: false`. `api.schema` describes actions, not setting values: valid values for a setting are in its row's `type` (a number range or the list of choices).
 
-4. To find an action by what it does, use `actions.search` with a `query` and `brief:true`.
+4. To find an action by what it does, use `actions.search` with a `query`. `brief:true` returns short rows without the long technical text (**Not in release 2026.12.16**).
 
-A row's `portable` tells you where a change is saved: `true` means it can be written to the config file, `false` means Seyal keeps it in its app data.
+A row's `portable` tells you where the Settings window and `"config":true` save a change: `true` means into the config file, `false` means into Seyal's app data. Any setting can be written in the config file by hand.
 
 ## Change a setting at run time
 
@@ -49,7 +49,7 @@ The value is checked against the setting's type. A wrong value is refused with `
 
 ## Edit the config file safely
 
-Only a person's tools or your own file tools can write whole files: the MCP profile can read settings and configuration, validate text and read key bindings, but it cannot change them. In a run with the profile granted, `settings.get` and `config.validate` worked and these were refused:
+The MCP profile can read settings and configuration, validate text and read key bindings, but its actions cannot change them. In a run with the profile granted, `settings.get` and `config.validate` worked and these were refused:
 
 ```text
 settings.set -> denied: settings.set is not among the actions this grant allows
@@ -60,30 +60,32 @@ When you edit the file yourself, follow this order:
 
 1. Get the path: `seyal --ctl config path`.
 2. Read the current file and change only the lines you mean to.
-3. Write the whole new text to a file in the same folder whose name ends in `.toml` (for example `config-new.toml`), not over the real file.
-4. Validate that file without applying it:
+3. Prepare the whole new text of the file.
+4. Validate the new text without applying it. Pass it as `text`; this works on a fresh install:
 
    ```sh
-   seyal --ctl config.validate '{"path":"/path/to/config-new.toml"}'
+   seyal --ctl config.validate '{"text":"version = 1\n\n[term]\ncursor_style = \"bar\"\nfont_size = 16\n"}'
    ```
 
-   A good file answers `"ok":true,"errors":[]` and lists the values it would set with their line numbers. A bad value answers `"ok":false` with the field, line and message, for example `term.cursor_style must be one of ["block", "bar", "underline"]` on line 3. To check text you have not written yet, pass `{"text":"..."}`.
-5. Rename the file over the real one (`mv`), which replaces it in one step. Seyal applies it within a couple of seconds, or at once with `seyal --ctl config reload`.
+   The run answered `{"errors":[],"keys":[],"ok":true,"source":"<text>","values":{"term.cursor_style":{"line":4,"value":"bar"},"term.font_size":{"line":5,"value":16}},"workspace_colors":{}}`. A bad value answers `"ok":false` with the field, line and message, for example `term.cursor_style must be one of ["block", "bar", "underline"]` on line 3. Validating a file by `{"path":...}` only works for folders listed in the `files.roots` setting, which is empty by default, so use `text` unless you have set it.
+5. Write the text to a new file in the same folder whose name ends in `.toml` (for example `config-new.toml`), then rename it over the real one (`mv`), which replaces it in one step. Seyal applies it within a couple of seconds, or at once with `seyal --ctl config reload`.
 6. Confirm: `seyal --ctl config.origin '{"key":"term.cursor_style"}'` answered `"from":"config"` with the file and line, and `seyal --ctl config print --changed` lists what differs from the defaults.
 
-Keep the file valid TOML starting with `version = 1` and under 64 KiB. A syntax error applies nothing. An entry with a bad value is skipped and reported by `config.issues`. If you change a file a person edits, do not remove their comments or settings you did not mean to change.
+Keep the file valid TOML starting with `version = 1` and under 64 KiB. A syntax error applies nothing. An entry with a bad value is skipped and reported by `config.issues`; that setting keeps the value it has now. If you change a file a person edits, do not remove their comments or settings you did not mean to change.
 
 ## What an agent must not decide alone
 
-These settings are a person's choice: `mcp.grant`, `update.auto_check`, `update.release_source` and every `timeline.` setting (**Not in release 2026.12.16**). Changing one through an action needs the `approve` scope, which no agent profile or token has, and so does saving anything with `"config":true`. Do not work around this by writing them into the config file: the file is the person's, and a file entry applies without that check. If one seems needed, ask the person and show the exact line. The settings list also marks them: `presentation.consent` is `true` (**Not in release 2026.12.16**).
+These settings are a person's choice: `mcp.grant`, `update.auto_check`, `update.release_source` and every `timeline.` setting (**Not in release 2026.12.16**). Changing one through an action needs the `approve` scope, which no agent profile or token has, and so does saving anything with `"config":true`. Ask the person, and show the exact line you want to change.
 
-Also off limits to file actions are Seyal's own stores in the state folder (settings, layout, tokens, key bindings, saved themes). Use the typed actions instead: `settings.set`, `keys.bind`, `theme.apply`.
+Be clear about what this protects. It stops typed actions called through an agent profile or a token. It does not stop a process running as the user: a shell in a pane, or an agent with shell access, can edit the config file or connect to Seyal directly, and a file entry is applied without the approve check. So do not write these settings into the file yourself. People should treat an agent with shell access as having their user's powers, give agents the narrowed MCP profile, and review the diff of their config file.
+
+Seyal's own stores in the state folder (settings, layout, tokens, key bindings, saved themes) are off limits to file actions. Use the typed actions instead: `settings.set`, `keys.bind`, `theme.apply`.
 
 ## Key bindings, themes and the palette
 
 - `[keys]` in the file binds or switches off shortcuts by action id. `keys.list` and `keys.doctor` show the effective map and conflicts; `keys.bind` changes it at run time.
 - `theme.list` shows the built-in and saved themes, `font.resolve` the font in use and where it came from.
-- `[actions."pane.split"]` tables change how a command appears in the palette: `title`, `description`, `group`, `visibility`, `keywords`, `popular`, and the form hints `form`, `fields`, `require`, `preset` and `variants` (**Not in release 2026.12.16**). `actions.search` returns the result as `presentation`.
+- `[actions."pane.split"]` tables change how a command appears in the palette: `title`, `description`, `group`, `visibility`, `keywords`, `popular`, and the form hints `form`, `fields`, `require`, `preset` and `variants`. The whole table is **Not in release 2026.12.16**. `actions.search` returns the result as `presentation`.
 
 ## If something fails
 

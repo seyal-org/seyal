@@ -3,7 +3,7 @@ title: Customize Seyal
 description: What you can change in the Settings window, what only the config file can do, and how to check, reload and reset it.
 ---
 
-Seyal has two ways to change how it looks and behaves. The **Settings window** has the options most people want, with search, plain labels and an undo. The **config file** is a single text file that can change everything, including things the window cannot. Both change the same settings, so you can mix them.
+Seyal has two ways to change how it looks and behaves. The **Settings window** has the options most people want, with search, plain labels and an undo. The **config file** is a single text file that can change everything, including a few things the window cannot. Both change the same settings, so you can mix them.
 
 Rows and steps marked **Not in release 2026.12.16** are on the development branch only.
 
@@ -23,30 +23,24 @@ The window groups settings as Appearance, Terminal, Workspaces & tabs, Agents & 
 
 The window cannot do these. Each is a table in the file.
 
-| Area | In the file | What it does |
-| --- | --- | --- |
-| Keys | `[keys]` | Bind a shortcut to any action, switch a default off with `"none"`, or set key sequences such as `"ctrl+b d"`. Use **Cmd+?** to check the result. |
-| Command palette | `[actions."pane.split"]` | Rename a command, hide or show it, add search words, and set how its form asks for details. |
-| Workspace colors | `[workspace_colors]` | Give a workspace a color by its exact name. Right-click a workspace and choose **Change Color…** to write it for you. |
-| Appearance, fonts, themes | `[ui]`, `[term]` | Everything in the window, plus exact values such as `ui.status_working` colors, `term.theme_file` and the font fallback list. |
-| Agents and the agent browser | `[agents]`, `[agent]`, `[browser]`, `[mcp]` | How agents are found, how many panes a tool may open, which browser and URL schemes agents may use, which tools the MCP server offers. |
-| Notifications | `[notify]` | Where alerts show, their sound and position, and whether sub-agents raise their own. |
-| Privacy and recording | `[timeline]`, `[update]`, `[clipboard]` | What Seyal remembers about panes (in memory only), whether it checks for updates, and clipboard writes from remote hosts. |
-| Terminal behavior | `[terminal]`, `[term]`, `[shell]` | Shell integration, paste handling, scrollback, bell, the shell program. |
-| Workspaces and layout | `[mux]`, `[layout]`, `[confirm]`, `[quit]` | Confirmation questions, undo time, zoom and split behavior, quitting. |
-| Limits | `[term]`, `[timeline]`, `[mux]`, `[activity]`, `[browser]`, `[agents]` | Memory and counts. See the next section. |
+| In the file | What it does |
+| --- | --- |
+| `[keys]` | Bind a shortcut to any action, switch a default off with `"none"`, or set key sequences such as `"ctrl+b d"`. Use **Cmd+?** to check the result. |
+| `[actions."pane.split"]` (**Not in release 2026.12.16**) | Rename a command in the palette, hide or show it, add search words, and set how its form asks for details. |
+| `[workspace_colors]` | Give a workspace a color by its exact name. Right-click a workspace and choose **Change Color…** to write it for you. |
+| Limits (**Not in release 2026.12.16**) | Memory and count limits. The window does not show them. See the next section. |
 
-Each table name is also the first part of the setting names in the [settings reference](/configure/config-reference/): `confirm.pane` is `pane` in the `[confirm]` table.
+Every other setting is in the window and can also be written in the file. A setting's table name is the first part of its name in the [settings reference](/configure/config-reference/): `confirm.pane` is `pane` in the `[confirm]` table.
 
-## Limits are set in the file
+## Limits are set in the file (Not in release 2026.12.16)
 
-Limits on memory and counts are meant to be set once and forgotten, so they belong in the file rather than in the window. Each has a safe default; change one only when you have a reason. Sizes are in bytes (10 MB is `10000000`), times in seconds or milliseconds as the name says.
+Limits on memory and counts are meant to be set once and forgotten, so they belong in the file and not in the window. Each has a safe default; change one only when you have a reason. Sizes are in bytes (the default scrollback is 10,000,000 bytes), times in seconds or milliseconds as the name says.
 
 | Setting | What it limits | At the limit | Default |
 | --- | --- | --- | --- |
-| `term.scrollback_bytes` | Earlier output each pane keeps for scrolling back | The oldest lines are dropped | 10 MB |
-| `timeline.pane_bytes` | Memory for one pane's saved history (**Not in release 2026.12.16**) | That pane's oldest saved screens go first | 4 MB |
-| `timeline.total_bytes` | Memory for saved history across all panes (**Not in release 2026.12.16**) | The oldest screens go first, then older state changes; each pane keeps its latest | 32 MB |
+| `term.scrollback_bytes` | Earlier output each pane keeps for scrolling back | The oldest lines are dropped | 10,000,000 bytes |
+| `timeline.pane_bytes` | Memory for one pane's saved history (**Not in release 2026.12.16**) | That pane's oldest saved screens go first | 4,194,304 bytes (4 MiB) |
+| `timeline.total_bytes` | Memory for saved history across all panes (**Not in release 2026.12.16**) | The oldest screens go first, then older state changes; each pane keeps its latest | 33,554,432 bytes (32 MiB) |
 | `timeline.snapshot_interval_secs` | Shortest time between two saved screens of one pane (**Not in release 2026.12.16**) | A changing screen is saved at most this often | 10 seconds |
 | `activity.max_items` | Agents and background programs listed at once | Seyal reports no more than this | 100 |
 | `browser.max_instances` | Agent browsers open together | A new one is refused until one closes | 4 |
@@ -54,11 +48,11 @@ Limits on memory and counts are meant to be set once and forgotten, so they belo
 | `agents.spawn_max_depth` | How deep a tool inside a pane may nest what it starts | Deeper needs your approval | 2 |
 | `mux.minimum_pane_cells` | Smallest width and height a resize may give a pane | A resize does not go below it | 8 cells |
 
-The `timeline.` limits also need your own decision: see [Agents and configuration](/agents/configuration/).
+The `timeline.` settings also record what is on your screens: see [Agents and configuration](/agents/configuration/).
 
 ## Why the file is TOML
 
-The config file is data, not a program. A person or an agent can read it, check it and change it without running anything, so nothing in it can surprise you when it loads. Every entry is a typed setting with a range or a list of choices, so Seyal can say exactly which line is wrong and keep the rest. A few settings need your consent, and a data file can carry that rule where a script could not. One format serves people and agents alike. Behavior that needs logic is meant to live in declarative manifests and hooks, not in this file.
+The config file is data, not a program. A person or an agent can read it, check it and change it without running anything, so nothing in it can surprise you when it loads. Every entry is a typed setting with a range or a list of choices, so Seyal can say exactly which line is wrong and keep the rest. One format serves people and agents alike. Behavior that needs logic is meant to live in declarative manifests and hooks, not in this file.
 
 ## Where the file is
 
@@ -74,15 +68,17 @@ Keep the file under 64 KiB. Start it with `version = 1`.
 
 ## How changes apply
 
-Nothing needs a restart. Seyal checks the file every couple of seconds and applies it when it changes. To apply it at once, run the **Reload Configuration File** command in the palette (**Not in release 2026.12.16**; the action `config.reload` is in the release), or:
+Seyal checks the file every couple of seconds and applies it when it changes. To apply it at once, run the **Reload Configuration File** command in the palette (**Not in release 2026.12.16**; the action `config.reload` is in the release), or:
 
 ```sh
 seyal --ctl config reload
 ```
 
-A mistake never stops Seyal. A wrong value or unknown name is reported with its line, and that one setting keeps its default while the rest apply. A syntax error applies nothing and the last good settings stay active.
+Most settings take effect at once. A few apply later: `terminal.shell_integration` affects shells started afterwards, `integrations.auto_register` runs when Seyal starts, `core.restore` applies when the background service starts, and a change to `agent.hook_post_tool` needs the agent hooks installed again.
 
-Order of precedence, lowest first: built-in default, the file, then a change made while Seyal runs (the Settings window or `settings.set`). A change made while running stays until the file changes again. When it does, every setting the file lists is applied again, so remove a setting from the file if you want to keep changing it in the window.
+A mistake never stops Seyal. A wrong value or unknown name is reported with its line, and that one setting keeps the value it has now (the default, unless you set something else while Seyal was running) while the rest apply. A syntax error applies nothing and the last good settings stay active.
+
+Order of precedence, lowest first: built-in default, the file, then a change made while Seyal runs (the Settings window or `settings.set`). A change made while running lasts until the service restarts or the file changes. After either, every setting the file lists is applied again, so remove a setting from the file if you want to keep changing it in the window.
 
 ## Check your file
 
@@ -104,4 +100,10 @@ It prints the file path and `ok`, or one line per problem as `path:line: setting
 
 ## What is never in the file
 
-The file holds preferences only. Your layout, sessions, saved themes, access tokens, redaction patterns, history and the settings Seyal keeps in its app data are stored separately in the state folder, and no action lets a program read or write those files directly. A few settings are a person's choice and can never be turned on by an agent: `mcp.grant`, `update.auto_check`, `update.release_source` and the `timeline.` settings (**Not in release 2026.12.16**). See [Agents and configuration](/agents/configuration/).
+The file holds preferences only. Your layout, sessions, saved themes, access tokens, redaction patterns, history and the settings Seyal keeps in its app data are stored separately in the state folder, and no action lets a program read or write those files directly.
+
+## Who can change what
+
+A few settings are your choice: `mcp.grant`, `update.auto_check`, `update.release_source` and the `timeline.` settings (**Not in release 2026.12.16**). Saving a setting to the file with `config:true` is also yours to decide. Seyal refuses to change these through its actions when the caller is an agent profile or a token without the approve scope.
+
+This protects the actions, not the machine. Anything that runs as you can edit your config file or connect to Seyal, and the file is applied without that check. That includes a shell in a pane and an agent that has shell access. Treat an agent with shell access as having your user's powers. Give agents the narrowed MCP profile, and review the changes to your config file, for example by keeping it in version control and reading its diff. See [Agents and configuration](/agents/configuration/).
