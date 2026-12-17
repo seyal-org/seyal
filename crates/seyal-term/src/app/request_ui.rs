@@ -432,7 +432,7 @@ impl App {
     }
 
     /// A press on a pop-up: dismiss it or open its details. True when the press landed on one.
-    pub(super) fn toast_click(&mut self) -> bool {
+    pub(super) fn popup_click(&mut self) -> bool {
         let popups = self.popup_layout();
         let point = self.logical_pointer();
         if !notices::popup_contains(&popups, point) {

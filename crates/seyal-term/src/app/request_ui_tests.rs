@@ -230,7 +230,7 @@ fn an_error_persists_until_dismissed_and_is_announced() {
     // Pressing Dismiss clears the pop-up (not the centre's record).
     let r = popups[0].dismiss;
     app.move_pointer((f64::from(r[0] + 3.0), f64::from(r[1] + 3.0)));
-    assert!(app.toast_click());
+    assert!(app.popup_click());
     assert!(app.popup_layout().is_empty());
     assert_eq!(app.notices.recent().count(), 2);
 }

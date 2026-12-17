@@ -466,7 +466,7 @@ impl App {
             self.paste_click();
             return;
         }
-        if self.toast_click() {
+        if self.popup_click() {
             return;
         }
         if self.overlay == Overlay::Attention && self.attention_click() {
