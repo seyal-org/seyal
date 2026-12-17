@@ -8,6 +8,11 @@ impl App {
         if self.overlay == Overlay::Palette {
             self.palette_closed();
         }
+        // Another overlay replacing the paste prompt is a Cancel: a later Y must not paste.
+        if self.overlay == Overlay::Paste && next != Overlay::Paste {
+            self.pending_paste = None;
+            self.paste_summary = None;
+        }
         if next == Overlay::None {
             *self.drawn_approval.borrow_mut() = None;
             self.attention_focused = false;
@@ -35,10 +40,10 @@ impl App {
     /// outcome is shown (see `links.rs`).
     pub(super) fn activate_link(&mut self, url: &str) {
         let outcome = super::links::activate(url);
-        if outcome.starts_with("Opened") || outcome.starts_with("Revealed") {
-            self.confirm(outcome);
+        if outcome.done {
+            self.confirm(outcome.text);
         } else {
-            self.toast(outcome);
+            self.toast(outcome.text);
         }
         self.force_dirty = true;
     }

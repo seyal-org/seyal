@@ -253,7 +253,8 @@ fn text_from_programs_reaches_the_reader_with_no_raw_bidi_zero_width_or_control_
         1.0,
         AccessibleOverlay::Attention {
             approval_text: hostile,
-            approvable: true,
+            controls: &[],
+            focus: super::request_layout::Target::Deny,
             question: false,
             focused: false,
         },

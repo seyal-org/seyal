@@ -9,7 +9,7 @@ use super::request_card::{self as card, Card, Kind, Risk, wrap};
 
 pub(super) type Rect = [f32; 4];
 
-pub(super) const PANEL_W: f32 = 600.0;
+pub(super) const PANEL_W: f32 = 640.0;
 const MARGIN: f32 = 16.0;
 const PAD: f32 = 20.0;
 const ROW: f32 = 20.0;
@@ -17,6 +17,9 @@ const TITLE_ROW: f32 = 23.0;
 const LABEL_ROW: f32 = 16.0;
 const BUTTON_H: f32 = 34.0;
 const GAP: f32 = 10.0;
+const NOTICE_H: f32 = 22.0;
+const LABEL_W: f32 = 112.0;
+const LABEL_ROW_H: f32 = 16.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tone {
@@ -62,6 +65,26 @@ pub(super) enum Target {
     Panel,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ControlKind {
+    Button,
+    Radio,
+    Check,
+    Text,
+}
+
+/// One interactive part of the card, as the accessibility tree describes it.
+#[derive(Clone, Debug)]
+pub(super) struct Control {
+    pub target: Target,
+    pub kind: ControlKind,
+    pub label: String,
+    /// A text field's content.
+    pub value: Option<String>,
+    pub checked: bool,
+    pub enabled: bool,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Hit {
     pub rect: Rect,
@@ -81,6 +104,12 @@ pub(super) struct View<'a> {
     pub preedit: &'a str,
     pub focus: Target,
     pub details_open: bool,
+    /// How far the body is scrolled, when the card is taller than the window.
+    pub scroll: f32,
+    /// The whole body has been in view at some point (Allow needs that).
+    pub seen_end: bool,
+    /// Core's refusal of the last answer, shown by the field it concerns.
+    pub error: Option<&'a str>,
     /// Whether the card has keyboard focus (Y and N hints show only then).
     pub has_focus: bool,
     pub window: (f32, f32),
@@ -96,11 +125,17 @@ pub(super) struct Laid {
     pub allow: bool,
     /// Send (pick, multi, prompt) is enabled.
     pub send: bool,
+    /// How far the body can scroll (0: it all fits) and where it is now.
+    pub scroll_max: f32,
+    pub scroll: f32,
+    pub at_end: bool,
+    pub controls: Vec<Control>,
 }
 
 struct Builder {
     items: Vec<Item>,
     hits: Vec<Hit>,
+    controls: Vec<Control>,
     y: f32,
     w: f32,
 }
@@ -137,9 +172,27 @@ impl Builder {
         self.y += LABEL_ROW;
     }
 
+    /// A label on the left and its value on the right, as one block of rows.
     fn field(&mut self, label: &str, text: &str, tone: Tone) {
-        self.label(label);
-        self.wrapped(text, approval::SIZE, false, tone, ROW);
+        self.y += 6.0;
+        let value_w = self.w - LABEL_W;
+        let rows = wrap(text, value_w, approval::SIZE);
+        let label_rows = wrap(label, LABEL_W - 8.0, 12.0);
+        let start = self.y;
+        for (i, row) in label_rows.iter().enumerate() {
+            self.y = start + i as f32 * LABEL_ROW_H;
+            self.text(
+                [0.0, LABEL_W - 8.0, LABEL_ROW_H],
+                row,
+                12.0,
+                true,
+                Tone::Muted,
+            );
+        }
+        self.y = start;
+        self.rows(&rows, approval::SIZE, false, tone, ROW, LABEL_W);
+        let label_h = label_rows.len() as f32 * LABEL_ROW_H;
+        self.y = self.y.max(start + label_h);
     }
 
     fn rule(&mut self) {
@@ -192,6 +245,14 @@ impl Builder {
             tone: ink,
             caret: false,
         });
+        self.controls.push(Control {
+            target,
+            kind: ControlKind::Button,
+            label: label.split("  ").next().unwrap_or(label).to_owned(),
+            value: None,
+            checked: false,
+            enabled,
+        });
         if enabled {
             self.hits.push(Hit { rect, target });
         }
@@ -226,6 +287,7 @@ fn build(view: &View, refusal: bool) -> Laid {
     let mut b = Builder {
         items: vec![],
         hits: vec![],
+        controls: vec![],
         y: PAD,
         w,
     };
@@ -255,7 +317,7 @@ fn build(view: &View, refusal: bool) -> Laid {
         b.wrapped(text, 15.0, true, Tone::Primary, TITLE_ROW);
         b.y += 6.0;
         b.wrapped(
-            "Read it with `seyal-term --ctl request.list` and answer it there. It can still be set aside or denied.",
+            "Make the window taller, or read it with `seyal --ctl request.list` and answer it there. It can still be set aside or denied.",
             approval::SIZE,
             false,
             Tone::Muted,
@@ -273,12 +335,9 @@ fn build(view: &View, refusal: bool) -> Laid {
                     } else {
                         "What changes"
                     },
-                    &card::first_clause(
-                        f.summary
-                            .as_deref()
-                            .unwrap_or("Seyal has no description for this action."),
-                        view.details_open,
-                    ),
+                    f.summary
+                        .as_deref()
+                        .unwrap_or("Seyal has no description for this action."),
                     Tone::Primary,
                 );
                 if let Some(u) = &f.unattended {
@@ -288,22 +347,33 @@ fn build(view: &View, refusal: bool) -> Laid {
                 if !f.targets.is_empty() {
                     b.field("Target", &f.targets.join("\n"), Tone::Primary);
                 }
-                b.label("Risk");
+                b.y += 6.0;
+                b.text(
+                    [0.0, LABEL_W - 8.0, LABEL_ROW_H],
+                    "Risk",
+                    12.0,
+                    true,
+                    Tone::Muted,
+                );
                 let badge = format!(" {} ", f.risk.label());
                 let badge_w = badge.chars().count() as f32 * 8.4 + 8.0;
                 b.items.push(Item::Box {
-                    rect: [0.0, b.y, badge_w, ROW],
+                    rect: [LABEL_W, b.y, badge_w, ROW],
                     fill: Tone::Inset,
                     border: tone_of(f.risk),
                     radius: 6.0,
                     shadow: 0.0,
                 });
-                b.text([0.0, badge_w, ROW], &badge, 12.0, true, tone_of(f.risk));
-                let first = (b.w - badge_w - 10.0).max(adv);
+                b.text([LABEL_W, badge_w, ROW], &badge, 12.0, true, tone_of(f.risk));
+                let first = (b.w - LABEL_W - badge_w - 10.0).max(adv);
                 let rows = wrap(&f.consequence, first, approval::SIZE);
                 // The consequence starts beside the badge and continues below it.
                 for (i, row) in rows.iter().enumerate() {
-                    let x = if i == 0 { badge_w + 10.0 } else { 0.0 };
+                    let x = if i == 0 {
+                        LABEL_W + badge_w + 10.0
+                    } else {
+                        LABEL_W
+                    };
                     b.text([x, b.w - x, ROW], row, approval::SIZE, false, Tone::Primary);
                     b.y += ROW;
                 }
@@ -311,14 +381,7 @@ fn build(view: &View, refusal: bool) -> Laid {
                     b.y += ROW;
                 }
                 if let Some(u) = &f.unattended {
-                    b.field(
-                        "Stop it",
-                        &format!(
-                            "Choose Don't allow now, or remove it later with the action {}.",
-                            u.remove_action
-                        ),
-                        Tone::Primary,
-                    );
+                    b.field("Stop it", &card::stop_words(u), Tone::Primary);
                 } else if let Some(ms) = view.remaining_ms {
                     b.field(
                         "Expires",
@@ -339,7 +402,7 @@ fn build(view: &View, refusal: bool) -> Laid {
                     b.wrapped(why, approval::SIZE, true, Tone::Danger, ROW);
                 }
                 said(&mut b, c);
-                exact(&mut b, view, &f.action, &f.params);
+                exact(&mut b, view, f);
             }
             Kind::Approve(None) => {
                 b.wrapped(
@@ -427,6 +490,14 @@ fn build(view: &View, refusal: bool) -> Laid {
                             radius: 8.0,
                             shadow: 0.0,
                         });
+                        b.controls.push(Control {
+                            target: Target::Panel,
+                            kind: ControlKind::Text,
+                            label: "Your answer".into(),
+                            value: Some(view.input.to_owned()),
+                            checked: false,
+                            enabled: true,
+                        });
                         b.items.push(Item::Text {
                             rect: [field[0] + 12.0, field[1], field[2] - 24.0, field[3]],
                             text: format!("{}{}", view.input, view.preedit),
@@ -436,6 +507,9 @@ fn build(view: &View, refusal: bool) -> Laid {
                             caret: true,
                         });
                         b.y += 36.0 + 6.0;
+                        if let Some(error) = view.error {
+                            b.wrapped(error, approval::SIZE, true, Tone::Danger, ROW);
+                        }
                         match card::check_prompt(schema, view.input) {
                             Ok(_) => send = true,
                             Err(card::Invalid(message)) => {
@@ -514,100 +588,139 @@ fn build(view: &View, refusal: bool) -> Laid {
         }
     }
 
-    if !hint.is_empty() {
-        b.y += 10.0;
-        let rows = wrap(&hint, w, 12.0);
-        b.rows(&rows, 12.0, false, Tone::Muted, 17.0, 0.0);
-    }
-    b.rule();
-    let row_y = b.y;
-    let mut x_right = w;
-    for (label, target, primary, enabled) in buttons
-        .iter()
-        .rev()
-        .filter(|(_, t, ..)| *t != Target::OpenPane)
-    {
-        let bw = button_width(label);
-        x_right -= bw;
-        let rect = [x_right, row_y, bw, BUTTON_H];
-        b.button(
-            rect,
-            label,
-            *target,
-            *primary,
-            view.focus == *target,
-            *enabled,
-        );
-        x_right -= GAP;
-    }
-    if let Some((label, ..)) = buttons.iter().find(|(_, t, ..)| *t == Target::OpenPane) {
-        let rect = [0.0, row_y, button_width(label), BUTTON_H];
-        b.button(
-            rect,
-            label,
-            Target::OpenPane,
-            false,
-            view.focus == Target::OpenPane,
-            true,
-        );
-    }
-    b.y = row_y + BUTTON_H + PAD - 8.0;
+    // Footer: the hint, a rule and the buttons stay in view; only the body above scrolls.
+    let footer = |ready: bool| {
+        let mut f = Builder {
+            items: vec![],
+            hits: vec![],
+            controls: vec![],
+            y: 0.0,
+            w,
+        };
+        if !hint.is_empty() {
+            f.y += 10.0;
+            let rows = wrap(&hint, w, 12.0);
+            f.rows(&rows, 12.0, false, Tone::Muted, 17.0, 0.0);
+        }
+        f.rule();
+        let row_y = f.y;
+        let mut x_right = w;
+        for (label, target, primary, enabled) in buttons
+            .iter()
+            .rev()
+            .filter(|(_, t, ..)| *t != Target::OpenPane)
+        {
+            let bw = button_width(label);
+            x_right -= bw;
+            let rect = [x_right, row_y, bw, BUTTON_H];
+            let enabled = *enabled && (*target != Target::Allow || ready);
+            f.button(
+                rect,
+                label,
+                *target,
+                *primary,
+                view.focus == *target,
+                enabled,
+            );
+            x_right -= GAP;
+        }
+        if let Some((label, ..)) = buttons.iter().find(|(_, t, ..)| *t == Target::OpenPane) {
+            let rect = [0.0, row_y, button_width(label), BUTTON_H];
+            f.button(
+                rect,
+                label,
+                Target::OpenPane,
+                false,
+                view.focus == Target::OpenPane,
+                true,
+            );
+        }
+        let h = row_y + BUTTON_H + PAD;
+        (f, h)
+    };
+    let (_, footer_h) = footer(true);
 
-    // Place the panel: centred, shifted items.
-    let height = b.y + 8.0;
+    // Place the panel. A body taller than the window scrolls by whole rows: a row is drawn whole
+    // or not at all, so nothing is ever cut.
+    let body_h = b.y;
+    let mut scroll_max = 0.0_f32;
+    let mut scroll = 0.0_f32;
+    let mut height = body_h + footer_h;
     if height > max_h {
-        fits = false;
+        let vis_h = max_h - footer_h - NOTICE_H;
+        if vis_h < 140.0 {
+            fits = false;
+        } else {
+            scroll_max = (body_h - vis_h).max(0.0);
+            scroll = view.scroll.clamp(0.0, scroll_max);
+            height = max_h;
+        }
     }
+    let scrolling = scroll_max > 0.0;
+    let body_vis = if scrolling {
+        height - footer_h - NOTICE_H
+    } else {
+        body_h
+    };
+    let at_end = scroll >= scroll_max - 0.5;
+    let allow_ready = !scrolling || view.seen_end || at_end;
+    let (f, _) = footer(allow_ready);
     let panel = [
         (win_w - panel_w) * 0.5,
-        ((win_h - height.min(max_h)) * 0.5).max(MARGIN.min(win_h * 0.5)),
+        ((win_h - height) * 0.5).max(MARGIN.min(win_h * 0.5)),
         panel_w,
-        height.min(max_h),
+        height,
     ];
     let (ox, oy) = (panel[0] + PAD, panel[1]);
-    let shift = |r: Rect| [r[0] + ox, r[1] + oy, r[2], r[3]];
-    let items = b
-        .items
-        .into_iter()
-        .map(|item| match item {
-            Item::Box {
-                rect,
-                fill,
-                border,
-                radius,
-                shadow,
-            } => Item::Box {
-                rect: shift(rect),
-                fill,
-                border,
-                radius,
-                shadow,
-            },
-            Item::Text {
-                rect,
-                text,
-                size,
-                bold,
-                tone,
-                caret,
-            } => Item::Text {
-                rect: shift(rect),
-                text,
-                size,
-                bold,
-                tone,
-                caret,
-            },
-        })
-        .collect();
+    let shift = |r: Rect, dy: f32| [r[0] + ox, r[1] + oy + dy, r[2], r[3]];
+    let visible = |r: Rect| r[1] >= scroll - 0.5 && r[1] + r[3] <= scroll + body_vis + 0.5;
+    let mut items: Vec<Item> = vec![];
+    for item in b.items {
+        let r = match &item {
+            Item::Box { rect, .. } | Item::Text { rect, .. } => *rect,
+        };
+        if scrolling && !visible(r) {
+            continue;
+        }
+        items.push(place(item, |r| shift(r, -scroll)));
+    }
     let mut hits: Vec<Hit> = b
         .hits
         .into_iter()
+        .filter(|h| !scrolling || visible(h.rect))
         .map(|h| Hit {
-            rect: shift(h.rect),
+            rect: shift(h.rect, -scroll),
             target: h.target,
         })
         .collect();
+    let mut controls = b.controls;
+    controls.extend(f.controls);
+    let foot_y = body_vis + if scrolling { NOTICE_H } else { 0.0 };
+    items.extend(f.items.into_iter().map(|i| place(i, |r| shift(r, foot_y))));
+    hits.extend(f.hits.into_iter().map(|h| Hit {
+        rect: shift(h.rect, foot_y),
+        target: h.target,
+    }));
+    if scrolling {
+        let (text, tone) = if !at_end && allow_offered && !view.seen_end {
+            (
+                "More below. Scroll or press Page Down; Allow unlocks at the end.",
+                Tone::Danger,
+            )
+        } else if !at_end {
+            ("More below. Scroll or press Page Down.", Tone::Muted)
+        } else {
+            ("End of the card.", Tone::Muted)
+        };
+        items.push(Item::Text {
+            rect: shift([0.0, body_vis + 2.0, w, 18.0], 0.0),
+            text: text.into(),
+            size: 12.0,
+            bold: true,
+            tone,
+            caret: false,
+        });
+    }
     hits.push(Hit {
         rect: panel,
         target: Target::Panel,
@@ -618,44 +731,126 @@ fn build(view: &View, refusal: bool) -> Laid {
         items,
         hits,
         reviewable,
-        allow: reviewable && allow_offered,
+        allow: reviewable && allow_offered && allow_ready,
         send: send && !refusal,
+        scroll_max,
+        scroll,
+        at_end,
+        controls,
     }
 }
 
-/// What the agent said: title, detail and name, under their own label.
+fn place(item: Item, f: impl Fn(Rect) -> Rect) -> Item {
+    match item {
+        Item::Box {
+            rect,
+            fill,
+            border,
+            radius,
+            shadow,
+        } => Item::Box {
+            rect: f(rect),
+            fill,
+            border,
+            radius,
+            shadow,
+        },
+        Item::Text {
+            rect,
+            text,
+            size,
+            bold,
+            tone,
+            caret,
+        } => Item::Text {
+            rect: f(rect),
+            text,
+            size,
+            bold,
+            tone,
+            caret,
+        },
+    }
+}
+
+/// What the agent said: title, detail and name, under their own label. Text Core itself wrote
+/// (a schedule's digest, a plugin's hook list) is labelled as Seyal's, never as the agent's.
 fn said(b: &mut Builder, c: &Card) {
-    b.label("What the agent said (not checked by Seyal)");
-    let mut text = c.title.clone();
-    if !c.detail.is_empty() {
-        text.push('\n');
-        text.push_str(&c.detail);
+    let core = c.facts().is_some_and(card::Facts::core_wrote_text);
+    let plugin = c.facts().is_some_and(|f| f.action == "plugin.activate");
+    let mut agent = String::new();
+    if core {
+        let mut text = String::new();
+        if plugin {
+            text.push_str(&c.title);
+        }
+        if !c.detail.is_empty() {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&c.detail);
+        }
+        if !text.is_empty() {
+            b.label("Details from Seyal (names and commands come from the item itself)");
+            b.wrapped(&text, approval::SIZE, false, Tone::Primary, ROW);
+        }
+    } else {
+        agent.push_str(&c.title);
+        if !c.detail.is_empty() {
+            agent.push('\n');
+            agent.push_str(&c.detail);
+        }
     }
     if !c.agent.is_empty() {
-        text.push_str(&format!("\nAgent name: {}", c.agent));
+        if !agent.is_empty() {
+            agent.push('\n');
+        }
+        agent.push_str(&format!("Agent name: {}", c.agent));
     }
-    b.wrapped(&text, approval::SIZE, false, Tone::Muted, ROW);
+    if !agent.is_empty() {
+        b.label("What the agent said (not checked by Seyal)");
+        b.wrapped(&agent, approval::SIZE, false, Tone::Muted, ROW);
+    }
 }
 
-/// The disclosure holding the exact action and parameters Core will run.
-fn exact(b: &mut Builder, view: &View, action: &str, params: &str) {
+/// The exact action and parameters Core will run. For an effect that types, runs, writes or
+/// destroys they are always shown; for the rest they sit behind a disclosure.
+fn exact(b: &mut Builder, view: &View, f: &card::Facts) {
     b.y += 8.0;
+    let always = f.exact_required();
+    let open = always || view.details_open;
     let rect = [0.0, b.y, b.w, ROW + 4.0];
-    let mark = if view.details_open { "v" } else { ">" };
+    let mark = if always {
+        ""
+    } else if open {
+        "v  "
+    } else {
+        ">  "
+    };
     b.text(
         [0.0, b.w, ROW + 4.0],
-        &format!("{mark}  Exact details (what Seyal will run)"),
+        &format!("{mark}Exact details (what Seyal will run)"),
         approval::SIZE,
         true,
-        Tone::Accent,
+        if always { Tone::Primary } else { Tone::Accent },
     );
-    b.hits.push(Hit {
-        rect,
-        target: Target::Details,
-    });
+    if !always {
+        b.controls.push(Control {
+            target: Target::Details,
+            kind: ControlKind::Button,
+            label: "Exact details (what Seyal will run)".into(),
+            value: None,
+            checked: open,
+            enabled: true,
+        });
+        b.hits.push(Hit {
+            rect,
+            target: Target::Details,
+        });
+    }
     b.y += ROW + 4.0;
-    if view.details_open {
-        let text = format!("action: {action}\nparams: {params}");
+    if open {
+        let text = format!("action: {}\nparams: {}", f.action, f.params);
         b.wrapped(&text, approval::SIZE, false, Tone::Muted, ROW);
     }
 }
@@ -751,6 +946,18 @@ fn options(b: &mut Builder, view: &View, max_h: f32, multi: bool) {
                 caret: false,
             });
         }
+        b.controls.push(Control {
+            target: Target::Option(i),
+            kind: if multi {
+                ControlKind::Check
+            } else {
+                ControlKind::Radio
+            },
+            label: view.card.items[i].1.clone(),
+            value: None,
+            checked: marked,
+            enabled: true,
+        });
         b.hits.push(Hit {
             rect,
             target: Target::Option(i),
@@ -824,6 +1031,7 @@ pub(super) fn lay_out_simple(s: &Simple) -> Laid {
     let mut b = Builder {
         items: vec![],
         hits: vec![],
+        controls: vec![],
         y: PAD,
         w,
     };
@@ -886,6 +1094,7 @@ pub(super) fn lay_out_simple(s: &Simple) -> Laid {
     ];
     let (ox, oy) = (panel[0] + PAD, panel[1]);
     let shift = |r: Rect| [r[0] + ox, r[1] + oy, r[2], r[3]];
+    let controls = std::mem::take(&mut b.controls);
     let items = b
         .items
         .into_iter()
@@ -939,5 +1148,9 @@ pub(super) fn lay_out_simple(s: &Simple) -> Laid {
         reviewable: fits,
         allow: false,
         send: true,
+        scroll_max: 0.0,
+        scroll: 0.0,
+        at_end: true,
+        controls,
     }
 }

@@ -43,7 +43,6 @@ seyal-protocol = { path = "../seyal-protocol" }
 seyal-core = { path = "../seyal-core", optional = true }
 serde_json = "1.0"
 # Checks a prompt answer against the request's own pattern before it is sent (Core checks again).
-regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
 winit = "0.30"
 wgpu = "30"
 cosmic-text = "0.19"

@@ -47,6 +47,7 @@ impl Risk {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Unattended {
     pub kind: String,
+    pub id: String,
     pub name: String,
     pub every_ms: Option<u64>,
     pub at_ms: Option<u64>,
@@ -69,6 +70,10 @@ pub(super) struct Facts {
     pub rated: bool,
     /// The typed call that records an allow when answering the request is not enough.
     pub approve_via: Option<(String, Value)>,
+    /// Core named a way to record the allow that this client does not know. Nothing is offered.
+    pub via_unknown: bool,
+    /// The registry effect (`input`, `execute`, `destroy`, `authority`, ...).
+    pub effect: Option<String>,
     pub unattended: Option<Unattended>,
     pub params: String,
 }
@@ -159,7 +164,9 @@ fn facts(review: &Value) -> Option<Facts> {
                 .filter(|p| p["id"].as_str().is_some())
                 .map(|p| ("schedule.approve".to_owned(), p.clone()))
         });
+    let via_unknown = !review["approve_via"].is_null() && approve_via.is_none();
     let unattended = review["unattended"].as_object().map(|u| Unattended {
+        id: u.get("id").and_then(Value::as_str).unwrap_or("").to_owned(),
         kind: u
             .get("kind")
             .and_then(Value::as_str)
@@ -195,6 +202,8 @@ fn facts(review: &Value) -> Option<Facts> {
         risk: Risk::parse(review["risk"].as_str()),
         rated: review["effect"].as_str().is_some(),
         approve_via,
+        via_unknown,
+        effect: review["effect"].as_str().map(str::to_owned),
         unattended,
         params: text(review, "params"),
     })
@@ -262,6 +271,16 @@ impl Card {
         }
     }
 
+    /// Whether the card draws a time-left line (so it must be redrawn as the seconds pass).
+    pub(super) fn shows_countdown(&self) -> bool {
+        self.expires_in_ms.is_some()
+            && match &self.kind {
+                Kind::Approve(Some(f)) => f.unattended.is_none(),
+                Kind::Pick | Kind::Multi { .. } | Kind::Prompt(_) => true,
+                Kind::Approve(None) | Kind::Unknown(_) => false,
+            }
+    }
+
     pub(super) fn facts(&self) -> Option<&Facts> {
         match &self.kind {
             Kind::Approve(facts) => facts.as_deref(),
@@ -276,6 +295,7 @@ impl Card {
             f.rated
                 && f.risk != Risk::Unrated
                 && f.summary.is_some()
+                && !f.via_unknown
                 && (f.approve_via.is_some() || f.unattended.is_none())
         })
     }
@@ -331,8 +351,7 @@ impl Card {
                 // first, and the whole description is under "What changes".
                 None => match &f.summary {
                     Some(s) => {
-                        let first = s.split([';', '.']).next().unwrap_or(s).trim();
-                        format!("{first}?")
+                        format!("{}?", lead(s))
                     }
                     None => "Run an action Seyal cannot describe?".to_owned(),
                 },
@@ -447,7 +466,7 @@ pub(super) fn check_prompt(schema: &Schema, input: &str) -> Result<Value, Invali
             _ => Err(Invalid("Type yes or no.".into())),
         },
         _ => {
-            if count == 0 && schema.min_len.is_none_or(|m| m == 0) && schema.pattern.is_none() {
+            if count == 0 && schema.min_len.is_none_or(|m| m == 0) {
                 // An empty answer is a real answer only when nothing says it is not.
                 return Ok(json!(""));
             }
@@ -461,15 +480,7 @@ pub(super) fn check_prompt(schema: &Schema, input: &str) -> Result<Value, Invali
                     "Use at most {max} characters ({count} so far)."
                 )));
             }
-            if let Some(pattern) = &schema.pattern {
-                match regex::Regex::new(pattern) {
-                    Ok(re) if !re.is_match(input) => {
-                        return Err(Invalid("That does not match the format asked for.".into()));
-                    }
-                    Err(_) => return Err(Invalid("The request's format is not valid.".into())),
-                    Ok(_) => {}
-                }
-            }
+            // The pattern is Core's to apply: it answers with its refusal, shown on the card.
             Ok(json!(input))
         }
     }
@@ -570,19 +581,60 @@ pub(super) fn chosen_ids(items: &[(String, String)], checked: &BTreeSet<usize>) 
         .collect()
 }
 
-/// The registry's description up to its first clause, or all of it when `full`. The registry text
-/// can run to a paragraph of options; the card leads with what happens and keeps the rest under
-/// the exact details.
-pub(super) fn first_clause(summary: &str, full: bool) -> String {
-    if full {
-        return summary.to_owned();
+/// The first sentence of a registry description, for the headline. It ends at `;` or at a full
+/// stop followed by a capital letter (not inside "e.g." or "i.e."); with neither, all of it.
+pub(super) fn lead(summary: &str) -> String {
+    let chars: Vec<(usize, char)> = summary.char_indices().collect();
+    for (n, &(at, c)) in chars.iter().enumerate() {
+        let after = chars.get(n + 1..n + 3);
+        let cut = match c {
+            ';' => true,
+            '.' => {
+                let before = &summary[..at];
+                let abbreviation =
+                    before.ends_with("e.g") || before.ends_with("i.e") || before.ends_with("etc");
+                !abbreviation && matches!(after, Some([(_, ' '), (_, u)]) if u.is_uppercase())
+            }
+            _ => false,
+        };
+        if cut {
+            return summary[..at].trim().to_owned();
+        }
     }
-    let first = summary.split([';', '.']).next().unwrap_or(summary).trim();
-    if first.is_empty() {
-        summary.to_owned()
+    summary.trim().trim_end_matches('.').to_owned()
+}
+
+impl Facts {
+    /// Whether the effect types, runs, writes or destroys: the exact parameters are then always
+    /// on the card, never behind a disclosure.
+    pub(super) fn exact_required(&self) -> bool {
+        !matches!(self.effect.as_deref(), Some("observe" | "mutate")) || self.unattended.is_some()
+    }
+
+    /// Whether the registry's description and the request's title/detail were written by Core
+    /// (a schedule, subscription or plugin activation) rather than by the asking agent.
+    pub(super) fn core_wrote_text(&self) -> bool {
+        self.unattended.is_some() || self.action == "plugin.activate"
+    }
+}
+
+/// How to stop an unattended item later, in words. The window has no screen for them yet, so the
+/// way is the command line, with the id that names this one.
+pub(super) fn stop_words(u: &Unattended) -> String {
+    let what = if u.kind == "subscription" {
+        "subscription"
     } else {
-        first.to_owned()
-    }
+        "schedule"
+    };
+    let id = format!("{{\"id\":\"{}\"}}", u.id);
+    format!(
+        "Choose Don't allow to refuse it now. Seyal has no screen for {what}s yet; to remove it later run: seyal --ctl {} '{id}'",
+        if u.remove_action.is_empty() {
+            "schedule.remove"
+        } else {
+            &u.remove_action
+        }
+    )
 }
 
 #[cfg(test)]

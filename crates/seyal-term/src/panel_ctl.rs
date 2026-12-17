@@ -879,7 +879,12 @@ impl App {
                 }
                 (RevealDirectory, NavigationTarget::Workspace(id)) => {
                     if let Some(path) = self.workspace_directory(&id) {
-                        self.confirm(super::links::reveal_directory(path));
+                        let outcome = super::links::reveal_directory(path);
+                        if outcome.done {
+                            self.confirm(outcome.text);
+                        } else {
+                            self.toast(outcome.text);
+                        }
                     }
                 }
                 (RenameTab, NavigationTarget::Tab(id)) => self.rename_tab_at(&id),

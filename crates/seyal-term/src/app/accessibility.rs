@@ -1,5 +1,7 @@
+use super::request_layout::{Control, ControlKind, Target};
 use super::*;
 use crate::app::appearance::Status;
+use accesskit::Toggled;
 
 pub(super) struct AccessiblePane {
     pub(super) id: String,
@@ -30,13 +32,17 @@ pub(super) struct AccessibleTab {
 const A11Y_TABS: u64 = 0x7000_C000;
 /// The lead, rows, warning and typed field of a confirmation card.
 const A11Y_CONFIRM_BODY: u64 = 0x7400_0000;
+/// The parts of the request card and of the paste prompt.
+/// The pop-up list and its rows.
+pub(super) const A11Y_POPUPS: u64 = 0x7500_0000;
+pub(super) const A11Y_CARD: u64 = 0x7600_0000;
 const MAX_TABS: usize = 0x3fff;
 
 // The navigation list has its own range below the pane IDs (which start at 1 << 32).
 const A11Y_NAVIGATION: u64 = 0x7100_0000;
 pub(super) const A11Y_SIDEBAR_MENU_FIRST: u64 = 0x7001_0001;
 /// Node ids of the palette's form and its Show advanced switch.
-const A11Y_FORM: u64 = 0x7200_0000;
+pub(super) const A11Y_FORM: u64 = 0x7200_0000;
 pub(super) const A11Y_RENAME_CANCEL: NodeId = NodeId(13);
 pub(super) const A11Y_RENAME_ACCEPT: NodeId = NodeId(14);
 /// Node ids of the Settings sheet's controls.
@@ -101,11 +107,13 @@ pub(super) enum AccessibleOverlay<'a> {
     },
     /// The palette's parameter form.
     Form(&'a super::form::Form),
+    /// The request card or the paste prompt: its text, and every control it draws.
     Attention {
         approval_text: &'a str,
-        /// The whole request is on screen; if not, Approve is not offered.
-        approvable: bool,
-        /// A question (pick, multiple choice, text), not an approval: no Approve or Reject.
+        controls: &'a [Control],
+        /// The control that has the card's keyboard focus.
+        focus: Target,
+        /// The card is a dialog about a question, not an approval.
         question: bool,
         focused: bool,
     },
@@ -421,33 +429,69 @@ pub(super) fn accessibility_tree(
         }
         AccessibleOverlay::Attention {
             approval_text,
-            approvable,
+            controls,
+            focus: focused_target,
             question,
             focused,
         } => {
-            let label_id = NodeId::from(4u64);
-            let yes_id = NodeId::from(5u64);
-            let no_id = NodeId::from(6u64);
-            let mut label = Node::new(Role::Label);
-            label.set_value(safe_text(approval_text, 2000));
-            let mut no = Node::new(Role::Button);
-            if question {
-                no.set_label("Not now (Esc)");
-                no.set_keyboard_shortcut("Escape");
+            let dialog_id = NodeId::from(4u64);
+            let label_id = NodeId::from(5u64);
+            let mut dialog = Node::new(if question {
+                Role::Dialog
             } else {
-                no.set_label("Don't allow (N)");
-                no.set_keyboard_shortcut("N");
+                Role::AlertDialog
+            });
+            dialog.set_label(if question {
+                "Question"
+            } else {
+                "Approval needed"
+            });
+            let mut label = Node::new(Role::Label);
+            label.set_value(safe_text(approval_text, 4000));
+            let mut members = vec![label_id];
+            nodes.push((label_id, label));
+            for (i, control) in controls.iter().enumerate() {
+                let id = NodeId::from(A11Y_CARD + i as u64);
+                let mut node = Node::new(match control.kind {
+                    ControlKind::Button => Role::Button,
+                    ControlKind::Radio => Role::RadioButton,
+                    ControlKind::Check => Role::CheckBox,
+                    ControlKind::Text => Role::TextInput,
+                });
+                node.set_label(safe_text(&control.label, 400));
+                if let Some(value) = &control.value {
+                    node.set_value(safe_text(value, 400));
+                }
+                if matches!(control.kind, ControlKind::Radio | ControlKind::Check) {
+                    node.set_toggled(if control.checked {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    });
+                }
+                if control.enabled {
+                    if control.kind == ControlKind::Button {
+                        node.add_action(Action::Click);
+                    }
+                } else {
+                    node.set_disabled();
+                }
+                match control.target {
+                    Target::Allow => node.set_keyboard_shortcut("Y"),
+                    Target::Deny => node.set_keyboard_shortcut("N"),
+                    Target::NotNow => node.set_keyboard_shortcut("Escape"),
+                    _ => {}
+                }
+                if focused && control.target == focused_target && control.enabled {
+                    focus = id;
+                }
+                members.push(id);
+                nodes.push((id, node));
             }
-            nodes.extend([(label_id, label), (no_id, no)]);
-            children.extend([label_id, no_id]);
-            if approvable {
-                let mut yes = Node::new(Role::Button);
-                yes.set_label("Allow once (Y)");
-                yes.set_keyboard_shortcut("Y");
-                nodes.push((yes_id, yes));
-                children.insert(1, yes_id);
-            }
-            if focused {
+            dialog.set_children(members);
+            nodes.push((dialog_id, dialog));
+            children.push(dialog_id);
+            if focused && focus == NodeId::from(0u64) {
                 focus = label_id;
             }
         }

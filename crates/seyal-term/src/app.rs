@@ -384,6 +384,11 @@ struct App {
     card_checked: std::collections::BTreeSet<usize>,
     card_focus: request_layout::Target,
     card_details: bool,
+    /// How far the card body is scrolled, and whether its end has been in view (Allow needs it).
+    card_scroll: f32,
+    card_seen_end: bool,
+    /// Core's refusal of the last typed answer, shown beside the field.
+    card_error: Option<String>,
     /// `ui.toasts`: whether anything pops up.
     toast_mode: notices::Mode,
     /// Every notice, for the notification centre.
@@ -484,6 +489,8 @@ struct App {
     /// A newer release is available (set by the update check, shown on the banner line).
     update_notice: Option<String>,
     pending_announcement: Option<String>,
+    /// What a request, an error or a paste prompt said: a slot terminal output cannot overwrite.
+    priority_announcement: Option<(String, Instant)>,
     query: String,
     preedit: String,
     pending_action: Option<String>,
@@ -640,6 +647,9 @@ impl App {
             card_checked: Default::default(),
             card_focus: request_layout::Target::Deny,
             card_details: false,
+            card_scroll: 0.0,
+            card_seen_end: false,
+            card_error: None,
             toast_mode: notices::Mode::Important,
             notices: Default::default(),
             last_typed_at: None,
@@ -720,6 +730,7 @@ impl App {
             layout_notice: None,
             update_notice: None,
             pending_announcement: None,
+            priority_announcement: None,
             query: String::new(),
             preedit: String::new(),
             pending_action: None,
@@ -1047,12 +1058,9 @@ impl App {
                     .to_owned();
                 let source = agent["source"].as_str().unwrap_or("unknown").to_owned();
                 // With a service, the service notifies (also while no window is open).
+                // `ui.toasts = off` silences this too, with or without a service.
                 if !self.rt.is_remote()
-                    && should_notify_agent_transition(
-                        previous.as_deref(),
-                        &state,
-                        self.window_focused,
-                    )
+                    && self.system_notification_wanted(previous.as_deref(), &state)
                 {
                     let title = format!("Agent {name}");
                     let body = agent_ui::notification_body(&state, &source, &agent["wait"]);
@@ -1113,6 +1121,9 @@ impl App {
             self.attention_query.clear();
             self.card_checked.clear();
             self.card_details = false;
+            self.card_scroll = 0.0;
+            self.card_seen_end = false;
+            self.card_error = None;
             self.card_focus = self
                 .eligible_request()
                 .map_or(request_layout::Target::Deny, Self::default_card_focus);
@@ -1261,6 +1272,12 @@ impl App {
             w.request_redraw();
         }
     }
+    /// Whether an agent's change to `state` raises a system notification from this window.
+    fn system_notification_wanted(&self, previous: Option<&str>, state: &str) -> bool {
+        self.toast_mode != notices::Mode::Off
+            && should_notify_agent_transition(previous, state, self.window_focused)
+    }
+
     fn geometry(&self) -> Geometry {
         Geometry::new(
             self.viewport_size,

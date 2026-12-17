@@ -133,15 +133,7 @@ impl App {
     /// key cancels, so a stray key never pastes.
     pub(super) fn paste_key(&mut self, key: &WinitKey) {
         use super::request_layout::Target;
-        let finish = |app: &mut Self, accept: bool| {
-            app.paste_summary = None;
-            app.set_overlay(Overlay::None);
-            if let Some((session, text)) = app.pending_paste.take()
-                && accept
-            {
-                app.confirm_paste(session, text);
-            }
-        };
+        let finish = |app: &mut Self, accept: bool| app.paste_finish(accept);
         match key {
             WinitKey::Named(
                 NamedKey::Shift
@@ -183,22 +175,24 @@ impl App {
         let [_, _, w, h] = self.geometry().viewport;
         let laid = super::paste_card::lay_out(summary, self.paste_focus, (w, h));
         match hit_at(&laid, self.logical_pointer()) {
-            Some(Target::Send) => {
-                self.paste_summary = None;
-                self.set_overlay(Overlay::None);
-                if let Some((session, text)) = self.pending_paste.take() {
-                    self.confirm_paste(session, text);
-                }
-            }
-            Some(Target::NotNow) => {
-                self.paste_summary = None;
-                self.pending_paste = None;
-                self.set_overlay(Overlay::None);
-            }
+            Some(Target::Send) => self.paste_finish(true),
+            Some(Target::NotNow) => self.paste_finish(false),
             _ => {}
         }
         self.force_dirty = true;
         self.sync();
+    }
+
+    /// Ends the paste prompt: pastes when `accept`, otherwise drops the text.
+    pub(super) fn paste_finish(&mut self, accept: bool) {
+        self.paste_summary = None;
+        let pending = self.pending_paste.take();
+        self.set_overlay(Overlay::None);
+        if let Some((session, text)) = pending
+            && accept
+        {
+            self.confirm_paste(session, text);
+        }
     }
 
     /// The title a pane shows, for words about it.

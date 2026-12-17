@@ -142,7 +142,8 @@ fn every_interactive_accessibility_node_has_a_role_and_a_text_name_and_state_is_
         },
         AccessibleOverlay::Attention {
             approval_text: "Allow the agent to run `rm -r build`?",
-            approvable: true,
+            controls: &[],
+            focus: super::request_layout::Target::Deny,
             question: false,
             focused: true,
         },

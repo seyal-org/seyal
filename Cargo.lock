@@ -2866,7 +2866,6 @@ dependencies = [
  "objc2-screen-capture-kit",
  "png",
  "pollster",
- "regex",
  "serde_json",
  "seyal-client",
  "seyal-core",

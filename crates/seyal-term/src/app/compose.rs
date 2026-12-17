@@ -644,14 +644,59 @@ impl App {
                 .as_ref()
                 .is_some_and(|(d, _)| d == request["id"].as_str().unwrap_or(""));
             let question = !matches!(card.kind, super::request_card::Kind::Approve(_));
-            (text, laid.allow && drawn, question)
+            let _ = drawn;
+            (text, laid.controls, question)
         });
-        let (approval_text, approvable, question) = shown.unwrap_or((String::new(), false, false));
+        let (approval_text, card_controls, question) =
+            shown.unwrap_or((String::new(), vec![], false));
+        // The paste prompt is read the same way: its text and its two buttons.
+        let paste = (self.overlay == Overlay::Paste)
+            .then_some(self.paste_summary.as_ref())
+            .flatten()
+            .map(|summary| {
+                let [_, _, w, h] = geometry.viewport;
+                let laid = super::paste_card::lay_out(summary, self.paste_focus, (w, h));
+                let text = laid
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        super::request_layout::Item::Text { text, .. } if !text.is_empty() => {
+                            Some(text.as_str())
+                        }
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join(". ");
+                (text, laid.controls)
+            });
         let mut panel_nodes = panels::accessible_panels(
             &self.panels,
             geometry.left_panel.is_some(),
             geometry.right_panel.is_some(),
         );
+        // Pop-ups that are up: one row each (press it to dismiss), so a reader can reach them.
+        let popups = self.popup_layout();
+        if !popups.is_empty() {
+            panel_nodes.push(panels::AccessiblePanel {
+                id: accessibility::A11Y_POPUPS,
+                label: "Notifications".into(),
+                rows: popups
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        (
+                            accessibility::A11Y_POPUPS + 1 + i as u64,
+                            format!(
+                                "{}{} Press to dismiss.",
+                                if p.error { "Problem. " } else { "" },
+                                p.rows.join(" ")
+                            ),
+                            false,
+                        )
+                    })
+                    .collect(),
+            });
+        }
         if geometry.left_panel.is_some() {
             panel_nodes.insert(0, ids.navigation_panel(&self.panels, self.appearance));
         } else {
@@ -728,9 +773,20 @@ impl App {
                     } else {
                         &approval_text
                     },
-                    approvable,
+                    controls: &card_controls,
+                    focus: self.card_focus,
                     question,
                     focused: self.attention_focused,
+                },
+                Overlay::Paste => match &paste {
+                    Some((text, controls)) => AccessibleOverlay::Attention {
+                        approval_text: text,
+                        controls,
+                        focus: self.paste_focus,
+                        question: false,
+                        focused: true,
+                    },
+                    None => AccessibleOverlay::None,
                 },
                 Overlay::WorkspaceMenu => self
                     .panels
@@ -760,7 +816,7 @@ impl App {
             },
             toast_announcement
                 .as_deref()
-                .unwrap_or(&self.last_announcement),
+                .unwrap_or_else(|| self.announcement_now()),
             AccessibleLists {
                 panels: &panel_nodes,
                 tabs: &accessible_tabs,

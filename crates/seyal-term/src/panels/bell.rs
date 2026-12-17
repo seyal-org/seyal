@@ -42,7 +42,7 @@ pub(in crate::app) fn draw_bell(
             "Needs you · {}",
             items
                 .iter()
-                .filter(|i| i["type"] == "request" || i["error"] == true)
+                .filter(|i| i["type"].is_null() || i["type"] == "request" || i["error"] == true)
                 .count()
         ),
         12.5,

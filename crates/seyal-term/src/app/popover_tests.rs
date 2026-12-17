@@ -293,7 +293,7 @@ fn the_attention_popover_shows_each_kind_of_request() {
 }
 
 #[test]
-fn an_approval_too_large_for_the_window_is_refused_not_approvable() {
+fn an_approval_too_large_for_the_window_scrolls_and_waits_for_the_end() {
     let mut app = bare_app();
     app.overlay = Overlay::Attention;
     let detail = "x".repeat(20_000);
@@ -303,13 +303,29 @@ fn an_approval_too_large_for_the_window_is_refused_not_approvable() {
     app.pending_requests =
         vec![json!({"id":"big","kind":"approve","title":"Big","detail":detail,"review":review})];
     let texts = drawn(&app, 900.0, 600.0);
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("Scroll or press Page Down"))
+    );
+    assert!(texts.iter().any(|t| t.starts_with("Don't allow")));
+    // The Allow button is drawn but disabled until the end has been in view: not answerable.
+    let request = app.pending_requests[0].clone();
+    let (_, laid) = app.lay_out_card(&request, 900.0, 600.0);
+    assert!(laid.reviewable && !laid.allow && laid.scroll_max > 0.0);
+    // Scrolling to the end (as Page Down does) unlocks it.
+    for _ in 0..40 {
+        app.scroll_card_in(200.0, 900.0, 600.0);
+    }
+    let (_, laid) = app.lay_out_card(&request, 900.0, 600.0);
+    assert!(laid.at_end && laid.allow && app.card_seen_end);
+    // A window too small for any of it refuses.
+    let texts = drawn(&app, 900.0, 200.0);
     assert!(has(
         &texts,
         "This request is too long to review in this window."
     ));
-    assert!(texts.iter().any(|t| t.starts_with("Don't allow")));
     assert!(!texts.iter().any(|t| t.starts_with("Allow")));
-    assert!(app.drawn_approval.borrow().is_none());
 }
 
 #[test]

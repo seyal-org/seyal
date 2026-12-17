@@ -39,6 +39,9 @@ fn laid_for(request: &Value, w: f32, h: f32) -> (Card, layout::Laid) {
         preedit: "",
         focus: Target::Deny,
         details_open: false,
+        scroll: 0.0,
+        seen_end: false,
+        error: None,
         has_focus: true,
         window: (w, h),
     });
@@ -127,7 +130,10 @@ fn a_schedule_allow_calls_schedule_approve_and_deny_answers_the_request() {
     // Any other `approve_via` action is not called from a card.
     let other = json!({"action": "pane.close", "params": {"id": "s1"}});
     let c = Card::from_request(&approval(review("high", Some("destroy"), Some(other))));
-    assert_eq!(c.allow_call().map(|c| c.0), Some("request.answer".into()));
+    assert!(
+        c.allow_call().is_none() && !c.allow_offered(),
+        "an unknown way to record it: no Allow"
+    );
     // An unattended item without a typed way to record the allow is not allowable.
     let mut r = review("high", Some("destroy"), None);
     r["unattended"] = json!({"kind": "schedule", "name": "n", "id": "s1", "remove_action": "x"});
@@ -225,7 +231,7 @@ fn wrap_never_drops_or_splits_characters_and_escapes_non_ascii() {
 }
 
 #[test]
-fn a_card_that_cannot_be_shown_whole_refuses_allow_but_keeps_deny() {
+fn a_card_taller_than_the_window_scrolls_and_allow_waits_for_the_end() {
     let mut request = approval(review("high", Some("destroy"), None));
     request["detail"] = json!(
         (0..400)
@@ -233,13 +239,52 @@ fn a_card_that_cannot_be_shown_whole_refuses_allow_but_keeps_deny() {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    let (_, laid) = laid_for(&request, 900.0, 400.0);
-    assert!(!laid.reviewable && !laid.allow);
-    assert!(!laid.hits.iter().any(|h| h.target == Target::Allow));
+    let (card, laid) = laid_for(&request, 900.0, 500.0);
+    assert!(laid.reviewable && laid.scroll_max > 0.0 && !laid.at_end);
+    assert!(!laid.allow, "Allow waits until the end has been in view");
     assert!(laid.hits.iter().any(|h| h.target == Target::Deny));
-    assert!(joined(&laid).contains("too long to review in this window"));
-    // The refusal card stays inside the window.
-    assert!(laid.panel[1] >= 0.0 && laid.panel[1] + laid.panel[3] <= 400.0);
+    assert!(joined(&laid).contains("Scroll or press Page Down"));
+    // Nothing is cut: every drawn row lies inside the panel.
+    for item in &laid.items {
+        if let Item::Text { rect, .. } = item {
+            assert!(
+                rect[1] >= laid.panel[1]
+                    && rect[1] + rect[3] <= laid.panel[1] + laid.panel[3] + 0.5
+            );
+        }
+    }
+    // Scrolled to the end, Allow is enabled and the exact parameters have been in view.
+    let checked = BTreeSet::new();
+    let at = |scroll: f32, seen_end: bool| {
+        layout::lay_out(&View {
+            card: &card,
+            position: (1, 1),
+            remaining_ms: None,
+            now_ms: 0,
+            cursor: 0,
+            checked: &checked,
+            input: "",
+            preedit: "",
+            focus: Target::Deny,
+            details_open: false,
+            scroll,
+            seen_end,
+            error: None,
+            has_focus: true,
+            window: (900.0, 500.0),
+        })
+    };
+    let end = at(laid.scroll_max, false);
+    assert!(end.at_end && end.allow);
+    assert!(
+        joined(&end).contains("params:"),
+        "exact parameters are in the card"
+    );
+    assert!(at(0.0, true).allow, "seen once stays seen");
+    // A window too small to show any of it refuses.
+    let (_, tiny) = laid_for(&request, 900.0, 220.0);
+    assert!(!tiny.reviewable && !tiny.allow);
+    assert!(joined(&tiny).contains("too long to review in this window"));
 }
 
 #[test]
@@ -348,6 +393,9 @@ fn a_multiple_choice_enforces_min_and_max_with_a_live_count() {
             preedit: "",
             focus: Target::Send,
             details_open: false,
+            scroll: 0.0,
+            seen_end: false,
+            error: None,
             has_focus: true,
             window: (1300.0, 820.0),
         })
@@ -385,7 +433,7 @@ fn a_prompt_is_checked_against_its_schema_before_send() {
             .0
             .contains("at most 8")
     );
-    assert!(check_prompt(&s, "ab1d").unwrap_err().0.contains("format"));
+    // A pattern is Core's to apply; the card shows Core's refusal when it answers.
     assert_eq!(check_prompt(&s, "abcd").unwrap(), json!("abcd"));
     let n = Schema {
         ty: "integer".into(),
@@ -408,18 +456,18 @@ fn a_prompt_is_checked_against_its_schema_before_send() {
         check_prompt(&Schema::default(), " hi ").unwrap(),
         json!(" hi ")
     );
-    // A pattern Core would reject is refused here with words, not sent.
-    let bad = Schema {
-        pattern: Some("(".into()),
+    // A pattern is never checked here (that would need a regex engine in the client).
+    let pat = Schema {
+        pattern: Some("^[a-z]+$".into()),
         ..Default::default()
     };
-    assert!(check_prompt(&bad, "x").is_err());
+    assert_eq!(check_prompt(&pat, "A1").unwrap(), json!("A1"));
 }
 
 #[test]
 fn prompt_send_is_disabled_while_invalid_and_the_message_is_inline() {
     let q = json!({"id": "p", "kind": "prompt", "title": "Name?", "detail": "",
-        "schema": {"type": "string", "max_len": 40, "pattern": "^[A-Za-z0-9-]+$"}});
+        "schema": {"type": "string", "max_len": 10}});
     let card = Card::from_request(&q);
     let lay = |input: &str| {
         layout::lay_out(&View {
@@ -433,16 +481,19 @@ fn prompt_send_is_disabled_while_invalid_and_the_message_is_inline() {
             preedit: "",
             focus: Target::Send,
             details_open: false,
+            scroll: 0.0,
+            seen_end: false,
+            error: None,
             has_focus: true,
             window: (1300.0, 820.0),
         })
     };
     let bad = lay("release 2026!");
     assert!(!bad.send && !bad.hits.iter().any(|h| h.target == Target::Send));
-    assert!(texts(&bad).iter().any(|t| t.contains("does not match")));
-    let good = lay("release-2026");
+    assert!(joined(&bad).contains("at most 10"));
+    let good = lay("release-26");
     assert!(good.send && good.hits.iter().any(|h| h.target == Target::Send));
-    assert!(!texts(&good).iter().any(|t| t.contains("does not match")));
+    assert!(!joined(&good).contains("at most"));
 }
 
 #[test]
@@ -452,12 +503,7 @@ fn buttons_are_hit_tested_where_they_are_drawn() {
         1300.0,
         820.0,
     );
-    for target in [
-        Target::Allow,
-        Target::Deny,
-        Target::OpenPane,
-        Target::Details,
-    ] {
+    for target in [Target::Allow, Target::Deny, Target::OpenPane] {
         let hit = laid
             .hits
             .iter()
@@ -498,6 +544,9 @@ fn y_and_n_hints_show_only_while_the_card_has_focus() {
             preedit: "",
             focus: Target::Deny,
             details_open: false,
+            scroll: 0.0,
+            seen_end: false,
+            error: None,
             has_focus,
             window: (1300.0, 820.0),
         })
@@ -507,4 +556,91 @@ fn y_and_n_hints_show_only_while_the_card_has_focus() {
     assert!(on.contains("Allow once  Y") && on.contains("Don't allow  N") && on.contains("2 of 3"));
     assert!(!off.contains("Allow once  Y") && !off.contains("Don't allow  N"));
     assert!(off.contains("Click this card to take focus"));
+}
+
+#[test]
+fn the_lead_sentence_keeps_abbreviations_whole_and_the_card_shows_the_full_summary() {
+    assert_eq!(
+        lead("Send one key (e.g. Enter or ctrl+c) to a session. More text."),
+        "Send one key (e.g. Enter or ctrl+c) to a session"
+    );
+    assert_eq!(lead("Close a pane; its session stays"), "Close a pane");
+    assert_eq!(lead("Rename a tab."), "Rename a tab");
+    assert_eq!(lead("no stop here"), "no stop here");
+    // The words under "What changes" are the whole description, not its lead.
+    let mut r = review("high", Some("destroy"), None);
+    r["summary"] = json!("Close a pane; close_empty_workspace:true also closes its workspace");
+    let (_, laid) = laid_for(&approval(r), 1300.0, 820.0);
+    assert!(joined(&laid).contains("close_empty_workspace:true also closes its workspace"));
+}
+
+#[test]
+fn effects_that_type_run_or_destroy_show_their_exact_parameters_without_a_click() {
+    for effect in ["input", "execute", "destroy", "authority"] {
+        let mut r = review("high", Some(effect), None);
+        r["params"] = json!("{\"text\":\"rm -rf ~/work && git push --force\"}");
+        let (card, laid) = laid_for(&approval(r), 1300.0, 820.0);
+        assert!(card.facts().unwrap().exact_required(), "{effect}");
+        let all = joined(&laid);
+        assert!(
+            all.contains("rm -rf ~/work && git push --force"),
+            "{effect}: {all}"
+        );
+        assert!(
+            !laid.hits.iter().any(|h| h.target == Target::Details),
+            "no disclosure to open"
+        );
+        assert!(laid.allow, "everything is in view, so Allow is offered");
+    }
+    // A change that only moves Seyal's own state keeps the disclosure.
+    let (card, laid) = laid_for(
+        &approval(review("medium", Some("mutate"), None)),
+        1300.0,
+        820.0,
+    );
+    assert!(!card.facts().unwrap().exact_required());
+    assert!(laid.hits.iter().any(|h| h.target == Target::Details));
+    assert!(!joined(&laid).contains("params:"));
+}
+
+#[test]
+fn text_core_wrote_is_not_labelled_as_the_agents() {
+    let via = json!({"action": "schedule.approve", "params": {"id": "s1"}});
+    let mut r = review("high", Some("destroy"), Some(via));
+    r["unattended"] = json!({"kind": "schedule", "name": "n", "id": "s1", "every_ms": 3_600_000,
+        "remove_action": "schedule.remove"});
+    let mut request = approval(r);
+    request["agent"] = json!("");
+    request["title"] = json!("Approve unattended schedule n: pane.close");
+    request["detail"] = json!("digest abc123");
+    let (_, laid) = laid_for(&request, 1300.0, 900.0);
+    let all = texts(&laid);
+    let seyal = all
+        .iter()
+        .position(|t| t.starts_with("Details from Seyal"))
+        .expect("labelled");
+    assert!(all[seyal + 1].contains("digest abc123"));
+    assert!(
+        !all.iter().any(|t| t.starts_with("What the agent said")),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn how_to_stop_a_schedule_names_a_command_that_exists_and_no_screen_that_does_not() {
+    let u = Unattended {
+        kind: "schedule".into(),
+        id: "s7".into(),
+        name: "n".into(),
+        every_ms: Some(60_000),
+        at_ms: None,
+        events: vec![],
+        remove_action: "schedule.remove".into(),
+    };
+    let words = stop_words(&u);
+    assert!(
+        words.contains("seyal --ctl schedule.remove '{\"id\":\"s7\"}'"),
+        "{words}"
+    );
+    assert!(!words.contains("Settings"), "no screen for it exists");
 }

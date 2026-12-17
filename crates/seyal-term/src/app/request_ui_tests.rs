@@ -401,3 +401,144 @@ fn pick_multi_and_prompt_answer_with_ids_and_enforce_their_limits() {
     key(&mut app, NamedKey::Enter);
     assert_eq!(answer_of(&app, &prompt), json!("ab"));
 }
+
+#[test]
+fn core_refusing_a_typed_answer_is_shown_by_the_field_and_the_request_stays() {
+    let mut app = fresh();
+    let id = create(
+        &app,
+        json!({"kind":"prompt","title":"t","schema":{"type":"string","pattern":"^[a-z]+$"}}),
+    );
+    show(&mut app);
+    for c in "AB1".chars() {
+        ch(&mut app, &c.to_string());
+    }
+    key(&mut app, NamedKey::Enter);
+    assert_eq!(status(&app, &id), "pending");
+    let error = app
+        .card_error
+        .clone()
+        .expect("Core's refusal is kept for the card");
+    assert!(error.contains("pattern"), "{error}");
+    let request = app.eligible_request().cloned().unwrap();
+    let (_, laid) = app.lay_out_card(&request, 1300.0, 820.0);
+    let shown = laid.items.iter().any(
+        |i| matches!(i, super::request_layout::Item::Text { text, .. } if text.contains("pattern")),
+    );
+    assert!(shown, "the refusal is drawn");
+    assert_eq!(app.notices.recent().count(), 0, "not a pop-up");
+    // Typing again clears it.
+    key(&mut app, NamedKey::Backspace);
+    assert!(app.card_error.is_none());
+}
+
+#[test]
+fn page_keys_scroll_a_tall_card_and_allow_unlocks_only_at_the_end() {
+    let mut app = fresh();
+    app.viewport_size = (900, 420);
+    let id = approval(&app);
+    app.call("request.cancel", json!({"id": id}));
+    // A tall review: a plugin's hook list.
+    let detail = (0..60)
+        .map(|i| format!("hook {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    app.pending_requests = vec![
+        json!({"id":"big","kind":"approve","title":"t","detail":detail,
+        "review":{"version":1,"action":"pane.close","asked_by":{"kind":"unknown"},"targets":[],
+        "params":"{}","approve_via":null,"risk":"high","effect":"destroy","summary":"Close a pane",
+        "consequence":"c","flags":[]}}),
+    ];
+    app.open_attention(true);
+    app.attention_shown_at = long_ago();
+    let request = app.eligible_request().cloned().unwrap();
+    let (_, top) = app.lay_out_card(&request, 900.0, 420.0);
+    assert!(top.scroll_max > 0.0 && !top.allow);
+    // Y does nothing before the end has been read.
+    ch(&mut app, "y");
+    assert_eq!(app.pending_requests.len(), 1);
+    for _ in 0..60 {
+        key(&mut app, NamedKey::PageDown);
+    }
+    assert!(app.card_seen_end);
+    let (_, end) = app.lay_out_card(&request, 900.0, 420.0);
+    assert!(end.at_end && end.allow);
+    key(&mut app, NamedKey::PageUp);
+    let (_, up) = app.lay_out_card(&request, 900.0, 420.0);
+    assert!(up.allow && !up.at_end, "once seen, it stays unlocked");
+}
+
+#[test]
+fn the_card_and_the_paste_prompt_describe_every_control_to_a_screen_reader() {
+    let mut app = fresh();
+    app.call(
+        "request.create",
+        json!({"kind":"multi","title":"t","min":1,"max":2,
+               "options":[{"id":"a","label":"Alpha"},{"id":"b","label":"Beta"}]}),
+    );
+    app.reload_pending(false);
+    app.card_checked.insert(1);
+    let request = app.eligible_request().cloned().unwrap();
+    let (_, laid) = app.lay_out_card(&request, 1300.0, 820.0);
+    use super::request_layout::ControlKind::{Button, Check};
+    let checks: Vec<_> = laid.controls.iter().filter(|c| c.kind == Check).collect();
+    assert_eq!(checks.len(), 2);
+    assert!(!checks[0].checked && checks[1].checked && checks[1].label == "Beta");
+    let send = laid
+        .controls
+        .iter()
+        .find(|c| c.target == Target::Send)
+        .unwrap();
+    assert!(send.kind == Button && send.enabled && send.label == "Send 1 choice");
+    assert!(laid.controls.iter().any(|c| c.target == Target::NotNow));
+    // A schedule's Allow carries its real label.
+    let mut app = fresh();
+    app.call(
+        "schedule.add",
+        json!({"name":"n","action":"layout.get","params":{},"every_ms":60_000}),
+    );
+    app.reload_pending(false);
+    if let Some(request) = app.eligible_request().cloned() {
+        let (_, laid) = app.lay_out_card(&request, 1300.0, 900.0);
+        if let Some(allow) = laid.controls.iter().find(|c| c.target == Target::Allow) {
+            assert_eq!(allow.label, "Allow schedule");
+        }
+    }
+}
+
+#[test]
+fn a_request_announcement_survives_terminal_output() {
+    let mut app = fresh();
+    app.fail("not_found", "no such pane");
+    assert!(app.announcement_now().starts_with("Error."));
+    // Terminal output replaces the throttled slot; the status still says the error.
+    app.last_announcement = "$ ls".into();
+    assert!(app.announcement_now().starts_with("Error."));
+    app.priority_announcement = Some(("old".into(), Instant::now() - Duration::from_secs(60)));
+    assert_eq!(app.announcement_now(), "$ ls", "a stale one gives way");
+}
+
+#[test]
+fn toasts_off_silences_system_notifications_from_the_window_too() {
+    let mut app = fresh();
+    app.window_focused = false;
+    app.toast_mode = notices::Mode::Important;
+    assert!(app.system_notification_wanted(Some("working"), "blocked"));
+    app.toast_mode = notices::Mode::Off;
+    assert!(!app.system_notification_wanted(Some("working"), "blocked"));
+}
+
+#[test]
+fn another_overlay_replacing_a_paste_prompt_cancels_it() {
+    let mut app = fresh();
+    app.pending_paste = Some(("s1".into(), "echo a\necho b\n".into()));
+    app.paste_summary = Some(super::paste_card::summarize(
+        "echo a\necho b\n",
+        &[],
+        "pane",
+    ));
+    app.set_overlay(Overlay::Paste);
+    // Cmd+Shift+A and the like replace the overlay; a later Y must not paste.
+    app.set_overlay(Overlay::Attention);
+    assert!(app.pending_paste.is_none() && app.paste_summary.is_none());
+}

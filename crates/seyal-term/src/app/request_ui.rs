@@ -64,6 +64,9 @@ impl App {
             preedit: &self.preedit,
             focus: self.card_focus,
             details_open: self.card_details,
+            scroll: self.card_scroll,
+            seen_end: self.card_seen_end,
+            error: self.card_error.as_deref(),
             has_focus: self.attention_focused,
             window: (w, h),
         });
@@ -78,10 +81,21 @@ impl App {
         }
     }
 
+    /// Announces something a person must hear (a request, an error, a paste prompt). It has its
+    /// own slot: terminal output, which feeds the throttled one, cannot replace it.
     pub(super) fn announce(&mut self, text: String) {
-        self.last_announcement = text;
+        self.last_announcement = text.clone();
+        self.priority_announcement = Some((text, Instant::now()));
         self.pending_announcement = None;
         self.last_announcement_at = Instant::now();
+    }
+
+    /// What the status node says now: a recent priority announcement, else the latest line.
+    pub(super) fn announcement_now(&self) -> &str {
+        match &self.priority_announcement {
+            Some((text, at)) if at.elapsed() < Duration::from_secs(15) => text,
+            _ => &self.last_announcement,
+        }
     }
 
     /// A request is first in line and nothing is open: show it, unless toasts are off (then it
@@ -142,6 +156,12 @@ impl App {
     fn answer_with(&mut self, id: &str, method: &str, params: Value) {
         match self.rt.call(method, params) {
             Ok(_) => self.drop_request(id),
+            // Core refused what was typed (a pattern it applies, a limit): say so by the field
+            // and keep the request, instead of a notice that leaves the card unchanged.
+            Err(error) if error.code == "invalid_params" && method == "request.answer" => {
+                self.card_error = Some(error.message.clone());
+                self.announce(format!("Answer refused. {}", error.message));
+            }
             Err(error) => {
                 let (text, detail) = notices::failure(method, &error.code, &error.message);
                 self.notify_error(&text, detail);
@@ -252,6 +272,14 @@ impl App {
             WinitKey::Named(NamedKey::Tab) => step(self, !self.modifiers.shift_key()),
             WinitKey::Named(NamedKey::ArrowLeft) if !typing => step(self, false),
             WinitKey::Named(NamedKey::ArrowRight) if !typing => step(self, true),
+            WinitKey::Named(NamedKey::PageDown) => self.scroll_card(laid.panel[3] * 0.6),
+            WinitKey::Named(NamedKey::PageUp) => self.scroll_card(-laid.panel[3] * 0.6),
+            WinitKey::Named(NamedKey::ArrowDown) if matches!(card.kind, Kind::Approve(_)) => {
+                self.scroll_card(40.0);
+            }
+            WinitKey::Named(NamedKey::ArrowUp) if matches!(card.kind, Kind::Approve(_)) => {
+                self.scroll_card(-40.0);
+            }
             WinitKey::Named(NamedKey::ArrowDown) if !typing => {
                 self.selected = (self.selected + 1).min(card.items.len().saturating_sub(1));
             }
@@ -272,9 +300,11 @@ impl App {
             }
             WinitKey::Named(NamedKey::Backspace) if typing => {
                 self.attention_query.pop();
+                self.card_error = None;
             }
             WinitKey::Character(text) if typing && !leader => {
                 self.attention_query.push_str(text);
+                self.card_error = None;
             }
             WinitKey::Character(text) if matches!(card.kind, Kind::Approve(_)) => {
                 // Y and N answer only a card that was drawn whole for the half second.
@@ -327,6 +357,74 @@ impl App {
 }
 
 impl App {
+    /// A screen reader pressing control number `index` of the card (or of the paste prompt).
+    pub(super) fn accessible_card_click(&mut self, index: usize) {
+        let [_, _, w, h] = self.geometry().viewport;
+        if self.overlay == Overlay::Paste {
+            let Some(summary) = &self.paste_summary else {
+                return;
+            };
+            let laid = super::paste_card::lay_out(summary, self.paste_focus, (w, h));
+            match laid
+                .controls
+                .get(index)
+                .filter(|c| c.enabled)
+                .map(|c| c.target)
+            {
+                Some(Target::Send) => self.paste_finish(true),
+                Some(Target::NotNow) => self.paste_finish(false),
+                _ => {}
+            }
+        } else if let Some(request) = self.eligible_request().cloned() {
+            let (_, laid) = self.lay_out_card(&request, w, h);
+            if let Some(target) = laid
+                .controls
+                .get(index)
+                .filter(|c| c.enabled)
+                .map(|c| c.target)
+                && target != Target::Panel
+            {
+                self.attention_focused = true;
+                self.activate_card(target, &request, &laid, false);
+            }
+        }
+        self.force_dirty = true;
+        self.sync();
+    }
+
+    /// Whether `point` is over the card in front.
+    pub(super) fn card_contains(&self, point: Point) -> bool {
+        let Some(request) = self.eligible_request() else {
+            return false;
+        };
+        let [_, _, w, h] = self.geometry().viewport;
+        let (_, laid) = self.lay_out_card(request, w, h);
+        contains(laid.panel, point)
+    }
+
+    /// Scrolls the card body by `dy` logical pixels (when it is taller than the window), and
+    /// remembers once the end has been in view: Allow waits for that.
+    pub(super) fn scroll_card(&mut self, dy: f32) {
+        let [_, _, w, h] = self.geometry().viewport;
+        self.scroll_card_in(dy, w, h);
+    }
+
+    pub(super) fn scroll_card_in(&mut self, dy: f32, w: f32, h: f32) {
+        let Some(request) = self.eligible_request().cloned() else {
+            return;
+        };
+        let (_, laid) = self.lay_out_card(&request, w, h);
+        if laid.scroll_max <= 0.0 {
+            return;
+        }
+        self.card_scroll = (laid.scroll + dy).clamp(0.0, laid.scroll_max);
+        let (_, again) = self.lay_out_card(&request, w, h);
+        if again.at_end {
+            self.card_seen_end = true;
+        }
+        self.force_dirty = true;
+    }
+
     /// The pop-ups to draw now, laid out in the workspace.
     pub(super) fn popup_layout(&self) -> Vec<notices::Popup> {
         let shown = self.notices.popups(self.toast_mode, Instant::now());

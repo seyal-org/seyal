@@ -650,6 +650,7 @@ enum WheelDestination {
     Terminal(String),
     Sidebar,
     RightPanel,
+    Card,
 }
 
 #[derive(Default)]
@@ -736,6 +737,18 @@ impl App {
         }
         let point = self.logical_pointer();
         let geometry = self.geometry();
+        if self.overlay == Overlay::Attention && self.card_contains(point) {
+            let lines = self.wheel_remainder.accumulate(
+                &WheelDestination::Card,
+                self.modifiers,
+                delta,
+                self.cell.1,
+            );
+            if lines != 0 {
+                self.scroll_card(-(lines as f32) * 20.0);
+            }
+            return;
+        }
         let (target, (x, y)) = if geometry
             .left_panel
             .is_some_and(|rect| contains(rect, point))

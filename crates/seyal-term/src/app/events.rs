@@ -226,6 +226,34 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
+                        && matches!(self.overlay, Overlay::Attention | Overlay::Paste)
+                        && let Some(index) = request
+                            .target_node
+                            .0
+                            .checked_sub(accessibility::A11Y_CARD)
+                            .filter(|i| *i < 4096) =>
+                {
+                    self.accessible_card_click(index as usize);
+                }
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
+                        && let Some(index) = request
+                            .target_node
+                            .0
+                            .checked_sub(accessibility::A11Y_POPUPS + 1)
+                            .filter(|i| *i < 8) =>
+                {
+                    let popups = self.popup_layout();
+                    if let Some(popup) = popups.get(index as usize) {
+                        self.notices.dismiss_popup(popup.id);
+                        self.force_dirty = true;
+                        self.sync();
+                    }
+                }
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
                         && request.action == Action::ShowContextMenu
                         && let Some(target) = self
                             .accessibility_ids
@@ -315,10 +343,12 @@ impl ApplicationHandler<UserEvent> for App {
                             .is_some_and(|kind| kind.starts_with("agent."))
                     })
                 }) {
-                    self.last_announcement = format!(
-                        "Agent state: {}",
-                        event["kind"].as_str().unwrap_or("changed")
-                    );
+                    let who = event["agent"].as_str().filter(|n| !n.is_empty());
+                    self.last_announcement = match (who, event["state"].as_str()) {
+                        (Some(who), Some(state)) => format!("Agent {who} is now {state}."),
+                        (Some(who), None) => format!("Agent {who} changed."),
+                        _ => "An agent changed state.".to_owned(),
+                    };
                     self.pending_announcement = None;
                     self.last_announcement_at = Instant::now();
                 }
@@ -714,7 +744,7 @@ impl ApplicationHandler<UserEvent> for App {
             let next = if self.overlay == Overlay::Attention
                 && self
                     .eligible_request()
-                    .is_some_and(|r| r["expires_in_ms"].is_u64())
+                    .is_some_and(|r| request_card::Card::from_request(r).shows_countdown())
             {
                 self.force_dirty = true;
                 next.min(now + Duration::from_secs(1))
