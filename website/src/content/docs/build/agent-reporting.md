@@ -7,15 +7,18 @@ An agent can report its state from inside a Seyal-managed terminal. Use the pane
 
 ## Report state from a pane
 
-Seyal can provide `SEYAL_CLI` in a pane when a compatible executable is available. Invoke it from the agent's lifecycle handler. For example, when a prompt begins:
+In release 2026.12.16 every agent that Seyal starts gets environment variables including `SEYAL_AGENT_NAME`, `SEYAL_AGENT_TOKEN` and `SEYAL_AGENT_REPORT`. Append one JSON line per change to the report file:
 
 ```sh
-if [ -n "${SEYAL_CLI:-}" ]; then
-  "$SEYAL_CLI" agent report working
-fi
+printf '{"token":"%s","seq":%s,"state":"%s","message":"%s"}\n' \
+  "$SEYAL_AGENT_TOKEN" 1 working "writing the change" >> "$SEYAL_AGENT_REPORT"
 ```
 
-Report `blocked` when you require input or approval, `done` when the work finishes, and `idle` when the agent is ready for another prompt. Keep the environment supplied to your process intact when invoking the reporter. Treat pane tokens as credentials and keep them out of logs.
+Use a rising `seq`. Report `blocked` when you need input or approval, `done` when the work finishes, and `idle` when ready for another prompt. The token identifies your agent only, so never print or log it. A runnable example is [Run two agents side by side](/agents/side-by-side/).
+
+`SEYAL_CLI` is **not** set in this release, so an example that depends on it does nothing. Without the file channel you can still call `seyal --ctl agent.report '{"agent":"NAME","state":"working"}'` from the same machine.
+
+Seyal shows what it observes as well as what you report. A question still visible on screen keeps the pane marked as needing the user until the screen changes.
 
 ## Verify in the user interface
 

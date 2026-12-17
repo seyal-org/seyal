@@ -366,6 +366,7 @@ def runtime_checks(box: Sandbox, release: str, docs: Path | None, window: bool) 
         check("docs: every replayable documented command succeeds", not failed and ran > 0, f"{ran} run; " + "; ".join(failed))
         worktree_guide_checks(box)
         ssh_guide_checks(box)
+        agent_guide_checks(box)
 
 
 def worktree_guide_checks(box: Sandbox) -> None:
@@ -435,6 +436,42 @@ def ssh_guide_checks(box: Sandbox) -> None:
         box.call("host.remove", {"host_id": "h1"})
     except (RuntimeError, KeyError, OSError, subprocess.SubprocessError) as error:
         check("guide: the saved-host walkthrough runs", False, str(error)[:200])
+
+
+def agent_guide_checks(box: Sandbox) -> None:
+    """Replays agents/side-by-side.md with a fixture agent (a shell script, not a provider)."""
+    script = box.home / "fake-agent.sh"
+    script.write_text(
+        "#!/bin/sh\nseq=0\n"
+        "report() { seq=$((seq+1)); printf '{\"token\":\"%s\",\"seq\":%s,\"state\":\"%s\",\"message\":\"%s\"}\\n'"
+        ' "$SEYAL_AGENT_TOKEN" "$seq" "$1" "$2" >> "$SEYAL_AGENT_REPORT"; }\n'
+        'report working "writing the change"\nsleep 2\nreport blocked "needs your answer"\n'
+        "printf 'Apply the change? [y/n] '\nread answer\n"
+        "printf '\\033[2J\\033[H\\nApplied (%s)\\n' \"$answer\"\n"
+        'report done "finished: $answer"\nsleep 60\n'
+    )
+    script.chmod(0o755)
+    try:
+        started = box.call("agent.start", {"name": "implement", "argv": [str(script)], "cwd": str(box.home)})
+        session = started["session"]
+        waited = box.call("agent.wait", {"agents": ["implement"], "until": ["blocked"], "timeout_ms": 15000})
+        check("guide: a reporting agent reaches blocked and agent.wait returns", waited.get("satisfied") is True)
+        box.call("session.send_text", {"session": session, "text": "y\n"})
+        waited = box.call("agent.wait", {"agents": ["implement"], "until": ["done"], "timeout_ms": 15000})
+        check("guide: after the answer and a cleared prompt the agent reaches done", waited.get("satisfied") is True)
+        box.call("agent.start", {"name": "review", "argv": ["/bin/sleep", "30"], "cwd": str(box.home)})
+        moved = box.call("agent.handover", {"from": "implement", "to": "review", "task": "Review the new tests"})
+        check("guide: a handover is queued and excludes credentials",
+              moved.get("delivery") in ("queued", "delivered") and "credentials" in moved.get("excluded", []))
+        box.call("agent.attach", {"agent": "review", "holder": "me"})
+        refused = box.ctl("agent.prompt", json.dumps({"agent": "review", "text": "hello"}))
+        check("guide: automation is refused while a holder is attached",
+              refused.returncode != 0 and "taken_over" in refused.stdout + refused.stderr)
+        box.call("agent.release", {"agent": "review", "holder": "me"})
+        for name in ("implement", "review"):
+            box.ctl("agent.close", json.dumps({"agent": name}))
+    except (RuntimeError, KeyError, OSError, subprocess.SubprocessError) as error:
+        check("guide: the two-agent walkthrough runs", False, str(error)[:200])
 
 
 def ui_checks(box: Sandbox, app: Path) -> None:
