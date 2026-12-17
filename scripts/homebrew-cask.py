@@ -47,6 +47,7 @@ def main():
   desc "Native terminal and agent execution workspace"
   homepage "https://github.com/seyal-org/seyal"
 
+  depends_on macos: ">= :monterey"
   depends_on arch: :arm64
 
   app "Seyal.app"
