@@ -117,8 +117,8 @@ fn run_started(
     restore()?;
     let restored = settled(shared, wait, s);
     let trial = match found {
-        None => Trial::Invalid {
-            reason: format!("no change within {} ms", s.change_timeout.as_millis()),
+        None => Trial::Censored {
+            min_ms: s.change_timeout.as_millis() as f64,
         },
         Some(_) if before_post => Trial::Invalid {
             reason: "a frame changed before the stimulus was posted".to_string(),

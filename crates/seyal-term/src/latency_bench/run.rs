@@ -136,13 +136,13 @@ pub(crate) fn run(args: &RunArgs) -> io::Result<i32> {
     }
     fs::create_dir_all(state::root(&home))?;
     let seyal = fs::canonicalize(&args.seyal)?;
-    let mut bench = Bench::launch(&home, &seyal)?;
+    let mut bench = Bench::launch(&home, &seyal, &args.seyal_sha256)?;
     let recorded = state::write(
         &home,
         &State {
             pid: bench.pid(),
             seyal: seyal.to_string_lossy().into_owned(),
-            run_dir: bench.run_dir.clone(),
+            sha256: bench.sha256.clone(),
         },
     );
     let outcome = recorded.and_then(|()| measure(args, &mut bench, &permission_state));
@@ -310,7 +310,7 @@ fn measure(
         &calibration,
         Context {
             machine: machine::describe(refresh_hz(), None, permission_state.bundle_id.as_deref()),
-            parameters: parameters(args, &info, region),
+            parameters: parameters(args, &bench.sha256, &info, region),
             input_integrity: json!({
                 "ok": verification.ok && abort.is_none(), "expected": verification.expected,
                 "found": verification.found, "reason": verification.reason,
@@ -400,8 +400,9 @@ fn attribution(
     })
 }
 
-fn parameters(args: &RunArgs, info: &capture::WindowInfo, region: Rect) -> Value {
+fn parameters(args: &RunArgs, sha256: &str, info: &capture::WindowInfo, region: Rect) -> Value {
     json!({
+        "seyal_sha256": sha256, "seyal_commit": args.seyal_commit,
         "trials": args.trials, "calibration_trials": args.calibration, "seed": args.seed,
         "pixel_threshold": SETTINGS.pixel_threshold, "min_changed_pixels": SETTINGS.min_changed,
         "region": {"x": region.x, "y": region.y, "w": region.w, "h": region.h},

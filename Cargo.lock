@@ -2870,6 +2870,7 @@ dependencies = [
  "seyal-client",
  "seyal-core",
  "seyal-protocol",
+ "sha2",
  "swash",
  "ureq",
  "wgpu",

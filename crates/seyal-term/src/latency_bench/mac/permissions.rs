@@ -36,7 +36,8 @@ pub(crate) fn read() -> State {
 
 /// Whether the login session is locked, from the I/O registry (no permission needed).
 fn console_locked() -> bool {
-    std::process::Command::new("ioreg")
+    std::process::Command::new("/usr/sbin/ioreg")
+        .env_clear()
         .args(["-r", "-k", "IOConsoleLocked", "-d", "1"])
         .output()
         .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains("\"IOConsoleLocked\" = Yes"))

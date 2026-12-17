@@ -21,7 +21,7 @@ FIXTURE_BYTES = 200_000_000  # 200 MB decimal, NOT 200 MiB (209_715_200)
 QUICK_BYTES = 4_000_000      # default short-run PTY fixture
 PANE_SCALE = (1, 4, 16, 50)
 # Fields that must be equal for two results to be comparable.
-MATCH_KEYS = ("os", "arch", "cpu", "ncpu", "mem_bytes", "build_mode", "renderer_class", "mode", "fixture")
+MATCH_KEYS = ("os", "arch", "cpu", "ncpu", "mem_bytes", "build_mode", "renderer_class", "mode", "fixture", "refresh_hz")
 # Rows the harness cannot measure yet; recorded explicitly instead of omitted.
 UNSUPPORTED = {
     "input_to_visible_latency": "not run: needs the opt-in seyal-latency-bench helper (docs/perf-harness.md, Input-to-visible latency) and `run --only latency --latency-result result.json`; no number is recorded without that file",
@@ -555,36 +555,57 @@ LATENCY_SCHEMA = "seyal-latency/1"
 
 
 def latency_ingest(ctx):
-    """Row `input_to_visible_latency` from a `seyal-latency-bench run` result.json. Nothing is invented: a missing,
-    unreadable, foreign-schema or invalid file gives a failed row (never a number), and no file gives no row here
-    (cmd_run then records the unsupported/not-run row)."""
+    """Row `input_to_visible_latency` from a `seyal-latency-bench run` result.json. The headline numbers are the
+    helper's raw capture times (floor not subtracted); the floor-adjusted view rides along as extra fields. Nothing
+    is invented: a missing, unreadable, foreign-schema, invalid or wrongly-attributed file gives a failed row (never
+    a number), and no file gives no row here (cmd_run then records the unsupported/not-run row). The result must
+    name the SHA-256 of the binary it measured, and it must equal that of the binary this run reports (and the
+    commit, when the helper was told one)."""
     path = ctx.get("latency_result")
-    owner = "seyal-latency-bench (external window capture; floor-subtracted)"
+    owner = "seyal-latency-bench (external window capture; raw, floor reported separately)"
     if not path:
         return {}
+    fail = lambda why: {"input_to_visible_latency": failed(owner, why)}
     try:
         with open(path) as f:
             doc = json.load(f)
     except (OSError, ValueError) as e:
-        return {"input_to_visible_latency": failed(owner, f"{path}: unreadable: {e}")}
+        return fail(f"{path}: unreadable: {e}")
     if not isinstance(doc, dict) or doc.get("schema") != LATENCY_SCHEMA:
-        return {"input_to_visible_latency": failed(owner, f"{path}: not a {LATENCY_SCHEMA} result")}
+        return fail(f"{path}: not a {LATENCY_SCHEMA} result")
     if doc.get("status") != "ok":
-        return {"input_to_visible_latency": failed(owner, "helper reported invalid: " + "; ".join(map(str, doc.get("problems") or ["no reason given"])))}
+        return fail("helper reported invalid: " + "; ".join(map(str, doc.get("problems") or ["no reason given"])))
     ms = doc.get("latency_ms")
     floor = doc.get("floor_ms")
     ok_num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
     if not isinstance(ms, list) or not ms or not all(ok_num(v) and v >= 0 for v in ms) or not ok_num(floor):
-        return {"input_to_visible_latency": failed(owner, f"{path}: latency_ms or floor_ms missing or not numeric")}
+        return fail(f"{path}: latency_ms or floor_ms missing or not numeric")
+    params = doc.get("parameters") if isinstance(doc.get("parameters"), dict) else {}
+    measured = params.get("seyal_sha256")
+    exe = os.path.join(ctx["bin"], "seyal-term") if ctx.get("bin") else None
+    try:
+        import hashlib
+        have = hashlib.sha256(open(exe, "rb").read()).hexdigest() if exe else None
+    except OSError:
+        have = None
+    if not isinstance(measured, str) or not have:
+        return fail(f"{path}: cannot attribute the result to a binary (result hash {measured!r}, local {exe})")
+    if measured.lower() != have:
+        return fail(f"{path}: measured binary {measured[:12]} is not the binary of this run ({have[:12]})")
+    claimed = params.get("seyal_commit")
+    tree_commit = ctx.get("commit")
+    if claimed and tree_commit and not tree_commit.startswith(str(claimed).lower()):
+        return fail(f"{path}: result was taken for commit {str(claimed)[:12]}, this run is {tree_commit[:12]}")
     calib = doc.get("calibration") if isinstance(doc.get("calibration"), dict) else {}
     row = make_row("input_to_visible_latency", "ms", owner, ms,
-                   note=f"key post to first captured frame that shows the glyph, minus a measured capture floor of {floor:.2f} ms (calibration n={calib.get('n')}); capture timestamps, not photons")
+                   note=f"key post to first captured frame that shows the glyph, raw (floor {floor:.2f} ms measured separately, calibration n={calib.get('n')}; floor_adjusted_stats is the derived view); slow trials counted at their lower bound; capture timestamps, not photons")
     row["floor_ms"] = floor
+    row["floor_adjusted_stats"] = doc.get("floor_adjusted_stats")
     row["calibration"] = {k: calib.get(k) for k in ("n", "stats")}
     row["machine"] = doc.get("machine")
-    row["parameters"] = doc.get("parameters")
+    row["parameters"] = params
     row["seyal_trace"] = doc.get("seyal_trace")
-    row["raw_stats"] = doc.get("raw_stats")
+    row["censored_trials"] = doc.get("censored_trials") or []
     invalid = [x for x in (doc.get("invalid_trials") or []) if isinstance(x, dict)]
     if invalid:
         row["invalid_samples"] = invalid
@@ -618,7 +639,7 @@ def cmd_run(a):
     env = clean_env(priv)
     os.makedirs(env["HOME"]); os.makedirs(env["SEYAL_STATE_DIR"])
     ctx = {"bin": os.path.abspath(a.bin_dir) if a.bin_dir else os.path.join(tree, "target", "release"), "env": env, "samples": a.samples, "warmup": a.warmup, "pty_bytes": bytes_,
-           "panes": [int(x) for x in a.panes.split(",")], "slowdown": a.inject_slowdown, "gpu": None, "idle_s": a.idle_seconds, "settle_s": a.settle_seconds, "service_sessions": a.service_sessions, "service_scenarios": a.service_scenarios.split(","), "latency_result": a.latency_result}
+           "panes": [int(x) for x in a.panes.split(",")], "slowdown": a.inject_slowdown, "gpu": None, "idle_s": a.idle_seconds, "settle_s": a.settle_seconds, "service_sessions": a.service_sessions, "service_scenarios": a.service_scenarios.split(","), "latency_result": a.latency_result, "commit": sh(["git", "-C", tree, "rev-parse", "HEAD"])}
     fixture = fixture_identity(bytes_, a)
     results = {}
     try:
@@ -904,23 +925,29 @@ def selftest():
     check(fixture_identity(1, argparse.Namespace(**{**vars(ns), "settle_seconds": 1.0})) != f0, "settle duration is part of the fixture identity")
     check(any("malformed" in p for p in trace_of(ps, '{"t_us":9,"ev":"present"}', "garbage")["problems"]), "a complete but unparsable last line is a problem")
     check(any("dropped" in p for p in trace_of(ps, '{"t_us":9,"ev":"dropped_records","count":"x"}')["problems"]), "a bad drop count still counts as dropped, not a crash")
-    # input_to_visible_latency ingestion: real numbers only from a valid helper file
+    # input_to_visible_latency ingestion: real numbers only from a valid helper file about this very binary
+    import hashlib
     import tempfile as _tf
-    def latency_file(**over):
+    bindir = _tf.mkdtemp()
+    with open(os.path.join(bindir, "seyal-term"), "wb") as bf:
+        bf.write(b"fake seyal binary")
+    sha = hashlib.sha256(b"fake seyal binary").hexdigest()
+    def latency_file(params=None, **over):
         d = {"schema": LATENCY_SCHEMA, "status": "ok", "unit": "ms", "floor_ms": 8.0, "latency_ms": [10.0, 12.0, 11.0, 30.0],
-             "calibration": {"n": 40, "stats": {"p50": 8.0}}, "machine": {"cpu": "c", "refresh_hz": 120.0},
-             "invalid_trials": [{"trial": 3, "reason": "no change within 700 ms"}], "parameters": {"seed": 1}, "seyal_trace": None}
+             "floor_adjusted_stats": {"p50": 3.0}, "calibration": {"n": 40, "stats": {"p50": 8.0}}, "machine": {"cpu": "c", "refresh_hz": 120.0},
+             "invalid_trials": [{"trial": 3, "reason": "a frame changed before the stimulus was posted"}], "censored_trials": [{"trial": 1, "at_least_ms": 700.0}],
+             "parameters": {"seed": 1, "seyal_sha256": sha, **(params or {})}, "seyal_trace": None}
         d.update(over)
         f = _tf.NamedTemporaryFile("w", suffix=".json", delete=False)
         json.dump(d, f); f.close()
         return f.name
-    def ingest(path):
-        c = {"latency_result": path}
+    def ingest(path, commit="a" * 40):
+        c = {"latency_result": path, "bin": bindir, "commit": commit}
         return latency_ingest(c).get("input_to_visible_latency"), c
     good, c = ingest(latency_file())
-    check(good and good["status"] == "ok" and good["unit"] == "ms" and good["n"] == 4 and good["p50"] == 11.0 and good["p99"] == 30.0, "latency result becomes an ms row with percentiles")
-    check(good["floor_ms"] == 8.0 and good["calibration"]["n"] == 40 and good["machine"]["cpu"] == "c" and c["refresh_hz"] == 120.0, "floor, calibration and machine metadata are carried")
-    check(good["invalid_samples"] == [{"trial": 3, "reason": "no change within 700 ms"}] and "INCOMPLETE" in good["note"], "invalid trials are listed with their reason")
+    check(good and good["status"] == "ok" and good["unit"] == "ms" and good["n"] == 4 and good["p50"] == 11.0 and good["p99"] == 30.0, "latency result becomes an ms row with percentiles of the RAW times")
+    check(good["floor_ms"] == 8.0 and good["floor_adjusted_stats"]["p50"] == 3.0 and good["calibration"]["n"] == 40 and good["machine"]["cpu"] == "c" and c["refresh_hz"] == 120.0, "floor, adjusted view, calibration and machine metadata are carried apart from the headline")
+    check(good["invalid_samples"][0]["reason"].startswith("a frame changed") and good["censored_trials"][0]["at_least_ms"] == 700.0 and "INCOMPLETE" in good["note"], "invalid and censored trials are listed")
     check(latency_ingest({"latency_result": None}) == {} and latency_ingest({}) == {}, "no file: no row from the ingester")
     check(UNSUPPORTED["input_to_visible_latency"].startswith("not run"), "absent file leaves a not-run row")
     for label, over in (("invalid helper status", {"status": "invalid", "problems": ["x"]}), ("missing floor", {"floor_ms": None}), ("empty latencies", {"latency_ms": []}),
@@ -928,10 +955,19 @@ def selftest():
         row, _ = ingest(latency_file(**over))
         check(row and row["status"] == "failed", f"{label} gives a failed row, not a number")
     check(ingest("/nonexistent/latency.json")[0]["status"] == "failed", "an unreadable file fails the row")
+    other = ingest(latency_file(params={"seyal_sha256": "b" * 64}))[0]
+    check(other["status"] == "failed" and "not the binary of this run" in other["reason"], "a result about a different binary is refused")
+    nohash = ingest(latency_file(params={"seyal_sha256": None}))[0]
+    check(nohash["status"] == "failed" and "cannot attribute" in nohash["reason"], "a result without a binary hash is refused")
+    wrongcommit = ingest(latency_file(params={"seyal_commit": "deadbee"}))[0]
+    check(wrongcommit["status"] == "failed" and "commit" in wrongcommit["reason"], "a result for another commit is refused")
+    check(ingest(latency_file(params={"seyal_commit": "aaaaaaa"}))[0]["status"] == "ok", "a matching commit prefix is accepted")
+    check("refresh_hz" in MATCH_KEYS, "refresh rate must match for results to compare")
     lb, lc = doc([1.0]), doc([1.0])
     lb["workloads"]["input_to_visible_latency"], lc["workloads"]["input_to_visible_latency"] = good, ingest(latency_file(latency_ms=[x * 1.5 for x in [10.0, 12.0, 11.0, 30.0]]))[0]
     cmp_rows = compare(lb, lc)[0]
-    check(any(r["metric"] == "input_to_visible_latency" and r["verdict"] == "investigate" for r in cmp_rows), "compare ingests latency rows and flags a 50% slowdown")
+    check(any(r["metric"] == "input_to_visible_latency" and r["verdict"] == "investigate" for r in cmp_rows), "compare ingests latency rows (raw times) and flags a 50% slowdown")
+    os.unlink(os.path.join(bindir, "seyal-term")); os.rmdir(bindir)
     if fails:
         print("selftest FAILED:\n  " + "\n  ".join(fails), file=sys.stderr)
         return 1

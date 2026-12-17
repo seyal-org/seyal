@@ -122,10 +122,15 @@ def strip_rust(text):
     return RUST_TOKEN.sub(lambda m: "\n" * m.group().count("\n"), text)
 
 
-def check_unsafe(root, allowlist, impl_ok=frozenset()):
+AUTO_TRAITS = ("Send", "Sync", "Unpin", "UnwindSafe", "RefUnwindSafe")
+
+
+def check_unsafe(root, allowlist, impl_ok=None):
     """Unsafe is allowed only as documented blocks in listed files (docs/rust-standards.md, Unsafe).
-    `unsafe impl` is also allowed in files listed with the `+impl` marker (an Objective-C protocol
-    conformance declared with objc2's `define_class!` has no other spelling)."""
+    `impl_ok` maps a file to the one type for which `unsafe impl <Protocol> for <Type>` is also
+    allowed there (an Objective-C protocol conformance declared with objc2's `define_class!` has no
+    other spelling). `unsafe impl` of Send, Sync and the other auto traits is never allowed."""
+    impl_ok = impl_ok or {}
     bad, seen = [], set()
     for d in SRC_DIRS:
         for f in sorted((root / d).rglob("*.rs")):
@@ -135,6 +140,10 @@ def check_unsafe(root, allowlist, impl_ok=frozenset()):
                 line = code.count("\n", 0, m.start()) + 1
                 if m.group(1) == "impl" and rel in impl_ok:
                     seen.add(rel)
+                    head = code[m.start():code.find("\n", m.start())]
+                    conf = re.match(r"unsafe\s+impl\s+(\w+)\s+for\s+(\w+)\b", head)
+                    if not conf or conf.group(2) != impl_ok[rel] or conf.group(1) in AUTO_TRAITS:
+                        bad.append(f"{rel}:{line}: 'unsafe impl' is allowed here only as `unsafe impl <Protocol> for {impl_ok[rel]}` (never an auto trait)")
                 elif m.group(1) in ("fn", "impl", "trait", "extern"):
                     bad.append(f"{rel}:{line}: 'unsafe {m.group(1)}' is outside the unsafe boundary (blocks only)")
                 else:
@@ -150,7 +159,8 @@ def check_unsafe(root, allowlist, impl_ok=frozenset()):
 def static_unsafe():
     lines = (ROOT / "scripts/unsafe-allowlist.txt").read_text().splitlines()
     entries = [l.split() for l in lines if l.strip() and not l.startswith("#")]
-    return check_unsafe(ROOT, {e[0] for e in entries}, {e[0] for e in entries if e[1:] == ["+impl"]})
+    impls = {e[0]: e[1][len("+impl:"):] for e in entries if e[1:] and e[1].startswith("+impl:")}
+    return check_unsafe(ROOT, {e[0] for e in entries}, impls)
 
 
 # --------------------------------------------------------------- exceptions
@@ -438,9 +448,16 @@ def self_test():
         expect("unsafe fn rejected", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}), "unsafe fn", results)
         src.write_text("unsafe impl Send for X {}\n")
         expect("unsafe impl rejected", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}), "unsafe impl", results)
-        results.append(("unsafe impl allowed in a +impl file", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}, {"crates/seyal-core/src/ffi.rs"}) == [], "unsafe impl in a +impl file"))
+        allow_sink = {"crates/seyal-core/src/ffi.rs": "Sink"}
+        src.write_text("unsafe impl SCStreamOutput for Sink {}\n")
+        results.append(("protocol impl for the named type passes", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}, allow_sink) == [], str(check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}, allow_sink))))
+        expect("the same impl in a file without the marker fails", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}), "unsafe impl", results)
+        src.write_text("unsafe impl Send for Sink {}\n")
+        expect("unsafe impl Send fails even where the marker applies", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}, allow_sink), "never an auto trait", results)
+        src.write_text("unsafe impl Proto for Other {}\n")
+        expect("unsafe impl for another type fails", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}, allow_sink), "only as", results)
         src.write_text("unsafe fn g() {}\n")
-        expect("unsafe fn still rejected in a +impl file", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}, {"crates/seyal-core/src/ffi.rs"}), "unsafe fn", results)
+        expect("unsafe fn still rejected where the marker applies", check_unsafe(t, {"crates/seyal-core/src/ffi.rs"}, allow_sink), "unsafe fn", results)
         src.write_text("fn f() {}\n")
         for crate in ("seyal-client", "seyal-protocol"):
             (t / "crates" / crate / "src/x.rs").write_text("fn f() {\n // SAFETY: none.\n unsafe { libc::getuid() };\n}\n")

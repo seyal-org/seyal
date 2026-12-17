@@ -21,8 +21,9 @@ use objc2::{
 use objc2_core_media::{CMSampleBuffer, CMTime, CMTimeFlags};
 use objc2_core_video::{
     CVPixelBuffer, CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow,
-    CVPixelBufferGetHeight, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress,
-    CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress, kCVReturnSuccess,
+    CVPixelBufferGetHeight, CVPixelBufferGetPixelFormatType, CVPixelBufferGetWidth,
+    CVPixelBufferIsPlanar, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags,
+    CVPixelBufferUnlockBaseAddress, kCVReturnSuccess,
 };
 use objc2_foundation::{NSError, NSObjectProtocol};
 use objc2_screen_capture_kit::{
@@ -199,6 +200,13 @@ impl<'a> Locked<'a> {
         let width = CVPixelBufferGetWidth(self.buffer);
         let height = CVPixelBufferGetHeight(self.buffer);
         let stride = CVPixelBufferGetBytesPerRow(self.buffer);
+        // Only packed 32-bit BGRA is read: anything else would be misinterpreted as colour data.
+        if CVPixelBufferGetPixelFormatType(self.buffer) != PIXEL_FORMAT_BGRA
+            || CVPixelBufferIsPlanar(self.buffer)
+            || stride < width.saturating_mul(4)
+        {
+            return None;
+        }
         let base = CVPixelBufferGetBaseAddress(self.buffer);
         if base.is_null() || height == 0 {
             return None;

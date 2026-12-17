@@ -22,6 +22,16 @@ latency-bench = [
     "dep:objc2-foundation",
     "dep:dispatch2",
     "dep:block2",
+    "dep:sha2",
+    # AppKit pieces only the helper needs (activation and the calibration window): enabled here,
+    # not on the always-on dependency, so default and service-only builds do not grow.
+    "objc2-app-kit/NSApplication",
+    "objc2-app-kit/NSResponder",
+    "objc2-app-kit/NSWindow",
+    "objc2-app-kit/NSRunningApplication",
+    "objc2-app-kit/NSColor",
+    "objc2-app-kit/NSGraphics",
+    "objc2-app-kit/libc",
 ]
 
 [dependencies]
@@ -52,7 +62,7 @@ ureq = { version = "3", default-features = false, features = ["native-tls-no-def
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSEvent", "NSScreen", "NSApplication", "NSResponder", "NSWindow", "NSRunningApplication", "NSColor", "NSGraphics", "libc"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSEvent", "NSScreen"] }
 # The latency helper only (feature `latency-bench`, macOS): window capture, key posting, focus.
 # Narrow feature sets keep the lock file growth to the bindings the helper calls.
 objc2-screen-capture-kit = { version = "0.3", optional = true, default-features = false, features = ["std", "SCShareableContent", "SCStream", "SCError", "block2", "dispatch2", "objc2-core-media", "objc2-core-graphics", "objc2-core-foundation", "libc"] }
@@ -63,6 +73,7 @@ objc2-application-services = { version = "0.3", optional = true, default-feature
 objc2-foundation = { version = "0.3", optional = true, default-features = false, features = ["std", "NSArray", "NSError", "NSString", "NSDate", "NSRunLoop"] }
 dispatch2 = { version = "0.3", optional = true, default-features = false, features = ["std", "objc2"] }
 block2 = { version = "0.6", optional = true }
+sha2 = { version = "0.10", optional = true }
 
 [[bin]]
 name = "seyal-latency-bench"

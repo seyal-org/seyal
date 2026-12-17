@@ -5,14 +5,17 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 
+/// Runs a system tool by absolute path with an empty environment (it would otherwise run under
+/// this helper's permissions with whatever PATH the caller chose).
 fn command_output(program: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(program).args(args).output().ok()?;
+    debug_assert!(program.starts_with('/'));
+    let out = Command::new(program).env_clear().args(args).output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (out.status.success() && !text.is_empty()).then_some(text)
 }
 
 fn sysctl(key: &str) -> Option<String> {
-    command_output("sysctl", &["-n", key])
+    command_output("/usr/sbin/sysctl", &["-n", key])
 }
 
 /// Hardware, OS and display facts; unknown values are `null`, never guessed.
@@ -23,7 +26,7 @@ pub(crate) fn describe(
 ) -> Value {
     json!({
         "os": "Darwin",
-        "os_version": command_output("sw_vers", &["-productVersion"]),
+        "os_version": command_output("/usr/bin/sw_vers", &["-productVersion"]),
         "arch": std::env::consts::ARCH,
         "cpu": sysctl("machdep.cpu.brand_string"),
         "model": sysctl("hw.model"),
@@ -32,7 +35,7 @@ pub(crate) fn describe(
         "refresh_hz": refresh_hz,
         "backing_scale": scale,
         "helper": {"name": "seyal-latency-bench", "version": env!("CARGO_PKG_VERSION"), "bundle_id": bundle_id},
-        "power": command_output("pmset", &["-g", "batt"]).and_then(|t| t.lines().next().map(str::to_string)),
+        "power": command_output("/usr/bin/pmset", &["-g", "batt"]).and_then(|t| t.lines().next().map(str::to_string)),
     })
 }
 
