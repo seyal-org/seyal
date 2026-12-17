@@ -578,3 +578,25 @@ fn a_plugin_approval_shows_every_line_or_is_not_approvable_in_the_window() {
     let (_, short) = app.lay_out_card(&request, 1200.0, 260.0);
     assert!(!short.reviewable && !short.allow);
 }
+
+/// More requests than one page holds: the badge and the centre's header show the same number.
+#[test]
+fn the_badge_and_the_centre_header_agree_with_more_than_a_page_of_requests() {
+    let rt = Runtime::new();
+    for i in 0..25 {
+        rt.call(
+            "request.create",
+            json!({"kind": "approve", "title": format!("r{i}"), "detail": "d"}),
+        )
+        .unwrap();
+    }
+    let mut app = App::with_runtime(None, rt);
+    app.refresh_pending();
+    assert_eq!(app.pending_total, 25);
+    let badge = app.attention_count();
+    assert!(badge >= 25, "{badge}");
+    assert_eq!(
+        crate::app::panels::bell_title(badge),
+        format!("Needs you · {badge}")
+    );
+}
