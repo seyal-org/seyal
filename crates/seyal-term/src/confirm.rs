@@ -37,6 +37,60 @@ pub(crate) struct Confirm {
     /// when nothing is running in what will close.
     pub remember: Option<&'static str>,
     pub dont_ask: bool,
+    /// What `confirm` is set to when accepted: `true`, or the word Core asks for. `None` for an
+    /// action that has no confirm parameter (it carries its own flag in `params`).
+    pub confirm_value: Option<Value>,
+    /// The plain-language body of a card built from the registry (see `confirm_generic`).
+    pub rich: Option<Rich>,
+}
+
+/// The body of a card built from the registry: lead, every parameter, a warning, and the word to
+/// type when the loss cannot be undone and cannot be recreated.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Rich {
+    pub lead: String,
+    pub rows: Vec<(String, String)>,
+    pub note: Option<String>,
+    pub typed: Option<Typed>,
+}
+
+/// Typed confirmation: the exact word shown, and what has been typed so far.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Typed {
+    pub word: String,
+    pub input: String,
+    pub prompt: String,
+}
+
+impl Rich {
+    /// A plain list of names (no values): shown in two columns and never cut short, because
+    /// the person must see everything the action touches.
+    pub(crate) fn list_only(&self) -> bool {
+        !self.rows.is_empty() && self.rows.iter().all(|(_, v)| v.is_empty())
+    }
+
+    /// How many lines the rows take.
+    pub(crate) fn row_lines(&self) -> usize {
+        if self.list_only() {
+            self.rows.len().div_ceil(2)
+        } else {
+            self.rows.len().min(MAX_ROWS + 1)
+        }
+    }
+}
+
+impl Typed {
+    pub(crate) fn new(word: &str, prompt: String) -> Self {
+        Self {
+            word: word.to_owned(),
+            input: String::new(),
+            prompt,
+        }
+    }
+
+    pub(crate) fn matches(&self) -> bool {
+        self.input == self.word
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,12 +108,49 @@ pub(crate) struct Layout {
     pub accept: UiRect,
     /// The "Don't ask again" box and its label.
     pub checkbox: UiRect,
+    /// The field the word is typed in (typed confirmation only).
+    pub input: UiRect,
 }
+
+/// Widest the card of a registry-derived question gets.
+const RICH_WIDTH: f32 = 560.0;
+/// Most rows listed; more are summarised on the last line, never silently dropped.
+pub(crate) const MAX_ROWS: usize = 10;
+/// Most lines of the warning box.
+pub(crate) const MAX_NOTE_LINES: usize = 7;
 
 impl Layout {
     pub(crate) fn new(width: f32, height: f32, label: &str) -> Self {
-        let w = (width - 2.0 * MARGIN).clamp(0.0, WIDTH);
-        let h = (height - 2.0 * MARGIN).clamp(0.0, CONTENT_HEIGHT + 2.0 * PAD);
+        Self::sized(width, height, label, WIDTH, CONTENT_HEIGHT, 0.0)
+    }
+
+    /// The layout of a card: the small one, or the taller one of a registry-derived question.
+    pub(crate) fn of(card: &Confirm, width: f32, height: f32) -> Self {
+        match &card.rich {
+            None => Self::new(width, height, &card.label),
+            Some(rich) => {
+                let rows = rich.row_lines() as f32;
+                let note = rich.note.as_ref().map_or(0.0, |n| {
+                    n.lines().count().min(MAX_NOTE_LINES) as f32 * 20.0 + 30.0
+                });
+                let typed = if rich.typed.is_some() { 96.0 } else { 0.0 };
+                let content = 34.0 + 30.0 + rows * 26.0 + note + typed + 52.0;
+                // The input sits above the buttons; its height is part of `typed`.
+                Self::sized(width, height, &card.label, RICH_WIDTH, content, typed)
+            }
+        }
+    }
+
+    fn sized(
+        width: f32,
+        height: f32,
+        label: &str,
+        preferred: f32,
+        content: f32,
+        typed: f32,
+    ) -> Self {
+        let w = (width - 2.0 * MARGIN).clamp(0.0, preferred);
+        let h = (height - 2.0 * MARGIN).clamp(0.0, content + 2.0 * PAD);
         let panel = [(width - w) * 0.5, (height - h) * 0.5, w, h];
         let row_y = panel[1] + panel[3] - PAD - BUTTON_HEIGHT;
         let accept_w = (label.chars().count() as f32 * 8.0 + 32.0).clamp(96.0, 220.0);
@@ -78,11 +169,19 @@ impl Layout {
             180.0_f32.min(panel[2] - 2.0 * PAD),
             20.0,
         ];
+        let input = [
+            // Under the prompt text, which starts at the card's 20 px margin plus the marker.
+            panel[0] + 52.0,
+            row_y - typed + 26.0,
+            (panel[2] - 72.0).clamp(0.0, 300.0),
+            36.0,
+        ];
         Self {
             panel,
             cancel,
             accept,
             checkbox,
+            input,
         }
     }
 
@@ -107,12 +206,67 @@ impl Layout {
 }
 
 impl Confirm {
+    /// The action button works: always, except while a word must be typed and does not match yet.
+    pub(crate) fn accept_enabled(&self) -> bool {
+        self.rich
+            .as_ref()
+            .and_then(|r| r.typed.as_ref())
+            .is_none_or(Typed::matches)
+    }
+
+    /// Adds text to the typed word (typing or paste): one line, no control characters.
+    pub(crate) fn type_text(&mut self, text: &str) {
+        if let Some(t) = self.rich.as_mut().and_then(|r| r.typed.as_mut()) {
+            let room = 64usize.saturating_sub(t.input.chars().count());
+            t.input.extend(
+                super::confirm_generic::clean(text)
+                    .chars()
+                    .filter(|c| !c.is_whitespace() || *c == ' ')
+                    .take(room),
+            );
+        }
+        self.follow_typed();
+    }
+
+    /// The button is the default as soon as the word matches (Tab or Esc still reach Cancel);
+    /// it stops being the default when the word stops matching.
+    fn follow_typed(&mut self) {
+        let matched = self.accept_enabled();
+        if let Some(typed) = self.rich.as_ref().and_then(|r| r.typed.as_ref()) {
+            self.focus = usize::from(typed.matches() && matched);
+        }
+    }
+
     pub(crate) fn key(&mut self, key: &WinitKey, shift: bool) -> Outcome {
+        if self.rich.as_ref().is_some_and(|r| r.typed.is_some()) {
+            match key {
+                WinitKey::Character(s) => {
+                    self.type_text(s);
+                    return Outcome::Pending;
+                }
+                // Enter does nothing until the word matches (Esc and Tab still reach Cancel).
+                WinitKey::Named(NamedKey::Enter) if !self.accept_enabled() => {
+                    return Outcome::Pending;
+                }
+                WinitKey::Named(NamedKey::Backspace) => {
+                    if let Some(t) = self.rich.as_mut().and_then(|r| r.typed.as_mut()) {
+                        t.input.pop();
+                    }
+                    self.follow_typed();
+                    return Outcome::Pending;
+                }
+                _ => {}
+            }
+        }
         match key {
             WinitKey::Named(NamedKey::Escape) => Outcome::Cancel,
             WinitKey::Named(NamedKey::Enter) => {
                 if self.focus == 1 {
-                    Outcome::Accept
+                    if self.accept_enabled() {
+                        Outcome::Accept
+                    } else {
+                        Outcome::Pending
+                    }
                 } else {
                     Outcome::Cancel
                 }
@@ -129,7 +283,12 @@ impl Confirm {
                 | NamedKey::ArrowDown,
             ) => {
                 let _ = shift; // two buttons: either direction lands on the other one
-                self.focus = 1 - self.focus;
+                // A disabled action cannot be reached by keyboard until the word matches.
+                self.focus = if self.focus == 0 && self.accept_enabled() {
+                    1
+                } else {
+                    0
+                };
                 Outcome::Pending
             }
             _ => Outcome::Pending,
@@ -139,7 +298,11 @@ impl Confirm {
     /// The parameters to run the action with: the question's own, plus `confirm: true`.
     pub(crate) fn accepted_params(&self) -> Value {
         let mut params = self.params.clone();
-        params["confirm"] = json!(true);
+        if let Some(value) = &self.confirm_value {
+            params["confirm"] = value.clone();
+        } else if !params.is_object() {
+            params = json!({});
+        }
         params
     }
 }
@@ -147,6 +310,22 @@ impl Confirm {
 /// What the card says for an action, from the layout model. `running` names the program in front
 /// of a session, if one is running there (not the shell itself).
 pub(crate) fn describe(
+    action: &str,
+    params: &Value,
+    layout: &Value,
+    running: &dyn Fn(&str) -> Option<String>,
+    impact: &dyn Fn(&Value) -> Option<Value>,
+) -> Confirm {
+    // Names come from folders, titles and programs: nothing that reorders or hides text is shown.
+    let mut card = describe_raw(action, params, layout, running, impact);
+    let clean = super::confirm_generic::clean;
+    card.subject = clean(&card.subject);
+    card.detail = clean(&card.detail);
+    card.agents = card.agents.map(|a| clean(&a));
+    card
+}
+
+fn describe_raw(
     action: &str,
     params: &Value,
     layout: &Value,
@@ -381,6 +560,8 @@ pub(crate) fn describe(
         focus: 0,
         remember: remember.filter(|_| agents_none && no_program),
         dont_ask: false,
+        confirm_value: Some(json!(true)),
+        rich: None,
     }
 }
 

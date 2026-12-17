@@ -186,8 +186,8 @@ impl PaneRow {
 
 /// Keeps printable text only: what a terminal wrote may not carry controls into a label.
 pub(super) fn plain(text: &str, max: usize) -> String {
-    text.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+    crate::app::text_safe::clean(text)
+        .chars()
         .take(max)
         .collect()
 }

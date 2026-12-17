@@ -199,10 +199,7 @@ impl Out<'_> {
         {
             scene.text(UiText {
                 rect,
-                text: s
-                    .chars()
-                    .map(|c| if c.is_control() { ' ' } else { c })
-                    .collect(),
+                text: crate::app::text_safe::clean(s),
                 color,
                 size,
                 weight: bold,

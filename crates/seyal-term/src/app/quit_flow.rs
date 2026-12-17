@@ -173,21 +173,37 @@ impl App {
             }
             quit::Outcome::Stop => {
                 // Read again: a request or an agent that needs you may have arrived while the
-                // dialog was open. Then it is shown first and nothing is stopped.
-                if let Some(shown) = self
-                    .quit
-                    .as_ref()
-                    .map(|d| (d.verb, d.waiting, d.working, d.pending))
-                    && let Ok(running) = self.rt.call("session.running", json!({}))
-                {
+                // dialog was open. Then it is shown first and nothing is stopped. If the
+                // state cannot be read, nothing is stopped either.
+                if let Some(shown) = self.quit.clone() {
+                    let Some(running) = self.read_running() else {
+                        self.result = Some((
+                            "Could not check what is running, so nothing was stopped".into(),
+                            Instant::now(),
+                        ));
+                        self.force_dirty = true;
+                        self.sync();
+                        return;
+                    };
                     self.refresh_layout();
                     let requests = self
                         .rt
                         .call("attention.list", json!({}))
                         .unwrap_or_default();
-                    let mut fresh = quit::describe(shown.0, &running, &self.last_layout, &requests);
-                    if fresh.waiting > shown.1 || fresh.working > shown.2 || fresh.pending > shown.3
-                    {
+                    let mut fresh =
+                        quit::describe(shown.verb, &running, &self.last_layout, &requests);
+                    // Only something not shown before reopens the dialog: a new request, or an
+                    // agent that needs you and was not in the list (not one that finished).
+                    let changed = fresh.pending > shown.pending
+                        || fresh
+                            .request_ids
+                            .iter()
+                            .any(|id| !shown.request_ids.contains(id))
+                        || fresh
+                            .attention_ids
+                            .iter()
+                            .any(|id| !shown.attention_ids.contains(id));
+                    if changed {
                         fresh.focus = quit::Focus::Cancel;
                         self.quit = Some(fresh);
                         self.force_dirty = true;
@@ -210,6 +226,15 @@ impl App {
         }
         self.force_dirty = true;
         self.sync();
+    }
+
+    /// What runs now, or nothing when it cannot be read (the tests can make it fail).
+    fn read_running(&self) -> Option<Value> {
+        #[cfg(test)]
+        if self.fail_running_read {
+            return None;
+        }
+        self.rt.call("session.running", json!({})).ok()
     }
 
     fn close_quit_dialog(&mut self) {

@@ -76,3 +76,46 @@ fn no_word_check_is_missing_from_the_table() {
     declared.sort();
     assert_eq!(found, declared, "update WORDS and the action's params");
 }
+
+/// The kinds of stored data `privacy.delete` declares are the kinds its handler accepts, so a
+/// client can list them from the schema and never from a list of its own.
+#[test]
+fn the_declared_kinds_of_data_are_the_kinds_the_handler_accepts() {
+    let rt = Runtime::new();
+    let schema = rt
+        .call("api.schema", json!({"action": "privacy.delete"}))
+        .unwrap();
+    let what = schema["methods"][0]["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["name"] == "what")
+        .expect("what");
+    let declared = what["type"].as_str().unwrap();
+    let kinds: Vec<&str> = declared
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .split('|')
+        .collect();
+    assert_eq!(kinds.len(), 12, "{declared}");
+    for kind in &kinds {
+        let reply = rt.call(
+            "privacy.delete",
+            json!({"what": [kind], "confirm": "delete"}),
+        );
+        if let Err(e) = reply {
+            assert!(
+                !e.message.contains("cannot delete"),
+                "{kind} is declared but refused as unknown: {}",
+                e.message
+            );
+        }
+    }
+    let unknown = rt
+        .call(
+            "privacy.delete",
+            json!({"what": ["not-a-kind"], "confirm": "delete"}),
+        )
+        .unwrap_err();
+    assert!(unknown.message.contains("cannot delete"));
+}

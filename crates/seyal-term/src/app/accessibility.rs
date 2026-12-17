@@ -28,6 +28,8 @@ pub(super) struct AccessibleTab {
 }
 /// Node ids of the tab strip (below the pane id range, clear of the panels' ranges).
 const A11Y_TABS: u64 = 0x7000_C000;
+/// The lead, rows, warning and typed field of a confirmation card.
+const A11Y_CONFIRM_BODY: u64 = 0x7400_0000;
 const MAX_TABS: usize = 0x3fff;
 
 // The navigation list has its own range below the pane IDs (which start at 1 << 32).
@@ -53,25 +55,17 @@ pub(super) enum NavigationTarget {
 /// bidirectional, zero-width and other format characters become their code point `<U+XXXX>` (the
 /// convention of the approval popover), and the length is bounded.
 pub(super) fn safe_text(text: &str, max_chars: usize) -> String {
-    fn risky(c: char) -> bool {
-        c.is_control()
-            || matches!(c,
-                '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
-                | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-                | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
-                | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
-    }
     // Plain text of an allowed length (the usual case) is one scan and one copy.
-    if text.len() <= max_chars && !text.chars().any(risky) {
+    if text.len() <= max_chars && !super::text_safe::needs_clean(text) {
         return text.to_owned();
     }
     let mut out = String::with_capacity(text.len().min(max_chars.saturating_mul(4)));
-    for (n, c) in text.chars().enumerate() {
+    for (n, (c, bad)) in super::text_safe::flags(text).into_iter().enumerate() {
         if n >= max_chars {
             out.push('…');
             break;
         }
-        if risky(c) {
+        if bad {
             out.push_str(&format!("<U+{:04X}>", c as u32));
         } else {
             out.push(c);
@@ -516,23 +510,74 @@ pub(super) fn accessibility_tree(
             let accept_id = NodeId::from(9u64);
             let mut dialog = Node::new(Role::AlertDialog);
             dialog.set_label(safe_text(&card.title, 200));
-            dialog.set_description(safe_text(
-                &format!("{}. {}", card.subject, card.detail),
-                1000,
-            ));
-            dialog.set_children(vec![cancel_id, accept_id]);
+            let spoken = [card.subject.as_str(), card.detail.as_str()]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(". ");
+            dialog.set_description(safe_text(&spoken, 1000));
+            // What the card says, read in order: the lead, each row, the warning, the typed word.
+            let mut kids: Vec<NodeId> = vec![];
+            if let Some(rich) = &card.rich {
+                let mut push = |id: u64, role: Role, text: String, kids: &mut Vec<NodeId>| {
+                    let mut item = Node::new(role);
+                    item.set_label(safe_text(&text, 400));
+                    kids.push(NodeId::from(id));
+                    nodes.push((NodeId::from(id), item));
+                };
+                push(A11Y_CONFIRM_BODY, Role::Label, rich.lead.clone(), &mut kids);
+                for (i, (label, value)) in rich.rows.iter().enumerate().take(64) {
+                    let text = if value.is_empty() {
+                        label.clone()
+                    } else {
+                        format!("{label}: {value}")
+                    };
+                    push(
+                        A11Y_CONFIRM_BODY + 1 + i as u64,
+                        Role::ListItem,
+                        text,
+                        &mut kids,
+                    );
+                }
+                if let Some(note) = &rich.note {
+                    push(
+                        A11Y_CONFIRM_BODY + 100,
+                        Role::Label,
+                        format!("Warning. {}", note.replace('\n', ". ")),
+                        &mut kids,
+                    );
+                }
+                if let Some(typed) = &rich.typed {
+                    let id = NodeId::from(A11Y_CONFIRM_BODY + 101);
+                    let mut field = Node::new(Role::TextInput);
+                    field.set_label(safe_text(&typed.prompt, 200));
+                    field.set_value(safe_text(&typed.input, 100));
+                    kids.push(id);
+                    nodes.push((id, field));
+                }
+            }
+            kids.extend([cancel_id, accept_id]);
+            dialog.set_children(kids);
             let mut cancel = Node::new(Role::Button);
             cancel.set_label("Cancel");
             cancel.set_keyboard_shortcut("Escape");
             let mut accept = Node::new(Role::Button);
             accept.set_label(safe_text(&card.label, 100));
+            if !card.accept_enabled() {
+                accept.set_disabled();
+                accept.set_description("Turns on when the word matches");
+            }
             nodes.extend([
                 (dialog_id, dialog),
                 (cancel_id, cancel),
                 (accept_id, accept),
             ]);
             children.push(dialog_id);
-            focus = if card.focus == 0 {
+            let typing = card.rich.as_ref().is_some_and(|r| r.typed.is_some());
+            focus = if typing && !card.accept_enabled() {
+                // Keys go to the word field until the word matches.
+                NodeId::from(A11Y_CONFIRM_BODY + 101)
+            } else if card.focus == 0 {
                 cancel_id
             } else {
                 accept_id

@@ -379,6 +379,25 @@ impl App {
             self.request_pane_close(&pane);
             return;
         }
+        if name == "app.quit_all" {
+            self.pending_action = None;
+            self.param_fields.clear();
+            self.param_values.clear();
+            self.request_end_all();
+            return;
+        }
+        // Anything the card has no words for: the registry-derived question.
+        if !matches!(
+            name,
+            "pane.terminate"
+                | "pane.close_others"
+                | "tab.close"
+                | "tab.close_others"
+                | "workspace.close"
+        ) {
+            self.open_generic_confirm(name, params);
+            return;
+        }
         self.open_confirm_card(name, params);
     }
 
@@ -420,6 +439,21 @@ impl App {
         self.force_dirty = true;
     }
     pub(super) fn confirm_key(&mut self, key: &WinitKey) {
+        let paste = if cfg!(target_os = "macos") {
+            self.modifiers.super_key()
+        } else {
+            self.modifiers.control_key() && self.modifiers.shift_key()
+        };
+        if paste && matches!(key, WinitKey::Character(s) if s.eq_ignore_ascii_case("v")) {
+            self.confirm_paste_text();
+            self.sync();
+            return;
+        }
+        // A command chord (Cmd+letter, Ctrl+letter) never types its letter into the word field.
+        let chord = self.modifiers.super_key() || self.modifiers.control_key();
+        if chord && matches!(key, WinitKey::Character(_)) {
+            return;
+        }
         let outcome = self.confirm.as_mut().map_or(confirm::Outcome::Cancel, |c| {
             c.key(key, self.modifiers.shift_key())
         });
@@ -432,9 +466,9 @@ impl App {
     }
     /// The card's layout in logical pixels for the current window.
     pub(super) fn confirm_layout(&self) -> Option<confirm::Layout> {
-        let label = &self.confirm.as_ref()?.label;
+        let card = self.confirm.as_ref()?;
         let [_, _, w, h] = self.geometry().viewport;
-        Some(confirm::Layout::new(w, h, label))
+        Some(confirm::Layout::of(card, w, h))
     }
     /// A click on the card: a button runs, anywhere else does nothing.
     pub(super) fn confirm_click(&mut self) {
@@ -451,7 +485,15 @@ impl App {
         }
         match layout.and_then(|l| l.button_at(point)) {
             Some(0) => self.close_confirm(false),
-            Some(_) => self.close_confirm(true),
+            Some(_)
+                if self
+                    .confirm
+                    .as_ref()
+                    .is_some_and(confirm::Confirm::accept_enabled) =>
+            {
+                self.close_confirm(true)
+            }
+            Some(_) => {}
             None => {}
         }
         self.sync();
@@ -462,6 +504,8 @@ impl App {
         let button = self.confirm_layout().and_then(|l| l.button_at(point));
         if let (Some(button), Some(c)) = (button, self.confirm.as_mut())
             && c.focus != button
+            // A disabled button is never given the focus.
+            && (button == 0 || c.accept_enabled())
         {
             c.focus = button;
             self.force_dirty = true;
@@ -489,9 +533,21 @@ impl App {
         if field.name != "confirm" || field.optional {
             return false;
         }
-        let Some(name) = self.pending_action.take() else {
+        let Some(name) = self.pending_action.clone() else {
             return false;
         };
+        // A value only the person has is typed, not confirmed by a card.
+        let entry = self.action_entry(&name);
+        if confirm_generic::kind(entry.as_ref()) == confirm_generic::Kind::Value {
+            // Everything else is asked first; the value comes last.
+            if self.param_index + 1 < self.param_fields.len() {
+                let mut confirm = self.param_fields.remove(self.param_index);
+                confirm.hint = Some("the digest the preview showed".to_owned());
+                self.param_fields.push(confirm);
+            }
+            return false;
+        }
+        self.pending_action = None;
         let params = Value::Object(std::mem::take(&mut self.param_values));
         self.param_fields.clear();
         self.open_confirm(&name, params);

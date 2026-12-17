@@ -1,0 +1,110 @@
+[
+ {
+  "action": "workspace.rename",
+  "params": {
+   "workspace": "active",
+   "name": "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
+  }
+ },
+ {
+  "action": "tab.rename",
+  "params": {
+   "tab": "active",
+   "name": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 fam \u2764\ufe0f"
+  }
+ },
+ {
+  "action": "tab.create",
+  "params": {
+   "name": "\u0915\u094d\u200d\u0937 \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f",
+   "argv": [
+    "/bin/sh",
+    "-c",
+    "exec tail -f /dev/null"
+   ]
+  }
+ },
+ {
+  "action": "tab.create",
+  "params": {
+   "name": "release-notes",
+   "argv": [
+    "/bin/sh",
+    "-c",
+    "exec cat"
+   ]
+  }
+ },
+ {
+  "action": "pane.split",
+  "params": {
+   "dir": "right",
+   "argv": [
+    "/bin/sh",
+    "-c",
+    "exec sleep 600"
+   ]
+  }
+ },
+ {
+  "action": "pane.split",
+  "params": {
+   "dir": "down",
+   "argv": [
+    "/bin/sh",
+    "-c",
+    "exec yes > /dev/null"
+   ]
+  }
+ },
+ {
+  "action": "agent.start",
+  "params": {
+   "name": "builder",
+   "kind": "custom",
+   "argv": [
+    "/bin/sh",
+    "-c",
+    "exec sleep 600"
+   ]
+  }
+ },
+ {
+  "action": "agent.report",
+  "params": {
+   "agent": "builder",
+   "state": "working",
+   "message": "Running the test suite",
+   "seq": 1
+  }
+ },
+ {
+  "action": "agent.start",
+  "params": {
+   "name": "docs-bot",
+   "kind": "custom",
+   "argv": [
+    "/bin/sh",
+    "-c",
+    "exec sleep 600"
+   ]
+  }
+ },
+ {
+  "action": "agent.report",
+  "params": {
+   "agent": "docs-bot",
+   "state": "idle",
+   "seq": 1
+  }
+ },
+ {
+  "wait_ms": 400
+ },
+ {
+  "key": "CloseWindow"
+ },
+ {
+  "snapshot": "legit-names.png"
+ }
+]

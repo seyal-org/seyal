@@ -1,0 +1,110 @@
+[
+ {
+  "action": "workspace.rename",
+  "params": {
+   "workspace": "active",
+   "name": "ws\u202eevil\u200b\u2066x live"
+  }
+ },
+ {
+  "action": "tab.rename",
+  "params": {
+   "tab": "active",
+   "name": "tab\u202egnp.exe line2"
+  }
+ },
+ {
+  "action": "tab.create",
+  "params": {
+   "name": "te\u202ests\u2066",
+   "argv": [
+    "/bin/sh",
+    "-c",
+    "exec tail -f /dev/null"
+   ]
+  }
+ },
+ {
+  "action": "tab.create",
+  "params": {
+   "name": "release-notes\udb40\udc48\udb40\udc49\udb40\udc44\udb40\udc44\udb40\udc45\udb40\udc4e\udb40\udc7f",
+   "argv": [
+    "/bin/sh",
+    "-c",
+    "exec cat"
+   ]
+  }
+ },
+ {
+  "action": "pane.split",
+  "params": {
+   "dir": "right",
+   "argv": [
+    "/bin/sh",
+    "-c",
+    "exec sleep 600"
+   ]
+  }
+ },
+ {
+  "action": "pane.split",
+  "params": {
+   "dir": "down",
+   "argv": [
+    "/bin/sh",
+    "-c",
+    "exec yes > /dev/null"
+   ]
+  }
+ },
+ {
+  "action": "agent.start",
+  "params": {
+   "name": "builder",
+   "kind": "custom",
+   "argv": [
+    "/bin/sh",
+    "-c",
+    "exec sleep 600"
+   ]
+  }
+ },
+ {
+  "action": "agent.report",
+  "params": {
+   "agent": "builder",
+   "state": "working",
+   "message": "Running the test suite",
+   "seq": 1
+  }
+ },
+ {
+  "action": "agent.start",
+  "params": {
+   "name": "docs-bot",
+   "kind": "custom",
+   "argv": [
+    "/bin/sh",
+    "-c",
+    "exec sleep 600"
+   ]
+  }
+ },
+ {
+  "action": "agent.report",
+  "params": {
+   "agent": "docs-bot",
+   "state": "idle",
+   "seq": 1
+  }
+ },
+ {
+  "wait_ms": 400
+ },
+ {
+  "key": "CloseWindow"
+ },
+ {
+  "snapshot": "hostile-names.png"
+ }
+]

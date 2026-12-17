@@ -112,6 +112,10 @@ pub(crate) struct Dialog {
     pub waiting: usize,
     /// Requests waiting service-wide when the dialog was made.
     pub pending: usize,
+    /// The waiting requests (by id) shown when the dialog was made.
+    pub request_ids: Vec<String>,
+    /// The agents that were working, blocked or unreadable when the dialog was made.
+    pub attention_ids: Vec<String>,
     pub focus: Focus,
 }
 
@@ -252,10 +256,33 @@ pub(crate) fn needs_attention(running: &Value) -> bool {
     running["pending_requests"].as_u64().unwrap_or(0) > 0
         || running["items"].as_array().is_some_and(|items| {
             items.iter().any(|i| {
+                // No state at all is as unknown as the word "unknown".
                 i["kind"] == "agent"
-                    && matches!(i["state"].as_str(), Some("working" | "blocked" | "unknown"))
+                    && matches!(
+                        i["state"].as_str(),
+                        None | Some("working" | "blocked" | "unknown")
+                    )
             })
         })
+}
+
+/// The agents (by name) that need attention in a `session.running` answer.
+pub(crate) fn attention_ids(running: &Value) -> Vec<String> {
+    let mut ids: Vec<String> = running["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|i| {
+            i["kind"] == "agent"
+                && matches!(
+                    i["state"].as_str(),
+                    None | Some("working" | "blocked" | "unknown")
+                )
+        })
+        .map(|i| i["agent"].as_str().unwrap_or("").to_owned())
+        .collect();
+    ids.sort();
+    ids
 }
 
 /// How many things (agents and programs) run, from `session.running`.
@@ -308,7 +335,8 @@ pub(crate) fn describe(verb: Verb, running: &Value, layout: &Value, requests: &V
         let tab = item["tab"].as_str().unwrap_or("");
         if item["kind"] == "agent" {
             agents += 1;
-            let state = item["state"].as_str().unwrap_or("idle");
+            // No state at all is not "idle": nobody knows.
+            let state = item["state"].as_str().unwrap_or("unknown");
             let (rank, text, tone) = match state {
                 "blocked" => {
                     waiting += 1;
@@ -354,6 +382,15 @@ pub(crate) fn describe(verb: Verb, running: &Value, layout: &Value, requests: &V
             ));
         }
     }
+    // Every name here comes from a folder, a tab, a program or an agent's own request.
+    let clean = super::text_safe::clean;
+    for (_, row) in &mut rows {
+        row.label = clean(&row.label);
+        row.kind = row.kind.as_deref().map(clean);
+        row.place = clean(&row.place);
+        row.folder = clean(&row.folder);
+        row.note = row.note.as_deref().map(clean);
+    }
     rows.sort_by_key(|(rank, _)| *rank);
     let more = rows.len().saturating_sub(MAX_ROWS);
     rows.truncate(MAX_ROWS);
@@ -367,6 +404,14 @@ pub(crate) fn describe(verb: Verb, running: &Value, layout: &Value, requests: &V
         working,
         waiting,
         pending: running["pending_requests"].as_u64().unwrap_or(0) as usize,
+        request_ids: requests
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| r["type"] == "request")
+            .filter_map(|r| r["id"].as_str().map(str::to_owned))
+            .collect(),
+        attention_ids: attention_ids(running),
         focus: Focus::Keep,
     }
 }

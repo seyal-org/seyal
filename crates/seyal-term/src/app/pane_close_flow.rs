@@ -220,9 +220,11 @@ impl App {
             Outcome::Keep => self.strip = None,
             Outcome::Close => {
                 if let Some(strip) = self.strip.take() {
-                    self.pending_undo = Some((strip.toast.clone(), Instant::now()));
-                    self.launch_action("pane.close".into(), strip.params.clone());
-                    if self.proxy.is_none() {
+                    if strip.action == "pane.close" {
+                        self.pending_undo = strip.toast.clone().map(|t| (t, Instant::now()));
+                    }
+                    self.launch_action(strip.action.clone(), strip.params.clone());
+                    if self.proxy.is_none() && strip.action == "pane.close" {
                         self.finish_pane_close(true);
                     }
                 }

@@ -288,6 +288,24 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
+        } else if let Some(open) = step["open_confirm"].as_object() {
+            // The question an action asks, as the palette would reach it.
+            let action = open.get("action").and_then(Value::as_str).unwrap_or("");
+            let mut params = open.get("params").cloned().unwrap_or_else(|| json!({}));
+            if params["pane"] == "focused" {
+                params["pane"] = json!(app.focused);
+            }
+            app.open_confirm(action, params);
+        } else if let Some(text) = step["confirm_type"].as_str() {
+            if let Some(card) = app.confirm.as_mut() {
+                card.type_text(text);
+                app.force_dirty = true;
+            }
+        } else if let Some(refusal) = step["worktree_refused"].as_object() {
+            // Core's refusal to remove a worktree with changes, replayed to show the question.
+            app.worktree_retry = refusal.get("params").cloned();
+            let message = refusal.get("message").cloned().unwrap_or(Value::Null);
+            app.worktree_removed(&json!({"error":{"code":"git","message":message}}));
         } else if let Some(button) = step["confirm_click"].as_str() {
             // A mouse click on the middle of a button of the confirmation card.
             let layout = app.confirm_layout().ok_or("no confirmation card is open")?;

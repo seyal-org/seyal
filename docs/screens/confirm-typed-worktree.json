@@ -1,0 +1,44 @@
+[
+ {
+  "action": "workspace.rename",
+  "params": {
+   "workspace": "active",
+   "name": "seyal"
+  }
+ },
+ {
+  "action": "tab.rename",
+  "params": {
+   "tab": "active",
+   "name": "approved-ui"
+  }
+ },
+ {
+  "action": "pane.split",
+  "params": {
+   "dir": "right",
+   "argv": [
+    "/bin/sh",
+    "-i"
+   ]
+  }
+ },
+ {
+  "wait_ms": 300
+ },
+ {
+  "worktree_refused": {
+   "params": {
+    "repo": "/work",
+    "name": "api-fix"
+   },
+   "message": "worktree has uncommitted or untracked changes (pass force to remove the checkout):\n M src/panels.rs\n M src/palette.rs\n?? notes/todo.md"
+  }
+ },
+ {
+  "confirm_type": "api-fi"
+ },
+ {
+  "snapshot": "confirm-typed-worktree.png"
+ }
+]

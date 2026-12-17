@@ -33,6 +33,10 @@ mod compose;
 mod compose_tests;
 #[path = "confirm.rs"]
 mod confirm;
+#[path = "app/confirm_flow.rs"]
+mod confirm_flow;
+#[path = "confirm_generic.rs"]
+mod confirm_generic;
 #[path = "damage.rs"]
 mod damage;
 #[cfg(feature = "embedded")]
@@ -135,6 +139,8 @@ mod snapshot;
 mod snapshot_cli;
 #[path = "tabstrip.rs"]
 mod tabstrip;
+#[path = "text_safe.rs"]
+mod text_safe;
 #[cfg(test)]
 #[path = "app/ui_tests.rs"]
 mod ui_tests;
@@ -388,6 +394,10 @@ struct App {
     quit: Option<quit::Dialog>,
     /// The inline close question of one pane, while it is open.
     strip: Option<pane_close::Strip>,
+    /// The parameters of the last `worktree.remove` without force, to retry once it is confirmed.
+    worktree_retry: Option<Value>,
+    #[cfg(test)]
+    fail_running_read: bool,
     /// The undo notice after a pane closed, and the one waiting for its close to finish.
     undo_toast: Option<pane_close::UndoToast>,
     pending_undo: Option<(pane_close::Toast, Instant)>,
@@ -619,6 +629,9 @@ impl App {
             confirm: None,
             quit: None,
             strip: None,
+            worktree_retry: None,
+            #[cfg(test)]
+            fail_running_read: false,
             undo_toast: None,
             pending_undo: None,
             copy_sessions: Vec::new(),
@@ -744,8 +757,9 @@ impl App {
             self.start_update_check();
             return;
         }
+        self.note_worktree_remove(&name, &params);
         let Some(proxy) = self.proxy.clone() else {
-            let _ = self.rt.call(&name, params);
+            self.call_in_place(&name, params);
             return;
         };
         let rt = self.rt.clone();
@@ -1105,31 +1119,6 @@ impl App {
                 .dismissed_approvals
                 .contains(request["id"].as_str().unwrap_or(""))
         })
-    }
-    fn publish_window_state(&mut self) {
-        #[cfg(feature = "embedded")]
-        self.report_window_state();
-    }
-    #[cfg(feature = "embedded")]
-    fn report_window_state(&mut self) {
-        let state = windows::WindowState {
-            focused: self.window_focused,
-            session: self
-                .views
-                .iter()
-                .find(|view| view.pane == self.focused)
-                .map(|view| view.session.clone()),
-            gpu: self
-                .gpu
-                .as_ref()
-                .map(|g| diagnostics::gpu_json(&g.adapter_info, g.hardware_adapter)),
-        };
-        if let Some(link) = &mut self.link
-            && link.last != state
-        {
-            link.reporter.set(state.clone());
-            link.last = state;
-        }
     }
     /// This window sizes the terminals it shows (one window at a time does), for a service.
     fn take_over_sizing(&mut self) {
