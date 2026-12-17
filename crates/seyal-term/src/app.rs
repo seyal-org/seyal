@@ -84,13 +84,6 @@ mod notify;
 mod overlays;
 #[path = "palette.rs"]
 mod palette;
-#[path = "pane_close.rs"]
-mod pane_close;
-#[path = "app/pane_close_flow.rs"]
-mod pane_close_flow;
-#[cfg(test)]
-#[path = "app/pane_close_tests.rs"]
-mod pane_close_tests;
 #[cfg(test)]
 #[path = "app/palette_flow_tests.rs"]
 mod palette_flow_tests;
@@ -98,6 +91,13 @@ mod palette_flow_tests;
 mod palette_input;
 #[path = "palette_rows.rs"]
 mod palette_rows;
+#[path = "pane_close.rs"]
+mod pane_close;
+#[path = "app/pane_close_flow.rs"]
+mod pane_close_flow;
+#[cfg(test)]
+#[path = "app/pane_close_tests.rs"]
+mod pane_close_tests;
 #[path = "panel_ctl.rs"]
 mod panel_ctl;
 #[cfg(test)]
