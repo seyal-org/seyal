@@ -1,7 +1,8 @@
 #![cfg(unix)]
-//! The confirmation card through the real window pipeline (the offscreen snapshot harness):
-//! closing a pane asks first, Cancel is the default, Esc cancels, Tab then Enter closes. Skipped
-//! when no GPU adapter is available.
+//! Closing a pane through the real window pipeline (the offscreen snapshot harness): an idle
+//! pane closes at once and Cmd+Shift+T brings it back; a pane running a program asks in its
+//! strip, where Keep is the default, Esc keeps and Tab then Enter closes. Skipped when no GPU
+//! adapter is available.
 mod common;
 
 use std::process::{Command, Stdio};
@@ -41,30 +42,40 @@ fn run(tag: &str, steps: Vec<Value>) -> Result<bool, String> {
     Err(err)
 }
 
-fn split() -> Vec<Value> {
+fn split(argv: Option<&[&str]>) -> Vec<Value> {
+    let mut params = json!({"dir":"right"});
+    if let Some(argv) = argv {
+        params["argv"] = json!(argv);
+    }
     vec![
-        json!({"action":"pane.split","params":{"dir":"right"}}),
+        json!({"action":"pane.split","params":params}),
         json!({"assert_views":2}),
+        // The shell starts its program asynchronously; the strip is decided from what runs.
+        json!({"wait_ms":600}),
     ]
 }
 
-#[test]
-fn closing_a_pane_asks_with_buttons_and_cancel_is_the_default() {
-    let mut steps = split();
-    // Cmd+W (Ctrl+Shift+W elsewhere) opens the card; Enter on the default button cancels.
-    let close = if cfg!(target_os = "macos") {
-        "Cmd+W"
+fn chord(mac: &str, other: &str) -> &'static str {
+    if cfg!(target_os = "macos") {
+        Box::leak(mac.to_owned().into_boxed_str())
     } else {
-        "Ctrl+Shift+W"
-    };
+        Box::leak(other.to_owned().into_boxed_str())
+    }
+}
+
+#[test]
+fn closing_a_pane_running_a_program_asks_in_a_strip_and_keep_is_the_default() {
+    let close = chord("Cmd+W", "Ctrl+Shift+W");
+    let mut steps = split(Some(&["/bin/sh", "-c", "sleep 30"]));
+    // Enter on the default button keeps the pane.
     steps.push(json!({"key": close}));
     steps.push(json!({"key": "Enter"}));
     steps.push(json!({"assert_views":2}));
-    // Esc cancels too.
+    // Esc keeps too.
     steps.push(json!({"key": close}));
     steps.push(json!({"key": "Escape"}));
     steps.push(json!({"assert_views":2}));
-    // Tab moves to the action; Enter then closes the pane.
+    // Tab moves to Close pane; Enter then closes it.
     steps.push(json!({"key": close}));
     steps.push(json!({"key": "Tab"}));
     steps.push(json!({"key": "Enter"}));
@@ -76,22 +87,17 @@ fn closing_a_pane_asks_with_buttons_and_cancel_is_the_default() {
 }
 
 #[test]
-fn a_click_on_the_close_button_closes_and_one_on_cancel_does_not() {
-    // The card is centred in the 800x500 window: its buttons sit on the right of the bottom row.
-    let close = if cfg!(target_os = "macos") {
-        "Cmd+W"
-    } else {
-        "Ctrl+Shift+W"
-    };
-    let mut steps = split();
+fn closing_an_idle_pane_closes_at_once_and_reopen_brings_it_back() {
+    let close = chord("Cmd+W", "Ctrl+Shift+W");
+    let reopen = chord("Cmd+Shift+T", "Ctrl+Shift+Z");
+    let mut steps = split(None);
     steps.push(json!({"key": close}));
-    steps.push(json!({"confirm_click": "cancel"}));
-    steps.push(json!({"assert_views":2}));
-    steps.push(json!({"key": close}));
-    steps.push(json!({"confirm_click": "accept"}));
     steps.push(json!({"wait_ms":500}));
     steps.push(json!({"assert_views":1}));
-    if let Err(e) = run("click", steps) {
+    steps.push(json!({"key": reopen}));
+    steps.push(json!({"wait_ms":500}));
+    steps.push(json!({"assert_views":2}));
+    if let Err(e) = run("idle", steps) {
         panic!("{e}");
     }
 }

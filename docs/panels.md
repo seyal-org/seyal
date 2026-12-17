@@ -24,7 +24,7 @@ window side; both have tests).
   such as **Workspace 2**. Right-click a workspace to rename or close it, copy its ID, reveal its configured local folder, or choose **Change Color…**. Enter a hex colour such as `#0f887b` and choose **Apply**. Clear the field and apply to restore the palette colour. Seyal saves the override and uses it on the workspace folder icon and the active tab stripe (pane edges never carry it). Right-click a tab or pane to rename it. The default shortcuts are
   Ctrl+Shift+F2 for a pane, Ctrl+Shift+F3 for a tab and Ctrl+Shift+F4 for a workspace. Closing uses
   the existing confirmation with the affected workspace and shell count.
-  Closing a tab's last pane closes the tab (one confirmation, `confirm.pane`). The window passes
+  Closing a tab's last pane closes the tab (one confirmation, `confirm.pane`, shown as the pane's inline strip; an idle pane closes at once). The window passes
   `close_empty_workspace: true` to `pane.close`/`pane.terminate`, and Core then also closes that
   pane's own workspace when it becomes empty and another workspace remains: only that workspace,
   never other empty ones, and never the last workspace. Other unrestricted callers (CLI, MCP) get the

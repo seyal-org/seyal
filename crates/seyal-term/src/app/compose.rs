@@ -10,7 +10,7 @@ impl App {
             .popover_transition
             .as_ref()
             .is_some_and(|(t, _)| t.elapsed() < Duration::from_millis(150));
-        pane || popover
+        pane || popover || self.toast_fading(Instant::now())
     }
     pub(super) fn pane_progress(&self, now: Instant) -> f32 {
         self.transition.as_ref().map_or(1.0, |(started, _)| {
@@ -475,6 +475,7 @@ impl App {
         if let Some(message) = banner {
             chrome::banner(&mut chrome, geometry.workspace, colors, message);
         }
+        popover::draw_pane_close(self, &mut chrome, &geometry);
         if !matches!(self.overlay, Overlay::None | Overlay::Work) {
             s.cursor = None;
             draw_overlay(self, &mut chrome, logical_width, logical_height);

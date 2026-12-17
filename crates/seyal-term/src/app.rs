@@ -76,6 +76,13 @@ mod notify;
 mod overlays;
 #[path = "palette.rs"]
 mod palette;
+#[path = "pane_close.rs"]
+mod pane_close;
+#[path = "app/pane_close_flow.rs"]
+mod pane_close_flow;
+#[cfg(test)]
+#[path = "app/pane_close_tests.rs"]
+mod pane_close_tests;
 #[path = "panel_ctl.rs"]
 mod panel_ctl;
 #[cfg(test)]
@@ -346,6 +353,11 @@ struct App {
     confirm: Option<confirm::Confirm>,
     /// The close/quit dialog, while it is open.
     quit: Option<quit::Dialog>,
+    /// The inline close question of one pane, while it is open.
+    strip: Option<pane_close::Strip>,
+    /// The undo notice after a pane closed, and the one waiting for its close to finish.
+    undo_toast: Option<pane_close::UndoToast>,
+    pending_undo: Option<pane_close::Toast>,
     copy_sessions: Vec<String>,
     agents: Value,
     agents_pending: bool,
@@ -530,6 +542,9 @@ impl App {
             drops: Default::default(),
             confirm: None,
             quit: None,
+            strip: None,
+            undo_toast: None,
+            pending_undo: None,
             copy_sessions: Vec::new(),
             agents: Value::Null,
             agents_pending: false,

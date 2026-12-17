@@ -124,18 +124,16 @@ fn split_and_pane_cycling_move_focus_between_panes() {
 }
 
 #[test]
-fn close_pane_asks_first_and_reopen_brings_the_closed_pane_back() {
+fn close_pane_closes_an_idle_pane_at_once_and_reopen_brings_the_closed_pane_back() {
     let (mut app, _) = app_with_real_tabs(1);
     app.run_command(Command::SplitRight);
     assert_eq!(pane_count(&app), 2);
     app.run_command(Command::ClosePane);
-    assert!(app.overlay == Overlay::Confirm, "closing a pane asks first");
-    assert_eq!(pane_count(&app), 2, "nothing closed yet");
-    app.set_overlay(Overlay::None);
-    // Close it for real, then take it back.
-    let focused = app.focused.clone();
-    app.action("pane.close", json!({"pane":focused,"confirm":true}));
+    // The split is an idle shell: it closes at once and the toast offers the way back.
+    assert!(app.strip.is_none() && app.overlay == Overlay::None);
+    app.refresh_layout();
     assert_eq!(pane_count(&app), 1);
+    assert!(app.undo_toast.as_ref().is_some_and(|t| t.toast.can_undo));
     app.run_command(Command::ReopenClosed);
     assert_eq!(pane_count(&app), 2);
 }

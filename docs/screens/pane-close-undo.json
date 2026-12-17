@@ -1,0 +1,10 @@
+[
+  {"action":"workspace.rename","params":{"workspace":"active","name":"seyal"}},
+  {"action":"tab.rename","params":{"tab":"active","name":"approved-ui"}},
+  {"action":"pane.split","params":{"dir":"right","argv":["/bin/sh","-i"]}},
+  {"action":"pane.split","params":{"dir":"down","argv":["/bin/sh","-i"]}},
+  {"wait_ms":400},
+  {"key":"Cmd+W"},
+  {"wait_ms":300},
+  {"snapshot":"pane-close-undo.png"}
+]

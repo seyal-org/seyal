@@ -369,7 +369,7 @@ fn the_cursor_over_a_divider_is_only_offered_outside_overlays() {
 }
 
 #[test]
-fn header_buttons_split_zoom_and_ask_before_closing() {
+fn header_buttons_split_zoom_and_close_an_idle_pane_with_undo() {
     let mut app = window();
     let pane = app.views[0].pane.clone();
     let header = geometry_of(&app, &pane).header;
@@ -397,10 +397,9 @@ fn header_buttons_split_zoom_and_ask_before_closing() {
         .find(|(_, c)| *c == PaneControl::Close)
         .expect("button");
     ck!(app, [rect[0] + 3.0, rect[1] + 3.0]);
-    assert!(app.overlay == Overlay::Confirm);
-    assert_eq!(app.views.len(), 3);
-    let layout = app.confirm_layout().expect("card");
-    ck!(app, [layout.accept[0] + 4.0, layout.accept[1] + 4.0]);
+    // The pane is an idle shell: nothing would be lost, so it closes at once with an undo toast.
+    assert!(app.strip.is_none() && app.overlay == Overlay::None);
+    assert!(app.undo_toast.is_some());
     app.refresh_layout();
     assert_eq!(app.views.len(), 2);
     assert!(app.views.iter().all(|v| v.pane != target));
@@ -648,15 +647,30 @@ fn pointer_focus_follows_only_when_enabled_and_nothing_else_holds_the_pointer() 
 }
 
 #[test]
-fn a_press_while_the_confirm_card_is_up_never_reaches_the_panes() {
+fn a_press_while_the_close_strip_is_up_never_reaches_the_panes() {
     let mut app = window();
     let (left, right) = two_panes(&mut app);
     ck!(app, content_point(&app, &right));
-    app.confirm_action("pane.close", "pane", &right);
-    assert!(app.overlay == Overlay::Confirm);
+    app.strip = Some(
+        match pane_close::plan(
+            &pane_close::Facts {
+                pane: right.clone(),
+                name: "api".into(),
+                program: Some("node".into()),
+                undo_secs: 10,
+                reopen_key: "Cmd+Shift+T".into(),
+                ..Default::default()
+            },
+            true,
+        ) {
+            pane_close::Plan::Ask(s) => *s,
+            pane_close::Plan::Now { .. } => panic!("a running program asks"),
+        },
+    );
     ck!(app, content_point(&app, &left));
-    assert_eq!(app.focused, right);
-    assert!(app.overlay == Overlay::Confirm);
+    assert_eq!(app.focused, right, "the press was used up by the strip");
+    assert!(app.strip.is_none(), "a press elsewhere counts as Keep");
+    assert_eq!(app.views.len(), 2);
 }
 
 #[test]

@@ -395,7 +395,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                     continue;
                 }
             }
-            if app.overlay == Overlay::Quit
+            if (app.overlay == Overlay::Quit || app.strip.is_some())
                 && matches!(key, "Escape" | "Enter" | "Tab" | "Shift+Tab")
             {
                 let named = match key {
@@ -408,7 +408,11 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 } else {
                     ModifiersState::empty()
                 };
-                app.quit_key(&WinitKey::Named(named));
+                if app.strip.is_some() {
+                    app.strip_key(&WinitKey::Named(named));
+                } else {
+                    app.quit_key(&WinitKey::Named(named));
+                }
                 app.modifiers = ModifiersState::empty();
                 continue;
             }

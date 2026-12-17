@@ -364,6 +364,10 @@ impl App {
             self.request_quit(quit::Verb::Quit);
             return;
         }
+        if self.strip_visible() {
+            self.strip_key(&key);
+            return;
+        }
         if self.renaming_sidebar_item() {
             self.workspace_rename_key(&key);
             return;

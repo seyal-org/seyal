@@ -878,9 +878,15 @@ fn closing_the_only_pane_of_a_workspaces_only_tab_closes_only_that_workspace() {
             .collect()
     };
     let pane = pane_of_tab(&app, &tabs[0]).expect("a pane");
-    // The header X and the close key ask once (here: remembered) and ask Core for the workspace.
+    // Emptying a workspace always asks, even with the pane question switched off, and the red
+    // button is never the default. One strip, no card left over.
     app.open_confirm("pane.close", json!({"pane":pane}));
     assert!(app.confirm.is_none(), "one confirmation, none left over");
+    let strip = app.strip.as_ref().expect("the workspace close asks");
+    assert!(strip.irreversible && strip.focus == pane_close::Focus::Keep);
+    app.strip_key(&WinitKey::Named(NamedKey::Tab));
+    app.strip_key(&WinitKey::Named(NamedKey::Enter));
+    assert!(app.strip.is_none());
     app.refresh_layout();
     let after = names(&app);
     assert!(
