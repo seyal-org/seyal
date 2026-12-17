@@ -31,7 +31,7 @@ export default defineConfig({
         },
         {
           label: 'Agents',
-          items: ['agents', 'agents/coordination', 'agents/automation', 'agents/integrations', 'agents/agent-guide'],
+          items: ['agents', 'agents/coordination', 'agents/side-by-side', 'agents/automation', 'agents/integrations', 'agents/agent-guide'],
         },
         {
           label: 'Configure',
