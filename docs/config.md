@@ -59,7 +59,12 @@ visibility = "advanced"
 
 `popular = true` in the catalogue marks the commands the empty palette suggests. The palette starts without advanced
 commands; "Show advanced" (Tab) lists them and turns off when the palette closes unless `palette.keep_advanced` is true.
-Parameter arguments carry a `kind` (`pane`, `tab`, `workspace`, `session`, `folder`) so a client can offer a picker.
+Parameter arguments carry a `kind` (`pane`, `tab`, `workspace`, `session`, `agent`, `folder`) so a client can offer a picker; the
+action decides what `from`, `to`, `parent` and `target` refer to. An `[actions."id"]` entry may also set the form hints a
+client uses: `form` (`run` runs at once, `ask` always asks), `fields` (optional parameters to ask), `require` (parameters
+to ask even when the current pane could fill them), `preset` (values filled in) and `variants` (extra rows such as
+"Split Pane Down", each with a `title`, `description` and `preset`). `actions.search` takes `brief: true` for rows
+without `args`, `params` and the long technical text (the full row comes from the same search by id), and `offset` to page.
 
 `actions.list` and `actions.search` return this as an additive `presentation` object (the row's `id` stays the
 automation name scripts use). `actions.search` also returns `shortcuts` from the live key table, `unavailable_code` with a reason

@@ -478,6 +478,10 @@ impl Runtime {
                 continue;
             };
             let mut row = plugin.clone();
+            if a.brief {
+                // The long technical text is for the one row a person chooses.
+                row = json!({"name": name, "id": name, "scope": plugin["scope"], "plugin": plugin["plugin"]});
+            }
             row["presentation"] = shown.to_json_for(Some(&desc));
             row["shortcuts"] = json!([]);
             row["available"] = json!(true);

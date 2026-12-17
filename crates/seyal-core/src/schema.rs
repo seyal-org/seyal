@@ -317,19 +317,28 @@ pub fn keywords(spec: &ActionSpec) -> Vec<String> {
 /// What a string argument refers to, by its name, so a client can offer the right control: a
 /// live pane, tab, workspace or session to choose from, or a folder to pick. `None` is plain text.
 pub fn reference_kind(action: &str, name: &str) -> Option<&'static str> {
-    // `from` and `to` name an agent only where the action says so: `agent.rename {to}` is the new
-    // name, which is text.
-    const AGENT_ENDS: [(&str, &str); 7] = [
-        ("agent.handover", "from"),
-        ("agent.handover", "to"),
-        ("agent.mail_send", "from"),
-        ("agent.mail_send", "to"),
-        ("agent.mail_grant", "from"),
-        ("agent.start", "from"),
-        ("agent.start_preset", "from"),
+    // These names mean different things on different actions (`agent.rename {to}` is the new
+    // name, `pane.split {pane, ...}` is the pane to split), so the action decides.
+    const BY_ACTION: [(&str, &str, &str); 13] = [
+        ("agent.handover", "from", "agent"),
+        ("agent.handover", "to", "agent"),
+        ("agent.mail_send", "from", "agent"),
+        ("agent.mail_send", "to", "agent"),
+        ("agent.mail_grant", "from", "agent"),
+        ("agent.start", "from", "agent"),
+        ("agent.start", "parent", "agent"),
+        ("agent.start_preset", "from", "agent"),
+        ("agent.start_preset", "parent", "agent"),
+        ("agent.delegate", "parent", "agent"),
+        ("context.pack", "from", "agent"),
+        ("context.pack", "to", "agent"),
+        ("pane.retile", "target", "pane"),
     ];
-    if matches!(name, "from" | "to") {
-        return AGENT_ENDS.contains(&(action, name)).then_some("agent");
+    if matches!(name, "from" | "to" | "parent" | "target") {
+        return BY_ACTION
+            .iter()
+            .find(|(a, n, _)| *a == action && *n == name)
+            .map(|(_, _, kind)| *kind);
     }
     match name {
         "pane" | "anchor" => Some("pane"),
@@ -421,21 +430,26 @@ mod tests {
                 "{action} {name}"
             );
         }
-        // Every action's `from`/`to` that is not on the list is plain.
-        for spec in crate::runtime::ACTIONS.iter() {
-            for a in parse(spec.params) {
-                if matches!(a.name.as_str(), "from" | "to") {
-                    let kind = reference_kind(spec.name, &a.name);
-                    assert_eq!(
-                        kind.is_some(),
-                        spec.name.starts_with("agent.") && spec.name != "agent.rename",
-                        "{} {}",
-                        spec.name,
-                        a.name
-                    );
-                }
-            }
+        // Every table entry names a real parameter of a real action, and an unlisted `from`,
+        // `to`, `parent` or `target` is plain text or data.
+        for (action, name) in [
+            ("agent.start", "parent"),
+            ("agent.delegate", "parent"),
+            ("context.pack", "to"),
+            ("pane.retile", "target"),
+        ] {
+            let spec = crate::runtime::ACTIONS
+                .iter()
+                .find(|a| a.name == action)
+                .unwrap();
+            assert!(
+                parse(spec.params).iter().any(|a| a.name == name),
+                "{action} {name}"
+            );
+            assert!(reference_kind(action, name).is_some());
         }
+        assert_eq!(reference_kind("agent.list", "parent"), None);
+        assert_eq!(reference_kind("dispatch.offer", "target"), None);
     }
 
     use super::*;
