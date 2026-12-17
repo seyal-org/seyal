@@ -9,7 +9,7 @@ Run `seyal --ctl settings.list` to inspect runtime values and `seyal --ctl confi
 
 ## All settings
 
-Every setting is listed once, grouped by the area the Settings window puts it in (the window itself is **Not in release 2026.12.16**). Defaults are what a fresh install uses. A row marked **Not in release 2026.12.16** is on the development branch only. Settings that start with `ui.` and the font, theme and cursor settings are saved to your config file by the window; every setting can also be written in the file. See [Customize Seyal](/configure/customize/) for how the pieces fit.
+Every setting is listed once, grouped by the area the Settings window puts it in (the window itself is **Not in release 2026.12.16**). Defaults are what a fresh install uses. A row marked **Not in release 2026.12.16** is on the development branch only. The window saves every `ui.*` setting and these `term.*` settings to your config file: `font_family`, `font_size`, `font_style`, `font_fallback`, `font_fallbacks`, `font_ligatures`, `line_height`, `theme`, `theme_file`, `theme_mode`, `theme_light`, `theme_dark`, `cursor_style`, `cursor_blink`, `copy_on_release`, `reduced_motion`, `animations`, `focus_follows_pointer` and `bell`. The others are kept in Seyal's app data. Every setting can also be written in the file by hand. See [Customize Seyal](/configure/customize/) for how the pieces fit.
 
 Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_colors` holds four hex colors separated by commas; a color for one named workspace goes in the separate `[workspace_colors]` table.
 
@@ -179,9 +179,9 @@ The Settings window does not show these. Set them in the config file.
 | `remote.stale_secs` | `60` | A remote host not heard from for this long is shown as stale. Typical: 60 seconds. |
 | `term.bell_min_interval_ms` | `1000` | A session announces its bell at most this often. Typical: 1000 ms. |
 | `term.scrollback_bytes` | `10000000` | How much earlier output each pane keeps so you can scroll back. When it is full, the oldest lines are dropped. Typical: about 10 MB. |
-| `timeline.pane_bytes` | `4194304` | The most memory one pane's saved history may use. At the limit, that pane's oldest saved screens are dropped first. Typical: 4 MB. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `timeline.pane_bytes` | `4194304` | The most memory one pane's saved history may use. At the limit, that pane's oldest saved screens are dropped first. Typical: 4 MiB. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
 | `timeline.snapshot_interval_secs` | `10` | While a pane's screen keeps changing, Seyal saves it at most this often. Typical: 10 seconds. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
-| `timeline.total_bytes` | `33554432` | The most memory saved history may use across every pane together. At the limit, the oldest saved screens go first, then older state changes; each pane keeps its latest. Typical: 32 MB. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `timeline.total_bytes` | `33554432` | The most memory saved history may use across every pane together. At the limit, the oldest saved screens go first, then older state changes; each pane keeps its latest. Typical: 32 MiB. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
 
 ## Change keyboard actions
 

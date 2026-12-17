@@ -7,7 +7,7 @@ New here? [Customize Seyal](https://seyal-org.github.io/seyal/configure/customiz
 (TOML, `version = 1`, at most 64 KiB). Every setting is one entry of
 `settings::DEFS` (`[term] font_size = 14`); documented defaults: [config.example.toml](config.example.toml)
 (`seyal-term --ctl config init` writes it, never overwriting). Precedence: default < file < runtime `settings.set`.
-A bad entry is reported (line, field, message) and its default stays; a syntax error applies nothing and keeps the
+A bad entry is reported (line, field, message) and the setting keeps the value it has now (its default, unless something changed it while Seyal ran); a syntax error applies nothing and keeps the
 last good settings. The runtime polls the file every 2 s and applies it only when it changed (mtime, size or inode);
 "Reload Configuration File" in the palette (`config.reload`) is explicit. A value set at runtime, in the Settings window
 or with `settings.set`, lasts until the service restarts or the file changes; after either, every entry the file holds is applied again.
@@ -15,15 +15,16 @@ No action opens the file in an editor: `config.path` prints where it is.
 
 Thirteen size, count and timing limits are file only: the Settings window does not show them (`presentation.file_only` in `settings.list`); they are listed at the end of the table below.
 
-Where a setting lives: the 53 **portable** settings (`portable: true` in `settings.get`: `ui.*`, the font, theme and
-cursor keys, `term.line_height`, `term.copy_on_release`, `term.reduced_motion`, `term.animations`,
-`term.focus_follows_pointer` and `term.bell`) are saved to the config file by the Settings window and by
+Where a setting lives: the 54 **portable** settings (`portable: true` in `settings.get`: every `ui.*` setting and the 19 `term.*`
+settings `font_family`, `font_size`, `font_style`, `font_fallback`, `font_fallbacks`, `font_ligatures`, `line_height`, `theme`,
+`theme_file`, `theme_mode`, `theme_light`, `theme_dark`, `cursor_style`, `cursor_blink`, `copy_on_release`, `reduced_motion`,
+`animations`, `focus_follows_pointer` and `bell`) are saved to the config file by the Settings window and by
 `settings.set {config:true}`. Every other setting is saved in the app data (`settings.json` in the state directory, which no
 file action can read or write) and can still be set in the file. `[keys]`, `[actions."id"]` and `[workspace_colors]`
 are file tables, not registry settings. Stored elsewhere and never in this file: layout, sessions, tokens, saved themes,
 redaction patterns (`privacy.config`), work records and history.
 
-**Consent settings are not applied from the file alone.** The ten consent keys (`mcp.grant`, `update.auto_check`, `update.release_source`, `timeline.*`) keep the value a person last approved. When the file asks for another, Core holds the change, raises an approval request ("The config file changes ... Apply this change?") and lists it in `config.issues` and `config check` as held for approval; answer it in the window or with `request.answer`. A no is remembered until the file value changes again (a different value then asks at most once per 10 minutes). The approved values come from the settings store (never the file); see [upgrade](upgrade.md) for a value only the file had set. Every other setting applies as before. [design](design/consent-hardening.md)
+**Consent settings are not applied from the file alone.** The ten consent keys (`mcp.grant`, `update.auto_check`, `update.release_source`, `timeline.*`) keep the value a person last approved. When the file asks for another, Core holds the change, raises an approval request ("The config file changes ... Apply this change?") and lists it in `config.issues` as held for approval (the `config.check` action returns it under `held`; the `config check` command line prints only parse problems and disallowed `[keys]` entries); answer it in the window or with `request.answer`. A no is remembered until the file value changes again (a different value then asks at most once per 10 minutes). The approved values come from the settings store (never the file); see [upgrade](upgrade.md) for a value only the file had set. Every other setting applies as before. [design](design/consent-hardening.md)
 
 `settings.get` and `settings.list` rows carry a `presentation` object when asked with `presentation:true` (section, label, help,
 control kind, option labels, unit, group, `consent`, `readonly` for records the program writes, `file_only`). The whole presented list is about 75 KB and fits one reply; `offset` and `limit` take a page if wanted (no total or cursor: a page shorter than `limit` is the last). The `section` filter matches the key's first part (`ui`, `term`), while `presentation.section` is the window's section; free-text `query` matches labels and help, and colour/color alike. These come from `settings_meta.rs`, so any client draws the same
