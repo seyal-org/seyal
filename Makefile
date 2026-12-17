@@ -4,7 +4,7 @@ ZIG := sh crates/seyal-core/scripts/with-zig.sh sh -c 'cd "$(CURDIR)" && exec "$
 APP := target/Seyal.app
 
 .DEFAULT_GOAL := help
-.PHONY: help setup build run test test-full test-cross-uid load-runs fuzz audit soak soak-smoke coverage check bundle package install-cli stop clean-tools
+.PHONY: help setup build run test test-full test-cross-uid load-runs fuzz audit soak soak-smoke coverage check verify-release-docs bundle package install-cli stop clean-tools
 
 help:
 	@echo "make setup        install Zig 0.15.2 into .tools/ if the one on PATH is not exact"
@@ -13,6 +13,7 @@ help:
 	@echo "make test         fast tier: unit + light integration tests of both products (hermetic)"
 	@echo "make test-full    full tier: every test binary of both products (hermetic)"
 	@echo "make check        fmt (every source file) + clippy -D warnings (+ unreachable_pub on shipped code) + file-size + licences + script syntax + perf-harness selftest + core independence + dependency boundaries + service-only term build + supply-chain static checks (CI's non-test checks)"
+	@echo "make verify-release-docs  replay the customer quick start and release-specific doc checks against a downloaded release (RELEASE, APP, ZIP, SHA256; isolated state, no install; docs/engineering.md)"
 	@echo "make test-cross-uid  ignored test: another OS user cannot reach the socket (needs a second user and passwordless sudo)"
 	@echo "make load-runs flake finder: the whole suite N times under CPU hogs (RUNS=5 HOGS=4); prints the failing tests of each run"
 	@echo "make audit        supply chain: advisories, licences, sources, secrets, workflows, unsafe, exceptions + negative fixtures (needs cargo-deny, cargo-audit, gitleaks, actionlint)"
@@ -56,6 +57,10 @@ check:
 	@python3 -I scripts/supply-chain.py static
 	@python3 -I scripts/check-ci-coverage.py --self-test >/dev/null && python3 -I scripts/check-ci-coverage.py
 	@python3 -I scripts/check-standards-counts.py --self-test >/dev/null && python3 -I scripts/check-standards-counts.py
+
+verify-release-docs:
+	@test -n "$(RELEASE)" -a -n "$(APP)" || { echo 'usage: make verify-release-docs RELEASE=2026.12.16 APP=/path/Seyal.app [ZIP=archive.zip SHA256=hex]' >&2; exit 2; }
+	@python3 -I scripts/verify-release-quickstart.py --release "$(RELEASE)" --app "$(APP)" $(if $(ZIP),--zip "$(ZIP)") $(if $(SHA256),--sha256 "$(SHA256)") $(VERIFY_FLAGS)
 
 load-runs:
 	@$(ZIG) sh scripts/load-runs.sh $(or $(RUNS),5) $(or $(HOGS),4)
