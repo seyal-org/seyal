@@ -3,7 +3,7 @@ title: "Configuration"
 description: "Change Seyal’s appearance, edit its TOML file, and carry settings between machines."
 ---
 
-Seyal reads `~/.config/seyal/config.toml` by default. Set `SEYAL_CONFIG` to use another file. Check the active path, initialize a file, and validate your settings with these commands.
+New to configuration? Start with [Customize Seyal](/configure/customize/). Seyal reads `~/.config/seyal/config.toml` by default. Set `SEYAL_CONFIG` to use another file. Check the active path, initialize a file, and validate your settings with these commands.
 
 ```sh
 seyal --ctl config path

@@ -79,6 +79,8 @@ version = 1
 # show_process = true
 # Show a process icon beside process metadata (true or false)
 # show_process_icon = false
+# Show verified pane status (true or false)
+# show_pane_status = true
 # Pane state signals: classic shows only the header status, quiet also marks panes that need you or failed, full adds a ring and motion while the window is visible and focused (one of classic, quiet, full)
 # pane_signals = "quiet"
 # Show Seyal in the macOS menu bar: an icon that lists the agents and notices and reaches the window while it is in the background or minimised (true or false)

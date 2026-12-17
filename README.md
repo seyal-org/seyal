@@ -56,7 +56,7 @@ shells and the per-user socket, and the window, which finds or starts that servi
 client. Closing or crashing the window leaves every shell running; if the service itself exits,
 the saved layout returns with fresh shells. Named sessions: `--session NAME`, `session start NAME`,
 `session list`; `--stop-all` stops every service. Details: [`docs/service.md`](docs/service.md);
-keys: [`docs/term-keys.md`](docs/term-keys.md); configuration: [`docs/config.md`](docs/config.md).
+keys: [`docs/term-keys.md`](docs/term-keys.md); configuration: [`docs/config.md`](docs/config.md), and for agents [`docs/configuration-for-agents.md`](docs/configuration-for-agents.md).
 
 `seyal-term --ctl <action> [json]` is the bundled CLI and `seyal-term --mcp` an MCP stdio server;
 `make install-cli` links `seyal` to the bundle's `seyal-term`. By default, MCP lists curated tools
