@@ -24,7 +24,19 @@ const SETTLES_ITSELF: &[&str] = &[
     "keys.reset",
     "privacy.delete",
     "token.issue",
+    "core.stop",
+    "core.shutdown",
+    "state.rollback",
 ];
+
+/// Whether `action` may never be bound to a key, by a caller or by the config file: it holds
+/// `approve` or `admin`, or is one of [`SETTLES_ITSELF`].
+pub(crate) fn key_refused(action: &str) -> bool {
+    SETTLES_ITSELF.contains(&action)
+        || ACTIONS
+            .iter()
+            .any(|x| x.name == action && matches!(x.scope, "approve" | "admin"))
+}
 
 use crate::runtime::{ACTIONS, CallResult, Runtime, err, params};
 
@@ -508,6 +520,17 @@ impl Runtime {
             #[serde(default)]
             unavailable: bool,
         }
+        // A binding runs with the window's own authority when its key is pressed, so only a
+        // person (no token: the window, or the command line from a terminal) sets one up. A
+        // token, even one with `control`, could otherwise run actions its own limits forbid.
+        if matches!(m, "keys.bind" | "keys.unbind" | "keys.reset" | "keys.preset")
+            && crate::access::current().token.is_some()
+        {
+            return Err(err(
+                "denied",
+                "key bindings run with your own authority when you press the key, so they can only be changed by you, not by a token or an agent: change them in the Seyal window, or run seyalctl from a terminal outside Seyal",
+            ));
+        }
         if m != "keys.list"
             && m != "keys.conflicts"
             && let Some(r) = self.keymap_call(m, &p)
@@ -584,10 +607,7 @@ impl Runtime {
                 if !ACTIONS.iter().any(|x| x.name == action) {
                     return Err(err("not_found", format!("no action {action}")));
                 }
-                if let Some(spec) = ACTIONS.iter().find(|x| x.name == action)
-                    && (matches!(spec.scope, "approve" | "admin")
-                        || SETTLES_ITSELF.contains(&action.as_str()))
-                {
+                if key_refused(&action) {
                     return Err(err(
                         "denied",
                         format!(

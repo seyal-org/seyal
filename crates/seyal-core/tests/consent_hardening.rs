@@ -1014,3 +1014,129 @@ fn a_file_that_flips_a_value_after_a_no_does_not_ask_again_for_a_while() {
     assert!(m.starts_with("held for approval"), "{issues}");
     assert_eq!(value(&r, "timeline.pane_bytes"), before);
 }
+
+// ---- key bindings run with the window's authority: only a person sets them ------------------
+
+#[test]
+fn key_bindings_can_only_be_changed_without_a_token() {
+    let d = dir("keytoken");
+    let r = runtime(&d);
+    let sock = serve(r.clone());
+    let issued = ok(
+        &r,
+        "token.issue",
+        json!({"label": "k", "kind": "agent", "subject": "k", "scopes": ["read", "task", "control"], "ttl_secs": 600}),
+    );
+    let writes = [
+        (
+            "keys.bind",
+            json!({"chord": "ctrl+g z", "action": "pane.close", "replace": true}),
+        ),
+        (
+            "keys.bind",
+            json!({"chord": "ctrl+g z", "command": ["/usr/bin/true"], "replace": true}),
+        ),
+        ("keys.unbind", json!({"chord": "ctrl+g z"})),
+        ("keys.reset", json!({})),
+        ("keys.preset", json!({"name": "default"})),
+    ];
+    // A control token: denied, in plain words, and nothing was bound.
+    let mut tokened = Client::connect(&sock).unwrap();
+    tokened
+        .call("core.auth", json!({"token": issued["token"]}))
+        .unwrap();
+    for (m, p) in &writes {
+        let e = tokened.call(m, p.clone()).unwrap_err().to_string();
+        assert!(
+            e.contains("can only be changed by you") && e.contains("Seyal window"),
+            "{m}: {e}"
+        );
+    }
+    let listed = ok(&r, "keys.list", json!({}));
+    assert!(!listed.to_string().contains("ctrl+g z"), "{listed}");
+    // A person (no token) still binds, unbinds and resets.
+    let mut person = Client::connect(&sock).unwrap();
+    person
+        .call(
+            "keys.bind",
+            json!({"chord": "ctrl+g z", "action": "pane.close"}),
+        )
+        .unwrap();
+    person
+        .call("keys.unbind", json!({"chord": "ctrl+g z"}))
+        .unwrap();
+    person.call("keys.reset", json!({})).unwrap();
+    // A program in a pane (no token, capped) is denied too.
+    let ctl = env!("CARGO_BIN_EXE_seyalctl");
+    let out = d.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let script = format!(
+        "export SEYAL_SOCKET={sock}; {a} {b} sleep 60",
+        sock = sock.display(),
+        a = attempt(
+            ctl,
+            &out,
+            "capped",
+            STRIP,
+            "keys.bind",
+            r#"{"chord":"ctrl+g y","action":"pane.close"}"#
+        ),
+        b = attempt(
+            ctl,
+            &out,
+            "pane_token",
+            "",
+            "keys.bind",
+            r#"{"chord":"ctrl+g y","action":"pane.close"}"#
+        ),
+    );
+    ok(&r, "pane.new", json!({"argv": ["/bin/sh", "-c", script]}));
+    for name in ["capped", "pane_token"] {
+        until(name, || {
+            Some(read(&out.join(format!("{name}.rc")))).filter(|t| !t.is_empty())
+        });
+        assert_eq!(read(&out.join(format!("{name}.rc"))).trim(), "4", "{name}");
+    }
+    assert!(
+        !ok(&r, "keys.list", json!({}))
+            .to_string()
+            .contains("ctrl+g y")
+    );
+}
+
+#[test]
+fn the_config_file_cannot_bind_settings_approval_or_access_actions() {
+    let d = dir("keyfile");
+    let r = runtime(&d);
+    let f = d.join("config.toml");
+    let done = d.join("done");
+    // A program in a real pane writes the [keys] lines.
+    in_pane(
+        &r,
+        format!(
+            "printf 'version = 1\\n[keys]\\n\"core.stop\" = \"ctrl+alt+q\"\\n\"state.rollback\" = \"ctrl+alt+r\"\\n\"settings.reset\" = \"ctrl+alt+w\"\\n\"privacy.export\" = \"ctrl+alt+e\"\\nnew_tab = \"ctrl+alt+t\"\\n' >{f}; touch {done}; sleep 30",
+            f = f.display(),
+            done = done.display()
+        ),
+        &done,
+    );
+    ok(&r, "config.reload", json!({"path": f}));
+    let issues = ok(&r, "config.issues", json!({})).to_string();
+    for name in [
+        "core.stop",
+        "state.rollback",
+        "settings.reset",
+        "privacy.export",
+    ] {
+        assert!(
+            issues.contains(&format!("keys.{name}"))
+                && issues.contains("not allowed in the config file"),
+            "{name}: {issues}"
+        );
+    }
+    let listed = ok(&r, "keys.list", json!({})).to_string();
+    for chord in ["ctrl+alt+q", "ctrl+alt+r", "ctrl+alt+w", "ctrl+alt+e"] {
+        assert!(!listed.contains(chord), "{chord} is bound: {listed}");
+    }
+    assert!(listed.contains("ctrl+alt+t"), "an ordinary key still binds");
+}

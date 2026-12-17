@@ -45,7 +45,7 @@ layout state through the API takes priority until you change that workspace's co
 
 **Keys**: `[keys] split_right = "cmd+d"`, or `"none"` to switch the name's core default off. A name is an action id or one
 of the short names listed in the example file. Sequences use spaces (`"ctrl+b d"`). Precedence: default < file < `keys.bind`.
-Limit: Term's fixed leader shortcuts (docs/term-keys.md) are not in the registry, so `"none"` cannot disable them.
+Limit: Term's fixed leader shortcuts (docs/term-keys.md) are not in the registry, so `"none"` cannot disable them. An action that holds `approve` or `admin`, or that changes settings, approvals or access (`settings.set`, `core.stop`, ...), is reported in `config.issues` as not allowed in the config file and ignored; `keys.bind`, `keys.unbind`, `keys.reset` and `keys.preset` refuse any token.
 
 **Command names**: the palette shows customer titles and descriptions that Core ships as data
 (`crates/seyal-core/src/action_catalogue.toml`: title, one-line description, group, visibility `primary`,

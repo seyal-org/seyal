@@ -171,6 +171,16 @@ fn key_binding(
         });
         return;
     }
+    if crate::workspace::keys::key_refused(&action) {
+        out.problems.push(problem(
+            line,
+            field,
+            format!(
+                "not allowed in the config file: {action} changes settings, approvals or access, which a person makes from Seyal itself"
+            ),
+        ));
+        return;
+    }
     match normalize_in("global", value) {
         Err(e) => out.problems.push(problem(line, field, e)),
         Ok(chord) => {
