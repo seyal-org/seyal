@@ -66,7 +66,7 @@ pub const SPECS: &[ActionSpec] = &[
         name: "schedule.approve",
         description: "Approve the exact action and params of a schedule so it may run unattended",
         scope: "approve",
-        params: "{id}",
+        params: "{id, via_request?}",
     },
     ActionSpec {
         name: "schedule.tick",
@@ -186,6 +186,19 @@ pub fn check_action(
             "params look like they contain a secret; use secret.job with a stored secret name instead",
         ));
     }
+    // A person approves exactly what they can read: refuse what the review could not show whole.
+    if spec.scope != "read"
+        && scrub(&params.to_string(), &rt.redactions()).chars().count()
+            > crate::approval_review::MAX_PARAMS_CHARS
+    {
+        return Err(err(
+            "invalid_params",
+            format!(
+                "params: an unattended action's parameters must fit {} characters to be reviewed in full",
+                crate::approval_review::MAX_PARAMS_CHARS
+            ),
+        ));
+    }
     // The creator must be able to run it now: scopes and targets of the creating connection.
     rt.gate(&access::current(), action, params)?;
     Ok(spec.scope)
@@ -215,6 +228,10 @@ pub fn open_request(
         params,
         Some(json!({"action": "schedule.approve", "params": {"id": id}})),
     );
+    let mut unattended = unattended;
+    if let Some(name) = unattended.as_object_mut().and_then(|o| o.remove("name")) {
+        review["claimed"]["name"] = name;
+    }
     review["unattended"] = unattended;
     let r = access::as_embedding(|| {
         rt.request_create_reviewed(
@@ -225,6 +242,43 @@ pub fn open_request(
     })
     .ok()?;
     r["id"].as_str().map(String::from)
+}
+
+/// Records a person's approval of schedule or subscription `id`, bound to its exact action and
+/// parameters digest. The one place the binding is made: `schedule.approve` and an approving
+/// `request.answer` on the schedule's own request both come here. `only_request` restricts it to
+/// the schedule that opened that request. Returns the digest, the request id and the action.
+fn bind_approval(
+    rt: &Arc<Runtime>,
+    id: &str,
+    only_request: Option<&str>,
+) -> Result<(String, Option<String>, String), crate::proto::ErrorBody> {
+    let mut g = rt.more.d.locked();
+    let d = &mut g.sched;
+    let found = if let Some(s) = d.schedules.iter_mut().find(|s| s.id == id) {
+        let h = digest(&s.action, &s.params);
+        (only_request.is_none() || s.request.as_deref() == only_request).then(|| {
+            s.approved_hash = Some(h.clone());
+            (h, s.request.clone(), s.action.clone())
+        })
+    } else if let Some(s) = d.subs.iter_mut().find(|s| s.id == id) {
+        let h = digest(&s.action, &s.params);
+        (only_request.is_none() || s.request.as_deref() == only_request).then(|| {
+            s.approved_hash = Some(h.clone());
+            (h, s.request.clone(), s.action.clone())
+        })
+    } else {
+        None
+    };
+    drop(g);
+    let found = found.ok_or_else(|| {
+        err(
+            "not_found",
+            format!("no schedule or subscription {id} for this request"),
+        )
+    })?;
+    rt.more.save();
+    Ok(found)
 }
 
 /// Whether the token a stored creator authenticated with (if any) is still valid.
@@ -344,12 +398,15 @@ pub fn add(rt: &Arc<Runtime>, n: New) -> CallResult {
                 &id,
                 &n.action,
                 &n.params,
-                json!({"kind": "schedule", "name": clip(&n.name, 64), "id": id,
+                json!({"kind": "schedule", "name": crate::approval_review::plain(&n.name), "id": id,
                     "every_ms": n.every_ms, "at_ms": n.at_ms, "remove_action": "schedule.remove"}),
             )
         })
         .flatten();
     let mut g = rt.more.d.locked();
+    if g.sched.schedules.len() >= MAX_SCHEDULES {
+        return Err(err("limit", "too many schedules"));
+    }
     let s = Sched {
         id,
         creator: Some(access::current()),
@@ -436,30 +493,14 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         }
         "schedule.approve" => {
             let id = str_arg(&p, "id")?;
-            let mut g = rt.more.d.locked();
-            let d = &mut g.sched;
-            let (hash, request, action) =
-                if let Some(s) = d.schedules.iter_mut().find(|s| s.id == id) {
-                    let h = digest(&s.action, &s.params);
-                    s.approved_hash = Some(h.clone());
-                    (h, s.request.clone(), s.action.clone())
-                } else if let Some(s) = d.subs.iter_mut().find(|s| s.id == id) {
-                    let h = digest(&s.action, &s.params);
-                    s.approved_hash = Some(h.clone());
-                    (h, s.request.clone(), s.action.clone())
-                } else {
-                    return Err(err(
-                        "not_found",
-                        format!("no schedule or subscription {id}"),
-                    ));
-                };
-            drop(g);
-            if let Some(r) = request {
+            // `via_request`: an approving `request.answer` is already answering that request.
+            let via = p["via_request"].as_str();
+            let (hash, request, action) = bind_approval(rt, id, via)?;
+            if let Some(r) = request.filter(|_| via.is_none()) {
                 let _ = access::as_embedding(|| {
                     rt.call("request.answer", json!({"id": r, "approve": true}))
                 });
             }
-            rt.more.save();
             Ok(
                 json!({"schedule": id, "approved": true, "bound_to": {"action": action, "digest": hash}}),
             )

@@ -17,7 +17,22 @@ use crate::{
 
 /// Version of the `review` object, so a client can tell what it may rely on.
 pub(crate) const REVIEW_VERSION: u32 = 1;
-const MAX_PARAMS_CHARS: usize = 2_000;
+/// Most characters of exact parameters a review carries. Anything longer is refused where a
+/// schedule or subscription is created, and flagged `params_truncated` if it ever reaches here.
+pub(crate) const MAX_PARAMS_CHARS: usize = 2_000;
+
+/// Text somebody else chose (a pane title, a schedule name), made safe to show as a claim:
+/// control, zero-width and bidirectional formatting characters are dropped, the length is bounded.
+pub(crate) fn plain(text: &str) -> String {
+    text.chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(*c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+                    | '\u{2060}'..='\u{2069}' | '\u{061C}' | '\u{FEFF}')
+        })
+        .take(120)
+        .collect()
+}
 
 /// Risk from the registry row alone. Lower is quieter.
 fn level(effect: Effect, sensitivity: Sensitivity) -> &'static str {
@@ -42,7 +57,9 @@ fn level(effect: Effect, sensitivity: Sensitivity) -> &'static str {
 fn consequence(effect: Effect) -> &'static str {
     match effect {
         Effect::Observe => "Only reads. Nothing changes.",
-        Effect::Mutate => "Changes Seyal's layout, settings or other stored state.",
+        Effect::Mutate => {
+            "Changes stored data. That can be Seyal's own state or files, commits, the clipboard or a web page."
+        }
         Effect::Input => {
             "Types into a program in a terminal as if you had typed it. The program decides what that does."
         }
@@ -79,35 +96,48 @@ fn flags(effect: Effect, sensitivity: Sensitivity, idempotency: Idempotency) -> 
 }
 
 impl Runtime {
+    /// A pane title is chosen by whatever runs in the pane: shown only as a claimed label.
     fn pane_label(&self, id: &str) -> Option<String> {
         let m = self.model.locked();
         let p = m.panes.iter().find(|p| p.id == id)?;
         let t = p.title_override.as_deref().unwrap_or(&p.title);
-        Some(if t.trim().is_empty() { id.to_string() } else { t.to_string() })
+        Some(if t.trim().is_empty() {
+            id.to_string()
+        } else {
+            plain(t)
+        })
     }
 
     /// The real targets named by `params`: only parameters the registry declares as targets.
-    fn review_targets(&self, action: &str, params: &Value) -> Vec<Value> {
-        access::target_params(action)
-            .into_iter()
-            .filter_map(|(param, kind)| {
-                let id = params.get(param)?.as_str()?;
-                let label = (kind == "pane").then(|| self.pane_label(id)).flatten();
-                Some(json!({"kind": kind, "id": id, "label": label}))
-            })
-            .collect()
+    /// Their labels are claims (see [`plain`]) and go in `claimed`, never here.
+    fn review_targets(&self, action: &str, params: &Value) -> (Vec<Value>, Vec<Value>) {
+        let mut targets = Vec::new();
+        let mut labels = Vec::new();
+        for (param, kind) in access::target_params(action) {
+            let Some(id) = params.get(param).and_then(Value::as_str) else {
+                continue;
+            };
+            targets.push(json!({"kind": kind, "id": id}));
+            if let Some(label) = (kind == "pane").then(|| self.pane_label(id)).flatten() {
+                labels.push(json!({"id": id, "label": label}));
+            }
+        }
+        (targets, labels)
     }
 
     /// Who is asking, as far as Core can verify: the pane whose token made the call, else the
     /// connection. The name an agent gives itself is not part of this.
-    fn review_asker(&self) -> Value {
+    fn review_asker(&self) -> (Value, Option<String>) {
         let caller = access::current();
         if let Some((pane, _)) = access::spawn_source(&caller) {
-            return json!({"kind": "pane", "pane": pane, "label": self.pane_label(pane)});
+            return (
+                json!({"kind": "pane", "pane": pane}),
+                self.pane_label(pane),
+            );
         }
         match crate::runtime::state::current_ctx().and_then(|c| c["client"].as_str().map(String::from)) {
-            Some(client) => json!({"kind": "client", "client": client}),
-            None => json!({"kind": "unknown"}),
+            Some(client) => (json!({"kind": "client", "client": client}), None),
+            None => (json!({"kind": "unknown"}), None),
         }
     }
 
@@ -120,17 +150,21 @@ impl Runtime {
         params: &Value,
         approve_via: Option<Value>,
     ) -> Value {
-        let exact = {
-            let s = scrub(&params.to_string(), &self.redactions());
-            s.chars().take(MAX_PARAMS_CHARS).collect::<String>()
-        };
+        let full = scrub(&params.to_string(), &self.redactions());
+        let truncated = full.chars().count() > MAX_PARAMS_CHARS;
+        let exact = full.chars().take(MAX_PARAMS_CHARS).collect::<String>();
+        let (asked_by, asker_label) = self.review_asker();
+        let (targets, target_labels) = self.review_targets(action, params);
         let mut out = json!({
             "version": REVIEW_VERSION,
             "action": action,
-            "asked_by": self.review_asker(),
-            "targets": self.review_targets(action, params),
+            "asked_by": asked_by,
+            "targets": targets,
             "params": exact,
+            "params_truncated": truncated,
             "approve_via": approve_via,
+            // Names that whatever runs in a pane, or the requester, chose: claims, not facts.
+            "claimed": {"asker_label": asker_label, "target_labels": target_labels, "name": null},
         });
         let spec = ACTIONS.iter().find(|s| s.name == action);
         let row = spec.and_then(policy::of);
@@ -154,6 +188,38 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_action_without_a_registry_row_is_unrated() {
+        let rt = Runtime::with_state(None);
+        let r = rt.approval_review("no.such.action", &json!({"x": 1}), None);
+        assert_eq!(r["risk"], "unrated", "{r}");
+        assert!(r["summary"].is_null() && r["effect"].is_null());
+        assert_eq!(r["flags"], json!([]));
+    }
+
+    #[test]
+    fn claimed_labels_lose_direction_and_control_characters() {
+        let t = plain("ok\u{202E}evil\u{200B}\u{0007}name");
+        assert_eq!(t, "okevilname");
+        assert_eq!(plain(&"x".repeat(500)).chars().count(), 120);
+    }
+
+    #[test]
+    fn mutate_never_claims_to_touch_only_seyal() {
+        let c = consequence(Effect::Mutate);
+        assert!(c.contains("files") && c.contains("clipboard"), "{c}");
+    }
+
+    #[test]
+    fn long_params_are_flagged_not_silently_cut() {
+        let rt = Runtime::with_state(None);
+        let long = json!({"c": "echo hi".to_string() + &" ".repeat(3000) + "; shred ~/x"});
+        let r = rt.approval_review("session.close", &long, None);
+        assert_eq!(r["params_truncated"], true);
+        let short = rt.approval_review("session.close", &json!({}), None);
+        assert_eq!(short["params_truncated"], false);
+    }
 
     #[test]
     fn risk_comes_from_effect_and_data_never_lower() {

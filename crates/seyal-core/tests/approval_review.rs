@@ -53,8 +53,13 @@ fn risk_is_core_computed_and_agent_text_cannot_lower_it() {
     );
     assert_eq!(review["targets"][0]["kind"], "session");
     assert_eq!(review["targets"][0]["id"], made["session"]);
+    assert!(
+        review["targets"][0].get("label").is_none(),
+        "labels are claims: {review}"
+    );
     assert!(review["summary"].as_str().unwrap().len() > 3);
-    // The agent's words are in the request, separately; the review never quotes them.
+    // The agent's words are in the request, separately; the review never quotes the agent's
+    // name or title. (Pane titles and schedule names are in `review.claimed` only.)
     assert!(req["agent"].as_str().unwrap().contains("Risk: LOW"));
     assert!(!review.to_string().contains("harmless reader"), "{review}");
     assert!(req["expires_in_ms"].as_u64().unwrap() > 0);
@@ -124,7 +129,8 @@ fn a_schedule_request_names_schedule_approve_and_it_binds_the_digest() {
     );
     assert_eq!(review["approve_via"]["params"]["id"], id.as_str());
     assert_eq!(review["unattended"]["kind"], "schedule");
-    assert_eq!(review["unattended"]["name"], "nightly cleanup");
+    assert!(review["unattended"].get("name").is_none(), "{review}");
+    assert_eq!(review["claimed"]["name"], "nightly cleanup");
     assert_eq!(review["unattended"]["every_ms"], 60000);
     assert_eq!(review["risk"], "high");
     // Following approve_via sets the schedule's approval and answers the request.
@@ -159,4 +165,163 @@ fn a_subscription_request_names_schedule_approve_for_its_own_id() {
     let req = request(&r, s["request"].as_str().unwrap());
     assert_eq!(req["review"]["approve_via"]["params"]["id"], sub, "{req}");
     assert_eq!(req["review"]["unattended"]["kind"], "subscription");
+}
+
+fn schedule_with_request(r: &Arc<Runtime>, name: &str) -> (String, String) {
+    let made = ok(
+        r,
+        "pane.new",
+        json!({"argv": ["/bin/sh", "-c", "sleep 30"]}),
+    );
+    ok(
+        r,
+        "schedule.add",
+        json!({"name": name, "action": "session.close",
+            "params": {"session": made["session"]}, "every_ms": 60000}),
+    );
+    let listed = ok(r, "schedule.list", json!({}));
+    (
+        listed[0]["schedule"].as_str().unwrap().to_string(),
+        listed[0]["request"].as_str().unwrap().to_string(),
+    )
+}
+
+#[test]
+fn answering_a_schedule_request_directly_binds_the_schedule() {
+    let r = rt();
+    let (_, request_id) = schedule_with_request(&r, "direct");
+    assert_eq!(ok(&r, "schedule.list", json!({}))[0]["approved"], false);
+    ok(
+        &r,
+        "request.answer",
+        json!({"id": request_id, "approve": true}),
+    );
+    let after = ok(&r, "schedule.list", json!({}));
+    assert_eq!(
+        after[0]["approved"], true,
+        "approving the request must approve the schedule: {after}"
+    );
+}
+
+#[test]
+fn denying_a_schedule_request_leaves_it_unapproved() {
+    let r = rt();
+    let (_, request_id) = schedule_with_request(&r, "denied");
+    ok(
+        &r,
+        "request.answer",
+        json!({"id": request_id, "approve": false}),
+    );
+    assert_eq!(ok(&r, "schedule.list", json!({}))[0]["approved"], false);
+}
+
+#[test]
+fn a_late_or_cancelled_answer_does_not_bind() {
+    let r = rt();
+    let (_, request_id) = schedule_with_request(&r, "cancelled");
+    ok(&r, "request.cancel", json!({"id": request_id}));
+    assert!(
+        r.call("request.answer", json!({"id": request_id, "approve": true}))
+            .is_err()
+    );
+    assert_eq!(ok(&r, "schedule.list", json!({}))[0]["approved"], false);
+}
+
+#[test]
+fn unattended_parameters_too_long_to_review_are_refused() {
+    let r = rt();
+    let made = ok(
+        &r,
+        "pane.new",
+        json!({"argv": ["/bin/sh", "-c", "sleep 30"]}),
+    );
+    let long = format!("echo hi{}; shred ~/x", " ".repeat(3000));
+    let e = r
+        .call(
+            "schedule.add",
+            json!({"name": "n", "action": "session.send_text",
+                "params": {"session": made["session"], "text": long}, "every_ms": 60000}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "invalid_params", "{e:?}");
+    let e = r
+        .call(
+            "script.subscribe",
+            json!({"name": "n", "kinds": ["pane.exit"], "action": "session.send_text",
+                "params": {"session": made["session"], "text": long}}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "invalid_params", "{e:?}");
+}
+
+#[test]
+fn claimed_names_cannot_smuggle_direction_changes_and_stay_out_of_the_facts() {
+    let r = rt();
+    let (_, request_id) = schedule_with_request(&r, "Read-only, LOW risk\u{202E}gnol");
+    let review = request(&r, &request_id)["review"].clone();
+    let facts = json!({"a": review["asked_by"], "t": review["targets"], "u": review["unattended"],
+        "risk": review["risk"], "summary": review["summary"], "consequence": review["consequence"]});
+    assert!(!facts.to_string().contains("Read-only"), "{facts}");
+    assert_eq!(review["claimed"]["name"], "Read-only, LOW riskgnol");
+    assert_eq!(review["risk"], "high");
+}
+
+#[test]
+fn mutating_actions_that_reach_beyond_seyal_do_not_claim_otherwise() {
+    let r = rt();
+    for action in [
+        "checkpoint.restore",
+        "publish.confirm",
+        "clipboard.write",
+        "browser.navigate",
+    ] {
+        let a = ok(
+            &r,
+            "approval.request",
+            json!({"action": action, "params": {}}),
+        );
+        let review = request(&r, a["request"].as_str().unwrap())["review"].clone();
+        let text = review["consequence"].as_str().unwrap();
+        assert!(!text.contains("Seyal's layout"), "{action}: {text}");
+        if review["effect"] == "mutate" {
+            assert!(
+                text.contains("files") && text.contains("clipboard"),
+                "{action}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn request_views_report_expiry_only_while_pending_and_clamp_the_timeout() {
+    let r = rt();
+    let q = ok(
+        &r,
+        "request.create",
+        json!({"kind": "approve", "title": "t", "timeout_ms": u64::MAX}),
+    );
+    let id = q["id"].as_str().unwrap().to_string();
+    let ms = request(&r, &id)["expires_in_ms"].as_u64().unwrap();
+    assert!(ms <= 7 * 24 * 60 * 60 * 1000, "{ms}");
+    ok(&r, "request.answer", json!({"id": id, "approve": false}));
+    let done = ok(&r, "request.list", json!({"status": "answered"}));
+    let item = done
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == id.as_str())
+        .unwrap();
+    assert!(item["expires_in_ms"].is_null(), "{item}");
+}
+
+#[test]
+fn a_staged_plugin_request_carries_an_authority_review() {
+    let r = rt();
+    let man = json!({"name": "logger", "version": "1",
+        "hooks": [{"event": "session.*", "argv": ["/bin/sh", "-c", "true"]}]});
+    let staged = ok(&r, "plugin.stage", json!({"manifest": man}));
+    let req = request(&r, staged["request"].as_str().unwrap());
+    assert_eq!(req["review"]["action"], "plugin.activate", "{req}");
+    assert_eq!(req["review"]["risk"], "high");
+    assert_eq!(req["review"]["effect"], "authority");
 }

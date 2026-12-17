@@ -16,6 +16,8 @@ use crate::runtime::{CallResult, Runtime, err, params};
 const MAX_PENDING: usize = 256;
 const DEFAULT_TTL: Duration = Duration::from_secs(600);
 const MAX_ITEMS: usize = 200;
+/// Longest a request may stay open: seven days. A larger `timeout_ms` is clamped to it.
+const MAX_TIMEOUT_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const MAX_TITLE: usize = 200;
 /// Room for a plugin approval to list every hook, action and pane (see `plugins::approval_detail`).
 pub(crate) const MAX_DETAIL: usize = 16_000;
@@ -151,7 +153,8 @@ fn view(id: &str, r: &Req) -> Value {
         "agent": r.agent, "requester": r.requester, "return_pane": r.return_pane,
         "status": r.status.name(), "answer": r.answer, "resolved_by": r.resolved_by, "reason": r.reason,
         "age_secs": r.created.elapsed().as_secs(),
-        "expires_in_ms": r.expires.saturating_duration_since(Instant::now()).as_millis() as u64,
+        "expires_in_ms": (r.status == Status::Pending)
+            .then(|| r.expires.saturating_duration_since(Instant::now()).as_millis() as u64),
         "review": r.review})
 }
 
@@ -411,7 +414,7 @@ impl Runtime {
                 created: now,
                 expires: now
                     + a.timeout_ms
-                        .map(Duration::from_millis)
+                        .map(|ms| Duration::from_millis(ms.min(MAX_TIMEOUT_MS)))
                         .unwrap_or(DEFAULT_TTL),
             },
         );
@@ -426,6 +429,23 @@ impl Runtime {
         self.emit("request.created", json!({"id": id}));
         // Nothing is decided here: the caller gets an id to wait on, never an approval.
         Ok(json!({"id": id, "status": "requires_input", "responders": responders}))
+    }
+
+    /// When pending request `id` names `schedule.approve` in its review, makes that binding now.
+    fn bind_schedule_for_answer(self: &Arc<Self>, id: &str) -> Result<(), crate::proto::ErrorBody> {
+        let target = {
+            let rq = self.requests.locked();
+            rq.items
+                .get(id)
+                .filter(|r| r.status == Status::Pending && r.expires > Instant::now())
+                .and_then(|r| r.review.as_ref())
+                .filter(|v| v["approve_via"]["action"] == "schedule.approve")
+                .and_then(|v| v["approve_via"]["params"]["id"].as_str().map(String::from))
+        };
+        if let Some(sched) = target {
+            self.call("schedule.approve", json!({"id": sched, "via_request": id}))?;
+        }
+        Ok(())
     }
 
     /// `request.create` for Core's own callers, with the Core-computed `review` attached before
@@ -514,6 +534,11 @@ impl Runtime {
                     a.cancel = true;
                 }
                 let client = a.client.clone().or_else(ctx_client);
+                // An approval of a schedule or subscription is recorded by the same binding as
+                // `schedule.approve`, whichever client answers: approve_via is not advice.
+                if !a.cancel && a.approve == Some(true) {
+                    self.bind_schedule_for_answer(&a.id)?;
+                }
                 let mut rq = self.requests.locked();
                 let swept = rq.expire();
                 let r = rq

@@ -436,12 +436,15 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                         &id,
                         &action,
                         &params,
-                        json!({"kind": "subscription", "name": clip(name, 64), "id": id,
+                        json!({"kind": "subscription", "name": crate::approval_review::plain(name), "id": id,
                             "events": kinds, "remove_action": "script.unsubscribe"}),
                     )
                 })
                 .flatten();
             let mut g = rt.more.d.locked();
+            if g.sched.subs.len() >= 64 {
+                return Err(err("limit", "too many subscriptions"));
+            }
             g.sched.subs.push(sched::Sub {
                 id: id.clone(),
                 owner: format!("script:{name}"),
