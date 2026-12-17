@@ -91,7 +91,7 @@ pub const SPECS: &[ActionSpec] = &[
         name: "resume.run",
         description: "Run a resume record in a restored pane via session.resume; needs confirm:true",
         scope: "control",
-        params: "{record, session, confirm}",
+        params: "{record, session, confirm:true}",
     },
 ];
 
