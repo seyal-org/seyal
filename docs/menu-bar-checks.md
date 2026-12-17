@@ -5,8 +5,11 @@ Menus cannot be clicked by automation here (System Events is refused), so the mo
 `SEYAL_STATE_DIR` and `HOME` if you do not want to touch your own state.
 
 1. Menu bar reads Seyal, File, Edit, View, Notifications, History, Window, Help. Seyal holds About, Settings…,
-   Keep Mac Awake, Services, Hide, Hide Others, Show All, Quit. No item of any menu shows a shortcut (Hide, Hide Others, Minimize and Quit included), and pressing Cmd+H or Cmd+M
-   does not hide or minimise (it reaches the terminal or your own binding).
+   Keep Mac Awake, Services, Hide, Hide Others, Show All, Quit. None of Seyal's own items shows a shortcut (Hide, Hide Others, Minimize and Quit included), and pressing Cmd+H or
+   Cmd+M does not hide or minimise (it reaches the terminal or your own binding). macOS may add its own items with the
+   system's shortcuts: Enter Full Screen in View, Start Dictation and Emoji & Symbols in Edit (look at Edit and View
+   after a couple of seconds and after opening them); those are the system's, and Show Tab Bar / Show All Tabs must
+   not appear.
 2. Seyal > Settings… opens the Settings sheet. The palette's Settings… does the same.
 3. File: New Workspace and New Tab create them; Split Pane Right/Down split; Command Palette… opens the palette;
    Go to Workspace… opens it filtered to workspaces; Close Pane/Tab/Other Tabs/Workspace ask as their keys do; Close

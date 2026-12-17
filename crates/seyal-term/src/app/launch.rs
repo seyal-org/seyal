@@ -97,6 +97,7 @@ pub(crate) fn run() {
     trace::init();
     let window_size =
         take_window_size(&mut args).unwrap_or_else(|error| fatal("window size", error));
+    macos_menu::disable_system_additions();
     let event_loop = EventLoop::<UserEvent>::with_user_event()
         .build()
         .unwrap_or_else(|error| fatal("event loop", error));

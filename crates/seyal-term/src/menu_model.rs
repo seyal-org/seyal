@@ -608,20 +608,27 @@ mod tests {
         // `accelerator()`); everything else is a Seyal item, which is built with no accelerator
         // (`MenuItem::with_id(.., None)`). `macos_menu::clear_key_equivalents` then walks the real
         // menu at start-up and takes any that remain off, and a debug build asserts none is left.
-        let without_accelerator = [
-            System::About,
-            System::Services,
-            System::ShowAll,
-            System::Zoom,
-            System::BringAllToFront,
-        ];
+        let mut used = Vec::new();
         for menu in model(&MenuState::default()) {
             for entry in menu.entries {
                 if let Entry::System(system) = entry {
-                    assert!(without_accelerator.contains(&system), "{system:?}");
+                    used.push(system);
                 }
             }
         }
+        // Exactly these, each mapped in `macos_menu::system_item` to the muda item of that name
+        // (About, Services, Show All, Zoom, Bring All to Front): a new system item, or one mapped to
+        // a different one, has to change this list and be checked for an accelerator first.
+        assert_eq!(
+            used,
+            [
+                System::About,
+                System::Services,
+                System::ShowAll,
+                System::Zoom,
+                System::BringAllToFront
+            ]
+        );
         // The four that do carry one are Seyal items.
         for title in ["Hide Seyal", "Hide Others", "Minimize", "Quit Seyal"] {
             assert!(

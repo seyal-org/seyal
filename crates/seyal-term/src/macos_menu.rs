@@ -174,26 +174,40 @@ pub(crate) fn invalidate() {
     });
 }
 
-/// Takes the key equivalent off every item of the main menu (and of its submenus, the system's
-/// Services list included), so no menu item can react to a key: the window's own keymap is the only
-/// thing that does. Returns how many items still have one afterwards (always 0; the caller checks).
+/// Titles of the system's ready-made items the bar uses (muda's own words).
+#[cfg(target_os = "macos")]
+const SYSTEM_TITLES: &[&str] = &[
+    "About Seyal",
+    "Services",
+    "Show All",
+    "Zoom",
+    "Bring All to Front",
+];
+
+/// Takes the key equivalent off every item of the main menu that is Seyal's own (the items of the
+/// model and the system items it chose), submenus included. Items macOS adds to a menu by itself
+/// (Writing Tools, Emoji & Symbols, Enter Full Screen, tab commands...) are the system's, carry
+/// the system's shortcuts and are left alone. Returns how many of Seyal's own still have one
+/// afterwards, which is 0 unless AppKit refuses; the caller only reports it, never aborts.
 #[cfg(target_os = "macos")]
 pub(crate) fn clear_key_equivalents() -> usize {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSApplication, NSMenu};
     use objc2_foundation::ns_string;
 
-    fn clear(menu: &NSMenu) -> usize {
+    fn clear(menu: &NSMenu, ours: &std::collections::HashSet<String>) -> usize {
         let mut left = 0;
         for item in menu.itemArray() {
-            if item.keyEquivalent().length() > 0 {
-                item.setKeyEquivalent(ns_string!(""));
-            }
-            if item.keyEquivalent().length() > 0 {
-                left += 1;
+            if ours.contains(&item.title().to_string()) {
+                if item.keyEquivalent().length() > 0 {
+                    item.setKeyEquivalent(ns_string!(""));
+                }
+                if item.keyEquivalent().length() > 0 {
+                    left += 1;
+                }
             }
             if let Some(submenu) = item.submenu() {
-                left += clear(&submenu);
+                left += clear(&submenu, ours);
             }
         }
         left
@@ -202,10 +216,37 @@ pub(crate) fn clear_key_equivalents() -> usize {
     let Some(mtm) = MainThreadMarker::new() else {
         return 0;
     };
+    let mut ours: std::collections::HashSet<String> =
+        SYSTEM_TITLES.iter().map(|t| (*t).to_owned()).collect();
+    for menu in model(&MenuState::default()) {
+        for entry in menu.entries {
+            if let Entry::Item(item) = entry {
+                ours.insert(item.title);
+            }
+        }
+    }
     NSApplication::sharedApplication(mtm)
         .mainMenu()
-        .map_or(0, |menu| clear(&menu))
+        .map_or(0, |menu| clear(&menu, &ours))
 }
+
+/// Switches off the native tab commands macOS adds to View and Window: Seyal has its own tabs.
+/// Call on the main thread before the window is created. (Start Dictation and Emoji & Symbols in
+/// Edit, and Enter Full Screen in View, stay: switching the first two off takes the user-defaults
+/// route, whose objc2 call is `unsafe`, and Seyal has a full-screen command. They carry the
+/// system's own shortcuts, which Seyal neither registers nor shows.)
+#[cfg(target_os = "macos")]
+pub(crate) fn disable_system_additions() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSWindow;
+
+    if let Some(mtm) = MainThreadMarker::new() {
+        NSWindow::setAllowsAutomaticWindowTabbing(false, mtm);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn disable_system_additions() {}
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn clear_key_equivalents() -> usize {

@@ -62,13 +62,15 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 ## Menu bar (macOS)
 
 The menu bar (Seyal, File, Edit, View, Notifications, History, Window, Help) runs the same commands the keys run, and
-shows no shortcut on any item. Reason: an AppKit key equivalent can only be shown by registering it, and a registered
+shows no shortcut on any of its own items. Reason: an AppKit key equivalent can only be shown by registering it, and a registered
 one is handled by the menu before the window sees the key, which would either steal a chord the terminal or the
 keymap uses or fire a command twice. The keymap (`[keys]`, `keys.bind`) therefore stays the only thing that reacts to
-keys; a later change will show the user's own bindings in the menus. At start-up Seyal takes the key
-equivalent off every item of the main menu, the system's own included, so Hide, Hide Others, Minimize and Quit have no
-chord from the menu either (Cmd+Q is handled by the window, as before; a ⌘H or ⌘M binding of yours reaches the
-terminal or the keymap). ⌘W closes the pane, so **Close Window** has no key.
+keys; a later change will show the user's own bindings in the menus. Seyal adds no shortcuts to its menus: its own
+items carry none, Hide, Hide Others, Minimize and Quit are Seyal items rather than the system's ready-made ones (which
+would bring ⌘H, ⌥⌘H, ⌘M, ⌘Q), and at start-up any key equivalent on one of Seyal's own items is cleared (Cmd+Q is
+handled by the window, as before; a ⌘H or ⌘M binding of yours reaches the terminal or the keymap). macOS itself may
+add items to the menus that carry the system's own shortcuts (Enter Full Screen in View; Start Dictation and Emoji &
+Symbols in Edit); Seyal does not register or show those. It turns off the native tab commands, which it does not use. ⌘W closes the pane, so **Close Window** has no key.
 
 ## Settings window
 

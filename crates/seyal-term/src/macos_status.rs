@@ -80,6 +80,7 @@ pub(crate) fn update(state: &StatusState) {
 fn tooltip(state: &StatusState) -> String {
     match state.needs_you {
         0 => "Seyal".to_owned(),
+        1 => "Seyal \u{2014} 1 needs you".to_owned(),
         n => format!("Seyal \u{2014} {n} need you"),
     }
 }
