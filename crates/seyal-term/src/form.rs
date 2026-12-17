@@ -525,10 +525,32 @@ impl Form {
             && self.fields.iter().all(|f| {
                 (!f.must_be_on || f.on)
                     && (f.optional
-                        || !matches!(f.control, Control::Choice(_) | Control::Pick(_))
-                        || f.picked().is_some())
+                        || match f.control {
+                            Control::Choice(_) | Control::Pick(_) => f.picked().is_some(),
+                            Control::Text | Control::Folder => !is_blank(&f.text),
+                            _ => true,
+                        })
             })
             && !self.hands_over_to_itself()
+            && !self.renames_to_the_same_name()
+    }
+
+    /// A rename whose new name is the name the agent already has.
+    fn renames_to_the_same_name(&self) -> bool {
+        if self.action != "agent.rename" {
+            return false;
+        }
+        let agent = self
+            .fields
+            .iter()
+            .find(|f| f.key == "agent")
+            .and_then(|f| f.picked());
+        let name = self
+            .fields
+            .iter()
+            .find(|f| f.key == "to")
+            .map(|f| f.text.trim());
+        matches!((agent, name), (Some(agent), Some(name)) if agent.value == name)
     }
 
     /// A hand-over whose two ends are the same agent.

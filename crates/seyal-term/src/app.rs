@@ -525,6 +525,20 @@ struct App {
     close_window: bool,
     profiler: perf::FrameProfiler,
 }
+
+impl Drop for App {
+    fn drop(&mut self) {
+        // One shared wait for every worker (`dispatch::stop_all`).
+        dispatch::stop_all([
+            &mut self.input_dispatch,
+            &mut self.tab_dispatch,
+            &mut self.action_dispatch,
+            &mut self.resize_dispatch,
+            &mut self.palette_dispatch,
+        ]);
+    }
+}
+
 impl App {
     #[cfg(feature = "embedded")]
     fn with_runtime(proxy: Option<EventLoopProxy<UserEvent>>, rt: Arc<Runtime>) -> Self {

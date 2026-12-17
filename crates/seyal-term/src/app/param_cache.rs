@@ -1,6 +1,7 @@
-//! Which parameters an action takes, asked of the service once and remembered. The built-in
-//! actions do not change while the program runs, so a key press or a window opening never waits
-//! on the service for it.
+//! Which parameters an action takes, and which settings are saved to the config file, asked of
+//! the service and remembered. The built-in actions do not change while the program runs, so a
+//! key press or a window opening never waits on the service for it. Only an answer is stored: a
+//! failed ask stores nothing and is made again by the palette's worker, never on a key path.
 
 use super::*;
 
@@ -12,63 +13,96 @@ const PORTABLE_ACTIONS: [&str; 4] = [
     "workspace.defaults",
 ];
 
+/// The argument names of `method` in an `actions.search` reply.
+fn args_in(found: &Value, method: &str) -> Option<Vec<String>> {
+    let args = found["results"]
+        .as_array()?
+        .iter()
+        .find(|action| action["id"] == method)?["args"]
+        .as_array()?;
+    Some(
+        args.iter()
+            .filter_map(|arg| arg["name"].as_str().map(str::to_owned))
+            .collect(),
+    )
+}
+
+/// The keys of a `settings.list` reply that are saved to the config file.
+fn portable_in(rows: &Value) -> Option<std::collections::HashSet<String>> {
+    Some(
+        rows.as_array()?
+            .iter()
+            .filter(|row| row["portable"] == true)
+            .filter_map(|row| row["key"].as_str().map(str::to_owned))
+            .collect(),
+    )
+}
+
 impl App {
-    /// Fills the remembered answers at start, before any key or window needs them.
+    /// Asks, once, at start. A failure leaves the answer unknown rather than "no".
     pub(super) fn warm_param_cache(&self) {
-        for method in PORTABLE_ACTIONS {
-            self.action_accepts_param(method, "config");
-        }
-        self.is_portable_setting("");
-    }
-
-    /// Whether a setting is saved to the config file (a client setting), from one listing of the
-    /// settings read at start.
-    pub(super) fn is_portable_setting(&self, key: &str) -> bool {
-        let mut keys = self
-            .portable_keys
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let keys = keys.get_or_insert_with(|| {
-            self.rt
-                .call("settings.list", json!({}))
-                .ok()
-                .and_then(|rows| {
-                    Some(
-                        rows.as_array()?
-                            .iter()
-                            .filter(|row| row["portable"] == true)
-                            .filter_map(|row| row["key"].as_str().map(str::to_owned))
-                            .collect(),
-                    )
-                })
-                .unwrap_or_default()
-        });
-        keys.contains(key)
-    }
-
-    pub(super) fn action_accepts_param(&self, method: &str, param: &str) -> bool {
-        let mut cache = self
-            .param_cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let names = cache.entry(method.to_owned()).or_insert_with(|| {
-            self.rt
+        for method in self.unknown_param_methods() {
+            if let Ok(found) = self
+                .rt
                 .call("actions.search", json!({"query": method, "limit": 30}))
-                .ok()
-                .and_then(|found| {
-                    found["results"]
-                        .as_array()?
-                        .iter()
-                        .find(|action| action["id"] == method)?["args"]
-                        .as_array()
-                        .map(|args| {
-                            args.iter()
-                                .filter_map(|arg| arg["name"].as_str().map(str::to_owned))
-                                .collect()
-                        })
-                })
-                .unwrap_or_default()
-        });
-        names.iter().any(|name| name == param)
+            {
+                self.remember_params(&method, &found);
+            }
+        }
+        if self.portable_unknown()
+            && let Ok(rows) = self.rt.call("settings.list", json!({}))
+        {
+            self.remember_portable(&rows);
+        }
+    }
+
+    /// The methods whose parameters are not known yet.
+    pub(super) fn unknown_param_methods(&self) -> Vec<String> {
+        let cache = self.param_cache.lock().unwrap_or_else(|e| e.into_inner());
+        PORTABLE_ACTIONS
+            .iter()
+            .filter(|m| !cache.contains_key(**m))
+            .map(|m| (*m).to_owned())
+            .collect()
+    }
+
+    pub(super) fn portable_unknown(&self) -> bool {
+        self.portable_keys
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_none()
+    }
+
+    pub(super) fn remember_params(&self, method: &str, found: &Value) {
+        if let Some(names) = args_in(found, method) {
+            self.param_cache
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(method.to_owned(), names);
+        }
+    }
+
+    pub(super) fn remember_portable(&self, rows: &Value) {
+        if let Some(keys) = portable_in(rows) {
+            *self.portable_keys.lock().unwrap_or_else(|e| e.into_inner()) = Some(keys);
+        }
+    }
+
+    /// Whether `method` takes `param`. Unknown (never answered) reads as no.
+    pub(super) fn action_accepts_param(&self, method: &str, param: &str) -> bool {
+        self.param_cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(method)
+            .is_some_and(|names| names.iter().any(|name| name == param))
+    }
+
+    /// Whether a setting is saved to the config file (a client setting).
+    pub(super) fn is_portable_setting(&self, key: &str) -> bool {
+        self.portable_keys
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|keys| keys.contains(key))
     }
 }

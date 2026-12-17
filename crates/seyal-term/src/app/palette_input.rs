@@ -70,6 +70,9 @@ impl App {
         if self.palette_dispatch.is_none() {
             self.palette_dispatch = Dispatch::start(self.rt.clone(), "palette-search");
         }
+        // What an earlier failed ask left unknown is asked again here, off the UI thread.
+        let unknown = self.unknown_param_methods();
+        let portable_unknown = self.portable_unknown();
         let latest = self.palette_latest.clone();
         let hook = self.palette_hook.clone();
         let tx = self.palette_tx.clone();
@@ -83,6 +86,16 @@ impl App {
                 let reply = match hook {
                     Some(hook) => hook(&request),
                     None => json!({
+                        "params": unknown.iter().map(|m| {
+                            (m.clone(), worker
+                                .call("actions.search", json!({"query": m, "limit": 30}))
+                                .unwrap_or(Value::Null))
+                        }).collect::<serde_json::Map<_, _>>(),
+                        "portable": if portable_unknown {
+                            worker.call("settings.list", json!({})).unwrap_or(Value::Null)
+                        } else {
+                            Value::Null
+                        },
                         "search": worker.call("actions.search", request).unwrap_or(Value::Null),
                         "agents": worker.call("agent.list", json!({})).unwrap_or(Value::Null),
                         "keep": worker
@@ -137,6 +150,10 @@ impl App {
         if let Some(agents) = reply["agents"].as_array() {
             self.palette_agents = agents.clone();
         }
+        for (method, found) in reply["params"].as_object().into_iter().flatten() {
+            self.remember_params(method, found);
+        }
+        self.remember_portable(&reply["portable"]);
         if let Some(keep) = reply["keep"]["value"].as_bool() {
             self.palette_keep_advanced = keep;
         }
@@ -415,6 +432,12 @@ impl App {
         if name == "agent.handover"
             && let Some(from) = self.agent_status.get(&self.focused).map(|a| a.0.clone())
         {
+            // The agent handing over is not a choice of who receives.
+            if let Some(to) = form.fields.iter_mut().find(|f| f.key == "to")
+                && let Control::Pick(options) = &mut to.control
+            {
+                options.retain(|c| c.value != from);
+            }
             form.preset.insert("from".into(), json!(from));
         }
         if form.fields.is_empty() && form.blocked.is_none() {

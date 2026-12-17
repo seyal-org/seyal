@@ -341,6 +341,10 @@ fn stop_agent_picks_from_live_agents_and_hand_over_asks_only_what_it_needs() {
     assert!(matches!(form.fields[0].control, form::Control::Pick(_)));
     app.form = None;
     app.set_overlay(Overlay::Palette);
+    // The pane in focus runs "bot", so "bot" is the agent handing over.
+    let focused = app.focused.clone();
+    app.agent_status
+        .insert(focused, ("bot".into(), "running".into(), String::new()));
     search_for(&mut app, "hand over");
     let at = app
         .filtered
@@ -361,6 +365,16 @@ fn stop_agent_picks_from_live_agents_and_hand_over_asks_only_what_it_needs() {
     // Nothing is pre-selected for the receiver, so Run waits until one is chosen.
     assert!(form.fields[0].picked().is_none());
     assert!(!form.can_run(), "Run is off until an agent is chosen");
+    let from = form
+        .preset
+        .get("from")
+        .and_then(Value::as_str)
+        .expect("the focused agent is handing over");
+    assert!(
+        !form.fields[0].options().is_empty()
+            && form.fields[0].options().iter().all(|c| c.value != from),
+        "the agent handing over is not a target"
+    );
 }
 
 #[test]
@@ -413,6 +427,7 @@ fn rename_agent_asks_for_the_agent_and_a_text_name() {
         "the new name is text, not a second agent picker"
     );
     assert_eq!(by_key("to").label, "New name");
+    assert!(!form.can_run(), "Run waits for a new name");
 }
 
 #[test]
@@ -460,12 +475,12 @@ fn a_chord_never_types_a_letter_into_a_form_field_and_a_and_v_work() {
     form.fields[0].optional = true;
     app.form = Some(form);
     app.fake_clipboard = Some("pasted".into());
-    for c in ["v", "a", "c", "x", "z", "q"] {
+    for c in ["v", "a", "c", "x", "z", "k"] {
         press(&mut app, ch(c), chord_mods());
     }
     // Only the paste put text there; the rest typed nothing.
     let typed = app.form.as_ref().unwrap().fields[0].text.clone();
-    assert!(!typed.contains(['c', 'x', 'z', 'q']), "{typed:?}");
+    assert!(!typed.contains(['c', 'x', 'z', 'k']), "{typed:?}");
     press(&mut app, ch("h"), ModifiersState::empty());
     press(&mut app, ch("i"), ModifiersState::empty());
     let typed = app.form.as_ref().unwrap().fields[0].text.clone();
@@ -647,23 +662,85 @@ fn typing_while_a_form_loads_edits_nothing() {
 fn a_dispatcher_waits_for_the_job_it_is_running_when_it_is_dropped() {
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let flag = done.clone();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
     let queue = dispatch::Dispatch::start(backend::Backend::Local(Runtime::new()), "test-stop")
         .expect("a worker");
     assert!(queue.submit(move |_| {
+        let _ = started_tx.send(());
         std::thread::sleep(Duration::from_millis(150));
         flag.store(true, std::sync::atomic::Ordering::Release);
     }));
-    // Let the worker pick the job up, then drop: the drop must not return before it finishes.
-    std::thread::sleep(Duration::from_millis(30));
+    // The job is certainly running before the drop: the drop must not return before it ends.
+    started_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the job started");
     drop(queue);
     assert!(done.load(std::sync::atomic::Ordering::Acquire));
 }
 
 #[test]
-fn what_an_action_accepts_is_asked_once() {
-    let app = opened();
+fn stopping_several_workers_costs_one_wait_not_one_each() {
+    let mut workers: Vec<Option<dispatch::Dispatch>> = (0..5)
+        .map(|_| dispatch::Dispatch::start(backend::Backend::Local(Runtime::new()), "test-stuck"))
+        .collect();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    for worker in workers.iter().flatten() {
+        let started = started_tx.clone();
+        // A job that outlasts the wait, as a stuck service would.
+        assert!(worker.submit(move |_| {
+            let _ = started.send(());
+            std::thread::sleep(Duration::from_secs(4));
+        }));
+    }
+    for _ in 0..5 {
+        started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+    let began = Instant::now();
+    let [a, b, c, d, e] = &mut workers[..] else {
+        unreachable!()
+    };
+    dispatch::stop_all([a, b, c, d, e]);
+    assert!(
+        began.elapsed() < Duration::from_millis(3000),
+        "five stuck workers took {:?}",
+        began.elapsed()
+    );
+}
+
+#[test]
+fn what_an_action_accepts_is_asked_once_and_a_failed_ask_is_not_remembered() {
+    let mut app = opened();
     assert!(app.action_accepts_param("settings.set", "config"));
     assert!(!app.action_accepts_param("settings.set", "nonsense"));
-    assert!(app.param_cache.lock().unwrap().contains_key("settings.set"));
-    assert!(app.is_portable_setting("ui.appearance") || !app.is_portable_setting("no.such.key"));
+    let rows = app.call("settings.list", json!({}));
+    let portable = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["portable"] == true)
+        .expect("a portable setting exists")["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let plain = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["portable"] != true)
+        .expect("a non-portable setting exists")["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(app.is_portable_setting(&portable));
+    assert!(!app.is_portable_setting(&plain));
+    // The ask failed at start: nothing was stored, so nothing says "no".
+    app.param_cache.lock().unwrap().clear();
+    *app.portable_keys.lock().unwrap() = None;
+    assert_eq!(app.unknown_param_methods().len(), 4);
+    assert!(app.portable_unknown());
+    // The palette's worker asks again, off the UI thread, and the answers come back.
+    app.refilter_now();
+    assert!(app.unknown_param_methods().is_empty());
+    assert!(app.action_accepts_param("settings.set", "config"));
+    assert!(app.is_portable_setting(&portable));
 }
