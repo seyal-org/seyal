@@ -21,6 +21,7 @@ FIXTURE_BYTES = 200_000_000  # 200 MB decimal, NOT 200 MiB (209_715_200)
 QUICK_BYTES = 4_000_000      # default short-run PTY fixture
 PANE_SCALE = (1, 4, 16, 50)
 # Fields that must be equal for two results to be comparable.
+LATENCY_UNDER_OUTPUT = "input_to_visible_latency_under_output"
 MATCH_KEYS = ("os", "arch", "cpu", "ncpu", "mem_bytes", "build_mode", "renderer_class", "mode", "fixture", "refresh_hz")
 # Rows the harness cannot measure yet; recorded explicitly instead of omitted.
 UNSUPPORTED = {
@@ -565,12 +566,18 @@ def latency_ingest(ctx):
     owner = "seyal-latency-bench (external window capture; raw, floor reported separately)"
     if not path:
         return {}
-    fail = lambda why: {"input_to_visible_latency": failed(owner, why)}
+    name = "input_to_visible_latency"
+    fail = lambda why: {name: failed(owner, why)}
     try:
         with open(path) as f:
             doc = json.load(f)
     except (OSError, ValueError) as e:
         return fail(f"{path}: unreadable: {e}")
+    # A run with an output-load pane measures something else: it gets its own row, so it is never
+    # compared with (or filed as) the quiet-window latency.
+    loaded = doc.get("parameters", {}).get("output_load") if isinstance(doc, dict) and isinstance(doc.get("parameters"), dict) else None
+    if isinstance(loaded, dict) and loaded.get("enabled") is True:
+        name = LATENCY_UNDER_OUTPUT
     if not isinstance(doc, dict) or doc.get("schema") != LATENCY_SCHEMA:
         return fail(f"{path}: not a {LATENCY_SCHEMA} result")
     if doc.get("status") != "ok":
@@ -597,7 +604,7 @@ def latency_ingest(ctx):
     if claimed and tree_commit and not tree_commit.startswith(str(claimed).lower()):
         return fail(f"{path}: result was taken for commit {str(claimed)[:12]}, this run is {tree_commit[:12]}")
     calib = doc.get("calibration") if isinstance(doc.get("calibration"), dict) else {}
-    row = make_row("input_to_visible_latency", "ms", owner, ms,
+    row = make_row(name, "ms", owner, ms,
                    note=f"key post to first captured frame that shows the glyph, raw (floor {floor:.2f} ms measured separately, calibration n={calib.get('n')}; floor_adjusted_stats is the derived view); slow trials counted at their lower bound; capture timestamps, not photons")
     row["floor_ms"] = floor
     row["floor_adjusted_stats"] = doc.get("floor_adjusted_stats")
@@ -613,7 +620,7 @@ def latency_ingest(ctx):
     hz = (doc.get("machine") or {}).get("refresh_hz") if isinstance(doc.get("machine"), dict) else None
     if ok_num(hz):
         ctx["refresh_hz"] = hz
-    return {"input_to_visible_latency": row}
+    return {name: row}
 
 
 WORKLOADS = {"latency": latency_ingest, "pty": pty_flood, "startup": service_startup, "service": service_ipc_and_scale, "gpu": term_bench, "window": window_launch, "window_service": window_service, "synthetic": synthetic}
@@ -944,8 +951,17 @@ def selftest():
     def ingest(path, commit="a" * 40):
         c = {"latency_result": path, "bin": bindir, "commit": commit}
         return latency_ingest(c).get("input_to_visible_latency"), c
+    def c_names(path):
+        return sorted(latency_ingest({"latency_result": path, "bin": bindir, "commit": "a" * 40}))
+    def ingest_named(path, key):
+        return latency_ingest({"latency_result": path, "bin": bindir, "commit": "a" * 40}).get(key)
     good, c = ingest(latency_file())
     check(good and good["status"] == "ok" and good["unit"] == "ms" and good["n"] == 4 and good["p50"] == 11.0 and good["p99"] == 30.0, "latency result becomes an ms row with percentiles of the RAW times")
+    loaded_row = ingest_named(latency_file(params={"output_load": {"enabled": True, "program": "/usr/bin/awk"}}), LATENCY_UNDER_OUTPUT)
+    check(loaded_row and loaded_row["status"] == "ok" and loaded_row["parameters"]["output_load"]["enabled"] is True, "a result taken under output load is filed as its own row")
+    check(c_names(latency_file(params={"output_load": {"enabled": True}})) == [LATENCY_UNDER_OUTPUT], "an output-load result never fills the quiet-window row")
+    check(c_names(latency_file(params={"output_load": {"enabled": False}})) == ["input_to_visible_latency"] and c_names(latency_file()) == ["input_to_visible_latency"], "a result without output load keeps the quiet-window row")
+    check(c_names(latency_file(params={"output_load": {"enabled": True}}, status="invalid", problems=["x"])) == [LATENCY_UNDER_OUTPUT], "a failed output-load result fails its own row, not the quiet-window one")
     check(good["floor_ms"] == 8.0 and good["floor_adjusted_stats"]["p50"] == 3.0 and good["calibration"]["n"] == 40 and good["machine"]["cpu"] == "c" and c["refresh_hz"] == 120.0, "floor, adjusted view, calibration and machine metadata are carried apart from the headline")
     check(good["invalid_samples"][0]["reason"].startswith("a frame changed") and good["censored_trials"][0]["at_least_ms"] == 700.0 and "INCOMPLETE" in good["note"], "invalid and censored trials are listed")
     check(latency_ingest({"latency_result": None}) == {} and latency_ingest({}) == {}, "no file: no row from the ingester")

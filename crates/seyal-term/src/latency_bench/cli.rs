@@ -23,8 +23,10 @@ commands:
       [--output-load]
       launch the bench window (refused unless the binary's SHA-256 matches) in a private HOME, calibrate the capture floor, time N keys
       (default 200), type a known sequence and verify the screen, write result.json, clean up.
-      --output-load adds a second pane streaming output (/usr/bin/yes) beside the typing pane, so
-      keys are timed while the window renders heavy output (result parameters.output_load).
+      --output-load adds a second pane to the right of the typing pane that runs /usr/bin/awk
+      printing numbered lines forever (every visible row changes as it scrolls), so keys are
+      timed while the window redraws that pane; the timed region stays inside the typing pane's
+      area. Results are filed under their own row (input_to_visible_latency_under_output)
       Refused unless started through Launch Services and both permissions are granted
   stop
       end the bench window and its service, stop capture, remove its private directory";

@@ -50,6 +50,18 @@ fn differs(a: &[u8; 4], b: &[u8; 4], threshold: u16) -> bool {
 }
 
 impl Rect {
+    /// Whether `inner` lies wholly inside this rectangle (both must be non-empty).
+    pub(crate) fn contains(&self, inner: &Rect) -> bool {
+        self.w > 0
+            && self.h > 0
+            && inner.w > 0
+            && inner.h > 0
+            && inner.x >= self.x
+            && inner.y >= self.y
+            && inner.x + inner.w <= self.x + self.w
+            && inner.y + inner.h <= self.y + self.h
+    }
+
     pub(crate) fn fits(&self, width: usize, height: usize) -> bool {
         self.w > 0 && self.h > 0 && self.x + self.w <= width && self.y + self.h <= height
     }
@@ -65,6 +77,25 @@ impl Rect {
             h: (self.y + self.h + margin).min(height).saturating_sub(y),
         }
     }
+}
+
+/// Where the typing pane's pixels can be: everything left of the output-load pane. The load pane
+/// is to the right of the typing pane over the full height (checked on the layout), so none of
+/// its changing pixels is left of `flood.x`; `guard` pixels more are kept clear. `None` when
+/// nothing is left.
+pub(crate) fn typing_area(
+    flood: &Rect,
+    guard: usize,
+    frame_width: usize,
+    frame_height: usize,
+) -> Option<Rect> {
+    let w = flood.x.checked_sub(guard)?.min(frame_width);
+    (w > 0 && frame_height > 0).then_some(Rect {
+        x: 0,
+        y: 0,
+        w,
+        h: frame_height,
+    })
 }
 
 /// The pixels of `rect` copied into a packed buffer (`rect.w * 4` bytes per row), or `None` when
@@ -111,17 +142,38 @@ pub(crate) fn changed_pixels(
 
 /// The bounding box of every pixel that differs between two frames of the same size, or `None`
 /// when they differ in size or nothing changed. Used once, to find where the typed glyph lands.
+#[cfg(test)]
 pub(crate) fn change_bounds(before: &Frame, after: &Frame, threshold: u16) -> Option<Rect> {
+    change_bounds_in(before, after, threshold, None)
+}
+
+/// `change_bounds` over the pixels inside `within` only (the whole frame when `None`); pixels
+/// outside it are never looked at. `None` also when `within` does not fit the frame.
+pub(crate) fn change_bounds_in(
+    before: &Frame,
+    after: &Frame,
+    threshold: u16,
+    within: Option<&Rect>,
+) -> Option<Rect> {
     if !before.is_consistent()
         || !after.is_consistent()
         || (before.width, before.height) != (after.width, after.height)
     {
         return None;
     }
+    let area = within.copied().unwrap_or(Rect {
+        x: 0,
+        y: 0,
+        w: before.width,
+        h: before.height,
+    });
+    if !area.fits(before.width, before.height) {
+        return None;
+    }
     let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
-    for y in 0..before.height {
-        let (a, b) = (before.row(y, 0, before.width), after.row(y, 0, after.width));
-        for (x, (pa, pb)) in a
+    for y in area.y..area.y + area.h {
+        let (a, b) = (before.row(y, area.x, area.w), after.row(y, area.x, area.w));
+        for (i, (pa, pb)) in a
             .as_chunks::<4>()
             .0
             .iter()
@@ -129,6 +181,7 @@ pub(crate) fn change_bounds(before: &Frame, after: &Frame, threshold: u16) -> Op
             .enumerate()
         {
             if differs(pa, pb, threshold) {
+                let x = area.x + i;
                 (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
             }
         }
@@ -311,5 +364,170 @@ mod tests {
         assert!(changed_before(&samples, 15, 12));
         assert!(!changed_before(&samples, 10, 12));
         assert!(!changed_before(&samples[1..], 25, 1));
+    }
+
+    #[test]
+    fn bounds_can_be_limited_to_an_area_and_ignore_changes_outside_it() {
+        const W: usize = 8;
+        let a = vec![0u8; W * 4 * 4];
+        let mut b = a.clone();
+        // A change at (1, 1) inside the left half and a scrolling one at (6, 2) in the right half.
+        for (x, y) in [(1, 1), (6, 2)] {
+            b[(y * W + x) * 4..(y * W + x) * 4 + 3].fill(255);
+        }
+        let fa = Frame {
+            data: &a,
+            width: W,
+            height: 4,
+            stride: W * 4,
+        };
+        let fb = Frame {
+            data: &b,
+            width: W,
+            height: 4,
+            stride: W * 4,
+        };
+        let whole = change_bounds_in(&fa, &fb, 48, None).expect("whole");
+        assert_eq!((whole.x, whole.w), (1, 6));
+        let left = Rect {
+            x: 0,
+            y: 0,
+            w: 4,
+            h: 4,
+        };
+        let inside = change_bounds_in(&fa, &fb, 48, Some(&left)).expect("left");
+        assert_eq!(
+            inside,
+            Rect {
+                x: 1,
+                y: 1,
+                w: 1,
+                h: 1
+            }
+        );
+        let quiet = Rect {
+            x: 3,
+            y: 0,
+            w: 2,
+            h: 4,
+        };
+        assert!(change_bounds_in(&fa, &fb, 48, Some(&quiet)).is_none());
+        let outside = Rect {
+            x: 6,
+            y: 0,
+            w: 4,
+            h: 4,
+        };
+        assert!(
+            change_bounds_in(&fa, &fb, 48, Some(&outside)).is_none(),
+            "does not fit"
+        );
+    }
+
+    #[test]
+    fn containment_is_strict_about_every_edge() {
+        let area = Rect {
+            x: 0,
+            y: 0,
+            w: 100,
+            h: 50,
+        };
+        assert!(area.contains(&Rect {
+            x: 10,
+            y: 10,
+            w: 20,
+            h: 20
+        }));
+        assert!(area.contains(&Rect {
+            x: 0,
+            y: 0,
+            w: 100,
+            h: 50
+        }));
+        assert!(
+            !area.contains(&Rect {
+                x: 90,
+                y: 10,
+                w: 20,
+                h: 20
+            }),
+            "past the right edge"
+        );
+        assert!(
+            !area.contains(&Rect {
+                x: 10,
+                y: 40,
+                w: 20,
+                h: 20
+            }),
+            "past the bottom"
+        );
+        assert!(
+            !area.contains(&Rect {
+                x: 10,
+                y: 10,
+                w: 0,
+                h: 5
+            }),
+            "empty"
+        );
+        assert!(
+            !Rect {
+                x: 0,
+                y: 0,
+                w: 0,
+                h: 5
+            }
+            .contains(&Rect {
+                x: 0,
+                y: 0,
+                w: 1,
+                h: 1
+            })
+        );
+    }
+
+    #[test]
+    fn the_typing_area_ends_before_the_flood_with_a_guard() {
+        let flood = Rect {
+            x: 800,
+            y: 40,
+            w: 700,
+            h: 900,
+        };
+        let area = typing_area(&flood, 16, 1600, 1000).expect("area");
+        assert_eq!(
+            area,
+            Rect {
+                x: 0,
+                y: 0,
+                w: 784,
+                h: 1000
+            }
+        );
+        assert!(
+            !area.contains(&Rect {
+                x: 780,
+                y: 100,
+                w: 10,
+                h: 10
+            }),
+            "reaches the flood guard"
+        );
+        assert!(
+            typing_area(
+                &Rect {
+                    x: 10,
+                    y: 0,
+                    w: 5,
+                    h: 5
+                },
+                16,
+                1600,
+                1000
+            )
+            .is_none()
+        );
+        assert_eq!(typing_area(&flood, 0, 500, 1000).map(|r| r.w), Some(500));
     }
 }

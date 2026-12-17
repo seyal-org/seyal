@@ -149,8 +149,57 @@ fn settled(shared: &Shared, wait: Wait, s: &Settings) -> bool {
     }
 }
 
+/// The bounding box of the pixels that change between two frames `gap` apart while nothing is
+/// typed: where something keeps moving (the output-load pane), in frame pixels. Also the frame
+/// size. Fails when nothing moved.
+pub(crate) fn moving_bounds(
+    window: &Retained<SCWindow>,
+    wait: Wait,
+    s: &Settings,
+    gap: Duration,
+) -> io::Result<(Rect, usize, usize)> {
+    let shared = Shared::default();
+    shared.watch(Watch::Off, s.pixel_threshold);
+    shared.keep_full_frames(true);
+    let capture = Capture::start(window, &shared)?;
+    let result = (|| {
+        let mut waited = Duration::ZERO;
+        while shared.latest_full().is_none() {
+            if waited >= s.baseline_timeout {
+                return Err(io::Error::other("no frame arrived from the capture"));
+            }
+            wait(POLL);
+            waited += POLL;
+        }
+        let first = shared
+            .latest_full()
+            .ok_or_else(|| io::Error::other("no first frame"))?;
+        let seen = shared.frames_seen();
+        wait(gap);
+        if shared.frames_seen() == seen {
+            return Err(io::Error::other(
+                "no new frame arrived while looking for the output load",
+            ));
+        }
+        let second = shared
+            .latest_full()
+            .ok_or_else(|| io::Error::other("no second frame"))?;
+        diff::change_bounds_in(&first.view(), &second.view(), s.pixel_threshold, None)
+            .map(|bounds| (bounds, first.width, first.height))
+            .ok_or_else(|| {
+                io::Error::other("nothing moved on screen: the output load is not visible")
+            })
+    })();
+    let stopped = capture.stop();
+    let found = result?;
+    stopped?;
+    Ok(found)
+}
+
 /// Finds the rectangle where one typed key changes the window: the bounding box of the pixels
-/// that differ between the frame before and the frame after `stimulus`, grown by `margin`.
+/// that differ between the frame before and the frame after `stimulus`, grown by `margin`. With
+/// `within`, only pixels inside that area are compared (the rest of the window, for example a
+/// pane that keeps scrolling, is ignored), and the grown rectangle must stay inside it.
 pub(crate) fn probe_region(
     window: &Retained<SCWindow>,
     stimulus: &mut dyn FnMut() -> io::Result<()>,
@@ -158,6 +207,7 @@ pub(crate) fn probe_region(
     wait: Wait,
     s: &Settings,
     margin: usize,
+    within: Option<&Rect>,
 ) -> io::Result<Rect> {
     let shared = Shared::default();
     shared.watch(Watch::Off, s.pixel_threshold);
@@ -189,13 +239,25 @@ pub(crate) fn probe_region(
             .ok_or_else(|| io::Error::other("no frame after the probe key"))?;
         restore()?;
         wait(QUIET * 2);
-        diff::change_bounds(&before.view(), &after.view(), s.pixel_threshold)
-            .map(|bounds| bounds.grown(margin, before.width, before.height))
-            .ok_or_else(|| {
-                io::Error::other(
-                    "the probe key changed nothing on screen; the window may not be receiving input",
-                )
-            })
+        let bounds = diff::change_bounds_in(
+            &before.view(),
+            &after.view(),
+            s.pixel_threshold,
+            within,
+        )
+        .ok_or_else(|| {
+            io::Error::other(
+                "the probe key changed nothing on screen; the window may not be receiving input",
+            )
+        })?;
+        let grown = bounds.grown(margin, before.width, before.height);
+        match within {
+            Some(area) if !area.contains(&grown) => Err(io::Error::other(format!(
+                "the typed glyph's region ({}x{} at {},{}) is not wholly inside the typing pane's area ({}x{} at {},{}); the run is refused",
+                grown.w, grown.h, grown.x, grown.y, area.w, area.h, area.x, area.y
+            ))),
+            _ => Ok(grown),
+        }
     })();
     let stopped = capture.stop();
     let rect = result?;

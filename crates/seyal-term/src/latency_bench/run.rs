@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::{
     cli::RunArgs,
-    diff::Rect,
+    diff::{self, Rect},
     mac::{
         calibration::{self, Flipper},
         capture::{self, Shared, Watch},
@@ -36,6 +36,10 @@ const MAX_UNRESTORED: usize = 3;
 const MAX_CAPTURE_ERRORS: usize = 5;
 /// How long the output-load pane gets to show advancing output (at the start and at the end).
 const FLOOD_CONFIRM: Duration = Duration::from_secs(5);
+/// How long the window is watched to see where the output load moves pixels.
+const FLOOD_LOOK: Duration = Duration::from_millis(250);
+/// Pixels kept clear between the typing area and the output-load pane's moving pixels.
+const FLOOD_GUARD_PX: usize = 2 * REGION_MARGIN;
 const FLOOD_ENDED: &str = "the output-load program stopped producing output before the run ended";
 
 /// Marks a built result invalid with one more problem and withdraws its latency series.
@@ -309,6 +313,24 @@ fn measure(
     sleep(Duration::from_millis(800));
     let key = |ch: char| tap(pid, plan::keycode(ch).unwrap_or(0), Some(ch));
     let erase = || tap(pid, BACKSPACE_KEYCODE, None);
+    // With the output load, the typing pane's pixels are everything left of the load pane. The
+    // layout gives only fractions of an area whose window offset (sidebars, tab bar, inset) is the
+    // window's own (scene::Geometry in seyal-term), so the load pane's pixels are measured
+    // instead: what keeps changing while nothing is typed. The probe, and with it every trial's
+    // region, is confined to the area left of that.
+    let output_load = match &flood {
+        Some(_) => {
+            let (moving, width, height) =
+                trial::moving_bounds(&seyal_window, &mut |d| sleep(d), &SETTINGS, FLOOD_LOOK)?;
+            let area =
+                diff::typing_area(&moving, FLOOD_GUARD_PX, width, height).ok_or_else(|| {
+                    io::Error::other("no room is left of the output-load pane for the typing pane")
+                })?;
+            let size = bench.session_size(&session)?;
+            Some((moving, area, size))
+        }
+        None => None,
+    };
     let region = trial::probe_region(
         &seyal_window,
         &mut || key(TRIAL_CHAR),
@@ -316,6 +338,7 @@ fn measure(
         &mut |d| sleep(d),
         &SETTINGS,
         REGION_MARGIN,
+        output_load.as_ref().map(|(_, area, _)| area),
     )?;
 
     let gaps = plan::schedule(args.trials, args.seed)
@@ -341,7 +364,7 @@ fn measure(
         &calibration,
         Context {
             machine: machine::describe(refresh_hz(), None, permission_state.bundle_id.as_deref()),
-            parameters: parameters(args, &bench.sha256, &info, region),
+            parameters: parameters(args, &bench.sha256, &info, region, output_load.as_ref()),
             input_integrity: json!({
                 "ok": verification.ok && abort.is_none(), "expected": verification.expected,
                 "found": verification.found, "reason": verification.reason,
@@ -434,7 +457,13 @@ fn attribution(
     })
 }
 
-fn parameters(args: &RunArgs, sha256: &str, info: &capture::WindowInfo, region: Rect) -> Value {
+fn parameters(
+    args: &RunArgs,
+    sha256: &str,
+    info: &capture::WindowInfo,
+    region: Rect,
+    output_load: Option<&(Rect, Rect, (u64, u64))>,
+) -> Value {
     json!({
         "seyal_sha256": sha256, "seyal_commit": args.seyal_commit,
         "trials": args.trials, "calibration_trials": args.calibration, "seed": args.seed,
@@ -445,10 +474,9 @@ fn parameters(args: &RunArgs, sha256: &str, info: &capture::WindowInfo, region: 
         "trial_key": TRIAL_CHAR.to_string(), "erase_after_trial": true,
         "capture": "ScreenCaptureKit desktopIndependentWindow, one stream per trial, BGRA",
         "cursor_blink": false,
-        "output_load": if args.output_load {
-            json!({"enabled": true, "program": seyal_proc::FLOOD_PROGRAM, "panes": 1})
-        } else {
-            json!({"enabled": false})
+        "output_load": match output_load {
+            Some((moving, area, size)) => seyal_proc::output_load_record(*size, moving, area),
+            None => json!({"enabled": false}),
         },
     })
 }
