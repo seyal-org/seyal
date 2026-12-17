@@ -864,7 +864,7 @@ fn draw_row(
             0.0,
         );
         out.text_aligned(badge, "Changed", badge_colors(&c).1, 12.0, true, 1);
-    } else {
+    } else if members.iter().any(|s| s.ctl != Ctl::ReadOnly) {
         out.text_aligned(
             [x + w - 120.0, sy, 120.0, 22.0],
             "Default",
@@ -1100,7 +1100,10 @@ fn draw_control(
             );
         }
         Ctl::ReadOnly => {
-            let shown = s.display(&s.value);
+            let shown = match s.value.as_str() {
+                Some("") | None => "Not recorded yet".to_owned(),
+                Some(text) => text.to_owned(),
+            };
             out.text_aligned(r, &shown, c.muted, 13.0, false, 2);
         }
         Ctl::Text => {
