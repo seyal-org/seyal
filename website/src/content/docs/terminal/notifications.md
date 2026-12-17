@@ -7,7 +7,9 @@ description: Find blocked agents, finished work, and recent changes.
 
 Click the bell to see agents that need input or have finished across your workspaces. Select an entry to open its pane. Press **Cmd+J** to cycle through blocked agents. If nothing is waiting, Seyal shows a notice.
 
-![Seyal activity groups one agent waiting for input, one working, and one finished](/images/agent-activity.png)
+![Seyal 2026.12.16 activity view with one agent blocked, one working, and one finished](/images/release-2026-12-16/agent-activity.png)
+
+*Rendered offscreen by release 2026.12.16 from its test scene with synthetic agents. It shows the interface, not a live agent.*
 
 ## Receive system notifications
 

@@ -1,37 +1,43 @@
 ---
 title: Seyal documentation
-description: Run coding agents, review their changes, and keep your terminals working when you close the window.
+description: A native terminal workspace for running coding agents next to your own shells, with a service that keeps them running when you close the window.
 ---
 
-Run an agent, its tests, and your own shell in one native terminal workspace. When an agent needs you, jump straight to its pane. Close the window when you’re done looking and return to the same live shells while the service is running.
+Seyal is a native terminal for macOS that keeps your shells, tests, and coding agents in one workspace. A background service owns the shells, so closing the window doesn’t end what is running.
 
-[Install Seyal](/start/install/) · [Take the quick start](/start/quick-start/)
+:::caution[Early release: Apple Silicon Mac only]
+The current release is **2026.12.16**. It runs on Apple Silicon Macs (the app declares macOS 12 as its minimum; it was tested on macOS 27), is ad-hoc signed, and is **not notarized**, so macOS is expected to block it when it is downloaded through a browser or Homebrew. Intel Macs, Linux desktop, and Windows have no supported desktop build. Seyal has no remote network transport yet. [See exactly what this release does and doesn’t include](/help/release-status/).
+:::
 
-## What you can do with Seyal
+![Seyal 2026.12.16 with a workspace tree, two split terminal panes, and a Changes panel showing a Git diff](/images/release-2026-12-16/workspace-and-changes.png)
+
+*Release 2026.12.16 on an Apple Silicon Mac: workspaces and tabs on the left, two split panes, and the Changes panel. A synthetic sample project, captured live from the released app in a fresh user profile.*
+
+## Start in five minutes
+
+1. [Install Seyal](/start/install/): check your Mac, download the app, and compare its checksum. Read the signing limits first.
+2. [Follow the quick start](/start/quick-start/): run a command, split the pane, find an action, and close and reopen the window without losing your shell.
+3. [Learn the workspace model](/start/concepts/): workspaces, tabs, panes, and what keeps running.
+
+New to Seyal? Read the [product overview](/start/overview/) first.
+
+## Pick your path
 
 <div class="docs-jump-grid">
 
-- [Keep parallel agents in view](/agents/)\
-  See who’s working, jump to an agent waiting for input, and take over its terminal.
-- [Give each change its own checkout](/terminal/git-review/)\
-  Open a Git worktree, inspect the diff beside your terminal, and checkpoint work in progress.
-- [Hand work from one agent to another](/agents/coordination/)\
-  Send a task with selected context, track its delivery, and collect the result.
-- [Run the same workspace without a window](/reference/headless/)\
-  Use the CLI or MCP to manage live shells, run background jobs, and inspect results.
+- [Work in the terminal](/terminal/workflows/)\
+  Split panes, search scrollback, move running terminals, and see Git changes beside your shell.
+- [Run coding agents](/agents/)\
+  Start an installed agent in a pane and jump to it when it needs input.
+- [Automate from scripts](/reference/cli/)\
+  Drive the same actions from the CLI, socket API, or MCP, with or without a window.
+- [Fix a problem](/help/troubleshooting/)\
+  Recover from launch, connection, and configuration problems, or [report an issue](/help/support/).
 
 </div>
 
-## Pick a workflow
+## What to trust
 
-- [Arrange and move live terminals](/terminal/layout/) or [reopen a running workspace](/terminal/session-state/).
-- [Track work through verification and review](/terminal/tasks/) with task claims, test evidence, and review decisions.
-- [Watch agent activity and answer requests](/terminal/notifications/) while your tests run in [background jobs](/reference/jobs/).
-- [Connect to an SSH host](/terminal/connecting-machines/) or [inspect a web page with agent browser tools](/terminal/browser/).
-- [Configure keys, fonts, and themes](/configure/configuration/) or [review and install a plugin](/configure/marketplace/).
+Pages describe what Seyal does today. Behavior that is only on the development branch is marked **Not in release 2026.12.16**, and anything planned lives on the [release status](/help/release-status/) page, not in the guides. Release status links each claim to its evidence.
 
-## Automate your workspace
-
-The same runtime actions power the desktop palette, [CLI](/reference/cli/), [socket API](/reference/socket-api/), and [MCP](/reference/mcp/). Start with [agent automation](/agents/automation/), or give your assistant the [agent guide](/agents/agent-guide/) ([Markdown](/raw/agents/agent-guide.md)).
-
-For setup problems, see [Troubleshooting](/help/troubleshooting/) and [Platform support](/help/platforms/).
+For your assistant, use the [agent guide](/agents/agent-guide/) ([Markdown](/raw/agents/agent-guide.md)).
