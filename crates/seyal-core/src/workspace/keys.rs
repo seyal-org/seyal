@@ -523,8 +523,10 @@ impl Runtime {
         // A binding runs with the window's own authority when its key is pressed, so only a
         // person (no token: the window, or the command line from a terminal) sets one up. A
         // token, even one with `control`, could otherwise run actions its own limits forbid.
-        if matches!(m, "keys.bind" | "keys.unbind" | "keys.reset" | "keys.preset")
-            && crate::access::current().token.is_some()
+        if matches!(
+            m,
+            "keys.bind" | "keys.unbind" | "keys.reset" | "keys.preset"
+        ) && crate::access::current().token.is_some()
         {
             return Err(err(
                 "denied",
