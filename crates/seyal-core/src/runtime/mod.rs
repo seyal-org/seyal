@@ -447,6 +447,16 @@ impl Runtime {
             rt.restore_jobs(d.join("jobs"));
         }
         rt.drop_stale_pane_tokens();
+        // The approved record of the consent settings exists from the first start, with or
+        // without a config file, so no later file can be adopted as a first run.
+        {
+            let mut s = rt.settings.locked();
+            if std::mem::take(&mut s.consent.unsaved) {
+                let seq = s.save();
+                drop(s);
+                let _ = rt.acknowledge_settings(seq);
+            }
+        }
         let _ = crate::system_theme::system_is_dark(); // probes once, outside any lock
         crate::runtime::scripting::start_watchers(&rt);
         crate::events::sched::start(&rt);

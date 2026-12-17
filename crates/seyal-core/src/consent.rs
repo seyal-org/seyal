@@ -6,8 +6,8 @@
 //! approval request. Only a caller with `approve` can answer it (`request.answer`), and a no
 //! (or a request that lapsed) is remembered so the same file content does not ask again.
 //!
-//! First run of a build with this feature has no record: the values in force then (the config
-//! file's included) are adopted as approved once, so nobody is asked about a choice they made.
+//! The record is built at start from the settings store alone (`Consent::adopting`), never from
+//! the config file, so a file written while no record existed is held, not adopted.
 //! `docs/design/consent-hardening.md` has the threat model and what this does not cover.
 
 use std::{collections::BTreeMap, sync::Arc};
@@ -27,6 +27,9 @@ pub(crate) const STORE_KEY: &str = "_consent";
 const HOLD_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 /// Longest value shown in a request's text.
 const SHOWN: usize = 48;
+/// After a no, a different file value for the same key waits this long before it asks again
+/// (the change stays listed as held meanwhile): a file that flips often cannot flood the person.
+const REASK: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// A file value waiting for a person's answer.
 pub(crate) struct Pending {
@@ -40,7 +43,7 @@ pub(crate) struct Pending {
 
 #[derive(Default)]
 pub(crate) struct Consent {
-    /// A record exists: before it does, the first reload adopts what is in force.
+    /// The record exists (always, once loaded; it is written at the first start).
     pub(crate) initialised: bool,
     pub(crate) approved: BTreeMap<String, Value>,
     pub(crate) denied: BTreeMap<String, Value>,
@@ -48,6 +51,10 @@ pub(crate) struct Consent {
     pub(crate) pending: BTreeMap<String, Pending>,
     /// Requests whose change a person's own `settings.set` made moot; cancelled after the lock.
     superseded: Vec<String>,
+    /// When each key last got a no. Not stored.
+    no_at: BTreeMap<String, std::time::Instant>,
+    /// The record was made at start and is not on disk yet.
+    pub(crate) unsaved: bool,
 }
 
 impl Consent {
@@ -69,6 +76,29 @@ impl Consent {
             initialised: true,
             approved: pick("approved"),
             denied: pick("denied"),
+            ..Default::default()
+        }
+    }
+
+    /// The record for a store that has none. `stored` is what the store held: when it held
+    /// anything, its consent values were applied by an older build and are adopted; a first
+    /// install, a missing or damaged store gets the defaults. Never reads the config file.
+    pub(crate) fn adopting(stored: &BTreeMap<String, Value>, had_store: bool) -> Consent {
+        let approved = CONSENT_KEYS
+            .iter()
+            .filter_map(|k| {
+                let d = def(k)?;
+                let v = match stored.get(*k) {
+                    Some(v) if had_store => v.clone(),
+                    _ => (d.default)(),
+                };
+                Some(((*k).to_owned(), v))
+            })
+            .collect();
+        Consent {
+            initialised: true,
+            approved,
+            unsaved: true,
             ..Default::default()
         }
     }
@@ -139,30 +169,6 @@ impl Runtime {
                 None => None,
             })
             .collect();
-        // Only the service itself (the watcher at start) or a person adopts; a caller without
-        // `approve` that gets here first is held like any other change.
-        let first =
-            !self.settings.locked().consent.initialised && crate::access::current().has("approve");
-        if first {
-            // Adopt what is in force, the file's values included, once.
-            let mut s = self.settings.locked();
-            for k in CONSENT_KEYS {
-                let now = wanted
-                    .iter()
-                    .find(|w| w.0 == k)
-                    .map(|w| w.1.clone())
-                    .or_else(|| s.get(k));
-                if let Some(v) = now {
-                    s.consent.approved.insert(k.to_owned(), v);
-                }
-            }
-            s.consent.initialised = true;
-            drop(s);
-            for (k, v, line, reset) in &wanted {
-                self.apply_consent_value(k, (!reset).then_some(v), src, *line);
-            }
-            return;
-        }
         for k in CONSENT_KEYS {
             let want = wanted.iter().find(|w| w.0 == k);
             let (approved, pending_req) = {
@@ -199,8 +205,48 @@ impl Runtime {
                 continue;
             }
             self.consent_drop(k, pending_req.map(|p| p.1), false);
+            let waiting = self
+                .settings
+                .locked()
+                .consent
+                .no_at
+                .get(k)
+                .is_some_and(|t| t.elapsed() < REASK);
+            if waiting {
+                // Listed as held, asked about once the wait is over (`consent_settle`).
+                self.settings.locked().consent.pending.insert(
+                    k.to_owned(),
+                    Pending {
+                        value: value.clone(),
+                        reset: *reset,
+                        request: String::new(),
+                        source: src.to_owned(),
+                        line: *line,
+                    },
+                );
+                continue;
+            }
             self.consent_hold(k, value, *reset, src, *line, approved.as_ref());
         }
+    }
+
+    /// A held change's request may only be answered or dismissed by a caller with `approve`: a
+    /// cancel by anyone else would otherwise end the ask and leave the change looking handled.
+    pub(crate) fn consent_guard(&self, id: &str) -> Result<(), crate::proto::ErrorBody> {
+        let held = self
+            .settings
+            .locked()
+            .consent
+            .pending
+            .values()
+            .any(|p| p.request == id);
+        if held && !crate::access::current().has("approve") {
+            return Err(crate::runtime::err(
+                "denied",
+                "this request holds a change to a setting only a person may make; answer it from Seyal (or with an approving client)",
+            ));
+        }
+        Ok(())
     }
 
     /// Forgets a held ask (and cancels its request) and, when asked, a remembered no.
@@ -212,11 +258,8 @@ impl Runtime {
                 s.consent.denied.remove(key);
             }
         }
-        if let Some(id) = request {
-            let _ = self.call(
-                "request.cancel",
-                json!({"id": id, "reason": "file changed"}),
-            );
+        if let Some(id) = request.filter(|i| !i.is_empty()) {
+            self.withdraw_request(&id, "file changed");
         }
     }
 
@@ -269,7 +312,7 @@ impl Runtime {
     }
 
     /// Writes an approved consent value (or its default, for `None`) with the approved record.
-    /// Only reached from an answered request, from adoption, or from a person's own call.
+    /// Only reached from an answered request.
     fn apply_consent_value(
         self: &Arc<Self>,
         key: &str,
@@ -330,7 +373,7 @@ impl Runtime {
         // Moot asks (a person set the key themselves) are cancelled first.
         let moot = std::mem::take(&mut self.settings.locked().consent.superseded);
         for id in moot {
-            let _ = self.call("request.cancel", json!({"id": id, "reason": "superseded"}));
+            self.withdraw_request(&id, "superseded");
         }
         let held: Vec<(String, String)> = self
             .settings
@@ -341,6 +384,27 @@ impl Runtime {
             .map(|(k, p)| (k.clone(), p.request.clone()))
             .collect();
         for (key, id) in held {
+            if id.is_empty() {
+                // Waiting out the pause after a no: ask now if it is over.
+                let due = {
+                    let mut s = self.settings.locked();
+                    let over = s
+                        .consent
+                        .no_at
+                        .get(&key)
+                        .is_none_or(|t| t.elapsed() >= REASK);
+                    if over {
+                        s.consent.pending.remove(&key)
+                    } else {
+                        None
+                    }
+                };
+                if let (Some(p), Some(k)) = (due, CONSENT_KEYS.iter().find(|k| **k == key)) {
+                    let current = self.settings.locked().consent.approved.get(*k).cloned();
+                    self.consent_hold(k, &p.value, p.reset, &p.source, p.line, current.as_ref());
+                }
+                continue;
+            }
             let verdict = {
                 let rq = self.requests.locked();
                 rq.items.get(&id).map(|r| {
@@ -368,6 +432,9 @@ impl Runtime {
                     let mut s = self.settings.locked();
                     if let Some(p) = s.consent.pending.remove(&key) {
                         s.consent.denied.insert(key.clone(), p.value);
+                        s.consent
+                            .no_at
+                            .insert(key.clone(), std::time::Instant::now());
                         let seq = s.save();
                         drop(s);
                         let _ = self.acknowledge_settings(seq);
@@ -389,8 +456,9 @@ impl Runtime {
             let (label, _) = label_of(k);
             out.push(json!({"line": p.line, "field": k, "source": src(p), "held": "approval",
                 "request": p.request,
-                "message": format!("held for approval: the config file sets \u{201c}{label}\u{201d} to {}; the current value stays until it is approved (request {})",
-                    if p.reset { "its default".to_owned() } else { shown(&p.value) }, p.request)}));
+                "message": format!("held for approval: the config file sets \u{201c}{label}\u{201d} to {}; the current value stays until it is approved{}",
+                    if p.reset { "its default".to_owned() } else { shown(&p.value) },
+                    if p.request.is_empty() { " (it will ask again shortly)".to_owned() } else { format!(" (request {})", p.request) })}));
         }
         for (k, v) in &s.consent.denied {
             let (label, _) = label_of(k);

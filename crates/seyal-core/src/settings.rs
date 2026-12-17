@@ -907,9 +907,8 @@ impl Settings {
             s.store = st;
             loaded = payload.unwrap_or_default();
         }
-        if let Some(c) = loaded.remove(crate::consent::STORE_KEY) {
-            s.consent = crate::consent::Consent::from_store(&c);
-        }
+        let record = loaded.remove(crate::consent::STORE_KEY);
+        let had_store = s.file.is_some() && !loaded.is_empty() || record.is_some();
         // Unknown or invalid stored values are dropped, never trusted.
         for (k, v) in loaded {
             if DEFS
@@ -920,6 +919,14 @@ impl Settings {
                 s.values.insert(k, v);
             }
         }
+        // The approved record comes from the store alone, never from the config file: a
+        // missing or damaged store means the defaults, and the file is held against them. A
+        // store from before the record existed (it holds values, no record) adopts the
+        // consent values it already stores, once.
+        s.consent = match record {
+            Some(c) => crate::consent::Consent::from_store(&c),
+            None => crate::consent::Consent::adopting(&s.values, had_store),
+        };
         s
     }
 

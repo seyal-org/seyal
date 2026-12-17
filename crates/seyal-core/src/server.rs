@@ -477,7 +477,7 @@ fn capped_caller(origin: &crate::pane_peer::Origin) -> Caller {
 }
 
 /// Said to a program that runs inside Seyal when a call needs more than a pane may do.
-const PANE_HINT: &str = " (this program runs inside a Seyal pane or a job started by Seyal, which may only read and type into its own pane; run it from a terminal outside Seyal, or make the change in the Seyal window)";
+const PANE_HINT: &str = " (this program runs inside a Seyal pane or a job started by Seyal, which may only read and type into its own pane unless it presents the token Seyal gave it: a tool started inside a pane, such as an MCP server, must inherit the pane's environment (SEYAL_PANE_TOKEN and SEYAL_SOCKET) rather than start with a cleaned one; otherwise run it from a terminal outside Seyal, or make the change in the Seyal window)";
 
 fn strings(v: &serde_json::Value) -> Option<Vec<String>> {
     v.as_array().map(|a| {
@@ -543,7 +543,7 @@ fn handle_inner(
     g: &Arc<Gauges>,
 ) -> std::io::Result<()> {
     // A connection starts with every scope (same-user socket) and can only narrow itself.
-    let origin = crate::peer::peer_pid_of(conn).and_then(|pid| crate::pane_peer::classify(rt, pid));
+    let origin = crate::pane_peer::classify(rt, crate::peer::peer_pid_of(conn));
     let mut acc = Access {
         caller: origin.as_ref().map_or_else(Caller::full, capped_caller),
         token: None,

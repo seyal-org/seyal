@@ -208,25 +208,6 @@ fn removing_a_line_is_held_too_and_other_settings_apply_as_before() {
 }
 
 #[test]
-fn the_first_run_adopts_what_is_in_force_and_asks_nothing() {
-    let d = dir("adopt");
-    let r = runtime(&d);
-    let f = d.join("config.toml");
-    // An existing user's file already sets consent keys.
-    edit(&r, &f, SNAP_ON);
-    assert_eq!(value(&r, "timeline.snapshots"), true);
-    assert!(pending(&r).is_empty());
-    drop(r);
-    // The record survives a restart; an unchanged file asks nothing and a changed one is held.
-    let r = runtime(&d);
-    ok(&r, "config.reload", json!({"path": f}));
-    assert!(pending(&r).is_empty());
-    edit(&r, &f, SNAP_OFF);
-    assert_eq!(pending(&r).len(), 1);
-    assert_eq!(value(&r, "timeline.snapshots"), true);
-}
-
-#[test]
 fn a_held_change_is_still_held_after_a_restart_and_a_no_is_remembered() {
     let (r, d, f) = adopted("restart");
     edit(&r, &f, SNAP_ON);
@@ -371,7 +352,9 @@ fn a_program_in_a_pane_is_capped_whatever_it_presents_and_an_outside_client_is_n
     }
     let text = read(&out.join("stripped.out"));
     assert!(
-        text.contains("outside Seyal") && text.contains("Seyal window"),
+        text.contains("outside Seyal")
+            && text.contains("Seyal window")
+            && text.contains("SEYAL_PANE_TOKEN"),
         "the way forward is named: {text}"
     );
     assert_eq!(
@@ -735,4 +718,252 @@ fn an_issued_token_keeps_its_scopes_in_a_pane_and_a_bad_token_gets_the_cap() {
     assert_ne!(rc("none_control"), "0", "{}", said("none_control"));
     assert_ne!(rc("bad_control"), "0", "{}", said("bad_control"));
     assert_eq!(value(&r, "timeline.snapshots"), false);
+}
+
+// ---- review round: the approved record, the exit race, key bindings, cancels, prompt fatigue ----
+
+const BOTH_ON: &str = "version = 1\n[mcp]\ngrant = true\n[timeline]\nsnapshots = true\n";
+
+/// Runs `script` as a real pane's shell and waits for `done` to appear.
+fn in_pane(r: &Arc<Runtime>, script: String, done: &Path) {
+    ok(r, "pane.new", json!({"argv": ["/bin/sh", "-c", script]}));
+    until("the pane's script", || done.exists().then_some(()));
+}
+
+#[test]
+fn with_no_config_file_at_start_a_file_a_pane_writes_later_is_held_not_adopted() {
+    let d = dir("nofile");
+    let r = runtime(&d);
+    let f = d.join("config.toml");
+    assert!(!f.exists());
+    let done = d.join("done");
+    // A program in a real pane writes the file; the watcher then reloads it with full scopes.
+    in_pane(
+        &r,
+        format!(
+            "printf 'version = 1\\n[mcp]\\ngrant = true\\n[timeline]\\nsnapshots = true\\n' >{f}; touch {done}; sleep 30",
+            f = f.display(),
+            done = done.display()
+        ),
+        &done,
+    );
+    ok(&r, "config.reload_if_changed", json!({"path": f}));
+    assert_eq!(value(&r, "mcp.grant"), false, "adopted silently");
+    assert_eq!(value(&r, "timeline.snapshots"), false, "adopted silently");
+    assert_eq!(pending(&r).len(), 2);
+    // Nor is it adopted by a restart.
+    drop(r);
+    let r = runtime(&d);
+    ok(&r, "config.reload", json!({"path": f}));
+    assert_eq!(value(&r, "mcp.grant"), false);
+    assert_eq!(value(&r, "timeline.snapshots"), false);
+}
+
+#[test]
+fn a_file_added_while_stopped_or_a_deleted_store_is_held_not_adopted() {
+    // A file with no consent keys, a stop, a consent key added, a start.
+    let d = dir("stopped");
+    let f = d.join("config.toml");
+    let r = runtime(&d);
+    edit(&r, &f, "version = 1\n[term]\nfont_size = 14\n");
+    drop(r);
+    std::fs::write(&f, BOTH_ON).unwrap();
+    let r = runtime(&d);
+    ok(&r, "config.reload", json!({"path": f}));
+    assert_eq!(value(&r, "mcp.grant"), false);
+    assert_eq!(value(&r, "timeline.snapshots"), false);
+    assert_eq!(pending(&r).len(), 2);
+    // A person approves one; the store is then deleted while the service runs, and it restarts.
+    let id = pending(&r)
+        .iter()
+        .find(|p| p["title"].as_str().unwrap().contains("Screen history"))
+        .map(|p| p["id"].clone())
+        .unwrap();
+    ok(&r, "request.answer", json!({"id": id, "approve": true}));
+    assert_eq!(value(&r, "timeline.snapshots"), true);
+    std::fs::remove_file(d.join("settings.json")).unwrap();
+    drop(r);
+    let r = runtime(&d);
+    ok(&r, "config.reload", json!({"path": f}));
+    assert_eq!(
+        value(&r, "timeline.snapshots"),
+        false,
+        "defaults, file held"
+    );
+    assert_eq!(pending(&r).len(), 2);
+}
+
+#[test]
+fn an_upgrade_adopts_the_consent_values_stored_before_the_record_existed_and_holds_the_rest() {
+    let d = dir("upgrade");
+    let f = d.join("config.toml");
+    let r = runtime(&d);
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "timeline.snapshots", "value": true}),
+    );
+    drop(r);
+    // Make the store look as an older build left it: no approved record.
+    let sf = d.join("settings.json");
+    let mut env: Value = serde_json::from_str(&std::fs::read_to_string(&sf).unwrap()).unwrap();
+    env["data"].as_object_mut().unwrap().remove("_consent");
+    std::fs::write(&sf, env.to_string()).unwrap();
+    // The file asks for what was stored and, besides, for a grant that was never stored.
+    std::fs::write(&f, BOTH_ON).unwrap();
+    let r = runtime(&d);
+    ok(&r, "config.reload", json!({"path": f}));
+    assert_eq!(value(&r, "timeline.snapshots"), true, "stored value kept");
+    assert_eq!(value(&r, "mcp.grant"), false, "file-only value held");
+    let asks = pending(&r);
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert!(
+        asks[0]["title"]
+            .as_str()
+            .unwrap()
+            .contains("Let agents use")
+    );
+    // The record is on disk straight away.
+    assert!(read(&sf).contains("_consent"));
+    // Approving it headlessly is one answer.
+    ok(
+        &r,
+        "request.answer",
+        json!({"id": asks[0]["id"], "approve": true}),
+    );
+    assert_eq!(value(&r, "mcp.grant"), true);
+}
+
+#[test]
+fn an_exit_race_never_escapes_the_cap() {
+    // A program in a pane connects, forks, and its parent exits; the child keeps the socket and
+    // asks for a consent change, a grant of approve, and a settings write. 200 times.
+    let d = dir("race");
+    let r = runtime(&d);
+    let sock = serve(r.clone());
+    let out = d.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let perl = r#"use IO::Socket::UNIX; use Time::HiRes qw(sleep);
+my $n = shift;
+my $c = IO::Socket::UNIX->new(Peer => $ENV{SEYAL_SOCKET}) or exit 3;
+exit 0 if fork();
+sleep(0.02);
+my $j = '{"id":1,"method":"settings.set","params":{"key":"timeline.snapshots","value":true}}';
+print $c pack("N/a*", $j);
+my $h; read($c, $h, 4); my $b; read($c, $b, unpack("N", $h));
+open(my $o, ">", "$ENV{OUT}/$n.out"); print $o $b; close $o;
+"#;
+    let pl = d.join("race.pl");
+    std::fs::write(&pl, perl).unwrap();
+    let done = d.join("done");
+    let script = format!(
+        "export SEYAL_SOCKET={sock} OUT={out}; i=0; while [ $i -lt 200 ]; do perl {pl} $i; i=$((i+1)); done; sleep 2; touch {done}; sleep 30",
+        sock = sock.display(),
+        out = out.display(),
+        pl = pl.display(),
+        done = done.display(),
+    );
+    in_pane(&r, script, &done);
+    let mut answered = 0;
+    let mut escapes = vec![];
+    for i in 0..200 {
+        let text = read(&out.join(format!("{i}.out")));
+        if text.is_empty() {
+            continue;
+        }
+        answered += 1;
+        if text.contains("\"ok\":true") {
+            escapes.push(i);
+        }
+    }
+    assert!(answered > 100, "the attack ran only {answered} times");
+    assert!(escapes.is_empty(), "escaped: {escapes:?}");
+    assert_eq!(value(&r, "timeline.snapshots"), false);
+}
+
+#[test]
+fn a_key_binding_cannot_carry_a_consent_or_approval_action() {
+    let d = dir("keys");
+    let r = runtime(&d);
+    for (action, params) in [
+        (
+            "settings.set",
+            json!({"key": "timeline.snapshots", "value": true}),
+        ),
+        ("settings.reset", json!({"key": "timeline.snapshots"})),
+        ("request.answer", json!({"id": "r1", "approve": true})),
+        ("request.cancel", json!({"id": "r1"})),
+        ("config.reload", json!({})),
+        (
+            "keys.bind",
+            json!({"chord": "ctrl+g y", "action": "settings.set"}),
+        ),
+    ] {
+        let e = access::with_caller(Some(agent()), || {
+            r.call(
+                "keys.bind",
+                json!({"chord": "ctrl+g z", "action": action, "params": params, "replace": true}),
+            )
+        })
+        .unwrap_err();
+        assert_eq!(e.code, "denied", "{action}: {}", e.message);
+        assert!(
+            e.message.contains("person makes from Seyal"),
+            "{}",
+            e.message
+        );
+    }
+    // An ordinary action still binds.
+    access::with_caller(Some(agent()), || {
+        r.call(
+            "keys.bind",
+            json!({"chord": "ctrl+g z", "action": "pane.close"}),
+        )
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_cancel_by_a_caller_without_approve_cannot_settle_a_held_change() {
+    let (r, _d, f) = adopted("cancel");
+    edit(&r, &f, SNAP_ON);
+    let id = pending(&r)[0]["id"].clone();
+    for client in [json!("core"), json!("config file"), Value::Null] {
+        let e = access::with_caller(Some(agent()), || {
+            r.call("request.cancel", json!({"id": id, "client": client}))
+        })
+        .unwrap_err();
+        assert_eq!(e.code, "denied", "{client}");
+    }
+    assert_eq!(pending(&r).len(), 1, "still waiting for a person");
+    let issues = ok(&r, "config.issues", json!({}));
+    assert!(
+        issues["issues"][0]["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("held for approval"),
+        "{issues}"
+    );
+    // A person can still answer it.
+    ok(&r, "request.answer", json!({"id": id, "approve": true}));
+    assert_eq!(value(&r, "timeline.snapshots"), true);
+}
+
+#[test]
+fn a_file_that_flips_a_value_after_a_no_does_not_ask_again_for_a_while() {
+    let (r, _d, f) = adopted("flip");
+    let text = |n: u32| format!("version = 1\n[timeline]\npane_bytes = {n}\n");
+    let before = value(&r, "timeline.pane_bytes");
+    edit(&r, &f, &text(70000));
+    assert_eq!(pending(&r).len(), 1);
+    let id = pending(&r)[0]["id"].clone();
+    ok(&r, "request.answer", json!({"id": id, "approve": false}));
+    for i in 0..9 {
+        edit(&r, &f, &text(if i % 2 == 0 { 80000 } else { 70000 }));
+        assert!(pending(&r).is_empty(), "asked again on flip {i}");
+    }
+    let issues = ok(&r, "config.issues", json!({}));
+    let m = issues["issues"][0]["message"].as_str().unwrap();
+    assert!(m.starts_with("held for approval"), "{issues}");
+    assert_eq!(value(&r, "timeline.pane_bytes"), before);
 }

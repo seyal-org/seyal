@@ -8,6 +8,24 @@ use std::{collections::BTreeMap, path::Path, sync::Arc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+/// Actions that decide who may do what, or change settings a person owns. A key runs its action
+/// with the window's own authority, so these are never bound to one (they would otherwise let a
+/// caller that may only edit keys run them with values it chose).
+const SETTLES_ITSELF: &[&str] = &[
+    "settings.set",
+    "settings.reset",
+    "config.reload",
+    "config.reload_if_changed",
+    "config.init",
+    "request.answer",
+    "request.cancel",
+    "keys.bind",
+    "keys.unbind",
+    "keys.reset",
+    "privacy.delete",
+    "token.issue",
+];
+
 use crate::runtime::{ACTIONS, CallResult, Runtime, err, params};
 
 const DEFAULTS: &[(&str, &str)] = &[
@@ -565,6 +583,17 @@ impl Runtime {
                 };
                 if !ACTIONS.iter().any(|x| x.name == action) {
                     return Err(err("not_found", format!("no action {action}")));
+                }
+                if let Some(spec) = ACTIONS.iter().find(|x| x.name == action)
+                    && (matches!(spec.scope, "approve" | "admin")
+                        || SETTLES_ITSELF.contains(&action.as_str()))
+                {
+                    return Err(err(
+                        "denied",
+                        format!(
+                            "{action} cannot be bound to a key: it changes settings, approvals or access, which a person makes from Seyal itself; a key can open it but not run it with preset values"
+                        ),
+                    ));
                 }
                 if !params.is_null() && !params.is_object() {
                     return Err(err("invalid_params", "params must be an object"));

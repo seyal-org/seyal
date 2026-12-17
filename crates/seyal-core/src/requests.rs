@@ -456,14 +456,12 @@ impl Runtime {
         if !changed.is_empty() {
             self.request_cv.notify_all();
         }
-        let any = !changed.is_empty();
         for id in changed {
             self.emit("request.withdrawn", json!({"id": id, "reason": "expired"}));
         }
-        if any {
-            // A held config change whose request lapsed keeps the approved value.
-            self.consent_settle();
-        }
+        // A held config change whose request lapsed keeps the approved value; one that waits
+        // out the pause after a no is asked about when it is over.
+        self.consent_settle();
     }
 
     /// Resolves every pending request as cancelled with `reason`, so whoever waits on one (an
@@ -494,6 +492,31 @@ impl Runtime {
             );
         }
         ids.len()
+    }
+
+    /// Core's own withdrawal of one pending request (for example a held change the file no
+    /// longer asks for): it needs no caller's scope and is recorded as Core's.
+    pub(crate) fn withdraw_request(&self, id: &str, reason: &str) {
+        let done = {
+            let mut rq = self.requests.locked();
+            match rq.items.get_mut(id) {
+                Some(r) if r.status == Status::Pending => {
+                    r.status = Status::Cancelled;
+                    r.reason = Some(reason.to_owned());
+                    r.answer = Some(json!({"cancelled": true, "reason": reason}));
+                    r.resolved_by = Some("core".into());
+                    true
+                }
+                _ => false,
+            }
+        };
+        if done {
+            self.request_cv.notify_all();
+            self.emit(
+                "request.withdrawn",
+                json!({"id": id, "reason": reason, "by": "core"}),
+            );
+        }
     }
 
     pub(crate) fn request_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
@@ -562,6 +585,8 @@ impl Runtime {
                     a.cancel = true;
                 }
                 let client = a.client.clone().or_else(ctx_client);
+                // A held config change is answered, or dismissed, by a person only.
+                self.consent_guard(&a.id)?;
                 // An approval of a schedule or subscription is recorded by the same binding as
                 // `schedule.approve`, whichever client answers: approve_via is not advice. It is
                 // made after the answer is recorded, so a request that expired or was denied in

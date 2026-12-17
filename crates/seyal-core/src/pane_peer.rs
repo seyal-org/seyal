@@ -5,7 +5,7 @@
 //! as inside a pane when it holds that pane's terminal as its controlling terminal or leads a
 //! process group the pane's shell started. Anything inside is capped at what a pane token may do,
 //! whatever token or environment it presents. See `docs/design/consent-hardening.md` for what this
-//! does and does not protect (a program that left the tree on purpose is not recognised).
+//! does and does not protect (a program that detached itself from the tree and its terminal on purpose, such as with a new session and a double fork, is not recognised).
 
 use std::sync::Arc;
 
@@ -27,6 +27,9 @@ pub(crate) enum Origin {
     },
     /// Inside a managed job's process tree: started by Core on someone's behalf, not typed.
     Job,
+    /// Panes or jobs exist and this client could not be placed (it already left, or the
+    /// process table cannot be read): treated as a job, read only.
+    Unplaced,
 }
 
 impl Origin {
@@ -35,7 +38,7 @@ impl Origin {
     pub(crate) fn scopes(&self) -> Vec<String> {
         match self {
             Origin::Pane { .. } => vec!["read".into(), "input".into()],
-            Origin::Job => vec!["read".into()],
+            Origin::Job | Origin::Unplaced => vec!["read".into()],
         }
     }
 }
@@ -61,17 +64,62 @@ fn parse(text: &str) -> Vec<Row> {
         .collect()
 }
 
-/// A fresh read of the process table (never the cached one: a program started a moment ago is
-/// exactly the one to place). None when `ps` is missing or fails.
-fn table() -> Option<Vec<Row>> {
-    let o = crate::childenv::run_bounded(
-        &["ps", "-A", "-o", "pid=,ppid=,pgid=,tty="],
-        None,
-        PS_TIMEOUT,
-        8 << 20,
-    )
-    .filter(|o| !o.timed_out && o.code == Some(0))?;
-    Some(parse(&o.out))
+/// What the system says about one process.
+enum Probe {
+    Row(Row),
+    /// No such process (it exited).
+    Gone,
+    /// The process table could not be read.
+    Failed,
+}
+
+/// Runs `ps` for one pid and waits for it as soon as it exits (the shared bounded runner polls
+/// every 10 ms, ten times the cost of `ps` itself). A `ps` that does not finish in time is killed.
+fn run_ps(pid: i32) -> Option<(Option<i32>, String)> {
+    use std::process::Stdio;
+    let ps = if std::path::Path::new("/bin/ps").exists() {
+        "/bin/ps"
+    } else {
+        "ps"
+    };
+    let child = crate::childenv::command(ps)
+        .args(["-o", "pid=,ppid=,pgid=,tty=", "-p", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let child_pid = i32::try_from(child.id()).ok()?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(child.wait_with_output());
+    });
+    match rx.recv_timeout(PS_TIMEOUT) {
+        Ok(Ok(o)) => Some((
+            o.status.code(),
+            String::from_utf8_lossy(&o.stdout).into_owned(),
+        )),
+        Ok(Err(_)) => None,
+        Err(_) => {
+            if let Some(p) = rustix::process::Pid::from_raw(child_pid) {
+                let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
+            }
+            None
+        }
+    }
+}
+
+/// A fresh read of one process (never a cached one: a program started a moment ago is exactly
+/// the one to place). A targeted `ps -p` costs a tenth of reading the whole table.
+fn probe(pid: i32) -> Probe {
+    let Some((code, out)) = run_ps(pid) else {
+        return Probe::Failed;
+    };
+    match parse(&out).into_iter().find(|r| r.pid == pid) {
+        Some(r) => Probe::Row(r),
+        None if code == Some(1) => Probe::Gone,
+        None => Probe::Failed,
+    }
 }
 
 /// One root of the walk: a program Core started and what it holds.
@@ -85,15 +133,91 @@ fn same_tty(a: &str, b: &str) -> bool {
     !matches!(a, "?" | "??" | "-") && a == b
 }
 
-/// Places `peer` (a process id from the operating system). `None` when it is outside every pane
-/// and job, or when it cannot be told (no process table): an unknown client is served as before,
-/// never refused, so the owner's own terminal and the window app are not locked out by a failed
-/// `ps`.
-pub(crate) fn classify(rt: &Arc<Runtime>, peer: u32) -> Option<Origin> {
-    let peer = i32::try_from(peer).ok()?;
+/// Processes found to be outside every pane and job, with their session and group when seen. A
+/// process cannot move into a pane's tree later (its ancestors only change by being reparented
+/// away), so a recent "outside" answer saves the walk for the next connection of a long-lived
+/// client (the window, a shell). Checked against the system's current session and group of the
+/// same pid, so a reused pid is not mistaken for the old one. Bounded.
+const OUTSIDE_TTL: std::time::Duration = std::time::Duration::from_secs(10);
+const OUTSIDE_MAX: usize = 512;
+
+type Outside = std::sync::Mutex<std::collections::HashMap<i32, (i32, i32, std::time::Instant)>>;
+
+fn outside_cache() -> &'static Outside {
+    static C: std::sync::OnceLock<Outside> = std::sync::OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+fn known_outside(pid: i32, sid: i32, pgid: i32) -> bool {
+    outside_cache()
+        .locked()
+        .get(&pid)
+        .is_some_and(|(s, g, at)| *s == sid && *g == pgid && at.elapsed() < OUTSIDE_TTL)
+}
+
+fn remember_outside(pids: &[i32]) {
+    let mut c = outside_cache().locked();
+    if c.len() + pids.len() > OUTSIDE_MAX {
+        c.clear();
+    }
+    for pid in pids {
+        if let Some((s, g)) = session_and_group(*pid) {
+            c.insert(*pid, (s, g, std::time::Instant::now()));
+        }
+    }
+}
+
+/// The session and process group of `pid`, from the system (safe calls, no process started).
+/// None when the process is gone.
+fn session_and_group(pid: i32) -> Option<(i32, i32)> {
+    let p = rustix::process::Pid::from_raw(pid)?;
+    let s = rustix::process::getsid(Some(p)).ok()?;
+    let g = rustix::process::getpgid(Some(p)).ok()?;
+    Some((s.as_raw_nonzero().get(), g.as_raw_nonzero().get()))
+}
+
+/// Places the process id the system reports for a connection. `None` means outside every pane
+/// and job (the window, a shell in another terminal) or no panes or jobs exist at all. When
+/// panes or jobs exist and the peer cannot be placed (it already exited, or the process table
+/// cannot be read), it is capped like a program inside: failing open would let a program that
+/// exits right after connecting keep the connection with full scopes.
+pub(crate) fn classify(rt: &Arc<Runtime>, peer: Option<u32>) -> Option<Origin> {
+    let roots = roots(rt);
+    if roots.is_empty() {
+        return None;
+    }
+    let Some(peer) = peer.and_then(|p| i32::try_from(p).ok()) else {
+        // A platform that cannot name the peer cannot place it either.
+        return cfg!(any(target_os = "linux", target_os = "macos")).then_some(Origin::Unplaced);
+    };
     if peer as u32 == std::process::id() {
         return None;
     }
+    let Some((sid, pgid)) = session_and_group(peer) else {
+        return Some(Origin::Unplaced);
+    };
+    // Same session or group as a pane shell or a job: inside, with no process started.
+    if let Some(r) = roots
+        .iter()
+        .find(|r| r.pid > 0 && (sid == r.pid || pgid == r.pid))
+    {
+        return Some(r.origin.clone());
+    }
+    if known_outside(peer, sid, pgid) {
+        return None;
+    }
+    let (found, seen) = walk(&roots, peer, &mut probe);
+    match found {
+        Walk::Inside(o) => Some(o),
+        Walk::Outside => {
+            remember_outside(&seen);
+            None
+        }
+        Walk::Unplaced => Some(Origin::Unplaced),
+    }
+}
+
+fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
     let mut roots: Vec<Root> = vec![];
     let sessions: Vec<(String, Arc<crate::session::Session>)> = rt
         .sessions
@@ -141,31 +265,46 @@ pub(crate) fn classify(rt: &Arc<Runtime>, peer: u32) -> Option<Origin> {
         pid,
         tty: None,
     }));
-    if roots.is_empty() {
-        return None;
-    }
-    let rows = table()?;
-    place(&rows, &roots, peer)
+    roots
 }
 
-fn place(rows: &[Row], roots: &[Root], peer: i32) -> Option<Origin> {
-    let by_pid: std::collections::HashMap<i32, &Row> = rows.iter().map(|r| (r.pid, r)).collect();
+enum Walk {
+    Inside(Origin),
+    Outside,
+    /// A process on the way could not be read.
+    Unplaced,
+}
+
+/// Follows parents from `peer`. Also returns the processes seen, for the outside cache.
+fn walk(roots: &[Root], peer: i32, probe: &mut dyn FnMut(i32) -> Probe) -> (Walk, Vec<i32>) {
+    let mut seen = vec![];
     let mut cur = peer;
     for _ in 0..MAX_DEPTH {
-        let row = by_pid.get(&cur)?;
+        if cur != peer
+            && let Some((s, g)) = session_and_group(cur)
+            && known_outside(cur, s, g)
+        {
+            return (Walk::Outside, seen);
+        }
+        let row = match probe(cur) {
+            Probe::Row(r) => r,
+            Probe::Gone | Probe::Failed => return (Walk::Unplaced, seen),
+        };
         for r in roots {
             let by_tree = r.pid > 0 && (row.pid == r.pid || row.pgid == r.pid);
             let by_tty = r.tty.as_deref().is_some_and(|t| same_tty(&row.tty, t));
             if by_tree || by_tty {
-                return Some(r.origin.clone());
+                return (Walk::Inside(r.origin.clone()), seen);
             }
         }
+        seen.push(cur);
         if row.ppid <= 1 || row.ppid == cur {
-            return None;
+            return (Walk::Outside, seen);
         }
         cur = row.ppid;
     }
-    None
+    // A chain this deep is not a shell tree: treat it as unplaced.
+    (Walk::Unplaced, seen)
 }
 
 #[cfg(test)]
@@ -174,6 +313,24 @@ mod tests {
 
     fn rows(text: &str) -> Vec<Row> {
         parse(text)
+    }
+
+    /// The walk over a fixed table; a missing row is a process that is gone.
+    fn place(rows: &[Row], roots: &[Root], peer: i32) -> Option<Origin> {
+        let mut p = |pid: i32| match rows.iter().find(|r| r.pid == pid) {
+            Some(r) => Probe::Row(Row {
+                pid: r.pid,
+                ppid: r.ppid,
+                pgid: r.pgid,
+                tty: r.tty.clone(),
+            }),
+            None => Probe::Gone,
+        };
+        match walk(roots, peer, &mut p).0 {
+            Walk::Inside(o) => Some(o),
+            Walk::Outside => None,
+            Walk::Unplaced => Some(Origin::Unplaced),
+        }
     }
 
     fn pane(pid: i32, tty: Option<&str>) -> Root {
@@ -217,10 +374,12 @@ mod tests {
     }
 
     #[test]
-    fn a_parent_loop_or_missing_row_ends_the_walk() {
+    fn a_parent_loop_or_a_missing_row_is_capped() {
         let t = rows("10 20 10 ??\n20 10 20 ??\n");
-        assert!(place(&t, &[pane(5, None)], 10).is_none());
-        assert!(place(&t, &[pane(5, None)], 99).is_none());
+        // A chain that never ends cannot be shown to be outside.
+        assert_eq!(place(&t, &[pane(5, None)], 10), Some(Origin::Unplaced));
+        // The peer already exited: it cannot be shown to be outside, so it is capped.
+        assert_eq!(place(&t, &[pane(5, None)], 99), Some(Origin::Unplaced));
     }
 
     #[test]
@@ -234,5 +393,37 @@ mod tests {
             .scopes(),
             ["read", "input"]
         );
+    }
+
+    /// A process id that is surely gone.
+    fn exited_pid() -> u32 {
+        let mut c = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        let pid = c.id();
+        c.wait().unwrap();
+        pid
+    }
+
+    #[test]
+    fn an_exited_peer_is_capped_while_panes_exist_and_served_when_none_do() {
+        let rt = Runtime::new();
+        let gone = exited_pid();
+        // No pane or job: nothing to protect, nothing capped (and no process table needed).
+        assert_eq!(classify(&rt, Some(gone)), None);
+        rt.call(
+            "pane.new",
+            serde_json::json!({"argv": ["/bin/sh", "-c", "sleep 30"]}),
+        )
+        .unwrap();
+        // The peer left after connecting: it cannot be placed, so it is capped, 200 times over.
+        for _ in 0..200 {
+            assert_eq!(classify(&rt, Some(gone)), Some(Origin::Unplaced));
+        }
+        // A platform or call that cannot name the peer is capped the same way.
+        assert_eq!(
+            classify(&rt, None),
+            cfg!(any(target_os = "linux", target_os = "macos")).then_some(Origin::Unplaced)
+        );
+        // This very process (the embedding application) is never capped.
+        assert_eq!(classify(&rt, Some(std::process::id())), None);
     }
 }
