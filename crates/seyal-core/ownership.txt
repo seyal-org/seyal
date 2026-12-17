@@ -86,6 +86,7 @@ policy.rs security
 policy_table.rs security
 untargeted.rs security
 approvals.rs security
+approval_review.rs security
 requests.rs security
 roots.rs security
 # persistence: state files, recovery, history

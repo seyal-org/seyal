@@ -66,7 +66,7 @@ pub const SPECS: &[ActionSpec] = &[
         name: "schedule.approve",
         description: "Approve the exact action and params of a schedule so it may run unattended",
         scope: "approve",
-        params: "{id}",
+        params: "{id, via_request?}",
     },
     ActionSpec {
         name: "schedule.tick",
@@ -186,6 +186,19 @@ pub fn check_action(
             "params look like they contain a secret; use secret.job with a stored secret name instead",
         ));
     }
+    // A person approves exactly what they can read: refuse what the review could not show whole.
+    if spec.scope != "read"
+        && scrub(&params.to_string(), &rt.redactions()).chars().count()
+            > crate::approval_review::MAX_PARAMS_CHARS
+    {
+        return Err(err(
+            "invalid_params",
+            format!(
+                "params: an unattended action's parameters must fit {} characters to be reviewed in full",
+                crate::approval_review::MAX_PARAMS_CHARS
+            ),
+        ));
+    }
     // The creator must be able to run it now: scopes and targets of the creating connection.
     rt.gate(&access::current(), action, params)?;
     Ok(spec.scope)
@@ -199,18 +212,83 @@ pub fn approved(action: &str, params: &Value, hash: &Option<String>) -> bool {
         || hash.as_deref() == Some(&digest(action, params))
 }
 
-/// Opens an approval request naming the exact action; best effort (the approval itself is
-/// `schedule.approve`, bound to the digest).
-pub fn open_request(rt: &Arc<Runtime>, what: &str, action: &str, params: &Value) -> Option<String> {
+/// Opens an approval request naming the exact action; best effort. The decision itself is
+/// `schedule.approve` on `id`, bound to the digest: the request's `review.approve_via` tells a
+/// client to answer through that action, so approving in any window sets the same binding.
+pub fn open_request(
+    rt: &Arc<Runtime>,
+    what: &str,
+    id: &str,
+    action: &str,
+    params: &Value,
+    unattended: Value,
+) -> Option<String> {
+    let mut review = rt.approval_review(
+        action,
+        params,
+        Some(json!({"action": "schedule.approve", "params": {"id": id}})),
+    );
+    let mut unattended = unattended;
+    if let Some(name) = unattended.as_object_mut().and_then(|o| o.remove("name")) {
+        review["claimed"]["name"] = name;
+    }
+    review["unattended"] = unattended;
     let r = access::as_embedding(|| {
-        rt.call(
-            "request.create",
+        rt.request_create_reviewed(
             json!({"kind": "approve", "title": format!("Approve unattended {what}: {action}"),
                 "detail": format!("digest {}", digest(action, params)), "timeout_ms": 86_400_000}),
+            review,
         )
     })
     .ok()?;
     r["id"].as_str().map(String::from)
+}
+
+/// Cancels the approval request of something that was never stored, so nothing is left asking a
+/// person to approve what does not exist.
+pub(crate) fn withdraw_request(rt: &Arc<Runtime>, request: Option<&str>) {
+    if let Some(id) = request {
+        let _ = access::as_embedding(|| {
+            rt.call("request.cancel", json!({"id": id, "reason": "not created"}))
+        });
+    }
+}
+
+/// Records a person's approval of schedule or subscription `id`, bound to its exact action and
+/// parameters digest. The one place the binding is made: `schedule.approve` and an approving
+/// `request.answer` on the schedule's own request both come here. `only_request` restricts it to
+/// the schedule that opened that request. Returns the digest, the request id and the action.
+fn bind_approval(
+    rt: &Arc<Runtime>,
+    id: &str,
+    only_request: Option<&str>,
+) -> Result<(String, Option<String>, String), crate::proto::ErrorBody> {
+    let mut g = rt.more.d.locked();
+    let d = &mut g.sched;
+    let found = if let Some(s) = d.schedules.iter_mut().find(|s| s.id == id) {
+        let h = digest(&s.action, &s.params);
+        (only_request.is_none() || s.request.as_deref() == only_request).then(|| {
+            s.approved_hash = Some(h.clone());
+            (h, s.request.clone(), s.action.clone())
+        })
+    } else if let Some(s) = d.subs.iter_mut().find(|s| s.id == id) {
+        let h = digest(&s.action, &s.params);
+        (only_request.is_none() || s.request.as_deref() == only_request).then(|| {
+            s.approved_hash = Some(h.clone());
+            (h, s.request.clone(), s.action.clone())
+        })
+    } else {
+        None
+    };
+    drop(g);
+    let found = found.ok_or_else(|| {
+        err(
+            "not_found",
+            format!("no schedule or subscription {id} for this request"),
+        )
+    })?;
+    rt.more.save();
+    Ok(found)
 }
 
 /// Whether the token a stored creator authenticated with (if any) is still valid.
@@ -327,12 +405,20 @@ pub fn add(rt: &Arc<Runtime>, n: New) -> CallResult {
             open_request(
                 rt,
                 &format!("schedule {}", clip(&n.name, 40)),
+                &id,
                 &n.action,
                 &n.params,
+                json!({"kind": "schedule", "name": crate::approval_review::plain(&n.name), "id": id,
+                    "every_ms": n.every_ms, "at_ms": n.at_ms, "remove_action": "schedule.remove"}),
             )
         })
         .flatten();
     let mut g = rt.more.d.locked();
+    if g.sched.schedules.len() >= MAX_SCHEDULES {
+        drop(g);
+        withdraw_request(rt, request.as_deref());
+        return Err(err("limit", "too many schedules"));
+    }
     let s = Sched {
         id,
         creator: Some(access::current()),
@@ -419,30 +505,14 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         }
         "schedule.approve" => {
             let id = str_arg(&p, "id")?;
-            let mut g = rt.more.d.locked();
-            let d = &mut g.sched;
-            let (hash, request, action) =
-                if let Some(s) = d.schedules.iter_mut().find(|s| s.id == id) {
-                    let h = digest(&s.action, &s.params);
-                    s.approved_hash = Some(h.clone());
-                    (h, s.request.clone(), s.action.clone())
-                } else if let Some(s) = d.subs.iter_mut().find(|s| s.id == id) {
-                    let h = digest(&s.action, &s.params);
-                    s.approved_hash = Some(h.clone());
-                    (h, s.request.clone(), s.action.clone())
-                } else {
-                    return Err(err(
-                        "not_found",
-                        format!("no schedule or subscription {id}"),
-                    ));
-                };
-            drop(g);
-            if let Some(r) = request {
+            // `via_request`: an approving `request.answer` is already answering that request.
+            let via = p["via_request"].as_str();
+            let (hash, request, action) = bind_approval(rt, id, via)?;
+            if let Some(r) = request.filter(|_| via.is_none()) {
                 let _ = access::as_embedding(|| {
                     rt.call("request.answer", json!({"id": r, "approve": true}))
                 });
             }
-            rt.more.save();
             Ok(
                 json!({"schedule": id, "approved": true, "bound_to": {"action": action, "digest": hash}}),
             )
@@ -840,6 +910,36 @@ pub fn start(rt: &Arc<Runtime>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_withdrawn_request_is_cancelled_and_cannot_be_approved() {
+        let rt = Runtime::with_state(None);
+        let id = open_request(
+            &rt,
+            "schedule x",
+            "t1",
+            "session.close",
+            &json!({"session": "s1"}),
+            json!({"kind": "schedule", "id": "t1"}),
+        )
+        .expect("request");
+        withdraw_request(&rt, Some(&id));
+        let pending = rt
+            .call("request.list", json!({"status": "pending"}))
+            .unwrap();
+        assert!(
+            pending
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["id"] != id.as_str()),
+            "{pending}"
+        );
+        let answered = rt.call("request.answer", json!({"id": id, "approve": true}));
+        assert_eq!(answered.unwrap_err().code, "conflict");
+        // Withdrawing nothing is fine.
+        withdraw_request(&rt, None);
+    }
 
     /// Expiry is wall-clock, so the test ages the stored grant in place rather than waiting.
     #[test]

@@ -413,7 +413,8 @@ impl Runtime {
                 let a: Stage = params(p)?;
                 validate(&a.manifest).map_err(|(c, e)| err(c, e))?;
                 let detail = approval_detail(&a.manifest).map_err(|e| err("invalid_params", e))?;
-                let req = self.request_call("request.create", json!({"kind":"approve","title":format!("Activate plugin {} {}", a.manifest.name, a.manifest.version),"detail":detail,"timeout_ms":3_600_000}))?;
+                let review = self.approval_review("plugin.activate", &json!({"name": a.manifest.name}), None);
+                let req = self.request_create_reviewed(json!({"kind":"approve","title":format!("Activate plugin {} {}", a.manifest.name, a.manifest.version),"detail":detail,"timeout_ms":3_600_000}), review)?;
                 let request = req["id"]
                     .as_str()
                     .ok_or_else(|| err("internal", "request.create returned no id"))?

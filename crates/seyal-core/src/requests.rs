@@ -16,6 +16,8 @@ use crate::runtime::{CallResult, Runtime, err, params};
 const MAX_PENDING: usize = 256;
 const DEFAULT_TTL: Duration = Duration::from_secs(600);
 const MAX_ITEMS: usize = 200;
+/// Longest a request may stay open: seven days. A larger `timeout_ms` is clamped to it.
+const MAX_TIMEOUT_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const MAX_TITLE: usize = 200;
 /// Room for a plugin approval to list every hook, action and pane (see `plugins::approval_detail`).
 pub(crate) const MAX_DETAIL: usize = 16_000;
@@ -78,6 +80,8 @@ pub struct Req {
     pub answer: Option<Value>,
     pub resolved_by: Option<String>,
     pub reason: Option<String>,
+    /// Core-computed description of what an approval authorizes (see `approval_review`).
+    pub review: Option<Value>,
     /// Idempotency key of the accepted answer.
     pub answer_key: Option<String>,
     /// What the request becomes if it expires unanswered (never an approval).
@@ -148,7 +152,10 @@ fn view(id: &str, r: &Req) -> Value {
         "default": r.default, "schema": r.schema.as_ref().map(|s| json!({"type": s.ty, "min": s.min, "max": s.max, "min_len": s.min_len, "max_len": s.max_len, "pattern": s.pattern})),
         "agent": r.agent, "requester": r.requester, "return_pane": r.return_pane,
         "status": r.status.name(), "answer": r.answer, "resolved_by": r.resolved_by, "reason": r.reason,
-        "age_secs": r.created.elapsed().as_secs()})
+        "age_secs": r.created.elapsed().as_secs(),
+        "expires_in_ms": (r.status == Status::Pending)
+            .then(|| r.expires.saturating_duration_since(Instant::now()).as_millis() as u64),
+        "review": r.review})
 }
 
 /// Ranks `query` against `text`: prefix, substring, then in-order letters; None if it does not
@@ -209,7 +216,7 @@ fn check_value(schema: &Schema, v: &Value) -> Result<(), String> {
 }
 
 #[derive(Deserialize)]
-struct Create {
+pub(crate) struct Create {
     kind: String,
     title: String,
     detail: Option<String>,
@@ -301,6 +308,147 @@ fn parse_items(options: &[Value]) -> Result<Vec<Item>, crate::proto::ErrorBody> 
 }
 
 impl Runtime {
+    /// Creates a request. `review` is Core's own description of what an approval authorizes; no
+    /// client can supply it through `request.create`.
+    pub(crate) fn create_request(self: &Arc<Self>, a: Create, review: Option<Value>) -> CallResult {
+        if !matches!(a.kind.as_str(), "approve" | "pick" | "multi" | "prompt") {
+            return Err(err(
+                "invalid_params",
+                "kind must be approve, pick, multi or prompt",
+            ));
+        }
+        let items = parse_items(&a.options)?;
+        if !matches!(a.kind.as_str(), "pick" | "multi") && !items.is_empty() {
+            return Err(err("invalid_params", "only pick and multi take options"));
+        }
+        if a.kind != "prompt" && (a.schema.is_some() || a.default.is_some()) {
+            return Err(err("invalid_params", "schema and default are for prompts"));
+        }
+        if let Some(pat) = a.schema.as_ref().and_then(|s| s.pattern.as_ref())
+            && regex::Regex::new(pat).is_err()
+        {
+            return Err(err("invalid_params", "pattern is not a valid expression"));
+        }
+        if let Some(d) = &a.default {
+            let schema = a.schema.clone().unwrap_or_default();
+            check_value(&schema, d).map_err(|m| err("invalid_params", format!("default: {m}")))?;
+        }
+        let (min, max) = (a.min.unwrap_or(1), a.max.unwrap_or(items.len().max(1)));
+        if a.kind == "multi" && (min > max || max > items.len().max(1)) {
+            return Err(err(
+                "invalid_params",
+                "min must not exceed max, and max not the option count",
+            ));
+        }
+        let mut rq = self.requests.locked();
+        let swept = rq.expire();
+        match a.if_no_responder.as_deref() {
+            None | Some("wait") => {}
+            Some("fail") => {
+                if rq.responders.is_empty() {
+                    return Err(err(
+                        "no_responder",
+                        "no client has said it can answer requests (request.responder)",
+                    ));
+                }
+            }
+            Some(_) => {
+                return Err(err("invalid_params", "if_no_responder is wait or fail"));
+            }
+        }
+        if let Some(v) = &a.on_timeout {
+            let valid = match a.kind.as_str() {
+                "approve" => *v == json!(false),
+                "pick" => v.as_str().is_some_and(|x| items.iter().any(|o| o.id == x)),
+                "prompt" => v.as_str().is_some_and(|x| x.len() <= 4096),
+                _ => false,
+            };
+            if !valid {
+                return Err(err(
+                    "invalid_params",
+                    "on_timeout: false for approve (never true), an option for pick, text for prompt",
+                ));
+            }
+        }
+        if rq
+            .items
+            .values()
+            .filter(|r| r.status == Status::Pending)
+            .count()
+            >= MAX_PENDING
+        {
+            return Err(err("busy", "too many pending requests"));
+        }
+        rq.next += 1;
+        let id = format!("r{}", rq.next);
+        let now = Instant::now();
+        // An empty list is an explicit non-answer, never a request nobody can satisfy.
+        let empty = matches!(a.kind.as_str(), "pick" | "multi") && items.is_empty();
+        let focused = self.model.locked().focused_pane();
+        rq.items.insert(
+            id.clone(),
+            Req {
+                kind: a.kind,
+                title: clean(&a.title, MAX_TITLE),
+                detail: a.detail.map(|d| clean(&d, MAX_DETAIL)),
+                items,
+                min,
+                max,
+                default: a.default,
+                schema: a.schema,
+                agent: a.agent.map(|x| clean(&x, MAX_ID)),
+                requester: ctx_client(),
+                return_pane: a.pane.or(focused),
+                status: if empty {
+                    Status::Cancelled
+                } else {
+                    Status::Pending
+                },
+                answer: empty.then(|| json!({"cancelled": true, "reason": "no_options"})),
+                resolved_by: None,
+                reason: empty.then(|| "no_options".to_string()),
+                review,
+                answer_key: None,
+                on_timeout: a.on_timeout,
+                created: now,
+                expires: now
+                    + a.timeout_ms
+                        .map(|ms| Duration::from_millis(ms.min(MAX_TIMEOUT_MS)))
+                        .unwrap_or(DEFAULT_TTL),
+            },
+        );
+        let responders = rq.responders.len();
+        drop(rq);
+        for old in swept {
+            self.emit("request.withdrawn", json!({"id": old, "reason": "expired"}));
+        }
+        if empty {
+            return Ok(json!({"id": id, "status": "cancelled", "reason": "no_options"}));
+        }
+        self.emit("request.created", json!({"id": id}));
+        // Nothing is decided here: the caller gets an id to wait on, never an approval.
+        Ok(json!({"id": id, "status": "requires_input", "responders": responders}))
+    }
+
+    /// The schedule or subscription that pending request `id` asks to approve, if any.
+    fn schedule_to_bind(&self, id: &str) -> Option<String> {
+        let rq = self.requests.locked();
+        rq.items
+            .get(id)
+            .filter(|r| r.status == Status::Pending && r.expires > Instant::now())
+            .and_then(|r| r.review.as_ref())
+            .filter(|v| v["approve_via"]["action"] == "schedule.approve")
+            .and_then(|v| v["approve_via"]["params"]["id"].as_str().map(String::from))
+    }
+
+    /// `request.create` for Core's own callers, with the Core-computed `review` attached before
+    /// any client can see the request.
+    pub(crate) fn request_create_reviewed(self: &Arc<Self>, p: Value, review: Value) -> CallResult {
+        self.create_request(params(p)?, Some(review))
+    }
+}
+
+impl Runtime {
     /// Marks overdue requests expired and tells every client to withdraw them. Called by the
     /// runtime's sweeper so a timeout reaches clients without anyone asking.
     pub(crate) fn sweep_requests(&self) {
@@ -345,126 +493,7 @@ impl Runtime {
 
     pub(crate) fn request_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
         match method {
-            "request.create" => {
-                let a: Create = params(p)?;
-                if !matches!(a.kind.as_str(), "approve" | "pick" | "multi" | "prompt") {
-                    return Err(err(
-                        "invalid_params",
-                        "kind must be approve, pick, multi or prompt",
-                    ));
-                }
-                let items = parse_items(&a.options)?;
-                if !matches!(a.kind.as_str(), "pick" | "multi") && !items.is_empty() {
-                    return Err(err("invalid_params", "only pick and multi take options"));
-                }
-                if a.kind != "prompt" && (a.schema.is_some() || a.default.is_some()) {
-                    return Err(err("invalid_params", "schema and default are for prompts"));
-                }
-                if let Some(pat) = a.schema.as_ref().and_then(|s| s.pattern.as_ref())
-                    && regex::Regex::new(pat).is_err()
-                {
-                    return Err(err("invalid_params", "pattern is not a valid expression"));
-                }
-                if let Some(d) = &a.default {
-                    let schema = a.schema.clone().unwrap_or_default();
-                    check_value(&schema, d)
-                        .map_err(|m| err("invalid_params", format!("default: {m}")))?;
-                }
-                let (min, max) = (a.min.unwrap_or(1), a.max.unwrap_or(items.len().max(1)));
-                if a.kind == "multi" && (min > max || max > items.len().max(1)) {
-                    return Err(err(
-                        "invalid_params",
-                        "min must not exceed max, and max not the option count",
-                    ));
-                }
-                let mut rq = self.requests.locked();
-                let swept = rq.expire();
-                match a.if_no_responder.as_deref() {
-                    None | Some("wait") => {}
-                    Some("fail") => {
-                        if rq.responders.is_empty() {
-                            return Err(err(
-                                "no_responder",
-                                "no client has said it can answer requests (request.responder)",
-                            ));
-                        }
-                    }
-                    Some(_) => {
-                        return Err(err("invalid_params", "if_no_responder is wait or fail"));
-                    }
-                }
-                if let Some(v) = &a.on_timeout {
-                    let valid = match a.kind.as_str() {
-                        "approve" => *v == json!(false),
-                        "pick" => v.as_str().is_some_and(|x| items.iter().any(|o| o.id == x)),
-                        "prompt" => v.as_str().is_some_and(|x| x.len() <= 4096),
-                        _ => false,
-                    };
-                    if !valid {
-                        return Err(err(
-                            "invalid_params",
-                            "on_timeout: false for approve (never true), an option for pick, text for prompt",
-                        ));
-                    }
-                }
-                if rq
-                    .items
-                    .values()
-                    .filter(|r| r.status == Status::Pending)
-                    .count()
-                    >= MAX_PENDING
-                {
-                    return Err(err("busy", "too many pending requests"));
-                }
-                rq.next += 1;
-                let id = format!("r{}", rq.next);
-                let now = Instant::now();
-                // An empty list is an explicit non-answer, never a request nobody can satisfy.
-                let empty = matches!(a.kind.as_str(), "pick" | "multi") && items.is_empty();
-                let focused = self.model.locked().focused_pane();
-                rq.items.insert(
-                    id.clone(),
-                    Req {
-                        kind: a.kind,
-                        title: clean(&a.title, MAX_TITLE),
-                        detail: a.detail.map(|d| clean(&d, MAX_DETAIL)),
-                        items,
-                        min,
-                        max,
-                        default: a.default,
-                        schema: a.schema,
-                        agent: a.agent.map(|x| clean(&x, MAX_ID)),
-                        requester: ctx_client(),
-                        return_pane: a.pane.or(focused),
-                        status: if empty {
-                            Status::Cancelled
-                        } else {
-                            Status::Pending
-                        },
-                        answer: empty.then(|| json!({"cancelled": true, "reason": "no_options"})),
-                        resolved_by: None,
-                        reason: empty.then(|| "no_options".to_string()),
-                        answer_key: None,
-                        on_timeout: a.on_timeout,
-                        created: now,
-                        expires: now
-                            + a.timeout_ms
-                                .map(Duration::from_millis)
-                                .unwrap_or(DEFAULT_TTL),
-                    },
-                );
-                let responders = rq.responders.len();
-                drop(rq);
-                for old in swept {
-                    self.emit("request.withdrawn", json!({"id": old, "reason": "expired"}));
-                }
-                if empty {
-                    return Ok(json!({"id": id, "status": "cancelled", "reason": "no_options"}));
-                }
-                self.emit("request.created", json!({"id": id}));
-                // Nothing is decided here: the caller gets an id to wait on, never an approval.
-                Ok(json!({"id": id, "status": "requires_input", "responders": responders}))
-            }
+            "request.create" => self.create_request(params(p)?, None),
             "request.list" => {
                 let swept = self.requests.locked().expire();
                 for old in swept {
@@ -528,6 +557,15 @@ impl Runtime {
                     a.cancel = true;
                 }
                 let client = a.client.clone().or_else(ctx_client);
+                // An approval of a schedule or subscription is recorded by the same binding as
+                // `schedule.approve`, whichever client answers: approve_via is not advice. It is
+                // made after the answer is recorded, so a request that expired or was denied in
+                // the meantime never leaves its schedule approved.
+                let bind = if !a.cancel && a.approve == Some(true) {
+                    self.schedule_to_bind(&a.id)
+                } else {
+                    None
+                };
                 let mut rq = self.requests.locked();
                 let swept = rq.expire();
                 let r = rq
@@ -651,6 +689,12 @@ impl Runtime {
                     "request.withdrawn",
                     json!({"id": a.id, "reason": reason, "by": client}),
                 );
+                if let Some(sched) = bind {
+                    self.call(
+                        "schedule.approve",
+                        json!({"id": sched, "via_request": a.id}),
+                    )?;
+                }
                 Ok(Value::Null)
             }
             "request.responder" => {
