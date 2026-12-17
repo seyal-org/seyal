@@ -357,7 +357,7 @@ struct App {
     strip: Option<pane_close::Strip>,
     /// The undo notice after a pane closed, and the one waiting for its close to finish.
     undo_toast: Option<pane_close::UndoToast>,
-    pending_undo: Option<pane_close::Toast>,
+    pending_undo: Option<(pane_close::Toast, Instant)>,
     copy_sessions: Vec<String>,
     agents: Value,
     agents_pending: bool,

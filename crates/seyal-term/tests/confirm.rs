@@ -116,3 +116,30 @@ fn shift_tab_in_the_strip_goes_back_to_the_link_and_enter_there_leaves_the_pane_
         panic!("{e}");
     }
 }
+
+#[test]
+fn closing_a_tab_still_asks_in_the_centred_card_cancel_keeps_and_accept_closes() {
+    // Two tabs of one pane each; the shown tab's close button is at (474, 50) in a 800x500 window.
+    let steps = |last: Value| {
+        vec![
+            json!({"action":"tab.create","params":{"workspace":"active"}}),
+            json!({"wait_ms":500}),
+            json!({"assert_panes":2}),
+            json!({"mouse":"move","x":474,"y":50}),
+            json!({"mouse":"down","x":474,"y":50}),
+            json!({"mouse":"up","x":474,"y":50}),
+            last,
+            json!({"wait_ms":500}),
+        ]
+    };
+    let mut cancel = steps(json!({"confirm_click": "cancel"}));
+    cancel.push(json!({"assert_panes":2}));
+    if let Err(e) = run("tab-cancel", cancel) {
+        panic!("{e}");
+    }
+    let mut accept = steps(json!({"confirm_click": "accept"}));
+    accept.push(json!({"assert_panes":1}));
+    if let Err(e) = run("tab-accept", accept) {
+        panic!("{e}");
+    }
+}

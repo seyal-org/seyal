@@ -66,6 +66,8 @@ pub(crate) struct Toast {
     pub title: String,
     pub body: String,
     pub can_undo: bool,
+    /// The pane this notice is about: Undo reopens the most recently closed pane, which must be it.
+    pub pane: String,
     pub secs: u64,
 }
 
@@ -134,6 +136,34 @@ fn quoted(name: &str) -> String {
     format!("\u{201c}{name}\u{201d}")
 }
 
+/// The notice after a close, in words that are true of what Core does: it keeps the pane's shell
+/// (and a program running in it) for `mux.undo_close_secs` seconds, and the pane can be reopened
+/// in that time unless its tab closed with it.
+fn closed_toast(f: &Facts) -> Toast {
+    let tab_closes = f.only_pane_in_tab && f.other_tabs > 0;
+    let secs = f.undo_secs;
+    let can_undo = secs > 0 && !tab_closes;
+    let state = match &f.program {
+        Some(p) if tab_closes => format!("{p} was running here and stops within {secs} seconds."),
+        Some(p) => format!("{p} keeps running for {secs} seconds, then stops."),
+        None => "It was idle at a shell prompt, so nothing was stopped.".to_owned(),
+    };
+    let body = if tab_closes {
+        format!("The tab closed with it, so it can\u{2019}t be reopened. {state}")
+    } else if can_undo {
+        format!("{state} Reopen with {} for {secs} seconds.", f.reopen_key)
+    } else {
+        format!("{state} Undo is off, so it can\u{2019}t be reopened.")
+    };
+    Toast {
+        title: format!("Closed {}", quoted(&f.name)),
+        body,
+        can_undo,
+        pane: f.pane.clone(),
+        secs,
+    }
+}
+
 /// Decides whether to close now or ask, and builds the words. `confirm_pane` is the setting that
 /// turns the strip off for a pane running a program (the link in the strip leads to it).
 pub(crate) fn plan(f: &Facts, confirm_pane: bool) -> Plan {
@@ -141,26 +171,8 @@ pub(crate) fn plan(f: &Facts, confirm_pane: bool) -> Plan {
         json!({"pane": f.pane, "confirm": true, "close_empty_workspace": f.closes_workspace});
     let ask = f.closes_workspace || (f.running() && (confirm_pane || f.waiting_agent.is_some()));
     if !ask {
-        let tab_closes = f.only_pane_in_tab && f.other_tabs > 0;
-        let body = match (&f.program, tab_closes) {
-            (Some(p), _) => format!(
-                "{p} was running here and keeps running for {} seconds; it stops after that.",
-                f.undo_secs
-            ),
-            (None, true) => {
-                "The tab closed with it. It was idle at a shell prompt, so nothing was stopped."
-                    .to_owned()
-            }
-            (None, false) => "It was idle at a shell prompt, so nothing was stopped.".to_owned(),
-        };
         return Plan::Now {
-            toast: Toast {
-                title: format!("Closed {}", quoted(&f.name)),
-                body,
-                // The last pane of a tab takes the tab with it, and a closed tab cannot be reopened.
-                can_undo: f.undo_secs > 0 && !tab_closes,
-                secs: f.undo_secs,
-            },
+            toast: closed_toast(f),
         };
     }
     let program = f.program.clone().unwrap_or_default();
@@ -286,21 +298,11 @@ pub(crate) fn plan(f: &Facts, confirm_pane: bool) -> Plan {
             title: format!("Closed the workspace {}", quoted(&f.workspace_name)),
             body: "A closed workspace can\u{2019}t be reopened.".to_owned(),
             can_undo: false,
+            pane: f.pane.clone(),
             secs: 6,
         }
     } else {
-        Toast {
-            title: format!("Closed {}", quoted(&f.name)),
-            body: match (&f.program, f.only_pane_in_tab && f.other_tabs > 0) {
-                (Some(p), false) => {
-                    format!("{p} keeps running for {} seconds, then stops.", f.undo_secs)
-                }
-                (Some(p), true) => format!("The tab closed with it and {p} stopped."),
-                (None, _) => "Its shell ended.".to_owned(),
-            },
-            can_undo: f.undo_secs > 0 && !(f.only_pane_in_tab && f.other_tabs > 0),
-            secs: f.undo_secs,
-        }
+        closed_toast(f)
     };
     Plan::Ask(Box::new(Strip {
         pane: f.pane.clone(),
@@ -370,9 +372,13 @@ pub(crate) struct RowLines {
 }
 
 /// Where the strip's parts are: inside a pane's card, under its header, over the top of the
-/// terminal (the terminal is not resized and the header stays visible). Text wraps to the pane's
-/// width. When the pane is too short for everything, the note goes first, then rows from the
-/// bottom, then the request line; the title, the buttons and the link are always inside.
+/// terminal (the terminal is not resized and the header stays visible).
+///
+/// The buttons come first and always fit inside the pane: full labels and the link when there is
+/// room, then short labels, then icon-only buttons side by side. Text is added above them only
+/// while every line of a block fits without touching anything; the title must fit for any other
+/// text to show (the strip then reads as just its buttons, and the full words are still the
+/// accessibility labels).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Layout {
     pub rect: UiRect,
@@ -387,6 +393,12 @@ pub(crate) struct Layout {
     /// Shown on the button row's right when the strip has no link and there is room.
     pub no_skip: Option<UiRect>,
     pub note: Option<Line>,
+    /// What the two buttons say ("Keep \u{21b5}" and the close label, shorter or just a glyph
+    /// when the pane is narrow) and the type size and left inset to draw them with.
+    pub keep_label: String,
+    pub close_label: String,
+    pub button_font: f32,
+    pub button_inset: f32,
 }
 
 const LINE: f32 = 20.0;
@@ -428,139 +440,206 @@ pub(crate) fn wrap(text: &str, width: f32, em: f32) -> Vec<String> {
     lines
 }
 
+/// One arrangement of the buttons (and link) at the origin, and its size.
+struct Buttons {
+    keep: UiRect,
+    close: UiRect,
+    link: Option<UiRect>,
+    no_skip: Option<UiRect>,
+    keep_label: String,
+    close_label: String,
+    font: f32,
+    inset: f32,
+    height: f32,
+}
+
+fn arrange(strip: &Strip, x: f32, inner: f32, mode: u8, room: f32) -> Buttons {
+    let right = x + inner;
+    let (keep_label, close_label, font, inset) = match mode {
+        0 => (
+            "Keep  \u{21b5}".to_owned(),
+            strip.close_label.clone(),
+            14.0,
+            14.0,
+        ),
+        1 => ("Keep".to_owned(), "Close".to_owned(), 12.0, 8.0),
+        _ => ("\u{21b5}".to_owned(), "\u{d7}".to_owned(), 14.0, 0.0),
+    };
+    let h = if mode >= 2 {
+        BUTTON_H.min(room.max(16.0))
+    } else {
+        BUTTON_H
+    };
+    let want_keep = match mode {
+        0 => KEEP_W,
+        1 => 56.0,
+        _ => 0.0,
+    };
+    let want_close = match mode {
+        0 => (strip.close_label.chars().count() as f32 * 8.0 + 36.0).clamp(110.0, 220.0),
+        1 => 64.0,
+        _ => 0.0,
+    };
+    let beside = mode >= 2 || want_keep + 8.0 + want_close <= inner;
+    let (keep, close, first_row_w);
+    let mut icon_inset = inset;
+    if mode >= 2 {
+        // Icon-only: two halves of the width, side by side.
+        let half = ((inner - 4.0) / 2.0).max(1.0);
+        icon_inset = (half / 2.0 - 5.0).max(0.0);
+        keep = [x, 0.0, half, h];
+        close = [x + half + 4.0, 0.0, half, h];
+        first_row_w = inner;
+    } else if beside {
+        keep = [x, 0.0, want_keep, h];
+        close = [x + want_keep + 8.0, 0.0, want_close, h];
+        first_row_w = want_keep + 8.0 + want_close;
+    } else {
+        keep = [x, 0.0, want_keep.min(inner), h];
+        close = [x, h + 8.0, want_close.min(inner), h];
+        first_row_w = want_keep;
+    }
+    let mut height = close[1] + h;
+    let link_fits = mode == 0 && strip.can_skip;
+    let link_beside = link_fits && beside && inner - first_row_w - 16.0 >= LINK_W;
+    let link = link_fits.then(|| {
+        if link_beside {
+            [right - LINK_W, 0.0, LINK_W, h]
+        } else {
+            height += 8.0 + LINE;
+            [x, close[1] + h + 8.0, LINK_W.min(inner), LINE]
+        }
+    });
+    let no_skip = (mode == 0 && !strip.can_skip && beside && inner - first_row_w - 16.0 >= 200.0)
+        .then_some([right - 240.0, 0.0, 240.0, h]);
+    Buttons {
+        keep,
+        close,
+        link,
+        no_skip,
+        keep_label,
+        close_label,
+        font,
+        inset: icon_inset,
+        height,
+    }
+}
+
+fn shift(r: UiRect, dy: f32) -> UiRect {
+    [r[0], r[1] + dy, r[2], r[3]]
+}
+
 impl Layout {
     /// `card` is the pane's card, `header` its header: the strip starts under the header.
     pub(crate) fn new(card: UiRect, header: UiRect, strip: &Strip) -> Self {
         let top = header[1] + header[3];
         let avail = (card[1] + card[3] - top).max(0.0);
-        let x = card[0] + 20.0;
-        let inner = (card[2] - 40.0).max(0.0);
-        let right = x + inner;
-        let lines_of = |text: &str, width: f32, em: f32| wrap(text, width, em);
-        let title = lines_of(&strip.title, (inner - 56.0).max(40.0), 8.0);
-        let lead = lines_of(&strip.lead, inner, 6.8);
-        // In a narrow pane the label joins its text instead of taking a column.
-        let stacked = inner < 260.0;
+        let narrow = card[2] < 260.0;
+        let pad = if narrow { 8.0 } else { 20.0 };
+        let x = card[0] + pad;
+        let inner = (card[2] - 2.0 * pad).max(1.0);
+        let (top_pad, bottom_pad, gap) = if avail < 120.0 {
+            (6.0, 6.0, 6.0)
+        } else {
+            (12.0, 12.0, 10.0)
+        };
+        // The richest button arrangement that fits the height.
+        let mut buttons = arrange(strip, x, inner, 0, avail);
+        for mode in 1..=2 {
+            if buttons.height + top_pad + bottom_pad > avail {
+                buttons = arrange(strip, x, inner, mode, avail - top_pad - bottom_pad);
+            }
+        }
+        let esc_ok = inner >= 200.0;
+        let title_w = if esc_ok { inner - 56.0 } else { inner };
+        let title = wrap(&strip.title, title_w.max(40.0), 8.0);
+        let lead = wrap(&strip.lead, inner, 6.8);
+        let stacked = inner < 240.0;
         let body_w = if stacked {
             inner
         } else {
             inner - LABEL_W - 4.0
         };
-        let rows: Vec<(String, String, Vec<String>)> = strip
+        let rows: Vec<(String, Vec<String>)> = strip
             .rows
             .iter()
             .map(|(l, b)| {
                 if stacked {
-                    (
-                        String::new(),
-                        b.clone(),
-                        lines_of(&format!("{l}: {b}"), body_w, 6.8),
-                    )
+                    (String::new(), wrap(&format!("{l}: {b}"), body_w, 6.8))
                 } else {
-                    (l.clone(), b.clone(), lines_of(b, body_w, 6.8))
+                    (l.clone(), wrap(b, body_w, 6.8))
                 }
             })
             .collect();
         let request = strip
             .request
             .as_ref()
-            .map(|r| lines_of(r, inner, 6.8))
+            .map(|r| wrap(r, inner, 6.8))
             .unwrap_or_default();
-        let note = lines_of(NOTE, inner, 6.2);
-        // The buttons: Keep, then Close beside it when it fits, else under it; the link beside
-        // them when there is room, else on its own row.
-        let close_w = (strip.close_label.chars().count() as f32 * 8.0 + 36.0)
-            .clamp(110.0, 220.0)
-            .min(inner.max(60.0));
-        let close_beside = KEEP_W + 8.0 + close_w <= inner;
-        let first_row_w = if close_beside {
-            KEEP_W + 8.0 + close_w
-        } else {
-            KEEP_W
-        };
-        let link_beside = strip.can_skip && inner - first_row_w - 16.0 >= LINK_W && close_beside;
-        let button_rows = if close_beside { 1.0 } else { 2.0 };
-        let link_row = if strip.can_skip && !link_beside {
-            1.0
-        } else {
-            0.0
-        };
-        let buttons_h =
-            button_rows * BUTTON_H + (button_rows - 1.0) * 8.0 + link_row * (LINE + 8.0);
-        let title_h = 12.0 + 4.0 + title.len() as f32 * LINE + 8.0;
-        let lead_h = lead.len() as f32 * LINE + 4.0;
-        let row_h: Vec<f32> = rows.iter().map(|r| r.2.len() as f32 * LINE).collect();
-        let request_h = request.len() as f32 * LINE;
-        let note_h = if note.len() == 1 { LINE + 6.0 } else { 0.0 };
-        let fixed = title_h + buttons_h + 12.0 + 10.0;
-        let mut show_note = note_h > 0.0;
-        let mut shown_rows = rows.len();
-        let mut show_request = !request.is_empty();
-        let mut show_lead = true;
-        let total = |show_note: bool, shown_rows: usize, show_request: bool, show_lead: bool| {
-            fixed
-                + if show_lead { lead_h } else { 0.0 }
-                + row_h.iter().take(shown_rows).sum::<f32>()
-                + if show_request { request_h } else { 0.0 }
-                + if show_note { note_h } else { 0.0 }
-        };
-        while total(show_note, shown_rows, show_request, show_lead) > avail {
-            if show_note {
-                show_note = false;
-            } else if shown_rows > 0 {
-                shown_rows -= 1;
-            } else if show_request {
-                show_request = false;
-            } else if show_lead {
-                show_lead = false;
-            } else {
-                break;
+        let note = wrap(NOTE, inner, 6.2);
+        // Add text blocks above the buttons while each fits whole.
+        let mut budget = avail - top_pad - bottom_pad - buttons.height - gap;
+        let title_h = title.len() as f32 * LINE + 8.0;
+        let show_title = title.len() <= 3 && title_h <= budget;
+        let (mut show_lead, mut show_request, mut shown_rows) = (false, false, 0usize);
+        if show_title {
+            budget -= title_h;
+            let lead_h = lead.len() as f32 * LINE + 4.0;
+            if lead_h <= budget {
+                show_lead = true;
+                budget -= lead_h;
+                let req_h = request.len() as f32 * LINE;
+                if !request.is_empty() && req_h <= budget {
+                    show_request = true;
+                    budget -= req_h;
+                }
+                for (_, lines) in &rows {
+                    let h = lines.len() as f32 * LINE;
+                    if h <= budget {
+                        shown_rows += 1;
+                        budget -= h;
+                    } else {
+                        break;
+                    }
+                }
             }
         }
-        let height = total(show_note, shown_rows, show_request, show_lead).min(avail);
-        let rect = [card[0], top, card[2], height];
-        let mut y = rect[1] + 12.0;
-        let title_lines: Vec<Line> = title
-            .iter()
-            .map(|t| {
-                let l = Line {
-                    rect: [x, y, (inner - 56.0).max(0.0), LINE],
+        let note_h = LINE + 6.0;
+        let show_note = show_lead && note.len() == 1 && note_h <= budget;
+        // Place everything top-down.
+        let mut y = top + top_pad;
+        let mut title_lines = vec![];
+        if show_title {
+            for t in &title {
+                title_lines.push(Line {
+                    rect: [x, y, title_w.max(0.0), LINE],
                     text: t.clone(),
-                };
+                });
                 y += LINE;
-                l
-            })
-            .collect();
-        let esc = (inner >= 120.0).then_some([right - 40.0, rect[1] + 12.0, 40.0, 22.0]);
-        y += 12.0;
-        let lead_lines: Vec<Line> = if show_lead {
-            lead.iter()
-                .map(|t| {
-                    let l = Line {
-                        rect: [x, y, inner, LINE],
-                        text: t.clone(),
-                    };
-                    y += LINE;
-                    l
-                })
-                .collect()
-        } else {
-            vec![]
-        };
-        y += 4.0;
+            }
+            y += 8.0;
+        }
+        let esc = (show_title && esc_ok).then_some([x + inner - 40.0, top + top_pad, 40.0, 22.0]);
+        let mut lead_lines = vec![];
+        if show_lead {
+            for t in &lead {
+                lead_lines.push(Line {
+                    rect: [x, y, inner, LINE],
+                    text: t.clone(),
+                });
+                y += LINE;
+            }
+            y += 4.0;
+        }
         let mut row_out = vec![];
-        for (label, text, lines) in rows.iter().take(shown_rows) {
-            let label_rect = [x, y, LABEL_W, LINE];
+        for (label, lines) in rows.iter().take(shown_rows) {
+            let body_x = if stacked { x } else { x + LABEL_W + 4.0 };
+            let (first, label_text) = (y, label.clone());
             let body = lines
                 .iter()
                 .map(|t| {
                     let l = Line {
-                        rect: [
-                            x + if stacked { 0.0 } else { LABEL_W + 4.0 },
-                            y,
-                            body_w,
-                            LINE,
-                        ],
+                        rect: [body_x, y, body_w, LINE],
                         text: t.clone(),
                     };
                     y += LINE;
@@ -568,55 +647,37 @@ impl Layout {
                 })
                 .collect();
             row_out.push(RowLines {
-                label: label_rect,
-                text: label.clone(),
+                label: [x, first, if stacked { 0.0 } else { LABEL_W }, LINE],
+                text: label_text,
                 body,
             });
-            let _ = text;
         }
-        let request_lines: Vec<Line> = if show_request {
-            request
-                .iter()
-                .map(|t| {
-                    let l = Line {
-                        rect: [x, y, inner, LINE],
-                        text: t.clone(),
-                    };
-                    y += LINE;
-                    l
-                })
-                .collect()
-        } else {
-            vec![]
-        };
-        y += 10.0;
-        // Even in a pane too short for the minimum, the buttons stay inside the strip.
-        let need = buttons_h;
-        let room = (rect[1] + rect[3] - 6.0) - y;
-        if room < need {
-            y = (rect[1] + rect[3] - 6.0 - need).max(rect[1]);
+        let mut request_lines = vec![];
+        if show_request {
+            for t in &request {
+                request_lines.push(Line {
+                    rect: [x, y, inner, LINE],
+                    text: t.clone(),
+                });
+                y += LINE;
+            }
         }
-        let keep = [x, y, KEEP_W.min(inner), BUTTON_H];
-        let close = if close_beside {
-            [x + KEEP_W + 8.0, y, close_w, BUTTON_H]
-        } else {
-            [x, y + BUTTON_H + 8.0, close_w, BUTTON_H]
-        };
-        let button_bottom = close[1] + BUTTON_H;
-        let link = strip.can_skip.then_some(if link_beside {
-            [right - LINK_W.min(inner), y, LINK_W.min(inner), BUTTON_H]
-        } else {
-            [x, button_bottom + 8.0, LINK_W.min(inner), LINE]
-        });
-        let no_skip = (!strip.can_skip && close_beside && inner - first_row_w - 16.0 >= 200.0)
-            .then_some([right - 240.0, y, 240.0, BUTTON_H]);
-        let blocks_bottom = link
-            .map_or(button_bottom, |l| l[1] + l[3])
-            .max(button_bottom);
+        if show_title {
+            y += gap;
+        }
+        let keep = shift(buttons.keep, y);
+        let close = shift(buttons.close, y);
+        let link = buttons.link.map(|r| shift(r, y));
+        let no_skip = buttons.no_skip.map(|r| shift(r, y));
+        let mut end = y + buttons.height;
         let note_line = show_note.then(|| Line {
-            rect: [x, blocks_bottom + 6.0, inner, LINE],
+            rect: [x, end + 6.0, inner, LINE],
             text: NOTE.to_owned(),
         });
+        if note_line.is_some() {
+            end += note_h;
+        }
+        let rect = [card[0], top, card[2], (end + bottom_pad - top).min(avail)];
         Self {
             rect,
             title: title_lines,
@@ -629,6 +690,10 @@ impl Layout {
             link,
             no_skip,
             note: note_line,
+            keep_label: buttons.keep_label,
+            close_label: buttons.close_label,
+            button_font: buttons.font,
+            button_inset: buttons.inset,
         }
     }
 
@@ -653,47 +718,37 @@ impl Layout {
     }
 }
 
-/// The undo notice after an immediate close: how long it stays, paused while the pointer is over it.
+/// The undo notice after a close. It runs on the wall clock from the moment the close was
+/// asked for, which is never later than Core's own start of the undo window (close time plus
+/// `mux.undo_close_secs`), so Undo is never offered after Core has let the pane go. It does not
+/// pause under the pointer: Core's window does not either.
 #[derive(Clone, Debug)]
 pub(crate) struct UndoToast {
     pub toast: Toast,
     pub started: std::time::Instant,
-    /// Time already spent paused under the pointer.
-    pub paused: std::time::Duration,
-    pub paused_at: Option<std::time::Instant>,
 }
 
 /// The last stretch in which the toast fades out.
 pub(crate) const FADE: std::time::Duration = std::time::Duration::from_millis(500);
 
 impl UndoToast {
-    pub(crate) fn new(toast: Toast, now: std::time::Instant) -> Self {
-        Self {
-            toast,
-            started: now,
-            paused: std::time::Duration::ZERO,
-            paused_at: None,
-        }
-    }
-
-    /// Time on screen so far, not counting time spent paused.
-    pub(crate) fn shown(&self, now: std::time::Instant) -> std::time::Duration {
-        let live = self.paused_at.unwrap_or(now);
-        live.saturating_duration_since(self.started)
-            .saturating_sub(self.paused)
+    /// `started` is when the close was requested.
+    pub(crate) fn new(toast: Toast, started: std::time::Instant) -> Self {
+        Self { toast, started }
     }
 
     pub(crate) fn remaining(&self, now: std::time::Instant) -> std::time::Duration {
-        std::time::Duration::from_secs(self.toast.secs).saturating_sub(self.shown(now))
+        std::time::Duration::from_secs(self.toast.secs)
+            .saturating_sub(now.saturating_duration_since(self.started))
     }
 
     pub(crate) fn expired(&self, now: std::time::Instant) -> bool {
         self.remaining(now).is_zero()
     }
 
-    /// 1.0 until the last half second, then down to 0.0; 1.0 while paused.
+    /// 1.0 until the last half second, then down to 0.0 (always 1.0 without motion).
     pub(crate) fn opacity(&self, now: std::time::Instant, motion: bool) -> f32 {
-        if self.paused_at.is_some() || !motion {
+        if !motion {
             return 1.0;
         }
         let left = self.remaining(now);
@@ -704,25 +759,9 @@ impl UndoToast {
         }
     }
 
-    /// The pointer is over the toast: time stops. Moving off resumes it.
-    pub(crate) fn hover(&mut self, over: bool, now: std::time::Instant) {
-        match (over, self.paused_at) {
-            (true, None) => self.paused_at = Some(now),
-            (false, Some(at)) => {
-                self.paused += now.saturating_duration_since(at);
-                self.paused_at = None;
-            }
-            _ => {}
-        }
-    }
-
-    /// When the toast next changes on its own: the start of its fade, then its end.
+    /// When the toast next changes on its own: its end.
     pub(crate) fn next_change(&self, now: std::time::Instant) -> Option<std::time::Instant> {
-        if self.paused_at.is_some() {
-            return None;
-        }
-        let left = self.remaining(now);
-        Some(now + left)
+        Some(now + self.remaining(now))
     }
 }
 
@@ -1005,51 +1044,70 @@ mod tests {
             waiting_agent: Some("builder".into()),
             ..facts()
         };
+        let workspace = Facts {
+            closes_workspace: true,
+            other_workspaces: vec!["infra".into()],
+            workspace_name: "scratch".into(),
+            ..f.clone()
+        };
         for f in [
             f.clone(),
             Facts {
                 waiting_agent: None,
                 ..f.clone()
             },
+            workspace,
         ] {
             let Plan::Ask(s) = plan(&f, true) else {
                 panic!()
             };
-            for width in [150.0, 210.0, 300.0, 420.0, 700.0] {
-                for height in [150.0, 200.0, 260.0, 400.0, 600.0] {
+            for width in [
+                45.0, 60.0, 90.0, 120.0, 150.0, 210.0, 260.0, 300.0, 420.0, 700.0,
+            ] {
+                for height in [80.0, 100.0, 140.0, 200.0, 260.0, 400.0, 600.0] {
                     let card = [100.0, 50.0, width, height];
                     let header = [100.0, 50.0, width, 36.0];
                     let l = Layout::new(card, header, &s);
                     let who = format!("{width}x{height}");
                     assert!(inside(card, l.rect), "{who}: {:?}", l.rect);
-                    let mut parts = vec![l.keep, l.close];
-                    parts.extend(l.link);
-                    parts.extend(l.note.as_ref().map(|n| n.rect));
-                    for p in &parts {
-                        assert!(inside(l.rect, *p), "{who}: {p:?} outside {:?}", l.rect);
+                    assert!(l.rect[1] >= header[1] + header[3] - 0.5, "{who}: header");
+                    let mut parts: Vec<(&str, UiRect)> = vec![("keep", l.keep), ("close", l.close)];
+                    for (name, r) in [
+                        ("link", l.link),
+                        ("no_skip", l.no_skip),
+                        ("esc", l.esc),
+                        ("note", l.note.as_ref().map(|n| n.rect)),
+                    ] {
+                        parts.extend(r.map(|r| (name, r)));
                     }
-                    for (i, a) in parts.iter().enumerate() {
-                        for b in &parts[i + 1..] {
-                            assert!(disjoint(*a, *b), "{who}: {a:?} overlaps {b:?}");
+                    for t in l.title.iter().chain(&l.lead).chain(&l.request) {
+                        parts.push(("text", t.rect));
+                    }
+                    for r in &l.rows {
+                        if r.label[2] > 0.0 {
+                            parts.push(("label", r.label));
+                        }
+                        parts.extend(r.body.iter().map(|b| ("body", b.rect)));
+                    }
+                    for (name, p) in &parts {
+                        assert!(
+                            inside(l.rect, *p),
+                            "{who}: {name} {p:?} outside {:?}",
+                            l.rect
+                        );
+                    }
+                    for (i, (an, a)) in parts.iter().enumerate() {
+                        for (bn, b) in &parts[i + 1..] {
+                            assert!(disjoint(*a, *b), "{who}: {an} {a:?} overlaps {bn} {b:?}");
                         }
                     }
-                    // Buttons are always reachable: nothing of the text sits on them.
-                    let text: Vec<UiRect> = l
-                        .title
-                        .iter()
-                        .chain(&l.lead)
-                        .chain(&l.request)
-                        .map(|t| t.rect)
-                        .chain(l.rows.iter().flat_map(|r| r.body.iter().map(|b| b.rect)))
-                        .collect();
-                    if height >= 260.0 {
-                        for t in &text {
-                            for b in [l.keep, l.close] {
-                                assert!(disjoint(*t, b), "{who}: text {t:?} over button {b:?}");
-                            }
-                            assert!(inside(l.rect, *t), "{who}: text {t:?} outside");
-                        }
+                    for (name, b) in [("keep", l.keep), ("close", l.close)] {
+                        assert!(b[2] >= 8.0 && b[3] >= 14.0, "{who}: {name} too small {b:?}");
                     }
+                    assert!(
+                        !l.keep_label.is_empty() && !l.close_label.is_empty(),
+                        "{who}"
+                    );
                 }
             }
         }
@@ -1063,15 +1121,16 @@ mod tests {
     }
 
     #[test]
-    fn the_undo_toast_runs_its_time_pauses_on_hover_and_fades_at_the_end() {
+    fn the_undo_toast_follows_the_wall_clock_and_never_outlives_cores_window() {
         let t0 = Instant::now();
         let toast = Toast {
             title: "Closed".into(),
             body: String::new(),
             can_undo: true,
+            pane: "p1".into(),
             secs: 10,
         };
-        let mut u = UndoToast::new(toast, t0);
+        let u = UndoToast::new(toast, t0);
         assert_eq!(u.remaining(t0), Duration::from_secs(10));
         assert_eq!(u.opacity(t0 + Duration::from_secs(5), true), 1.0);
         let fading = u.opacity(t0 + Duration::from_millis(9_750), true);
@@ -1081,23 +1140,13 @@ mod tests {
             1.0,
             "reduced motion: no fade"
         );
-        // Hover at 4 s for 30 s: nothing is lost.
-        u.hover(true, t0 + Duration::from_secs(4));
+        // Nothing the pointer does stops the clock: at 34 s it is long gone.
+        assert!(u.expired(t0 + Duration::from_secs(10)));
+        assert!(u.expired(t0 + Duration::from_secs(34)));
         assert_eq!(
-            u.remaining(t0 + Duration::from_secs(34)),
-            Duration::from_secs(6)
+            u.next_change(t0 + Duration::from_secs(4)),
+            Some(t0 + Duration::from_secs(10))
         );
-        assert!(
-            u.next_change(t0 + Duration::from_secs(20)).is_none(),
-            "paused: no wake"
-        );
-        u.hover(false, t0 + Duration::from_secs(34));
-        assert_eq!(
-            u.remaining(t0 + Duration::from_secs(34)),
-            Duration::from_secs(6)
-        );
-        assert!(!u.expired(t0 + Duration::from_secs(39)));
-        assert!(u.expired(t0 + Duration::from_secs(40)));
     }
 
     #[test]

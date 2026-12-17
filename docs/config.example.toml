@@ -7,7 +7,7 @@
 version = 1
 
 [confirm]
-# Ask before closing a pane that has nothing running (turned off by "Don't ask again") (true or false)
+# Ask before closing a pane that is running a program (an idle pane closes at once and can be reopened; turned off by "Don't ask again") (true or false)
 # pane = true
 # Ask before closing a tab that has nothing running (turned off by "Don't ask again") (true or false)
 # tab = true

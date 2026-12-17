@@ -79,19 +79,29 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: 
         shape(scene, l.keep, CLEAR, colors.border, 8.0, 0.0);
         text(
             scene,
-            [l.keep[0] + 14.0, l.keep[1], l.keep[2] - 14.0, l.keep[3]],
-            "Keep  \u{21b5}",
+            [
+                l.keep[0] + l.button_inset,
+                l.keep[1],
+                l.keep[2] - l.button_inset,
+                l.keep[3],
+            ],
+            &l.keep_label,
             colors.primary,
-            14.0,
+            l.button_font,
             true,
         );
         shape(scene, l.close, CLEAR, red, 8.0, 0.0);
         text(
             scene,
-            [l.close[0] + 14.0, l.close[1], l.close[2] - 14.0, l.close[3]],
-            &strip.close_label,
+            [
+                l.close[0] + l.button_inset,
+                l.close[1],
+                l.close[2] - l.button_inset,
+                l.close[3],
+            ],
+            &l.close_label,
             red,
-            14.0,
+            l.button_font,
             true,
         );
         let ring = match strip.focus {

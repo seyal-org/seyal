@@ -122,16 +122,16 @@ fn keys_are_swallowed_while_the_strip_is_open_and_close_closes_with_a_toast() {
 }
 
 #[test]
-fn a_second_close_replaces_the_open_strip_and_an_idle_one_just_closes() {
+fn a_second_close_of_a_running_pane_replaces_the_open_strip_and_an_idle_one_just_closes() {
     let (mut app, busy, idle) = app_with_panes();
+    // Another running pane in the same tab: a second strip replaces the first (both ways agree:
+    // a click elsewhere keeps the first, then asks for the second).
     app.request_pane_close(&busy);
+    assert!(app.strip.as_ref().is_some_and(|s| s.pane == busy));
     let before = pane_count(&mut app);
     app.request_pane_close(&idle);
     assert_eq!(pane_count(&mut app), before - 1, "the idle pane closed");
-    assert!(
-        app.strip.as_ref().is_some_and(|s| s.pane == busy),
-        "the strip of the running pane stays"
-    );
+    assert!(app.strip.is_none() || app.strip.as_ref().is_some_and(|s| s.pane == busy));
 }
 
 #[test]

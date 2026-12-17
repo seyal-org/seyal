@@ -39,7 +39,7 @@ impl App {
     }
 
     fn close_pane_now(&mut self, facts: &Facts, toast: pane_close::Toast) {
-        self.pending_undo = Some(toast);
+        self.pending_undo = Some((toast, Instant::now()));
         let params = json!({"pane":facts.pane,"confirm":true,"close_empty_workspace":facts.closes_workspace});
         self.launch_action("pane.close".into(), params);
         // Without an event loop the action ran in place; with one, its completion shows the toast.
@@ -50,7 +50,7 @@ impl App {
 
     /// The close ran: show the undo notice (unless pop-ups are off).
     pub(super) fn finish_pane_close(&mut self, ok: bool) {
-        let Some(toast) = self.pending_undo.take() else {
+        let Some((toast, asked_at)) = self.pending_undo.take() else {
             return;
         };
         // `ui.toasts` may not exist yet in this build: absent means toasts are on.
@@ -59,7 +59,7 @@ impl App {
             .call("settings.get", json!({"key":"ui.toasts"}))
             .is_ok_and(|v| v["value"] == "off");
         if ok && !off && toast.secs > 0 {
-            self.undo_toast = Some(pane_close::UndoToast::new(toast, Instant::now()));
+            self.undo_toast = Some(pane_close::UndoToast::new(toast, asked_at));
             self.force_dirty = true;
         }
     }
@@ -220,7 +220,7 @@ impl App {
             Outcome::Keep => self.strip = None,
             Outcome::Close => {
                 if let Some(strip) = self.strip.take() {
-                    self.pending_undo = Some(strip.toast.clone());
+                    self.pending_undo = Some((strip.toast.clone(), Instant::now()));
                     self.launch_action("pane.close".into(), strip.params.clone());
                     if self.proxy.is_none() {
                         self.finish_pane_close(true);
@@ -256,8 +256,17 @@ impl App {
         };
         match layout.hit(point) {
             Some(ToastButton::Undo) => {
-                self.undo_toast = None;
-                self.action("pane.reopen", json!({}));
+                let wanted = self.undo_toast.take().map(|t| t.toast.pane);
+                let reopened = self.call("pane.reopen", json!({}));
+                // Core reopens the most recently closed pane: say so if that is not this one.
+                if let (Some(want), Some(got)) = (wanted, reopened["pane"].as_str())
+                    && want != got
+                {
+                    self.result = Some((
+                        "Reopened the most recently closed pane, which is a different one".into(),
+                        Instant::now(),
+                    ));
+                }
                 self.request_layout();
             }
             Some(ToastButton::Dismiss) => self.undo_toast = None,
@@ -265,19 +274,6 @@ impl App {
         }
         self.force_dirty = true;
         true
-    }
-
-    /// The pointer over the toast stops its clock; leaving restarts it.
-    pub(super) fn toast_hover(&mut self) {
-        let point = self.logical_pointer();
-        let over = self.toast_layout().is_some_and(|l| l.contains(point));
-        if let Some(t) = self.undo_toast.as_mut() {
-            let was = t.paused_at.is_some();
-            t.hover(over, Instant::now());
-            if was != over {
-                self.force_dirty = true;
-            }
-        }
     }
 
     /// Expires the toast when its time is up; true while it is still fading or waiting.
@@ -294,7 +290,7 @@ impl App {
             && self
                 .undo_toast
                 .as_ref()
-                .is_some_and(|t| t.paused_at.is_none() && t.remaining(now) < pane_close::FADE)
+                .is_some_and(|t| t.remaining(now) < pane_close::FADE)
     }
 
     pub(super) fn toast_wake(&self, now: Instant) -> Option<Instant> {

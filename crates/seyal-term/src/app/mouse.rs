@@ -575,9 +575,6 @@ impl App {
         if self.strip.is_some() {
             self.strip_hover();
         }
-        if self.undo_toast.is_some() {
-            self.toast_hover();
-        }
         if self.sidebar_drag.is_some() {
             self.update_sidebar_drag();
             return;

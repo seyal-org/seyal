@@ -677,6 +677,42 @@ fn a_press_elsewhere_keeps_and_still_reaches_what_it_hit() {
 }
 
 #[test]
+fn a_click_on_another_panes_close_button_keeps_the_open_strip_and_closes_that_pane() {
+    let mut app = window();
+    let (left, right) = two_panes(&mut app);
+    app.strip = Some(
+        match pane_close::plan(
+            &pane_close::Facts {
+                pane: right.clone(),
+                name: "api".into(),
+                program: Some("node".into()),
+                undo_secs: 10,
+                reopen_key: "Cmd+Shift+T".into(),
+                ..Default::default()
+            },
+            true,
+        ) {
+            pane_close::Plan::Ask(s) => *s,
+            pane_close::Plan::Now { .. } => panic!("a running program asks"),
+        },
+    );
+    // The real click path: the left (idle) pane's own close button.
+    let header = geometry_of(&app, &left).header;
+    let (rect, _) = chrome::header_buttons(header)
+        .find(|(_, c)| *c == PaneControl::Close)
+        .expect("button");
+    ck!(app, [rect[0] + 3.0, rect[1] + 3.0]);
+    assert!(app.strip.is_none(), "the open strip counted as Keep");
+    assert!(
+        app.undo_toast.is_some(),
+        "and the click closed the idle pane"
+    );
+    app.refresh_layout();
+    assert!(app.views.iter().all(|v| v.pane != left));
+    assert!(app.views.iter().any(|v| v.pane == right));
+}
+
+#[test]
 fn a_triple_click_selects_the_line() {
     let mut app = window();
     let pane = app.views[0].pane.clone();
