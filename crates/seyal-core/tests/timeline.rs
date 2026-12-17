@@ -520,7 +520,7 @@ fn a_refused_timeline_step_deletes_nothing_else_in_the_same_request() {
 }
 
 #[test]
-fn a_refused_config_reload_applies_none_of_it() {
+fn a_config_reload_by_an_agent_holds_the_timeline_key_and_applies_the_rest() {
     let rt = Runtime::new();
     let before = rt
         .call("settings.get", json!({"key": "confirm.pane"}))
@@ -540,32 +540,38 @@ fn a_refused_config_reload_applies_none_of_it() {
         .unwrap();
     let text = dir.join("config.conf").display().to_string();
     let _ = file;
-    let e = as_caller(
+    // The file asks for a consent setting: held for approval, never applied by the reload. The
+    // setting that needs no consent applies.
+    as_caller(
         &rt,
         grant(&["read", "control"]),
         "config.reload",
         json!({"path": text}),
     )
-    .unwrap_err();
-    assert_eq!(e.code, "denied", "{e:?}");
-    assert!(e.message.contains("timeline.snapshots"), "{e:?}");
+    .unwrap();
     assert_eq!(
         rt.call("settings.get", json!({"key": "confirm.pane"}))
             .unwrap()["value"],
-        before,
-        "the key before the consent key was not applied"
+        other
     );
     assert_eq!(
         rt.call("settings.get", json!({"key": "timeline.snapshots"}))
             .unwrap()["value"],
         false
     );
-    // A person applies it all.
-    as_caller(
-        &rt,
-        seyal_core::access::Caller::full(),
-        "config.reload",
-        json!({"path": text}),
+    let asks = rt
+        .call("request.list", json!({"status": "pending"}))
+        .unwrap();
+    assert_eq!(asks.as_array().unwrap().len(), 1, "{asks}");
+    // A person says yes.
+    rt.call(
+        "request.answer",
+        json!({"id": asks[0]["id"], "approve": true}),
     )
     .unwrap();
+    assert_eq!(
+        rt.call("settings.get", json!({"key": "timeline.snapshots"}))
+            .unwrap()["value"],
+        true
+    );
 }
