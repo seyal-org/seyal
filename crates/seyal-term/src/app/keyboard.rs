@@ -360,7 +360,7 @@ impl App {
             self.quit_key(&key);
             return;
         }
-        if self.is_quit_chord(&key) {
+        if self.is_quit_chord(base) {
             self.request_quit(quit::Verb::Quit);
             return;
         }

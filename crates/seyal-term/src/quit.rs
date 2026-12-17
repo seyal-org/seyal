@@ -82,6 +82,24 @@ pub(crate) struct Row {
     pub note: Option<String>,
 }
 
+impl Row {
+    /// The row as one sentence for a screen reader: name, kind, state, place, and any request.
+    pub(crate) fn spoken(&self) -> String {
+        let mut parts = vec![self.label.clone()];
+        parts.extend(self.kind.clone());
+        if let Some((state, _)) = &self.state {
+            parts.push(state.clone());
+        }
+        for text in [&self.place, &self.folder] {
+            if !text.is_empty() {
+                parts.push(text.clone());
+            }
+        }
+        parts.extend(self.note.clone());
+        parts.join(", ")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Dialog {
     pub verb: Verb,

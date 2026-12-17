@@ -452,7 +452,26 @@ pub(super) fn accessibility_tree(
                 description.push_str(&format!(" {idle}."));
             }
             node.set_description(safe_text(&description, 1000));
-            node.set_children(vec![keep_id, stop_id, link_id, cancel_id]);
+            // Each listed program or agent is its own item, so it is read by name.
+            let mut kids: Vec<NodeId> = vec![];
+            let mut list_nodes = vec![];
+            for (i, row) in dialog.rows.iter().enumerate() {
+                let id = NodeId::from(30u64 + i as u64);
+                let mut item = Node::new(Role::ListItem);
+                item.set_label(safe_text(&row.spoken(), 400));
+                kids.push(id);
+                list_nodes.push((id, item));
+            }
+            if dialog.more > 0 {
+                let id = NodeId::from(30u64 + dialog.rows.len() as u64);
+                let mut item = Node::new(Role::ListItem);
+                item.set_label(format!("and {} more", dialog.more));
+                kids.push(id);
+                list_nodes.push((id, item));
+            }
+            nodes.extend(list_nodes);
+            kids.extend([keep_id, stop_id, link_id, cancel_id]);
+            node.set_children(kids);
             let mut keep = Node::new(Role::Button);
             keep.set_label(safe_text(&dialog.keep_title(), 100));
             keep.set_description(quit::Dialog::KEEP_NOTE);

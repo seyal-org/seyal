@@ -16,6 +16,9 @@ fn app_with(
     let rt = Runtime::with_state(state);
     let stops = Arc::new(AtomicUsize::new(0));
     let count = stops.clone();
+    // The service's real handler stops the runtime; its shutdown does nothing here.
+    rt.set_shutdown_hook(|| {});
+    let stopper = rt.clone();
     rt.register_untargeted_action(
         ActionSpec {
             name: "app.quit_all",
@@ -26,6 +29,7 @@ fn app_with(
         move |p| {
             if p["confirm"] == true {
                 count.fetch_add(1, Ordering::SeqCst);
+                let _ = stopper.call("core.stop", json!({}));
             }
             Ok(Value::Null)
         },
@@ -94,6 +98,26 @@ fn only_idle_shells_close_the_window_quietly_and_quit_ends_without_asking() {
     app.request_quit(quit::Verb::Quit);
     assert!(app.overlay != Overlay::Quit);
     assert_eq!(stops.load(Ordering::SeqCst), 1, "quit ends idle shells");
+}
+
+/// The real key path: Super+Q with no dialog open reaches the dialog (macOS), and a key whose
+/// text differs from its base key (a dead-key or non-Latin layout) still counts.
+#[cfg(target_os = "macos")]
+#[test]
+fn super_q_through_handle_key_opens_the_dialog_when_programs_run() {
+    let (mut app, stops) = app_with(1, 0, None);
+    assert!(app.overlay != Overlay::Quit);
+    app.modifiers = ModifiersState::SUPER;
+    app.handle_key(&KeyInput {
+        logical: WinitKey::Character("\u{439}".into()),
+        bare: WinitKey::Character("q".into()),
+        text: None,
+        repeat: false,
+    });
+    app.modifiers = ModifiersState::empty();
+    assert!(app.overlay == Overlay::Quit, "Cmd+Q must ask first");
+    assert_eq!(stops.load(Ordering::SeqCst), 0);
+    assert!(!app.close_window);
 }
 
 #[test]
@@ -226,4 +250,58 @@ fn the_dialog_names_itself_to_a_screen_reader() {
     let dialog = app.quit.as_ref().expect("dialog");
     assert_eq!(dialog.title(), "Quit Seyal?");
     assert!(dialog.summary().contains("1 thing is running right now"));
+}
+
+#[test]
+fn each_listed_row_is_spoken_by_name() {
+    let row = quit::Row {
+        label: "build".into(),
+        kind: None,
+        agent: false,
+        state: None,
+        place: "Work > api".into(),
+        folder: String::new(),
+        note: None,
+    };
+    assert_eq!(row.spoken(), "build, Work > api");
+    let agent = quit::Row {
+        label: "Planner".into(),
+        kind: Some("claude".into()),
+        agent: true,
+        state: Some(("Needs you".into(), quit::Tone::Needs)),
+        place: "Work > api".into(),
+        folder: String::new(),
+        note: Some("Asked: Run the tests?".into()),
+    };
+    assert_eq!(
+        agent.spoken(),
+        "Planner, claude, Needs you, Work > api, Asked: Run the tests?"
+    );
+}
+
+#[test]
+fn stop_everything_withdraws_a_waiting_agent_request() {
+    let (mut app, stops) = app_with(1, 0, None);
+    let id = app.call(
+        "request.create",
+        json!({"kind":"approve","title":"Run the tests?","agent":"alpha"}),
+    )["id"]
+        .as_str()
+        .expect("request id")
+        .to_owned();
+    assert_eq!(
+        app.call("session.running", json!({}))["pending_requests"],
+        1
+    );
+    app.request_quit(quit::Verb::Quit);
+    assert!(app.overlay == Overlay::Quit);
+    named(&mut app, NamedKey::Tab); // Stop everything
+    named(&mut app, NamedKey::Enter);
+    assert_eq!(stops.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        app.call("session.running", json!({}))["pending_requests"],
+        0
+    );
+    let answer = app.call("request.wait", json!({"id":id,"timeout_ms":1000}));
+    assert_eq!(answer["status"], "cancelled", "{answer}");
 }

@@ -44,17 +44,19 @@ pub(super) const NOTICE: (&str, &str) = (
 impl App {
     /// Cmd+Q (macOS). A second press while the dialog is open never means yes: the dialog's own
     /// key handling runs first and ignores it.
-    pub(super) fn is_quit_chord(&self, key: &WinitKey) -> bool {
+    /// `base` is the key as if no modifier were held, so a layout whose Q is on another label
+    /// (or a dead-key layout) still reaches it.
+    pub(super) fn is_quit_chord(&self, base: Option<super::keys::Key>) -> bool {
         cfg!(target_os = "macos")
             && self.modifiers.super_key()
             && !self.modifiers.shift_key()
-            && matches!(key, WinitKey::Character(c) if c.eq_ignore_ascii_case("q"))
+            && base == Some(super::keys::Key::Char('q'))
     }
 
     /// The window's close button (or the menu's Quit while it is mapped to closing).
     pub(super) fn window_close_requested(&mut self, el: &ActiveEventLoop) {
         // A window that hosts its own runtime (`--local`) takes its shells with it: nothing to ask.
-        if matches!(self.rt, Backend::Local(_)) && !self.snapshot_mode {
+        if !self.rt.is_remote() && !self.snapshot_mode {
             el.exit();
             return;
         }
