@@ -1421,7 +1421,7 @@ fn no_text_on_any_page_is_wider_than_its_box() {
     let table = glyph_table();
     let width = |s: &str, size: f32| -> f32 {
         if recorded {
-            return super::draw::tw(s, size);
+            return super::measure::tw(s, size);
         }
         s.chars()
             .map(|c| match &table {

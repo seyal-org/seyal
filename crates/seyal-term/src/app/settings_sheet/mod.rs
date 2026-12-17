@@ -4,6 +4,7 @@
 
 mod draw;
 mod draw_extra;
+mod measure;
 mod model;
 #[cfg(test)]
 mod tests;

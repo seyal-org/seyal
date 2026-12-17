@@ -2,7 +2,8 @@
 
 use serde_json::Value;
 
-use super::draw::{CTL_H, HitKind, Out, mix, parse_hex, status_shape, tw, wrap};
+use super::draw::{CTL_H, HitKind, Out, mix, parse_hex, status_shape};
+use super::measure::{tw, wrap};
 use super::{Popup, SettingsSheet, Target};
 use crate::app::appearance::{PaneSignals, Status};
 use crate::app::gpu::UiRect;
@@ -107,10 +108,7 @@ pub(super) fn draw_signal_preview(out: &mut Out, rect: UiRect, value: &Value) {
             false,
         );
     }
-    for (i, line) in super::draw::wrap(blurb, 12.5, rect[2] - 32.0, 2)
-        .iter()
-        .enumerate()
-    {
+    for (i, line) in wrap(blurb, 12.5, rect[2] - 32.0, 2).iter().enumerate() {
         out.text(
             [
                 rect[0] + 16.0,
