@@ -211,6 +211,11 @@ impl ApplicationHandler<UserEvent> for App {
                 {
                     self.finish_workspace_rename(request.target_node == A11Y_RENAME_ACCEPT);
                 }
+                // Pop-up rows first, by their own id range, whatever else is open.
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
+                        && self.accessible_popup_click(request.target_node) => {}
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
@@ -235,22 +240,6 @@ impl ApplicationHandler<UserEvent> for App {
                             .filter(|i| *i < 4096) =>
                 {
                     self.accessible_card_click(index as usize);
-                }
-                accesskit_winit::WindowEvent::ActionRequested(request)
-                    if request.target_tree == TreeId::ROOT
-                        && request.action == Action::Click
-                        && let Some(index) = request
-                            .target_node
-                            .0
-                            .checked_sub(accessibility::A11Y_POPUPS + 1)
-                            .filter(|i| *i < 8) =>
-                {
-                    let popups = self.popup_layout();
-                    if let Some(popup) = popups.get(index as usize) {
-                        self.notices.dismiss_popup(popup.id);
-                        self.force_dirty = true;
-                        self.sync();
-                    }
                 }
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT

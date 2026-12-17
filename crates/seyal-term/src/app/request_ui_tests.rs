@@ -594,7 +594,7 @@ fn the_badge_and_the_centre_header_agree_with_more_than_a_page_of_requests() {
     app.refresh_pending();
     assert_eq!(app.pending_total, 25);
     let badge = app.attention_count();
-    assert!(badge >= 25, "{badge}");
+    assert_eq!(badge, 25);
     assert_eq!(
         crate::app::panels::bell_title(badge),
         format!("Needs you · {badge}")

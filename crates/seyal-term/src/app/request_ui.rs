@@ -431,6 +431,24 @@ impl App {
         notices::layout_popups(self.geometry().workspace, &shown)
     }
 
+    /// An accessibility press on a pop-up's row: dismisses that pop-up. True when `node` is one of
+    /// the rows (and so is handled), whichever overlay is open.
+    pub(super) fn accessible_popup_click(&mut self, node: accesskit::NodeId) -> bool {
+        let Some(index) = node
+            .0
+            .checked_sub(accessibility::A11Y_POPUPS + 1)
+            .filter(|i| *i < 8)
+        else {
+            return false;
+        };
+        if let Some(popup) = self.popup_layout().get(index as usize) {
+            self.notices.dismiss_popup(popup.id);
+            self.force_dirty = true;
+            self.sync();
+        }
+        true
+    }
+
     /// A press on a pop-up: dismiss it or open its details. True when the press landed on one.
     pub(super) fn popup_click(&mut self) -> bool {
         let popups = self.popup_layout();

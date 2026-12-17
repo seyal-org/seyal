@@ -274,6 +274,10 @@ fn a_card_taller_than_the_window_scrolls_and_allow_waits_for_the_end() {
         !joined(&laid).contains("Y allows"),
         "no hint to press Y while Allow is locked"
     );
+    assert!(
+        !joined(&laid).contains("Allow once  Y"),
+        "nor a Y on the locked button"
+    );
     assert!(laid.hits.iter().any(|h| h.target == Target::Deny));
     assert!(joined(&laid).contains("Scroll or press Page Down"));
     // Nothing is cut: every drawn row lies inside the panel.

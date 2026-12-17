@@ -654,6 +654,33 @@ fn a_form_exposes_a_name_role_and_state_for_every_control() {
         .unwrap();
     assert!(run.is_disabled());
 
+/// Each id base has its own range, so no two kinds of node can share an id. Add new bases here.
+#[test]
+fn every_accessibility_id_base_is_distinct_and_leaves_room_for_its_rows() {
+    // (name, base, rows it can use)
+    let bases: &[(&str, u64, u64)] = &[
+        ("tabs", A11Y_TABS, 0x4000),
+        ("sidebar menu", A11Y_SIDEBAR_MENU_FIRST, 0x1_0000),
+        ("navigation", A11Y_NAVIGATION, 0x100_0000),
+        ("card", A11Y_CARD, 4096),
+        ("settings", A11Y_SETTINGS_FIRST, 0x20_0000),
+        ("popups", A11Y_POPUPS, 16),
+        ("palette form", A11Y_FORM, 0x1_0000),
+    ];
+    for (i, (a, base_a, room_a)) in bases.iter().enumerate() {
+        for (b, base_b, room_b) in &bases[i + 1..] {
+            assert!(
+                base_a + room_a <= *base_b || base_b + room_b <= *base_a,
+                "{a} ({base_a:#x}..+{room_a:#x}) overlaps {b} ({base_b:#x}..+{room_b:#x})"
+            );
+        }
+    }
+    let mut starts: Vec<u64> = bases.iter().map(|(_, b, _)| *b).collect();
+    starts.sort_unstable();
+    starts.dedup();
+    assert_eq!(starts.len(), bases.len(), "two bases are equal");
+}
+
 #[test]
 fn radio_and_check_controls_can_be_pressed_and_say_whether_they_are_on() {
     use super::request_layout::{Control, ControlKind, Target};

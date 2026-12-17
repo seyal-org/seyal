@@ -29,17 +29,17 @@ pub(super) struct AccessibleTab {
     pub(super) status: Option<String>,
 }
 /// Node ids of the tab strip (below the pane id range, clear of the panels' ranges).
-const A11Y_TABS: u64 = 0x7000_C000;
+pub(super) const A11Y_TABS: u64 = 0x7000_C000;
 /// The lead, rows, warning and typed field of a confirmation card.
-const A11Y_CONFIRM_BODY: u64 = 0x7400_0000;
-/// The parts of the request card and of the paste prompt.
+pub(super) const A11Y_CONFIRM_BODY: u64 = 0x7400_0000;
 /// The pop-up list and its rows.
 pub(super) const A11Y_POPUPS: u64 = 0x7500_0000;
+/// The parts of the request card and of the paste prompt.
 pub(super) const A11Y_CARD: u64 = 0x7600_0000;
 const MAX_TABS: usize = 0x3fff;
 
 // The navigation list has its own range below the pane IDs (which start at 1 << 32).
-const A11Y_NAVIGATION: u64 = 0x7100_0000;
+pub(super) const A11Y_NAVIGATION: u64 = 0x7100_0000;
 pub(super) const A11Y_SIDEBAR_MENU_FIRST: u64 = 0x7001_0001;
 /// Node ids of the palette's form and its Show advanced switch.
 pub(super) const A11Y_FORM: u64 = 0x7200_0000;

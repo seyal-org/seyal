@@ -616,7 +616,7 @@ impl App {
         self.profiler.sync_end();
     }
     /// The accessibility tree of the current frame.
-    fn accessible_tree(
+    pub(super) fn accessible_tree(
         &self,
         ids: &mut AccessibilityIds,
         accessible_panes: &[AccessiblePane],

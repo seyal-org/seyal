@@ -620,10 +620,17 @@ fn build(view: &View, refusal: bool) -> Laid {
             .rev()
             .filter(|(_, t, ..)| *t != Target::OpenPane)
         {
+            // A locked Allow does not answer Y, so it does not show the key.
+            let locked = *target == Target::Allow && !ready;
+            let label = if locked {
+                label.trim_end_matches("  Y")
+            } else {
+                label.as_str()
+            };
             let bw = button_width(label);
             x_right -= bw;
             let rect = [x_right, row_y, bw, BUTTON_H];
-            let enabled = *enabled && (*target != Target::Allow || ready);
+            let enabled = *enabled && !locked;
             f.button(
                 rect,
                 label,
