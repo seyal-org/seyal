@@ -716,6 +716,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // The bounded config scan (5 s): a read waits for it, no action is a waiting method for it.
     ("gitsafe.rs", &[]),
     ("jobs.rs", &["job.wait"]),
+    // A bounded (3 s) read of one process when a socket client connects; no action waits on it.
+    ("pane_peer.rs", &[]),
     ("persistence/live.rs", &[]),
     ("events/notify.rs", &[]),
     ("events/sched.rs", &["schedule.tick", "job.match"]),
