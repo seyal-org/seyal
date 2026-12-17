@@ -355,9 +355,6 @@ pub fn reference_kind(action: &str, name: &str) -> Option<&'static str> {
 /// The full description of an action (what `actions.list` and the palette return).
 pub fn describe(spec: &ActionSpec, origin: &str) -> Value {
     let args = parse(spec.params);
-    // An action that can run on another host takes a folder on that host, which a local folder
-    // picker cannot choose.
-    let remote = args.iter().any(|a| a.name == "host");
     json!({"name": spec.name, "id": spec.name, "title": title(spec.name),
         "category": spec.name.split('.').next().unwrap_or(""),
         "keywords": keywords(spec), "description": spec.description,
@@ -365,17 +362,16 @@ pub fn describe(spec: &ActionSpec, origin: &str) -> Value {
         "params": spec.params,
         "args": args.iter().map(|a| json!({"name": a.name, "required": a.required,
             "type": a.ty.name(), "choices": a.choices,
-            "kind": arg_kind(spec.name, a, remote)})).collect::<Vec<_>>()})
+            "kind": arg_kind(spec.name, a)})).collect::<Vec<_>>()})
 }
 
 /// The `kind` of one argument: what it refers to, unless it lists its own choices (an `agent`
-/// that is `claude|codex` is a choice, not a running agent) or is a folder on another host.
-fn arg_kind(action: &str, arg: &Arg, remote: bool) -> Option<&'static str> {
+/// that is `claude|codex` is a choice, not a running agent).
+fn arg_kind(action: &str, arg: &Arg) -> Option<&'static str> {
     if !arg.choices.is_empty() {
         return None;
     }
-    let kind = reference_kind(action, &arg.name)?;
-    (!(remote && kind == "folder")).then_some(kind)
+    reference_kind(action, &arg.name)
 }
 
 /// [`describe`] with the row's additive `presentation` object (omitting a description that is
@@ -429,7 +425,7 @@ pub fn rank(text: &str, query: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn an_argument_with_its_own_choices_or_a_remote_folder_gets_no_kind() {
+    fn an_argument_with_its_own_choices_gets_no_kind_and_host_actions_take_local_folders() {
         let kind = |action: &str, arg: &str| -> Value {
             let spec = crate::runtime::ACTIONS
                 .iter()
@@ -445,8 +441,21 @@ mod tests {
         };
         // hooks.install {agent:claude|codex}: a choice, not a running agent.
         assert!(kind("hooks.install", "agent").is_null());
-        // A folder on another host is not for the local picker; the same name without a host is.
-        assert!(kind("agent.start_preset", "cwd").is_null());
+        // The only actions with both `host` and `cwd` accept the local host alone, so their folder
+        // is a local one and keeps the folder picker. A new one fails here: decide whether its
+        // folder is on another host (then it needs no local picker) before adding it.
+        let with_host_and_folder: Vec<&str> = crate::runtime::ACTIONS
+            .iter()
+            .filter(|s| {
+                let args = parse(s.params);
+                args.iter().any(|a| a.name == "host") && args.iter().any(|a| a.name == "cwd")
+            })
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(with_host_and_folder, ["agent.start_preset", "script.exec"]);
+        for action in &with_host_and_folder {
+            assert_eq!(kind(action, "cwd"), "folder", "{action}");
+        }
         assert_eq!(kind("pane.split", "cwd"), "folder");
         // Every `agent` argument that lists choices has no agent kind.
         for spec in crate::runtime::ACTIONS.iter() {
