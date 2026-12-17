@@ -208,9 +208,11 @@ impl Runtime {
                     .and_then(|t| t.iter().find(|r| r.pid == pid))
                     .cloned()
             };
-            let label = |r: Option<&crate::activity::Row>| {
+            // A program started after the cached table was read has no row yet: ask for it.
+            let label = |pid: i32, r: Option<&crate::activity::Row>| {
                 r.map(|r| crate::activity::process_label(&r.args, false))
                     .filter(|n| !n.trim().is_empty())
+                    .or_else(|| crate::keyactions::command_name(pid))
             };
             let child_row = row(child);
             let mut found: Option<Option<String>> = None;
@@ -220,7 +222,7 @@ impl Runtime {
                     .as_ref()
                     .is_none_or(|r| !interactive_shell(&r.args))
             {
-                found = Some(label(child_row.as_ref()));
+                found = Some(label(child, child_row.as_ref()));
             }
             // 2. A program holding the terminal in front of the shell.
             if found.is_none()
@@ -228,7 +230,7 @@ impl Runtime {
                 && front != child
                 && i64::from(front) != i64::from(child)
             {
-                found = Some(label(row(front).as_ref()));
+                found = Some(label(front, row(front).as_ref()));
             }
             // 3. Work the shell left behind its prompt (`cmd &`).
             if found.is_none()
@@ -236,7 +238,7 @@ impl Runtime {
             {
                 let behind = tree.background(child, front, &ignore, 1);
                 if let Some(first) = behind.first() {
-                    found = Some(label(Some(first)));
+                    found = Some(label(first.pid, Some(first)));
                 }
             }
             match found {
