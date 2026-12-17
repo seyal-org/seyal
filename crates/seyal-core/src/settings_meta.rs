@@ -52,7 +52,7 @@ pub(crate) const GROUPS: &[(&str, &str, &str)] = &[
     (
         "status_colours",
         "Status colours",
-        "Working, needs you, done, failed and idle. Each also has a word and a shape, so colour is never the only signal.",
+        "Each state also has a word and a shape, so colour is never the only signal.",
     ),
     (
         "terminal_font",
@@ -72,6 +72,8 @@ struct Meta {
     options: &'static [(&'static str, &'static str)],
     unit: &'static str,
     group: &'static str,
+    /// What turning a consent setting on means, in plain words; a client shows it before asking.
+    consequence: &'static str,
 }
 
 const fn m(
@@ -89,6 +91,7 @@ const fn m(
         options: &[],
         unit: "",
         group: "",
+        consequence: "",
     }
 }
 
@@ -103,6 +106,10 @@ impl Meta {
     }
     const fn u(mut self, u: &'static str) -> Self {
         self.unit = u;
+        self
+    }
+    const fn x(mut self, x: &'static str) -> Self {
+        self.consequence = x;
         self
     }
     const fn g(mut self, g: &'static str) -> Self {
@@ -160,9 +167,6 @@ const META: &[Meta] = &[
     m("term.font_family", "appearance", "Terminal font", "The font used inside every pane. Needs a monospaced font.").c(Control::Font).g("terminal_font"),
     m("term.font_size", "appearance", "Terminal font size", "Size of terminal text.").u("pt").g("terminal_font"),
     m("ui.pane_header", "appearance", "Pane header detail", "How much each pane header shows."),
-    m("ui.border_width", "appearance", "Border width", "Thickness of pane and sidebar borders.").u("pt"),
-    m("ui.corner_radius", "appearance", "Control corner radius", "Roundness of selections and controls.").u("pt"),
-    m("ui.pane_radius", "appearance", "Pane corner radius", "Roundness of pane corners.").u("pt"),
     m("term.animations", "appearance", "Animations", "Animate panes and popovers."),
     m("term.reduced_motion", "appearance", "Reduce motion", "Turn animations off. Seyal also follows the system setting."),
     // Terminal
@@ -192,6 +196,9 @@ const META: &[Meta] = &[
     m("ui.show_pane_status", "workspaces", "Show agent status", "Show verified agent status in pane headers."),
     m("ui.pane_padding", "workspaces", "Pane padding", "Space between a pane's edge and its text.").u("pt"),
     m("ui.pane_gap", "workspaces", "Pane gap", "Space between split panes.").u("pt"),
+    m("ui.border_width", "workspaces", "Border width", "Thickness of pane and sidebar borders.").u("pt"),
+    m("ui.corner_radius", "workspaces", "Control corner radius", "Roundness of selections and controls.").u("pt"),
+    m("ui.pane_radius", "workspaces", "Pane corner radius", "Roundness of pane corners.").u("pt"),
     m("ui.window_inset", "workspaces", "Window margin", "Margin around the panes so rounded window corners do not clip them. 0 turns it off.").u("pt"),
     m("mux.last_tab_behavior", "workspaces", "When the last tab closes", "Keep an empty workspace, or end its session.").o(&[("keep_empty", "Keep it empty"), ("close_session", "Close the session")]),
     m("mux.undo_close_secs", "workspaces", "Undo close for", "How long a closed pane's session is kept so you can reopen it.").u("s"),
@@ -222,12 +229,12 @@ const META: &[Meta] = &[
     m("notify.subagents", "notifications", "Sub-agent alerts", "Whether sub-agents raise their own alerts.").o(&[("suppress", "Hide"), ("show", "Show")]),
     m("term.bell", "notifications", "Terminal bell", "How a bell from a program is announced.").c(Control::Select),
     // Privacy & recording
-    m("timeline.snapshots", "privacy", "Screen history", "Keep masked pictures of pane screens in memory so you and agents can look back. They are never written to disk and are gone after a restart."),
-    m("timeline.states", "privacy", "Record state changes", "Remember each pane's working, needs you, failed, done and idle changes. No screen content."),
+    m("timeline.snapshots", "privacy", "Screen history", "Keep masked pictures of pane screens in memory so you and agents can look back. They are never written to disk and are gone after a restart.").x("Seyal keeps masked pictures of pane screens in memory, up to the age you choose. Any agent or tool allowed to read a pane can read them, including a secret that was on screen and has since been cleared. Nothing is written to disk, and a restart empties them."),
+    m("timeline.states", "privacy", "Record state changes", "Remember each pane's working, needs you, failed, done and idle changes. No screen content.").x("Seyal remembers each pane's state changes in memory, up to the age you choose, so you and agents can see what happened. It records no screen content, writes nothing to disk, and a restart empties it."),
     m("timeline.scope", "privacy", "Panes to record", "Record panes that have an agent, or every pane.").o(&[("agents", "Agent panes"), ("all", "Every pane")]),
     m("timeline.max_age_mins", "privacy", "Keep history for", "Older state changes and screens are deleted automatically.").o(HISTORY_AGE).u("minutes").c(Control::Select),
-    m("update.auto_check", "privacy", "Check for updates", "Once a day, ask the release address whether a newer Seyal exists. It sends nothing else."),
-    m("mcp.grant", "privacy", "Let agents use Seyal's tools", "Allow the tool server to offer agents Seyal's actions. Off, agents cannot drive Seyal."),
+    m("update.auto_check", "privacy", "Check for updates", "Once a day, ask the release address whether a newer Seyal exists. It sends nothing else.").x("Once a day Seyal contacts the release address to ask whether a newer version exists. It sends nothing else. Turn it off to stop."),
+    m("mcp.grant", "privacy", "Let agents use Seyal's tools", "Allow the tool server to offer agents Seyal's actions. Off, agents cannot drive Seyal.").x("Agent tools you connect to Seyal's tool server can then use its actions within the chosen tool set. Turning it off stops what they started, at once."),
     m("clipboard.remote_write", "privacy", "Let remote programs set the clipboard", "Allow clipboard writes that come from a remote host."),
     // Keyboard
     m("keys.prefix", "keyboard", "Sequence prefix", "Chord that starts a key sequence. Separate several with commas."),
@@ -312,6 +319,7 @@ pub(crate) fn presentation(d: &Def) -> Value {
         "unit": m.map_or("", |m| m.unit),
         "group": group.map(|(id, label, help)| json!({"id": id, "label": label, "help": help})),
         "consent": crate::settings::is_consent_key(d.key),
+        "consequence": m.map_or("", |m| m.consequence),
     })
 }
 
@@ -386,6 +394,20 @@ mod tests {
                 }
                 _ if !e.options.is_empty() => panic!("{} cannot have options", e.key),
                 _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn a_consent_switch_says_what_turning_it_on_means() {
+        for d in DEFS {
+            if matches!(d.kind, Kind::Bool) && crate::settings::is_consent_key(d.key) {
+                let p = presentation(d);
+                assert!(
+                    p["consequence"].as_str().is_some_and(|c| c.len() >= 40),
+                    "{} is a consent switch: give it a consequence in META",
+                    d.key
+                );
             }
         }
     }

@@ -6,7 +6,7 @@
 A bad entry is reported (line, field, message) and its default stays; a syntax error applies nothing and keeps the
 last good settings. The runtime polls the file every 2 s; "Reload configuration" in the palette (`config.reload`) is explicit.
 
-Each `settings.list` / `settings.get` row also has a `presentation` object (section, label, help,
+`settings.get` rows, and `settings.list` rows when asked with `presentation:true` (page it with `offset` and `limit`: a full list exceeds one frame), have a `presentation` object (section, label, help,
 control kind, option labels, unit, group, `consent`) from `settings_meta.rs`, so any client draws the same
 settings window. A setting with no entry there appears in Advanced with its registry description as help.
 
