@@ -42,7 +42,7 @@ export default defineConfig({
         },
         {
           label: 'Configure',
-          items: ['configure/configuration', 'configure/config-reference', 'configure/plugins', 'configure/marketplace'],
+          items: ['configure/configuration', 'configure/config-reference', 'configure/security', 'configure/plugins', 'configure/marketplace'],
         },
         {
           label: 'Reference',

@@ -6,6 +6,8 @@
 A bad entry is reported (line, field, message) and its default stays; a syntax error applies nothing and keeps the
 last good settings. The runtime polls the file every 2 s; "Reload configuration" in the palette (`config.reload`) is explicit.
 
+**Consent settings are not applied from the file alone.** The ten consent keys (`mcp.grant`, `update.auto_check`, `update.release_source`, `timeline.*`) keep the value a person last approved. When the file asks for another, Core holds the change, raises an approval request ("The config file changes ... Apply this change?") and lists it in `config.issues` and `config check` as held for approval; answer it in the window or with `request.answer`. A no is remembered until the file value changes again. The first run after this was added adopts the values already in force. Every other setting applies as before. [design](design/consent-hardening.md)
+
 `settings.get` and `settings.list` rows carry a `presentation` object when asked with `presentation:true` (section, label, help,
 control kind, option labels, unit, group, `consent`, `readonly` for records the program writes, `file_only`). The whole presented list is about 75 KB and fits one reply; `offset` and `limit` take a page if wanted (no total or cursor: a page shorter than `limit` is the last). The `section` filter matches the key's first part (`ui`, `term`), while `presentation.section` is the window's section; free-text `query` matches labels and help, and colour/color alike. These come from `settings_meta.rs`, so any client draws the same
 settings window. A setting with no entry there appears in Advanced with its registry description as help.
