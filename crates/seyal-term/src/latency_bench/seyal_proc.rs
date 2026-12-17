@@ -76,11 +76,12 @@ pub(crate) fn sha256_file(path: &Path) -> std::io::Result<String> {
         .collect())
 }
 
-/// The output-load program: every visible row differs from the one above it (a counter), so each
-/// row changes as the text scrolls and the window must redraw them all. Started by argv with an
+/// The output-load program: every line starts with a digit that changes on every line (column 0),
+/// then a counter, so every visible row differs from the one above it and each row changes as the
+/// text scrolls; the window must redraw them all. Started by argv with an
 /// absolute path, from the base system: no shell, no interpolation, no other dependency.
 pub(crate) const FLOOD_PROGRAM: &str = "/usr/bin/awk";
-pub(crate) const FLOOD_SCRIPT: &str = "BEGIN{for(;;)print \"line\", ++i, \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}";
+pub(crate) const FLOOD_SCRIPT: &str = "BEGIN{for(;;){++i;print i%10, \"line\", i, \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}}";
 const FLOOD_ARGV: [&str; 2] = [FLOOD_PROGRAM, FLOOD_SCRIPT];
 
 /// The pane streaming output while keys are timed.
@@ -115,6 +116,16 @@ pub(crate) fn typing_pane(layout: &Value) -> Option<String> {
         model["workspaces"].get(usize::try_from(model["active_workspace"].as_u64()?).ok()?)?;
     let tab = workspace["tabs"].get(usize::try_from(workspace["active_tab"].as_u64()?).ok()?)?;
     tab["focus"].as_str().map(str::to_string)
+}
+
+/// The session shown in `pane` (`model.panes` of a `layout.get` reply).
+pub(crate) fn pane_session(layout: &Value, pane: &str) -> Option<String> {
+    layout["model"]["panes"]
+        .as_array()?
+        .iter()
+        .find(|p| p["id"].as_str() == Some(pane))?["session"]
+        .as_str()
+        .map(str::to_string)
 }
 
 /// A pane's normalized `[x, y, w, h]` rectangle in a `layout.get` reply (`rects` maps each tab to
@@ -298,11 +309,16 @@ impl Bench {
     /// pane. The pane runs `FLOOD_ARGV` directly (no shell), so nothing is typed into the shell
     /// being timed. Closing the window and service kills it (a session's child is killed when it
     /// is dropped); a helper killed by a signal leaves it running until `stop`.
-    pub(crate) fn start_flood(&self) -> std::io::Result<Flood> {
+    pub(crate) fn start_flood(&self, session: &str) -> std::io::Result<Flood> {
         let empty = Value::Object(Default::default());
         let layout = self.ctl("layout.get", &empty)?;
         let typing = typing_pane(&layout)
             .ok_or_else(|| std::io::Error::other("layout.get names no focused typing pane"))?;
+        if pane_session(&layout, &typing).as_deref() != Some(session) {
+            return Err(std::io::Error::other(
+                "the focused pane is not the pane of the first session; keys would go elsewhere",
+            ));
+        }
         let made = self.ctl("pane.new", &pane_new_params())?;
         let text = |k: &str| {
             made.get(k)
@@ -621,6 +637,17 @@ mod tests {
     fn the_flood_script_changes_every_row_and_never_ends() {
         assert!(FLOOD_SCRIPT.contains("for(;;)") && FLOOD_SCRIPT.contains("++i"));
         assert!(!FLOOD_SCRIPT.contains("system") && !FLOOD_SCRIPT.contains('|'));
+        // Column 0 changes on every line: the first thing printed is a per-line digit.
+        assert!(FLOOD_SCRIPT.contains("print i%10,"));
+    }
+
+    #[test]
+    fn the_typing_pane_must_show_the_first_session() {
+        let layout = serde_json::json!({"model": {"panes": [
+            {"id": "p1", "session": "s1"}, {"id": "p2", "session": "s2"}]}});
+        assert_eq!(pane_session(&layout, "p2").as_deref(), Some("s2"));
+        assert_eq!(pane_session(&layout, "p9"), None);
+        assert_eq!(pane_session(&serde_json::json!({}), "p1"), None);
     }
 
     #[test]

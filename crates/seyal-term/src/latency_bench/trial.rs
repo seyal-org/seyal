@@ -10,7 +10,7 @@ use objc2_screen_capture_kit::SCWindow;
 use crate::{
     diff::{self, Rect},
     mac::{
-        capture::{Capture, Shared, Watch},
+        capture::{Capture, OwnedFrame, Shared, Watch},
         now_ns,
     },
     result::Trial,
@@ -35,6 +35,8 @@ pub(crate) const SETTINGS: Settings = Settings {
 };
 
 const POLL: Duration = Duration::from_millis(2);
+/// Frames sampled to find the output load pane's moving pixels.
+pub(crate) const MOVING_FRAMES: usize = 6;
 const QUIET: Duration = Duration::from_millis(80);
 
 /// What a trial reports besides the latency.
@@ -149,14 +151,15 @@ fn settled(shared: &Shared, wait: Wait, s: &Settings) -> bool {
     }
 }
 
-/// The bounding box of the pixels that change between two frames `gap` apart while nothing is
-/// typed: where something keeps moving (the output-load pane), in frame pixels. Also the frame
-/// size. Fails when nothing moved.
+/// The bounding box of the pixels that change across a series of frames while nothing is typed
+/// (the union over every consecutive pair, so slow columns show too): where something keeps
+/// moving (the output-load pane), in frame pixels, with the frame size. At least `MOVING_FRAMES`
+/// frames must arrive within `window`.
 pub(crate) fn moving_bounds(
     window: &Retained<SCWindow>,
     wait: Wait,
     s: &Settings,
-    gap: Duration,
+    span: Duration,
 ) -> io::Result<(Rect, usize, usize)> {
     let shared = Shared::default();
     shared.watch(Watch::Off, s.pixel_threshold);
@@ -171,21 +174,28 @@ pub(crate) fn moving_bounds(
             wait(POLL);
             waited += POLL;
         }
-        let first = shared
-            .latest_full()
-            .ok_or_else(|| io::Error::other("no first frame"))?;
-        let seen = shared.frames_seen();
-        wait(gap);
-        if shared.frames_seen() == seen {
+        let step = span / MOVING_FRAMES as u32;
+        let mut frames: Vec<OwnedFrame> = shared.latest_full().into_iter().collect();
+        let mut seen = shared.frames_seen();
+        // A frame counts only if the window really drew a new one since the last.
+        for _ in 0..MOVING_FRAMES * 3 {
+            if frames.len() >= MOVING_FRAMES {
+                break;
+            }
+            wait(step);
+            if shared.frames_seen() != seen {
+                seen = shared.frames_seen();
+                frames.extend(shared.latest_full());
+            }
+        }
+        if frames.len() < MOVING_FRAMES {
             return Err(io::Error::other(
-                "no new frame arrived while looking for the output load",
+                "too few frames arrived while looking for the output load",
             ));
         }
-        let second = shared
-            .latest_full()
-            .ok_or_else(|| io::Error::other("no second frame"))?;
-        diff::change_bounds_in(&first.view(), &second.view(), s.pixel_threshold, None)
-            .map(|bounds| (bounds, first.width, first.height))
+        let views: Vec<_> = frames.iter().map(|f| f.view()).collect();
+        diff::union_bounds(&views, s.pixel_threshold)
+            .map(|bounds| (bounds, frames[0].width, frames[0].height))
             .ok_or_else(|| {
                 io::Error::other("nothing moved on screen: the output load is not visible")
             })
@@ -239,6 +249,13 @@ pub(crate) fn probe_region(
             .ok_or_else(|| io::Error::other("no frame after the probe key"))?;
         restore()?;
         wait(QUIET * 2);
+        if (before.width, before.height) != (after.width, after.height)
+            || within.is_some_and(|area| !area.fits(before.width, before.height))
+        {
+            return Err(io::Error::other(
+                "the window changed size between locating the output load and the probe; run again without touching the window",
+            ));
+        }
         let bounds = diff::change_bounds_in(
             &before.view(),
             &after.view(),

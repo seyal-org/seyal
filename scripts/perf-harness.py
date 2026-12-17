@@ -20,8 +20,9 @@ SCHEMA = "seyal-perf/1"
 FIXTURE_BYTES = 200_000_000  # 200 MB decimal, NOT 200 MiB (209_715_200)
 QUICK_BYTES = 4_000_000      # default short-run PTY fixture
 PANE_SCALE = (1, 4, 16, 50)
-# Fields that must be equal for two results to be comparable.
+# Row for a latency result taken with an output-load pane (never mixed with the quiet-window row).
 LATENCY_UNDER_OUTPUT = "input_to_visible_latency_under_output"
+# Fields that must be equal for two results to be comparable.
 MATCH_KEYS = ("os", "arch", "cpu", "ncpu", "mem_bytes", "build_mode", "renderer_class", "mode", "fixture", "refresh_hz")
 # Rows the harness cannot measure yet; recorded explicitly instead of omitted.
 UNSUPPORTED = {

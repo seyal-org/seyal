@@ -79,10 +79,11 @@ impl Rect {
     }
 }
 
-/// Where the typing pane's pixels can be: everything left of the output-load pane. The load pane
-/// is to the right of the typing pane over the full height (checked on the layout), so none of
-/// its changing pixels is left of `flood.x`; `guard` pixels more are kept clear. `None` when
-/// nothing is left.
+/// Where the typing pane's pixels can be: everything left of the output-load pane's measured
+/// moving pixels (`flood`, the union over many frames; the load pane is to the right of the
+/// typing pane over the full height, checked on the layout), minus `guard` pixels. This is a
+/// measurement, not a proof: a column the load program never writes, or padding, does not move
+/// and is not seen. `None` when nothing is left.
 pub(crate) fn typing_area(
     flood: &Rect,
     guard: usize,
@@ -96,6 +97,50 @@ pub(crate) fn typing_area(
         w,
         h: frame_height,
     })
+}
+
+/// The bounding box of every pixel that changes between consecutive frames of `frames` (all the
+/// same size): a long enough series shows slow columns too. `None` with fewer than two frames,
+/// mixed sizes, or nothing changing.
+pub(crate) fn union_bounds(frames: &[Frame], threshold: u16) -> Option<Rect> {
+    let first = frames.first()?;
+    if frames
+        .iter()
+        .any(|f| (f.width, f.height) != (first.width, first.height))
+    {
+        return None;
+    }
+    let mut union: Option<Rect> = None;
+    for pair in frames.windows(2) {
+        if let Some(bounds) = change_bounds_in(&pair[0], &pair[1], threshold, None) {
+            union = Some(union.map_or(bounds, |u| hull(&u, &bounds)));
+        }
+    }
+    union
+}
+
+fn hull(a: &Rect, b: &Rect) -> Rect {
+    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+    Rect {
+        x,
+        y,
+        w: (a.x + a.w).max(b.x + b.w) - x,
+        h: (a.y + a.h).max(b.y + b.h) - y,
+    }
+}
+
+/// Whether a glyph's region is no wider than `max_cells` terminal cells plus `margin` on each
+/// side. A cell is `area_width / cols` (an upper bound on its width, since the area also holds
+/// the window's chrome), so a box stretching toward the output-load pane is caught.
+pub(crate) fn glyph_width_ok(
+    region_w: usize,
+    area_width: usize,
+    cols: u64,
+    max_cells: usize,
+    margin: usize,
+) -> bool {
+    let cell = area_width / usize::try_from(cols.max(1)).unwrap_or(1);
+    region_w <= max_cells * cell + 2 * margin
 }
 
 /// The pixels of `rect` copied into a packed buffer (`rect.w * 4` bytes per row), or `None` when
@@ -529,5 +574,65 @@ mod tests {
             .is_none()
         );
         assert_eq!(typing_area(&flood, 0, 500, 1000).map(|r| r.w), Some(500));
+    }
+
+    /// A flood-like series: column 0 holds a digit that changes in every frame, column 3 a slow
+    /// digit that changes only in the last frame, the rest stays blank.
+    fn flood_frames(width: usize) -> Vec<Vec<u8>> {
+        (0..6)
+            .map(|n| {
+                let mut f = vec![0u8; width * 4 * 2];
+                let ink = |f: &mut Vec<u8>, x: usize, v: u8| f[x * 4..x * 4 + 3].fill(v);
+                ink(&mut f, 0, if n % 2 == 0 { 255 } else { 90 });
+                ink(&mut f, 3, if n == 5 { 255 } else { 0 });
+                f
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_union_of_many_frames_reaches_the_flood_panes_first_column() {
+        const W: usize = 8;
+        let data = flood_frames(W);
+        let frames: Vec<Frame> = data
+            .iter()
+            .map(|d| Frame {
+                data: d,
+                width: W,
+                height: 2,
+                stride: W * 4,
+            })
+            .collect();
+        // One pair sees only column 0 (the slow column has not moved yet).
+        let one = change_bounds_in(&frames[0], &frames[1], 48, None).expect("pair");
+        assert_eq!((one.x, one.w), (0, 1));
+        // The series reaches the slow column too, and still starts at column 0.
+        let all = union_bounds(&frames, 48).expect("union");
+        assert_eq!((all.x, all.w), (0, 4));
+        // Set into the window, the typing area stops before the flood's first column.
+        let flood = Rect {
+            x: 800 + all.x,
+            y: 0,
+            w: all.w,
+            h: 2,
+        };
+        assert_eq!(typing_area(&flood, 16, 1600, 1000).map(|a| a.w), Some(784));
+        assert!(union_bounds(&frames[..1], 48).is_none());
+    }
+
+    #[test]
+    fn a_glyph_region_stretching_toward_the_flood_is_refused() {
+        // 400 px of area over 40 columns is 10 px a cell: three cells plus margins is 46 px.
+        assert!(glyph_width_ok(30, 400, 40, 3, 8));
+        assert!(glyph_width_ok(46, 400, 40, 3, 8));
+        assert!(!glyph_width_ok(47, 400, 40, 3, 8));
+        assert!(
+            !glyph_width_ok(380, 400, 40, 3, 8),
+            "reaches digits next to the flood"
+        );
+        assert!(
+            glyph_width_ok(10, 400, 0, 3, 8),
+            "zero columns do not divide by zero"
+        );
     }
 }

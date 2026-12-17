@@ -36,10 +36,12 @@ const MAX_UNRESTORED: usize = 3;
 const MAX_CAPTURE_ERRORS: usize = 5;
 /// How long the output-load pane gets to show advancing output (at the start and at the end).
 const FLOOD_CONFIRM: Duration = Duration::from_secs(5);
-/// How long the window is watched to see where the output load moves pixels.
-const FLOOD_LOOK: Duration = Duration::from_millis(250);
+/// How long the window is watched (at least `trial::MOVING_FRAMES` frames) to see where the output load moves pixels.
+const FLOOD_LOOK: Duration = Duration::from_millis(600);
 /// Pixels kept clear between the typing area and the output-load pane's moving pixels.
 const FLOOD_GUARD_PX: usize = 2 * REGION_MARGIN;
+/// The widest typed-glyph region accepted under load, in terminal cells (the margin comes on top).
+const MAX_GLYPH_CELLS: usize = 3;
 const FLOOD_ENDED: &str = "the output-load program stopped producing output before the run ended";
 
 /// Marks a built result invalid with one more problem and withdraws its latency series.
@@ -294,7 +296,7 @@ fn measure(
     let (info, seyal_window) = wait_for_window(bench)?;
     let session = bench.first_session()?;
     let flood = if args.output_load {
-        let flood = bench.start_flood()?;
+        let flood = bench.start_flood(&session)?;
         if !bench.flood_running(&flood, FLOOD_CONFIRM) {
             return Err(io::Error::other(
                 "the output-load program is not producing output; the run would not measure latency under load",
@@ -340,6 +342,14 @@ fn measure(
         REGION_MARGIN,
         output_load.as_ref().map(|(_, area, _)| area),
     )?;
+    if let Some((_, area, (cols, _))) = &output_load
+        && !diff::glyph_width_ok(region.w, area.w, *cols, MAX_GLYPH_CELLS, REGION_MARGIN)
+    {
+        return Err(io::Error::other(format!(
+            "the typed glyph's region is {} px wide, more than {MAX_GLYPH_CELLS} terminal cells of the typing pane ({cols} columns over {} px); it probably reaches the output-load pane, so the run is refused",
+            region.w, area.w
+        )));
+    }
 
     let gaps = plan::schedule(args.trials, args.seed)
         .ok_or_else(|| io::Error::other("invalid trial count"))?;
