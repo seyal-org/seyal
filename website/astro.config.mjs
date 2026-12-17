@@ -1,7 +1,14 @@
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
+import { baseLinks } from './src/plugins/base-links.mjs';
+
+// The site is served by GitHub Pages as a project site: https://seyal-org.github.io/seyal/
+const site = 'https://seyal-org.github.io';
+const base = '/seyal';
 
 export default defineConfig({
+  site,
+  base,
   integrations: [
     starlight({
       title: 'Seyal Docs',
@@ -48,5 +55,6 @@ export default defineConfig({
         },
       ],
     }),
+    baseLinks({ base }),
   ],
 });

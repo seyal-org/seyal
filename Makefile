@@ -67,7 +67,7 @@ docs-check:
 	@python3 -I scripts/verify-release-quickstart.py --from-docs --self-test
 	@python3 -I scripts/verify-release-quickstart.py --from-docs --docs-only
 	@cd website && npm ci --no-audit --no-fund && npm run build
-	@node scripts/check-site-links.mjs website/dist --lockfile website/package-lock.json
+	@node scripts/check-site-links.mjs website/dist --base /seyal --lockfile website/package-lock.json
 
 verify-release-docs:
 	@test -n "$(RELEASE)" -a -n "$(APP)" || { echo 'usage: make verify-release-docs RELEASE=2026.12.16 APP=/path/Seyal.app [ZIP=archive.zip SHA256=hex]' >&2; exit 2; }
