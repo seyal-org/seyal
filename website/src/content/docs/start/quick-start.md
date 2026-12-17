@@ -1,29 +1,68 @@
 ---
 title: "Quick start"
-description: "Create a split, run a command, and return to a live shell."
+description: "Run a command, split a pane, find an action, and return to a live shell after closing the window."
 ---
 
-## Walk through setup with an agent
+This takes about five minutes once Seyal opens after [installing it](/start/install/); the current build may not open on a downloaded copy. Each step says what you should see.
 
-> Follow the Seyal agent guide linked from the docs. Check my platform and how Seyal was installed. Help me open the app, create my first split, and verify that my shell survives closing the window. Explain any changes to permissions or agent configuration before making them.
+## 1. Open Seyal and run a command
 
-[Read the agent guide](/agents/agent-guide/) · [Raw Markdown](/raw/agents/agent-guide.md)
+Open Seyal. It starts a shell in your home folder. Run:
 
-## Verify your first terminal
+```sh
+printf 'Seyal is ready\n'
+```
 
-1. At the prompt, run `printf 'Seyal is ready\n'`. The text should appear in the pane.
-2. Press **Cmd+D** to split right. Click the second pane and run `pwd`.
-3. In either pane, run `export SEYAL_QUICKSTART=ready`. Close the window using its red close button and reopen Seyal. Return to that pane and run `printf '%s\n' "$SEYAL_QUICKSTART"`. Seeing `ready` confirms you returned to the same live shell.
+You should see `Seyal is ready` in the pane.
 
-**Cmd+W** asks to close the pane and can end its shell. Use the window close button when you want to leave the shell running.
+## 2. Split the pane
 
+Press **Cmd+D** to split right, or **Cmd+Shift+D** to split down. Click the new pane and run `pwd`. Each pane is its own shell. Press **Cmd+T**, or the **+** in the tab strip, for a new tab.
 
-## See what needs you
+## 3. Find an action by name
 
-In your project pane, start an installed [coding agent](/agents/) the way you normally would. Keep your other pane for tests or logs. When Seyal sees the agent waiting for input, open the bell or press **Cmd+J** to jump to the relevant pane. Use **Cmd+Shift+G** in a Git checkout to see the changed files beside the terminal.
+Press **Cmd+Shift+P** (the **Jump to anything** bar at the top shows the shortcut), type `split`, and press **Enter** to run a match, or **Esc** to leave. Every Seyal action is listed here, including ones without a shortcut. See [keyboard shortcuts](/start/keyboard/).
 
-## Open your project
+## 4. Close the window and come back
 
-Change to your project directory, then press **Cmd+T** for a new tab or **Cmd+Shift+D** to split down. Use separate panes for your shell, test output, and an [installed coding agent](/agents/). Try **Cmd+Shift+P** to find actions by name.
+In either pane, run:
 
-Next, [give a task its own Git checkout](/terminal/git-review/), [coordinate a second agent](/agents/coordination/), or learn [the workspace model](/start/concepts/).
+```sh
+export SEYAL_QUICKSTART=ready
+```
+
+Close the window with the red close button, then open Seyal again. In the same pane, run:
+
+```sh
+printf '%s\n' "$SEYAL_QUICKSTART"
+```
+
+Seeing `ready` means you returned to the same live shell. **Cmd+W** closes a *pane* after asking, and that ends its shell. Use the window close button to leave shells running.
+
+If the service stops, for example after a restart, the layout returns with fresh shells and the variable is gone. [Session state](/terminal/session-state/) explains each case.
+
+## 5. Check the command-line tool
+
+```sh
+seyal --ctl session.list
+seyal --ctl config path
+```
+
+The first lists your live terminal sessions. The second prints the config file location; the file doesn’t exist until you run `seyal --ctl config init`. On a manual install, use the full path from [Install Seyal](/start/install/#option-2-download-the-archive).
+
+## 6. Optional: run a coding agent
+
+In a pane, start a coding agent you have already installed, the way you normally would. Seyal doesn’t install or sign in to agents for you. When it recognizes an agent waiting for input, the sidebar and bell show it, and **Cmd+J** jumps to it. Status can be wrong or missing for an agent Seyal doesn’t recognize, so read the pane itself when it matters. Live sessions with Claude Code and Codex have not been verified in this release. See [agents](/agents/).
+
+In a Git checkout, press **Cmd+Shift+G**, or use the right-panel button in the top bar, to see changed files and their diff beside your terminal. The window must be wide enough to show the panel.
+
+## If something didn’t work
+
+- macOS blocked the app: the build is not notarized. See the signing limits in [Install Seyal](/start/install/).
+- `seyal: command not found`: Homebrew adds it. For a manual install, use the app’s full path.
+- A shortcut did nothing: click into the pane first, then use **Cmd+Shift+P** and search for the action by name.
+- More: [troubleshooting](/help/troubleshooting/).
+
+You can also ask your assistant to walk you through with the [agent guide](/agents/agent-guide/) ([Markdown](/raw/agents/agent-guide.md)).
+
+Next, [learn the workspace model](/start/concepts/), [give a task its own Git checkout](/terminal/git-review/), or [coordinate a second agent](/agents/coordination/).

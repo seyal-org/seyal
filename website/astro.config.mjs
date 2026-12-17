@@ -10,10 +10,10 @@ export default defineConfig({
       description: 'Install, use, and automate the Seyal terminal and execution workspace.',
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/seyal-org/seyal' }],
       sidebar: [
-        { label: 'Overview', link: '/' },
+        { label: 'Home', link: '/' },
         {
           label: 'Start here',
-          items: ['start/install', 'start/quick-start', 'start/concepts', 'start/keyboard'],
+          items: ['start/overview', 'start/install', 'start/quick-start', 'start/concepts', 'start/keyboard'],
         },
         {
           label: 'Use Seyal',
@@ -43,7 +43,7 @@ export default defineConfig({
         { label: 'Build for Seyal', items: ['build/agent-reporting'] },
         {
           label: 'Help',
-          items: ['help/troubleshooting', 'help/platforms', 'help/updates', 'help/support'],
+          items: ['help/troubleshooting', 'help/release-status', 'help/platforms', 'help/updates', 'help/support'],
         },
       ],
     }),

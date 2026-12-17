@@ -16,7 +16,7 @@ description: "Find the default shortcuts and inspect your effective bindings."
 | Jump to a blocked agent | Cmd+J |
 | Inspect effective shortcuts | Cmd+? |
 
-Use the palette for actions such as resizing, moving panes, or choosing a layout. See the [complete keyboard reference](https://github.com/seyal-org/seyal/blob/main/docs/term-keys.md).
+Use the palette for actions such as resizing, moving panes, or choosing a layout. See the [complete keyboard reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/term-keys.md).
 
 
 ## Navigate and copy
@@ -29,4 +29,4 @@ Press **Cmd+Shift+P**, type an action name, move with the arrow keys, and press 
 
 ## Inspect and customize
 
-Press **Cmd+?** for the effective bindings and conflicts. See [configuration](/configure/configuration/) to override a binding and the [full keyboard reference](https://github.com/seyal-org/seyal/blob/main/docs/term-keys.md) for additional defaults and platform differences.
+Press **Cmd+?** for the effective bindings and conflicts. See [configuration](/configure/configuration/) to override a binding and the [full keyboard reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/term-keys.md) for additional defaults and platform differences.
