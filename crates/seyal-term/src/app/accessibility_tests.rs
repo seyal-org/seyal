@@ -653,6 +653,7 @@ fn a_form_exposes_a_name_role_and_state_for_every_control() {
         .find(|n| n.label() == Some("Start"))
         .unwrap();
     assert!(run.is_disabled());
+}
 
 /// Each id base has its own range, so no two kinds of node can share an id. Add new bases here.
 #[test]
