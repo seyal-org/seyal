@@ -191,13 +191,7 @@ fn approval_text(
 
 fn paint_text(scene: &mut UiScene, mut label: UiText) {
     if nonempty(label.rect) && (label.caret || !label.text.is_empty()) {
-        if label.text.chars().any(char::is_control) {
-            label.text = label
-                .text
-                .chars()
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .collect();
-        }
+        label.text = super::text_safe::clean(&label.text);
         scene.text(label);
     }
 }

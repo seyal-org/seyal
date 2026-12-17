@@ -112,6 +112,10 @@ pub(crate) struct Dialog {
     pub waiting: usize,
     /// Requests waiting service-wide when the dialog was made.
     pub pending: usize,
+    /// Whether stopping would lose an answer or running agent work (see `needs_attention`).
+    pub attention: bool,
+    /// The agents listed, to tell a different set from the same count.
+    pub agent_ids: Vec<String>,
     pub focus: Focus,
 }
 
@@ -308,7 +312,8 @@ pub(crate) fn describe(verb: Verb, running: &Value, layout: &Value, requests: &V
         let tab = item["tab"].as_str().unwrap_or("");
         if item["kind"] == "agent" {
             agents += 1;
-            let state = item["state"].as_str().unwrap_or("idle");
+            // No state at all is not "idle": nobody knows.
+            let state = item["state"].as_str().unwrap_or("unknown");
             let (rank, text, tone) = match state {
                 "blocked" => {
                     waiting += 1;
@@ -354,6 +359,15 @@ pub(crate) fn describe(verb: Verb, running: &Value, layout: &Value, requests: &V
             ));
         }
     }
+    // Every name here comes from a folder, a tab, a program or an agent's own request.
+    let clean = super::text_safe::clean;
+    for (_, row) in &mut rows {
+        row.label = clean(&row.label);
+        row.kind = row.kind.as_deref().map(clean);
+        row.place = clean(&row.place);
+        row.folder = clean(&row.folder);
+        row.note = row.note.as_deref().map(clean);
+    }
     rows.sort_by_key(|(rank, _)| *rank);
     let more = rows.len().saturating_sub(MAX_ROWS);
     rows.truncate(MAX_ROWS);
@@ -367,6 +381,18 @@ pub(crate) fn describe(verb: Verb, running: &Value, layout: &Value, requests: &V
         working,
         waiting,
         pending: running["pending_requests"].as_u64().unwrap_or(0) as usize,
+        attention: needs_attention(running),
+        agent_ids: {
+            let mut ids: Vec<String> = running["items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|i| i["kind"] == "agent")
+                .map(|i| i["agent"].as_str().unwrap_or("").to_owned())
+                .collect();
+            ids.sort();
+            ids
+        },
         focus: Focus::Keep,
     }
 }

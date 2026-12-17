@@ -67,7 +67,10 @@ pub(crate) fn tab_title(tab: &Value, index: usize) -> String {
     tab["name"]
         .as_str()
         .filter(|name| tab["name_is_custom"] == true || !is_generic(name))
-        .map_or_else(|| format!("Terminal {}", index + 1), str::to_owned)
+        .map_or_else(
+            || format!("Terminal {}", index + 1),
+            crate::app::text_safe::clean,
+        )
 }
 
 #[cfg(test)]

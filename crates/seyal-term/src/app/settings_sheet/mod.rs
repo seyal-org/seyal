@@ -1148,8 +1148,7 @@ impl App {
 /// Characters that never belong in a setting value: controls, and the invisible format
 /// characters that reorder or hide text (zero-width and bidirectional marks and overrides).
 fn hidden_char(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{2028}' | '\u{2029}' | '\u{FEFF}')
+    super::text_safe::risky(c)
 }
 
 /// The longest prefix of `text` that fits in `room` bytes, cut on a character boundary.

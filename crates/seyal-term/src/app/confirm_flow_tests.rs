@@ -204,8 +204,14 @@ fn a_word_that_stops_matching_hands_the_default_back_to_cancel() {
     assert_eq!(app.confirm.as_ref().expect("card").focus, 1);
     key(&mut app, WinitKey::Named(NamedKey::Backspace));
     assert_eq!(app.confirm.as_ref().expect("card").focus, 0);
+    // Keys go to the field until the word matches: Enter does nothing, Esc cancels.
     key(&mut app, WinitKey::Named(NamedKey::Enter));
-    assert!(app.confirm.is_none(), "Enter on Cancel cancels");
+    assert!(
+        app.confirm.is_some(),
+        "Enter is swallowed while the word is incomplete"
+    );
+    key(&mut app, WinitKey::Named(NamedKey::Escape));
+    assert!(app.confirm.is_none(), "Esc cancels");
 }
 
 #[test]
@@ -705,4 +711,63 @@ fn on_a_typed_card_the_accessibility_focus_follows_the_keys_into_the_field() {
         .map(|(id, _)| *id)
         .expect("field");
     assert_eq!(update.focus, field);
+}
+
+#[test]
+fn hostile_names_are_clean_in_the_tab_strip_sidebar_quit_dialog_and_settings_entry() {
+    use tabstrip::tab_title;
+    let tab = json!({"name": HOSTILE, "name_is_custom": true});
+    assert!(!risky_anywhere(&tab_title(&tab, 0)), "tab strip");
+    assert!(
+        !risky_anywhere(&panels::plain(HOSTILE, 255)),
+        "sidebar and header labels"
+    );
+    let running = json!({"items":[
+        {"kind":"agent","agent":HOSTILE,"name":HOSTILE,"state":"blocked","pane":"p1"},
+        {"kind":"program","name":HOSTILE,"pane":"p2"}],"idle_shells":0,"pending_requests":1});
+    let layout = json!({"model":{"panes":[{"id":"p1"},{"id":"p2"}],"workspaces":[{"id":"w","name":HOSTILE,
+        "tabs":[{"id":"t","name":HOSTILE,"root":{"a":{"pane":"p1"},"b":{"pane":"p2"}}}]}]}});
+    let requests = json!([{"agent":HOSTILE,"title":HOSTILE,"id":"r1","kind":"approve"}]);
+    let dialog = quit::describe(quit::Verb::Close, &running, &layout, &requests);
+    for row in &dialog.rows {
+        for t in [
+            Some(&row.label),
+            row.kind.as_ref(),
+            Some(&row.place),
+            Some(&row.folder),
+            row.note.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            assert!(!risky_anywhere(t), "quit row {t:?}");
+        }
+        assert!(!risky_anywhere(&row.spoken()));
+    }
+    assert!(!dialog.rows.is_empty());
+}
+
+#[test]
+fn stop_re_reads_and_a_different_agent_with_the_same_counts_is_shown_first() {
+    let a = json!({"items":[{"kind":"agent","agent":"alpha","state":"working"}],"pending_requests":0,"idle_shells":0});
+    let b = json!({"items":[{"kind":"agent","agent":"beta","state":"unknown"}],"pending_requests":0,"idle_shells":0});
+    let (da, db) = (
+        quit::describe(quit::Verb::Close, &a, &json!({}), &json!([])),
+        quit::describe(quit::Verb::Close, &b, &json!({}), &json!([])),
+    );
+    assert!(da.attention && db.attention);
+    assert_ne!(
+        da.agent_ids, db.agent_ids,
+        "the set differs although the counts are equal"
+    );
+    let none = quit::describe(
+        quit::Verb::Close,
+        &json!({"items":[{"kind":"agent","agent":"x"}]}),
+        &json!({}),
+        &json!([]),
+    );
+    assert_eq!(
+        none.rows[0].state.as_ref().expect("state").0,
+        "State unknown"
+    );
 }

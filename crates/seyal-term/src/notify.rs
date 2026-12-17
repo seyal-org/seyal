@@ -131,8 +131,8 @@ fn deliver(title: &str, body: &str) {
 
 /// Text safe inside an AppleScript string literal: no quotes, backslashes or control characters.
 fn applescript_text(text: &str) -> String {
-    text.chars()
-        .filter(|c| !c.is_control())
+    crate::app::text_safe::clean(text)
+        .chars()
         .map(|c| if matches!(c, '"' | '\\') { ' ' } else { c })
         .take(200)
         .collect()

@@ -382,12 +382,13 @@ impl Raster<'_> {
         let width = (clip[2] - reserve).max(0.0);
         let text_clip = [clip[0], clip[1], width, clip[3]];
         let normalized;
-        let line = if text.text.chars().any(char::is_control) {
-            normalized = text
-                .text
+        // The one place every drawn string passes: controls, bidi and format characters never
+        // reach the shaper, whoever supplied the text (see `text_safe`).
+        let risky = super::super::text_safe::risky;
+        let line = if text.text.chars().any(risky) {
+            normalized = super::super::text_safe::clean(&text.text)
                 .chars()
                 .take(2048)
-                .map(|ch| if ch.is_control() { ' ' } else { ch })
                 .collect::<String>();
             normalized.as_str()
         } else {
@@ -407,6 +408,15 @@ impl Raster<'_> {
                 Weight::NORMAL
             });
         let caret_text = text.caret_index.is_some();
+        // A caret position counts bytes of the text as given; removed characters shift it.
+        let caret_at = text.caret_index.map(|at| {
+            let at = at.min(text.text.len());
+            let mut at = at;
+            while !text.text.is_char_boundary(at) {
+                at -= 1;
+            }
+            super::super::text_safe::clean(&text.text[..at]).len()
+        });
         let key = ShapeKey {
             text: line.to_owned(),
             size_bits: size.to_bits(),
@@ -459,7 +469,7 @@ impl Raster<'_> {
             let caret = run
                 .cursor_position(&Cursor::new(
                     run.line_i,
-                    text.caret_index.unwrap_or(line.len()).min(line.len()),
+                    caret_at.unwrap_or(line.len()).min(line.len()),
                 ))
                 .unwrap_or(run.line_w);
             let origin_x = clip[0]

@@ -173,21 +173,31 @@ impl App {
             }
             quit::Outcome::Stop => {
                 // Read again: a request or an agent that needs you may have arrived while the
-                // dialog was open. Then it is shown first and nothing is stopped.
-                if let Some(shown) = self
-                    .quit
-                    .as_ref()
-                    .map(|d| (d.verb, d.waiting, d.working, d.pending))
-                    && let Ok(running) = self.rt.call("session.running", json!({}))
-                {
+                // dialog was open. Then it is shown first and nothing is stopped. If the
+                // state cannot be read, nothing is stopped either.
+                if let Some(shown) = self.quit.clone() {
+                    let Ok(running) = self.rt.call("session.running", json!({})) else {
+                        self.result = Some((
+                            "Could not check what is running, so nothing was stopped".into(),
+                            Instant::now(),
+                        ));
+                        self.force_dirty = true;
+                        self.sync();
+                        return;
+                    };
                     self.refresh_layout();
                     let requests = self
                         .rt
                         .call("attention.list", json!({}))
                         .unwrap_or_default();
-                    let mut fresh = quit::describe(shown.0, &running, &self.last_layout, &requests);
-                    if fresh.waiting > shown.1 || fresh.working > shown.2 || fresh.pending > shown.3
-                    {
+                    let mut fresh =
+                        quit::describe(shown.verb, &running, &self.last_layout, &requests);
+                    let changed = fresh.waiting > shown.waiting
+                        || fresh.working > shown.working
+                        || fresh.pending > shown.pending
+                        || (fresh.attention && !shown.attention)
+                        || (fresh.attention && fresh.agent_ids != shown.agent_ids);
+                    if changed {
                         fresh.focus = quit::Focus::Cancel;
                         self.quit = Some(fresh);
                         self.force_dirty = true;

@@ -244,6 +244,10 @@ impl Confirm {
                     self.type_text(s);
                     return Outcome::Pending;
                 }
+                // Enter does nothing until the word matches (Esc and Tab still reach Cancel).
+                WinitKey::Named(NamedKey::Enter) if !self.accept_enabled() => {
+                    return Outcome::Pending;
+                }
                 WinitKey::Named(NamedKey::Backspace) => {
                     if let Some(t) = self.rich.as_mut().and_then(|r| r.typed.as_mut()) {
                         t.input.pop();
