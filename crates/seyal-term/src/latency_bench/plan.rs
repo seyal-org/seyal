@@ -57,22 +57,45 @@ pub(crate) struct Verification {
     pub(crate) reason: Option<String>,
 }
 
-/// The last non-empty screen line must be the prompt followed by exactly `sequence` (blanks
-/// between them are ignored: a screen read may trim them). Anything extra (a leftover trial
-/// character, a duplicate) or missing (a lost or reordered key) fails.
+/// The last non-empty row that starts with the prompt, plus every non-empty row after it (the
+/// continuation rows of a command line that wrapped), must read as the prompt followed by exactly
+/// `sequence`. The screen text has one line per terminal row with no wrap markers and trailing
+/// blanks trimmed, so all spaces are ignored on both sides: a blank lost at a wrap boundary is
+/// not a failure, while any lost, reordered, duplicated or extra other character is.
 pub(crate) fn verify_typed(screen_text: &str, prompt: &str, sequence: &str) -> Verification {
+    const FOUND_LIMIT: usize = 200;
     let prompt = prompt.trim_end();
-    let found = screen_text
+    let rows: Vec<&str> = screen_text
         .lines()
         .map(str::trim_end)
-        .rfind(|line| !line.is_empty())
-        .unwrap_or("")
-        .to_string();
-    let typed = found.strip_prefix(prompt).map(str::trim_start);
-    let reason = match typed {
-        Some(typed) if typed == sequence => None,
+        .filter(|line| !line.is_empty())
+        .collect();
+    let start = rows.iter().rposition(|row| row.starts_with(prompt));
+    let found_full = start.map_or_else(String::new, |i| {
+        let mut joined = rows[i][prompt.len()..].trim_start().to_string();
+        for row in &rows[i + 1..] {
+            joined.push_str(row);
+        }
+        joined
+    });
+    let strip = |text: &str| text.chars().filter(|c| *c != ' ').collect::<String>();
+    let reason = match start {
+        Some(_) if strip(&found_full) == strip(sequence) => None,
         Some(_) => Some("the typed text differs from the sequence that was sent".to_string()),
-        None => Some("the last screen line does not start with the prompt".to_string()),
+        None => Some("no screen line starts with the prompt".to_string()),
+    };
+    let found = match start {
+        Some(_) => format!("{prompt} {found_full}")
+            .chars()
+            .take(FOUND_LIMIT)
+            .collect(),
+        None => rows
+            .last()
+            .copied()
+            .unwrap_or("")
+            .chars()
+            .take(FOUND_LIMIT)
+            .collect(),
     };
     Verification {
         ok: reason.is_none(),
@@ -137,5 +160,72 @@ mod tests {
         let dup = screen.replace("45", "445");
         assert!(!verify_typed(&dup, "$ ", VERIFY_SEQUENCE).ok);
         assert!(!verify_typed("", "$ ", VERIFY_SEQUENCE).ok);
+    }
+
+    const LONG_PROMPT: &str = "Host-Name:~ user$ ";
+
+    /// The prompt plus the sequence as one line, hard-wrapped every `width` chars with the
+    /// trailing blank of each row trimmed, as the service reports it.
+    fn wrapped(prompt: &str, sequence: &str, width: usize) -> String {
+        let line: Vec<char> = format!("{prompt}{sequence}").chars().collect();
+        line.chunks(width)
+            .map(|c| c.iter().collect::<String>().trim_end().to_string())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn wrapped_lines_verify_at_any_column() {
+        for width in LONG_PROMPT.len()..=90 {
+            let screen = format!("old\n{}\n\n", wrapped(LONG_PROMPT, VERIFY_SEQUENCE, width));
+            let v = verify_typed(&screen, LONG_PROMPT, VERIFY_SEQUENCE);
+            assert!(v.ok, "width {width}: {v:?}");
+        }
+    }
+
+    #[test]
+    fn wrap_at_the_blank_and_short_last_row_verify() {
+        // Break exactly between '9' and the blank, and between the blank and 'a'.
+        let head = format!("{LONG_PROMPT}seyal-latency-0123456789");
+        let at_blank = format!("{head}\nabcdefghijklmnopqrstuvwxyz");
+        assert!(verify_typed(&at_blank, LONG_PROMPT, VERIFY_SEQUENCE).ok);
+        let after_blank = format!("{head} \nabcdefghijklmnopqrstuvwxyz");
+        assert!(verify_typed(&after_blank, LONG_PROMPT, VERIFY_SEQUENCE).ok);
+        // A four-character last row, as on a ~78 column window.
+        let len = LONG_PROMPT.len() + VERIFY_SEQUENCE.len();
+        let screen = wrapped(LONG_PROMPT, VERIFY_SEQUENCE, len - 4);
+        assert_eq!(screen.lines().last(), Some("wxyz"));
+        assert!(verify_typed(&screen, LONG_PROMPT, VERIFY_SEQUENCE).ok);
+    }
+
+    #[test]
+    fn wrapped_corruption_fails() {
+        let bad = |seq: &str| {
+            let screen = wrapped(LONG_PROMPT, seq, 40);
+            !verify_typed(&screen, LONG_PROMPT, VERIFY_SEQUENCE).ok
+        };
+        assert!(bad(&VERIFY_SEQUENCE.replace("345", "35")));
+        assert!(bad(&VERIFY_SEQUENCE.replace("345", "354")));
+        assert!(bad(&VERIFY_SEQUENCE.replace("45", "445")));
+        assert!(bad(&format!("{VERIFY_SEQUENCE}x")));
+        assert!(bad(&format!("x{VERIFY_SEQUENCE}")));
+    }
+
+    #[test]
+    fn only_the_last_prompt_row_counts() {
+        let good = wrapped(LONG_PROMPT, VERIFY_SEQUENCE, 40);
+        let earlier_empty = format!("{}\n{good}", LONG_PROMPT.trim_end());
+        assert!(verify_typed(&earlier_empty, LONG_PROMPT, VERIFY_SEQUENCE).ok);
+        let later_empty = format!("{good}\n{}\n", LONG_PROMPT.trim_end());
+        assert!(!verify_typed(&later_empty, LONG_PROMPT, VERIFY_SEQUENCE).ok);
+        let earlier_bad = format!("{LONG_PROMPT}junk\n{good}");
+        assert!(verify_typed(&earlier_bad, LONG_PROMPT, VERIFY_SEQUENCE).ok);
+    }
+
+    #[test]
+    fn no_prompt_row_fails() {
+        let v = verify_typed("hello\nworld", LONG_PROMPT, VERIFY_SEQUENCE);
+        assert!(!v.ok && v.reason.is_some());
+        assert!(!verify_typed(VERIFY_SEQUENCE, LONG_PROMPT, VERIFY_SEQUENCE).ok);
     }
 }
