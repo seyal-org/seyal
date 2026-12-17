@@ -57,6 +57,14 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 - Dropping files on the window types their shell-quoted paths into the pane under the pointer (the focused pane when none is); nothing is ever submitted. The pane under the dragged files is outlined while they hover; macOS sends no pointer events during a drag, so the window reads the pointer position itself.
 - Drag a divider to resize; double-click a pane header to zoom.
 
+## Settings window
+
+The **Settings…** palette entry and the gear in the top bar open the Settings sheet. It lists every Core setting
+(sections, labels, help and controls come from the registry), applies changes at once, and shows for each where it is
+saved. Tab and Shift+Tab move between controls, Space or Enter presses, arrows move between a section's options, Esc
+closes a popup, then clears the search, then closes the sheet. No default key opens it: ⌘, is already "previous
+workspace" (leader+`,`), so the window is not bound to it.
+
 ## More
 
 - `Cmd+Shift+P` (macOS) / `Ctrl+Shift+P` (other platforms): open the action palette. Every Core action, including templates and layout options, is available here.

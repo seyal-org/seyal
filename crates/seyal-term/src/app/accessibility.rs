@@ -35,6 +35,8 @@ const A11Y_NAVIGATION: u64 = 0x7100_0000;
 pub(super) const A11Y_SIDEBAR_MENU_FIRST: u64 = 0x7001_0001;
 pub(super) const A11Y_RENAME_CANCEL: NodeId = NodeId(13);
 pub(super) const A11Y_RENAME_ACCEPT: NodeId = NodeId(14);
+/// Node ids of the Settings sheet's controls.
+pub(super) const A11Y_SETTINGS_FIRST: u64 = 0x7300_0000;
 pub(super) const A11Y_NEW_WORKSPACE: NodeId = NodeId(A11Y_NAVIGATION + 1);
 const A11Y_NAVIGATION_LIMIT: u64 = 1 << 32;
 
@@ -87,6 +89,11 @@ pub(super) struct AccessibilityIds {
 }
 pub(super) enum AccessibleOverlay<'a> {
     None,
+    /// The Settings sheet: its controls in tab order, and which one holds the focus.
+    Settings {
+        controls: &'a [super::settings_sheet::SheetHit],
+        focused: Option<usize>,
+    },
     Palette {
         query: &'a str,
         actions: &'a [Value],
@@ -363,6 +370,51 @@ pub(super) fn accessibility_tree(
             } else {
                 accept_id
             };
+        }
+        AccessibleOverlay::Settings { controls, focused } => {
+            let dialog_id = NodeId::from(7u64);
+            let mut dialog = Node::new(Role::Dialog);
+            dialog.set_label("Settings");
+            let mut kids = Vec::new();
+            for (index, hit) in controls.iter().enumerate() {
+                let id = NodeId(A11Y_SETTINGS_FIRST + index as u64);
+                let mut node = Node::new(match hit.kind {
+                    super::settings_sheet::HitKind::Button
+                    | super::settings_sheet::HitKind::Spin => Role::Button,
+                    super::settings_sheet::HitKind::Switch => Role::Switch,
+                    super::settings_sheet::HitKind::Radio => Role::RadioButton,
+                    super::settings_sheet::HitKind::Tab => Role::Tab,
+                    super::settings_sheet::HitKind::Combo => Role::ComboBox,
+                    super::settings_sheet::HitKind::TextInput => Role::TextInput,
+                });
+                node.set_label(safe_text(&hit.label, 200));
+                if !hit.value.is_empty() {
+                    node.set_value(safe_text(&hit.value, 200));
+                }
+                match (hit.kind, hit.checked) {
+                    (super::settings_sheet::HitKind::Tab, Some(selected)) => {
+                        node.set_selected(selected)
+                    }
+                    (_, Some(on)) => node.set_toggled(if on {
+                        accesskit::Toggled::True
+                    } else {
+                        accesskit::Toggled::False
+                    }),
+                    _ => {}
+                }
+                node.add_action(Action::Click);
+                let [x, y, w, h] = hit.rect;
+                let px = |v: f32| f64::from(v * scale);
+                node.set_bounds(accesskit::Rect::new(px(x), px(y), px(x + w), px(y + h)));
+                nodes.push((id, node));
+                kids.push(id);
+            }
+            focus = focused
+                .and_then(|i| kids.get(i).copied())
+                .unwrap_or(dialog_id);
+            dialog.set_children(kids);
+            nodes.push((dialog_id, dialog));
+            children.push(dialog_id);
         }
         AccessibleOverlay::None => {}
     }

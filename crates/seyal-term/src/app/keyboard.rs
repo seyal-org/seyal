@@ -360,6 +360,10 @@ impl App {
             self.workspace_rename_key(&key);
             return;
         }
+        if self.settings_open() {
+            self.settings_key(&key, input.text.as_deref(), self.modifiers.shift_key());
+            return;
+        }
         if self.overlay == Overlay::Confirm {
             self.confirm_key(&key);
             return;
@@ -1184,7 +1188,9 @@ impl App {
             self.popover_transition = None;
             self.force_dirty = true;
         }
-        if self.overlay == Overlay::Find {
+        if self.settings_open() {
+            self.settings_text(&t);
+        } else if self.overlay == Overlay::Find {
             if let Some(find) = &mut self.find
                 && find.query.chars().count() < 256
             {

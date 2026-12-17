@@ -665,6 +665,16 @@ impl App {
                 })
             })
             .collect();
+        let settings_controls = if self.overlay == Overlay::Settings {
+            self.settings_hits()
+        } else {
+            Vec::new()
+        };
+        let settings_focus = self.settings_sheet.as_ref().and_then(|sheet| {
+            settings_controls
+                .iter()
+                .position(|hit| hit.target == sheet.focus)
+        });
         accessibility_tree(
             ids,
             accessible_panes,
@@ -701,6 +711,10 @@ impl App {
                     .map_or(AccessibleOverlay::None, |menu| {
                         AccessibleOverlay::SidebarMenu(menu, self.selected)
                     }),
+                Overlay::Settings => AccessibleOverlay::Settings {
+                    controls: &settings_controls,
+                    focused: settings_focus,
+                },
                 Overlay::Confirm => self
                     .confirm
                     .as_ref()

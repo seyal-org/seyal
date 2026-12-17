@@ -304,6 +304,27 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             app.confirm_click();
         } else if let Some(wait) = step["wait_ms"].as_u64() {
             std::thread::sleep(Duration::from_millis(wait.min(30_000)));
+        } else if step.get("settings_open").is_some() {
+            // Opens the Settings sheet, optionally with a search already typed.
+            app.open_settings(step["settings_open"].as_str());
+        } else if let Some(label) = step["settings_section"].as_str() {
+            // Chooses a section of the open Settings sheet by its label.
+            let index = app
+                .settings_sheet
+                .as_ref()
+                .and_then(|sheet| sheet.section_index(label))
+                .ok_or_else(|| format!("no settings section {label}"))?;
+            app.settings_activate(settings_sheet::Target::Section(index));
+        } else if let Some(label) = step["settings_press"].as_str() {
+            // Presses the control of the open Settings sheet with this accessible label.
+            let hit = app
+                .settings_hits()
+                .into_iter()
+                .find(|hit| hit.label == label)
+                .ok_or_else(|| format!("no settings control {label}"))?;
+            app.settings_activate(hit.target);
+        } else if step["type"].as_str() == Some("text") && app.settings_open() {
+            app.settings_text(step["text"].as_str().unwrap_or(""));
         } else if step["type"].as_str() == Some("text") {
             if app.overlay == Overlay::Find {
                 if let Some(find) = &mut app.find {
@@ -363,6 +384,17 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "PageDown" => Some(NamedKey::PageDown),
                 _ => None,
             };
+            if app.settings_open() {
+                let named = named.or(match key {
+                    "Space" => Some(NamedKey::Space),
+                    "Shift+Tab" => Some(NamedKey::Tab),
+                    _ => None,
+                });
+                if let Some(named) = named {
+                    app.settings_key(&WinitKey::Named(named), None, key == "Shift+Tab");
+                    continue;
+                }
+            }
             if let Some(named) = named
                 && app.overlay == Overlay::Bell
             {

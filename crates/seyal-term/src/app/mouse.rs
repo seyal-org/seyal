@@ -189,18 +189,17 @@ impl App {
                 }
                 self.force_dirty = true;
             }
-            Tool::Palette | Tool::Connections | Tool::Settings => {
-                let prefix = match tool {
-                    Tool::Connections => "host.",
-                    Tool::Settings => "settings.",
-                    _ => "",
-                };
-                self.query = if prefix == "settings." {
-                    "settings"
+            Tool::Settings => {
+                self.open_settings(None);
+                return true;
+            }
+            Tool::Palette | Tool::Connections => {
+                let prefix = if matches!(tool, Tool::Connections) {
+                    "host."
                 } else {
-                    prefix
-                }
-                .to_owned();
+                    ""
+                };
+                self.query = prefix.to_owned();
                 self.pending_action = None;
                 self.reset_palette_items();
                 if !prefix.is_empty() {
@@ -208,19 +207,6 @@ impl App {
                         action["name"]
                             .as_str()
                             .is_some_and(|name| name.starts_with(prefix))
-                            || prefix == "settings."
-                                && matches!(
-                                    action["run"]["action"].as_str(),
-                                    Some("settings.set" | "theme.apply")
-                                )
-                    });
-                }
-                if prefix == "settings." {
-                    self.filtered.sort_by_key(|action| {
-                        !matches!(
-                            action["run"]["action"].as_str(),
-                            Some("settings.set" | "theme.apply")
-                        )
                     });
                 }
                 self.selected = 0;
@@ -461,6 +447,10 @@ impl App {
             self.workspace_rename_click();
             return;
         }
+        if self.settings_open() {
+            self.settings_click();
+            return;
+        }
         if self.overlay == Overlay::WorkspaceMenu {
             self.workspace_menu_click();
             return;
@@ -565,6 +555,10 @@ impl App {
         self.move_pointer((position.x, position.y));
         if self.overlay == Overlay::Confirm {
             self.confirm_hover();
+        }
+        if self.overlay == Overlay::Settings {
+            self.force_dirty = true;
+            return;
         }
         if self.sidebar_drag.is_some() {
             self.update_sidebar_drag();
@@ -716,6 +710,14 @@ fn wheel_accumulates_fractional_pixels_and_lines_until_the_target_changes() {
 
 impl App {
     pub(super) fn wheel(&mut self, delta: MouseScrollDelta) {
+        if self.settings_open() {
+            let lines = match delta {
+                MouseScrollDelta::LineDelta(_, y) => y,
+                MouseScrollDelta::PixelDelta(p) => p.y as f32,
+            };
+            self.settings_wheel(lines);
+            return;
+        }
         let point = self.logical_pointer();
         let geometry = self.geometry();
         let (target, (x, y)) = if geometry

@@ -1319,6 +1319,11 @@ impl App {
             }));
         }
         out.push(json!({
+            "name": "Settings…",
+            "description": "Open the settings window",
+            "params": "{}",
+        }));
+        out.push(json!({
             "name": "update: check for updates",
             "description": "Look for a newer Seyal release (update.latest)",
             "params": "{}",
