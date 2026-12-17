@@ -744,3 +744,22 @@ fn what_an_action_accepts_is_asked_once_and_a_failed_ask_is_not_remembered() {
     assert!(app.action_accepts_param("settings.set", "config"));
     assert!(app.is_portable_setting(&portable));
 }
+
+#[test]
+fn a_rename_to_the_name_the_agent_already_has_cannot_run() {
+    let mut form = form_build::generic(
+        &json!({"name": "agent.rename", "title": "Rename Agent", "args": [
+            {"name": "agent", "type": "string", "required": true, "kind": "agent", "choices": []},
+            {"name": "to", "type": "string", "required": true, "kind": null, "choices": []}]}),
+        &form_build::Context {
+            agents: vec![form::Choice::new("bot", "bot")],
+            agent: Some("bot".into()),
+            ..Default::default()
+        },
+    );
+    assert!(!form.can_run(), "no new name yet");
+    form.fields[1].text = "bot".into();
+    assert!(!form.can_run(), "the same name");
+    form.fields[1].text = "robot".into();
+    assert!(form.can_run());
+}
