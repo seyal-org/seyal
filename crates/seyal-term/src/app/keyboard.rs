@@ -561,6 +561,18 @@ impl App {
             self.sync();
             return;
         }
+        // Dismiss the newest pop-up from the keyboard (Esc belongs to the terminal here). With none
+        // up, the chord goes on to whatever else wants it.
+        if palette_leader
+            && self.overlay == Overlay::None
+            && matches!(key, WinitKey::Character(ref c) if c == "." || c == ">")
+            && let Some(popup) = self.popup_layout().first().map(|p| p.id)
+        {
+            self.notices.dismiss_popup(popup);
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
         if palette_leader && matches!(key,WinitKey::Character(ref c) if c.eq_ignore_ascii_case("h"))
         {
             self.refresh_hint_results();

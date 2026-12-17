@@ -272,6 +272,55 @@ fn a_risky_paste_is_a_persistent_prompt_that_cancels_by_default_and_by_click() {
     assert!(app.pending_paste.is_none());
 }
 
+fn palette_chord() -> ModifiersState {
+    if cfg!(target_os = "macos") {
+        ModifiersState::SUPER | ModifiersState::SHIFT
+    } else {
+        ModifiersState::CONTROL | ModifiersState::SHIFT
+    }
+}
+
+#[test]
+fn a_shortcut_that_replaces_the_paste_prompt_cancels_the_paste_and_a_later_y_pastes_nothing() {
+    let sock = serve_for_window_tests(Runtime::new());
+    let mut app = window_on(&sock);
+    let session = app.active_session().expect("a focused pane").to_owned();
+    let risky = json!({"sent":false,"needs_confirm":true,"reasons":["more than one line"]});
+    app.finish_paste(
+        session,
+        Some("echo ran-by-mistake\necho b\n".into()),
+        Ok(risky),
+    );
+    assert_eq!(app.overlay, Overlay::Paste);
+    // The shortcut that opens pending requests, pressed while the prompt is up.
+    press_char(&mut app, palette_chord(), "a");
+    assert!(app.pending_paste.is_none() && app.paste_summary.is_none());
+    press_char(&mut app, ModifiersState::empty(), "y");
+    let screen = screen_text_of(&app);
+    assert!(!screen.contains("ran-by-mistake"), "{screen}");
+}
+
+#[test]
+fn the_newest_popup_is_dismissed_from_the_keyboard_and_the_chord_passes_on_when_none_is_up() {
+    let sock = serve_for_window_tests(Runtime::new());
+    let mut app = window_on(&sock);
+    app.fail("not_found", "first problem");
+    app.fail("not_found", "second problem");
+    assert_eq!(app.popup_layout().len(), 2);
+    press_char(&mut app, palette_chord(), ".");
+    let left = app.popup_layout();
+    assert_eq!(left.len(), 1, "the newest went (listed first)");
+    assert!(
+        left[0].rows.join(" ").contains("irst"),
+        "{:?}",
+        left[0].rows
+    );
+    press_char(&mut app, palette_chord(), ".");
+    assert!(app.popup_layout().is_empty());
+    // The record stays in the notification centre.
+    assert_eq!(app.notices.recent().count(), 2);
+}
+
 #[test]
 fn a_user_key_sequence_runs_its_action_and_escape_cancels_a_started_one() {
     let sock = serve_for_window_tests(Runtime::new());

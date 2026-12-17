@@ -491,6 +491,8 @@ struct App {
     pending_announcement: Option<String>,
     /// What a request, an error or a paste prompt said: a slot terminal output cannot overwrite.
     priority_announcement: Option<(String, Instant)>,
+    /// When the confirmation now showing fades; the window redraws once, then.
+    fade_due: Option<Instant>,
     query: String,
     preedit: String,
     pending_action: Option<String>,
@@ -731,6 +733,7 @@ impl App {
             update_notice: None,
             pending_announcement: None,
             priority_announcement: None,
+            fade_due: None,
             query: String::new(),
             preedit: String::new(),
             pending_action: None,

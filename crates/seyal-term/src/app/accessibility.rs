@@ -470,7 +470,8 @@ pub(super) fn accessibility_tree(
                     });
                 }
                 if control.enabled {
-                    if control.kind == ControlKind::Button {
+                    // Pressing a radio button or a check box selects or toggles it.
+                    if control.kind != ControlKind::Text {
                         node.add_action(Action::Click);
                     }
                 } else {

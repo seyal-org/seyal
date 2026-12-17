@@ -1271,6 +1271,12 @@ fn run_text(secs: u64) -> String {
 const A11Y_ACTIVITY: u64 = 0x7000_4000;
 const A11Y_RIGHT: u64 = 0x7000_8000;
 
+/// The one rule for "needs you": agents waiting, requests nobody answered, errors not cleared.
+/// The bell's badge and the centre's header both use it.
+pub(super) fn needs_you_count(agents: usize, requests: usize, errors: usize) -> usize {
+    agents + requests + errors
+}
+
 /// A panel as a screen reader sees it: a named list of rows, one of them selected.
 pub(super) struct AccessiblePanel {
     pub id: u64,

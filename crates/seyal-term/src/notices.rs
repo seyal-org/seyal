@@ -109,11 +109,12 @@ impl Notices {
         shown
     }
 
-    /// The count on the badge: unseen errors, and with toasts off every unseen notice.
-    pub(super) fn unseen(&self, mode: Mode) -> usize {
-        self.items
-            .iter()
-            .filter(|n| !n.seen && (n.level == Level::Error || mode == Mode::Off))
+    /// Errors still listed in the centre: they need a person until cleared, so they count on the
+    /// badge and in the centre's header alike (confirmations never do).
+    pub(super) fn open_errors(&self) -> usize {
+        self.recent()
+            .take(CENTRE_ROWS)
+            .filter(|n| n.level == Level::Error)
             .count()
     }
 
@@ -197,6 +198,9 @@ pub(super) struct Popup {
     /// Only when the notice has technical detail to disclose.
     pub details: Option<Rect>,
 }
+
+/// How many notices the centre lists.
+pub(super) const CENTRE_ROWS: usize = 12;
 
 const POPUP_W: f32 = 360.0;
 
@@ -301,11 +305,14 @@ mod tests {
         n.push(Level::Info, "Saved", None, t);
         n.push(Level::Error, "Could not save.", None, t);
         assert!(n.popups(Mode::Off, t).is_empty());
-        assert_eq!(n.unseen(Mode::Off), 2);
-        assert_eq!(n.unseen(Mode::Important), 1);
+        assert_eq!(n.open_errors(), 1, "only the error needs a person");
         assert_eq!(n.recent().count(), 2);
         n.dismiss_popup(1);
-        assert_eq!(n.unseen(Mode::Off), 1);
+        assert_eq!(
+            n.open_errors(),
+            1,
+            "a dismissed pop-up is still in the centre"
+        );
         assert_eq!(n.next_fade(Mode::Off, t), None);
     }
 

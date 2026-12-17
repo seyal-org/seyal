@@ -183,7 +183,11 @@ fn with_toasts_off_nothing_opens_by_itself_but_the_mark_and_the_centre_still_sho
     app.confirm("Saved");
     assert!(app.popup_layout().is_empty());
     assert_eq!(app.last_announcement, before, "silent");
-    assert_eq!(app.notices.unseen(app.toast_mode), 2);
+    assert_eq!(app.notices.open_errors(), 1);
+    assert!(
+        app.attention_count() >= 2,
+        "the request and the error are on the badge"
+    );
     assert_eq!(
         app.centre_rows()
             .iter()

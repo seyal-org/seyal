@@ -17,7 +17,26 @@ The background service can notify you when an agent first becomes blocked or don
 
 ## Answer a request or approval
 
-Press **Cmd+Shift+A** to open pending approvals. Check the action, target, and proposed input. Press **Y** to approve or **N** to deny when the approval is focused. An action approval covers the specific action and parameters presented to you.
+**Not in release 2026.12.16.** The cards below are on the development branch; the released window shows a smaller approval box.
+
+Press **Cmd+Shift+A** to open pending requests. A card hangs below the toolbar and says who asked, what will change, which pane or item it touches, how risky it is, and how long is left. What the agent wrote is shown separately and is not checked by Seyal. If the card is taller than the window, scroll it with the arrow keys, **Page Up** and **Page Down**, or the wheel.
+
+- **Allow once** (or **Allow schedule**) and **Don't allow** answer it. **Don't allow** is selected first. With keyboard focus on the card, press **Y** to allow or **N** to deny.
+- Seyal withholds **Allow** when it has no safety review for the request, rates it as unrated, could only show part of the details, or you have not yet scrolled to the end of a long card. You can still choose **Open pane** or **Don't allow**.
+- **Esc** or **Not now** sets a request aside without answering. It stays in the bell, which lists everything that needs you, so you can come back to it.
+- A question can ask you to pick one option, tick several, or type text. Seyal tells you when a choice or a text does not fit what was asked.
+
+An action approval covers the specific action and parameters presented to you.
+
+## Control pop-ups
+
+**Not in release 2026.12.16.**
+
+Errors stay on screen until you dismiss them. Press **Cmd+Shift+.** to dismiss the newest one, or click **Dismiss**. Choose **Details** for the technical reason. Everything stays listed in the bell afterwards.
+
+Set `ui.toasts` to choose what interrupts you: `important` (default) shows only errors and requests that need you, `all` also shows short confirmations that fade, and `off` shows no pop-ups, no sound and no system notifications, and does not open requests by itself. Requests still wait in the bell with a count.
+
+A paste that could run commands (several lines or control characters) asks first. **Cancel** is selected; press **Y** or choose **Paste** to send it. Opening anything else cancels the paste.
 
 For scripts and headless clients, `attention.list` shows blocked agents and pending requests. Use `request.list` for request details. An agent can ask a question or offer a choice through `request.create`. It uses `approval.request` when it needs authorization for an exact runtime action. A message in an agent’s terminal is separate from either tool.
 

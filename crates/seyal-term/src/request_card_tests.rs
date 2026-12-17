@@ -174,6 +174,11 @@ fn long_titles_and_32_character_agent_names_wrap_and_nothing_is_cut() {
         request["agent"] = json!(who);
         let (_, laid) = laid_for(&request, 900.0, 820.0);
         assert!(laid.reviewable, "{title}");
+        if title.ends_with(" asks to run pane.close") {
+            // Core's own wording only repeats who asked and what runs: it is not shown twice.
+            assert!(!joined(&laid).contains("asks to run"), "{title}");
+            continue;
+        }
         let all = texts(&laid).concat().replace(' ', "");
         let squeezed = title.replace(' ', "");
         assert!(

@@ -466,7 +466,7 @@ impl App {
                 })
             })
             .collect();
-        rows.extend(self.notices.recent().take(12).map(|n| {
+        rows.extend(self.notices.recent().take(notices::CENTRE_ROWS).map(|n| {
             json!({
                 "type": "notice",
                 "notice_id": n.id,

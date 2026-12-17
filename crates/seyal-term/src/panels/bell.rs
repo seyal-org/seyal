@@ -40,10 +40,11 @@ pub(in crate::app) fn draw_bell(
         [frame[0] + 14.0, frame[1] + 8.0, frame[2] - 28.0, 22.0],
         &format!(
             "Needs you · {}",
-            items
-                .iter()
-                .filter(|i| i["type"].is_null() || i["type"] == "request" || i["error"] == true)
-                .count()
+            super::needs_you_count(
+                items.iter().filter(|i| i["type"].is_null()).count(),
+                items.iter().filter(|i| i["type"] == "request").count(),
+                items.iter().filter(|i| i["error"] == true).count(),
+            )
         ),
         12.5,
         colors.text,

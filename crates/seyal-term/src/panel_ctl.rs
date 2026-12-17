@@ -1365,12 +1365,14 @@ impl App {
 
     /// Agents waiting for a person, finished or failed, plus requests nobody has answered.
     pub(super) fn attention_count(&self) -> usize {
-        self.agent_status
-            .values()
-            .filter(|(_, state, _)| matches!(state.as_str(), "blocked" | "done" | "failed"))
-            .count()
-            + self.pending_total.max(self.pending_requests.len())
-            + self.notices.unseen(self.toast_mode)
+        super::panels::needs_you_count(
+            self.agent_status
+                .values()
+                .filter(|(_, state, _)| matches!(state.as_str(), "blocked" | "done" | "failed"))
+                .count(),
+            self.pending_total.max(self.pending_requests.len()),
+            self.notices.open_errors(),
+        )
     }
 
     pub(super) fn open_bell(&mut self) {

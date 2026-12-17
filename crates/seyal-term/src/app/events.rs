@@ -751,13 +751,11 @@ impl ApplicationHandler<UserEvent> for App {
             } else {
                 next
             };
-            let next = match self.notices.next_fade(self.toast_mode, now) {
-                Some(fade) => {
-                    self.force_dirty = true;
-                    next.min(fade)
-                }
-                None => next,
-            };
+            if self.fade_due.is_some_and(|due| due <= now) {
+                self.force_dirty = true;
+            }
+            self.fade_due = self.notices.next_fade(self.toast_mode, now);
+            let next = self.fade_due.map_or(next, |fade| next.min(fade));
             let next = self.poll_drop_hover().map_or(next, |wake| next.min(wake));
             let next = self.toast_wake(now).map_or(next, |wake| next.min(wake));
             let next = self

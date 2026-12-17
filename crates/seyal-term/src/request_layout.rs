@@ -281,7 +281,9 @@ pub(super) fn lay_out(view: &View) -> Laid {
 fn build(view: &View, refusal: bool) -> Laid {
     let (win_w, win_h) = view.window;
     let panel_w = (win_w - 2.0 * MARGIN).clamp(0.0, PANEL_W);
-    let max_h = (win_h - 2.0 * MARGIN).max(0.0);
+    // The card hangs from the toolbar at the right, as in the approved design; the room it has
+    // is what lies below the toolbar.
+    let max_h = (win_h - super::TITLE_HEIGHT - 1.5 * MARGIN).max(0.0);
     let w = panel_w - 2.0 * PAD;
     let adv = approval::advance();
     let mut b = Builder {
@@ -668,8 +670,8 @@ fn build(view: &View, refusal: bool) -> Laid {
     let allow_ready = !scrolling || view.seen_end || at_end;
     let (f, _) = footer(allow_ready);
     let panel = [
-        (win_w - panel_w) * 0.5,
-        ((win_h - height) * 0.5).max(MARGIN.min(win_h * 0.5)),
+        (win_w - panel_w - MARGIN).max(0.0),
+        super::TITLE_HEIGHT + MARGIN * 0.5,
         panel_w,
         height,
     ];
@@ -779,6 +781,11 @@ fn place(item: Item, f: impl Fn(Rect) -> Rect) -> Item {
 /// (a schedule's digest, a plugin's hook list) is labelled as Seyal's, never as the agent's.
 fn said(b: &mut Builder, c: &Card) {
     let core = c.facts().is_some_and(card::Facts::core_wrote_text);
+    // Core's own title for an approval ("NAME asks to run ACTION") only repeats the facts above it
+    // (who asked, what it runs), so it is not shown again as if it were the agent's words.
+    let core_title = c
+        .facts()
+        .is_some_and(|f| c.title == format!("{} asks to run {}", c.agent, f.action));
     let plugin = c.facts().is_some_and(|f| f.action == "plugin.activate");
     let mut agent = String::new();
     if core {
@@ -797,9 +804,14 @@ fn said(b: &mut Builder, c: &Card) {
             b.wrapped(&text, approval::SIZE, false, Tone::Primary, ROW);
         }
     } else {
-        agent.push_str(&c.title);
-        if !c.detail.is_empty() {
-            agent.push('\n');
+        if !core_title {
+            agent.push_str(&c.title);
+        }
+        // An approval's detail is its parameters, which "Exact details" already shows.
+        if !c.detail.is_empty() && !(core_title && c.detail.trim_start().starts_with('{')) {
+            if !agent.is_empty() {
+                agent.push('\n');
+            }
             agent.push_str(&c.detail);
         }
     }

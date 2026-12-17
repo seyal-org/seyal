@@ -635,7 +635,8 @@ impl Facts {
     }
 
     /// Whether the registry's description and the request's title/detail were written by Core
-    /// (a schedule, subscription or plugin activation) rather than by the asking agent.
+    /// (a schedule, subscription or plugin activation) rather than by the asking agent. An
+    /// approval's title is Core's fixed wording around the asker's name, handled by the layout.
     pub(super) fn core_wrote_text(&self) -> bool {
         self.unattended.is_some() || self.action == "plugin.activate"
     }
