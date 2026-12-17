@@ -331,8 +331,7 @@ impl Runtime {
         }
         if let Some(d) = &a.default {
             let schema = a.schema.clone().unwrap_or_default();
-            check_value(&schema, d)
-                .map_err(|m| err("invalid_params", format!("default: {m}")))?;
+            check_value(&schema, d).map_err(|m| err("invalid_params", format!("default: {m}")))?;
         }
         let (min, max) = (a.min.unwrap_or(1), a.max.unwrap_or(items.len().max(1)));
         if a.kind == "multi" && (min > max || max > items.len().max(1)) {
@@ -431,21 +430,15 @@ impl Runtime {
         Ok(json!({"id": id, "status": "requires_input", "responders": responders}))
     }
 
-    /// When pending request `id` names `schedule.approve` in its review, makes that binding now.
-    fn bind_schedule_for_answer(self: &Arc<Self>, id: &str) -> Result<(), crate::proto::ErrorBody> {
-        let target = {
-            let rq = self.requests.locked();
-            rq.items
-                .get(id)
-                .filter(|r| r.status == Status::Pending && r.expires > Instant::now())
-                .and_then(|r| r.review.as_ref())
-                .filter(|v| v["approve_via"]["action"] == "schedule.approve")
-                .and_then(|v| v["approve_via"]["params"]["id"].as_str().map(String::from))
-        };
-        if let Some(sched) = target {
-            self.call("schedule.approve", json!({"id": sched, "via_request": id}))?;
-        }
-        Ok(())
+    /// The schedule or subscription that pending request `id` asks to approve, if any.
+    fn schedule_to_bind(&self, id: &str) -> Option<String> {
+        let rq = self.requests.locked();
+        rq.items
+            .get(id)
+            .filter(|r| r.status == Status::Pending && r.expires > Instant::now())
+            .and_then(|r| r.review.as_ref())
+            .filter(|v| v["approve_via"]["action"] == "schedule.approve")
+            .and_then(|v| v["approve_via"]["params"]["id"].as_str().map(String::from))
     }
 
     /// `request.create` for Core's own callers, with the Core-computed `review` attached before
@@ -535,10 +528,14 @@ impl Runtime {
                 }
                 let client = a.client.clone().or_else(ctx_client);
                 // An approval of a schedule or subscription is recorded by the same binding as
-                // `schedule.approve`, whichever client answers: approve_via is not advice.
-                if !a.cancel && a.approve == Some(true) {
-                    self.bind_schedule_for_answer(&a.id)?;
-                }
+                // `schedule.approve`, whichever client answers: approve_via is not advice. It is
+                // made after the answer is recorded, so a request that expired or was denied in
+                // the meantime never leaves its schedule approved.
+                let bind = if !a.cancel && a.approve == Some(true) {
+                    self.schedule_to_bind(&a.id)
+                } else {
+                    None
+                };
                 let mut rq = self.requests.locked();
                 let swept = rq.expire();
                 let r = rq
@@ -662,6 +659,12 @@ impl Runtime {
                     "request.withdrawn",
                     json!({"id": a.id, "reason": reason, "by": client}),
                 );
+                if let Some(sched) = bind {
+                    self.call(
+                        "schedule.approve",
+                        json!({"id": sched, "via_request": a.id}),
+                    )?;
+                }
                 Ok(Value::Null)
             }
             "request.responder" => {

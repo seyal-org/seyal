@@ -443,6 +443,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 .flatten();
             let mut g = rt.more.d.locked();
             if g.sched.subs.len() >= 64 {
+                drop(g);
+                sched::withdraw_request(rt, request.as_deref());
                 return Err(err("limit", "too many subscriptions"));
             }
             g.sched.subs.push(sched::Sub {

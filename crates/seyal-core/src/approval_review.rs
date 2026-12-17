@@ -64,7 +64,9 @@ fn consequence(effect: Effect) -> &'static str {
             "Types into a program in a terminal as if you had typed it. The program decides what that does."
         }
         Effect::Execute => "Starts a program, command, agent or script on this computer.",
-        Effect::Destroy => "Closes or deletes something. Seyal cannot promise it can be brought back.",
+        Effect::Destroy => {
+            "Closes or deletes something. Seyal cannot promise it can be brought back."
+        }
         Effect::Authority => {
             "Changes who or what is allowed to act: access tokens, secrets, plugins, hooks or trust."
         }
@@ -130,12 +132,11 @@ impl Runtime {
     fn review_asker(&self) -> (Value, Option<String>) {
         let caller = access::current();
         if let Some((pane, _)) = access::spawn_source(&caller) {
-            return (
-                json!({"kind": "pane", "pane": pane}),
-                self.pane_label(pane),
-            );
+            return (json!({"kind": "pane", "pane": pane}), self.pane_label(pane));
         }
-        match crate::runtime::state::current_ctx().and_then(|c| c["client"].as_str().map(String::from)) {
+        match crate::runtime::state::current_ctx()
+            .and_then(|c| c["client"].as_str().map(String::from))
+        {
             Some(client) => (json!({"kind": "client", "client": client}), None),
             None => (json!({"kind": "unknown"}), None),
         }
@@ -227,7 +228,12 @@ mod tests {
         assert_eq!(level(Effect::Observe, Sensitivity::Content), "medium");
         assert_eq!(level(Effect::Observe, Sensitivity::Secret), "high");
         assert_eq!(level(Effect::Mutate, Sensitivity::Normal), "medium");
-        for e in [Effect::Input, Effect::Execute, Effect::Destroy, Effect::Authority] {
+        for e in [
+            Effect::Input,
+            Effect::Execute,
+            Effect::Destroy,
+            Effect::Authority,
+        ] {
             assert_eq!(level(e, Sensitivity::Normal), "high");
         }
     }

@@ -244,6 +244,16 @@ pub fn open_request(
     r["id"].as_str().map(String::from)
 }
 
+/// Cancels the approval request of something that was never stored, so nothing is left asking a
+/// person to approve what does not exist.
+pub(crate) fn withdraw_request(rt: &Arc<Runtime>, request: Option<&str>) {
+    if let Some(id) = request {
+        let _ = access::as_embedding(|| {
+            rt.call("request.cancel", json!({"id": id, "reason": "not created"}))
+        });
+    }
+}
+
 /// Records a person's approval of schedule or subscription `id`, bound to its exact action and
 /// parameters digest. The one place the binding is made: `schedule.approve` and an approving
 /// `request.answer` on the schedule's own request both come here. `only_request` restricts it to
@@ -405,6 +415,8 @@ pub fn add(rt: &Arc<Runtime>, n: New) -> CallResult {
         .flatten();
     let mut g = rt.more.d.locked();
     if g.sched.schedules.len() >= MAX_SCHEDULES {
+        drop(g);
+        withdraw_request(rt, request.as_deref());
         return Err(err("limit", "too many schedules"));
     }
     let s = Sched {
@@ -898,6 +910,36 @@ pub fn start(rt: &Arc<Runtime>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_withdrawn_request_is_cancelled_and_cannot_be_approved() {
+        let rt = Runtime::with_state(None);
+        let id = open_request(
+            &rt,
+            "schedule x",
+            "t1",
+            "session.close",
+            &json!({"session": "s1"}),
+            json!({"kind": "schedule", "id": "t1"}),
+        )
+        .expect("request");
+        withdraw_request(&rt, Some(&id));
+        let pending = rt
+            .call("request.list", json!({"status": "pending"}))
+            .unwrap();
+        assert!(
+            pending
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["id"] != id.as_str()),
+            "{pending}"
+        );
+        let answered = rt.call("request.answer", json!({"id": id, "approve": true}));
+        assert_eq!(answered.unwrap_err().code, "conflict");
+        // Withdrawing nothing is fine.
+        withdraw_request(&rt, None);
+    }
 
     /// Expiry is wall-clock, so the test ages the stored grant in place rather than waiting.
     #[test]
