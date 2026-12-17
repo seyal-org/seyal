@@ -395,6 +395,23 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                     continue;
                 }
             }
+            if app.overlay == Overlay::Quit
+                && matches!(key, "Escape" | "Enter" | "Tab" | "Shift+Tab")
+            {
+                let named = match key {
+                    "Escape" => NamedKey::Escape,
+                    "Enter" => NamedKey::Enter,
+                    _ => NamedKey::Tab,
+                };
+                app.modifiers = if key == "Shift+Tab" {
+                    ModifiersState::SHIFT
+                } else {
+                    ModifiersState::empty()
+                };
+                app.quit_key(&WinitKey::Named(named));
+                app.modifiers = ModifiersState::empty();
+                continue;
+            }
             if let Some(named) = named
                 && app.overlay == Overlay::Bell
             {
@@ -441,6 +458,10 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             } else if key.eq_ignore_ascii_case("Activity") {
                 app.refresh_work_page();
                 app.set_overlay(Overlay::Work);
+            } else if key == "CloseWindow" {
+                app.request_quit(quit::Verb::Close);
+            } else if key.eq_ignore_ascii_case("Cmd+Q") {
+                app.request_quit(quit::Verb::Quit);
             } else if app.overlay == Overlay::Confirm
                 && matches!(key, "Escape" | "Enter" | "Tab" | "Left" | "Right")
             {
@@ -505,6 +526,21 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 params["session"] = json!(app.active_session().ok_or("no focused session")?);
             }
             default_pane(&app, action, &mut params);
+            // A script cannot know generated ids: "active" names the current workspace or tab.
+            if params["workspace"] == "active" {
+                params["workspace"] = json!(app.workspace);
+            }
+            if params["tab"] == "active" {
+                let workspace = active_workspace(&app.last_layout);
+                let index = workspace
+                    .and_then(|w| w["active_tab"].as_u64())
+                    .unwrap_or(0) as usize;
+                let tab = active_workspace_tabs(&app.last_layout)
+                    .get(index)
+                    .and_then(|t| t["id"].as_str())
+                    .ok_or("no active tab")?;
+                params["tab"] = json!(tab);
+            }
             if action == "tab.create" && params.get("workspace").is_none() {
                 params["workspace"] = json!(app.workspace);
             }

@@ -6,6 +6,9 @@ use super::palette::palette_window;
 use super::{App, Overlay, active_workspace_tabs};
 use serde_json::Value;
 
+#[path = "popover_quit.rs"]
+mod quit_draw;
+
 const ROW: f32 = 30.0;
 const GUTTER: f32 = 12.0;
 const MARGIN: f32 = 16.0;
@@ -1246,6 +1249,7 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
         Overlay::Sessions => draw_sessions(app, scene, width, height, &colors),
         Overlay::Attention => draw_attention(app, scene, width, height, &colors),
         Overlay::Confirm => draw_confirm(app, scene, width, height, &colors),
+        Overlay::Quit => quit_draw::draw(app, scene, width, height, &colors),
         _ => draw_legacy(app, scene, width, height, &colors),
     }
 }

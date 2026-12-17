@@ -108,6 +108,7 @@ pub(super) enum AccessibleOverlay<'a> {
         focused: bool,
     },
     Confirm(&'a confirm::Confirm),
+    Quit(&'a quit::Dialog),
     SidebarMenu(&'a panels::SidebarMenu, usize),
     WorkspaceRename {
         labels: (&'a str, &'a str),
@@ -440,6 +441,62 @@ pub(super) fn accessibility_tree(
             dialog.set_children(kids);
             nodes.push((dialog_id, dialog));
             children.push(dialog_id);
+        }
+        AccessibleOverlay::Quit(dialog) => {
+            let ids = [20u64, 21, 22, 23, 24].map(NodeId::from);
+            let [dialog_id, keep_id, stop_id, link_id, cancel_id] = ids;
+            let mut node = Node::new(Role::AlertDialog);
+            node.set_label(safe_text(&dialog.title(), 200));
+            let mut description = dialog.summary();
+            if let Some(idle) = dialog.idle_line() {
+                description.push_str(&format!(" {idle}."));
+            }
+            node.set_description(safe_text(&description, 1000));
+            // Each listed program or agent is its own item, so it is read by name.
+            let mut kids: Vec<NodeId> = vec![];
+            let mut list_nodes = vec![];
+            for (i, row) in dialog.rows.iter().enumerate() {
+                let id = NodeId::from(30u64 + i as u64);
+                let mut item = Node::new(Role::ListItem);
+                item.set_label(safe_text(&row.spoken(), 400));
+                kids.push(id);
+                list_nodes.push((id, item));
+            }
+            if dialog.more > 0 {
+                let id = NodeId::from(30u64 + dialog.rows.len() as u64);
+                let mut item = Node::new(Role::ListItem);
+                item.set_label(format!("and {} more", dialog.more));
+                kids.push(id);
+                list_nodes.push((id, item));
+            }
+            nodes.extend(list_nodes);
+            kids.extend([keep_id, stop_id, link_id, cancel_id]);
+            node.set_children(kids);
+            let mut keep = Node::new(Role::Button);
+            keep.set_label(safe_text(&dialog.keep_title(), 100));
+            keep.set_description(quit::Dialog::KEEP_NOTE);
+            let mut stop = Node::new(Role::Button);
+            stop.set_label(quit::Dialog::STOP_TITLE);
+            stop.set_description(safe_text(&dialog.stop_note(), 400));
+            let mut link = Node::new(Role::Link);
+            link.set_label("Change this in Settings");
+            let mut cancel = Node::new(Role::Button);
+            cancel.set_label("Cancel");
+            cancel.set_keyboard_shortcut("Escape");
+            nodes.extend([
+                (dialog_id, node),
+                (keep_id, keep),
+                (stop_id, stop),
+                (link_id, link),
+                (cancel_id, cancel),
+            ]);
+            children.push(dialog_id);
+            focus = match dialog.focus {
+                quit::Focus::Keep => keep_id,
+                quit::Focus::Stop => stop_id,
+                quit::Focus::Settings => link_id,
+                quit::Focus::Cancel => cancel_id,
+            };
         }
         AccessibleOverlay::None => {}
     }

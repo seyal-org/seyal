@@ -2,6 +2,7 @@ use super::*;
 
 impl ApplicationHandler<UserEvent> for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
+        macos_menu::release_quit_shortcut();
         if self.window.is_some() {
             return;
         }
@@ -448,7 +449,7 @@ impl ApplicationHandler<UserEvent> for App {
             adapter.process_event(window, &e);
         }
         match e {
-            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::CloseRequested => self.window_close_requested(el),
             WindowEvent::Resized(z) => self.resize(z, self.scale),
             WindowEvent::HoveredFile(_) => self.drop_hover(),
             WindowEvent::HoveredFileCancelled => self.drop_hover_ended(),
