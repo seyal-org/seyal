@@ -59,9 +59,13 @@ pub(crate) struct Verification {
 
 /// The last non-empty row that starts with the prompt, plus every non-empty row after it (the
 /// continuation rows of a command line that wrapped), must read as the prompt followed by exactly
-/// `sequence`. The screen text has one line per terminal row with no wrap markers and trailing
-/// blanks trimmed, so all spaces are ignored on both sides: a blank lost at a wrap boundary is
-/// not a failure, while any lost, reordered, duplicated or extra other character is.
+/// `sequence`. Blanks between the prompt and the first typed character are ignored. The screen
+/// text has one line per terminal row with no wrap markers and trailing blanks trimmed, so the
+/// rows are joined as given (leading blanks of a continuation row are kept) and the joined text
+/// must either equal `sequence` exactly, or equal it with some of its spaces removed where each
+/// removed space sits exactly at a row break (the row ended with that space and it was trimmed).
+/// A lost, doubled or extra space anywhere else, and any lost, reordered, duplicated or extra
+/// character, fails.
 pub(crate) fn verify_typed(screen_text: &str, prompt: &str, sequence: &str) -> Verification {
     const FOUND_LIMIT: usize = 200;
     let prompt = prompt.trim_end();
@@ -71,16 +75,19 @@ pub(crate) fn verify_typed(screen_text: &str, prompt: &str, sequence: &str) -> V
         .filter(|line| !line.is_empty())
         .collect();
     let start = rows.iter().rposition(|row| row.starts_with(prompt));
-    let found_full = start.map_or_else(String::new, |i| {
-        let mut joined = rows[i][prompt.len()..].trim_start().to_string();
+    // The joined typed text and the char indices in it where a row break falls.
+    let (found_full, breaks) = start.map_or_else(Default::default, |i| {
+        let mut joined: Vec<char> = rows[i][prompt.len()..].trim_start().chars().collect();
+        let mut breaks = Vec::new();
         for row in &rows[i + 1..] {
-            joined.push_str(row);
+            breaks.push(joined.len());
+            joined.extend(row.chars());
         }
-        joined
+        (joined, breaks)
     });
-    let strip = |text: &str| text.chars().filter(|c| *c != ' ').collect::<String>();
+    let found_full: String = found_full.into_iter().collect();
     let reason = match start {
-        Some(_) if strip(&found_full) == strip(sequence) => None,
+        Some(_) if matches_with_trimmed_breaks(&found_full, sequence, &breaks) => None,
         Some(_) => Some("the typed text differs from the sequence that was sent".to_string()),
         None => Some("no screen line starts with the prompt".to_string()),
     };
@@ -103,6 +110,25 @@ pub(crate) fn verify_typed(screen_text: &str, prompt: &str, sequence: &str) -> V
         found,
         reason,
     }
+}
+
+/// True when `joined` is `sequence`, except that a space of `sequence` may be missing where a
+/// row break falls at that index of `joined`.
+fn matches_with_trimmed_breaks(joined: &str, sequence: &str, breaks: &[usize]) -> bool {
+    let joined: Vec<char> = joined.chars().collect();
+    let sequence: Vec<char> = sequence.chars().collect();
+    let (mut i, mut j) = (0, 0);
+    while i < sequence.len() {
+        if j < joined.len() && joined[j] == sequence[i] {
+            i += 1;
+            j += 1;
+        } else if sequence[i] == ' ' && breaks.contains(&j) {
+            i += 1;
+        } else {
+            return false;
+        }
+    }
+    j == joined.len()
 }
 
 #[cfg(test)]
@@ -199,16 +225,52 @@ mod tests {
     }
 
     #[test]
-    fn wrapped_corruption_fails() {
-        let bad = |seq: &str| {
-            let screen = wrapped(LONG_PROMPT, seq, 40);
-            !verify_typed(&screen, LONG_PROMPT, VERIFY_SEQUENCE).ok
-        };
-        assert!(bad(&VERIFY_SEQUENCE.replace("345", "35")));
-        assert!(bad(&VERIFY_SEQUENCE.replace("345", "354")));
-        assert!(bad(&VERIFY_SEQUENCE.replace("45", "445")));
-        assert!(bad(&format!("{VERIFY_SEQUENCE}x")));
-        assert!(bad(&format!("x{VERIFY_SEQUENCE}")));
+    fn wrapped_corruption_fails_at_several_widths() {
+        let corruptions = [
+            VERIFY_SEQUENCE.replace("345", "35"),
+            VERIFY_SEQUENCE.replace("345", "354"),
+            VERIFY_SEQUENCE.replace("45", "445"),
+            format!("{VERIFY_SEQUENCE}x"),
+            format!("x{VERIFY_SEQUENCE}"),
+            VERIFY_SEQUENCE.replace(' ', ""),
+            VERIFY_SEQUENCE.replace(' ', "  "),
+            format!(" {VERIFY_SEQUENCE}"),
+            VERIFY_SEQUENCE.replace(' ', " x "),
+        ];
+        for width in [20, 26, 33, 40, 47, 55, 64, 78] {
+            for seq in &corruptions {
+                let screen = wrapped(LONG_PROMPT, seq, width);
+                let v = verify_typed(&screen, LONG_PROMPT, VERIFY_SEQUENCE);
+                assert!(
+                    !v.ok || seq.trim_start() == VERIFY_SEQUENCE,
+                    "{width} {seq:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn spaces_are_checked_exactly() {
+        let line = |seq: &str| format!("$ {seq}\n");
+        let ok = |screen: &str| verify_typed(screen, "$ ", VERIFY_SEQUENCE).ok;
+        assert!(ok(&line(VERIFY_SEQUENCE)));
+        // Lost, doubled and extra spaces fail.
+        assert!(!ok(&line(&VERIFY_SEQUENCE.replace(' ', ""))));
+        assert!(!ok(&line(&VERIFY_SEQUENCE.replace(' ', "  "))));
+        assert!(!ok(&line(&VERIFY_SEQUENCE.replace("seyal", "seyal "))));
+        assert!(!ok(&line(&VERIFY_SEQUENCE.replace("xyz", "x yz"))));
+        assert!(!ok(&line(&format!("{VERIFY_SEQUENCE} z"))));
+        // Lost space with a row break elsewhere fails; exactly at the space passes.
+        let lost = VERIFY_SEQUENCE.replace(' ', "");
+        let (a, b) = lost.split_at(5);
+        assert!(!ok(&format!("$ {a}\n{b}\n")));
+        let (a, b) = lost.split_at(VERIFY_SEQUENCE.find(' ').expect("space"));
+        assert!(ok(&format!("$ {a}\n{b}\n")));
+        // The space kept at the start of the next row passes; doubled there fails.
+        assert!(ok(&format!("$ {a}\n {b}\n")));
+        assert!(!ok(&format!("$ {a} \n  {b}\n")));
+        // An extra row after the sequence fails.
+        assert!(!ok(&format!("$ {VERIFY_SEQUENCE}\noutput\n")));
     }
 
     #[test]
