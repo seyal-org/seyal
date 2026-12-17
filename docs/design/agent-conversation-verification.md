@@ -21,7 +21,7 @@ Seyal's `agent_lifecycle`, `agents_ext` and `agents_finish` suites returned 59 p
 ## Where Seyal stands
 
 - **Seyal** can launch the program directly in a new PTY, choose its placement, set an explicit working directory, and assign an isolated worktree. The same actions are available through Core's registry and exposed to CLI and MCP. Agent handover adds explicit context, parent/child permissions and result mail. Group wait supports any/all. Prompt guards protect human drafts and held panes, and approval handling can bind an explicit answer to a fingerprint. The targeted suites exercise those lifecycle and coordination paths. [Existing action map](../agent-lifecycle-actions.md)
-- **Wider qualification.** Broader built-in harness detection, a saved-SSH-machine workflow, and a plugin marketplace need separate qualification. Seyal has configurable manifests, host actions, and plugin staging and activation. Existing-shell launch is a deliberate Seyal design choice. Client-local seen state is already tracked as MUX-026. [Seyal backlog](../../terminal_feature_backlog.csv)
+- **Wider qualification.** Broader built-in harness detection, a saved-SSH-machine workflow, and a plugin marketplace need separate qualification. Seyal has configurable manifests, host actions, and plugin staging and activation. Existing-shell launch is a deliberate Seyal design choice. Client-local seen state is already tracked as MUX-026.
 
 ## Implementation brief
 

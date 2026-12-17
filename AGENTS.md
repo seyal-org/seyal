@@ -1,7 +1,7 @@
 # AGENTS.md — mandatory instructions
 
 Seyal: headless-first execution workspace + native GPU terminal. Rust monorepo.
-Requirements source of truth: `terminal_prd_and_adrs.md`, `terminal_feature_backlog.csv` (keep IDs stable).
+Requirements source of truth: the GitHub issues (requirement ID in the title, for example `AGT-052: ...`; keep IDs stable). Requirements already complete are recorded in `docs/status.md`. The retired PRD and CSV backlog remain in git history.
 Use the issue and PR for evidence. Update `docs/status.md` only when product status changes.
 
 ## Architecture

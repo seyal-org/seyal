@@ -42,7 +42,7 @@ A reboot ends every process: the kernel stops them, for tmux too. Seyal does not
 at login unless the person opts in (`seyald --print-unit systemd|launchd` prints a unit today;
 an opt-in "Start at login" toggle belongs to ACT-025). When Seyal next starts:
 - the layout returns with fresh login shells in the saved folders, each pane labelled "restored;
-  original process ended" (STATE-004); commands are never re-run silently (PRD ADR-03);
+  original process ended" (STATE-004); commands are never re-run silently (retired PRD, ADR-03);
 - programs the person allowlisted can be re-run in restored panes (STATE-006/007 resume rules,
   e.g. a dev server);
 - agents are offered to resume their conversations (AGT-076, `agents.resume_on_restore = ask`);
