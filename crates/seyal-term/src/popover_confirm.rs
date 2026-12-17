@@ -146,28 +146,17 @@ pub(super) fn draw(scene: &mut UiScene, card: &Confirm, layout: &Layout, colors:
             true,
         );
         shape(scene, input, colors.inset, colors.blue, 8.0, 0.0);
-        let shown = if typed.input.is_empty() {
-            String::new()
-        } else {
-            typed.input.clone()
-        };
-        text(
+        // The renderer draws the caret at the true end of what was typed.
+        paint_text(
             scene,
-            [input[0] + 12.0, input[1], input[2] - 24.0, input[3]],
-            &shown,
-            colors.primary,
-            14.0,
-            false,
-        );
-        // The caret sits after what has been typed.
-        let caret_x = input[0] + 12.0 + typed.input.chars().count() as f32 * 7.2;
-        shape(
-            scene,
-            [caret_x, input[1] + 8.0, 1.5, input[3] - 16.0],
-            colors.blue,
-            CLEAR,
-            0.0,
-            0.0,
+            UiText {
+                rect: [input[0] + 12.0, input[1], input[2] - 24.0, input[3]],
+                text: typed.input.clone(),
+                color: colors.primary,
+                size: 14.0,
+                caret: true,
+                ..Default::default()
+            },
         );
         text(
             scene,

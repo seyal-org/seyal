@@ -504,6 +504,8 @@ impl App {
         let button = self.confirm_layout().and_then(|l| l.button_at(point));
         if let (Some(button), Some(c)) = (button, self.confirm.as_mut())
             && c.focus != button
+            // A disabled button is never given the focus.
+            && (button == 0 || c.accept_enabled())
         {
             c.focus = button;
             self.force_dirty = true;

@@ -37,25 +37,9 @@ pub(crate) fn kind(entry: Option<&Value>) -> Kind {
     }
 }
 
-/// Text from outside, safe to show on a card: control characters become spaces and the
-/// characters that reorder or hide text (bidirectional controls, zero-width and format marks)
-/// are removed, so a folder name cannot make the card say something else.
+/// Text from outside, safe to show on a card (see `text_safe`).
 pub(crate) fn clean(text: &str) -> String {
-    text.chars()
-        .filter(|c| {
-            !matches!(
-                *c,
-                '\u{200B}'..='\u{200F}'
-                    | '\u{202A}'..='\u{202E}'
-                    | '\u{2060}'..='\u{2064}'
-                    | '\u{2066}'..='\u{2069}'
-                    | '\u{FEFF}'
-                    | '\u{061C}'
-                    | '\u{180E}'
-            )
-        })
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect()
+    super::text_safe::clean(text)
 }
 
 /// The value Core wants for `confirm`, read from the parameter's declared type in the typed
@@ -85,6 +69,25 @@ pub(crate) fn confirm_value(entry: Option<&Value>) -> Value {
         }
         _ => json!(true),
     }
+}
+
+/// The values Core declares for an array parameter written `[a|b|c]` in its schema (empty when
+/// it declares none): the one place the kinds of stored data come from.
+pub(crate) fn declared_kinds(entry: Option<&Value>, param: &str) -> Vec<String> {
+    entry
+        .and_then(|e| e["inputs"].as_array())
+        .and_then(|inputs| inputs.iter().find(|a| a["name"] == param))
+        .and_then(|a| a["type"].as_str())
+        .map(|t| {
+            t.trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .split('|')
+                .map(|k| k.trim().to_owned())
+                .filter(|k| !k.is_empty() && k != "string")
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// `privacy.delete` -> ("Delete", "privacy"); `pane.timeline_clear` -> ("Clear", "pane timeline").
@@ -168,7 +171,7 @@ pub(crate) fn generic(action: &str, params: &Value, entry: Option<&Value>) -> Co
     let description = entry.and_then(|e| e["description"].as_str()).unwrap_or("");
     let value = confirm_value(entry);
     if action == "privacy.delete" {
-        return delete_data(params, value);
+        return delete_data(params, value, entry);
     }
     let mut title = title(action);
     let (verb, object) = verb_object(action);
@@ -221,13 +224,17 @@ fn data_label(what: &str) -> String {
 }
 
 /// Deleting stored data: the person types the word Core asks for.
-fn delete_data(params: &Value, value: Value) -> Confirm {
-    let what: Vec<String> = params["what"]
+fn delete_data(params: &Value, value: Value, entry: Option<&Value>) -> Confirm {
+    // Listed in the order Core declares its kinds; one it does not declare goes last, still shown.
+    let declared = declared_kinds(entry, "what");
+    let mut kinds: Vec<&str> = params["what"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|w| w.as_str().map(data_label))
+        .filter_map(Value::as_str)
         .collect();
+    kinds.sort_by_key(|k| declared.iter().position(|d| d == k).unwrap_or(usize::MAX));
+    let what: Vec<String> = kinds.into_iter().map(data_label).collect();
     let word = value.as_str().unwrap_or("delete").to_owned();
     let count = what.len();
     let button = format!(
@@ -258,7 +265,7 @@ fn delete_data(params: &Value, value: Value) -> Confirm {
 /// Removing a worktree whose checkout has changes that exist nowhere else. `changes` is Core's
 /// own `git status --porcelain` text from the refusal, one change per line.
 pub(crate) fn remove_worktree(params: &Value, changes: &str) -> Confirm {
-    let name = params["name"].as_str().unwrap_or("worktree").to_owned();
+    let name = clean(params["name"].as_str().unwrap_or("worktree"));
     let lines: Vec<&str> = changes.lines().filter(|l| !l.trim().is_empty()).collect();
     let mut forced = params.clone();
     forced["force"] = json!(true);
@@ -301,7 +308,7 @@ fn changed_lines(lines: &[&str]) -> String {
     let mut out: Vec<String> = lines
         .iter()
         .take(SHOWN)
-        .map(|l| (*l).trim_end().to_owned())
+        .map(|l| clean(l.trim_end()))
         .collect();
     if lines.len() > SHOWN {
         out.push(format!("and {} more", lines.len() - SHOWN));

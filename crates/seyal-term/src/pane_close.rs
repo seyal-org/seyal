@@ -45,6 +45,22 @@ pub(crate) struct Facts {
 }
 
 impl Facts {
+    /// Every name and program that came from outside, made safe to show (see `text_safe`).
+    /// The ids stay as they are: they are only ever sent back to Core.
+    fn sanitized(&self) -> Self {
+        let clean = super::text_safe::clean;
+        let mut f = self.clone();
+        f.name = clean(&f.name);
+        f.program = f.program.as_deref().map(clean);
+        f.waiting_agent = f.waiting_agent.as_deref().map(clean);
+        f.other_panes = f.other_panes.iter().map(|n| clean(n)).collect();
+        f.tab_name = clean(&f.tab_name);
+        f.workspace_name = clean(&f.workspace_name);
+        f.other_workspaces = f.other_workspaces.iter().map(|n| clean(n)).collect();
+        f.cwd = f.cwd.as_deref().map(clean);
+        f
+    }
+
     fn running(&self) -> bool {
         self.program.is_some() || self.waiting_agent.is_some()
     }
@@ -114,7 +130,7 @@ pub(crate) struct Strip {
 /// folder), else its own title, else "Shell".
 pub(crate) fn pane_name(cwd: Option<&str>, pane: Option<&Value>) -> String {
     // A folder or title can carry characters that reorder or hide text; none reach the strip.
-    super::confirm_generic::clean(&raw_pane_name(cwd, pane))
+    super::text_safe::clean(&raw_pane_name(cwd, pane))
 }
 
 fn raw_pane_name(cwd: Option<&str>, pane: Option<&Value>) -> String {
@@ -174,7 +190,8 @@ fn closed_toast(f: &Facts) -> Toast {
 
 /// Decides whether to close now or ask, and builds the words. `confirm_pane` is the setting that
 /// turns the strip off for a pane running a program (the link in the strip leads to it).
-pub(crate) fn plan(f: &Facts, confirm_pane: bool) -> Plan {
+pub(crate) fn plan(facts: &Facts, confirm_pane: bool) -> Plan {
+    let f = &facts.sanitized();
     let params =
         json!({"pane": f.pane, "confirm": true, "close_empty_workspace": f.closes_workspace});
     let ask = f.closes_workspace || (f.running() && (confirm_pane || f.waiting_agent.is_some()));

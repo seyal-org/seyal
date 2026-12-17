@@ -55,14 +55,7 @@ pub(super) enum NavigationTarget {
 /// bidirectional, zero-width and other format characters become their code point `<U+XXXX>` (the
 /// convention of the approval popover), and the length is bounded.
 pub(super) fn safe_text(text: &str, max_chars: usize) -> String {
-    fn risky(c: char) -> bool {
-        c.is_control()
-            || matches!(c,
-                '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}'
-                | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-                | '\u{2060}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}'
-                | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e0fff}')
-    }
+    let risky = super::text_safe::risky;
     // Plain text of an allowed length (the usual case) is one scan and one copy.
     if text.len() <= max_chars && !text.chars().any(risky) {
         return text.to_owned();
@@ -581,7 +574,11 @@ pub(super) fn accessibility_tree(
                 (accept_id, accept),
             ]);
             children.push(dialog_id);
-            focus = if card.focus == 0 {
+            let typing = card.rich.as_ref().is_some_and(|r| r.typed.is_some());
+            focus = if typing && !card.accept_enabled() {
+                // Keys go to the word field until the word matches.
+                NodeId::from(A11Y_CONFIRM_BODY + 101)
+            } else if card.focus == 0 {
                 cancel_id
             } else {
                 accept_id

@@ -139,6 +139,8 @@ mod snapshot;
 mod snapshot_cli;
 #[path = "tabstrip.rs"]
 mod tabstrip;
+#[path = "text_safe.rs"]
+mod text_safe;
 #[cfg(test)]
 #[path = "app/ui_tests.rs"]
 mod ui_tests;

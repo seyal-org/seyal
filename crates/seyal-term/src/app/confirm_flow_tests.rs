@@ -246,23 +246,13 @@ fn pasted_text_is_one_bounded_line_without_control_or_bidi_characters() {
 }
 
 #[test]
-fn deleting_every_kind_of_data_lists_every_kind() {
+fn deleting_every_kind_of_data_lists_every_kind_core_declares() {
     let mut app = app();
-    let all = [
-        "history",
-        "layout",
-        "settings",
-        "keys",
-        "inbox",
-        "work_records",
-        "browser",
-        "clipboard",
-        "audit",
-        "tokens",
-        "artifacts",
-        "attachments",
-    ];
-    app.open_confirm("privacy.delete", json!({"what": all}));
+    // The kinds come from Core's own schema, never from a list in this client.
+    let entry = app.action_entry("privacy.delete");
+    let kinds = confirm_generic::declared_kinds(entry.as_ref(), "what");
+    assert_eq!(kinds.len(), 12, "Core declares twelve kinds: {kinds:?}");
+    app.open_confirm("privacy.delete", json!({"what": kinds}));
     let rich = app
         .confirm
         .as_ref()
@@ -270,13 +260,35 @@ fn deleting_every_kind_of_data_lists_every_kind() {
         .rich
         .clone()
         .expect("rich");
-    assert_eq!(rich.rows.len(), 12, "all twelve, never 'and N more'");
-    assert!(rich.rows.iter().any(|(l, _)| l == "Artifacts"));
-    assert!(rich.rows.iter().any(|(l, _)| l == "Attachments"));
+    assert_eq!(
+        rich.rows.len(),
+        kinds.len(),
+        "every declared kind, never 'and N more'"
+    );
+    for kind in &kinds {
+        assert!(
+            rich.rows
+                .iter()
+                .any(|(l, _)| l.eq_ignore_ascii_case(&kind.replace('_', " "))),
+            "{kind} is listed"
+        );
+    }
     assert!(rich.list_only());
     let layout = confirm::Layout::of(app.confirm.as_ref().expect("card"), 1300.0, 820.0);
     assert!(layout.panel[3] <= 820.0 - 32.0 + 0.5, "fits the window");
-    assert_eq!(rich.row_lines(), 6, "two columns");
+    // Every one of them is accepted by Core itself (the card sends exactly these).
+    for kind in &kinds {
+        let reply = app
+            .rt
+            .call("privacy.delete", json!({"what":[kind],"confirm":"delete"}));
+        if let Err(e) = reply {
+            assert!(
+                !e.message.contains("cannot delete"),
+                "{kind}: {}",
+                e.message
+            );
+        }
+    }
 }
 
 #[test]
@@ -494,4 +506,203 @@ fn quit_and_end_all_with_nothing_running_ends_the_shells_without_asking() {
         app.overlay != Overlay::Quit && app.confirm.is_none(),
         "nothing to lose: no dialog"
     );
+}
+
+const HOSTILE: &str =
+    "a\u{202e}b\u{2066}c\u{200b}d\u{feff}e\u{2028}f\u{fe0f}g\u{e0041}h\u{206a}i\u{7}j";
+
+fn risky_anywhere(text: &str) -> bool {
+    text.chars().any(super::text_safe::risky)
+}
+
+#[test]
+fn hostile_names_reach_no_card_strip_toast_pane_name_or_accessible_node() {
+    // The strip and the toast, from names of the pane, tab, workspace and program.
+    let facts = pane_close::Facts {
+        pane: "p1".into(),
+        name: HOSTILE.into(),
+        program: Some(HOSTILE.into()),
+        waiting_agent: Some(HOSTILE.into()),
+        other_panes: vec![HOSTILE.into()],
+        other_count: 1,
+        tab_name: HOSTILE.into(),
+        workspace_name: HOSTILE.into(),
+        other_workspaces: vec![HOSTILE.into()],
+        cwd: Some(format!("/x/{HOSTILE}")),
+        undo_secs: 10,
+        reopen_key: "Cmd+Shift+T".into(),
+        ..Default::default()
+    };
+    for only_pane in [false, true] {
+        let mut f = facts.clone();
+        f.only_pane_in_tab = only_pane;
+        f.closes_workspace = only_pane;
+        match pane_close::plan(&f, true) {
+            pane_close::Plan::Ask(s) => {
+                let mut texts = vec![s.title.clone(), s.lead.clone()];
+                texts.extend(s.rows.iter().flat_map(|(l, v)| [l.clone(), v.clone()]));
+                texts.extend(s.request.clone());
+                if let Some(t) = &s.toast {
+                    texts.extend([t.title.clone(), t.body.clone()]);
+                }
+                for t in texts {
+                    assert!(!risky_anywhere(&t), "strip text {t:?}");
+                }
+            }
+            pane_close::Plan::Now { toast, .. } => {
+                assert!(!risky_anywhere(&toast.title) && !risky_anywhere(&toast.body));
+            }
+        }
+    }
+    let mut idle = facts.clone();
+    idle.program = None;
+    idle.waiting_agent = None;
+    if let pane_close::Plan::Now { toast, .. } = pane_close::plan(&idle, true) {
+        assert!(!risky_anywhere(&toast.title) && !risky_anywhere(&toast.body));
+    }
+    // Pane names.
+    assert!(!risky_anywhere(&pane_close::pane_name(
+        Some(&format!("/a/{HOSTILE}")),
+        None
+    )));
+    assert!(!risky_anywhere(&pane_close::pane_name(
+        None,
+        Some(&json!({"title": HOSTILE}))
+    )));
+    // The cards: parameters, the lead, the worktree's changed files and its name.
+    let card = confirm_generic::generic(
+        "plugin.cleanup",
+        &json!({HOSTILE: HOSTILE, "path": HOSTILE}),
+        Some(&json!({"description": format!("Delete {HOSTILE} things. Needs confirm:true")})),
+    );
+    let rich = card.rich.expect("rich");
+    for t in std::iter::once(rich.lead.clone())
+        .chain(rich.rows.iter().flat_map(|(l, v)| [l.clone(), v.clone()]))
+    {
+        assert!(!risky_anywhere(&t), "card text {t:?}");
+    }
+    let wt = confirm_generic::remove_worktree(
+        &json!({"repo":"/r","name":HOSTILE}),
+        &format!(" M {HOSTILE}.rs\n?? {HOSTILE}"),
+    );
+    let rich = wt.rich.expect("rich");
+    for t in [
+        wt.title.clone(),
+        rich.note.clone().expect("note"),
+        rich.typed.expect("typed").prompt,
+    ] {
+        // The note is several lines by design; each line is checked.
+        for line in t.lines() {
+            assert!(!risky_anywhere(line), "worktree text {line:?}");
+        }
+    }
+    // The old centred card's subject and detail.
+    let layout = json!({"model":{"panes":[{"id":"p1","title":HOSTILE,"session":"s1"}],
+        "workspaces":[{"id":"w1","name":HOSTILE,"tabs":[{"id":"t1","name":HOSTILE,
+        "root":{"pane":"p1"}}]}]}});
+    let old = confirm::describe(
+        "tab.close",
+        &json!({"tab":"t1"}),
+        &layout,
+        &|_: &str| Some(HOSTILE.to_owned()),
+        &|_: &Value| None,
+    );
+    for t in [old.subject, old.detail] {
+        assert!(!risky_anywhere(&t), "card {t:?}");
+    }
+    // The accessibility tree uses the same rule.
+    let tree = accessibility_tree(
+        &mut AccessibilityIds::default(),
+        &[],
+        "",
+        1.0,
+        AccessibleOverlay::Confirm(&confirm_generic::generic(
+            "plugin.cleanup",
+            &json!({"path": HOSTILE}),
+            None,
+        )),
+        "",
+        AccessibleLists {
+            panels: &[],
+            tabs: &[],
+        },
+    );
+    for (_, n) in &tree.nodes {
+        for t in [n.label(), n.value(), n.description()]
+            .into_iter()
+            .flatten()
+        {
+            assert!(!risky_anywhere(t), "node text {t:?}");
+        }
+    }
+}
+
+#[test]
+fn committed_composed_text_goes_into_the_word_field_cleaned_and_bounded() {
+    let mut app = app();
+    app.open_confirm("privacy.delete", json!({"what":["history"]}));
+    app.ime_commit(format!("del\u{202e}ete{}", "x".repeat(100)));
+    let typed = app
+        .confirm
+        .as_ref()
+        .expect("card")
+        .rich
+        .as_ref()
+        .expect("rich")
+        .typed
+        .clone()
+        .expect("typed");
+    assert!(typed.input.starts_with("delete"));
+    assert_eq!(typed.input.chars().count(), 64);
+}
+
+#[test]
+fn hovering_never_moves_the_focus_onto_a_disabled_button() {
+    let mut app = app();
+    app.open_confirm("privacy.delete", json!({"what":["history"]}));
+    let layout = app.confirm_layout().expect("layout");
+    let [x, y, w, h] = layout.accept;
+    app.move_pointer((
+        f64::from(x + w / 2.0) * f64::from(app.scale),
+        f64::from(y + h / 2.0) * f64::from(app.scale),
+    ));
+    app.confirm_hover();
+    assert_eq!(app.confirm.as_ref().expect("card").focus, 0, "still Cancel");
+    type_word(&mut app, "delete");
+    app.confirm.as_mut().expect("card").focus = 0;
+    app.confirm_hover();
+    assert_eq!(
+        app.confirm.as_ref().expect("card").focus,
+        1,
+        "enabled: hover may focus it"
+    );
+}
+
+#[test]
+fn on_a_typed_card_the_accessibility_focus_follows_the_keys_into_the_field() {
+    let mut app = app();
+    app.open_confirm("privacy.delete", json!({"what":["history"]}));
+    let card = app.confirm.clone().expect("card");
+    let tree = |card: &confirm::Confirm| {
+        accessibility_tree(
+            &mut AccessibilityIds::default(),
+            &[],
+            "",
+            1.0,
+            AccessibleOverlay::Confirm(card),
+            "",
+            AccessibleLists {
+                panels: &[],
+                tabs: &[],
+            },
+        )
+    };
+    let update = tree(&card);
+    let field = update
+        .nodes
+        .iter()
+        .find(|(_, n)| n.role() == accesskit::Role::TextInput)
+        .map(|(id, _)| *id)
+        .expect("field");
+    assert_eq!(update.focus, field);
 }

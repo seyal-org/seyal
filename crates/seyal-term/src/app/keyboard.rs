@@ -1171,6 +1171,13 @@ impl App {
         }
         if self.settings_open() {
             self.settings_text(&t);
+        } else if self.overlay == Overlay::Confirm {
+            // Committed composed text goes into the typed word, cleaned and bounded.
+            if let Some(card) = self.confirm.as_mut() {
+                card.type_text(&t);
+            }
+            self.force_dirty = true;
+            self.sync();
         } else if self.overlay == Overlay::Find {
             if let Some(find) = &mut self.find
                 && find.query.chars().count() < 256

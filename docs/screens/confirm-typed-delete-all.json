@@ -31,16 +31,16 @@
    "action": "privacy.delete",
    "params": {
     "what": [
-     "history",
-     "layout",
      "settings",
-     "keys",
-     "inbox",
-     "work_records",
-     "browser",
-     "clipboard",
-     "audit",
+     "layout",
+     "jobs",
+     "history",
+     "timeline",
      "tokens",
+     "keybindings",
+     "work_records",
+     "receipts",
+     "tasks",
      "artifacts",
      "attachments"
     ]
