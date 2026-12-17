@@ -43,6 +43,10 @@ const CONSENT_KEYS: [&str; 10] = [
     "timeline.max_age_mins",
 ];
 
+pub(crate) fn is_consent_key(key: &str) -> bool {
+    CONSENT_KEYS.contains(&key)
+}
+
 /// Refuses a consent key to a caller without `approve`.
 pub(crate) fn require_consent(key: &str) -> Result<(), crate::proto::ErrorBody> {
     if CONSENT_KEYS.contains(&key) && !crate::access::current().has("approve") {
@@ -956,6 +960,9 @@ impl Settings {
 struct Key {
     key: String,
     client: Option<String>,
+    /// Adds the row's `presentation` object.
+    #[serde(default)]
+    presentation: bool,
 }
 #[derive(Deserialize)]
 struct Set {
@@ -968,11 +975,22 @@ struct Set {
 #[derive(Deserialize, Default)]
 struct Query {
     query: Option<String>,
+    /// Matches the key's first part (`ui`, `term`, `timeline`), not `presentation.section`, which
+    /// is the window's section.
     section: Option<String>,
     scope: Option<String>,
     #[serde(default)]
     changed: bool,
     client: Option<String>,
+    /// Adds each row's `presentation` object (the window's section, label, help and control).
+    #[serde(default)]
+    presentation: bool,
+    #[serde(default)]
+    /// Skip this many matching rows, then return at most `limit`. There is no total or cursor:
+    /// a page shorter than `limit` is the last. Not needed for size (the whole presented list is
+    /// about 75 KB, well inside a listing reply).
+    offset: usize,
+    limit: Option<usize>,
 }
 #[derive(Deserialize, Default)]
 struct Reset {
@@ -991,13 +1009,17 @@ fn client_ok(c: &str) -> bool {
     !c.is_empty() && c.len() <= 64 && !c.chars().any(char::is_control)
 }
 
-fn row(d: &Def, s: &Settings, client: Option<&str>) -> Value {
+fn row(d: &Def, s: &Settings, client: Option<&str>, presentation: bool) -> Value {
     let (value, source) = s.get_for(d.key, client).unwrap_or((json!(null), "default"));
     let section = d.key.split('.').next().unwrap_or("");
-    json!({"key": d.key, "value": value, "default": (d.default)(), "description": d.description,
+    let mut v = json!({"key": d.key, "value": value, "default": (d.default)(), "description": d.description,
         "section": section, "scope": scope_of(d.key), "source": source, "portable": scope_of(d.key) == "client",
         "changed": value != (d.default)(), "deep_link": format!("settings:{}", d.key),
-        "type": match d.kind { Kind::Bool => json!("bool"), Kind::Int(a, b) => json!({"int": [a, b]}), Kind::Text | Kind::Color | Kind::ColorPalette => json!("text"), Kind::Choice(c) => json!({"choice": c}) }})
+        "type": match d.kind { Kind::Bool => json!("bool"), Kind::Int(a, b) => json!({"int": [a, b]}), Kind::Text | Kind::Color | Kind::ColorPalette => json!("text"), Kind::Choice(c) => json!({"choice": c}) }});
+    if presentation {
+        v["presentation"] = crate::settings_meta::presentation(d);
+    }
+    v
 }
 
 fn self_get(st: &Settings, key: &str) -> Value {
@@ -1057,17 +1079,35 @@ impl Runtime {
                     .filter(|d| q.scope.as_deref().is_none_or(|x| scope_of(d.key) == x))
                     .filter_map(|d| {
                         let query = q.query.as_deref().unwrap_or("");
-                        let rank = crate::schema::rank(d.key, query).or_else(|| {
-                            crate::schema::rank(d.description, query).map(|r| r + 20)
-                        })?;
-                        let v = row(d, &s, q.client.as_deref());
+                        let (label, help) = crate::settings_meta::search_text(d);
+                        // Free text matches only as words or substrings: a loose
+                        // letters-in-order match on a long sentence finds almost everything.
+                        // Colour and color are one word, as are their derived forms.
+                        let fold = |s: &str| s.to_lowercase().replace("colour", "color");
+                        let query = fold(query);
+                        let strict = |text: &str, bonus: usize| {
+                            crate::schema::rank(&fold(text), &query)
+                                .filter(|r| *r < 1000)
+                                .map(|r| r + bonus)
+                        };
+                        let rank = strict(d.key, 0)
+                            .or_else(|| strict(&label, 5))
+                            .or_else(|| strict(help, 20))
+                            .or_else(|| strict(d.description, 20))?;
+                        let v = row(d, &s, q.client.as_deref(), q.presentation);
                         (!q.changed || v["changed"] == true).then_some((rank, v))
                     })
                     .collect();
                 if q.query.is_some() {
                     rows.sort_by_key(|r| r.0);
                 }
-                Ok(json!(rows.into_iter().map(|r| r.1).collect::<Vec<_>>()))
+                Ok(json!(
+                    rows.into_iter()
+                        .map(|r| r.1)
+                        .skip(q.offset)
+                        .take(q.limit.unwrap_or(usize::MAX))
+                        .collect::<Vec<_>>()
+                ))
             }
             "font.resolve" => {
                 // One answer for "which font does the terminal use": the user's own setting wins,
@@ -1115,7 +1155,7 @@ impl Runtime {
                     .iter()
                     .find(|d| d.key == a.key)
                     .ok_or_else(|| err("not_found", format!("no setting {}", a.key)))?;
-                let mut v = row(d, &s, a.client.as_deref());
+                let mut v = row(d, &s, a.client.as_deref(), a.presentation);
                 v["key"] = json!(a.key);
                 Ok(v)
             }
