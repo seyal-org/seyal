@@ -252,6 +252,12 @@ pub const DEFS: &[Def] = &[
         description: "Pane state signals: classic shows only the header status, quiet also marks panes that need you or failed, full adds a ring and motion while the window is visible and focused",
     },
     Def {
+        key: "ui.toasts",
+        kind: Kind::Choice(&["all", "important", "off"]),
+        default: || json!("important"),
+        description: "Pop-up notices: important shows only errors and questions that need a person, all also shows short confirmations, off shows none and keeps everything in the notification centre with a count (approvals and questions are never lost)",
+    },
+    Def {
         key: "ui.pane_padding",
         kind: Kind::Int(0, 24),
         default: || json!(10),
