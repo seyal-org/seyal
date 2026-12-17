@@ -164,7 +164,7 @@ impl Notices {
 /// action name and code go in the detail, never in the headline.
 pub(super) fn failure(action: &str, code: &str, message: &str) -> (String, Option<String>) {
     let message = message.trim();
-    let mut text: String = message.chars().filter(|c| !c.is_control()).collect();
+    let mut text = crate::app::text_safe::clean(message);
     if let Some(first) = text.get(..1) {
         let upper = first.to_uppercase();
         text.replace_range(..1, &upper);
