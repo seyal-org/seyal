@@ -105,6 +105,11 @@ no pane is in those states. It is off, leaving the static marks, when `term.redu
 header status is a ring with a glyph (a dot for working, a solid disc for running) and the status word,
 which is dropped in very small panes, so no state is colour alone, and the focused pane has a brighter neutral
 outline of the same single width.
+`ui.status_item` (default `true`, macOS) shows the Seyal icon in the menu bar: the agents that need you with a
+count, the agents with their workspace and state, the newest notices and the notification centre's actions, Keep
+Mac Awake, New Workspace, Open Seyal, Settings and Quit. It is redrawn only when its content changes (from the
+state events the window already receives; there is no timer) and lives in the window's process, so it is gone
+once the window has closed. Agent, workspace and notice text passes `text_safe` before it reaches the menu.
 `ui.toasts` controls pop-up notices: `important` (default) pops up only errors and questions that need a
 person, `all` also shows short confirmations that fade after a few seconds, and `off` shows no pop-up, takes no
 focus and makes no sound, keeping every notice in the notification centre with a count. Errors and questions

@@ -1,0 +1,28 @@
+# Menu bar: manual checks (macOS)
+
+Menus cannot be clicked by automation here (System Events is refused), so the model is unit-tested
+(`crates/seyal-term/src/menu_model.rs`) and these checks are done by hand on a real window, with a throwaway
+`SEYAL_STATE_DIR` and `HOME` if you do not want to touch your own state.
+
+1. Menu bar reads Seyal, File, Edit, View, Notifications, History, Window, Help. Seyal holds About, Settings…,
+   Keep Mac Awake, Services, Hide, Hide Others, Show All, Quit. No item shows a shortcut except the system's own.
+2. Seyal > Settings… opens the Settings sheet. The palette's Settings… does the same.
+3. File: New Workspace and New Tab create them; Split Pane Right/Down split; Command Palette… opens the palette;
+   Go to Workspace… opens it filtered to workspaces; Close Pane/Tab/Other Tabs/Workspace ask as their keys do; Close
+   Window behaves like the red button (asks only when something runs).
+4. Edit: select text, Edit > Copy, then Paste into the pane. With no pane focused both are grey. Find… opens find.
+5. View: Toggle Sidebar, Show Changed Files, Show Folder, Background Activity, tab and pane navigation, Bigger/Smaller/
+   Actual Text Size, Toggle Full Screen.
+6. Notifications: items grey out with nothing to show; Show Notifications opens the centre; Mark All as Read and
+   Clear All Notices follow the counts.
+7. History > Reopen Closed Pane after closing an idle pane.
+8. Window: Minimize, Zoom, Bring All to Front, window list. Help: three links open in the default browser.
+9. Menu-bar icon (Settings > Agents > Show Seyal in the menu bar, on by default): the icon appears with a glyph that
+   reads in light and dark menu bars. Start an agent that needs you: a number appears beside the icon and the menu
+   header says "1 needs you". Minimize the window, choose the agent in the icon's menu: the window returns on that
+   pane. Open Seyal raises the window. Turn the setting off: the icon disappears at once.
+10. Keep Mac Awake: choose it in the Seyal menu or the icon (checkmark appears in both). In a terminal run
+    `pmset -g assertions | grep -i caffeinate`: a `caffeinate` assertion (PreventUserIdleSystemSleep) is listed. Choose
+    it again: the line is gone. Toggle with `seyalctl power.keep_awake '{"on":true}'`: both checkmarks follow.
+    Quit Seyal's service: no assertion remains.
+11. Quit Seyal from the menu or the icon ends the window's process; the service keeps running (as Dock > Quit).

@@ -45,3 +45,5 @@ For scripts and headless clients, `attention.list` shows blocked agents and pend
 Press **Cmd+Option+0** to open background activity, changes, and review views. Use the arrow keys to switch views. From Changes, press **Enter** to open the diff. Use the pane and repository output to verify a completed task before relying on its results.
 
 See [how agent status works](/agents/).
+
+On macOS the **Notifications** menu and the menu-bar icon reach the same list; see [Menu bar](/terminal/menu-bar/).

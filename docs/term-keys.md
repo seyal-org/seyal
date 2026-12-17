@@ -59,6 +59,15 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 - Dropping files on the window types their shell-quoted paths into the pane under the pointer (the focused pane when none is); nothing is ever submitted. The pane under the dragged files is outlined while they hover; macOS sends no pointer events during a drag, so the window reads the pointer position itself.
 - Drag a divider to resize; double-click a pane header to zoom.
 
+## Menu bar (macOS)
+
+The menu bar (Seyal, File, Edit, View, Notifications, History, Window, Help) runs the same commands the keys run, and
+shows no shortcut on any item. Reason: an AppKit key equivalent can only be shown by registering it, and a registered
+one is handled by the menu before the window sees the key, which would either steal a chord the terminal or the
+keymap uses or fire a command twice. The keymap (`[keys]`, `keys.bind`) therefore stays the only thing that reacts to
+keys; a later change will show the user's own bindings in the menus. The system items keep their standard chords
+(⌘H, ⌥⌘H, ⌘M); Cmd+Q is released from Quit as before. ⌘W closes the pane, so **Close Window** has no key.
+
 ## Settings window
 
 On macOS, **Seyal > Settings…** in the app menu and the **Settings…** palette entry open the Settings sheet (elsewhere only the palette entry does; there is no icon in the top bar). It lists every Core setting
