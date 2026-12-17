@@ -65,8 +65,10 @@ The menu bar (Seyal, File, Edit, View, Notifications, History, Window, Help) run
 shows no shortcut on any item. Reason: an AppKit key equivalent can only be shown by registering it, and a registered
 one is handled by the menu before the window sees the key, which would either steal a chord the terminal or the
 keymap uses or fire a command twice. The keymap (`[keys]`, `keys.bind`) therefore stays the only thing that reacts to
-keys; a later change will show the user's own bindings in the menus. The system items keep their standard chords
-(⌘H, ⌥⌘H, ⌘M); Cmd+Q is released from Quit as before. ⌘W closes the pane, so **Close Window** has no key.
+keys; a later change will show the user's own bindings in the menus. At start-up Seyal takes the key
+equivalent off every item of the main menu, the system's own included, so Hide, Hide Others, Minimize and Quit have no
+chord from the menu either (Cmd+Q is handled by the window, as before; a ⌘H or ⌘M binding of yours reaches the
+terminal or the keymap). ⌘W closes the pane, so **Close Window** has no key.
 
 ## Settings window
 

@@ -89,6 +89,9 @@ mod menu_actions;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[path = "menu_model.rs"]
 mod menu_model;
+#[cfg(all(test, target_os = "macos"))]
+#[path = "app/menu_tests.rs"]
+mod menu_tests;
 #[path = "app/mouse.rs"]
 mod mouse;
 #[cfg(test)]
@@ -1061,9 +1064,7 @@ impl App {
                 self.config_note();
             }
             #[cfg(target_os = "macos")]
-            if e["kind"] == "power.keep_awake" {
-                self.keep_awake = e["on"].as_bool();
-            }
+            self.apply_power_event(&e);
             if e["kind"] == "keys.changed" {
                 self.user_bindings = self.call("keys.list", json!({}))["bindings"]
                     .as_array()

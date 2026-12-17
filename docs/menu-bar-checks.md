@@ -5,7 +5,8 @@ Menus cannot be clicked by automation here (System Events is refused), so the mo
 `SEYAL_STATE_DIR` and `HOME` if you do not want to touch your own state.
 
 1. Menu bar reads Seyal, File, Edit, View, Notifications, History, Window, Help. Seyal holds About, Settings…,
-   Keep Mac Awake, Services, Hide, Hide Others, Show All, Quit. No item shows a shortcut except the system's own.
+   Keep Mac Awake, Services, Hide, Hide Others, Show All, Quit. No item of any menu shows a shortcut (Hide, Hide Others, Minimize and Quit included), and pressing Cmd+H or Cmd+M
+   does not hide or minimise (it reaches the terminal or your own binding).
 2. Seyal > Settings… opens the Settings sheet. The palette's Settings… does the same.
 3. File: New Workspace and New Tab create them; Split Pane Right/Down split; Command Palette… opens the palette;
    Go to Workspace… opens it filtered to workspaces; Close Pane/Tab/Other Tabs/Workspace ask as their keys do; Close
@@ -25,4 +26,9 @@ Menus cannot be clicked by automation here (System Events is refused), so the mo
     `pmset -g assertions | grep -i caffeinate`: a `caffeinate` assertion (PreventUserIdleSystemSleep) is listed. Choose
     it again: the line is gone. Toggle with `seyalctl power.keep_awake '{"on":true}'`: both checkmarks follow.
     Quit Seyal's service: no assertion remains.
-11. Quit Seyal from the menu or the icon ends the window's process; the service keeps running (as Dock > Quit).
+11. Open Seyal and agent clicks: minimise the window, then choose Open Seyal in the icon's menu: the window comes back in
+    front. Choose Seyal > Hide Seyal, then the icon's Open Seyal: the app unhides and comes forward. Do the same after
+    switching to another app.
+12. The icon queues nothing: hover and click the icon a few hundred times, then check the process memory stays flat
+    (Seyal registers a no-op icon-event handler at start-up so the library's own event queue is never used).
+13. Quit Seyal from the menu or the icon ends the window's process; the service keeps running (as Dock > Quit).

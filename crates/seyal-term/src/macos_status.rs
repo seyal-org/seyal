@@ -17,6 +17,8 @@ const GLYPH_PX: u32 = 36;
 struct Shown {
     icon: TrayIcon,
     state: StatusState,
+    /// Redraw the menu even when the state is the one shown (a checkmark flips when clicked).
+    stale: bool,
 }
 
 thread_local! {
@@ -24,18 +26,29 @@ thread_local! {
     static ICON: RefCell<Option<Shown>> = const { RefCell::new(None) };
 }
 
-/// Shows the icon with this state, or removes it (`on == false`). A state equal to the one shown
+/// Removes the icon. Nothing is built or compared while it is off.
+pub(crate) fn remove() {
+    ICON.with(|cell| *cell.borrow_mut() = None);
+}
+
+/// Makes the next `update` rebuild the menu whatever the state says.
+pub(crate) fn invalidate() {
+    ICON.with(|cell| {
+        if let Some(shown) = cell.borrow_mut().as_mut() {
+            shown.stale = true;
+        }
+    });
+}
+
+/// Shows the icon with this state. A state equal to the one shown
 /// changes nothing. Main thread only.
-pub(crate) fn update(on: bool, state: &StatusState) {
+pub(crate) fn update(state: &StatusState) {
     ICON.with(|cell| {
         let mut cell = cell.borrow_mut();
-        if !on {
-            *cell = None;
-            return;
-        }
         match cell.as_mut() {
-            Some(shown) if shown.state == *state => {}
+            Some(shown) if shown.state == *state && !shown.stale => {}
             Some(shown) => {
+                shown.stale = false;
                 shown.icon.set_menu(Some(Box::new(build_menu(state))));
                 shown.icon.set_title(Some(status_title(state)));
                 let _ = shown.icon.set_tooltip(Some(tooltip(state)));
@@ -55,6 +68,7 @@ pub(crate) fn update(on: bool, state: &StatusState) {
                     *cell = Some(Shown {
                         icon,
                         state: state.clone(),
+                        stale: false,
                     });
                 }
             }
@@ -64,7 +78,7 @@ pub(crate) fn update(on: bool, state: &StatusState) {
 
 /// The hover text of the icon.
 fn tooltip(state: &StatusState) -> String {
-    match state.needs_you() {
+    match state.needs_you {
         0 => "Seyal".to_owned(),
         n => format!("Seyal \u{2014} {n} need you"),
     }
@@ -75,7 +89,6 @@ fn build_menu(state: &StatusState) -> Menu {
     for entry in status_menu(state) {
         let built: Box<dyn IsMenuItem> = match &entry {
             StatusEntry::Separator => Box::new(PredefinedMenuItem::separator()),
-            StatusEntry::Quit => Box::new(PredefinedMenuItem::quit(Some("Quit Seyal"))),
             StatusEntry::Text(text) => Box::new(muda::MenuItem::new(text, false, None)),
             StatusEntry::Item(item) => menu_item(item).1,
         };

@@ -652,13 +652,13 @@ group = "Settings"
 visibility = "automation"
 
 ["power.keep_awake"]
-title = "Keep Mac awake"
+title = "Keep Mac Awake"
 description = "Hold off idle sleep while Seyal runs; off at every start."
 group = "Settings"
 visibility = "primary"
 
 ["power.status"]
-title = "Show Keep Mac awake"
+title = "Show Keep Mac Awake"
 description = "Show whether the Mac is being kept awake."
 group = "Settings"
 visibility = "automation"

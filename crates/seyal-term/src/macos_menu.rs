@@ -33,17 +33,16 @@ thread_local! {
     static INSTALLED: std::cell::RefCell<Option<Installed>> = const { std::cell::RefCell::new(None) };
 }
 
+/// The system's own ready-made items. Only ones muda gives no key equivalent are used (About,
+/// Services, Show All, Zoom, Bring All to Front); Hide, Hide Others, Minimize and Quit would carry
+/// a shortcut, so they are Seyal items instead (`menu_model.rs`).
 #[cfg(target_os = "macos")]
-fn system_item(system: System, name: &str) -> muda::PredefinedMenuItem {
+fn system_item(system: System) -> muda::PredefinedMenuItem {
     use muda::PredefinedMenuItem as P;
     match system {
-        System::About => P::about(Some(&format!("About {name}")), None),
+        System::About => P::about(Some("About Seyal"), None),
         System::Services => P::services(None),
-        System::Hide => P::hide(Some(&format!("Hide {name}"))),
-        System::HideOthers => P::hide_others(None),
         System::ShowAll => P::show_all(None),
-        System::Quit => P::quit(Some(&format!("Quit {name}"))),
-        System::Minimize => P::minimize(None),
         System::Zoom => P::zoom(None),
         System::BringAllToFront => P::bring_all_to_front(None),
     }
@@ -77,7 +76,6 @@ pub(crate) fn install(send: impl Fn(MenuAction) + Send + Sync + 'static) {
     if INSTALLED.with(|m| m.borrow().is_some()) {
         return;
     }
-    let name = app_name();
     let state = MenuState::default();
     let bar = Menu::new();
     let mut items: HashMap<String, Handle> = HashMap::new();
@@ -91,16 +89,11 @@ pub(crate) fn install(send: impl Fn(MenuAction) + Send + Sync + 'static) {
                     items.insert(id_of(&item.action), handle);
                     boxed
                 }
-                Entry::System(system) => Box::new(system_item(*system, &name)),
+                Entry::System(system) => Box::new(system_item(*system)),
             });
         }
         let refs: Vec<&dyn IsMenuItem> = built.iter().map(|b| b.as_ref()).collect();
-        let title = if def.role == Role::App {
-            name.as_str()
-        } else {
-            def.title
-        };
-        let Ok(submenu) = Submenu::with_items(title, true, &refs) else {
+        let Ok(submenu) = Submenu::with_items(def.title, true, &refs) else {
             continue;
         };
         if bar.append(&submenu).is_err() {
@@ -117,6 +110,9 @@ pub(crate) fn install(send: impl Fn(MenuAction) + Send + Sync + 'static) {
             send(action);
         }
     })));
+    // The icon's menu shares this handler. The icon also queues every hover and click in a global
+    // channel nobody reads; a handler takes them instead of letting that queue grow.
+    tray_icon::TrayIconEvent::set_event_handler(Some(|_event: tray_icon::TrayIconEvent| {}));
     bar.init_for_nsapp();
     INSTALLED.with(|m| {
         *m.borrow_mut() = Some(Installed {
@@ -178,48 +174,40 @@ pub(crate) fn invalidate() {
     });
 }
 
-/// The name the system menu already shows ("Quit <name>"), so the labels stay the same.
+/// Takes the key equivalent off every item of the main menu (and of its submenus, the system's
+/// Services list included), so no menu item can react to a key: the window's own keymap is the only
+/// thing that does. Returns how many items still have one afterwards (always 0; the caller checks).
 #[cfg(target_os = "macos")]
-fn app_name() -> String {
-    use objc2::{MainThreadMarker, sel};
-    use objc2_app_kit::NSApplication;
-
-    let quit_title = MainThreadMarker::new().and_then(|mtm| {
-        let menu = NSApplication::sharedApplication(mtm).mainMenu()?;
-        menu.itemArray().iter().find_map(|top| {
-            top.submenu()?.itemArray().iter().find_map(|item| {
-                (item.action() == Some(sel!(terminate:))).then(|| item.title().to_string())
-            })
-        })
-    });
-    quit_title
-        .and_then(|t| t.strip_prefix("Quit ").map(str::to_owned))
-        .unwrap_or_else(|| "Seyal".to_owned())
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn release_quit_shortcut() {
-    use objc2::{MainThreadMarker, sel};
-    use objc2_app_kit::NSApplication;
+pub(crate) fn clear_key_equivalents() -> usize {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSMenu};
     use objc2_foundation::ns_string;
 
-    let Some(mtm) = MainThreadMarker::new() else {
-        return;
-    };
-    let Some(menu) = NSApplication::sharedApplication(mtm).mainMenu() else {
-        return;
-    };
-    for top in menu.itemArray() {
-        let Some(submenu) = top.submenu() else {
-            continue;
-        };
-        for item in submenu.itemArray() {
-            if item.action() == Some(sel!(terminate:)) {
+    fn clear(menu: &NSMenu) -> usize {
+        let mut left = 0;
+        for item in menu.itemArray() {
+            if item.keyEquivalent().length() > 0 {
                 item.setKeyEquivalent(ns_string!(""));
             }
+            if item.keyEquivalent().length() > 0 {
+                left += 1;
+            }
+            if let Some(submenu) = item.submenu() {
+                left += clear(&submenu);
+            }
         }
+        left
     }
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return 0;
+    };
+    NSApplication::sharedApplication(mtm)
+        .mainMenu()
+        .map_or(0, |menu| clear(&menu))
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn release_quit_shortcut() {}
+pub(crate) fn clear_key_equivalents() -> usize {
+    0
+}

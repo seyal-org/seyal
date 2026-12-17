@@ -63,7 +63,7 @@ pub struct State {
     /// Versioned-file status of more.json (resume rules, schedules, ...).
     pub(crate) store: Mutex<crate::store_schema::StoreStatus>,
     pub(crate) d: Mutex<Data>,
-    /// Keep Mac awake: a live child, never saved (`power.rs`).
+    /// Keep Mac Awake: a live child, never saved (`power.rs`).
     pub(crate) power: crate::power::KeepAwake,
     pub(crate) live: Mutex<integ::Live>,
     pub(crate) plive: Mutex<dispatch::Live>,

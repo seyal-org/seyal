@@ -10,7 +10,8 @@ impl ApplicationHandler<UserEvent> for App {
         }
         #[cfg(target_os = "macos")]
         self.read_keep_awake();
-        macos_menu::release_quit_shortcut();
+        let left = macos_menu::clear_key_equivalents();
+        debug_assert_eq!(left, 0, "a menu item still has a key equivalent");
         if self.window.is_some() {
             return;
         }

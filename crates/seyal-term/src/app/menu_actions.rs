@@ -3,6 +3,7 @@
 
 use super::menu_model::{AgentState, MenuAction, MenuState, StatusAgent, StatusState, safe_label};
 use super::*;
+use winit::platform::macos::ActiveEventLoopExtMacOS;
 
 impl App {
     /// What the menus need to know, cheap enough to compute after every update.
@@ -14,15 +15,19 @@ impl App {
             has_pane: !self.focused.is_empty(),
             tabs: active_workspace_tabs(&self.last_layout).len(),
             workspaces,
-            blocked_agents: self
-                .agent_status
-                .values()
-                .filter(|(_, state, _)| state == "blocked")
-                .count(),
+            blocked_agents: self.blocked_agent_count(),
             notices: self.notices.len(),
             unseen_notices: self.notices.unseen(),
             keep_awake: self.keep_awake,
         }
+    }
+
+    /// Agents waiting for a person: what `attention.jump` can reach.
+    fn blocked_agent_count(&self) -> usize {
+        self.agent_status
+            .values()
+            .filter(|(_, state, _)| state == "blocked")
+            .count()
     }
 
     /// What the menu-bar icon's menu shows. Names come from outside, so each is made safe.
@@ -51,6 +56,8 @@ impl App {
             .collect();
         StatusState {
             agents,
+            needs_you: self.attention_count(),
+            blocked_agents: self.blocked_agent_count(),
             latest_notices: self
                 .notices
                 .recent()
@@ -69,11 +76,29 @@ impl App {
             return;
         }
         macos_menu::update(&self.menu_state());
-        macos_status::update(self.status_item, &self.status_state());
+        // Off, the icon costs nothing: no state is built or compared.
+        if self.status_item {
+            macos_status::update(&self.status_state());
+        } else {
+            macos_status::remove();
+        }
     }
 
     /// Runs the action of a chosen menu item.
     pub(super) fn run_menu_action(&mut self, el: &ActiveEventLoop, action: MenuAction) {
+        match action {
+            MenuAction::CloseWindow => self.window_close_requested(el),
+            MenuAction::HideApp => el.hide_application(),
+            MenuAction::HideOthers => el.hide_other_applications(),
+            MenuAction::Quit => el.exit(),
+            other => self.apply_menu_action(other),
+        }
+        self.force_dirty = true;
+        self.sync();
+    }
+
+    /// The actions that need nothing from the event loop (the rest are in `run_menu_action`).
+    pub(super) fn apply_menu_action(&mut self, action: MenuAction) {
         match action {
             MenuAction::OpenSettings => {
                 self.set_overlay(Overlay::None);
@@ -96,7 +121,6 @@ impl App {
                 let workspace = self.workspace.clone();
                 self.confirm_action("workspace.close", "workspace", &workspace);
             }
-            MenuAction::CloseWindow => self.window_close_requested(el),
             MenuAction::ShowNotifications => self.show_notifications(),
             MenuAction::MarkAllRead => self.notices.mark_all_seen(),
             MenuAction::ClearAllNotices => self.notices.clear_all(),
@@ -108,23 +132,49 @@ impl App {
                 self.action("agent.focus", json!({"agent":agent}));
             }
             MenuAction::ToggleKeepAwake => {
-                match self.rt.call("power.keep_awake", json!({})) {
+                // Core wants an explicit answer, so a repeated call cannot flip the state: ask what
+                // it is now, then ask for the opposite.
+                self.read_keep_awake();
+                let want = self.keep_awake != Some(true);
+                match self.rt.call("power.keep_awake", json!({"on": want})) {
                     Ok(v) => self.keep_awake = v["on"].as_bool(),
                     Err(e) => self.fail(&e.code, &e.message),
                 }
+                // A checkmark flips when it is clicked, whatever came of the click: draw what is true.
                 macos_menu::invalidate();
+                macos_status::invalidate();
             }
+            MenuAction::Minimize => {
+                if let Some(window) = &self.window {
+                    window.set_minimized(true);
+                }
+            }
+            MenuAction::CloseWindow
+            | MenuAction::HideApp
+            | MenuAction::HideOthers
+            | MenuAction::Quit => {}
         }
-        self.force_dirty = true;
-        self.sync();
     }
 
     /// Brings the window back from the Dock, another Space or behind other apps.
     fn raise_window(&self) {
+        use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
         if let Some(window) = &self.window {
             window.set_visible(true);
             window.set_minimized(false);
             window.focus_window();
+        }
+        // The window alone cannot bring the app forward after Hide, or from another app: unhide
+        // and activate it, all windows with it.
+        let me = NSRunningApplication::currentApplication();
+        me.unhide();
+        me.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+    }
+
+    /// A `power.keep_awake` event from Core: Keep Mac Awake was turned on or off (by anyone).
+    pub(super) fn apply_power_event(&mut self, event: &Value) {
+        if event["kind"] == "power.keep_awake" {
+            self.keep_awake = event["on"].as_bool();
         }
     }
 

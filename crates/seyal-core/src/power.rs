@@ -24,13 +24,13 @@ const CAFFEINATE: &str = "/usr/bin/caffeinate";
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "power.keep_awake",
-        description: "Keep the Mac awake (macOS only): on:true holds off idle sleep while Seyal's service runs, on:false releases it, omitted toggles. Off at every start; not saved",
+        description: "Keep the Mac awake (macOS only): on:true holds off idle sleep while Seyal's service runs, on:false releases it. `on` is required, so a repeated or scheduled call cannot flip the state. Off at every start; not saved",
         scope: "control",
-        params: "{on?: bool}",
+        params: "{on: bool}",
     },
     ActionSpec {
         name: "power.status",
-        description: "Whether Keep Mac awake is on, and whether this platform supports it",
+        description: "Whether Keep Mac Awake is on, and whether this platform supports it",
         scope: "read",
         params: "{}",
     },
@@ -87,14 +87,13 @@ impl KeepAwake {
         running
     }
 
-    /// Turns the hold on or off (`None` toggles); returns whether it changed.
-    pub(crate) fn set(&self, on: Option<bool>) -> Result<bool, HoldError> {
+    /// Turns the hold on or off; returns whether it changed.
+    pub(crate) fn set(&self, want: bool) -> Result<bool, HoldError> {
         let Some(program) = &self.program else {
             return Err(HoldError::Unsupported);
         };
         let mut slot = self.child.locked();
         let was = Self::live(&mut slot);
-        let want = on.unwrap_or(!was);
         if want == was {
             return Ok(false);
         }
@@ -161,15 +160,13 @@ pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
 fn dispatch(k: &KeepAwake, m: &str, p: &Value) -> CallResult {
     match m {
         "power.keep_awake" => {
-            let on = match p.get("on") {
-                None | Some(Value::Null) => None,
-                Some(Value::Bool(b)) => Some(*b),
-                Some(_) => return Err(err("invalid_params", "on must be true or false")),
+            let Some(on) = p.get("on").and_then(Value::as_bool) else {
+                return Err(err("invalid_params", "on is required: true or false"));
             };
             let changed = k.set(on).map_err(|e| match e {
                 HoldError::Unsupported => err(
                     "unsupported",
-                    "Keep Mac awake is not supported on this platform",
+                    "Keep Mac Awake is not supported on this platform",
                 ),
                 HoldError::Spawn(e) => {
                     err("spawn_failed", format!("cannot start the sleep hold: {e}"))
@@ -235,7 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn on_off_and_toggle_hold_at_most_one_child() {
+    fn on_and_off_hold_at_most_one_child() {
         let d = Stand::new("sy-power-toggle");
         let k = KeepAwake::with_program(Some(d.script("hold", "exec sleep 60")));
         assert!(!k.is_on());
@@ -254,26 +251,19 @@ mod tests {
         assert!(pid(&k).is_none());
         let off2 = dispatch(&k, "power.keep_awake", &json!({"on": false})).unwrap();
         assert_eq!(off2["changed"], false);
-        // `on` omitted toggles.
-        assert_eq!(
-            dispatch(&k, "power.keep_awake", &json!({})).unwrap()["on"],
-            true
-        );
-        assert_eq!(
-            dispatch(&k, "power.status", &json!({})).unwrap()["on"],
-            true
-        );
-        assert_eq!(
-            dispatch(&k, "power.keep_awake", &json!({})).unwrap()["on"],
-            false
-        );
+        // `on` is required: there is no toggle to replay by mistake.
+        for bad in [json!({}), json!({"on": null}), json!({"on": "yes"})] {
+            let e = dispatch(&k, "power.keep_awake", &bad).unwrap_err();
+            assert_eq!(e.code, "invalid_params", "{bad}");
+        }
+        assert!(pid(&k).is_none());
     }
 
     #[test]
     fn a_child_that_exits_by_itself_is_seen_as_off() {
         let d = Stand::new("sy-power-exit");
         let k = KeepAwake::with_program(Some(d.script("quick", "exit 0")));
-        k.set(Some(true)).unwrap();
+        k.set(true).unwrap();
         let end = Instant::now() + Duration::from_secs(10);
         while k.is_on() {
             assert!(Instant::now() < end, "the stand-in never exited");
@@ -285,20 +275,20 @@ mod tests {
         );
         assert!(pid(&k).is_none(), "the exited child was reaped");
         // Turning it on again starts a fresh child.
-        assert!(k.set(Some(true)).unwrap());
+        assert!(k.set(true).unwrap());
     }
 
     #[test]
     fn stop_and_drop_kill_and_reap_the_child() {
         let d = Stand::new("sy-power-stop");
         let k = KeepAwake::with_program(Some(d.script("hold", "exec sleep 60")));
-        k.set(Some(true)).unwrap();
+        k.set(true).unwrap();
         let id = pid(&k).unwrap();
         assert!(alive(id));
         k.stop();
         assert!(!k.is_on());
         assert!(!alive(id), "stop kills and reaps the child");
-        k.set(Some(true)).unwrap();
+        k.set(true).unwrap();
         let id = pid(&k).unwrap();
         drop(k);
         assert!(!alive(id), "drop kills and reaps the child");
@@ -327,7 +317,7 @@ mod tests {
         let d = Stand::new("sy-power-event");
         let k = KeepAwake::with_program(Some(d.script("quick", "exit 0")));
         assert_eq!(k.changed(), None);
-        k.set(Some(true)).unwrap();
+        k.set(true).unwrap();
         // The stand-in may already have exited: either way the first report is on or off once.
         let first = k.changed();
         let end = Instant::now() + Duration::from_secs(10);

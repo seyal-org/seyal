@@ -54,6 +54,12 @@ pub(crate) enum MenuAction {
     ToggleKeepAwake,
     /// Shows the pane of the named agent (Core's `agent.focus`).
     JumpToAgent(String),
+    /// Hide Seyal, hide the other apps, minimise the window, quit: Seyal's own items (the system's
+    /// ready-made ones carry key equivalents), so no item of the bar can react to a key.
+    HideApp,
+    HideOthers,
+    Minimize,
+    Quit,
 }
 
 /// An item the system provides and owns (its text, behaviour and enabled state).
@@ -61,11 +67,7 @@ pub(crate) enum MenuAction {
 pub(crate) enum System {
     About,
     Services,
-    Hide,
-    HideOthers,
     ShowAll,
-    Quit,
-    Minimize,
     Zoom,
     BringAllToFront,
 }
@@ -189,11 +191,11 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
                 Separator,
                 Sys(System::Services),
                 Separator,
-                Sys(System::Hide),
-                Sys(System::HideOthers),
+                item("Hide Seyal", MenuAction::HideApp, true),
+                item("Hide Others", MenuAction::HideOthers, true),
                 Sys(System::ShowAll),
                 Separator,
-                Sys(System::Quit),
+                item("Quit Seyal", MenuAction::Quit, true),
             ],
         },
         Menu {
@@ -288,7 +290,7 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
             title: "Window",
             role: Role::Window,
             entries: vec![
-                Sys(System::Minimize),
+                item("Minimize", MenuAction::Minimize, true),
                 Sys(System::Zoom),
                 Separator,
                 Sys(System::BringAllToFront),
@@ -349,11 +351,6 @@ impl AgentState {
             Self::Idle => "idle",
         }
     }
-
-    /// The states the notification centre counts as wanting a person.
-    fn wants_you(self) -> bool {
-        matches!(self, Self::NeedsYou | Self::Failed | Self::Finished)
-    }
 }
 
 const LABEL_MAX: usize = 48;
@@ -393,6 +390,11 @@ impl StatusAgent {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct StatusState {
     pub agents: Vec<StatusAgent>,
+    /// Agents, requests and errors that want a person: the notification centre's own count.
+    pub needs_you: usize,
+    /// Agents waiting for a person (what "jump to the agent that needs you" can reach); the same
+    /// number the app menu uses to enable that item.
+    pub blocked_agents: usize,
     /// The newest notices, already safe (`safe_label`).
     pub latest_notices: Vec<String>,
     pub notices: usize,
@@ -400,16 +402,9 @@ pub(crate) struct StatusState {
     pub keep_awake: Option<bool>,
 }
 
-impl StatusState {
-    /// Agents, notices and requests that want a person (the icon's count).
-    pub(crate) fn needs_you(&self) -> usize {
-        self.agents.iter().filter(|a| a.state.wants_you()).count()
-    }
-}
-
 /// The text beside the icon: a count when something needs you, nothing otherwise.
 pub(crate) fn status_title(state: &StatusState) -> String {
-    match state.needs_you() {
+    match state.needs_you {
         0 => String::new(),
         n => n.to_string(),
     }
@@ -421,8 +416,6 @@ pub(crate) enum StatusEntry {
     Text(String),
     Item(Item),
     Separator,
-    /// The system's Quit, the same one the app menu has.
-    Quit,
 }
 
 const MAX_LISTED_AGENTS: usize = 8;
@@ -431,7 +424,7 @@ const MAX_LISTED_AGENTS: usize = 8;
 pub(crate) fn status_menu(state: &StatusState) -> Vec<StatusEntry> {
     use StatusEntry::{Separator, Text};
     let mut out = Vec::new();
-    out.push(Text(match state.needs_you() {
+    out.push(Text(match state.needs_you {
         0 => "No agents need you".to_owned(),
         1 => "1 needs you".to_owned(),
         n => format!("{n} need you"),
@@ -479,7 +472,7 @@ pub(crate) fn status_menu(state: &StatusState) -> Vec<StatusEntry> {
     out.push(plain(
         "Jump to Agent That Needs You",
         MenuAction::Command(Command::JumpToAttention),
-        state.needs_you() > 0,
+        state.blocked_agents > 0,
     ));
     out.push(plain(
         "Mark All as Read",
@@ -506,7 +499,7 @@ pub(crate) fn status_menu(state: &StatusState) -> Vec<StatusEntry> {
     out.push(Separator);
     out.push(plain("Open Seyal", MenuAction::RaiseWindow, true));
     out.push(plain("Settings\u{2026}", MenuAction::OpenSettings, true));
-    out.push(StatusEntry::Quit);
+    out.push(plain("Quit Seyal", MenuAction::Quit, true));
     out
 }
 
@@ -608,6 +601,43 @@ mod tests {
     }
 
     #[test]
+    fn no_item_of_the_bar_or_the_icon_menu_can_carry_a_key_equivalent() {
+        // muda gives these ready-made items an accelerator: Hide (Cmd+H), Hide Others, Minimize
+        // (Cmd+M), Quit (Cmd+Q), Copy, Paste, Close Window and others. The bar uses only the
+        // system items muda leaves without one (read from muda's source, `predefined.rs`
+        // `accelerator()`); everything else is a Seyal item, which is built with no accelerator
+        // (`MenuItem::with_id(.., None)`). `macos_menu::clear_key_equivalents` then walks the real
+        // menu at start-up and takes any that remain off, and a debug build asserts none is left.
+        let without_accelerator = [
+            System::About,
+            System::Services,
+            System::ShowAll,
+            System::Zoom,
+            System::BringAllToFront,
+        ];
+        for menu in model(&MenuState::default()) {
+            for entry in menu.entries {
+                if let Entry::System(system) = entry {
+                    assert!(without_accelerator.contains(&system), "{system:?}");
+                }
+            }
+        }
+        // The four that do carry one are Seyal items.
+        for title in ["Hide Seyal", "Hide Others", "Minimize", "Quit Seyal"] {
+            assert!(
+                items(&MenuState::default())
+                    .iter()
+                    .any(|i| i.title == title),
+                "{title}"
+            );
+        }
+        let icon_quit = status_menu(&StatusState::default())
+            .into_iter()
+            .any(|e| matches!(e, StatusEntry::Item(i) if i.action == MenuAction::Quit));
+        assert!(icon_quit, "the icon's Quit is a plain Seyal item");
+    }
+
+    #[test]
     fn pane_items_follow_the_focus_and_tab_items_follow_the_tab_count() {
         let none = MenuState::default();
         assert!(!enabled(&none, "Copy"));
@@ -678,6 +708,8 @@ mod tests {
             matches!(&status_menu(&none)[0], StatusEntry::Text(t) if t == "No agents need you")
         );
         let busy = StatusState {
+            needs_you: 2,
+            blocked_agents: 1,
             agents: vec![
                 agent("idle-one", AgentState::Idle),
                 agent("waits", AgentState::NeedsYou),
