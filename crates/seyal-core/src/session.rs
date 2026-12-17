@@ -421,6 +421,11 @@ impl Session {
         (child, foreground)
     }
 
+    /// Whether the child is the login shell (false for a pane started with its own command).
+    pub(crate) fn is_login_shell(&self) -> bool {
+        self.login_shell
+    }
+
     /// Records whether the child is the login shell: decided from the request's argv, before the
     /// shell integration rewrites an empty argv into a command line (bash gets `--rcfile`).
     pub(crate) fn set_login_shell(&mut self, yes: bool) {

@@ -14,6 +14,10 @@ version = 1
 # Ask before closing a workspace that has nothing running (turned off by "Don't ask again") (true or false)
 # workspace = true
 
+[quit]
+# Closing the window or quitting Seyal: ask what to do with running programs and agents, keep them running in the background, or stop everything (stop still asks while an agent is working or needs you) (one of ask, keep, stop)
+# behavior = "ask"
+
 [mux]
 # Behavior when the last tab closes (one of keep_empty, close_session)
 # last_tab_behavior = "keep_empty"

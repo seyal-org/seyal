@@ -97,6 +97,8 @@ pub const UNTARGETED: &[&str] = &[
     "attachment.list",
     "attachment.put",
     "attention.jump",
+    "notice.claim",
+    "session.running",
     "attention.list",
     "attribution.changes",
     "attribution.lease",

@@ -252,3 +252,83 @@ fn foreground_names_the_program_in_front_of_the_shell() {
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
+
+#[test]
+fn running_lists_programs_idle_shells_and_the_notice_is_claimed_once() {
+    let rt = Runtime::new();
+    let (tab, a, _b) = two_panes(&rt);
+    let all = rt.call("session.running", json!({})).unwrap();
+    let items = all["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{all}");
+    assert!(
+        items
+            .iter()
+            .all(|i| i["kind"] == "program" && i["name"] == "sleep" && i["tab"] == tab.as_str())
+    );
+    assert!(items.iter().any(|i| i["pane"] == a.as_str()));
+    assert_eq!(all["idle_shells"], 0);
+    assert_eq!(all["pending_requests"], 0);
+    assert!(
+        rt.call("session.running", json!({"x": 1})).is_err(),
+        "unknown parameters are refused"
+    );
+
+    // A login shell with nothing in front of it is an idle shell, not an item.
+    let idle = Runtime::new();
+    let ws = idle
+        .call("workspace.create", json!({"name":"idle"}))
+        .unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    idle.call("tab.create", json!({"workspace":ws})).unwrap();
+    let none = idle.call("session.running", json!({})).unwrap();
+    assert_eq!(none["items"].as_array().unwrap().len(), 0, "{none}");
+    assert_eq!(none["idle_shells"], 1);
+
+    // Without a state directory the notice is never remembered.
+    let n = |rt: &std::sync::Arc<Runtime>| rt.call("notice.claim", json!({"notice":"background"}));
+    assert_eq!(n(&rt).unwrap()["first"], true);
+    assert_eq!(n(&rt).unwrap()["first"], true);
+    assert!(rt.call("notice.claim", json!({"notice":"../x"})).is_err());
+}
+
+#[test]
+fn a_notice_is_claimed_once_across_restarts_of_the_same_state() {
+    let dir = common::unique_dir("notice-once");
+    let file = dir.join("terminal-runtime.json");
+    let claim = || {
+        let rt = Runtime::with_state(Some(file.clone()));
+        rt.call("notice.claim", json!({"notice":"background"}))
+            .unwrap()
+    };
+    assert_eq!(claim()["first"], true);
+    assert_eq!(claim()["first"], false);
+    assert!(dir.join("notices").join("background").exists());
+}
+
+#[test]
+fn quit_behavior_defaults_to_ask_and_takes_only_its_choices() {
+    let rt = Runtime::new();
+    let get = || {
+        rt.call("settings.get", json!({"key":"quit.behavior"}))
+            .unwrap()["value"]
+            .clone()
+    };
+    assert_eq!(get(), "ask");
+    for choice in ["keep", "stop", "ask"] {
+        rt.call(
+            "settings.set",
+            json!({"key":"quit.behavior","value":choice}),
+        )
+        .unwrap();
+        assert_eq!(get(), choice);
+    }
+    assert!(
+        rt.call(
+            "settings.set",
+            json!({"key":"quit.behavior","value":"always"})
+        )
+        .is_err()
+    );
+}

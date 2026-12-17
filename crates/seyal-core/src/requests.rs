@@ -96,7 +96,7 @@ pub struct Requests {
 
 impl Requests {
     /// Marks overdue requests expired and returns the ids that just changed.
-    fn expire(&mut self) -> Vec<String> {
+    pub(crate) fn expire(&mut self) -> Vec<String> {
         let now = Instant::now();
         let mut changed = Vec::new();
         for (id, r) in self.items.iter_mut() {

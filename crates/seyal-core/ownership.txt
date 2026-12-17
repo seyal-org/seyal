@@ -51,6 +51,7 @@ pane_spawn.rs workspace
 panel_api.rs workspace
 panel_api workspace
 keyactions.rs workspace
+running.rs workspace
 settings.rs workspace
 settings_meta.rs workspace
 themes.rs workspace
