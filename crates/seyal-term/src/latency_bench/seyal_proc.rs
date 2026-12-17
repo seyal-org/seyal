@@ -76,6 +76,32 @@ pub(crate) fn sha256_file(path: &Path) -> std::io::Result<String> {
         .collect())
 }
 
+/// The output-load program: a fixed line forever, started by absolute path.
+pub(crate) const FLOOD_PROGRAM: &str = "/usr/bin/yes";
+const FLOOD_ARGV: [&str; 2] = [FLOOD_PROGRAM, "seyal-latency-bench output load"];
+
+/// The pane streaming output while keys are timed.
+pub(crate) struct Flood {
+    session: String,
+}
+
+/// The focused pane of the active tab of the active workspace in a `layout.get` reply.
+pub(crate) fn typing_pane(layout: &Value) -> Option<String> {
+    let model = &layout["model"];
+    let workspace =
+        model["workspaces"].get(usize::try_from(model["active_workspace"].as_u64()?).ok()?)?;
+    let tab = workspace["tabs"].get(usize::try_from(workspace["active_tab"].as_u64()?).ok()?)?;
+    tab["focus"].as_str().map(str::to_string)
+}
+
+/// The output counter of `session` in a `session.list` reply.
+pub(crate) fn generation_of(list: &Value, session: &str) -> Option<u64> {
+    list.as_array()?
+        .iter()
+        .find(|s| s["session"].as_str() == Some(session))?["generation"]
+        .as_u64()
+}
+
 /// A running bench window.
 pub(crate) struct Bench {
     pub(crate) child: Child,
@@ -213,6 +239,58 @@ impl Bench {
             .and_then(Value::as_str)
             .map(str::to_string)
             .ok_or_else(|| std::io::Error::other("session.read had no text"))
+    }
+
+    /// Opens the output-load pane beside the typing pane and returns focus to the typing pane.
+    /// The pane runs `FLOOD_PROGRAM` by argv, so nothing is typed into the shell being timed.
+    /// Closing the window and service kills it (a session's child is killed when it is dropped).
+    pub(crate) fn start_flood(&self) -> std::io::Result<Flood> {
+        let empty = Value::Object(Default::default());
+        let typing = typing_pane(&self.ctl("layout.get", &empty)?)
+            .ok_or_else(|| std::io::Error::other("layout.get names no focused typing pane"))?;
+        let made = self.ctl(
+            "pane.new",
+            &serde_json::json!({ "argv": FLOOD_ARGV, "dir": "right" }),
+        )?;
+        let Some(session) = made.get("session").and_then(Value::as_str) else {
+            return Err(std::io::Error::other("pane.new named no session"));
+        };
+        // The new pane takes focus; every key must still go to the typing pane.
+        self.ctl("pane.focus", &serde_json::json!({ "pane": typing }))?;
+        let now = typing_pane(&self.ctl("layout.get", &empty)?);
+        if now.as_deref() != Some(typing.as_str()) {
+            return Err(std::io::Error::other(
+                "the typing pane did not get focus back after the output-load pane opened",
+            ));
+        }
+        Ok(Flood {
+            session: session.to_string(),
+        })
+    }
+
+    /// The flood session's output counter (it grows with every chunk the program writes).
+    pub(crate) fn flood_generation(&self, flood: &Flood) -> std::io::Result<u64> {
+        let list = self.ctl("session.list", &Value::Object(Default::default()))?;
+        generation_of(&list, &flood.session)
+            .ok_or_else(|| std::io::Error::other("the output-load session is gone"))
+    }
+
+    /// Whether the flood's output advances within `limit`.
+    pub(crate) fn flood_running(&self, flood: &Flood, limit: Duration) -> bool {
+        let end = Instant::now() + limit;
+        let Ok(before) = self.flood_generation(flood) else {
+            return false;
+        };
+        while Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(100));
+            if self
+                .flood_generation(flood)
+                .is_ok_and(|after| after > before)
+            {
+                return true;
+            }
+        }
+        false
     }
 
     /// Ends the window and its service and removes the private directory.
@@ -419,6 +497,33 @@ mod tests {
     fn the_prompt_is_the_last_non_empty_line() {
         assert_eq!(last_line("a\n\nsh-3.2$ \n   \n"), Some("sh-3.2$ "));
         assert_eq!(last_line("\n \n"), None);
+    }
+
+    #[test]
+    fn the_typing_pane_is_the_focus_of_the_active_tab() {
+        let layout = serde_json::json!({"model": {"active_workspace": 1, "workspaces": [
+            {"active_tab": 0, "tabs": [{"focus": "p9"}]},
+            {"active_tab": 1, "tabs": [{"focus": "p1"}, {"focus": "p2"}]}]}});
+        assert_eq!(typing_pane(&layout).as_deref(), Some("p2"));
+        assert_eq!(typing_pane(&serde_json::json!({"model": {}})), None);
+        let unfocused = serde_json::json!({"model": {"active_workspace": 0,
+            "workspaces": [{"active_tab": 0, "tabs": [{"focus": null}]}]}});
+        assert_eq!(typing_pane(&unfocused), None);
+    }
+
+    #[test]
+    fn the_flood_generation_is_read_by_session_id() {
+        let list = serde_json::json!([
+            {"session": "s1", "generation": 4}, {"session": "s2", "generation": 90}]);
+        assert_eq!(generation_of(&list, "s2"), Some(90));
+        assert_eq!(generation_of(&list, "s3"), None);
+        assert_eq!(generation_of(&serde_json::json!({}), "s1"), None);
+    }
+
+    #[test]
+    fn the_flood_is_started_by_argv_with_an_absolute_program() {
+        assert!(FLOOD_PROGRAM.starts_with('/'));
+        assert_eq!(FLOOD_ARGV[0], FLOOD_PROGRAM);
     }
 
     #[test]

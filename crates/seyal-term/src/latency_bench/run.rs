@@ -34,6 +34,23 @@ const REGION_MARGIN: usize = 8;
 /// Consecutive trials whose screen did not return to baseline before the run is abandoned.
 const MAX_UNRESTORED: usize = 3;
 const MAX_CAPTURE_ERRORS: usize = 5;
+/// How long the output-load pane gets to show advancing output (at the start and at the end).
+const FLOOD_CONFIRM: Duration = Duration::from_secs(5);
+const FLOOD_ENDED: &str = "the output-load program stopped producing output before the run ended";
+
+/// Marks a built result invalid with one more problem and withdraws its latency series.
+fn invalidate(value: &mut Value, problem: &str) {
+    value["status"] = json!("invalid");
+    if let Some(problems) = value["problems"].as_array_mut() {
+        problems.push(json!(problem));
+    }
+    for key in ["latency_ms", "floor_adjusted_ms"] {
+        value[key] = json!([]);
+    }
+    for key in ["stats", "floor_adjusted_stats"] {
+        value[key] = Value::Null;
+    }
+}
 
 fn home() -> io::Result<PathBuf> {
     std::env::var_os("HOME")
@@ -272,6 +289,17 @@ fn measure(
     bench.wait_for_content(Duration::from_secs(30))?;
     let (info, seyal_window) = wait_for_window(bench)?;
     let session = bench.first_session()?;
+    let flood = if args.output_load {
+        let flood = bench.start_flood()?;
+        if !bench.flood_running(&flood, FLOOD_CONFIRM) {
+            return Err(io::Error::other(
+                "the output-load program is not producing output; the run would not measure latency under load",
+            ));
+        }
+        Some(flood)
+    } else {
+        None
+    };
     let prompt = wait_for_prompt(bench, &session)?;
     let pid = bench.pid();
 
@@ -305,6 +333,9 @@ fn measure(
     sleep(Duration::from_millis(500));
     let verification = plan::verify_typed(&bench.screen_text(&session)?, &prompt, VERIFY_SEQUENCE);
 
+    let flood_problem = flood
+        .as_ref()
+        .and_then(|f| (!bench.flood_running(f, FLOOD_CONFIRM)).then_some(FLOOD_ENDED));
     let mut value = result::build(
         &trials,
         &calibration,
@@ -319,6 +350,9 @@ fn measure(
             seyal_trace,
         },
     );
+    if let Some(problem) = flood_problem {
+        invalidate(&mut value, problem);
+    }
     if let Some(reason) = &abort
         && let Some(problems) = value["problems"].as_array_mut()
     {
@@ -411,6 +445,11 @@ fn parameters(args: &RunArgs, sha256: &str, info: &capture::WindowInfo, region: 
         "trial_key": TRIAL_CHAR.to_string(), "erase_after_trial": true,
         "capture": "ScreenCaptureKit desktopIndependentWindow, one stream per trial, BGRA",
         "cursor_blink": false,
+        "output_load": if args.output_load {
+            json!({"enabled": true, "program": seyal_proc::FLOOD_PROGRAM, "panes": 1})
+        } else {
+            json!({"enabled": false})
+        },
     })
 }
 
@@ -418,6 +457,17 @@ fn parameters(args: &RunArgs, sha256: &str, info: &capture::WindowInfo, region: 
 mod tests {
     use super::*;
     use crate::seyal_trace::TraceSummary;
+
+    #[test]
+    fn a_stopped_flood_invalidates_the_result_and_withdraws_the_series() {
+        let mut value = json!({"status": "ok", "problems": [], "latency_ms": [1.0],
+            "floor_adjusted_ms": [0.5], "stats": {"n": 1}, "floor_adjusted_stats": {"n": 1}});
+        invalidate(&mut value, FLOOD_ENDED);
+        assert_eq!(value["status"], "invalid");
+        assert_eq!(value["problems"], json!([FLOOD_ENDED]));
+        assert_eq!(value["latency_ms"], json!([]));
+        assert!(value["stats"].is_null() && value["floor_adjusted_stats"].is_null());
+    }
 
     #[test]
     fn attribution_pairs_keys_only_when_every_key_has_a_record() {
