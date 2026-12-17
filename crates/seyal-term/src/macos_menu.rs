@@ -16,9 +16,16 @@ use super::menu_model::{Entry, MenuAction, MenuState, Role, System, action_for, 
 #[cfg(target_os = "macos")]
 struct Installed {
     _menu: muda::Menu,
-    items: std::collections::HashMap<String, muda::MenuItem>,
-    /// The last state shown, so an unchanged state touches nothing.
-    shown: MenuState,
+    items: std::collections::HashMap<String, Handle>,
+    /// The last state shown, so an unchanged state touches nothing. `None` forces the next update.
+    shown: Option<MenuState>,
+}
+
+/// An item as AppKit holds it: plain, or with a checkmark.
+#[cfg(target_os = "macos")]
+pub(super) enum Handle {
+    Plain(muda::MenuItem),
+    Check(muda::CheckMenuItem),
 }
 
 #[cfg(target_os = "macos")]
@@ -42,11 +49,28 @@ fn system_item(system: System, name: &str) -> muda::PredefinedMenuItem {
     }
 }
 
+/// One Seyal item as AppKit wants it, with a handle kept to change it later.
+#[cfg(target_os = "macos")]
+pub(super) fn menu_item(item: &super::menu_model::Item) -> (Handle, Box<dyn muda::IsMenuItem>) {
+    use muda::{CheckMenuItem, MenuItem};
+    let id = id_of(&item.action);
+    match item.checked {
+        Some(on) => {
+            let made = CheckMenuItem::with_id(id, &item.title, item.enabled, on, None);
+            (Handle::Check(made.clone()), Box::new(made))
+        }
+        None => {
+            let made = MenuItem::with_id(id, &item.title, item.enabled, None);
+            (Handle::Plain(made.clone()), Box::new(made))
+        }
+    }
+}
+
 /// Installs the menu bar once and sends each Seyal item's action to `send`. Call on the main
 /// thread after the application has finished launching (the first `resumed`).
 #[cfg(target_os = "macos")]
 pub(crate) fn install(send: impl Fn(MenuAction) + Send + Sync + 'static) {
-    use muda::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+    use muda::{IsMenuItem, Menu, MenuEvent, PredefinedMenuItem, Submenu};
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -56,17 +80,16 @@ pub(crate) fn install(send: impl Fn(MenuAction) + Send + Sync + 'static) {
     let name = app_name();
     let state = MenuState::default();
     let bar = Menu::new();
-    let mut items: HashMap<String, MenuItem> = HashMap::new();
+    let mut items: HashMap<String, Handle> = HashMap::new();
     for def in model(&state) {
         let mut built: Vec<Box<dyn IsMenuItem>> = Vec::new();
         for entry in &def.entries {
             built.push(match entry {
                 Entry::Separator => Box::new(PredefinedMenuItem::separator()),
                 Entry::Item(item) => {
-                    let id = id_of(item.action);
-                    let made = MenuItem::with_id(id.clone(), &item.title, item.enabled, None);
-                    items.insert(id, made.clone());
-                    Box::new(made)
+                    let (handle, boxed) = menu_item(item);
+                    items.insert(id_of(&item.action), handle);
+                    boxed
                 }
                 Entry::System(system) => Box::new(system_item(*system, &name)),
             });
@@ -99,7 +122,7 @@ pub(crate) fn install(send: impl Fn(MenuAction) + Send + Sync + 'static) {
         *m.borrow_mut() = Some(Installed {
             _menu: bar,
             items,
-            shown: state,
+            shown: Some(state),
         });
     });
 }
@@ -112,24 +135,46 @@ pub(crate) fn update(state: &MenuState) {
         let Some(installed) = cell.as_mut() else {
             return;
         };
-        if installed.shown == *state {
+        if installed.shown.as_ref() == Some(state) {
             return;
         }
         for menu in model(state) {
             for entry in menu.entries {
                 if let Entry::Item(item) = entry
-                    && let Some(handle) = installed.items.get(&id_of(item.action))
+                    && let Some(handle) = installed.items.get(&id_of(&item.action))
                 {
-                    if handle.is_enabled() != item.enabled {
-                        handle.set_enabled(item.enabled);
-                    }
-                    if handle.text() != item.title {
-                        handle.set_text(&item.title);
+                    match handle {
+                        Handle::Plain(h) => {
+                            h.set_enabled(item.enabled);
+                            h.set_text(&item.title);
+                        }
+                        Handle::Check(h) => {
+                            h.set_enabled(item.enabled);
+                            h.set_text(&item.title);
+                            h.set_checked(item.checked == Some(true));
+                        }
                     }
                 }
             }
         }
-        installed.shown = state.clone();
+        installed.shown = Some(state.clone());
+    });
+}
+
+/// Whether the menu bar is installed: the application has finished launching on this thread.
+#[cfg(target_os = "macos")]
+pub(crate) fn ready() -> bool {
+    INSTALLED.with(|cell| cell.borrow().is_some())
+}
+
+/// Makes the next `update` redo every item. A checkmark flips when it is clicked, whatever came of
+/// the click; this puts it back to what the window says.
+#[cfg(target_os = "macos")]
+pub(crate) fn invalidate() {
+    INSTALLED.with(|cell| {
+        if let Some(installed) = cell.borrow_mut().as_mut() {
+            installed.shown = None;
+        }
     });
 }
 

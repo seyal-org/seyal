@@ -8,6 +8,8 @@ impl ApplicationHandler<UserEvent> for App {
                 let _ = proxy.send_event(UserEvent::Menu(action));
             });
         }
+        #[cfg(target_os = "macos")]
+        self.read_keep_awake();
         macos_menu::release_quit_shortcut();
         if self.window.is_some() {
             return;

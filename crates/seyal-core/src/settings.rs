@@ -252,6 +252,12 @@ pub const DEFS: &[Def] = &[
         description: "Pane state signals: classic shows only the header status, quiet also marks panes that need you or failed, full adds a ring and motion while the window is visible and focused",
     },
     Def {
+        key: "ui.status_item",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Show Seyal in the macOS menu bar: an icon that lists the agents and notices and reaches the window while it is in the background or minimised",
+    },
+    Def {
         key: "ui.toasts",
         kind: Kind::Choice(&["all", "important", "off"]),
         default: || json!("important"),

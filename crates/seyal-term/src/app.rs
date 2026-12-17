@@ -81,6 +81,9 @@ mod macos_menu;
 // Platform-neutral on purpose: another platform's menu bar can render the same model. Only the
 // macOS renderer (`macos_menu.rs`) uses it today.
 #[cfg(target_os = "macos")]
+#[path = "macos_status.rs"]
+mod macos_status;
+#[cfg(target_os = "macos")]
 #[path = "app/menu_actions.rs"]
 mod menu_actions;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -555,6 +558,12 @@ struct App {
     filtered: Vec<Value>,
     key_bindings: Vec<Value>,
     settings_sheet: Option<settings_sheet::SettingsSheet>,
+    /// `ui.status_item`: whether the menu-bar icon is shown.
+    #[cfg(target_os = "macos")]
+    status_item: bool,
+    /// Whether Core's Keep Mac Awake is on; `None` when it is not available.
+    #[cfg(target_os = "macos")]
+    keep_awake: Option<bool>,
     key_conflicts: Vec<Value>,
     user_bindings: Vec<Value>,
     pending_key_sequence: Option<(String, Instant)>,
@@ -793,6 +802,10 @@ impl App {
             filtered: vec![],
             key_bindings: vec![],
             settings_sheet: None,
+            #[cfg(target_os = "macos")]
+            status_item: true,
+            #[cfg(target_os = "macos")]
+            keep_awake: None,
             key_conflicts: vec![],
             user_bindings: key_bindings,
             pending_key_sequence: None,
@@ -1046,6 +1059,10 @@ impl App {
             }
             if e["kind"] == "config.reloaded" {
                 self.config_note();
+            }
+            #[cfg(target_os = "macos")]
+            if e["kind"] == "power.keep_awake" {
+                self.keep_awake = e["on"].as_bool();
             }
             if e["kind"] == "keys.changed" {
                 self.user_bindings = self.call("keys.list", json!({}))["bindings"]

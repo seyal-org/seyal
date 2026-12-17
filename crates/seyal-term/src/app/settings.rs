@@ -2,6 +2,12 @@ use super::*;
 
 impl App {
     pub(super) fn settings(&mut self) {
+        #[cfg(target_os = "macos")]
+        {
+            self.status_item = self.call("settings.get", json!({"key":"ui.status_item"}))["value"]
+                .as_bool()
+                .unwrap_or(true);
+        }
         self.appearance =
             Appearance::from_settings(&self.call("settings.list", json!({"section":"ui"})));
         self.read_panel_settings();

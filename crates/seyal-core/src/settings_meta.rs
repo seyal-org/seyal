@@ -221,6 +221,7 @@ const META: &[Meta] = &[
     m("ui.pinch_zoom", "workspaces", "Pinch to zoom text", "Pinch gestures change the terminal font size."),
     m("term.focus_follows_pointer", "workspaces", "Focus follows pointer", "Focus the pane under the pointer when it moves."),
     // Agents & attention
+    m("ui.status_item", "agents", "Show Seyal in the menu bar", "On macOS, an icon in the menu bar lists the agents and notices and brings the window back. It shows a count when something needs you."),
     m("ui.pane_signals", "agents", "Pane signals", "How a pane shows that an agent needs you or failed. Classic: header status only. Quiet: also marks the pane. Full: adds a ring and motion while the window is focused.").o(SIGNALS),
     m("agents.autodetect", "agents", "Detect agents automatically", "Notice agents you start in a pane by the program's name."),
     m("agents.auto_tab_cap", "agents", "Panes per tab for new agents", "New agents split the pane until the tab holds this many, then open a tab. 0 never opens one for that reason."),
