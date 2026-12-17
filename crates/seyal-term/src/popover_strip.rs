@@ -52,6 +52,17 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: 
         for line in &l.title {
             text(scene, line.rect, &line.text, colors.primary, 15.0, true);
         }
+        if let Some(icon) = l.icon {
+            shape(scene, icon, CLEAR, bar, 10.0, 0.0);
+            text(
+                scene,
+                [icon[0] + 7.0, icon[1], icon[2] - 7.0, icon[3]],
+                "!",
+                bar,
+                13.0,
+                true,
+            );
+        }
         if let Some(esc) = l.esc {
             shape(scene, esc, CLEAR, colors.border, 5.0, 0.0);
             text(
@@ -128,6 +139,16 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: 
                 13.0,
                 false,
             );
+            if link[2] >= 220.0 {
+                text(
+                    scene,
+                    [link[0] + 118.0, link[1], link[2] - 118.0, link[3]],
+                    "\u{b7} opens Settings",
+                    colors.muted,
+                    13.0,
+                    false,
+                );
+            }
         } else if let Some(r) = l.no_skip {
             text(
                 scene,

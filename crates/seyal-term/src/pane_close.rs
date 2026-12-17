@@ -384,6 +384,8 @@ pub(crate) struct Layout {
     pub rect: UiRect,
     pub title: Vec<Line>,
     pub esc: Option<UiRect>,
+    /// The warning marker left of the title (a ring with "!"), when the pane is wide enough.
+    pub icon: Option<UiRect>,
     pub lead: Vec<Line>,
     pub rows: Vec<RowLines>,
     pub request: Vec<Line>,
@@ -405,6 +407,8 @@ const LINE: f32 = 20.0;
 const BUTTON_H: f32 = 34.0;
 const KEEP_W: f32 = 96.0;
 const LINK_W: f32 = 132.0;
+/// The link with its "opens Settings" hint, when there is room for both.
+const LINK_FULL_W: f32 = 232.0;
 const LABEL_W: f32 = 104.0;
 const NOTE: &str = "Typing in this pane is paused until you answer.";
 
@@ -502,9 +506,14 @@ fn arrange(strip: &Strip, x: f32, inner: f32, mode: u8, room: f32) -> Buttons {
     let mut height = close[1] + h;
     let link_fits = mode == 0 && strip.can_skip;
     let link_beside = link_fits && beside && inner - first_row_w - 16.0 >= LINK_W;
+    let link_w = if inner - first_row_w - 16.0 >= LINK_FULL_W {
+        LINK_FULL_W
+    } else {
+        LINK_W
+    };
     let link = link_fits.then(|| {
         if link_beside {
-            [right - LINK_W, 0.0, LINK_W, h]
+            [right - link_w, 0.0, link_w, h]
         } else {
             height += 8.0 + LINE;
             [x, close[1] + h + 8.0, LINK_W.min(inner), LINE]
@@ -546,12 +555,19 @@ impl Layout {
         // The richest button arrangement that fits the height.
         let mut buttons = arrange(strip, x, inner, 0, avail);
         for mode in 1..=2 {
-            if buttons.height + top_pad + bottom_pad > avail {
+            // Short labels need 64 px; below that only glyphs fit.
+            let too_narrow = mode == 1 && inner < 64.0;
+            if too_narrow || buttons.height + top_pad + bottom_pad > avail {
                 buttons = arrange(strip, x, inner, mode, avail - top_pad - bottom_pad);
             }
         }
+        if inner < 64.0 && buttons.keep_label != "\u{21b5}" {
+            buttons = arrange(strip, x, inner, 2, avail - top_pad - bottom_pad);
+        }
         let esc_ok = inner >= 200.0;
-        let title_w = if esc_ok { inner - 56.0 } else { inner };
+        let icon_ok = inner >= 240.0;
+        let icon_w = if icon_ok { 28.0 } else { 0.0 };
+        let title_w = if esc_ok { inner - 56.0 } else { inner } - icon_w;
         let title = wrap(&strip.title, title_w.max(40.0), 8.0);
         let lead = wrap(&strip.lead, inner, 6.8);
         let stacked = inner < 240.0;
@@ -580,7 +596,8 @@ impl Layout {
         // Add text blocks above the buttons while each fits whole.
         let mut budget = avail - top_pad - bottom_pad - buttons.height - gap;
         let title_h = title.len() as f32 * LINE + 8.0;
-        let show_title = title.len() <= 3 && title_h <= budget;
+        // Words need room: in a pane narrower than about 110 px the strip is just its buttons.
+        let show_title = inner >= 110.0 && title.len() <= 3 && title_h <= budget;
         let (mut show_lead, mut show_request, mut shown_rows) = (false, false, 0usize);
         if show_title {
             budget -= title_h;
@@ -612,13 +629,14 @@ impl Layout {
         if show_title {
             for t in &title {
                 title_lines.push(Line {
-                    rect: [x, y, title_w.max(0.0), LINE],
+                    rect: [x + icon_w, y, title_w.max(0.0), LINE],
                     text: t.clone(),
                 });
                 y += LINE;
             }
             y += 8.0;
         }
+        let icon = (show_title && icon_ok).then_some([x, top + top_pad + 1.0, 20.0, 20.0]);
         let esc = (show_title && esc_ok).then_some([x + inner - 40.0, top + top_pad, 40.0, 22.0]);
         let mut lead_lines = vec![];
         if show_lead {
@@ -682,6 +700,7 @@ impl Layout {
             rect,
             title: title_lines,
             esc,
+            icon,
             lead: lead_lines,
             rows: row_out,
             request: request_lines,
@@ -1073,6 +1092,7 @@ mod tests {
                     assert!(l.rect[1] >= header[1] + header[3] - 0.5, "{who}: header");
                     let mut parts: Vec<(&str, UiRect)> = vec![("keep", l.keep), ("close", l.close)];
                     for (name, r) in [
+                        ("icon", l.icon),
                         ("link", l.link),
                         ("no_skip", l.no_skip),
                         ("esc", l.esc),
