@@ -289,6 +289,20 @@ fn snippet(kind: &str) -> Option<Value> {
     }
 }
 
+/// How a kind's hooks are installed. Adding a kind that uses an existing mechanism is a row here.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mechanism {
+    /// A `hooks` object in a JSON settings file.
+    JsonHooks,
+    /// A managed top-level `notify` entry in a TOML config.
+    TomlNotify,
+}
+
+const INSTALLERS: &[(&str, Mechanism)] = &[
+    ("claude", Mechanism::JsonHooks),
+    ("codex", Mechanism::TomlNotify),
+];
+
 const TOML_BEGIN: &str = "# seyal-managed:begin";
 const TOML_END: &str = "# seyal-managed:end";
 
@@ -473,7 +487,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     let exe = command.as_deref().and_then(find_on_path);
                     let version = exe.as_ref().filter(|_| versions).and_then(|e| run_bounded(&[e, "--version"], None, Duration::from_secs(3), 4096)).map(|r| clip(r.out.lines().next().unwrap_or("").trim(), 100));
                     json!({"kind": k, "source": source, "installed": exe.is_some(), "path": exe, "version": version, "version_source": version.as_ref().map(|_| "observed: --version output"),
-                        "resume": crate::agent::resume_command(k, "x").is_some(), "hook_snippet": snippet(k).is_some(),
+                        "resume": rt.resume_launch(k, "x").is_some(), "hook_snippet": snippet(k).is_some(),
                         "qualified": false, "structured_state": "only through the report channel if the harness is configured to send it (claimed)"})
                 })
                 .collect();
@@ -485,15 +499,16 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             .ok_or_else(|| err("unsupported", "no snippet for that kind")),
         "integration.hook_install" => {
             let kind = str_arg(&p, "kind")?;
-            if !matches!(kind, "claude" | "codex") {
+            let Some(mechanism) = INSTALLERS.iter().find(|(k, _)| *k == kind).map(|(_, m)| *m)
+            else {
                 return Err(err(
                     "unsupported",
                     "automatic install exists for claude (JSON settings) and codex (TOML notify); use integration.hook_snippet for others",
                 ));
-            }
+            };
             let path = str_arg(&p, "path")?;
             let pp = Path::new(path);
-            if kind == "codex" {
+            if mechanism == Mechanism::TomlNotify {
                 return toml_install(
                     pp,
                     p["op"].as_str() != Some("uninstall"),

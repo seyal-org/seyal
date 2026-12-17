@@ -102,6 +102,24 @@ impl Runtime {
         })
     }
 
+    /// The argv that resumes `id` for `kind`: the active manifest's `resume_args` when it names
+    /// one, else the built-in form. None means the kind cannot be resumed: start fresh.
+    pub(crate) fn resume_launch(&self, kind: &str, id: &str) -> Option<Vec<String>> {
+        let template = self.x_inner(|i| {
+            i.manifest
+                .active
+                .manifest
+                .kinds
+                .get(kind)
+                .map(|k| k.resume_args.clone())
+                .filter(|t| !t.is_empty())
+        });
+        match template {
+            Some(t) => crate::agent::resume_from_template(&t, id),
+            None => crate::agent::resume_command(kind, id),
+        }
+    }
+
     pub(crate) fn discover_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
             "agent.discover" => self.x_discover(p),

@@ -24,3 +24,9 @@ Capability levels (#7): terminal-compatible, detected, lifecycle-integrated, orc
 - Real CLI sessions for every kind above: no authorised account or install in the development container.
 - SSH (real sshd, several hosts, jump hosts, forwarding, reconnect, remote TUIs) and Kubernetes workflows: no sshd, Docker daemon or cluster in the container. `tests/live_ssh.rs` still needs Docker.
 - Native-application runs of local, SSH and mixed-agent sessions, and orchestration rows (delegation, concurrency, dependencies, review, intervention, recovery): need the above plus a display.
+
+## What is data, what is code
+
+- Launch command, resume form (`resume_args`, `{id}` placeholder, same id check as the built-in forms), detection rules, presets: manifest data (`agent.manifest_load`). The built-in claude and codex forms remain as defaults for kinds whose manifest names none.
+- Code, selected by a table row rather than a provider branch: the hook installer mechanism per kind (`INSTALLERS` in `agents/integ.rs`: JSON hooks or a TOML notify block), hook events and settings paths (`hooks.rs`), and the MCP registration argv per agent CLI (`MCP_FORMS` in `integrations.rs`).
+- Not yet data: MCP registration is a code table, not a manifest field, because `seyalctl mcp register` runs without a runtime; help and settings text still name claude and codex as examples, and the Term's start hint is a fixed list.

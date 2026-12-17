@@ -65,6 +65,10 @@ pub struct KindManifest {
     pub queue: bool,
     #[serde(default)]
     pub command: Vec<String>,
+    /// Argv that resumes a conversation; `{id}` is replaced by its id. Empty: the kind has no
+    /// resume form beyond the built-in one (if any), and a fresh start is the only option.
+    #[serde(default)]
+    pub resume_args: Vec<String>,
     #[serde(default)]
     pub models: Vec<String>,
     #[serde(default)]
@@ -285,8 +289,27 @@ impl Manifest {
             if m.rules.len() > MAX_RULES {
                 return Err(format!("{k}: too many rules"));
             }
-            for x in m.process_names.iter().chain(&m.identify).chain(&m.command) {
+            for x in m
+                .process_names
+                .iter()
+                .chain(&m.identify)
+                .chain(&m.command)
+                .chain(&m.resume_args)
+            {
                 s(x, "string")?;
+            }
+            if !m.resume_args.is_empty() {
+                if m.resume_args.len() > 16
+                    || m.resume_args[0].is_empty()
+                    || m.resume_args[0].starts_with('-')
+                {
+                    return Err(format!(
+                        "{k}: resume_args must be a program and at most 15 arguments"
+                    ));
+                }
+                if !m.resume_args.iter().any(|a| a.contains("{id}")) {
+                    return Err(format!("{k}: resume_args must contain {{id}}"));
+                }
             }
             for rule in &m.rules {
                 s(&rule.id, "rule id")?;

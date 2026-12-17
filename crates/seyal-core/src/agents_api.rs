@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::{
     agent::{
         Agent, Lifetime, Limits, Report, Source, State, WaitIn, exit_failure, observe, resolve,
-        resolve_at, resume_command, valid_name, wait_for,
+        resolve_at, valid_name, wait_for,
     },
     engine::api::{Key, KeyPress, Mods},
     runtime::{CallResult, Runtime, err, params, screen_text},
@@ -483,15 +483,14 @@ impl Runtime {
                     return Err(err("not_found", format!("no parent agent {parent}")));
                 }
                 let argv = match (a.argv, self.launch_command(&a.kind)) {
-                    _ if a.resume.is_some() => {
-                        resume_command(&a.kind, a.resume.as_deref().unwrap_or_default())
-                            .ok_or_else(|| {
-                                err(
-                                    "invalid_params",
-                                    "cannot resume this kind or id; start fresh",
-                                )
-                            })?
-                    }
+                    _ if a.resume.is_some() => self
+                        .resume_launch(&a.kind, a.resume.as_deref().unwrap_or_default())
+                        .ok_or_else(|| {
+                            err(
+                                "invalid_params",
+                                "cannot resume this kind or id; start fresh",
+                            )
+                        })?,
                     (Some(v), _) if !v.is_empty() => v,
                     (_, Some(c)) => c,
                     _ => {

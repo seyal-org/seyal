@@ -156,3 +156,51 @@ fn a_manifest_defined_agent_starts_from_its_command_without_argv() {
     });
     ok(&r, "agent.close", json!({"agent": "m1"}));
 }
+
+#[test]
+fn a_manifest_resume_form_is_validated_listed_and_used() {
+    let r = Runtime::new();
+    for bad in [
+        r#"{"version":1,"kinds":{"customx":{"resume_args":["sh","-c","echo hi"]}}}"#,
+        r#"{"version":1,"kinds":{"customx":{"resume_args":["--x","{id}"]}}}"#,
+    ] {
+        assert_eq!(
+            code(&r, "agent.manifest_load", json!({"json": bad})),
+            "invalid_manifest"
+        );
+    }
+    let m = r#"{"version":1,"kinds":{"customx":{"command":["sh"],"resume_args":["sh","-c","echo resumed-{id}; sleep 60"]}}}"#;
+    ok(&r, "agent.manifest_load", json!({"json": m}));
+    let inv = ok(&r, "integration.inventory", json!({}));
+    let row = inv["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["kind"] == "customx")
+        .unwrap()
+        .clone();
+    assert_eq!(row["resume"], true, "{row}");
+    assert_eq!(
+        code(
+            &r,
+            "agent.start",
+            json!({"name": "rz", "kind": "customx", "resume": "--evil"})
+        ),
+        "invalid_params",
+        "an id that is an option is refused"
+    );
+    ok(
+        &r,
+        "agent.start",
+        json!({"name": "rs", "kind": "customx", "resume": "abc-1"}),
+    );
+    until("resumed", 15, || {
+        let t = ok(&r, "agent.read", json!({"agent": "rs", "redact": false}));
+        t["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("resumed-abc-1")
+            .then_some(())
+    });
+    ok(&r, "agent.close", json!({"agent": "rs"}));
+}

@@ -210,16 +210,30 @@ pub fn command_for(kind: &str) -> Option<&'static [&'static str]> {
     })
 }
 
-/// Launch argv that resumes a provider conversation, for kinds with a known resume form.
-/// Anything else cannot be resumed safely, so the caller must start fresh (never guess).
-pub fn resume_command(kind: &str, id: &str) -> Option<Vec<String>> {
-    let id_ok = !id.is_empty()
+/// A conversation id is passed to a program as an argument, so it is never empty, never an option
+/// and only plain characters.
+fn resume_id_ok(id: &str) -> bool {
+    !id.is_empty()
         && !id.starts_with('-')
         && id.len() <= 128
         && id
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-    if !id_ok {
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// A manifest's resume form: `{id}` in any argument is replaced by the conversation id, which must
+/// pass the same check as the built-in forms. A template without `{id}` resumes nothing.
+pub fn resume_from_template(template: &[String], id: &str) -> Option<Vec<String>> {
+    if !resume_id_ok(id) || !template.iter().any(|a| a.contains("{id}")) {
+        return None;
+    }
+    Some(template.iter().map(|a| a.replace("{id}", id)).collect())
+}
+
+/// Launch argv that resumes a provider conversation, for kinds with a known resume form.
+/// Anything else cannot be resumed safely, so the caller must start fresh (never guess).
+pub fn resume_command(kind: &str, id: &str) -> Option<Vec<String>> {
+    if !resume_id_ok(id) {
         return None;
     }
     let v = |a: &[&str]| {
@@ -936,5 +950,21 @@ mod resume_tests {
         assert!(
             resume_command("claude", "a b").is_none() && resume_command("claude", "").is_none()
         );
+    }
+
+    #[test]
+    fn a_manifest_resume_form_gets_the_same_id_check() {
+        let t = |a: &[&str]| a.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            resume_from_template(&t(&["tool", "--session={id}"]), "s-1").unwrap(),
+            vec!["tool", "--session=s-1"]
+        );
+        assert!(resume_from_template(&t(&["tool", "--resume"]), "s-1").is_none());
+        for bad in ["--evil", "a b", "", "x/y"] {
+            assert!(
+                resume_from_template(&t(&["tool", "{id}"]), bad).is_none(),
+                "{bad}"
+            );
+        }
     }
 }

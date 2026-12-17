@@ -49,12 +49,19 @@ fn mcp_binary() -> Option<PathBuf> {
 /// What a person must do once after registering: the adapter holds nothing until they opt in.
 pub const OPT_IN: &str = "seyal-mcp holds no permissions until you opt in: run `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":true}'`, or issue it a token with `token.issue` (profile mcp) and give it as SEYAL_TOKEN. Until then every tool call returns 'the mcp profile is off'.";
 
-/// Registers `seyal-mcp` with `agent` (`claude` or `codex`) at user scope. Idempotent. The adapter
+/// How each agent CLI registers an MCP server: the arguments after the program, before the server's
+/// own command. `{name}` is the server name. A CLI with another form is a row here.
+const MCP_FORMS: &[(&str, &[&str])] = &[
+    ("claude", &["mcp", "add", "--scope", "user", "{name}", "--"]),
+    ("codex", &["mcp", "add", "{name}", "--"]),
+];
+
+/// Registers `seyal-mcp` with `agent` (a program in `MCP_FORMS`) at user scope. Idempotent. The adapter
 /// is inert until the user opts in: see [`OPT_IN`].
 pub fn register(agent: &str, dry_run: bool, launch: Option<Vec<String>>) -> (Outcome, Vec<String>) {
-    if !matches!(agent, "claude" | "codex") {
+    let Some((_, form)) = MCP_FORMS.iter().find(|(a, _)| *a == agent) else {
         return (Outcome::Failed(format!("unknown agent {agent}")), vec![]);
-    }
+    };
     if !on_path(agent) {
         return (Outcome::NotInstalled, vec![]);
     }
@@ -92,14 +99,9 @@ pub fn register(agent: &str, dry_run: bool, launch: Option<Vec<String>>) -> (Out
             vec![],
         );
     };
-    let mut cmd: Vec<String> = if agent == "claude" {
-        vec!["claude", "mcp", "add", "--scope", "user", NAME, "--"]
-    } else {
-        vec!["codex", "mcp", "add", NAME, "--"]
-    }
-    .into_iter()
-    .map(String::from)
-    .collect();
+    let mut cmd: Vec<String> = std::iter::once(agent.to_string())
+        .chain(form.iter().map(|a| a.replace("{name}", NAME)))
+        .collect();
     cmd.extend(launch);
     if dry_run {
         return (Outcome::Registered, cmd);
@@ -136,9 +138,9 @@ pub fn ensure_registered(
     dry_run: bool,
     launch: Option<Vec<String>>,
 ) -> Vec<(&'static str, Outcome)> {
-    ["claude", "codex"]
-        .into_iter()
-        .map(|a| (a, register(a, dry_run, launch.clone()).0))
+    MCP_FORMS
+        .iter()
+        .map(|(a, _)| (*a, register(a, dry_run, launch.clone()).0))
         .collect()
 }
 
