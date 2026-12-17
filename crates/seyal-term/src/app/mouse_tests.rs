@@ -713,6 +713,53 @@ fn a_click_on_another_panes_close_button_keeps_the_open_strip_and_closes_that_pa
 }
 
 #[test]
+fn clicking_a_second_running_panes_close_button_replaces_the_open_strip_and_keeps_the_first() {
+    let mut app = window();
+    let first = app.views.first().expect("one pane").pane.clone();
+    let run = |app: &mut App, dir: &str| {
+        app.call(
+            "pane.split",
+            json!({"pane":first,"dir":dir,"argv":["/bin/sh","-c","sleep 30"]}),
+        )["pane"]
+            .as_str()
+            .expect("pane")
+            .to_owned()
+    };
+    let a = run(&mut app, "right");
+    let b = run(&mut app, "down");
+    app.refresh_layout();
+    let end = Instant::now() + Duration::from_secs(10);
+    while app.call("session.running", json!({}))["items"]
+        .as_array()
+        .is_none_or(|i| i.len() < 2)
+    {
+        assert!(
+            Instant::now() < end,
+            "both programs never showed as running"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    app.request_pane_close(&a);
+    assert!(
+        app.strip.as_ref().is_some_and(|s| s.pane == a),
+        "asking about the first"
+    );
+    // The real click path: the second running pane's own close button.
+    let header = geometry_of(&app, &b).header;
+    let (rect, _) = chrome::header_buttons(header)
+        .find(|(_, c)| *c == PaneControl::Close)
+        .expect("button");
+    ck!(app, [rect[0] + 3.0, rect[1] + 3.0]);
+    let strip = app.strip.as_ref().expect("a strip is open");
+    assert_eq!(strip.pane, b, "the second question replaced the first");
+    app.refresh_layout();
+    assert!(
+        app.views.iter().any(|v| v.pane == a) && app.views.iter().any(|v| v.pane == b),
+        "the first counted as Keep and nothing was closed yet"
+    );
+}
+
+#[test]
 fn a_triple_click_selects_the_line() {
     let mut app = window();
     let pane = app.views[0].pane.clone();

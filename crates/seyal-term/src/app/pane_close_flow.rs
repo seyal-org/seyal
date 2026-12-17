@@ -244,7 +244,25 @@ impl App {
         Some(pane_close::ToastLayout::new(
             self.geometry().workspace,
             toast.toast.can_undo,
+            &toast.toast.body,
         ))
+    }
+
+    /// Undo: Core reopens the most recently closed pane. Says so when that is a different pane
+    /// than this toast's, and when the window has passed.
+    pub(super) fn undo_reopen(&mut self) {
+        let wanted = self.undo_toast.take().map(|t| t.toast.pane);
+        let message = match self.rt.call("pane.reopen", json!({})) {
+            Ok(reopened) => wanted
+                .zip(reopened["pane"].as_str().map(str::to_owned))
+                .filter(|(want, got)| want != got)
+                .map(|_| "Reopened the most recently closed pane, which is a different one"),
+            Err(_) => Some("Too late: the pane can no longer be reopened"),
+        };
+        if let Some(message) = message {
+            self.result = Some((message.into(), Instant::now()));
+        }
+        self.request_layout();
     }
 
     /// A click on the undo toast: Undo brings the pane back, Dismiss hides it. Returns whether the
@@ -256,18 +274,7 @@ impl App {
         };
         match layout.hit(point) {
             Some(ToastButton::Undo) => {
-                let wanted = self.undo_toast.take().map(|t| t.toast.pane);
-                let reopened = self.call("pane.reopen", json!({}));
-                // Core reopens the most recently closed pane: say so if that is not this one.
-                if let (Some(want), Some(got)) = (wanted, reopened["pane"].as_str())
-                    && want != got
-                {
-                    self.result = Some((
-                        "Reopened the most recently closed pane, which is a different one".into(),
-                        Instant::now(),
-                    ));
-                }
-                self.request_layout();
+                self.undo_reopen();
             }
             Some(ToastButton::Dismiss) => self.undo_toast = None,
             None => {}

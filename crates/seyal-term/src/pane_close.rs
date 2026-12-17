@@ -467,9 +467,14 @@ fn arrange(strip: &Strip, x: f32, inner: f32, mode: u8, room: f32) -> Buttons {
             14.0,
         ),
         1 => ("Keep".to_owned(), "Close".to_owned(), 12.0, 8.0),
+        // One line: the question at the left, the two words at the right.
+        3 => ("Keep".to_owned(), strip.close_label.clone(), 13.0, 12.0),
         _ => ("\u{21b5}".to_owned(), "\u{d7}".to_owned(), 14.0, 0.0),
     };
-    let h = if mode >= 2 {
+    let h = if mode == 2 && inner < 44.0 {
+        // Stacked glyph buttons share the room.
+        BUTTON_H.min(((room - 4.0) / 2.0).max(14.0))
+    } else if mode >= 2 {
         BUTTON_H.min(room.max(16.0))
     } else {
         BUTTON_H
@@ -477,20 +482,33 @@ fn arrange(strip: &Strip, x: f32, inner: f32, mode: u8, room: f32) -> Buttons {
     let want_keep = match mode {
         0 => KEEP_W,
         1 => 56.0,
+        3 => 64.0,
         _ => 0.0,
     };
     let want_close = match mode {
         0 => (strip.close_label.chars().count() as f32 * 8.0 + 36.0).clamp(110.0, 220.0),
         1 => 64.0,
+        3 => (strip.close_label.chars().count() as f32 * 8.0 + 28.0).clamp(88.0, 180.0),
         _ => 0.0,
     };
     let beside = mode >= 2 || want_keep + 8.0 + want_close <= inner;
     let (keep, close, first_row_w);
     let mut icon_inset = inset;
-    if mode >= 2 {
+    if mode == 3 {
+        // Right-aligned at the origin row.
+        close = [right - want_close, 0.0, want_close, h];
+        keep = [close[0] - 8.0 - want_keep, 0.0, want_keep, h];
+        first_row_w = want_keep + 8.0 + want_close;
+    } else if mode == 2 && inner < 44.0 {
+        // Too narrow for two glyph buttons side by side: one above the other, each centred.
+        icon_inset = 0.0;
+        keep = [x, 0.0, inner, h];
+        close = [x, h + 4.0, inner, h];
+        first_row_w = inner;
+    } else if mode >= 2 {
         // Icon-only: two halves of the width, side by side.
         let half = ((inner - 4.0) / 2.0).max(1.0);
-        icon_inset = (half / 2.0 - 5.0).max(0.0);
+        icon_inset = 0.0;
         keep = [x, 0.0, half, h];
         close = [x + half + 4.0, 0.0, half, h];
         first_row_w = inner;
@@ -554,7 +572,16 @@ impl Layout {
         };
         // The richest button arrangement that fits the height.
         let mut buttons = arrange(strip, x, inner, 0, avail);
+        // Wide but short: the question and both words on one line, never just symbols.
+        let line_mode =
+            inner >= 300.0 && buttons.height + top_pad + bottom_pad > avail && avail >= 30.0;
+        if line_mode {
+            buttons = arrange(strip, x, inner, 3, avail - top_pad - bottom_pad);
+        }
         for mode in 1..=2 {
+            if line_mode {
+                break;
+            }
             // Short labels need 64 px; below that only glyphs fit.
             let too_narrow = mode == 1 && inner < 64.0;
             if too_narrow || buttons.height + top_pad + bottom_pad > avail {
@@ -568,6 +595,11 @@ impl Layout {
         let icon_ok = inner >= 240.0;
         let icon_w = if icon_ok { 28.0 } else { 0.0 };
         let title_w = if esc_ok { inner - 56.0 } else { inner } - icon_w;
+        let title_w = if line_mode {
+            (buttons.keep[0] - x - 12.0).max(40.0)
+        } else {
+            title_w
+        };
         let title = wrap(&strip.title, title_w.max(40.0), 8.0);
         let lead = wrap(&strip.lead, inner, 6.8);
         let stacked = inner < 240.0;
@@ -597,7 +629,7 @@ impl Layout {
         let mut budget = avail - top_pad - bottom_pad - buttons.height - gap;
         let title_h = title.len() as f32 * LINE + 8.0;
         // Words need room: in a pane narrower than about 110 px the strip is just its buttons.
-        let show_title = inner >= 110.0 && title.len() <= 3 && title_h <= budget;
+        let show_title = !line_mode && inner >= 90.0 && title.len() <= 3 && title_h <= budget;
         let (mut show_lead, mut show_request, mut shown_rows) = (false, false, 0usize);
         if show_title {
             budget -= title_h;
@@ -635,6 +667,13 @@ impl Layout {
                 y += LINE;
             }
             y += 8.0;
+        }
+        if line_mode {
+            // The question sits on the buttons' row, centred on it (cut with "…" if long).
+            title_lines.push(Line {
+                rect: [x, y + (buttons.keep[3] - LINE) / 2.0, title_w, LINE],
+                text: strip.title.clone(),
+            });
         }
         let icon = (show_title && icon_ok).then_some([x, top + top_pad + 1.0, 20.0, 20.0]);
         let esc = (show_title && esc_ok).then_some([x + inner - 40.0, top + top_pad, 40.0, 22.0]);
@@ -790,12 +829,15 @@ pub(crate) struct ToastLayout {
     pub rect: UiRect,
     pub undo: Option<UiRect>,
     pub dismiss: UiRect,
+    pub body: Vec<String>,
 }
 
 impl ToastLayout {
-    pub(crate) fn new(workspace: UiRect, can_undo: bool) -> Self {
+    pub(crate) fn new(workspace: UiRect, can_undo: bool, body: &str) -> Self {
         let w = (workspace[2] - 32.0).clamp(0.0, 420.0);
-        let h = 112.0;
+        // The message wraps: the reopen key and the seconds are never cut off.
+        let body_lines = wrap(body, (w - 32.0).max(40.0), 6.2);
+        let h = 92.0 + body_lines.len().max(1) as f32 * 16.0;
         let rect = [
             workspace[0] + 16.0,
             workspace[1] + workspace[3] - 16.0 - h,
@@ -814,6 +856,7 @@ impl ToastLayout {
             rect,
             undo,
             dismiss,
+            body: body_lines,
         }
     }
 
@@ -1172,14 +1215,14 @@ mod tests {
     #[test]
     fn the_toast_buttons_are_found_and_undo_is_absent_when_it_cannot_be_offered() {
         let ws = [370.0, 60.0, 900.0, 700.0];
-        let with = ToastLayout::new(ws, true);
+        let with = ToastLayout::new(ws, true, "");
         let mid = |r: UiRect| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
         assert_eq!(
             with.hit(mid(with.undo.expect("undo"))),
             Some(ToastButton::Undo)
         );
         assert_eq!(with.hit(mid(with.dismiss)), Some(ToastButton::Dismiss));
-        let without = ToastLayout::new(ws, false);
+        let without = ToastLayout::new(ws, false, "");
         assert!(without.undo.is_none());
         assert!(without.contains(mid(without.dismiss)));
     }

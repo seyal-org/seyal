@@ -2,7 +2,7 @@
 
 use super::{CLEAR, Colors, shape, text};
 use crate::app::App;
-use crate::app::gpu::{UiColor, UiScene};
+use crate::app::gpu::{UiColor, UiRect, UiScene, UiText};
 use crate::app::pane_close::{Focus, ToastLayout};
 use crate::app::scene::Geometry;
 use std::time::Instant;
@@ -88,32 +88,22 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: 
         }
         // Keep: the default, outlined (the focus ring marks it); Close: outlined red.
         shape(scene, l.keep, CLEAR, colors.border, 8.0, 0.0);
-        text(
+        button_label(
             scene,
-            [
-                l.keep[0] + l.button_inset,
-                l.keep[1],
-                l.keep[2] - l.button_inset,
-                l.keep[3],
-            ],
+            l.keep,
+            l.button_inset,
             &l.keep_label,
             colors.primary,
             l.button_font,
-            true,
         );
         shape(scene, l.close, CLEAR, red, 8.0, 0.0);
-        text(
+        button_label(
             scene,
-            [
-                l.close[0] + l.button_inset,
-                l.close[1],
-                l.close[2] - l.button_inset,
-                l.close[3],
-            ],
+            l.close,
+            l.button_inset,
             &l.close_label,
             red,
             l.button_font,
-            true,
         );
         let ring = match strip.focus {
             Focus::Keep => Some(l.keep),
@@ -164,7 +154,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: 
         }
     }
     if let Some(t) = &app.undo_toast {
-        let layout = ToastLayout::new(geometry.workspace, t.toast.can_undo);
+        let layout = ToastLayout::new(geometry.workspace, t.toast.can_undo, &t.toast.body);
         let a = t.opacity(Instant::now(), app.motion_allowed());
         let green: UiColor = if colors.surface[0] > 200 {
             [27, 122, 70, 255]
@@ -196,14 +186,21 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: 
             14.0,
             true,
         );
-        text(
-            scene,
-            [r[0] + 16.0, r[1] + 34.0, r[2] - 32.0, 36.0],
-            &t.toast.body,
-            fade(colors.muted, a),
-            12.0,
-            false,
-        );
+        for (i, line) in layout.body.iter().enumerate() {
+            text(
+                scene,
+                [
+                    r[0] + 16.0,
+                    r[1] + 34.0 + i as f32 * 16.0,
+                    r[2] - 32.0,
+                    16.0,
+                ],
+                line,
+                fade(colors.muted, a),
+                12.0,
+                false,
+            );
+        }
         if let Some(u) = layout.undo {
             shape(scene, u, fade(colors.blue, a), CLEAR, 8.0, 0.0);
             let key = if cfg!(target_os = "macos") {
@@ -231,4 +228,29 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: 
             false,
         );
     }
+}
+
+/// A button's label: left-aligned inside its inset, or centred (whole, never cut) when the
+/// button is only a glyph.
+fn button_label(
+    scene: &mut UiScene,
+    rect: UiRect,
+    inset: f32,
+    label: &str,
+    color: UiColor,
+    size: f32,
+) {
+    let centred = inset == 0.0;
+    super::paint_text(
+        scene,
+        UiText {
+            rect: [rect[0] + inset, rect[1], rect[2] - inset, rect[3]],
+            text: label.to_owned(),
+            color,
+            size,
+            weight: true,
+            align_center: centred,
+            ..Default::default()
+        },
+    );
 }

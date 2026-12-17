@@ -122,16 +122,57 @@ fn keys_are_swallowed_while_the_strip_is_open_and_close_closes_with_a_toast() {
 }
 
 #[test]
-fn a_second_close_of_a_running_pane_replaces_the_open_strip_and_an_idle_one_just_closes() {
+fn closing_an_idle_pane_while_a_strip_is_open_just_closes_it_and_the_strip_stays() {
     let (mut app, busy, idle) = app_with_panes();
-    // Another running pane in the same tab: a second strip replaces the first (both ways agree:
-    // a click elsewhere keeps the first, then asks for the second).
     app.request_pane_close(&busy);
     assert!(app.strip.as_ref().is_some_and(|s| s.pane == busy));
     let before = pane_count(&mut app);
     app.request_pane_close(&idle);
     assert_eq!(pane_count(&mut app), before - 1, "the idle pane closed");
-    assert!(app.strip.is_none() || app.strip.as_ref().is_some_and(|s| s.pane == busy));
+    assert!(
+        app.strip.as_ref().is_some_and(|s| s.pane == busy),
+        "the open question stays"
+    );
+}
+
+#[test]
+fn undo_says_so_when_a_different_pane_came_back_and_when_the_window_has_passed() {
+    let (mut app, busy, idle) = app_with_panes();
+    let other = app
+        .views
+        .iter()
+        .map(|v| v.pane.clone())
+        .find(|p| *p != busy && *p != idle)
+        .or_else(|| {
+            app.call("layout.get", json!({}))["model"]["panes"]
+                .as_array()
+                .and_then(|ps| {
+                    ps.iter()
+                        .map(|p| p["id"].as_str().unwrap_or("").to_owned())
+                        .find(|p| *p != busy && *p != idle)
+                })
+        })
+        .expect("another pane");
+    app.request_pane_close(&idle);
+    let first = app.undo_toast.clone().expect("toast for the first close");
+    app.request_pane_close(&other);
+    // The first toast is still on screen (say, from a slow frame) but Core's newest is `other`.
+    app.undo_toast = Some(first.clone());
+    app.undo_reopen();
+    assert_eq!(
+        app.result.as_ref().map(|(t, _)| t.as_str()),
+        Some("Reopened the most recently closed pane, which is a different one")
+    );
+    // One closed pane is still waiting in Core; take it, then nothing is left to reopen.
+    app.undo_toast = Some(first.clone());
+    app.undo_reopen();
+    app.result = None;
+    app.undo_toast = Some(first);
+    app.undo_reopen();
+    assert_eq!(
+        app.result.as_ref().map(|(t, _)| t.as_str()),
+        Some("Too late: the pane can no longer be reopened")
+    );
 }
 
 #[test]
