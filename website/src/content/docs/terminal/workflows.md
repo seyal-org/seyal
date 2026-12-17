@@ -9,7 +9,7 @@ Put your main shell or coding agent in one pane. Split right for tests or logs, 
 
 ## Isolate a Git task
 
-Use a separate Git worktree when two tasks need independent checkouts of the same repository. Check existing worktrees with `worktree.list`, create one with `worktree.create`, and use its path as the working directory for your shell or agent. Review pending changes before using `worktree.remove`. [Open a worktree and checkpoint changes](/terminal/git-review/).
+Use a separate Git worktree when two tasks need independent checkouts of the same repository. Check existing worktrees with `worktree.list`, create one with `worktree.create`, and use its path as the working directory for your shell or agent. Review pending changes before using `worktree.remove`. [Open a worktree and checkpoint changes](/terminal/git-review/). For a start-to-finish example with a test run and a safe cleanup, follow [Try a change in its own checkout](/terminal/test-in-a-worktree/).
 
 ## Check jobs and requests
 
