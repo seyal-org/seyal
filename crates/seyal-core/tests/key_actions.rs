@@ -282,9 +282,15 @@ fn running_lists_programs_idle_shells_and_the_notice_is_claimed_once() {
         .unwrap()
         .to_owned();
     idle.call("tab.create", json!({"workspace":ws})).unwrap();
+    // A pane started as an interactive shell with explicit arguments is a shell too.
+    idle.call(
+        "tab.create",
+        json!({"workspace":ws,"argv":["/bin/sh","-i"]}),
+    )
+    .unwrap();
     let none = idle.call("session.running", json!({})).unwrap();
     assert_eq!(none["items"].as_array().unwrap().len(), 0, "{none}");
-    assert_eq!(none["idle_shells"], 1);
+    assert_eq!(none["idle_shells"], 2);
 
     // Without a state directory the notice is never remembered.
     let n = |rt: &std::sync::Arc<Runtime>| rt.call("notice.claim", json!({"notice":"background"}));

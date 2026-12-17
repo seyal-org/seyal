@@ -43,6 +43,21 @@ struct Notice {
     notice: String,
 }
 
+/// Whether a command name is a shell: any entry of the system's list of login shells, or the
+/// user's own login shell (discovered, not a list of ours).
+fn is_shell(name: &str) -> bool {
+    let base = |p: &str| p.rsplit('/').next().unwrap_or(p).to_owned();
+    if base(&crate::pty::login_shell()) == name {
+        return true;
+    }
+    std::fs::read_to_string("/etc/shells").is_ok_and(|t| {
+        t.lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with('/'))
+            .any(|l| base(l) == name)
+    })
+}
+
 fn valid_notice(name: &str) -> bool {
     (1..=32).contains(&name.len())
         && name
@@ -146,16 +161,18 @@ impl Runtime {
             }
             let Ok(session) = self.get(sid) else { continue };
             // A pane started with its own command (not the login shell) is that program running,
-            // even though it holds its own terminal.
+            // even though it holds its own terminal, unless that command is itself a shell.
             let child = session.pids().0;
-            let own = !session.is_login_shell() && session.process_evidence().1.is_none();
+            let own_name = (!session.is_login_shell()
+                && session.process_evidence().1.is_none()
+                && named < MAX_NAMED)
+                .then(|| child.and_then(|c| keyactions::command_name(c as i32)))
+                .flatten()
+                .filter(|n| !is_shell(n));
             let (busy, name) = if named >= MAX_NAMED {
                 (false, None)
-            } else if own && child.is_some() {
-                (
-                    true,
-                    child.and_then(|c| keyactions::command_name(c as i32)),
-                )
+            } else if own_name.is_some() {
+                (true, own_name)
             } else {
                 keyactions::foreground_of(&session)
             };
