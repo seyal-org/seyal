@@ -13,6 +13,8 @@ last good settings. The runtime polls the file every 2 s and applies it only whe
 or with `settings.set`, lasts until the service restarts or the file changes; after either, every entry the file holds is applied again.
 No action opens the file in an editor: `config.path` prints where it is.
 
+Thirteen size, count and timing limits are file only: the Settings window does not show them (`presentation.file_only` in `settings.list`); they are listed at the end of the table below.
+
 Where a setting lives: the 53 **portable** settings (`portable: true` in `settings.get`: `ui.*`, the font, theme and
 cursor keys, `term.line_height`, `term.copy_on_release`, `term.reduced_motion`, `term.animations`,
 `term.focus_follows_pointer` and `term.bell`) are saved to the config file by the Settings window and by
@@ -251,6 +253,7 @@ table or from the website's settings reference, or when a default differs.
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
+| `ui.status_item` | `true` | config file | Show Seyal in the macOS menu bar: an icon that lists the agents and notices and reaches the window while it is in the background or minimised |
 | `ui.pane_signals` | `"quiet"` | config file | Pane state signals: classic shows only the header status, quiet also marks panes that need you or failed, full adds a ring and motion while the window is visible and focused |
 | `agents.autodetect` | `true` | app data | Automatically create agent records when processes matching the manifest appear in a pane |
 | `agents.auto_tab_cap` | `4` | app data | Agents started with placement auto split the pane until the tab holds this many panes, then open a new tab (0: never open one for that reason) |
@@ -271,6 +274,7 @@ table or from the website's settings reference, or when a default differs.
 | `notify.sound_done` | `"chime"` | app data | Sound name for a finished agent (empty: silent) |
 | `notify.sound_request` | `"ping"` | app data | Sound name for an agent waiting for a decision (empty: silent) |
 | `notify.subagents` | `"suppress"` | app data | Whether sub-agents raise their own alerts |
+| `ui.toasts` | `"important"` | config file | Pop-up notices: important shows only errors and questions that need a person, all also shows short confirmations, off shows none and keeps everything in the notification centre with a count |
 | `term.bell` | `"visual"` | config file | How a bell is announced; none suppresses session.bell events |
 
 ### Privacy & recording
@@ -299,40 +303,46 @@ table or from the website's settings reference, or when a default differs.
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `activity.ignore` | `""` | app data | Program names (comma-separated or JSON array) the sidebar's background list leaves out, e.g. helper processes an agent starts |
-| `activity.max_items` | `100` | app data | Most agents and most background items activity.state reports |
-| `activity.show_args` | `false` | app data | Show a background process's full command line (credentials masked) instead of only its program name |
-| `agent.hook_post_tool` | `false` | app data | Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it) |
-| `agent.report_ttl_secs` | `120` | app data | How long a reported agent state overrides observation |
-| `agent.wait_max_secs` | `900` | app data | The longest a reported approval or question keeps an agent blocked when no hook reports it answered |
-| `agents.detect_interval_ms` | `1000` | app data | How often the supervisor checks for auto-detectable agents; 0 disables detection |
+| `mux.column_presets` | `"0.33,0.5,0.66,1.0"` | app data | Widths (0.2 to 1.0 of the tab, comma separated) that layout.columns.cycle steps through |
+| `mux.drop_preview_delay_ms` | `150` | app data | How long a dragged pane hovers over a target before its drop preview shows |
+| `ui.sidebar_row` | `"{name}  {state}"` | config file | Sidebar row text with {name}, {state}, {tabs}, {kind} and {host} |
+| `term.title_template` | `"{title}"` | app data | Pane title text with {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab} and {host} |
+| `term.font_fallback` | `""` | config file | Additional font family preference |
+| `term.font_fallbacks` | `"JetBrains Mono,SF Mono,Menlo"` | config file | Comma-separated font family fallback chain when primary font is unavailable |
+| `term.theme_file` | `""` | config file | Path to a terminal colour theme in any format accepted by theme.import |
+| `term.theme_mode` | `"fixed"` | config file | fixed uses term.theme; auto follows the appearance a client reports |
+| `term.theme_light` | `"light"` | config file | Theme (built-in or saved name) for a light appearance in auto mode |
+| `term.theme_dark` | `"dark"` | config file | Theme (built-in or saved name) for a dark appearance in auto mode |
 | `agents.wrappers` | `""` | app data | Wrapper process names (comma-separated or JSON array) to merge with manifest defaults for automatic agent detection |
-| `browser.allowed_schemes` | `"http,https,about,data"` | app data | URL schemes the agent browser may load (comma separated); add file to allow local files |
+| `agent.hook_post_tool` | `false` | app data | Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it) |
+| `activity.ignore` | `""` | app data | Program names (comma-separated or JSON array) the sidebar's background list leaves out, e.g. helper processes an agent starts |
+| `activity.show_args` | `false` | app data | Show a background process's full command line (credentials masked) instead of only its program name |
 | `browser.executable` | `""` | app data | Browser the agent browser runs: a program name on PATH or a full path to any Chromium-family browser. Empty finds one (see docs/config.md) |
-| `browser.extra_args` | `""` | app data | Extra command-line flags for the agent browser (space separated), e.g. a proxy or window size |
 | `browser.headed` | `false` | app data | Open agent browsers as visible windows by default (browser.open headed:true does it for one) |
-| `browser.max_instances` | `4` | app data | Most agent browsers open at once |
-| `core.restore` | `"on"` | app data | Recreate the saved layout with new shells when the daemon starts |
-| `jobs.retention_secs` | `3600` | app data | How long a finished job and its log are kept (a job may override) |
+| `browser.allowed_schemes` | `"http,https,about,data"` | app data | URL schemes the agent browser may load (comma separated); add file to allow local files |
+| `browser.extra_args` | `""` | app data | Extra command-line flags for the agent browser (space separated), e.g. a proxy or window size |
 | `mcp.profile` | `"curated"` | app data | Tools the MCP server offers agents: a short curated set, or every action |
 | `mcp.tools_allow` | `""` | app data | Extra action names (comma separated) to expose as MCP tools in the curated profile |
 | `mcp.tools_deny` | `""` | app data | MCP tool names (comma separated) to hide from agents |
-| `mux.column_presets` | `"0.33,0.5,0.66,1.0"` | app data | Widths (0.2 to 1.0 of the tab, comma separated) that layout.columns.cycle steps through |
-| `mux.drop_preview_delay_ms` | `150` | app data | How long a dragged pane hovers over a target before its drop preview shows |
-| `mux.minimum_pane_cells` | `8` | app data | Minimum width and height for pane resize operations |
-| `remote.stale_secs` | `60` | app data | A remote host not heard from for this long is reported stale |
-| `term.bell_min_interval_ms` | `1000` | app data | Minimum gap between bell announcements per session |
-| `term.font_fallback` | `""` | config file | Additional font family preference |
-| `term.font_fallbacks` | `"JetBrains Mono,SF Mono,Menlo"` | config file | Comma-separated font family fallback chain when primary font is unavailable |
-| `term.scrollback_bytes` | `10000000` | app data | Scrollback limit per pane in bytes |
-| `term.theme_dark` | `"dark"` | config file | Theme (built-in or saved name) for a dark appearance in auto mode |
-| `term.theme_file` | `""` | config file | Path to a terminal colour theme in any format accepted by theme.import |
-| `term.theme_light` | `"light"` | config file | Theme (built-in or saved name) for a light appearance in auto mode |
-| `term.theme_mode` | `"fixed"` | config file | fixed uses term.theme; auto follows the appearance a client reports |
-| `term.title_template` | `"{title}"` | app data | Pane title text with {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab} and {host} |
-| `timeline.pane_bytes` | `4194304` | app data | Most memory one pane's timeline may use in bytes, counting the last screen it holds (estimated) and its state segments; the oldest snapshots go first (needs consent: a person must change it) |
-| `timeline.snapshot_interval_secs` | `10` | app data | Fewest seconds between two interval snapshots of one pane (needs consent: a person must change it) |
-| `timeline.total_bytes` | `33554432` | app data | Most memory all timelines together may use in bytes, counted the same way; the oldest snapshots go first, then held screens, then old segments (each pane keeps one) (needs consent: a person must change it) |
-| `ui.sidebar_row` | `"{name}  {state}"` | config file | Sidebar row text with {name}, {state}, {tabs}, {kind} and {host} |
-| `ui.toasts` | `"important"` | config file | Pop-up notices: important shows only errors and questions that need a person, all also shows short confirmations, off shows none and keeps everything in the notification centre with a count |
 | `update.release_source` | `""` | app data | https address of the latest-release document the update check reads. Empty uses the project's GitHub releases (see docs/config.md) (needs consent: a person must change it) |
+| `core.restore` | `"on"` | app data | Recreate the saved layout with new shells when the daemon starts |
+
+### Config file only
+
+The Settings window does not show these. Set them in the config file.
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `activity.max_items` | `100` | not shown in the window | Most agents and most background items activity.state reports |
+| `agent.report_ttl_secs` | `120` | not shown in the window | How long a reported agent state overrides observation |
+| `agent.wait_max_secs` | `900` | not shown in the window | The longest a reported approval or question keeps an agent blocked when no hook reports it answered |
+| `agents.detect_interval_ms` | `1000` | not shown in the window | How often the supervisor checks for auto-detectable agents; 0 disables detection |
+| `browser.max_instances` | `4` | not shown in the window | Most agent browsers open at once |
+| `jobs.retention_secs` | `3600` | not shown in the window | How long a finished job and its log are kept (a job may override) |
+| `mux.minimum_pane_cells` | `8` | not shown in the window | Minimum width and height for pane resize operations |
+| `remote.stale_secs` | `60` | not shown in the window | A remote host not heard from for this long is reported stale |
+| `term.bell_min_interval_ms` | `1000` | not shown in the window | Minimum gap between bell announcements per session |
+| `term.scrollback_bytes` | `10000000` | not shown in the window | Scrollback limit per pane in bytes |
+| `timeline.pane_bytes` | `4194304` | not shown in the window | Most memory one pane's timeline may use in bytes, counting the last screen it holds (estimated) and its state segments; the oldest snapshots go first (needs consent: a person must change it) |
+| `timeline.snapshot_interval_secs` | `10` | not shown in the window | Fewest seconds between two interval snapshots of one pane (needs consent: a person must change it) |
+| `timeline.total_bytes` | `33554432` | not shown in the window | Most memory all timelines together may use in bytes, counted the same way; the oldest snapshots go first, then held screens, then old segments (each pane keeps one) (needs consent: a person must change it) |

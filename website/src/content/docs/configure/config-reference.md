@@ -89,6 +89,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 
 | Key | Default | Use |
 | --- | --- | --- |
+| `ui.status_item` | `true` | On macOS, an icon in the menu bar lists the agents and notices and brings the window back. It shows a count when something needs you. (Not in release 2026.12.16) |
 | `ui.pane_signals` | `"quiet"` | How a pane shows that an agent needs you or failed. Classic: header status only. Quiet: also marks the pane. Full: adds a ring and motion while the window is focused. (Not in release 2026.12.16) |
 | `agents.autodetect` | `true` | Notice agents you start in a pane by the program's name. |
 | `agents.auto_tab_cap` | `4` | New agents split the pane until the tab holds this many, then open a tab. 0 never opens one for that reason. |
@@ -109,6 +110,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `notify.sound_done` | `"chime"` | Sound name. Empty is silent. |
 | `notify.sound_request` | `"ping"` | Sound name. Empty is silent. |
 | `notify.subagents` | `"suppress"` | Whether sub-agents raise their own alerts. |
+| `ui.toasts` | `"important"` | Which pop-ups appear. Important only shows errors and questions that need you. All adds short confirmations. Off shows none, and everything stays in the notification centre. (Not in release 2026.12.16) |
 | `term.bell` | `"visual"` | How a bell from a program is announced. |
 
 ### Privacy & recording
@@ -137,43 +139,49 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `activity.ignore` | `""` | Program names (comma-separated or JSON array) the sidebar's background list leaves out, e.g. helper processes an agent starts. |
-| `activity.max_items` | `100` | Most agents and most background items activity.state reports. |
-| `activity.show_args` | `false` | Show a background process's full command line (credentials masked) instead of only its program name. |
-| `agent.hook_post_tool` | `false` | Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it) (Not in release 2026.12.16) |
-| `agent.report_ttl_secs` | `120` | How long a reported agent state overrides observation. |
-| `agent.wait_max_secs` | `900` | The longest a reported approval or question keeps an agent blocked when no hook reports it answered. (Not in release 2026.12.16) |
-| `agents.detect_interval_ms` | `1000` | How often the supervisor checks for auto-detectable agents; 0 disables detection. |
-| `agents.wrappers` | `""` | Wrapper process names (comma-separated or JSON array) to merge with manifest defaults for automatic agent detection. |
-| `browser.allowed_schemes` | `"http,https,about,data"` | URL schemes the agent browser may load (comma separated); add file to allow local files. |
-| `browser.executable` | `""` | Browser the agent browser runs: a program name on PATH or a full path to any Chromium-family browser. Empty finds one. |
-| `browser.extra_args` | `""` | Extra command-line flags for the agent browser (space separated), e.g. a proxy or window size. |
-| `browser.headed` | `false` | Open agent browsers as visible windows by default (browser.open headed:true does it for one) |
-| `browser.max_instances` | `4` | Most agent browsers open at once. |
-| `core.restore` | `"on"` | Recreate the saved layout with new shells when the daemon starts. |
-| `jobs.retention_secs` | `3600` | How long a finished job and its log are kept (a job may override) |
-| `mcp.profile` | `"curated"` | Tools the MCP server offers agents: a short curated set, or every action. |
-| `mcp.tools_allow` | `""` | Extra action names (comma separated) to expose as MCP tools in the curated profile. |
-| `mcp.tools_deny` | `""` | MCP tool names (comma separated) to hide from agents. |
-| `mux.column_presets` | `"0.33,0.5,0.66,1.0"` | Widths (0.2 to 1.0 of the tab, comma separated) that layout.columns.cycle steps through. |
-| `mux.drop_preview_delay_ms` | `150` | How long a dragged pane hovers over a target before its drop preview shows. |
-| `mux.minimum_pane_cells` | `8` | Minimum width and height for pane resize operations. |
-| `remote.stale_secs` | `60` | A remote host not heard from for this long is reported stale. |
-| `term.bell_min_interval_ms` | `1000` | Minimum gap between bell announcements per session. |
-| `term.font_fallback` | `""` | Additional font family preference. |
-| `term.font_fallbacks` | `"JetBrains Mono,SF Mono,Menlo"` | Comma-separated font family fallback chain when primary font is unavailable. |
-| `term.scrollback_bytes` | `10000000` | Scrollback limit per pane in bytes. |
-| `term.theme_dark` | `"dark"` | Theme (built-in or saved name) for a dark appearance in auto mode. |
-| `term.theme_file` | `""` | Path to a terminal colour theme in any format accepted by theme.import. |
-| `term.theme_light` | `"light"` | Theme (built-in or saved name) for a light appearance in auto mode. |
-| `term.theme_mode` | `"fixed"` | Fixed uses term.theme; auto follows the appearance a client reports. |
-| `term.title_template` | `"{title}"` | Pane title text with {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab} and {host}. |
-| `timeline.pane_bytes` | `4194304` | Most memory one pane's timeline may use in bytes, counting the last screen it holds (estimated) and its state segments; the oldest snapshots go first. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
-| `timeline.snapshot_interval_secs` | `10` | Fewest seconds between two interval snapshots of one pane. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
-| `timeline.total_bytes` | `33554432` | Most memory all timelines together may use in bytes, counted the same way; the oldest snapshots go first, then held screens, then old segments (each pane keeps one) Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
-| `ui.sidebar_row` | `"{name}  {state}"` | Sidebar row text with {name}, {state}, {tabs}, {kind} and {host}. |
-| `ui.toasts` | `"important"` | Pop-up notices: important shows only errors and questions that need a person, all also shows short confirmations, off shows none and keeps everything in the notification centre with a count. (Not in release 2026.12.16) |
-| `update.release_source` | `""` | Https address of the latest-release document the update check reads. Empty uses the project's GitHub releases. Only you can change it: a program needs your approval. |
+| `mux.column_presets` | `"0.33,0.5,0.66,1.0"` | The widths, from 0.2 to 1.0 of the tab, that the cycle-columns command steps through. Separate them with commas. |
+| `mux.drop_preview_delay_ms` | `150` | How long a dragged pane rests over a spot before Seyal shows where it would land. Typical: 150 ms. |
+| `ui.sidebar_row` | `"{name}  {state}"` | What each sidebar row says. Use {name}, {state}, {tabs}, {kind} and {host} where you want those details. |
+| `term.title_template` | `"{title}"` | What a pane's title says. Use {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab} and {host} where you want those details. |
+| `term.font_fallback` | `""` | One more font to try for characters the terminal font lacks. |
+| `term.font_fallbacks` | `"JetBrains Mono,SF Mono,Menlo"` | Fonts to try, in order, when the terminal font is missing or lacks a character. Separate them with commas. |
+| `term.theme_file` | `""` | Path to a colour theme file in a format Seyal can import. |
+| `term.theme_mode` | `"fixed"` | Use one terminal theme always, or switch between the light and dark themes below as the appearance changes. |
+| `term.theme_light` | `"light"` | The theme used when the appearance is light and the theme follows it. A built-in or saved theme name. |
+| `term.theme_dark` | `"dark"` | The theme used when the appearance is dark and the theme follows it. A built-in or saved theme name. |
+| `agents.wrappers` | `""` | Programs, such as a launcher script, that start an agent for you, so Seyal still recognises it. Added to the built-in list. Separate them with commas. |
+| `agent.hook_post_tool` | `false` | Adds a small step after every tool call an agent makes, so an approval you answered clears at once. Each tool call starts one extra process. After changing it, run seyal --ctl hook install claude --yes (or codex --yes) again. (Not in release 2026.12.16) |
+| `activity.ignore` | `""` | Programs the sidebar's background list skips, such as helpers an agent starts. Separate them with commas. |
+| `activity.show_args` | `false` | Show a background program's whole command line, with passwords masked, instead of only its name. |
+| `browser.executable` | `""` | The Chromium-based browser agents drive: a program name or a full path. Empty finds one for you. |
+| `browser.headed` | `false` | Open agent browsers as visible windows. Off runs them without a window. |
+| `browser.allowed_schemes` | `"http,https,about,data"` | The kinds of address it may load, such as http and https. Add file to allow local files. Separate them with commas. |
+| `browser.extra_args` | `""` | Extra options for the agent browser, separated by spaces. For example, a proxy or a window size. |
+| `mcp.profile` | `"curated"` | Offer agents a short curated set of Seyal's actions, or every action. |
+| `mcp.tools_allow` | `""` | Actions to add to the short list, separated by commas. |
+| `mcp.tools_deny` | `""` | Tools to hide from agents, separated by commas. |
+| `update.release_source` | `""` | The https address Seyal checks for newer releases. Empty uses the project's GitHub releases. Only you can change it: a program needs your approval. |
+| `core.restore` | `"on"` | When Seyal's background service starts, recreate the saved layout with fresh shells. |
+
+### Config file only
+
+The Settings window does not show these. Set them in the config file.
+
+| Key | Default | Use |
+| --- | --- | --- |
+| `activity.max_items` | `100` | The most agents and background programs listed at once. Typical: 100. |
+| `agent.report_ttl_secs` | `120` | How long what an agent reports about itself outranks what Seyal sees. Typical: 120 seconds. |
+| `agent.wait_max_secs` | `900` | If an agent asks for approval or asks a question and nothing reports an answer, Seyal stops showing it as waiting after this long. Typical: 15 minutes. (Not in release 2026.12.16) |
+| `agents.detect_interval_ms` | `1000` | How often Seyal checks for newly started agents. 0 turns automatic detection off. Typical: 1000 ms. |
+| `browser.max_instances` | `4` | How many agent browsers may be open together. Typical: 4. |
+| `jobs.retention_secs` | `3600` | How long a finished job and its log are kept. A job can set its own time. Typical: 1 hour. |
+| `mux.minimum_pane_cells` | `8` | A pane cannot be resized below this many columns and rows. Typical: 8. |
+| `remote.stale_secs` | `60` | A remote host not heard from for this long is shown as stale. Typical: 60 seconds. |
+| `term.bell_min_interval_ms` | `1000` | A session announces its bell at most this often. Typical: 1000 ms. |
+| `term.scrollback_bytes` | `10000000` | How much earlier output each pane keeps so you can scroll back. When it is full, the oldest lines are dropped. Typical: about 10 MB. |
+| `timeline.pane_bytes` | `4194304` | The most memory one pane's saved history may use. At the limit, that pane's oldest saved screens are dropped first. Typical: 4 MB. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `timeline.snapshot_interval_secs` | `10` | While a pane's screen keeps changing, Seyal saves it at most this often. Typical: 10 seconds. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `timeline.total_bytes` | `33554432` | The most memory saved history may use across every pane together. At the limit, the oldest saved screens go first, then older state changes; each pane keeps its latest. Typical: 32 MB. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
 
 ## Change keyboard actions
 

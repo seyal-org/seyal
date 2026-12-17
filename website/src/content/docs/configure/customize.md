@@ -9,7 +9,7 @@ Rows and steps marked **Not in release 2026.12.16** are on the development branc
 
 ## The Settings window (Not in release 2026.12.16)
 
-Choose **Seyal > Settings…** in the app menu, or open the palette (**Cmd+Shift+P** on macOS, **Ctrl+Shift+P** on Linux) and choose **Settings…**. Changes apply at once. Under each setting the window says where it is saved:
+Choose **Seyal > Settings…** in the app menu (macOS), or open the palette (**Cmd+Shift+P** on macOS, **Ctrl+Shift+P** on Linux) and choose **Settings…**. Changes apply at once. Under each setting the window says where it is saved:
 
 | The window says | Meaning |
 | --- | --- |
@@ -34,21 +34,25 @@ Every other setting is in the window and can also be written in the file. A sett
 
 ## Limits are set in the file (Not in release 2026.12.16)
 
-Limits on memory and counts are meant to be set once and forgotten, so they belong in the file and not in the window. Each has a safe default; change one only when you have a reason. Sizes are in bytes (the default scrollback is 10,000,000 bytes), times in seconds or milliseconds as the name says.
+These thirteen limits are meant to be set once and forgotten, so the Settings window does not show them. Set them in the config file. Each has a safe default; change one only when you have a reason. Sizes are in bytes, times in seconds or milliseconds as the name says.
 
 | Setting | What it limits | At the limit | Default |
 | --- | --- | --- | --- |
 | `term.scrollback_bytes` | Earlier output each pane keeps for scrolling back | The oldest lines are dropped | 10,000,000 bytes |
-| `timeline.pane_bytes` | Memory for one pane's saved history (**Not in release 2026.12.16**) | That pane's oldest saved screens go first | 4,194,304 bytes (4 MiB) |
-| `timeline.total_bytes` | Memory for saved history across all panes (**Not in release 2026.12.16**) | The oldest screens go first, then older state changes; each pane keeps its latest | 33,554,432 bytes (32 MiB) |
-| `timeline.snapshot_interval_secs` | Shortest time between two saved screens of one pane (**Not in release 2026.12.16**) | A changing screen is saved at most this often | 10 seconds |
+| `timeline.pane_bytes` (**Not in release 2026.12.16**) | Memory for one pane's saved history | That pane's oldest saved screens go first | 4,194,304 bytes (4 MiB) |
+| `timeline.total_bytes` (**Not in release 2026.12.16**) | Memory for saved history across all panes | The oldest screens go first, then older state changes; each pane keeps its latest | 33,554,432 bytes (32 MiB) |
+| `timeline.snapshot_interval_secs` (**Not in release 2026.12.16**) | Shortest time between two saved screens of one pane | A changing screen is saved at most this often | 10 seconds |
+| `mux.minimum_pane_cells` | Smallest width and height a resize may give a pane | A resize does not go below it | 8 cells |
 | `activity.max_items` | Agents and background programs listed at once | Seyal reports no more than this | 100 |
 | `browser.max_instances` | Agent browsers open together | A new one is refused until one closes | 4 |
-| `agents.spawn_max_children` | Panes a tool inside a pane may start below it | More needs your approval | 4 |
-| `agents.spawn_max_depth` | How deep a tool inside a pane may nest what it starts | Deeper needs your approval | 2 |
-| `mux.minimum_pane_cells` | Smallest width and height a resize may give a pane | A resize does not go below it | 8 cells |
+| `agents.detect_interval_ms` | How often Seyal looks for newly started agents | 0 turns automatic detection off | 1000 ms |
+| `agent.report_ttl_secs` | How long what an agent reports about itself outranks what Seyal sees | Seyal's own observation takes over again | 120 seconds |
+| `agent.wait_max_secs` (**Not in release 2026.12.16**) | How long an unanswered approval or question keeps an agent shown as waiting | Seyal stops showing it as waiting | 900 seconds |
+| `jobs.retention_secs` | How long a finished job and its log are kept | They are deleted (a job can set its own time) | 3600 seconds |
+| `remote.stale_secs` | How long a remote host may stay silent | It is shown as stale | 60 seconds |
+| `term.bell_min_interval_ms` | Time between bell announcements in one session | Extra bells are not announced | 1000 ms |
 
-The `timeline.` settings also record what is on your screens: see [Agents and configuration](/agents/configuration/).
+The limits on what a tool inside a pane may start, `agents.spawn_max_children` (4) and `agents.spawn_max_depth` (2), are in the window. The `timeline.` settings also record what is on your screens: see [Agents and configuration](/agents/configuration/).
 
 ## Why the file is TOML
 
@@ -74,7 +78,7 @@ Seyal checks the file every couple of seconds and applies it when it changes. To
 seyal --ctl config reload
 ```
 
-Most settings take effect at once. A few apply later: `terminal.shell_integration` affects shells started afterwards, `integrations.auto_register` runs when Seyal starts, `core.restore` applies when the background service starts, and a change to `agent.hook_post_tool` needs the agent hooks installed again.
+Most settings take effect at once. A few apply later: `terminal.shell_integration` affects shells started afterwards, `integrations.auto_register` runs when Seyal starts, `core.restore` applies when the background service starts, and a change to `agent.hook_post_tool` needs the agent hooks installed again with `seyal --ctl hook install claude --yes` (or `codex`). (**Not in release 2026.12.16**)
 
 A mistake never stops Seyal. A wrong value or unknown name is reported with its line, and that one setting keeps the value it has now (the default, unless you set something else while Seyal was running) while the rest apply. A syntax error applies nothing and the last good settings stay active.
 
@@ -101,6 +105,8 @@ It prints the file path and `ok`, or one line per problem as `path:line: setting
 ## What is never in the file
 
 The file holds preferences only. Your layout, sessions, saved themes, access tokens, redaction patterns, history and the settings Seyal keeps in its app data are stored separately in the state folder, and no action lets a program read or write those files directly.
+
+Keep Mac Awake is not a setting. It is off every time Seyal starts and is not saved; turn it on from the Seyal menu or with the action `power.keep_awake` (**Not in release 2026.12.16**). The menu-bar icon is the setting `ui.status_item` (**Not in release 2026.12.16**).
 
 ## Who can change what
 
