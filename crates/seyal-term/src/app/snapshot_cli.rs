@@ -395,7 +395,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                     continue;
                 }
             }
-            if app.overlay == Overlay::Quit
+            if (app.overlay == Overlay::Quit || app.strip.is_some())
                 && matches!(key, "Escape" | "Enter" | "Tab" | "Shift+Tab")
             {
                 let named = match key {
@@ -408,7 +408,18 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 } else {
                     ModifiersState::empty()
                 };
-                app.quit_key(&WinitKey::Named(named));
+                // The real key path, so the scene shows what a key press does.
+                let input = KeyInput {
+                    logical: WinitKey::Named(named),
+                    bare: WinitKey::Named(named),
+                    text: None,
+                    repeat: false,
+                };
+                if app.strip.is_some() {
+                    app.handle_key(&input);
+                } else {
+                    app.quit_key(&WinitKey::Named(named));
+                }
                 app.modifiers = ModifiersState::empty();
                 continue;
             }

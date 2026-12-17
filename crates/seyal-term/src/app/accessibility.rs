@@ -109,6 +109,8 @@ pub(super) enum AccessibleOverlay<'a> {
     },
     Confirm(&'a confirm::Confirm),
     Quit(&'a quit::Dialog),
+    /// The inline close strip of a pane (not modal; shown only with no other overlay).
+    Strip(&'a pane_close::Strip),
     SidebarMenu(&'a panels::SidebarMenu, usize),
     WorkspaceRename {
         labels: (&'a str, &'a str),
@@ -496,6 +498,44 @@ pub(super) fn accessibility_tree(
                 quit::Focus::Stop => stop_id,
                 quit::Focus::Settings => link_id,
                 quit::Focus::Cancel => cancel_id,
+            };
+        }
+        AccessibleOverlay::Strip(strip) => {
+            let ids = [40u64, 41, 42, 43].map(NodeId::from);
+            let [strip_id, keep_id, close_id, link_id] = ids;
+            let mut node = Node::new(Role::AlertDialog);
+            node.set_label(safe_text(&strip.title, 200));
+            let mut description = strip.lead.clone();
+            for (label, body) in &strip.rows {
+                description.push_str(&format!(" {label}: {body}"));
+            }
+            if let Some(request) = &strip.request {
+                description.push_str(&format!(" {request}"));
+            }
+            node.set_description(safe_text(&description, 1000));
+            let mut kids = vec![keep_id, close_id];
+            let mut keep = Node::new(Role::Button);
+            keep.set_label("Keep");
+            keep.set_description("Leaves the pane and its program running");
+            keep.set_keyboard_shortcut("Escape");
+            let mut close = Node::new(Role::Button);
+            close.set_label(safe_text(&strip.close_label, 100));
+            let mut list = vec![(keep_id, keep), (close_id, close)];
+            if strip.can_skip {
+                let mut link = Node::new(Role::Link);
+                link.set_label("Don\u{2019}t ask again");
+                link.set_description("Opens Settings at Ask before closing a pane");
+                kids.push(link_id);
+                list.push((link_id, link));
+            }
+            node.set_children(kids);
+            nodes.push((strip_id, node));
+            nodes.extend(list);
+            children.push(strip_id);
+            focus = match strip.focus {
+                pane_close::Focus::Keep => keep_id,
+                pane_close::Focus::Close => close_id,
+                pane_close::Focus::Link => link_id,
             };
         }
         AccessibleOverlay::None => {}

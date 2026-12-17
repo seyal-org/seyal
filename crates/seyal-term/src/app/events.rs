@@ -429,6 +429,12 @@ impl ApplicationHandler<UserEvent> for App {
                     el.exit();
                     return;
                 }
+                if name == "pane.close" {
+                    self.finish_pane_close(value.get("error").is_none());
+                }
+                if name == "pane.reopen" && value.get("error").is_none() {
+                    self.undo_toast = None;
+                }
                 self.note_action_result(&name, &value);
                 if name.starts_with("pane.")
                     || name.starts_with("tab.")
@@ -638,6 +644,7 @@ impl ApplicationHandler<UserEvent> for App {
         if self.overlay == Overlay::None && self.eligible_request().is_some() {
             self.set_overlay(Overlay::Attention);
         }
+        self.toast_tick(Instant::now());
         let active = self.active_transition();
         if active {
             self.sync();
@@ -701,6 +708,7 @@ impl ApplicationHandler<UserEvent> for App {
                 next
             };
             let next = self.poll_drop_hover().map_or(next, |wake| next.min(wake));
+            let next = self.toast_wake(now).map_or(next, |wake| next.min(wake));
             let next = self
                 .pending_key_sequence
                 .as_ref()

@@ -236,7 +236,7 @@ impl App {
             }
             PaneControl::SplitDown => self.action("pane.split", json!({"pane":pane,"dir":"down"})),
             PaneControl::Zoom => self.action("pane.zoom_toggle", json!({"pane":pane})),
-            PaneControl::Close => self.confirm_action("pane.close", "pane", pane),
+            PaneControl::Close => self.request_pane_close(pane),
         }
         self.sync();
     }
@@ -444,6 +444,9 @@ pub(super) fn drop_edge(x: f32, y: f32) -> &'static str {
 
 impl App {
     pub(super) fn left_press(&mut self) {
+        if self.toast_click() || self.strip_click() {
+            return;
+        }
         if self.renaming_sidebar_item() {
             self.workspace_rename_click();
             return;
@@ -568,6 +571,9 @@ impl App {
         }
         if self.overlay == Overlay::Quit {
             self.quit_hover();
+        }
+        if self.strip.is_some() {
+            self.strip_hover();
         }
         if self.sidebar_drag.is_some() {
             self.update_sidebar_drag();

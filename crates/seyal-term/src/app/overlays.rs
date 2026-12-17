@@ -436,7 +436,23 @@ impl App {
         self.open_confirm(name, json!({ target_key: target }));
     }
     /// Asks before a destructive action runs; accepting the card runs it with `confirm: true`.
-    pub(super) fn open_confirm(&mut self, name: &str, mut params: Value) {
+    pub(super) fn open_confirm(&mut self, name: &str, params: Value) {
+        // A single pane closes through the inline strip (or at once), never through the card.
+        if name == "pane.close"
+            && let Some(pane) = params["pane"].as_str().map(str::to_owned)
+        {
+            self.pending_action = None;
+            self.param_fields.clear();
+            self.param_values.clear();
+            self.set_overlay(Overlay::None);
+            self.request_pane_close(&pane);
+            return;
+        }
+        self.open_confirm_card(name, params);
+    }
+
+    /// The centred card: what a close falls back to when the pane cannot be asked in place.
+    pub(super) fn open_confirm_card(&mut self, name: &str, mut params: Value) {
         // Closing a workspace's last pane closes its emptied workspace too (another remains).
         if matches!(name, "pane.close" | "pane.terminate") {
             params["close_empty_workspace"] = json!(true);
@@ -551,7 +567,7 @@ impl App {
         true
     }
     pub(super) fn confirm_focused_pane_close(&mut self) {
-        self.confirm_action("pane.close", "pane", &self.focused.clone());
+        self.request_pane_close(&self.focused.clone());
     }
     pub(super) fn accept_param_field(&mut self) {
         let Some(field) = self.param_fields.get(self.param_index).cloned() else {

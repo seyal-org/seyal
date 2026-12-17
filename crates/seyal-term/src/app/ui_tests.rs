@@ -744,13 +744,13 @@ fn many_tabs_keep_a_minimum_width_and_overflow_into_a_list() {
 }
 
 #[test]
-fn a_remembered_choice_skips_the_close_card_for_an_idle_pane() {
+fn a_remembered_choice_skips_the_close_strip_for_a_running_pane() {
     let (mut app, tabs) = app_with_real_tabs(2);
     let pane = pane_of_tab(&app, &tabs[1]).expect("a pane");
     // Asked by default.
     app.open_confirm("pane.close", json!({"pane":pane}));
-    assert!(app.confirm.is_some());
-    app.close_confirm(false);
+    assert!(app.strip.is_some() && app.confirm.is_none());
+    app.strip = None;
     // After "Don't ask again" the same close runs without a card.
     app.call("settings.set", json!({"key":"confirm.pane","value":false}));
     app.open_confirm("pane.close", json!({"pane":pane}));

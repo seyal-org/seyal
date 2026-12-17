@@ -364,6 +364,10 @@ impl App {
             self.request_quit(quit::Verb::Quit);
             return;
         }
+        if self.strip_has_keys() {
+            self.strip_key(&key);
+            return;
+        }
         if self.renaming_sidebar_item() {
             self.workspace_rename_key(&key);
             return;
@@ -1196,6 +1200,10 @@ impl App {
 impl App {
     pub(super) fn ime_commit(&mut self, t: String) {
         self.preedit.clear();
+        // Composed text (dead keys, an input method) is a key press too: the strip swallows it.
+        if self.strip_has_keys() {
+            return;
+        }
         if self.popover_transition.is_some_and(|(started, opening)| {
             !opening && started.elapsed() < Duration::from_millis(150)
         }) {

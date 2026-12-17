@@ -330,3 +330,38 @@ fn stop_as_the_setting_still_asks_while_a_request_waits_or_an_agent_needs_you() 
     );
     assert_eq!(stops.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn decision_table_rows_for_done_failed_and_unknown_agents() {
+    use quit::Verb::Close;
+    let agent =
+        |state: &str| json!({"items":[{"kind":"agent","state":state}],"pending_requests":0});
+    assert_eq!(decide(Close, "stop", &agent("done")), Decision::Stop);
+    assert_eq!(decide(Close, "stop", &agent("failed")), Decision::Stop);
+    assert_eq!(decide(Close, "stop", &agent("unknown")), Decision::Ask);
+    assert_eq!(decide(Close, "ask", &agent("done")), Decision::Ask);
+}
+
+#[test]
+fn an_unreadable_agent_state_is_never_labelled_idle() {
+    let running = json!({"items":[{"kind":"agent","agent":"a","state":"unknown"}],"pending_requests":0,"idle_shells":0});
+    let dialog = quit::describe(quit::Verb::Close, &running, &json!({}), &json!([]));
+    let label = &dialog.rows[0].state.as_ref().expect("state").0;
+    assert_eq!(label, "State unknown");
+}
+
+#[test]
+fn stop_re_reads_so_a_request_that_arrived_after_the_dialog_opened_is_shown_first() {
+    let (mut app, stops) = app_with(1, 0, None);
+    app.request_quit(quit::Verb::Close);
+    assert!(app.quit.is_some());
+    app.call(
+        "request.create",
+        json!({"kind":"approve","title":"Run the tests?","agent":"alpha"}),
+    );
+    app.finish_quit(quit::Outcome::Stop);
+    assert_eq!(stops.load(Ordering::SeqCst), 0, "nothing was stopped");
+    let dialog = app.quit.as_ref().expect("the dialog is shown again");
+    assert!(dialog.pending >= 1);
+    assert_eq!(dialog.focus, quit::Focus::Cancel);
+}

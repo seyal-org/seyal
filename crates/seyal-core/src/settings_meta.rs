@@ -204,7 +204,7 @@ const META: &[Meta] = &[
     m("mux.zoom_focus", "workspaces", "Focus while zoomed", "What focusing another pane does while one is zoomed.").c(Control::Select),
     m("mux.cwd_inherit", "workspaces", "New pane folder", "Where a new split or tab starts: your shell's default, or the folder of the pane it came from.").o(&[("none", "Shell default"), ("source", "Same as the source pane")]),
     m("layout.autobalance", "workspaces", "Keep splits even", "Share space equally after a split, close or move."),
-    m("confirm.pane", "workspaces", "Ask before closing a pane", "Ask before closing an idle pane."),
+    m("confirm.pane", "workspaces", "Ask before closing a pane", "Ask before closing a pane that is running a program. An idle pane closes at once and can be reopened for a while."),
     m("confirm.tab", "workspaces", "Ask before closing a tab", "Ask before closing an idle tab."),
     m("confirm.workspace", "workspaces", "Ask before closing a workspace", "Ask before closing an idle workspace."),
     m("quit.behavior", "workspaces", "When you close or quit Seyal", "What closing the window or quitting does while programs or agents are running. Ask lists them first. Stop everything still asks while an agent is working or needs you.").o(&[("ask", "Ask"), ("keep", "Keep running"), ("stop", "Stop everything")]),

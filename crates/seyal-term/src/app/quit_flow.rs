@@ -172,6 +172,29 @@ impl App {
                 self.close_window = true;
             }
             quit::Outcome::Stop => {
+                // Read again: a request or an agent that needs you may have arrived while the
+                // dialog was open. Then it is shown first and nothing is stopped.
+                if let Some(shown) = self
+                    .quit
+                    .as_ref()
+                    .map(|d| (d.verb, d.waiting, d.working, d.pending))
+                    && let Ok(running) = self.rt.call("session.running", json!({}))
+                {
+                    self.refresh_layout();
+                    let requests = self
+                        .rt
+                        .call("attention.list", json!({}))
+                        .unwrap_or_default();
+                    let mut fresh = quit::describe(shown.0, &running, &self.last_layout, &requests);
+                    if fresh.waiting > shown.1 || fresh.working > shown.2 || fresh.pending > shown.3
+                    {
+                        fresh.focus = quit::Focus::Cancel;
+                        self.quit = Some(fresh);
+                        self.force_dirty = true;
+                        self.sync();
+                        return;
+                    }
+                }
                 self.close_quit_dialog();
                 self.stop_everything();
             }

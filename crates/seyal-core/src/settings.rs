@@ -63,7 +63,7 @@ pub const DEFS: &[Def] = &[
         key: "confirm.pane",
         kind: Kind::Bool,
         default: || json!(true),
-        description: "Ask before closing a pane that has nothing running (turned off by \"Don't ask again\")",
+        description: "Ask before closing a pane that is running a program (an idle pane closes at once and can be reopened; turned off by \"Don't ask again\")",
     },
     Def {
         key: "confirm.tab",

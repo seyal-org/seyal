@@ -8,6 +8,15 @@ use serde_json::Value;
 
 #[path = "popover_quit.rs"]
 mod quit_draw;
+#[path = "popover_strip.rs"]
+mod strip_draw;
+
+/// The inline close strip of a pane and the undo toast, over the terminal.
+pub(super) fn draw_pane_close(app: &App, scene: &mut UiScene, geometry: &super::scene::Geometry) {
+    if app.strip.is_some() || app.undo_toast.is_some() {
+        strip_draw::draw(app, scene, geometry, &Colors::for_app(app));
+    }
+}
 
 const ROW: f32 = 30.0;
 const GUTTER: f32 = 12.0;
