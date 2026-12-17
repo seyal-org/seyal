@@ -212,6 +212,19 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
+                        && self.settings_open()
+                        && let Some(index) = request
+                            .target_node
+                            .0
+                            .checked_sub(accessibility::A11Y_SETTINGS_FIRST) =>
+                {
+                    if let Some(hit) = self.settings_hits().get(index as usize) {
+                        self.settings_activate(hit.target.clone());
+                    }
+                }
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
                         && request.action == Action::ShowContextMenu
                         && let Some(target) = self
                             .accessibility_ids

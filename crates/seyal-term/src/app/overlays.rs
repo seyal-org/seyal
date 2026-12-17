@@ -370,6 +370,10 @@ impl App {
 
     pub(super) fn start_palette_action(&mut self, name: String, spec: &str) {
         match name.as_str() {
+            "Settings…" => {
+                self.set_overlay(Overlay::None);
+                return self.open_settings(None);
+            }
             "workspace.create" => return self.new_workspace(),
             "workspace.rename" | "tab.rename" | "pane.title" => {
                 self.rename_focused(&name, &Value::Null);

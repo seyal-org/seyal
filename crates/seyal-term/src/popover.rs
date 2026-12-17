@@ -1204,6 +1204,12 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
         }
         return;
     }
+    if app.overlay == Overlay::Settings {
+        scene.start_overlay();
+        scene.start_popover();
+        app.draw_settings(scene);
+        return;
+    }
     if app.overlay == Overlay::Bell {
         scene.start_overlay();
         scene.start_popover();

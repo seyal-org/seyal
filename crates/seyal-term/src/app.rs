@@ -91,6 +91,7 @@ mod scene;
 mod service;
 #[path = "app/settings.rs"]
 mod settings;
+mod settings_sheet;
 #[cfg(test)]
 #[path = "app/signal_tests.rs"]
 mod signal_tests;
@@ -224,6 +225,8 @@ enum Overlay {
     /// The bell's list: agents that need a person or finished.
     Bell,
     WorkspaceMenu,
+    /// The Settings sheet (`App::settings_sheet`).
+    Settings,
 }
 const DEFAULT_WORKSPACE_NAME: &str = "Workspace";
 
@@ -394,6 +397,7 @@ struct App {
     panels: panels::PanelsState,
     filtered: Vec<Value>,
     key_bindings: Vec<Value>,
+    settings_sheet: Option<settings_sheet::SettingsSheet>,
     key_conflicts: Vec<Value>,
     user_bindings: Vec<Value>,
     pending_key_sequence: Option<(String, Instant)>,
@@ -569,6 +573,7 @@ impl App {
             actions,
             filtered: vec![],
             key_bindings: vec![],
+            settings_sheet: None,
             key_conflicts: vec![],
             user_bindings: key_bindings,
             pending_key_sequence: None,
