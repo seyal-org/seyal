@@ -20,7 +20,7 @@
 | One service per name | exclusive `flock` on `<socket>.lock` before the stale-socket check; a second service exits. The default session also refuses to start beside another live daemon of the same user (old in-window runtime, `seyald`). |
 | Stale socket | a connect that fails means leftover; it is removed on the next start. |
 | Protocol bump | the new window talks to a new socket; the old service keeps its shells until stopped. `seyal-term --stop-all` stops every service. |
-| Quit everything | `app.quit_all {confirm:true}` (palette prompts for the confirmation); the layout is kept. |
+| Quit everything | `app.quit_all {confirm:true}` (the palette prompts for the confirmation; closing the window or Cmd+Q asks in the "Close Seyal?" dialog only when something is running, see `term-keys.md`); the layout is kept. `session.running` lists what is running. |
 | Named sessions | `--session NAME`, `session start NAME`, `session list` (running and saved), `--ctl --session NAME ...`. |
 | `--local` | old behaviour: the window hosts its own runtime (shells end with it). Used by tests, `--bench`, `--snapshot`. |
 

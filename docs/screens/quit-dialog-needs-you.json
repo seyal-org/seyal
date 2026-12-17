@@ -1,0 +1,119 @@
+[
+ {
+  "action": "workspace.rename",
+  "params": {
+   "workspace": "active",
+   "name": "seyal"
+  }
+ },
+ {
+  "action": "tab.rename",
+  "params": {
+   "tab": "active",
+   "name": "approved-ui"
+  }
+ },
+ {
+  "action": "tab.create",
+  "params": {
+   "name": "tests",
+   "argv": [
+    "/bin/sh",
+    "-c",
+    "exec tail -f /dev/null"
+   ]
+  }
+ },
+ {
+  "action": "tab.create",
+  "params": {
+   "name": "release-notes",
+   "argv": [
+    "/bin/sh",
+    "-c",
+    "exec cat"
+   ]
+  }
+ },
+ {
+  "action": "pane.split",
+  "params": {
+   "dir": "right",
+   "argv": [
+    "/bin/sh",
+    "-c",
+    "exec sleep 600"
+   ]
+  }
+ },
+ {
+  "action": "pane.split",
+  "params": {
+   "dir": "down",
+   "argv": [
+    "/bin/sh",
+    "-c",
+    "exec yes > /dev/null"
+   ]
+  }
+ },
+ {
+  "action": "agent.start",
+  "params": {
+   "name": "builder",
+   "kind": "custom",
+   "argv": [
+    "/bin/sh",
+    "-c",
+    "exec sleep 600"
+   ]
+  }
+ },
+ {
+  "action": "agent.report",
+  "params": {
+   "agent": "builder",
+   "state": "blocked",
+   "message": "Allow cargo test -p seyal-term?",
+   "seq": 1
+  }
+ },
+ {
+  "action": "agent.start",
+  "params": {
+   "name": "docs-bot",
+   "kind": "custom",
+   "argv": [
+    "/bin/sh",
+    "-c",
+    "exec sleep 600"
+   ]
+  }
+ },
+ {
+  "action": "agent.report",
+  "params": {
+   "agent": "docs-bot",
+   "state": "idle",
+   "seq": 1
+  }
+ },
+ {
+  "action": "request.create",
+  "params": {
+   "agent": "builder",
+   "kind": "approve",
+   "title": "Allow cargo test -p seyal-term",
+   "detail": "cargo test -p seyal-term"
+  }
+ },
+ {
+  "wait_ms": 400
+ },
+ {
+  "key": "CloseWindow"
+ },
+ {
+  "snapshot": "quit-close.png"
+ }
+]

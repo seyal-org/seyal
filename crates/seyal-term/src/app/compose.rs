@@ -716,6 +716,10 @@ impl App {
                     focused: settings_focus,
                     notes: &settings_notes,
                 },
+                Overlay::Quit => self
+                    .quit
+                    .as_ref()
+                    .map_or(AccessibleOverlay::None, AccessibleOverlay::Quit),
                 Overlay::Confirm => self
                     .confirm
                     .as_ref()

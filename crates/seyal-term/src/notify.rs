@@ -92,25 +92,41 @@ pub(crate) fn start(rt: Arc<Runtime>, windows: Arc<Windows>, sink: Sink) {
     }
 }
 
-fn show(title: &str, body: &str) {
+/// Shows a notification and waits (briefly) for it to be handed over, for a window that is about
+/// to exit and would otherwise take the notifying thread with it.
+pub(crate) fn show_now(title: &str, body: &str) {
+    let (done, wait) = std::sync::mpsc::channel();
     let (title, body) = (title.to_owned(), body.to_owned());
     std::thread::spawn(move || {
+        deliver(&title, &body);
+        let _ = done.send(());
+    });
+    let _ = wait.recv_timeout(Duration::from_millis(1500));
+}
+
+fn show(title: &str, body: &str) {
+    let (title, body) = (title.to_owned(), body.to_owned());
+    std::thread::spawn(move || deliver(&title, &body));
+}
+
+fn deliver(title: &str, body: &str) {
+    {
         let shown = notify_rust::Notification::new()
-            .summary(&title)
-            .body(&body)
+            .summary(title)
+            .body(body)
             .show();
         if shown.is_err() && cfg!(target_os = "macos") {
             let script = format!(
                 "display notification \"{}\" with title \"{}\"",
-                applescript_text(&body),
-                applescript_text(&title)
+                applescript_text(body),
+                applescript_text(title)
             );
             let _ = std::process::Command::new("osascript")
                 .args(["-e", &script])
                 .stdin(std::process::Stdio::null())
                 .status();
         }
-    });
+    }
 }
 
 /// Text safe inside an AppleScript string literal: no quotes, backslashes or control characters.

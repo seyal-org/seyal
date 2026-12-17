@@ -460,6 +460,10 @@ impl App {
             self.confirm_click();
             return;
         }
+        if self.overlay == Overlay::Quit {
+            self.quit_click();
+            return;
+        }
         if self.overlay == Overlay::Palette && self.pending_action.is_none() {
             let [_, _, width, height] = self.geometry().viewport;
             let [x, y] = self.logical_pointer();
@@ -561,6 +565,9 @@ impl App {
             // Only a change of the control under the pointer needs a new frame.
             self.settings_hover_moved();
             return;
+        }
+        if self.overlay == Overlay::Quit {
+            self.quit_hover();
         }
         if self.sidebar_drag.is_some() {
             self.update_sidebar_drag();

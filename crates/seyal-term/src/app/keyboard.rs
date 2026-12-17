@@ -356,6 +356,14 @@ impl App {
             self.force_dirty = true;
         }
         let base = commands::base_key(&input.bare).or_else(|| commands::base_key(&key));
+        if self.overlay == Overlay::Quit {
+            self.quit_key(&key);
+            return;
+        }
+        if self.is_quit_chord(&key) {
+            self.request_quit(quit::Verb::Quit);
+            return;
+        }
         if self.renaming_sidebar_item() {
             self.workspace_rename_key(&key);
             return;

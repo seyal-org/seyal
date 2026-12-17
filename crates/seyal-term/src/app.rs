@@ -62,6 +62,8 @@ mod keys;
 mod launch;
 #[path = "links.rs"]
 mod links;
+#[path = "macos_menu.rs"]
+mod macos_menu;
 #[path = "app/mouse.rs"]
 mod mouse;
 #[cfg(test)]
@@ -83,6 +85,13 @@ mod panel_tests;
 mod panels;
 #[path = "popover.rs"]
 mod popover;
+#[path = "quit.rs"]
+mod quit;
+#[path = "app/quit_flow.rs"]
+mod quit_flow;
+#[cfg(test)]
+#[path = "app/quit_tests.rs"]
+mod quit_tests;
 #[path = "requests.rs"]
 mod requests;
 #[path = "scene.rs"]
@@ -222,6 +231,8 @@ enum Overlay {
     Find,
     /// The confirmation card for a destructive action (`App::confirm`).
     Confirm,
+    /// The "Close Seyal?" dialog (`App::quit`).
+    Quit,
     /// The bell's list: agents that need a person or finished.
     Bell,
     WorkspaceMenu,
@@ -333,6 +344,8 @@ struct App {
     drops: dropfiles::DropState,
     /// The question the confirmation card asks.
     confirm: Option<confirm::Confirm>,
+    /// The close/quit dialog, while it is open.
+    quit: Option<quit::Dialog>,
     copy_sessions: Vec<String>,
     agents: Value,
     agents_pending: bool,
@@ -516,6 +529,7 @@ impl App {
             click_to_move: None,
             drops: Default::default(),
             confirm: None,
+            quit: None,
             copy_sessions: Vec::new(),
             agents: Value::Null,
             agents_pending: false,
