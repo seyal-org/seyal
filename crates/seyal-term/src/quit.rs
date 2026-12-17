@@ -112,10 +112,8 @@ pub(crate) struct Dialog {
     pub waiting: usize,
     /// Requests waiting service-wide when the dialog was made.
     pub pending: usize,
-    /// Whether stopping would lose an answer or running agent work (see `needs_attention`).
-    pub attention: bool,
-    /// The agents listed, to tell a different set from the same count.
-    pub agent_ids: Vec<String>,
+    /// The agents that were working, blocked or unreadable when the dialog was made.
+    pub attention_ids: Vec<String>,
     pub focus: Focus,
 }
 
@@ -256,10 +254,33 @@ pub(crate) fn needs_attention(running: &Value) -> bool {
     running["pending_requests"].as_u64().unwrap_or(0) > 0
         || running["items"].as_array().is_some_and(|items| {
             items.iter().any(|i| {
+                // No state at all is as unknown as the word "unknown".
                 i["kind"] == "agent"
-                    && matches!(i["state"].as_str(), Some("working" | "blocked" | "unknown"))
+                    && matches!(
+                        i["state"].as_str(),
+                        None | Some("working" | "blocked" | "unknown")
+                    )
             })
         })
+}
+
+/// The agents (by name) that need attention in a `session.running` answer.
+pub(crate) fn attention_ids(running: &Value) -> Vec<String> {
+    let mut ids: Vec<String> = running["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|i| {
+            i["kind"] == "agent"
+                && matches!(
+                    i["state"].as_str(),
+                    None | Some("working" | "blocked" | "unknown")
+                )
+        })
+        .map(|i| i["agent"].as_str().unwrap_or("").to_owned())
+        .collect();
+    ids.sort();
+    ids
 }
 
 /// How many things (agents and programs) run, from `session.running`.
@@ -381,18 +402,7 @@ pub(crate) fn describe(verb: Verb, running: &Value, layout: &Value, requests: &V
         working,
         waiting,
         pending: running["pending_requests"].as_u64().unwrap_or(0) as usize,
-        attention: needs_attention(running),
-        agent_ids: {
-            let mut ids: Vec<String> = running["items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|i| i["kind"] == "agent")
-                .map(|i| i["agent"].as_str().unwrap_or("").to_owned())
-                .collect();
-            ids.sort();
-            ids
-        },
+        attention_ids: attention_ids(running),
         focus: Focus::Keep,
     }
 }

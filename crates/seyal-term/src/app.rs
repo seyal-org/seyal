@@ -396,6 +396,8 @@ struct App {
     strip: Option<pane_close::Strip>,
     /// The parameters of the last `worktree.remove` without force, to retry once it is confirmed.
     worktree_retry: Option<Value>,
+    #[cfg(test)]
+    fail_running_read: bool,
     /// The undo notice after a pane closed, and the one waiting for its close to finish.
     undo_toast: Option<pane_close::UndoToast>,
     pending_undo: Option<(pane_close::Toast, Instant)>,
@@ -628,6 +630,8 @@ impl App {
             quit: None,
             strip: None,
             worktree_retry: None,
+            #[cfg(test)]
+            fail_running_read: false,
             undo_toast: None,
             pending_undo: None,
             copy_sessions: Vec::new(),

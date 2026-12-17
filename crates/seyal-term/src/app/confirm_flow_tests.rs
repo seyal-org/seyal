@@ -515,7 +515,7 @@ fn quit_and_end_all_with_nothing_running_ends_the_shells_without_asking() {
 }
 
 const HOSTILE: &str =
-    "a\u{202e}b\u{2066}c\u{200b}d\u{feff}e\u{2028}f\u{fe0f}g\u{e0041}h\u{206a}i\u{7}j";
+    "a\u{202e}b\u{2066}c\u{200b}d\u{feff}e\u{2028}f\u{180e}g\u{e0001}h\u{206a}i\u{7}j";
 
 fn risky_anywhere(text: &str) -> bool {
     text.chars().any(super::text_safe::risky)
@@ -745,29 +745,4 @@ fn hostile_names_are_clean_in_the_tab_strip_sidebar_quit_dialog_and_settings_ent
         assert!(!risky_anywhere(&row.spoken()));
     }
     assert!(!dialog.rows.is_empty());
-}
-
-#[test]
-fn stop_re_reads_and_a_different_agent_with_the_same_counts_is_shown_first() {
-    let a = json!({"items":[{"kind":"agent","agent":"alpha","state":"working"}],"pending_requests":0,"idle_shells":0});
-    let b = json!({"items":[{"kind":"agent","agent":"beta","state":"unknown"}],"pending_requests":0,"idle_shells":0});
-    let (da, db) = (
-        quit::describe(quit::Verb::Close, &a, &json!({}), &json!([])),
-        quit::describe(quit::Verb::Close, &b, &json!({}), &json!([])),
-    );
-    assert!(da.attention && db.attention);
-    assert_ne!(
-        da.agent_ids, db.agent_ids,
-        "the set differs although the counts are equal"
-    );
-    let none = quit::describe(
-        quit::Verb::Close,
-        &json!({"items":[{"kind":"agent","agent":"x"}]}),
-        &json!({}),
-        &json!([]),
-    );
-    assert_eq!(
-        none.rows[0].state.as_ref().expect("state").0,
-        "State unknown"
-    );
 }

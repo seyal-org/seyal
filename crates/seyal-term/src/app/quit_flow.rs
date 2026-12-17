@@ -176,7 +176,7 @@ impl App {
                 // dialog was open. Then it is shown first and nothing is stopped. If the
                 // state cannot be read, nothing is stopped either.
                 if let Some(shown) = self.quit.clone() {
-                    let Ok(running) = self.rt.call("session.running", json!({})) else {
+                    let Some(running) = self.read_running() else {
                         self.result = Some((
                             "Could not check what is running, so nothing was stopped".into(),
                             Instant::now(),
@@ -192,11 +192,13 @@ impl App {
                         .unwrap_or_default();
                     let mut fresh =
                         quit::describe(shown.verb, &running, &self.last_layout, &requests);
-                    let changed = fresh.waiting > shown.waiting
-                        || fresh.working > shown.working
-                        || fresh.pending > shown.pending
-                        || (fresh.attention && !shown.attention)
-                        || (fresh.attention && fresh.agent_ids != shown.agent_ids);
+                    // Only something not shown before reopens the dialog: a new request, or an
+                    // agent that needs you and was not in the list (not one that finished).
+                    let changed = fresh.pending > shown.pending
+                        || fresh
+                            .attention_ids
+                            .iter()
+                            .any(|id| !shown.attention_ids.contains(id));
                     if changed {
                         fresh.focus = quit::Focus::Cancel;
                         self.quit = Some(fresh);
@@ -220,6 +222,15 @@ impl App {
         }
         self.force_dirty = true;
         self.sync();
+    }
+
+    /// What runs now, or nothing when it cannot be read (the tests can make it fail).
+    fn read_running(&self) -> Option<Value> {
+        #[cfg(test)]
+        if self.fail_running_read {
+            return None;
+        }
+        self.rt.call("session.running", json!({})).ok()
     }
 
     fn close_quit_dialog(&mut self) {

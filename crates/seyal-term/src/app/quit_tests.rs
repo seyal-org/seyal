@@ -365,3 +365,62 @@ fn stop_re_reads_so_a_request_that_arrived_after_the_dialog_opened_is_shown_firs
     assert!(dialog.pending >= 1);
     assert_eq!(dialog.focus, quit::Focus::Cancel);
 }
+
+/// A program, an idle shell, and an agent reported as working.
+fn app_with_working_agent() -> (App, Arc<AtomicUsize>) {
+    let (app, stops) = app_with(1, 0, None);
+    app.call(
+        "agent.start",
+        json!({"name":"builder","kind":"custom","argv":["/bin/sh","-c","exec sleep 600"]}),
+    );
+    app.call(
+        "agent.report",
+        json!({"agent":"builder","state":"working","message":"x","seq":1}),
+    );
+    (app, stops)
+}
+
+#[test]
+fn an_agent_with_no_state_needs_attention_and_is_unknown_not_idle() {
+    let none = json!({"items":[{"kind":"agent","agent":"x"}],"pending_requests":0});
+    assert!(quit::needs_attention(&none));
+    let dialog = quit::describe(quit::Verb::Close, &none, &json!({}), &json!([]));
+    assert_eq!(
+        dialog.rows[0].state.as_ref().expect("state").0,
+        "State unknown"
+    );
+}
+
+#[test]
+fn stop_reopens_the_dialog_only_for_what_was_not_shown_and_never_when_an_agent_just_finished() {
+    let (mut app, stops) = app_with_working_agent();
+    app.request_quit(quit::Verb::Close);
+    assert!(app.quit.is_some());
+    // The agent finishes while the dialog is open: nothing new needs you, so Stop goes ahead.
+    app.call(
+        "agent.report",
+        json!({"agent":"builder","state":"done","seq":2}),
+    );
+    app.finish_quit(quit::Outcome::Stop);
+    assert_eq!(
+        stops.load(Ordering::SeqCst),
+        1,
+        "a finished agent does not hold Stop back"
+    );
+}
+
+#[test]
+fn stop_with_an_unreadable_state_keeps_the_dialog_and_stops_nothing() {
+    let (mut app, stops) = app_with_working_agent();
+    app.request_quit(quit::Verb::Close);
+    app.fail_running_read = true;
+    app.finish_quit(quit::Outcome::Stop);
+    assert!(app.quit.is_some(), "the dialog stays open");
+    assert_eq!(stops.load(Ordering::SeqCst), 0);
+    assert!(
+        app.result
+            .as_ref()
+            .is_some_and(|(t, _)| t.contains("nothing was stopped")),
+        "and says so"
+    );
+}
