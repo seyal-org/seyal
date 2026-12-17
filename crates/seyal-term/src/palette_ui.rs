@@ -460,14 +460,13 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         0.0,
         0.0,
     );
+    // Only keys that do something now, and only the ones nobody can guess: Tab (Show advanced)
+    // and Esc are covered by the switch and by convention. Nothing to select or run, no hint.
     let mut x = l.footer[0] + PAD + 2.0;
-    for (cap, label) in [
-        ("\u{2191}\u{2193}", "Select"),
-        ("\u{21b5}", "Run"),
-        ("tab", "Advanced"),
-        ("esc", "Close"),
-    ] {
-        x += hint(scene, x, l.footer[1], cap, label, colors);
+    if !app.filtered.is_empty() {
+        for (cap, label) in [("\u{2191}\u{2193}", "Select"), ("\u{21b5}", "Run")] {
+            x += hint(scene, x, l.footer[1], cap, label, colors);
+        }
     }
     text(
         scene,

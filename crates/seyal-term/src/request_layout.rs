@@ -559,9 +559,9 @@ fn build(view: &View, refusal: bool) -> Laid {
             }
             if view.has_focus {
                 hint = if allow_offered {
-                    "Y allows. N denies. Tab moves between buttons. Esc sets this aside without answering."
+                    "Y allows. N denies. Esc sets this aside without answering."
                 } else {
-                    "N denies. Tab moves between buttons. Esc sets this aside without answering."
+                    "N denies. Esc sets this aside without answering."
                 }
                 .into();
             } else {

@@ -82,7 +82,7 @@ pub(super) fn lay_out(s: &Summary, focus: Target, window: (f32, f32)) -> Laid {
         title: &title(s),
         paragraphs: &paragraphs,
         preview: &s.preview,
-        hint: "Y pastes. N or Esc cancels. Tab moves between the buttons.",
+        hint: "Y pastes. N or Esc cancels.",
         buttons: &[
             ("Cancel".into(), Target::NotNow, false),
             (paste, Target::Send, true),

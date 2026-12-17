@@ -499,11 +499,10 @@ group = "Data and Privacy"
 visibility = "advanced"
 
 ["agent.start"]
-popular = true
 title = "Start Agent…"
 description = "Run a coding agent in a new pane or tab."
 group = "Agents"
-visibility = "primary"
+visibility = "advanced"
 
 ["agent.close"]
 title = "Stop Agent"
@@ -522,7 +521,7 @@ visibility = "automation"
 title = "Hand Over to Another Agent…"
 description = "Give a task and notes to another agent."
 group = "Agents"
-visibility = "primary"
+visibility = "advanced"
 form = "ask"
 require = ["to"]
 

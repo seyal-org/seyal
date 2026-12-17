@@ -528,19 +528,18 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
             text(scene, f.note, help.as_str(), colors.muted, 12.0, false);
         }
     }
-    let (note, ink) = match &form.blocked {
-        Some(reason) => (reason.as_str(), ERROR),
-        None if form.can_back => ("Tab  Next field     Esc  Back", colors.muted),
-        None => ("Tab  Next field     Esc  Cancel", colors.muted),
-    };
-    text(
-        scene,
-        [l.panel[0] + 20.0, l.cancel[1] + 6.0, 300.0, 22.0],
-        note,
-        ink,
-        12.0,
-        false,
-    );
+    // Tab and Esc are conventional (and Back and Cancel are buttons), so only a reason the form
+    // cannot run yet is worth the footer.
+    if let Some(reason) = &form.blocked {
+        text(
+            scene,
+            [l.panel[0] + 20.0, l.cancel[1] + 6.0, 300.0, 22.0],
+            reason,
+            ERROR,
+            12.0,
+            false,
+        );
+    }
     shape(
         scene,
         [l.panel[0], l.cancel[1] - 14.0, l.panel[2], 1.0],
