@@ -366,13 +366,19 @@ fn toml_literal(v: &Value) -> String {
     }
 }
 
+/// Settings Seyal writes itself (read-only records): they are not file entries.
+const RECORDS: [&str; 2] = [
+    "integrations.auto_register_status",
+    "update.last_check_status",
+];
+
 /// The documented starter file: every setting commented out at its default. `docs/config.example.toml`
 /// is this text (a test keeps them equal).
 pub fn starter_text() -> String {
     let mut s = String::from(
         "# Seyal configuration (TOML).\n\
          # Uncomment a line to change it. A mistake never stops Seyal: the entry is reported\n\
-         # (`seyal-term --ctl config check` lists every problem) and its default is used.\n\
+         # (`seyal --ctl config check` lists every problem) and its default is used.\n\
          # Precedence: built-in default < this file < a setting changed at runtime (settings.set).\n\
          # Reload without restarting: run \"Reload configuration\" from the action palette.\n\n",
     );
@@ -388,7 +394,7 @@ pub fn starter_text() -> String {
         s.push_str(&format!("\n[{sec}]\n"));
         for d in DEFS
             .iter()
-            .filter(|d| d.key.split('.').next() == Some(sec) && !d.key.ends_with("_status"))
+            .filter(|d| d.key.split('.').next() == Some(sec) && !RECORDS.contains(&d.key))
         {
             let name = d.key.split_once('.').map_or(d.key, |(_, n)| n);
             s.push_str(&format!(

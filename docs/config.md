@@ -1,12 +1,30 @@
 # Config file, themes and agent hooks
 
-**File**: `$SEYAL_CONFIG`, else `~/.config/seyal/config.toml` (TOML, `version = 1`). Every setting is one entry of
+New here? [Customize Seyal](https://seyal-org.github.io/seyal/configure/customize/) is the plain-language map, and
+[configuration for agents](configuration-for-agents.md) is the short guide for programs that read or change settings.
+
+**File**: `$SEYAL_CONFIG` (an absolute path), else `$XDG_CONFIG_HOME/seyal/config.toml`, else `~/.config/seyal/config.toml`
+(TOML, `version = 1`, at most 64 KiB). Every setting is one entry of
 `settings::DEFS` (`[term] font_size = 14`); documented defaults: [config.example.toml](config.example.toml)
 (`seyal-term --ctl config init` writes it, never overwriting). Precedence: default < file < runtime `settings.set`.
-A bad entry is reported (line, field, message) and its default stays; a syntax error applies nothing and keeps the
-last good settings. The runtime polls the file every 2 s; "Reload configuration" in the palette (`config.reload`) is explicit.
+A bad entry is reported (line, field, message) and the setting keeps the value it has now (its default, unless something changed it while Seyal ran); a syntax error applies nothing and keeps the
+last good settings. The runtime polls the file every 2 s and applies it only when it changed (mtime, size or inode);
+"Reload Configuration File" in the palette (`config.reload`) is explicit. A value set at runtime, in the Settings window
+or with `settings.set`, lasts until the service restarts or the file changes; after either, every entry the file holds is applied again.
+No action opens the file in an editor: `config.path` prints where it is.
 
-**Consent settings are not applied from the file alone.** The ten consent keys (`mcp.grant`, `update.auto_check`, `update.release_source`, `timeline.*`) keep the value a person last approved. When the file asks for another, Core holds the change, raises an approval request ("The config file changes ... Apply this change?") and lists it in `config.issues` and `config check` as held for approval; answer it in the window or with `request.answer`. A no is remembered until the file value changes again (a different value then asks at most once per 10 minutes). The approved values come from the settings store (never the file); see [upgrade](upgrade.md) for a value only the file had set. Every other setting applies as before. [design](design/consent-hardening.md)
+Thirteen size, count and timing limits are file only: the Settings window does not show them (`presentation.file_only` in `settings.list`); they are listed at the end of the table below.
+
+Where a setting lives: the 54 **portable** settings (`portable: true` in `settings.get`: every `ui.*` setting and the 19 `term.*`
+settings `font_family`, `font_size`, `font_style`, `font_fallback`, `font_fallbacks`, `font_ligatures`, `line_height`, `theme`,
+`theme_file`, `theme_mode`, `theme_light`, `theme_dark`, `cursor_style`, `cursor_blink`, `copy_on_release`, `reduced_motion`,
+`animations`, `focus_follows_pointer` and `bell`) are saved to the config file by the Settings window and by
+`settings.set {config:true}`. Every other setting is saved in the app data (`settings.json` in the state directory, which no
+file action can read or write) and can still be set in the file. `[keys]`, `[actions."id"]` and `[workspace_colors]`
+are file tables, not registry settings. Stored elsewhere and never in this file: layout, sessions, tokens, saved themes,
+redaction patterns (`privacy.config`), work records and history.
+
+**Consent settings are not applied from the file alone.** The ten consent keys (`mcp.grant`, `update.auto_check`, `update.release_source`, `timeline.*`) keep the value a person last approved. When the file asks for another, Core holds the change, raises an approval request ("The config file changes ... Apply this change?") and lists it in `config.issues` as held for approval (the `config.check` action returns it under `held`; the `config check` command line prints only parse problems and disallowed `[keys]` entries); answer it in the window or with `request.answer`. A no is remembered until the file value changes again (a different value then asks at most once per 10 minutes). The approved values come from the settings store (never the file); see [upgrade](upgrade.md) for a value only the file had set. Every other setting applies as before. [design](design/consent-hardening.md)
 
 `settings.get` and `settings.list` rows carry a `presentation` object when asked with `presentation:true` (section, label, help,
 control kind, option labels, unit, group, `consent`, `readonly` for records the program writes, `file_only`). The whole presented list is about 75 KB and fits one reply; `offset` and `limit` take a page if wanted (no total or cursor: a page shorter than `limit` is the last). The `section` filter matches the key's first part (`ui`, `term`), while `presentation.section` is the window's section; free-text `query` matches labels and help, and colour/color alike. These come from `settings_meta.rs`, so any client draws the same
@@ -51,7 +69,7 @@ Limit: Term's fixed leader shortcuts (docs/term-keys.md) are not in the registry
 (`crates/seyal-core/src/action_catalogue.toml`: title, one-line description, group, visibility `primary`,
 `advanced` or `automation`). An action the catalogue does not list gets a verb-first title generated from its id
 (`pane.split_auto` reads "Split auto pane") and `advanced` visibility (`automation` for read-only and input
-actions). Override any field, or add keywords, per action id; a bad value is ignored and the default stays:
+actions). Override any field, or add keywords, per action id; a bad value is ignored and the default stays. An action that approves, answers or administers keeps its shipped title and description:
 
 ```toml
 [actions."pane.split"]
@@ -152,3 +170,180 @@ its own argument, since it starts no runtime. The notice shows only a tag that p
 banner line; "up to date" and failures (offline, timeout, rate limit, bad answer) are a short toast for a manual check and
 silent for the automatic one. A build without a release version (a development build) is never told to upgrade. The check
 lives in `seyal-term`, so Core and `seyalctl` still make no network calls. Linux builds link the system OpenSSL for it.
+
+## Every setting
+
+One row per entry of the settings registry, grouped as the Settings window groups them, with the default the registry
+ships (the same values as [config.example.toml](config.example.toml)). A setting saved to the *config file* is
+`portable`; the others are saved in the app data. A setting marked *needs consent* can only be changed through an action by a caller holding the `approve` scope, so no agent profile or token can turn it on. The config file does not apply one by itself: a different file value is held, the approved value stays, an approval request is raised, and `config.issues` lists it as held. See [consent hardening](design/consent-hardening.md), [security](security.md) and [upgrade](upgrade.md). A test in `seyal-core` (`tests/config_docs.rs`) fails when a registry setting is missing from this
+table or from the website's settings reference, or when a default differs.
+
+### Appearance
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `ui.appearance` | `"system"` | config file | Application appearance independently of the terminal palette |
+| `ui.light_palette` | `"light"` | config file | Application palette in light appearance |
+| `ui.dark_palette` | `"graphite"` | config file | Application palette in dark appearance |
+| `ui.accent` | `""` | config file | Application accent override (#RRGGBB), or empty for the palette default |
+| `ui.workspace_colors` | `"#3662e3,#439288,#ca3a31,#883ae1"` | config file | Four workspace swatches in order, repeated across additional workspaces |
+| `ui.status_working` | `"#3662e3"` | config file | Colour for verified agent activity |
+| `ui.status_waiting` | `"#cc7c2e"` | config file | Colour for verified input or approval requests |
+| `ui.status_running` | `"#4ca154"` | config file | Colour for a running command or successful completion |
+| `ui.status_failed` | `"#ca3a31"` | config file | Colour for a verified failure |
+| `ui.status_idle` | `"#97a2b6"` | config file | Colour for verified idle state |
+| `ui.text_size` | `12` | config file | Text size of interface text (sidebar, tabs, popovers) in points |
+| `term.font_family` | `"monospace"` | config file | Font family for the terminal |
+| `term.font_size` | `14` | config file | Font size in points |
+| `ui.pane_header` | `"minimal"` | config file | Pane-header density |
+| `term.animations` | `true` | config file | Enable pane and popover animations |
+| `term.reduced_motion` | `false` | config file | Disable animations (also honors the OS setting) |
+
+### Terminal
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `term.theme` | `"auto"` | config file | Terminal theme: auto follows your terminal config's theme, else the system light or dark appearance; dark and light are built in; shell applies no palette of ours |
+| `term.font_style` | `"normal"` | config file | Terminal font style |
+| `term.font_ligatures` | `false` | config file | Enable standard and contextual font ligatures |
+| `term.line_height` | `100` | config file | Line height as a percentage of the font default |
+| `term.cursor_style` | `"block"` | config file | Default cursor shape |
+| `term.cursor_blink` | `true` | config file | Blink the cursor |
+| `term.copy_on_release` | `false` | config file | Copy the selection to the clipboard when the pointer is released |
+| `term.paste_warning` | `"unsafe"` | app data | Ask before pasting multiline or control-character text |
+| `terminal.click_to_move_cursor` | `true` | app data | A plain click on the shell's command line moves its text cursor there (needs the shell integration's prompt marks; never when a program asked for the mouse) |
+| `terminal.shell_integration` | `true` | app data | Make the login shell (zsh, bash, fish) report prompts, command status and its directory; applies to shells started afterwards, never to an explicit program |
+| `terminal.image_paste` | `"auto"` | app data | How to paste images: auto -> file path when the clipboard has an image and no text, path -> file path whenever there is an image, ctrl_v -> never paste an image |
+| `shell.program` | `""` | app data | Shell to start (empty: login shell) |
+
+### Workspaces & tabs
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `ui.sidebar` | `"expanded"` | config file | The workspaces and agents sidebar: hidden, icons only, or full rows |
+| `ui.sidebar_mode` | `"panes"` | config file | Workspace navigator depth: workspaces only, workspaces and tabs, or workspaces, tabs and panes |
+| `ui.sidebar_width` | `32` | config file | Sidebar width in cells when expanded |
+| `ui.sidebar_padding` | `7` | config file | Horizontal workspace navigator padding in logical points |
+| `ui.sidebar_spacing` | `7` | config file | Space between workspace navigator rows in logical points |
+| `ui.right_panel` | `"auto"` | config file | The panel on the right: the focused pane's changed files and diff, or its folder; auto shows it while the pane has an agent or its repository has changes |
+| `ui.show_pane_header` | `true` | config file | Show the pane header and its controls |
+| `ui.show_pane_cwd` | `true` | config file | Show the working directory in pane details |
+| `ui.show_process` | `true` | config file | Show the active process name |
+| `ui.show_process_icon` | `false` | config file | Show a process icon beside process metadata |
+| `ui.show_pane_status` | `true` | config file | Show verified pane status |
+| `ui.pane_padding` | `10` | config file | Padding between pane edges and terminal text in logical points |
+| `ui.pane_gap` | `2` | config file | Spacing between split panes in logical points |
+| `ui.border_width` | `1` | config file | Pane and navigator border width in logical points |
+| `ui.corner_radius` | `5` | config file | Selection and control corner radius in logical points |
+| `ui.pane_radius` | `0` | config file | Pane corner radius in logical points |
+| `ui.window_inset` | `5` | config file | Margin between the pane grid and the window's side edges in logical points, so rounded window corners do not clip a pane on macOS (0 turns it off; full screen has none) |
+| `mux.last_tab_behavior` | `"keep_empty"` | app data | Behavior when the last tab closes |
+| `mux.undo_close_secs` | `10` | app data | Seconds to retain closed pane sessions for undo |
+| `mux.zoom_focus` | `"unzoom"` | app data | Focusing another pane while one is zoomed: unzoom, move the zoom to it, or keep the zoom and only record the focus |
+| `mux.cwd_inherit` | `"source"` | app data | Where a new split or tab starts: the shell's default, or the directory the source pane reports |
+| `layout.autobalance` | `true` | app data | After a split, close, move or rotate, share each row and column equally; off keeps the ratios as dragged |
+| `confirm.pane` | `true` | app data | Ask before closing a pane that is running a program (an idle pane closes at once and can be reopened; turned off by "Don't ask again") |
+| `confirm.tab` | `true` | app data | Ask before closing a tab that has nothing running (turned off by "Don't ask again") |
+| `confirm.workspace` | `true` | app data | Ask before closing a workspace that has nothing running (turned off by "Don't ask again") |
+| `quit.behavior` | `"ask"` | app data | Closing the window or quitting Seyal: ask what to do with running programs and agents, keep them running in the background, or stop everything (stop still asks while an agent is working or needs you) |
+| `ui.swipe` | `"sidebar"` | config file | What a horizontal trackpad swipe does: nothing, toggle the sidebar, or switch tabs |
+| `ui.pinch_zoom` | `false` | config file | Pinch gestures change the font size |
+| `term.focus_follows_pointer` | `false` | config file | Focus the pane under the pointer when it moves |
+
+### Agents & attention
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `ui.status_item` | `true` | config file | Show Seyal in the macOS menu bar: an icon that lists the agents and notices and reaches the window while it is in the background or minimised |
+| `ui.pane_signals` | `"quiet"` | config file | Pane state signals: classic shows only the header status, quiet also marks panes that need you or failed, full adds a ring and motion while the window is visible and focused |
+| `agents.autodetect` | `true` | app data | Automatically create agent records when processes matching the manifest appear in a pane |
+| `agents.auto_tab_cap` | `4` | app data | Agents started with placement auto split the pane until the tab holds this many panes, then open a new tab (0: never open one for that reason) |
+| `agents.auto_scheme` | `"longest_side"` | app data | Where an auto-placed agent splits: the longer side of the focused pane (a grid), or the tab's own insertion scheme |
+| `agents.spawn_max_children` | `4` | app data | Most panes, sessions and agents a tool inside a pane may start below it; more needs a person's approval |
+| `agents.spawn_max_depth` | `2` | app data | Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval |
+| `agent.human_grace_secs` | `3` | app data | Automation waits this long after a person last typed |
+| `integrations.auto_register` | `true` | app data | On start, register Seyal's MCP server with installed agent CLIs (Claude, Codex) |
+| `integrations.auto_register_status` | `"Not run"` | Seyal writes it | Latest automatic Claude and Codex MCP registration result (read only) |
+
+### Notifications
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `notify.channel` | `"in_app"` | app data | Where alerts for finished or waiting agents show: in the app, as a system notice, in the outer terminal, or not at all |
+| `notify.position` | `"top_right"` | app data | Corner where in-app alerts appear |
+| `notify.delay_ms` | `0` | app data | How long a client waits before showing an alert (it drops it if seen meanwhile) |
+| `notify.sound_done` | `"chime"` | app data | Sound name for a finished agent (empty: silent) |
+| `notify.sound_request` | `"ping"` | app data | Sound name for an agent waiting for a decision (empty: silent) |
+| `notify.subagents` | `"suppress"` | app data | Whether sub-agents raise their own alerts |
+| `ui.toasts` | `"important"` | config file | Pop-up notices: important shows only errors and questions that need a person, all also shows short confirmations, off shows none and keeps everything in the notification centre with a count |
+| `term.bell` | `"visual"` | config file | How a bell is announced; none suppresses session.bell events |
+
+### Privacy & recording
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `timeline.snapshots` | `false` | app data | Opt in: also keep masked screen snapshots in memory (never on disk, empty after a restart) for pane.snapshot_at, readable by any caller allowed to read the pane for as long as timeline.max_age_mins; taken at state changes, at exit and at most every snapshot_interval_secs while the screen changes (needs consent: a person must change it) |
+| `timeline.states` | `true` | app data | Record each pane's state changes (working, needs you, failed, done, idle, background with an agent's reported wait, unknown when the header shows none) in memory for pane.timeline; no screen content, nothing is written to disk (needs consent: a person must change it) |
+| `timeline.scope` | `"agents"` | app data | Which panes the timeline records: those with an agent, or every pane (needs consent: a person must change it) |
+| `timeline.max_age_mins` | `60` | app data | Minutes a state segment or snapshot is kept (needs consent: a person must change it) |
+| `update.last_check_status` | `""` | Seyal writes it | UTC date (YYYY.MM.DD) of the latest automatic update check; it keeps the check to once a day (a record, not a preference) (read only) |
+| `update.auto_check` | `false` | app data | At most once a day on start, look for a newer Seyal release (one request to the release source, no identifier sent). Off unless you turn it on; "update: check for updates" in the palette checks on request (needs consent: a person must change it) |
+| `mcp.grant` | `false` | app data | Opt in: let the MCP adapter hold the mcp profile. Off, an adapter without a token holds nothing (needs consent: a person must change it) |
+| `clipboard.remote_write` | `false` | app data | Allow clipboard writes that come from a remote origin |
+
+### Keyboard
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `keys.prefix` | `"ctrl+b"` | app data | Prefix chords for key sequences, comma separated (at most three aliases) |
+| `keys.sequence_timeout_ms` | `900` | app data | How long a started key sequence waits for its next chord before cancelling |
+| `keys.repeat_ms` | `600` | app data | How long a repeatable binding stays armed after it ran (0: never) |
+| `palette.keep_advanced` | `false` | app data | Keep advanced commands visible in the command palette between openings |
+
+### Advanced
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `mux.column_presets` | `"0.33,0.5,0.66,1.0"` | app data | Widths (0.2 to 1.0 of the tab, comma separated) that layout.columns.cycle steps through |
+| `mux.drop_preview_delay_ms` | `150` | app data | How long a dragged pane hovers over a target before its drop preview shows |
+| `ui.sidebar_row` | `"{name}  {state}"` | config file | Sidebar row text with {name}, {state}, {tabs}, {kind} and {host} |
+| `term.title_template` | `"{title}"` | app data | Pane title text with {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab} and {host} |
+| `term.font_fallback` | `""` | config file | Additional font family preference |
+| `term.font_fallbacks` | `"JetBrains Mono,SF Mono,Menlo"` | config file | Comma-separated font family fallback chain when primary font is unavailable |
+| `term.theme_file` | `""` | config file | Path to a terminal colour theme in any format accepted by theme.import |
+| `term.theme_mode` | `"fixed"` | config file | fixed uses term.theme; auto follows the appearance a client reports |
+| `term.theme_light` | `"light"` | config file | Theme (built-in or saved name) for a light appearance in auto mode |
+| `term.theme_dark` | `"dark"` | config file | Theme (built-in or saved name) for a dark appearance in auto mode |
+| `agents.wrappers` | `""` | app data | Wrapper process names (comma-separated or JSON array) to merge with manifest defaults for automatic agent detection |
+| `agent.hook_post_tool` | `false` | app data | Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it) |
+| `activity.ignore` | `""` | app data | Program names (comma-separated or JSON array) the sidebar's background list leaves out, e.g. helper processes an agent starts |
+| `activity.show_args` | `false` | app data | Show a background process's full command line (credentials masked) instead of only its program name |
+| `browser.executable` | `""` | app data | Browser the agent browser runs: a program name on PATH or a full path to any Chromium-family browser. Empty finds one (see docs/config.md) |
+| `browser.headed` | `false` | app data | Open agent browsers as visible windows by default (browser.open headed:true does it for one) |
+| `browser.allowed_schemes` | `"http,https,about,data"` | app data | URL schemes the agent browser may load (comma separated); add file to allow local files |
+| `browser.extra_args` | `""` | app data | Extra command-line flags for the agent browser (space separated), e.g. a proxy or window size |
+| `mcp.profile` | `"curated"` | app data | Tools the MCP server offers agents: a short curated set, or every action |
+| `mcp.tools_allow` | `""` | app data | Extra action names (comma separated) to expose as MCP tools in the curated profile |
+| `mcp.tools_deny` | `""` | app data | MCP tool names (comma separated) to hide from agents |
+| `update.release_source` | `""` | app data | https address of the latest-release document the update check reads. Empty uses the project's GitHub releases (see docs/config.md) (needs consent: a person must change it) |
+| `core.restore` | `"on"` | app data | Recreate the saved layout with new shells when the daemon starts |
+
+### Config file only
+
+The Settings window does not show these. Set them in the config file.
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `activity.max_items` | `100` | not shown in the window | Most agents and most background items activity.state reports |
+| `agent.report_ttl_secs` | `120` | not shown in the window | How long a reported agent state overrides observation |
+| `agent.wait_max_secs` | `900` | not shown in the window | The longest a reported approval or question keeps an agent blocked when no hook reports it answered |
+| `agents.detect_interval_ms` | `1000` | not shown in the window | How often the supervisor checks for auto-detectable agents; 0 disables detection |
+| `browser.max_instances` | `4` | not shown in the window | Most agent browsers open at once |
+| `jobs.retention_secs` | `3600` | not shown in the window | How long a finished job and its log are kept (a job may override) |
+| `mux.minimum_pane_cells` | `8` | not shown in the window | Minimum width and height for pane resize operations |
+| `remote.stale_secs` | `60` | not shown in the window | A remote host not heard from for this long is reported stale |
+| `term.bell_min_interval_ms` | `1000` | not shown in the window | Minimum gap between bell announcements per session |
+| `term.scrollback_bytes` | `10000000` | not shown in the window | Scrollback limit per pane in bytes |
+| `timeline.pane_bytes` | `4194304` | not shown in the window | Most memory one pane's timeline may use in bytes, counting the last screen it holds (estimated) and its state segments; the oldest snapshots go first (needs consent: a person must change it) |
+| `timeline.snapshot_interval_secs` | `10` | not shown in the window | Fewest seconds between two interval snapshots of one pane (needs consent: a person must change it) |
+| `timeline.total_bytes` | `33554432` | not shown in the window | Most memory all timelines together may use in bytes, counted the same way; the oldest snapshots go first, then held screens, then old segments (each pane keeps one) (needs consent: a person must change it) |

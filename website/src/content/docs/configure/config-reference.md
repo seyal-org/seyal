@@ -7,32 +7,184 @@ description: Find configuration keys and inspect the values your runtime uses.
 
 Run `seyal --ctl settings.list` to inspect runtime values and `seyal --ctl config print` to inspect the configuration. Add `--changed` to the latter command to focus on settings changed from defaults. The [example TOML](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/config.example.toml) lists the settings supported by the repository version.
 
-Rows marked **Not in release 2026.12.16** are not in the release. They are on the development branch.
+## All settings
 
-| Area | Key | Use |
+Every setting is listed once, grouped by the area the Settings window puts it in (the window itself is **Not in release 2026.12.16**). Defaults are what a fresh install uses. A row marked **Not in release 2026.12.16** is on the development branch only. The window saves every `ui.*` setting and these `term.*` settings to your config file: `font_family`, `font_size`, `font_style`, `font_fallback`, `font_fallbacks`, `font_ligatures`, `line_height`, `theme`, `theme_file`, `theme_mode`, `theme_light`, `theme_dark`, `cursor_style`, `cursor_blink`, `copy_on_release`, `reduced_motion`, `animations`, `focus_follows_pointer` and `bell`. The others are kept in Seyal's app data. Every setting can also be written in the file by hand. See [Customize Seyal](/configure/customize/) for how the pieces fit.
+
+Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_colors` holds four hex colors separated by commas; a color for one named workspace goes in the separate `[workspace_colors]` table.
+
+### Appearance
+
+| Key | Default | Use |
 | --- | --- | --- |
-| Text | `term.font_size` | Set the terminal's font size. |
-| Terminal theme | `term.theme` | Choose `auto`, `dark`, `light`, or `shell`. Default is `auto`. |
-| App appearance | `ui.appearance` | Choose `system`, `light`, or `dark`. Default is `system`. |
-| App palettes | `ui.light_palette`, `ui.dark_palette` | Choose `light` or `sand` for light appearance and `graphite` or `aurora` for dark appearance. |
-| Sidebar view | `ui.sidebar_mode` | Choose `workspaces`, `tabs`, or `panes`. Each level includes its parent rows. Default is `panes`. |
-| Sidebar size | `ui.sidebar_width`, `ui.sidebar_padding`, `ui.sidebar_spacing` | Expanded width in cells, horizontal padding, and vertical row gap. Padding and gap use logical points. |
-| Workspace colors | `ui.workspace_colors`, `[workspace_colors]` | Set four comma-separated hex colors for the default swatches. Assign a custom hex color under its exact workspace name in the separate table. |
-| Pane header | `ui.pane_header`, `ui.show_pane_header` | Choose `minimal` for one line, `compact` for two lines, or `detailed` for three lines. To hide the headers, set visibility to `false`. |
-| Pane details | `ui.show_pane_cwd`, `ui.show_process`, `ui.show_process_icon`, `ui.show_pane_status` | Toggle the working directory, process name, process icon, and verified status. |
-| Pane signals (Not in release 2026.12.16) | `ui.pane_signals` | `quiet` (default) marks a pane that needs you or failed with a coloured edge and a header tint; `full` adds a ring and GPU-driven motion while the window is visible and focused (off with reduced motion); `classic` shows only the header status. |
-| Command palette (Not in release 2026.12.16) | `palette.keep_advanced` | Keep advanced commands visible when you open the command palette again. Default is `false`; "Show advanced" (Tab) is otherwise off each time. |
-| Menu-bar icon (Not in release 2026.12.16) | `ui.status_item` | `true` (default) shows the Seyal icon in the macOS menu bar with the agents that need you; `false` removes it. See [Menu bar](/terminal/menu-bar/). |
-| Notices (Not in release 2026.12.16) | `ui.toasts` | `important` (default) pops up only errors and questions that need a person; `all` also shows short confirmations that fade away; `off` shows no pop-ups and no sound, and keeps everything in the notification centre with a count. It also silences system notifications. Approvals and questions are never lost: with `off` they do not open by themselves, and you press **Cmd+Shift+A** or open the notification centre from the needs-you mark. |
-| Resource limits, config file only (Not in release 2026.12.16) | `term.scrollback_bytes`, `timeline.pane_bytes`, `timeline.total_bytes`, `timeline.snapshot_interval_secs`, `mux.minimum_pane_cells`, `activity.max_items`, `browser.max_instances`, `agents.detect_interval_ms`, `agent.report_ttl_secs`, `agent.wait_max_secs`, `jobs.retention_secs`, `remote.stale_secs`, `term.bell_min_interval_ms` | Size, count and timing limits. Config file only: the settings window does not list them. `settings.get` and `settings.set` still read and change them. |
-| Pane spacing | `ui.pane_gap`, `ui.pane_padding` | Set the gap between panes and the padding around terminal text in logical points. |
-| Panels | `ui.right_panel` | Pick `auto`, `hidden`, `changes`, or `files`. |
-| File browsing | `files.roots` | Control which directories the file panel may browse. |
-| Browser | `browser.executable` | Set the Chromium-family browser path or executable name. |
-| MCP | `mcp.grant` | Enable the shared local MCP profile. Review [MCP permissions](/reference/mcp/) first. |
+| `ui.appearance` | `"system"` | Follow the system, or always use light or dark chrome. The terminal palette is chosen separately. |
+| `ui.light_palette` | `"light"` | Colours for the sidebar, tabs and pane headers in light appearance. |
+| `ui.dark_palette` | `"graphite"` | Colours for the sidebar, tabs and pane headers in dark appearance. |
+| `ui.accent` | `""` | Highlight colour for selection and focus. Empty uses the palette's own accent. |
+| `ui.workspace_colors` | `"#3662e3,#439288,#ca3a31,#883ae1"` | Used on tab stripes, focus outlines and the sidebar only. Status colours never use these. |
+| `ui.status_working` | `"#3662e3"` | Colour for verified agent activity. |
+| `ui.status_waiting` | `"#cc7c2e"` | Colour for an agent waiting for input or approval. |
+| `ui.status_running` | `"#4ca154"` | Colour for a running command or a successful finish. |
+| `ui.status_failed` | `"#ca3a31"` | Colour for a verified failure. |
+| `ui.status_idle` | `"#97a2b6"` | Colour for a verified idle agent. |
+| `ui.text_size` | `12` | Size of sidebar, tabs and dialogs. Does not change terminal text. |
+| `term.font_family` | `"monospace"` | The font used inside every pane. Needs a monospaced font. |
+| `term.font_size` | `14` | Size of terminal text. |
+| `ui.pane_header` | `"minimal"` | How much each pane header shows. |
+| `term.animations` | `true` | Animate panes and popovers. |
+| `term.reduced_motion` | `false` | Turn animations off. Seyal also follows the system setting. |
+
+### Terminal
+
+| Key | Default | Use |
+| --- | --- | --- |
+| `term.theme` | `"auto"` | Which colours the terminal uses, independent of the window appearance. |
+| `term.font_style` | `"normal"` | Normal or italic terminal text. |
+| `term.font_ligatures` | `false` | Join characters such as -> into one symbol when the font supports it. |
+| `term.line_height` | `100` | Row height as a percentage of the font's own. |
+| `term.cursor_style` | `"block"` | Shape of the text cursor. |
+| `term.cursor_blink` | `true` | Blink the text cursor. |
+| `term.copy_on_release` | `false` | Copy the selection to the clipboard as soon as you release the pointer. |
+| `term.paste_warning` | `"unsafe"` | Ask before pasting several lines or control characters. |
+| `terminal.click_to_move_cursor` | `true` | A plain click on the shell's command line moves the text cursor there. |
+| `terminal.shell_integration` | `true` | Let zsh, bash and fish report prompts and command results. Needed for command status. |
+| `terminal.image_paste` | `"auto"` | How an image on the clipboard is pasted into a pane. |
+| `shell.program` | `""` | Program to start in new panes. Empty uses your login shell. |
+
+### Workspaces & tabs
+
+| Key | Default | Use |
+| --- | --- | --- |
+| `ui.sidebar` | `"expanded"` | Show the workspace sidebar in full, as icons, or hide it. |
+| `ui.sidebar_mode` | `"panes"` | What the sidebar lists under each workspace. |
+| `ui.sidebar_width` | `32` | Width of the expanded sidebar. |
+| `ui.sidebar_padding` | `7` | Space at the sides of the sidebar rows. |
+| `ui.sidebar_spacing` | `7` | Space between sidebar rows. |
+| `ui.right_panel` | `"auto"` | Changed files and diff, or the folder, for the focused pane. Auto shows it while the pane has an agent or its repository has changes. |
+| `ui.show_pane_header` | `true` | Show each pane's header and its controls. |
+| `ui.show_pane_cwd` | `true` | Show the working directory in pane details. |
+| `ui.show_process` | `true` | Show the name of the program running in a pane. |
+| `ui.show_process_icon` | `false` | Show an icon beside the program name. |
+| `ui.show_pane_status` | `true` | Show verified agent status in pane headers. |
+| `ui.pane_padding` | `10` | Space between a pane's edge and its text. |
+| `ui.pane_gap` | `2` | Space between split panes. |
+| `ui.border_width` | `1` | Thickness of pane and sidebar borders. |
+| `ui.corner_radius` | `5` | Roundness of selections and controls. |
+| `ui.pane_radius` | `0` | Roundness of pane corners. |
+| `ui.window_inset` | `5` | Margin around the panes so rounded window corners do not clip them. 0 turns it off. (Not in release 2026.12.16) |
+| `mux.last_tab_behavior` | `"keep_empty"` | Keep an empty workspace, or end its session. |
+| `mux.undo_close_secs` | `10` | How long a closed pane's session is kept so you can reopen it. |
+| `mux.zoom_focus` | `"unzoom"` | What focusing another pane does while one is zoomed. |
+| `mux.cwd_inherit` | `"source"` | Where a new split or tab starts: your shell's default, or the folder of the pane it came from. |
+| `layout.autobalance` | `true` | Share space equally after a split, close or move. |
+| `confirm.pane` | `true` | Ask before closing a pane that is running a program. An idle pane closes at once and can be reopened for a while. |
+| `confirm.tab` | `true` | Ask before closing an idle tab. |
+| `confirm.workspace` | `true` | Ask before closing an idle workspace. |
+| `quit.behavior` | `"ask"` | What closing the window or quitting does while programs or agents are running. Ask lists them first. Stop everything still asks while an agent is working or needs you. (Not in release 2026.12.16) |
+| `ui.swipe` | `"sidebar"` | What a horizontal swipe does. |
+| `ui.pinch_zoom` | `false` | Pinch gestures change the terminal font size. |
+| `term.focus_follows_pointer` | `false` | Focus the pane under the pointer when it moves. |
+
+### Agents & attention
+
+| Key | Default | Use |
+| --- | --- | --- |
+| `ui.status_item` | `true` | On macOS, an icon in the menu bar lists the agents and notices and brings the window back. It shows a count when something needs you. (Not in release 2026.12.16) |
+| `ui.pane_signals` | `"quiet"` | How a pane shows that an agent needs you or failed. Classic: header status only. Quiet: also marks the pane. Full: adds a ring and motion while the window is focused. (Not in release 2026.12.16) |
+| `agents.autodetect` | `true` | Notice agents you start in a pane by the program's name. |
+| `agents.auto_tab_cap` | `4` | New agents split the pane until the tab holds this many, then open a tab. 0 never opens one for that reason. |
+| `agents.auto_scheme` | `"longest_side"` | Split the longer side of the focused pane, or follow the tab's own scheme. |
+| `agents.spawn_max_children` | `4` | Most panes a tool inside a pane may start below it. More needs your approval. |
+| `agents.spawn_max_depth` | `2` | Deepest spawn tree a tool may create. Deeper needs your approval. |
+| `agent.human_grace_secs` | `3` | Automation waits this long after you last typed. |
+| `integrations.auto_register` | `true` | On start, register Seyal's tool server with the agent command-line tools you have installed. |
+| `integrations.auto_register_status` | `"Not run"` | What the latest automatic registration with the agent command-line tools reported. A record, not a preference. Seyal writes it; you cannot set it. |
+
+### Notifications
+
+| Key | Default | Use |
+| --- | --- | --- |
+| `notify.channel` | `"in_app"` | For agents that finished or need you. |
+| `notify.position` | `"top_right"` | Corner where in-app alerts appear. |
+| `notify.delay_ms` | `0` | Wait before showing an alert. It is dropped if you saw the pane meanwhile. |
+| `notify.sound_done` | `"chime"` | Sound name. Empty is silent. |
+| `notify.sound_request` | `"ping"` | Sound name. Empty is silent. |
+| `notify.subagents` | `"suppress"` | Whether sub-agents raise their own alerts. |
+| `ui.toasts` | `"important"` | Which pop-ups appear. Important only shows errors and questions that need you. All adds short confirmations. Off shows none, and everything stays in the notification centre. (Not in release 2026.12.16) |
+| `term.bell` | `"visual"` | How a bell from a program is announced. |
+
+### Privacy & recording
+
+| Key | Default | Use |
+| --- | --- | --- |
+| `timeline.snapshots` | `false` | Keep masked pictures of pane screens in memory so you and agents can look back. They are never written to disk and are gone after a restart. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `timeline.states` | `true` | Remember each pane's working, needs you, failed, done and idle changes. No screen content. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `timeline.scope` | `"agents"` | Record panes that have an agent, or every pane. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `timeline.max_age_mins` | `60` | Older state changes and screens are deleted automatically. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `update.last_check_status` | `""` | Date of the latest automatic update check. A record, not a preference. Seyal writes it; you cannot set it. |
+| `update.auto_check` | `false` | Once a day, ask the release address whether a newer Seyal exists. It sends nothing else. Only you can change it: a program needs your approval. |
+| `mcp.grant` | `false` | Allow the tool server to offer agents Seyal's actions. Off, agents cannot drive Seyal. Only you can change it: a program needs your approval. |
+| `clipboard.remote_write` | `false` | Allow clipboard writes that come from a remote host. |
+
+### Keyboard
+
+| Key | Default | Use |
+| --- | --- | --- |
+| `keys.prefix` | `"ctrl+b"` | Chord that starts a key sequence. Separate several with commas. |
+| `keys.sequence_timeout_ms` | `900` | How long a started sequence waits for its next key. |
+| `keys.repeat_ms` | `600` | How long a repeatable binding stays armed after it ran. 0 never repeats. |
+| `palette.keep_advanced` | `false` | Keep advanced commands in the command palette when you open it again. (Not in release 2026.12.16) |
+
+### Advanced
+
+| Key | Default | Use |
+| --- | --- | --- |
+| `mux.column_presets` | `"0.33,0.5,0.66,1.0"` | The widths, from 0.2 to 1.0 of the tab, that the cycle-columns command steps through. Separate them with commas. |
+| `mux.drop_preview_delay_ms` | `150` | How long a dragged pane rests over a spot before Seyal shows where it would land. Typical: 150 ms. |
+| `ui.sidebar_row` | `"{name}  {state}"` | What each sidebar row says. Use {name}, {state}, {tabs}, {kind} and {host} where you want those details. |
+| `term.title_template` | `"{title}"` | What a pane's title says. Use {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab} and {host} where you want those details. |
+| `term.font_fallback` | `""` | One more font to try for characters the terminal font lacks. |
+| `term.font_fallbacks` | `"JetBrains Mono,SF Mono,Menlo"` | Fonts to try, in order, when the terminal font is missing or lacks a character. Separate them with commas. |
+| `term.theme_file` | `""` | Path to a colour theme file in a format Seyal can import. |
+| `term.theme_mode` | `"fixed"` | Use one terminal theme always, or switch between the light and dark themes below as the appearance changes. |
+| `term.theme_light` | `"light"` | The theme used when the appearance is light and the theme follows it. A built-in or saved theme name. |
+| `term.theme_dark` | `"dark"` | The theme used when the appearance is dark and the theme follows it. A built-in or saved theme name. |
+| `agents.wrappers` | `""` | Programs, such as a launcher script, that start an agent for you, so Seyal still recognises it. Added to the built-in list. Separate them with commas. |
+| `agent.hook_post_tool` | `false` | Adds a small step after every tool call an agent makes, so an approval you answered clears at once. Each tool call starts one extra process. After changing it, run seyal --ctl hook install claude --yes (or codex --yes) again. (Not in release 2026.12.16) |
+| `activity.ignore` | `""` | Programs the sidebar's background list skips, such as helpers an agent starts. Separate them with commas. |
+| `activity.show_args` | `false` | Show a background program's whole command line, with passwords masked, instead of only its name. |
+| `browser.executable` | `""` | The Chromium-based browser agents drive: a program name or a full path. Empty finds one for you. |
+| `browser.headed` | `false` | Open agent browsers as visible windows. Off runs them without a window. |
+| `browser.allowed_schemes` | `"http,https,about,data"` | The kinds of address it may load, such as http and https. Add file to allow local files. Separate them with commas. |
+| `browser.extra_args` | `""` | Extra options for the agent browser, separated by spaces. For example, a proxy or a window size. |
+| `mcp.profile` | `"curated"` | Offer agents a short curated set of Seyal's actions, or every action. |
+| `mcp.tools_allow` | `""` | Actions to add to the short list, separated by commas. |
+| `mcp.tools_deny` | `""` | Tools to hide from agents, separated by commas. |
+| `update.release_source` | `""` | The https address Seyal checks for newer releases. Empty uses the project's GitHub releases. Only you can change it: a program needs your approval. |
+| `core.restore` | `"on"` | When Seyal's background service starts, recreate the saved layout with fresh shells. |
+
+### Config file only
+
+The Settings window does not show these. Set them in the config file.
+
+| Key | Default | Use |
+| --- | --- | --- |
+| `activity.max_items` | `100` | The most agents and background programs listed at once. Typical: 100. |
+| `agent.report_ttl_secs` | `120` | How long what an agent reports about itself outranks what Seyal sees. Typical: 120 seconds. |
+| `agent.wait_max_secs` | `900` | If an agent asks for approval or asks a question and nothing reports an answer, Seyal stops showing it as waiting after this long. Typical: 15 minutes. (Not in release 2026.12.16) |
+| `agents.detect_interval_ms` | `1000` | How often Seyal checks for newly started agents. 0 turns automatic detection off. Typical: 1000 ms. |
+| `browser.max_instances` | `4` | How many agent browsers may be open together. Typical: 4. |
+| `jobs.retention_secs` | `3600` | How long a finished job and its log are kept. A job can set its own time. Typical: 1 hour. |
+| `mux.minimum_pane_cells` | `8` | A pane cannot be resized below this many columns and rows. Typical: 8. |
+| `remote.stale_secs` | `60` | A remote host not heard from for this long is shown as stale. Typical: 60 seconds. |
+| `term.bell_min_interval_ms` | `1000` | A session announces its bell at most this often. Typical: 1000 ms. |
+| `term.scrollback_bytes` | `10000000` | How much earlier output each pane keeps so you can scroll back. When it is full, the oldest lines are dropped. Typical: about 10 MB. |
+| `timeline.pane_bytes` | `4194304` | The most memory one pane's saved history may use. At the limit, that pane's oldest saved screens are dropped first. Typical: 4 MiB. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `timeline.snapshot_interval_secs` | `10` | While a pane's screen keeps changing, Seyal saves it at most this often. Typical: 10 seconds. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `timeline.total_bytes` | `33554432` | The most memory saved history may use across every pane together. At the limit, the oldest saved screens go first, then older state changes; each pane keeps its latest. Typical: 32 MiB. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
 
 ## Change keyboard actions
 
-Use the `[keys]` TOML section for keyboard mappings. Enter `"none"` to disable a configurable default. Some fixed window shortcuts have their own handling. Check the effective mapping with **Cmd+?**. Actions that change settings, approvals or access cannot be bound to a key; such a line is reported by `seyalctl config check` as not allowed and ignored.
+Use the `[keys]` TOML section for keyboard mappings. Enter `"none"` to disable a configurable default. Some fixed window shortcuts have their own handling. Check the effective mapping with **Cmd+?**. Actions that change settings, approvals or access cannot be bound to a key; such a line is reported by `seyal --ctl config check` as not allowed and ignored.
 
 See [configuration](/configure/configuration/) for editing, validation, reload, and precedence.

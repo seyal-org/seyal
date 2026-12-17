@@ -39,11 +39,11 @@ export default defineConfig({
         },
         {
           label: 'Agents',
-          items: ['agents', 'agents/coordination', 'agents/side-by-side', 'agents/automation', 'agents/integrations', 'agents/agent-guide'],
+          items: ['agents', 'agents/coordination', 'agents/side-by-side', 'agents/automation', 'agents/integrations', 'agents/configuration', 'agents/agent-guide'],
         },
         {
           label: 'Configure',
-          items: ['configure/configuration', 'configure/config-reference', 'configure/security', 'configure/plugins', 'configure/marketplace'],
+          items: ['configure/customize', 'configure/configuration', 'configure/config-reference', 'configure/security', 'configure/plugins', 'configure/marketplace'],
         },
         {
           label: 'Reference',
