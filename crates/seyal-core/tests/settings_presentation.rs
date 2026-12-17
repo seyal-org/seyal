@@ -54,9 +54,11 @@ fn settings_rows_carry_presentation_for_any_client() {
     let snaps = get("timeline.snapshots");
     assert_eq!(snaps["presentation"]["label"], "Screen history");
     assert_eq!(snaps["presentation"]["consent"], true);
-    // Unmapped settings fall into Advanced with their registry description as help.
     let raw = get("term.scrollback_bytes");
-    assert_eq!(raw["presentation"]["section"], "advanced");
+    // A resource limit is still a setting (get, set, tools, docs); clients leave it out of
+    // their window because it is marked file only.
+    assert_eq!(raw["presentation"]["file_only"], true);
+    assert_eq!(get("ui.pane_signals")["presentation"]["file_only"], false);
     // Search matches labels and help, not only keys and descriptions.
     let by_label = ok(
         &r,

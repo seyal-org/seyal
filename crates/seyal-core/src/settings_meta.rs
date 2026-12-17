@@ -74,6 +74,10 @@ struct Meta {
     /// `(value, label)`; empty: every choice is labelled from its value.
     options: &'static [(&'static str, &'static str)],
     unit: &'static str,
+    /// Set in the config file only: a resource limit a person rarely tunes. Clients leave it out
+    /// of their settings window; the setting still exists in the registry, `settings.get/set`,
+    /// the tool server, `config.example.toml` and the docs.
+    file_only: bool,
     group: &'static str,
     /// What turning a consent setting on means, in plain words; a client shows it before asking.
     consequence: &'static str,
@@ -93,6 +97,7 @@ const fn m(
         control: None,
         options: &[],
         unit: "",
+        file_only: false,
         group: "",
         consequence: "",
     }
@@ -109,6 +114,10 @@ impl Meta {
     }
     const fn u(mut self, u: &'static str) -> Self {
         self.unit = u;
+        self
+    }
+    const fn f(mut self) -> Self {
+        self.file_only = true;
         self
     }
     const fn x(mut self, x: &'static str) -> Self {
@@ -216,8 +225,8 @@ const META: &[Meta] = &[
     m("agents.autodetect", "agents", "Detect agents automatically", "Notice agents you start in a pane by the program's name."),
     m("agents.auto_tab_cap", "agents", "Panes per tab for new agents", "New agents split the pane until the tab holds this many, then open a tab. 0 never opens one for that reason."),
     m("agents.auto_scheme", "agents", "Where new agents split", "Split the longer side of the focused pane, or follow the tab's own scheme.").o(&[("longest_side", "Longer side"), ("tab", "Tab scheme")]),
-    m("agents.spawn_max_children", "agents", "Panes an agent may start", "Most panes a tool inside a pane may start below it. More needs your approval."),
-    m("agents.spawn_max_depth", "agents", "Agent nesting depth", "Deepest spawn tree a tool may create. Deeper needs your approval."),
+    m("agents.spawn_max_children", "agents", "Panes an agent may start", "Most panes a tool inside a pane may start below it. More needs your approval.").f(),
+    m("agents.spawn_max_depth", "agents", "Agent nesting depth", "Deepest spawn tree a tool may create. Deeper needs your approval.").f(),
     m("agent.human_grace_secs", "agents", "Wait after you type", "Automation waits this long after you last typed.").u("s"),
     m("integrations.auto_register", "agents", "Register with agent tools", "On start, register Seyal's tool server with the agent command-line tools you have installed."),
     // Notifications
@@ -227,6 +236,7 @@ const META: &[Meta] = &[
     m("notify.sound_done", "notifications", "Sound when an agent finishes", "Sound name. Empty is silent."),
     m("notify.sound_request", "notifications", "Sound when an agent needs you", "Sound name. Empty is silent."),
     m("notify.subagents", "notifications", "Sub-agent alerts", "Whether sub-agents raise their own alerts.").o(&[("suppress", "Hide"), ("show", "Show")]),
+    m("ui.toasts", "notifications", "Pop-up notices", "Which pop-ups appear. Important only shows errors and questions that need you. All adds short confirmations. Off shows none, and everything stays in the notification centre.").o(&[("all", "All"), ("important", "Important only"), ("off", "Off")]),
     m("term.bell", "notifications", "Terminal bell", "How a bell from a program is announced.").c(Control::Select),
     // Privacy & recording
     m("timeline.snapshots", "privacy", "Screen history", "Keep masked pictures of pane screens in memory so you and agents can look back. They are never written to disk and are gone after a restart.").x("Seyal keeps masked pictures of pane screens in memory, up to the age you choose. Any agent or tool allowed to read a pane can read them, including a secret that was on screen and has since been cleared. Nothing is written to disk, and a restart empties them."),
@@ -238,6 +248,43 @@ const META: &[Meta] = &[
     m("update.auto_check", "privacy", "Check for updates", "Once a day, ask the release address whether a newer Seyal exists. It sends nothing else.").x("Once a day Seyal contacts the release address to ask whether a newer version exists. It sends nothing else. Turn it off to stop."),
     m("mcp.grant", "privacy", "Let agents use Seyal's tools", "Allow the tool server to offer agents Seyal's actions. Off, agents cannot drive Seyal.").x("Agent tools you connect to Seyal's tool server can then use its actions within the chosen tool set. Turning it off stops what they started, at once."),
     m("clipboard.remote_write", "privacy", "Let remote programs set the clipboard", "Allow clipboard writes that come from a remote host."),
+    // Advanced: everything a person rarely changes, in plain words. Typical values are the defaults.
+    m("term.scrollback_bytes", "advanced", "Scrollback memory per pane", "How much earlier output each pane keeps so you can scroll back. When it is full, the oldest lines are dropped. Typical: about 10 MB.").f(),
+    m("timeline.pane_bytes", "advanced", "History memory per pane", "The most memory one pane's saved history may use. At the limit, that pane's oldest saved screens are dropped first. Typical: 4 MB.").f(),
+    m("timeline.total_bytes", "advanced", "History memory, all panes", "The most memory saved history may use across every pane together. At the limit, the oldest saved screens go first, then older state changes; each pane keeps its latest. Typical: 32 MB.").f(),
+    m("timeline.snapshot_interval_secs", "advanced", "Shortest time between saved screens", "While a pane's screen keeps changing, Seyal saves it at most this often. Typical: 10 seconds.").u("s").f(),
+    m("mux.minimum_pane_cells", "advanced", "Smallest pane size", "A pane cannot be resized below this many columns and rows. Typical: 8.").u("cells").f(),
+    m("mux.column_presets", "advanced", "Column widths to cycle through", "The widths, from 0.2 to 1.0 of the tab, that the cycle-columns command steps through. Separate them with commas."),
+    m("mux.drop_preview_delay_ms", "advanced", "Drop preview delay", "How long a dragged pane rests over a spot before Seyal shows where it would land. Typical: 150 ms.").u("ms"),
+    m("ui.sidebar_row", "advanced", "Sidebar row text", "What each sidebar row says. Use {name}, {state}, {tabs}, {kind} and {host} where you want those details."),
+    m("term.title_template", "advanced", "Pane title text", "What a pane's title says. Use {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab} and {host} where you want those details."),
+    m("term.font_fallback", "advanced", "Extra font", "One more font to try for characters the terminal font lacks."),
+    m("term.font_fallbacks", "advanced", "Backup fonts", "Fonts to try, in order, when the terminal font is missing or lacks a character. Separate them with commas."),
+    m("term.theme_file", "advanced", "Theme file", "Path to a colour theme file in a format Seyal can import."),
+    m("term.theme_mode", "advanced", "Theme follows", "Use one terminal theme always, or switch between the light and dark themes below as the appearance changes.").o(&[("fixed", "One theme"), ("auto", "Light or dark")]),
+    m("term.theme_light", "advanced", "Light theme", "The theme used when the appearance is light and the theme follows it. A built-in or saved theme name."),
+    m("term.theme_dark", "advanced", "Dark theme", "The theme used when the appearance is dark and the theme follows it. A built-in or saved theme name."),
+    m("term.bell_min_interval_ms", "advanced", "Shortest time between bells", "A session announces its bell at most this often. Typical: 1000 ms.").u("ms").f(),
+    m("agents.wrappers", "advanced", "Extra programs that start agents", "Programs, such as a launcher script, that start an agent for you, so Seyal still recognises it. Added to the built-in list. Separate them with commas."),
+    m("agents.detect_interval_ms", "advanced", "How often to look for agents", "How often Seyal checks for newly started agents. 0 turns automatic detection off. Typical: 1000 ms.").u("ms").f(),
+    m("agent.report_ttl_secs", "advanced", "How long an agent's own report counts", "How long what an agent reports about itself outranks what Seyal sees. Typical: 120 seconds.").u("s").f(),
+    m("agent.wait_max_secs", "advanced", "Longest an approval keeps an agent waiting", "If an agent asks for approval or asks a question and nothing reports an answer, Seyal stops showing it as waiting after this long. Typical: 15 minutes.").u("s").f(),
+    m("agent.hook_post_tool", "advanced", "Clear answered approvals sooner", "Runs a small hook after every tool call, so an answered approval clears at once. It costs one extra process per tool call. Reinstall the agent hooks after changing it."),
+    m("activity.ignore", "advanced", "Programs to leave out of background activity", "Programs the sidebar's background list skips, such as helpers an agent starts. Separate them with commas."),
+    m("activity.max_items", "advanced", "Most background items listed", "The most agents and background programs listed at once. Typical: 100.").f(),
+    m("activity.show_args", "advanced", "Show full commands in background activity", "Show a background program's whole command line, with passwords masked, instead of only its name."),
+    m("browser.executable", "advanced", "Agent browser program", "The Chromium-based browser agents drive: a program name or a full path. Empty finds one for you."),
+    m("browser.headed", "advanced", "Show the agent browser window", "Open agent browsers as visible windows. Off runs them without a window."),
+    m("browser.allowed_schemes", "advanced", "Addresses the agent browser may open", "The kinds of address it may load, such as http and https. Add file to allow local files. Separate them with commas."),
+    m("browser.max_instances", "advanced", "Most agent browsers at once", "How many agent browsers may be open together. Typical: 4.").f(),
+    m("browser.extra_args", "advanced", "Extra browser options", "Extra options for the agent browser, separated by spaces. For example, a proxy or a window size."),
+    m("mcp.profile", "advanced", "Tools offered to agents", "Offer agents a short curated set of Seyal's actions, or every action.").o(&[("curated", "Short list"), ("full", "Everything")]),
+    m("mcp.tools_allow", "advanced", "Extra tools to offer", "Actions to add to the short list, separated by commas."),
+    m("mcp.tools_deny", "advanced", "Tools to hide", "Tools to hide from agents, separated by commas."),
+    m("update.release_source", "advanced", "Update address", "The https address Seyal checks for newer releases. Empty uses the project's GitHub releases."),
+    m("core.restore", "advanced", "Restore layout on start", "When Seyal's background service starts, recreate the saved layout with fresh shells.").o(&[("on", "On"), ("off", "Off")]),
+    m("remote.stale_secs", "advanced", "Mark a remote host stale after", "A remote host not heard from for this long is shown as stale. Typical: 60 seconds.").u("s").f(),
+    m("jobs.retention_secs", "advanced", "Keep finished jobs for", "How long a finished job and its log are kept. A job can set its own time. Typical: 1 hour.").u("s").f(),
     // Keyboard
     m("keys.prefix", "keyboard", "Sequence prefix", "Chord that starts a key sequence. Separate several with commas."),
     m("keys.sequence_timeout_ms", "keyboard", "Sequence timeout", "How long a started sequence waits for its next key.").u("ms"),
@@ -320,6 +367,7 @@ pub(crate) fn presentation(d: &Def) -> Value {
         "control": control_for(d, m).name(),
         "options": options_for(d, m),
         "unit": m.map_or("", |m| m.unit),
+        "file_only": m.is_some_and(|m| m.file_only),
         "group": group.map(|(id, label, help)| json!({"id": id, "label": label, "help": help})),
         "readonly": control_for(d, m) == Control::ReadOnly,
         "consent": crate::settings::is_consent_key(d.key),
@@ -365,9 +413,7 @@ mod tests {
                 .find(|d| d.key == e.key)
                 .unwrap_or_else(|| panic!("META lists unknown setting {}", e.key));
             assert!(
-                SECTIONS
-                    .iter()
-                    .any(|(id, _)| *id == e.section && *id != "advanced"),
+                SECTIONS.iter().any(|(id, _)| *id == e.section),
                 "{} uses unknown section {}",
                 e.key,
                 e.section
@@ -420,14 +466,82 @@ mod tests {
 
     #[test]
     fn unmapped_settings_fall_into_advanced() {
-        let d = DEFS
-            .iter()
-            .find(|d| d.key == "term.scrollback_bytes")
-            .unwrap();
-        let p = presentation(d);
+        let d = Def {
+            key: "example.new_setting",
+            kind: Kind::Int(1, 9),
+            default: || json!(3),
+            description: "A setting added without presentation metadata",
+        };
+        let p = presentation(&d);
         assert_eq!(p["section"], "advanced");
-        assert_eq!(p["label"], "Scrollback bytes");
+        assert_eq!(p["label"], "New setting");
         assert_eq!(p["help"], d.description);
+        assert_eq!(p["file_only"], false);
+    }
+
+    #[test]
+    fn every_setting_is_on_a_page_or_marked_file_only() {
+        let mut shown = std::collections::BTreeMap::<String, usize>::new();
+        let mut file_only = 0;
+        for d in DEFS {
+            let p = presentation(d);
+            if p["file_only"] == true {
+                file_only += 1;
+                assert!(
+                    !crate::settings::is_consent_key(d.key) || meta(d.key).is_some(),
+                    "{}",
+                    d.key
+                );
+                continue;
+            }
+            let section = p["section"].as_str().unwrap().to_owned();
+            assert!(
+                SECTIONS.iter().any(|(id, _)| *id == section),
+                "{} is on no page: give it a section or mark it file only",
+                d.key
+            );
+            *shown.entry(section).or_default() += 1;
+        }
+        assert!(file_only > 0);
+        for (id, label) in SECTIONS {
+            assert!(shown.contains_key(*id), "the {label} page would be empty");
+        }
+    }
+
+    /// Resource limits are set in the config file only.
+    #[test]
+    fn size_and_count_limits_are_file_only() {
+        for key in [
+            "term.scrollback_bytes",
+            "timeline.pane_bytes",
+            "timeline.total_bytes",
+            "activity.max_items",
+            "browser.max_instances",
+        ] {
+            let d = DEFS.iter().find(|d| d.key == key).unwrap();
+            assert_eq!(presentation(d)["file_only"], true, "{key}");
+        }
+    }
+
+    /// Jargon a customer should not meet on the Advanced page.
+    #[test]
+    fn advanced_wording_has_no_unexplained_jargon() {
+        for e in META.iter().filter(|e| e.section == "advanced") {
+            for word in [
+                "supervisor",
+                "manifest",
+                "spawn",
+                "heap",
+                "TTL",
+                "hook_post",
+            ] {
+                assert!(
+                    !e.label.contains(word) && !e.help.contains(word),
+                    "{}: say it without {word}",
+                    e.key
+                );
+            }
+        }
     }
 
     #[test]

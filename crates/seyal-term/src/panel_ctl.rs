@@ -46,6 +46,8 @@ fn sidebar_width(cells: f32) -> f32 {
 mod preferences;
 #[path = "panel_ctl/tree_click.rs"]
 mod tree_click;
+#[path = "panel_ctl/wheel_unit.rs"]
+mod wheel_unit;
 use preferences::{appearance_palette_entries, appearance_setting_params};
 
 impl App {

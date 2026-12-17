@@ -4,7 +4,8 @@
 use super::ui_tests::{screen_text_of, serve_for_window_tests, window_on};
 use super::*;
 use winit::dpi::PhysicalPosition;
-use winit::event::MouseScrollDelta;
+use winit::event::{MouseScrollDelta, TouchPhase};
+use winit::keyboard::ModifiersState;
 
 macro_rules! mv {
     ($app:ident, $point:expr) => {{
@@ -932,4 +933,123 @@ fn a_program_that_asked_for_the_mouse_gets_the_click_and_shift_keeps_it_local() 
     assert!(app.selecting.is_some());
     release(&mut app);
     app.modifiers = ModifiersState::empty();
+}
+
+#[test]
+fn wheel_accumulates_fractional_pixels_and_lines_until_the_target_changes() {
+    let mut wheel = mouse::WheelRemainder::default();
+    let terminal = mouse::WheelDestination::Terminal("s1".into());
+    let pixels = |y| MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, y));
+    let no_mods = ModifiersState::empty();
+    assert_eq!(
+        wheel.accumulate(&terminal, no_mods, pixels(5.0), MOVED, 20.0),
+        0
+    );
+    assert_eq!(
+        wheel.accumulate(&terminal, no_mods, pixels(23.0), MOVED, 20.0),
+        -1
+    );
+    assert_eq!(
+        wheel.accumulate(
+            &terminal,
+            no_mods,
+            MouseScrollDelta::LineDelta(0.0, 0.75),
+            MOVED,
+            20.0
+        ),
+        -1
+    );
+    assert_eq!(
+        wheel.accumulate(&terminal, no_mods, pixels(-9.0), MOVED, 20.0),
+        0
+    );
+    assert_eq!(
+        wheel.accumulate(&terminal, no_mods, pixels(-20.0), MOVED, 20.0),
+        1
+    );
+    assert_eq!(
+        wheel.accumulate(&terminal, ModifiersState::SHIFT, pixels(-12.0), MOVED, 20.0),
+        0
+    );
+    assert_eq!(
+        wheel.accumulate(
+            &mouse::WheelDestination::Sidebar,
+            ModifiersState::SHIFT,
+            pixels(-12.0),
+            MOVED,
+            20.0
+        ),
+        0
+    );
+}
+
+const MOVED: TouchPhase = TouchPhase::Moved;
+
+#[test]
+fn a_gesture_never_leaves_a_partial_row_for_the_next_one() {
+    let mut wheel = mouse::WheelRemainder::default();
+    let terminal = mouse::WheelDestination::Terminal("s1".into());
+    let none = ModifiersState::empty();
+    let pixels = |y| MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, y));
+    // The sign is the one the system already chose for natural scrolling or not.
+    assert_eq!(
+        wheel.accumulate(&terminal, none, pixels(-30.0), MOVED, 20.0),
+        1
+    );
+    // The leftover half row is dropped when the finger lifts or momentum ends.
+    assert_eq!(
+        wheel.accumulate(&terminal, none, pixels(0.0), TouchPhase::Ended, 20.0),
+        0
+    );
+    assert_eq!(
+        wheel.accumulate(&terminal, none, pixels(-12.0), MOVED, 20.0),
+        0
+    );
+    // A fresh gesture also starts clean.
+    assert_eq!(
+        wheel.accumulate(&terminal, none, pixels(-12.0), TouchPhase::Started, 20.0),
+        0
+    );
+    assert_eq!(
+        wheel.accumulate(&terminal, none, pixels(-12.0), MOVED, 20.0),
+        1
+    );
+    // Fast flicks keep every row.
+    assert_eq!(
+        wheel.accumulate(&terminal, none, pixels(-110.0), MOVED, 20.0),
+        5
+    );
+    assert_eq!(
+        wheel.accumulate(&terminal, none, pixels(-10.0), MOVED, 20.0),
+        1
+    );
+    // Line deltas from a notched wheel carry over fractions the same way.
+    let line = MouseScrollDelta::LineDelta(0.0, -0.5);
+    assert_eq!(wheel.accumulate(&terminal, none, line, MOVED, 20.0), 0);
+    assert_eq!(wheel.accumulate(&terminal, none, line, MOVED, 20.0), 1);
+}
+
+#[test]
+fn a_panel_list_steps_by_the_row_under_the_pointer_so_it_follows_the_fingers() {
+    let mut app = window();
+    if app.geometry().left_panel.is_none() {
+        app.toggle_panel("sidebar");
+    }
+    app.setup_layout();
+    let geometry = app.geometry();
+    let right = geometry.left_panel.expect("the sidebar is shown");
+    // A finger that moves two rows' height moves the list two rows.
+    mv!(app, [right[0] + right[2] * 0.5, right[1] + 80.0]);
+    let unit = app.panel_wheel_unit();
+    assert!(unit > 0.0);
+    let mut wheel = mouse::WheelRemainder::default();
+    let finger = f64::from(2.0 * unit * app.scale);
+    let rows = wheel.accumulate(
+        &mouse::WheelDestination::RightPanel,
+        ModifiersState::empty(),
+        MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -finger)),
+        MOVED,
+        unit * app.scale,
+    );
+    assert_eq!(rows, 2);
 }

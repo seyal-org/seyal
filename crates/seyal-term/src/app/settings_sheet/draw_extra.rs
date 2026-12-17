@@ -116,51 +116,6 @@ pub(super) fn draw_signal_preview(out: &mut Out, rect: UiRect, value: &Value) {
     );
 }
 
-pub(super) fn draw_keyboard(out: &mut Out, bindings: &[Value], rect: UiRect) {
-    let c = out.c;
-    let [x, y, w, h] = rect;
-    let mut yy = y + 4.0;
-    out.text(
-        [x, yy, w, 20.0],
-        "Current bindings (read-only)",
-        c.muted,
-        12.0,
-        true,
-    );
-    yy += 26.0;
-    let rows = ((h - 100.0) / 24.0).max(1.0) as usize;
-    for b in bindings.iter().take(rows) {
-        let chord = b["chord"].as_str().unwrap_or("");
-        let action = b["action"].as_str().unwrap_or("");
-        out.text([x, yy, 200.0, 22.0], chord, c.text, 13.0, true);
-        out.text(
-            [x + 210.0, yy, w - 210.0, 22.0],
-            action,
-            c.muted,
-            13.0,
-            false,
-        );
-        yy += 24.0;
-    }
-    if bindings.len() > rows {
-        out.text(
-            [x, yy, w, 22.0],
-            &format!("and {} more", bindings.len() - rows),
-            c.muted,
-            12.5,
-            false,
-        );
-        yy += 24.0;
-    }
-    out.text(
-        [x, yy + 8.0, w, 22.0],
-        "To change a binding, edit [keys] in your config file (see docs/term-keys.md).",
-        c.muted,
-        12.5,
-        false,
-    );
-}
-
 /// Colours offered by the picker, besides the setting's own default.
 pub(super) const PRESETS: [&str; 12] = [
     "#3662e3", "#439288", "#ca3a31", "#883ae1", "#cc7c2e", "#4ca154", "#d6479a", "#2b8cc4",

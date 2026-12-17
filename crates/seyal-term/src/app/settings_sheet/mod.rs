@@ -117,6 +117,8 @@ pub(super) struct SettingsSheet {
     pub(super) results: Vec<String>,
     pub(super) show_names: bool,
     pub(super) scroll: usize,
+    /// Pixels scrolled into the item at `scroll` (the trackpad moves by pixels).
+    pub(super) scroll_px: f32,
     pub(super) focus: Target,
     pub(super) popup: Option<Popup>,
     pub(super) undo: Option<Undo>,
@@ -137,6 +139,7 @@ impl SettingsSheet {
             results: Vec::new(),
             show_names: false,
             scroll: 0,
+            scroll_px: 0.0,
             focus: Target::Search,
             popup: None,
             undo: None,
@@ -288,6 +291,11 @@ impl App {
             }
         };
         if let Some(sheet) = &mut self.settings_sheet {
+            // File-only settings are not in the window, so a search never lists them.
+            let results = results
+                .into_iter()
+                .filter(|k| sheet.model.get(k).is_some())
+                .collect();
             sheet.results = results;
         }
     }
@@ -670,6 +678,7 @@ impl App {
             });
             if leaving && delta > 0 && sheet.scroll + built.visible < built.total {
                 sheet.scroll += built.visible.max(1);
+                sheet.scroll_px = 0.0;
                 continue;
             }
             if at.is_some_and(|i| {
@@ -677,6 +686,7 @@ impl App {
             }) && sheet.scroll > 0
             {
                 sheet.scroll = sheet.scroll.saturating_sub(built.visible.max(1));
+                sheet.scroll_px = 0.0;
                 continue;
             }
             sheet.focus = hits[next].target.clone();
@@ -685,8 +695,8 @@ impl App {
         self.force_dirty = true;
     }
 
-    /// Scrolls the sheet by `rows` (positive moves toward the end, as for the terminal).
-    pub(super) fn settings_wheel(&mut self, rows: i32) {
+    /// Scrolls the sheet by whole items (the arrow keys); positive moves toward the end.
+    pub(super) fn settings_step(&mut self, rows: i32) {
         if !self.settings_edit_settled() {
             return;
         }
@@ -696,6 +706,34 @@ impl App {
         if let Some(sheet) = &mut self.settings_sheet {
             let max = built.total.saturating_sub(built.visible.max(1));
             sheet.scroll = (sheet.scroll as i64 + i64::from(rows)).clamp(0, max as i64) as usize;
+            sheet.scroll_px = 0.0;
+            sheet.hover = None;
+        }
+        self.force_dirty = true;
+        self.sync();
+    }
+
+    /// Scrolls the sheet by `dy` logical points (positive moves toward the end), clamped to the
+    /// content. The trackpad gives pixels, so the content moves as far as the fingers do.
+    pub(super) fn settings_wheel(&mut self, dy: f32) {
+        if !dy.is_finite() || !self.settings_edit_settled() {
+            return;
+        }
+        let Some(built) = self.settings_built() else {
+            return;
+        };
+        if let Some(sheet) = &mut self.settings_sheet {
+            let (item, px) =
+                draw::scroll_position(&built.heights, sheet.scroll, sheet.scroll_px, built.rows_h);
+            let before: f32 = built.heights[..item.min(built.heights.len())]
+                .iter()
+                .sum::<f32>()
+                + px;
+            let total: f32 = built.heights.iter().sum();
+            let to = (before + dy).clamp(0.0, (total - built.rows_h).max(0.0));
+            let (item, px) = draw::position_of(&built.heights, to);
+            sheet.scroll = item;
+            sheet.scroll_px = px;
             sheet.hover = None;
         }
         self.force_dirty = true;
@@ -786,6 +824,7 @@ impl App {
                 sheet.query.clear();
                 sheet.results.clear();
                 sheet.scroll = 0;
+                sheet.scroll_px = 0.0;
             }
             Target::Close => self.close_settings(),
             Target::Names => sheet.show_names = !sheet.show_names,
@@ -997,6 +1036,7 @@ impl App {
                 120usize.saturating_sub(sheet.query.len()),
             ));
             sheet.scroll = 0;
+            sheet.scroll_px = 0.0;
             self.settings_search();
         }
         self.force_dirty = true;
@@ -1090,7 +1130,7 @@ impl App {
                     self.settings_activate(Target::Section(next));
                     return;
                 }
-                self.settings_wheel(if down { 1 } else { -1 });
+                self.settings_step(if down { 1 } else { -1 });
             }
             WinitKey::Named(NamedKey::Backspace) => {
                 if let Some(Popup::Color { hex, .. }) = &mut sheet.popup {
@@ -1100,6 +1140,7 @@ impl App {
                 } else if sheet.popup.is_none() && sheet.focus == Target::Search {
                     sheet.query.pop();
                     sheet.scroll = 0;
+                    sheet.scroll_px = 0.0;
                     self.settings_search();
                 }
             }

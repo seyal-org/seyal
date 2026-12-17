@@ -103,6 +103,40 @@ impl Setting {
     }
 }
 
+/// The heading over a group of Advanced settings, in words: the key's first part.
+pub(super) fn topic_title(prefix: &str) -> String {
+    match prefix {
+        "activity" => "Background activity",
+        "agent" | "agents" => "Agents",
+        "browser" => "Agent browser",
+        "confirm" => "Confirmations",
+        "core" => "Background service",
+        "integrations" => "Agent tools",
+        "jobs" => "Jobs",
+        "keys" => "Keyboard",
+        "layout" | "mux" => "Panes and layout",
+        "mcp" => "Tool server",
+        "notify" => "Alerts",
+        "palette" => "Command palette",
+        "quit" => "Quitting",
+        "remote" => "Remote hosts",
+        "shell" => "Shell",
+        "term" | "terminal" => "Terminal",
+        "timeline" => "History",
+        "ui" => "Interface",
+        "update" => "Updates",
+        "clipboard" => "Clipboard",
+        other => {
+            let mut c = other.chars();
+            return c
+                .next()
+                .map(|f| f.to_uppercase().chain(c).collect())
+                .unwrap_or_default();
+        }
+    }
+    .to_owned()
+}
+
 /// Settings of one section, as the rows the window draws.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Row {
@@ -116,6 +150,10 @@ pub(super) struct Row {
 pub(super) enum Item {
     Heading(String),
     Row(Row),
+    /// A key chord and the action it runs (Keyboard section, read only).
+    Binding(String, String),
+    /// A line of plain text under the rows.
+    Note(String),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -132,6 +170,7 @@ impl Model {
             .as_array()
             .into_iter()
             .flatten()
+            .filter(|row| row["presentation"]["file_only"] != true)
             .filter_map(parse_setting)
             .collect();
         settings.sort_by_key(|s| (s.section_order, s.order, s.key.clone()));
@@ -163,17 +202,18 @@ impl Model {
             .collect();
         if section == "advanced" {
             let mut members = members;
-            members.sort_by(|&a, &b| {
-                (self.settings[a].prefix(), &self.settings[a].key)
-                    .cmp(&(self.settings[b].prefix(), &self.settings[b].key))
+            members.sort_by_cached_key(|&i| {
+                let s = &self.settings[i];
+                (topic_title(s.prefix()), s.key.clone())
             });
             let mut items = Vec::new();
-            let mut last = "";
+            let mut last = String::new();
             for i in members {
                 let s = &self.settings[i];
-                if s.prefix() != last {
-                    last = s.prefix();
-                    items.push(Item::Heading(s.prefix().to_owned()));
+                let topic = topic_title(s.prefix());
+                if topic != last {
+                    items.push(Item::Heading(topic.clone()));
+                    last = topic;
                 }
                 items.push(Item::Row(self.single(i)));
             }
