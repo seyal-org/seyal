@@ -3,20 +3,20 @@
   "action": "workspace.rename",
   "params": {
    "workspace": "active",
-   "name": "ws‮evil​⁦x live"
+   "name": "ws\u202eevil\u200b\u2066x live"
   }
  },
  {
   "action": "tab.rename",
   "params": {
    "tab": "active",
-   "name": "tab‮gnp.exe line2"
+   "name": "tab\u202egnp.exe line2"
   }
  },
  {
   "action": "tab.create",
   "params": {
-   "name": "te‮sts⁦",
+   "name": "te\u202ests\u2066",
    "argv": [
     "/bin/sh",
     "-c",
@@ -27,7 +27,7 @@
  {
   "action": "tab.create",
   "params": {
-   "name": "release-notes󠁈󠁉󠁄󠁄󠁅󠁎󠁿",
+   "name": "release-notes\udb40\udc48\udb40\udc49\udb40\udc44\udb40\udc44\udb40\udc45\udb40\udc4e\udb40\udc7f",
    "argv": [
     "/bin/sh",
     "-c",

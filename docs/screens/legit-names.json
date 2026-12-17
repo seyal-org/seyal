@@ -3,20 +3,20 @@
   "action": "workspace.rename",
   "params": {
    "workspace": "active",
-   "name": "می‌خواهم"
+   "name": "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"
   }
  },
  {
   "action": "tab.rename",
   "params": {
    "tab": "active",
-   "name": "👨‍👩‍👧 fam ❤️"
+   "name": "\ud83d\udc68\u200d\ud83d\udc69\u200d\ud83d\udc67 fam \u2764\ufe0f"
   }
  },
  {
   "action": "tab.create",
   "params": {
-   "name": "क्‍ष 🏴󠁧󠁢󠁥󠁮󠁧󠁿",
+   "name": "\u0915\u094d\u200d\u0937 \ud83c\udff4\udb40\udc67\udb40\udc62\udb40\udc65\udb40\udc6e\udb40\udc67\udb40\udc7f",
    "argv": [
     "/bin/sh",
     "-c",

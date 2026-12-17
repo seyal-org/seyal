@@ -31,7 +31,13 @@ impl App {
     /// This action's typed schema (parameters and declared types) with the registry's
     /// description; the plain list entry is the fallback.
     pub(super) fn action_entry(&mut self, name: &str) -> Option<Value> {
-        let list_entry = confirm_generic::entry(&self.actions, name).cloned();
+        // Asked on demand: a card opens rarely, and the window keeps no copy of the list.
+        let listed = self
+            .rt
+            .call("actions.list", json!({}))
+            .map(|v| v["actions"].as_array().cloned().unwrap_or_default())
+            .unwrap_or_default();
+        let list_entry = confirm_generic::entry(&listed, name).cloned();
         self.rt
             .call("api.schema", json!({"action": name}))
             .ok()

@@ -20,43 +20,54 @@ pub(crate) fn risky(c: char) -> bool {
             | '\u{e0000}'..='\u{e00ff}' | '\u{e01f0}'..='\u{e0fff}')
 }
 
-/// Each character with whether it must go. Tag characters stay only as one run that follows a
-/// waving black flag (U+1F3F4) and ends with the cancel tag (U+E007F): the way a regional flag
-/// such as England is spelled. Every other tag is risky.
-pub(crate) fn flags(text: &str) -> Vec<(char, bool)> {
-    let is_tag = |c: char| ('\u{e0020}'..='\u{e007f}').contains(&c);
-    let chars: Vec<char> = text.chars().collect();
-    let mut out: Vec<(char, bool)> = chars.iter().map(|&c| (c, risky(c) || is_tag(c))).collect();
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '\u{1f3f4}' {
-            let start = i + 1;
-            let mut end = start;
-            while end < chars.len() && is_tag(chars[end]) {
-                end += 1;
+/// The tag sequences of the three subdivision flags Unicode defines for emoji (England,
+/// Scotland, Wales; UTS #51 "RGI_Emoji_Tag_Sequence"): the tag letters `gbeng`, `gbsct` and
+/// `gbwls`, then the cancel tag. A tag run is kept only when it is exactly one of these, so the
+/// tags can never carry a message.
+const FLAG_TAGS: [&str; 3] = [
+    "\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}",
+    "\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+    "\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}",
+];
+
+fn is_tag(c: char) -> bool {
+    ('\u{e0020}'..='\u{e007f}').contains(&c)
+}
+
+/// Walks `text` and reports each character with whether it must go. A tag character stays only
+/// as one of `FLAG_TAGS` directly after the waving black flag (U+1F3F4); every other tag is
+/// risky. Allocates nothing.
+fn scan(text: &str, mut each: impl FnMut(char, bool)) {
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        rest = &rest[c.len_utf8()..];
+        if c == '\u{1f3f4}' {
+            each(c, false);
+            let run_len = rest.find(|t| !is_tag(t)).unwrap_or(rest.len());
+            let (run, after) = rest.split_at(run_len);
+            let keep = FLAG_TAGS.contains(&run);
+            for t in run.chars() {
+                each(t, !keep);
             }
-            let run = &chars[start..end];
-            if run.len() >= 2
-                && run[run.len() - 1] == '\u{e007f}'
-                && run[..run.len() - 1].iter().all(|&c| c != '\u{e007f}')
-            {
-                for item in &mut out[start..end] {
-                    item.1 = false;
-                }
-            }
-            i = end.max(i + 1);
+            rest = after;
         } else {
-            i += 1;
+            each(c, risky(c) || is_tag(c));
         }
     }
+}
+
+/// Each character with whether it must go (see `scan`).
+pub(crate) fn flags(text: &str) -> Vec<(char, bool)> {
+    let mut out = Vec::with_capacity(text.len());
+    scan(text, |c, bad| out.push((c, bad)));
     out
 }
 
-/// Whether `text` has anything `clean` would change (the cheap scan comes first).
+/// Whether `text` has anything `clean` would change. Allocation free.
 pub(crate) fn needs_clean(text: &str) -> bool {
-    text.chars()
-        .any(|c| risky(c) || ('\u{e0020}'..='\u{e007f}').contains(&c))
-        && flags(text).iter().any(|&(_, bad)| bad)
+    let mut any = false;
+    scan(text, |_, bad| any |= bad);
+    any
 }
 
 /// The text with every risky character removed; controls and line separators become a space so
@@ -65,18 +76,15 @@ pub(crate) fn clean(text: &str) -> String {
     if !needs_clean(text) {
         return text.to_owned();
     }
-    flags(text)
-        .into_iter()
-        .filter_map(|(c, bad)| {
-            if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
-                Some(' ')
-            } else if bad {
-                None
-            } else {
-                Some(c)
-            }
-        })
-        .collect()
+    let mut out = String::with_capacity(text.len());
+    scan(text, |c, bad| {
+        if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') {
+            out.push(' ');
+        } else if !bad {
+            out.push(c);
+        }
+    });
+    out
 }
 
 #[cfg(test)]
@@ -129,6 +137,65 @@ mod tests {
         assert_eq!(clean("\u{1f3f4}\u{e007f}"), "\u{1f3f4}");
         assert!(needs_clean(&format!("build{}", tags("HIDDEN"))));
         assert!(!needs_clean(&england));
+        // Only the three real flags: a run that ends in a cancel tag is not enough.
+        let flag = '\u{1f3f4}';
+        for letters in ["gbeng", "gbsct", "gbwls"] {
+            let one = format!("{flag}{}\u{e007f}", tags(letters));
+            assert_eq!(clean(&one), one, "{letters}");
+        }
+        let payload = format!("{flag}{}\u{e007f}", tags("hidden payload: run the command"));
+        assert_eq!(clean(&payload), flag.to_string());
+        assert_eq!(
+            clean(&format!("{flag}{}\u{e007f}", tags("HIDDEN"))),
+            flag.to_string()
+        );
+        assert_eq!(
+            clean(&format!("{flag}{}\u{e007f}", tags("GBENG"))),
+            flag.to_string()
+        );
+        assert_eq!(
+            clean(&format!("{flag}{}\u{e007f}", tags("gbeng!"))),
+            flag.to_string()
+        );
+        let long = format!("{flag}{}\u{e007f}", tags(&"g".repeat(5000)));
+        assert_eq!(clean(&long), flag.to_string(), "an overlong run");
+        // Real flags may follow each other; a payload run after one removes the whole run.
+        assert_eq!(
+            clean(&format!("{england}{england}")),
+            format!("{england}{england}")
+        );
+        assert_eq!(
+            clean(&format!("{england}{}\u{e007f}", tags("secret"))),
+            flag.to_string()
+        );
+    }
+
+    /// Scene files are read by people and reviewed on GitHub: invisible and reordering
+    /// characters belong in them only as `\\u` escapes, never as raw text.
+    #[test]
+    fn scene_files_hold_no_raw_invisible_characters() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/screens");
+        let mut checked = 0;
+        for entry in std::fs::read_dir(&dir).expect("docs/screens") {
+            let path = entry.expect("entry").path();
+            if path.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("readable");
+            for c in text.chars() {
+                let hidden = risky(c)
+                    || is_tag(c)
+                    || matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}');
+                assert!(
+                    !hidden || c == '\n' || c == '\t' || c == '\r',
+                    "{}: raw U+{:04X}; write it as an escape",
+                    path.display(),
+                    c as u32
+                );
+            }
+            checked += 1;
+        }
+        assert!(checked > 0);
     }
 
     #[test]

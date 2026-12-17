@@ -8,10 +8,6 @@ use super::*;
 fn app() -> App {
     let mut app = App::with_runtime(None, Runtime::new());
     app.viewport_size = (1300, 820);
-    app.actions = app.call("actions.list", json!({}))["actions"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
     app
 }
 
