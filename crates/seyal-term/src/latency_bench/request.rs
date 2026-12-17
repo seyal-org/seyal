@@ -6,7 +6,8 @@ use crate::mac::permissions::State;
 
 /// Something that can ask the system to prompt. Each call may show one system dialog.
 pub(crate) trait Requester {
-    fn request_accessibility(&mut self);
+    /// Returns whether a prompt was actually asked for.
+    fn request_accessibility(&mut self) -> bool;
     fn request_screen_recording(&mut self);
 }
 
@@ -16,8 +17,13 @@ pub(crate) fn request(state: &State, requester: &mut impl Requester) -> String {
     if state.accessibility {
         lines.push("Accessibility: already granted, not requested".to_string());
     } else {
-        requester.request_accessibility();
-        lines.push("Accessibility: prompt requested".to_string());
+        if requester.request_accessibility() {
+            lines.push("Accessibility: prompt requested".to_string());
+        } else {
+            lines.push(
+                "Accessibility: could not ask macOS (option constant unavailable)".to_string(),
+            );
+        }
     }
     if state.screen_recording {
         lines.push("Screen Recording: already granted, not requested".to_string());
@@ -54,11 +60,13 @@ mod tests {
     struct Count {
         accessibility: u32,
         screen: u32,
+        unavailable: bool,
     }
 
     impl Requester for Count {
-        fn request_accessibility(&mut self) {
+        fn request_accessibility(&mut self) -> bool {
             self.accessibility += 1;
+            !self.unavailable
         }
         fn request_screen_recording(&mut self) {
             self.screen += 1;
@@ -90,9 +98,24 @@ mod tests {
                 text.contains("Accessibility: already granted, not requested"),
                 ax
             );
+            assert_eq!(
+                text.contains("Screen Recording: already granted, not requested"),
+                sr
+            );
             assert_eq!(text.contains("toggle seyal-latency-bench on"), !(ax && sr));
             assert!(text.contains("`check`"));
         }
+    }
+
+    #[test]
+    fn a_prompt_that_could_not_be_asked_is_not_reported_as_requested() {
+        let mut count = Count {
+            unavailable: true,
+            ..Count::default()
+        };
+        let text = request(&state(false, true), &mut count);
+        assert!(!text.contains("Accessibility: prompt requested"));
+        assert!(text.contains("could not ask macOS"));
     }
 
     #[test]
@@ -103,25 +126,44 @@ mod tests {
         assert!(text.contains("not inside an app bundle"));
     }
 
-    /// `check`, `run` and `stop` must stay prompt-free: the real requester and this module are
-    /// referenced only from `main.rs` and the permissions glue.
+    fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read source dir") {
+            let path = entry.expect("dir entry").path();
+            if path.is_dir() {
+                sources(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// `check`, `run` and `stop` must stay prompt-free: the real requester and the prompt APIs
+    /// appear only in `main.rs`, this module and the permissions glue.
     #[test]
-    fn no_other_command_path_can_reach_the_requester() {
-        for (name, source) in [
-            ("run.rs", include_str!("run.rs")),
-            ("seyal_proc.rs", include_str!("seyal_proc.rs")),
-            ("state.rs", include_str!("state.rs")),
-            ("mac/capture.rs", include_str!("mac/capture.rs")),
-            ("mac/input.rs", include_str!("mac/input.rs")),
-        ] {
+    fn no_other_source_file_can_reach_the_requester() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/latency_bench");
+        let mut files = Vec::new();
+        sources(&root, &mut files);
+        assert!(files.len() > 10, "found {} sources", files.len());
+        let allowed = ["main.rs", "request.rs", "mac/permissions.rs"];
+        for file in files {
+            let rel = file
+                .strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            if allowed.contains(&rel.as_str()) {
+                continue;
+            }
+            let source = std::fs::read_to_string(&file).unwrap();
             for banned in [
                 "Prompter",
                 "Requester",
                 "request::",
-                "RequestScreenCapture",
-                "WithOptions",
+                "AXIsProcessTrustedWithOptions",
+                "CGRequestScreenCaptureAccess",
             ] {
-                assert!(!source.contains(banned), "{name} mentions {banned}");
+                assert!(!source.contains(banned), "{rel} mentions {banned}");
             }
         }
     }

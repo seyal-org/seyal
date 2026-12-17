@@ -57,6 +57,11 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 fn dispatch(command: cli::Command) -> std::io::Result<i32> {
+    match cli::launch_policy(&command, std::os::unix::process::parent_id()) {
+        cli::Launch::Proceed => {}
+        cli::Launch::Warn(line) => println!("{line}"),
+        cli::Launch::Refuse(why) => return Err(std::io::Error::other(why)),
+    }
     match command {
         cli::Command::Check => run::check(),
         cli::Command::Request => {

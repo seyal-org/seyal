@@ -1,20 +1,63 @@
 //! Command line: `check`, `request`, `run` and `stop`. Parsing only; nothing here touches the system.
 
-pub(crate) const USAGE: &str = "usage:
-  seyal-latency-bench check
+pub(crate) const USAGE: &str = "usage (every command must be started through Launch Services, so macOS charges
+the permissions to this app and not to the terminal that typed the command):
+  open -W -n --stdout OUT --stderr ERR /path/seyal-latency-bench.app --args <command ...>; cat OUT ERR
+  (docs/perf-harness.md has a copy-pasteable `bench` shell function; use absolute paths)
+
+commands:
+  check
       print identity, Accessibility and Screen Recording state (never prompts), whether the
-      display is awake and unlocked, and the bench window id if one is running; sends no input
-  seyal-latency-bench request
-      ask macOS to show its standard Accessibility and Screen Recording prompts for this binary
+      display is awake and unlocked, and the bench window id if one is running; sends no input.
+      Warns when not started through Launch Services: the state is then the terminal's
+  request
+      ask macOS to show its standard Accessibility and Screen Recording prompts for this app
       (only for a permission not yet granted; run it once in the bench account, then toggle the
       app on in System Settings > Privacy & Security and run `check`); captures nothing, sends
-      no input, starts no window, writes no files
-  seyal-latency-bench run --seyal <path/to/seyal-term> --seyal-sha256 <hex> --out <result.json>
-                          [--seyal-commit <hex>] [--trials N] [--calibration N] [--seed N] [--save-proof <dir>]
+      no input, starts no window, writes no files. Refused unless started through Launch Services
+  run --seyal <path/to/seyal-term> --seyal-sha256 <hex> --out <result.json>
+      [--seyal-commit <hex>] [--trials N] [--calibration N] [--seed N] [--save-proof <dir>]
       launch the bench window (refused unless the binary's SHA-256 matches) in a private HOME, calibrate the capture floor, time N keys
-      (default 200), type a known sequence and verify the screen, write result.json, clean up
-  seyal-latency-bench stop
+      (default 200), type a known sequence and verify the screen, write result.json, clean up.
+      Refused unless started through Launch Services and both permissions are granted
+  stop
       end the bench window and its service, stop capture, remove its private directory";
+
+/// The `open` recipe every refusal and warning points to.
+const RECIPE: &str = "start it through Launch Services: open -W -n --stdout OUT --stderr ERR \
+/path/seyal-latency-bench.app --args <command>; cat OUT ERR (see docs/perf-harness.md)";
+
+/// Whether a command may proceed, given how the helper was started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Launch {
+    Proceed,
+    /// Proceed, but print this line first.
+    Warn(String),
+    /// Do not run; print this message.
+    Refuse(String),
+}
+
+/// macOS charges Accessibility and Screen Recording to the "responsible process". A helper typed
+/// into a shell is charged to that shell's app; one started by Launch Services (`open`) has the
+/// launchd parent (pid 1) and is charged to itself. `request` and `run` need the latter; `check`
+/// and `stop` still work but `check` says whose state it reports.
+pub(crate) fn launch_policy(command: &Command, parent_pid: u32) -> Launch {
+    let by_launchd = parent_pid == 1;
+    match command {
+        Command::Request | Command::Run(_) if !by_launchd => Launch::Refuse(format!(
+            "{} must not be typed into a shell: macOS would charge the permissions to the terminal, not this app; {RECIPE}",
+            if matches!(command, Command::Request) {
+                "request"
+            } else {
+                "run"
+            }
+        )),
+        Command::Check if !by_launchd => Launch::Warn(format!(
+            "warning: not started through Launch Services (parent pid {parent_pid}); the permissions below belong to the launching app, not the helper, and `identity:` is only the bundle id; {RECIPE}"
+        )),
+        _ => Launch::Proceed,
+    }
+}
 
 pub(crate) const DEFAULT_TRIALS: usize = 200;
 pub(crate) const DEFAULT_CALIBRATION: usize = 40;
@@ -164,6 +207,32 @@ mod tests {
         let mut list = vec!["run", "--seyal", "s", "--seyal-sha256", SHA, "--out", "o"];
         list.extend_from_slice(extra);
         parse(&args(&list))
+    }
+
+    #[test]
+    fn only_a_launchd_parent_may_request_or_run() {
+        let run = run_with(&[]).unwrap();
+        for (command, name) in [(Command::Request, "request"), (run, "run")] {
+            assert_eq!(launch_policy(&command, 1), Launch::Proceed);
+            for parent in [0, 2, 4321] {
+                let Launch::Refuse(why) = launch_policy(&command, parent) else {
+                    panic!("{name} was not refused for parent {parent}");
+                };
+                assert!(why.contains(name) && why.contains("open -W -n"));
+            }
+        }
+    }
+
+    #[test]
+    fn check_warns_and_stop_proceeds_whatever_the_parent() {
+        assert_eq!(launch_policy(&Command::Check, 1), Launch::Proceed);
+        let Launch::Warn(line) = launch_policy(&Command::Check, 777) else {
+            panic!("check did not warn");
+        };
+        assert!(line.contains("belong to the launching app") && line.contains("bundle id"));
+        assert_eq!(launch_policy(&Command::Stop, 1), Launch::Proceed);
+        assert_eq!(launch_policy(&Command::Stop, 777), Launch::Proceed);
+        assert_eq!(launch_policy(&Command::Help, 777), Launch::Proceed);
     }
 
     #[test]

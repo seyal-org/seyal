@@ -46,18 +46,20 @@ pub(crate) fn read() -> State {
 pub(crate) struct Prompter;
 
 impl crate::request::Requester for Prompter {
-    fn request_accessibility(&mut self) {
+    fn request_accessibility(&mut self) -> bool {
         // SAFETY: the dictionary is a `CFDictionary<CFString, CFBoolean>` holding the documented
         // option key `kAXTrustedCheckOptionPrompt` with `kCFBooleanTrue`, which is what
         // AXIsProcessTrustedWithOptions expects; both statics are immutable system constants that
-        // live for the whole process. The call retains nothing and only asks the system to
-        // show its prompt asynchronously.
+        // live for the whole process. The call only asks the system to show its prompt
+        // asynchronously.
         unsafe {
-            if let Some(yes) = kCFBooleanTrue {
-                let options = CFDictionary::from_slices(&[kAXTrustedCheckOptionPrompt], &[yes]);
-                let _ = AXIsProcessTrustedWithOptions(Some(options.as_opaque()));
-            }
+            let Some(yes) = kCFBooleanTrue else {
+                return false;
+            };
+            let options = CFDictionary::from_slices(&[kAXTrustedCheckOptionPrompt], &[yes]);
+            let _ = AXIsProcessTrustedWithOptions(Some(options.as_opaque()));
         }
+        true
     }
 
     fn request_screen_recording(&mut self) {
