@@ -110,6 +110,8 @@ pub(crate) struct Dialog {
     pub agents: usize,
     pub working: usize,
     pub waiting: usize,
+    /// Requests waiting service-wide when the dialog was made.
+    pub pending: usize,
     pub focus: Focus,
 }
 
@@ -250,7 +252,8 @@ pub(crate) fn needs_attention(running: &Value) -> bool {
     running["pending_requests"].as_u64().unwrap_or(0) > 0
         || running["items"].as_array().is_some_and(|items| {
             items.iter().any(|i| {
-                i["kind"] == "agent" && matches!(i["state"].as_str(), Some("working" | "blocked"))
+                i["kind"] == "agent"
+                    && matches!(i["state"].as_str(), Some("working" | "blocked" | "unknown"))
             })
         })
 }
@@ -318,7 +321,8 @@ pub(crate) fn describe(verb: Verb, running: &Value, layout: &Value, requests: &V
                 "idle" => (2, "Idle", Tone::Plain),
                 "done" => (2, "Done", Tone::Plain),
                 "failed" => (2, "Failed", Tone::Plain),
-                _ => (2, "Idle", Tone::Plain),
+                // A state nobody could read is never called Idle.
+                _ => (1, "State unknown", Tone::Needs),
             };
             rows.push((
                 rank,
@@ -362,6 +366,7 @@ pub(crate) fn describe(verb: Verb, running: &Value, layout: &Value, requests: &V
         agents,
         working,
         waiting,
+        pending: running["pending_requests"].as_u64().unwrap_or(0) as usize,
         focus: Focus::Keep,
     }
 }
