@@ -647,7 +647,7 @@ fn pointer_focus_follows_only_when_enabled_and_nothing_else_holds_the_pointer() 
 }
 
 #[test]
-fn a_press_while_the_close_strip_is_up_never_reaches_the_panes() {
+fn a_press_elsewhere_keeps_and_still_reaches_what_it_hit() {
     let mut app = window();
     let (left, right) = two_panes(&mut app);
     ck!(app, content_point(&app, &right));
@@ -668,8 +668,11 @@ fn a_press_while_the_close_strip_is_up_never_reaches_the_panes() {
         },
     );
     ck!(app, content_point(&app, &left));
-    assert_eq!(app.focused, right, "the press was used up by the strip");
     assert!(app.strip.is_none(), "a press elsewhere counts as Keep");
+    assert_eq!(
+        app.focused, left,
+        "the strip is not modal: the press went on"
+    );
     assert_eq!(app.views.len(), 2);
 }
 

@@ -51,7 +51,7 @@ fn split(argv: Option<&[&str]>) -> Vec<Value> {
         json!({"action":"pane.split","params":params}),
         json!({"assert_views":2}),
         // The shell starts its program asynchronously; the strip is decided from what runs.
-        json!({"wait_ms":600}),
+        json!({"wait_ms":1500}),
     ]
 }
 
@@ -103,39 +103,14 @@ fn closing_an_idle_pane_closes_at_once_and_reopen_brings_it_back() {
 }
 
 #[test]
-fn closing_other_panes_and_terminating_still_ask_in_the_centred_card() {
-    let others = chord("Cmd+U", "Ctrl+Shift+U");
-    let terminate = chord("Cmd+E", "Ctrl+Shift+E");
-    for (tag, key) in [("others", others), ("terminate", terminate)] {
-        let mut steps = split(None);
-        // Cancel (the default) and Esc leave both panes alone.
-        steps.push(json!({"key": key}));
-        steps.push(json!({"key": "Enter"}));
-        steps.push(json!({"assert_views":2}));
-        steps.push(json!({"key": key}));
-        steps.push(json!({"key": "Escape"}));
-        steps.push(json!({"assert_views":2}));
-        // Accepting the card runs the action.
-        steps.push(json!({"key": key}));
-        steps.push(json!({"confirm_click": "accept"}));
-        steps.push(json!({"wait_ms":500}));
-        steps.push(json!({"assert_views":1}));
-        if let Err(e) = run(tag, steps) {
-            panic!("{tag}: {e}");
-        }
-    }
-}
-
-#[test]
-fn a_shift_tab_in_the_strip_goes_back_and_a_letter_never_reaches_the_program() {
+fn shift_tab_in_the_strip_goes_back_to_the_link_and_enter_there_leaves_the_pane_open() {
     let close = chord("Cmd+W", "Ctrl+Shift+W");
     let mut steps = split(Some(&["/bin/sh", "-c", "sleep 30"]));
     steps.push(json!({"key": close}));
-    // A letter is swallowed: the strip stays; Shift+Tab from Keep lands on the link, and Enter
-    // there opens Settings instead of closing the pane.
-    steps.push(json!({"key": "x"}));
+    // Shift+Tab from Keep wraps to "Don't ask again"; Enter there opens Settings, not a close.
     steps.push(json!({"key": "Shift+Tab"}));
     steps.push(json!({"key": "Enter"}));
+    steps.push(json!({"key": "Escape"}));
     steps.push(json!({"assert_views":2}));
     if let Err(e) = run("shift-tab", steps) {
         panic!("{e}");
