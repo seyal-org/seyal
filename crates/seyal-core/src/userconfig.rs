@@ -118,7 +118,12 @@ fn flatten<'a>(
     depth: usize,
 ) {
     for (k, v) in table.iter() {
-        if prefix.is_empty() && k.get_ref().as_ref() == crate::userconfig_edit::WORKSPACE_COLORS {
+        if prefix.is_empty()
+            && matches!(
+                k.get_ref().as_ref(),
+                crate::userconfig_edit::WORKSPACE_COLORS | crate::presentation::USER_TABLE
+            )
+        {
             continue;
         }
         let key = if prefix.is_empty() {

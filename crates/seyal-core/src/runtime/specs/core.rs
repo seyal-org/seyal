@@ -11,9 +11,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "actions.search",
-        description: "Palette search: fuzzy-rank actions by title, id and keywords, with each one's shortcut and whether it is available here",
+        description: "Palette search: fuzzy-rank actions by title, id and keywords, with each one's presentation (title, description, group, visibility), shortcuts and whether it is available here (with a machine-readable reason)",
         scope: "read",
-        params: "{query?, scopes?:[string], context?:{pane?, tab?, session?, workspace?}, available?, limit?}",
+        params: "{query?, scopes?:[string], context?:{pane?, tab?, session?, workspace?}, available?, visibility?:[string], limit?}",
     },
     ActionSpec {
         name: "core.restrict",

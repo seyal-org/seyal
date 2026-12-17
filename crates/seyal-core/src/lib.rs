@@ -77,6 +77,7 @@ runtime_modules! {
     pub mod persistence;
     pub mod peer;
     pub mod pool;
+    pub mod presentation;
     pub mod private;
     pub mod profiles;
     pub mod pty;

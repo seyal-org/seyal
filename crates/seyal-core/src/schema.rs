@@ -316,13 +316,30 @@ pub fn keywords(spec: &ActionSpec) -> Vec<String> {
 
 /// The full description of an action (what `actions.list` and the palette return).
 pub fn describe(spec: &ActionSpec, origin: &str) -> Value {
-    json!({"name": spec.name, "id": spec.name, "title": title(spec.name),
+    let shown = crate::presentation::of(spec);
+    json!({"presentation": shown.to_json(),"name": spec.name, "id": spec.name, "title": title(spec.name),
         "category": spec.name.split('.').next().unwrap_or(""),
         "keywords": keywords(spec), "description": spec.description,
         "scope": spec.scope, "permissions": [spec.scope], "origin": origin,
         "params": spec.params,
         "args": parse(spec.params).iter().map(|a| json!({"name": a.name, "required": a.required,
             "type": a.ty.name(), "choices": a.choices})).collect::<Vec<_>>()})
+}
+
+/// Ranks a multi-word `query` whose every word starts a word of `text` ("close pane" finds
+/// "Close Other Panes"); a single word is left to [`rank`]. Lower is better.
+pub fn rank_words(text: &str, query: &str) -> Option<usize> {
+    let words = |s: &str| {
+        s.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+    };
+    let (t, q) = (words(text), words(query));
+    (q.len() > 1
+        && q.iter()
+            .all(|w| t.iter().any(|x| x.starts_with(w.as_str()))))
+    .then_some(3)
 }
 
 /// Ranks `query` against `text`: prefix, word start, substring, then in-order letters.

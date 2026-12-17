@@ -1,0 +1,797 @@
+# Default presentation of actions: display title, one-line description, group and visibility.
+# Data, not code (ADR-0002): the palette, CLI help and MCP derive from it through actions.list/actions.search.
+# visibility: primary (palette), advanced (palette after 'Show advanced'), automation (CLI/MCP only).
+# A user overrides any field in config.toml under [actions."<id>"]. Ids not listed fall back to a
+# verb-first title generated from the id.
+
+["pane.split"]
+title = "Split Pane"
+description = "Open a new terminal beside the current pane."
+group = "Panes"
+visibility = "primary"
+
+["pane.split_auto"]
+title = "Split Pane Automatically"
+description = "Split along the pane's longer side."
+group = "Panes"
+visibility = "advanced"
+
+["pane.close"]
+title = "Close Pane"
+description = "Close this pane; you can reopen it for a few seconds."
+group = "Panes"
+visibility = "primary"
+
+["pane.close_others"]
+title = "Close Other Panes"
+description = "Close every other pane in this tab."
+group = "Panes"
+visibility = "primary"
+
+["pane.terminate"]
+title = "End Pane's Process"
+description = "Stop the program in this pane and close it."
+group = "Panes"
+visibility = "advanced"
+
+["pane.reopen"]
+title = "Reopen Closed Pane"
+description = "Bring back the pane you just closed."
+group = "Panes"
+visibility = "primary"
+
+["pane.zoom_toggle"]
+title = "Zoom Pane"
+description = "Fill the tab with this pane, or restore the split."
+group = "Panes"
+visibility = "primary"
+
+["pane.zoom"]
+title = "Zoom Pane (Set)"
+description = "Zoom or unzoom a specific pane."
+group = "Panes"
+visibility = "automation"
+
+["pane.balance"]
+title = "Balance Panes"
+description = "Make all panes in this tab the same size."
+group = "Panes"
+visibility = "primary"
+
+["pane.rotate_split"]
+title = "Rotate Split"
+description = "Switch a split between side by side and stacked."
+group = "Panes"
+visibility = "primary"
+
+["pane.swap"]
+title = "Swap Panes"
+description = "Exchange this pane with another."
+group = "Panes"
+visibility = "advanced"
+
+["pane.move"]
+title = "Move Pane to Tab…"
+description = "Move this pane into another tab."
+group = "Panes"
+visibility = "advanced"
+
+["pane.break_out"]
+title = "Move Pane to New Tab"
+description = "Open this pane in a tab of its own."
+group = "Panes"
+visibility = "primary"
+
+["pane.reorder"]
+title = "Reorder Pane"
+description = "Move this pane earlier or later in the tab."
+group = "Panes"
+visibility = "advanced"
+
+["pane.resize"]
+title = "Resize Pane…"
+description = "Change the size of this pane."
+group = "Panes"
+visibility = "advanced"
+
+["pane.resize_percent"]
+title = "Resize Pane to Percentage…"
+description = "Set this pane to a share of the tab."
+group = "Panes"
+visibility = "advanced"
+
+["pane.resize_cells"]
+title = "Resize Pane by Columns/Rows"
+description = "Grow or shrink this pane by a number of cells."
+group = "Panes"
+visibility = "automation"
+
+["pane.resize_edge"]
+title = "Resize Pane Edge"
+description = "Move one edge of a pane."
+group = "Panes"
+visibility = "automation"
+
+["pane.nudge"]
+title = "Nudge Divider"
+description = "Move the nearest divider a little."
+group = "Panes"
+visibility = "automation"
+
+["pane.title"]
+title = "Rename Pane…"
+description = "Give this pane a name."
+group = "Panes"
+visibility = "primary"
+
+["pane.icon"]
+title = "Change Pane Icon…"
+description = "Choose the icon shown for this pane."
+group = "Panes"
+visibility = "advanced"
+
+["pane.focus_directional"]
+title = "Focus Pane Left/Right/Up/Down"
+description = "Move focus to the neighbouring pane."
+group = "Navigation"
+visibility = "advanced"
+
+["pane.cycle"]
+title = "Next Pane"
+description = "Move focus to the next pane."
+group = "Navigation"
+visibility = "primary"
+
+["pane.focus_previous"]
+title = "Last Pane"
+description = "Return to the pane you used before."
+group = "Navigation"
+visibility = "primary"
+
+["pane.focus"]
+title = "Focus Pane"
+description = "Focus a specific pane."
+group = "Navigation"
+visibility = "automation"
+
+["pane.reveal"]
+title = "Reveal Pane"
+description = "Show a pane in the sidebar and focus it."
+group = "Navigation"
+visibility = "automation"
+
+["pane.multifocus"]
+title = "Select Several Panes"
+description = "Type into or copy from several panes at once."
+group = "Panes"
+visibility = "advanced"
+
+["pane.broadcast_text"]
+title = "Send Text to All Panes…"
+description = "Paste the same text into every pane of the tab."
+group = "Panes"
+visibility = "advanced"
+
+["pane.new"]
+title = "New Pane"
+description = "Open a new pane."
+group = "Panes"
+visibility = "automation"
+
+["pane.restore"]
+title = "Start Fresh Shell in Pane"
+description = "Start a new shell in a pane whose program has ended."
+group = "Panes"
+visibility = "advanced"
+
+["pane.detach"]
+title = "Detach Pane"
+description = "Remove a pane from the layout but keep its program running."
+group = "Panes"
+visibility = "advanced"
+
+["pane.attach"]
+title = "Attach Session to Pane"
+description = "Show a running session in a pane."
+group = "Panes"
+visibility = "advanced"
+
+["pane.retile"]
+title = "Re-tile Pane"
+description = "Move a pane to an edge of another pane."
+group = "Panes"
+visibility = "automation"
+
+["pane.timeline"]
+title = "Show Pane History"
+description = "See what this pane's agent did over time."
+group = "Agents"
+visibility = "advanced"
+
+["pane.timeline_clear"]
+title = "Clear Pane History"
+description = "Forget this pane's recorded history."
+group = "Agents"
+visibility = "advanced"
+
+["pane.split_preselect"]
+title = "Preselect Next Split Direction"
+description = "Choose where the next pane will open."
+group = "Panes"
+visibility = "automation"
+
+["tab.create"]
+title = "New Tab"
+description = "Open a new tab with a terminal."
+group = "Tabs"
+visibility = "primary"
+
+["tab.close"]
+title = "Close Tab"
+description = "Close this tab and its panes."
+group = "Tabs"
+visibility = "primary"
+
+["tab.close_others"]
+title = "Close Other Tabs"
+description = "Close every other tab in this workspace."
+group = "Tabs"
+visibility = "primary"
+
+["tab.rename"]
+title = "Rename Tab…"
+description = "Give this tab a name."
+group = "Tabs"
+visibility = "primary"
+
+["tab.navigate"]
+title = "Next Tab / Previous Tab"
+description = "Switch to the neighbouring tab."
+group = "Navigation"
+visibility = "primary"
+
+["tab.history"]
+title = "Last Tab"
+description = "Return to the tab you used before."
+group = "Navigation"
+visibility = "primary"
+
+["tab.activate"]
+title = "Go to Tab"
+description = "Switch to a tab."
+group = "Navigation"
+visibility = "automation"
+
+["tab.select"]
+title = "Go to Tab by Number"
+description = "Switch to a tab by its position."
+group = "Navigation"
+visibility = "automation"
+
+["tab.reorder"]
+title = "Move Tab…"
+description = "Change this tab's position."
+group = "Tabs"
+visibility = "advanced"
+
+["tab.move"]
+title = "Move Tab to Workspace…"
+description = "Move this tab into another workspace."
+group = "Tabs"
+visibility = "advanced"
+
+["tab.broadcast"]
+title = "Type in All Panes"
+description = "Send your typing to every pane in this tab; run again to stop."
+group = "Tabs"
+visibility = "primary"
+
+["tab.autobalance"]
+title = "Keep Panes Balanced"
+description = "Resize panes equally after every change in this tab."
+group = "Tabs"
+visibility = "advanced"
+
+["tab.set_gap"]
+title = "Set Pane Spacing for Tab…"
+description = "Change the gap between panes in this tab."
+group = "Appearance"
+visibility = "advanced"
+
+["workspace.create"]
+title = "New Workspace"
+description = "Start a workspace with its own tabs."
+group = "Workspaces"
+visibility = "primary"
+
+["workspace.close"]
+title = "Close Workspace"
+description = "Close this workspace and end its shells."
+group = "Workspaces"
+visibility = "primary"
+
+["workspace.rename"]
+title = "Rename Workspace…"
+description = "Give this workspace a name."
+group = "Workspaces"
+visibility = "primary"
+
+["workspace.defaults"]
+title = "Workspace Settings…"
+description = "Starting folder, colour and environment for new terminals here."
+group = "Workspaces"
+visibility = "primary"
+
+["workspace.activate"]
+title = "Go to Workspace"
+description = "Switch to a workspace."
+group = "Navigation"
+visibility = "automation"
+
+["workspace.activate_slot"]
+title = "Go to Workspace by Number"
+description = "Switch to a workspace by its quick number."
+group = "Navigation"
+visibility = "automation"
+
+["workspace.slot"]
+title = "Assign Workspace Number…"
+description = "Give this workspace a quick-switch number."
+group = "Workspaces"
+visibility = "advanced"
+
+["workspace.collapse"]
+title = "Collapse Workspace"
+description = "Fold this workspace in the sidebar."
+group = "Workspaces"
+visibility = "automation"
+
+["layout.master_stack"]
+title = "Layout: Main and Stack"
+description = "One large pane with the others stacked beside it."
+group = "Layout"
+visibility = "primary"
+
+["layout.columns"]
+title = "Layout: Columns"
+description = "Arrange panes as columns."
+group = "Layout"
+visibility = "primary"
+
+["layout.columns.cycle"]
+title = "Cycle Column Width"
+description = "Step this column through preset widths."
+group = "Layout"
+visibility = "advanced"
+
+["layout.columns.scroll"]
+title = "Scroll Columns"
+description = "Scroll a wide column layout."
+group = "Layout"
+visibility = "automation"
+
+["layout.scheme.set"]
+title = "Choose Split Style…"
+description = "How new panes are placed when you split."
+group = "Layout"
+visibility = "advanced"
+
+["layout.template.save"]
+title = "Save Layout…"
+description = "Save this tab's arrangement to reuse later."
+group = "Layout"
+visibility = "primary"
+
+["layout.template.load"]
+title = "Open Saved Layout…"
+description = "Open a layout you saved."
+group = "Layout"
+visibility = "primary"
+
+["layout.template.delete"]
+title = "Delete Saved Layout…"
+description = "Remove a saved layout."
+group = "Layout"
+visibility = "advanced"
+
+["layout.template.cycle"]
+title = "Next Saved Layout"
+description = "Switch to the next saved layout."
+group = "Layout"
+visibility = "advanced"
+
+["session.find"]
+title = "Find in Terminal"
+description = "Search this pane's output."
+group = "Terminal"
+visibility = "primary"
+
+["session.clear"]
+title = "Clear Terminal"
+description = "Clear the screen and scrollback of this pane."
+group = "Terminal"
+visibility = "primary"
+
+["session.reset"]
+title = "Reset Terminal"
+description = "Restore the terminal to a clean state if output looks broken."
+group = "Terminal"
+visibility = "primary"
+
+["session.scroll"]
+title = "Scroll"
+description = "Scroll this pane."
+group = "Terminal"
+visibility = "automation"
+
+["session.prompt_jump"]
+title = "Previous / Next Prompt"
+description = "Jump between commands you ran."
+group = "Terminal"
+visibility = "primary"
+
+["session.insert_path"]
+title = "Insert File Path…"
+description = "Type a quoted path into the terminal without running it."
+group = "Terminal"
+visibility = "primary"
+
+["session.paste"]
+title = "Paste"
+description = "Paste the clipboard into this pane."
+group = "Terminal"
+visibility = "automation"
+
+["session.paste_image"]
+title = "Paste Image"
+description = "Paste an image from the clipboard."
+group = "Terminal"
+visibility = "advanced"
+
+["session.rename"]
+title = "Rename Session…"
+description = "Name the shell session (not the pane)."
+group = "Terminal"
+visibility = "advanced"
+
+["session.close"]
+title = "End Session"
+description = "End a shell session."
+group = "Terminal"
+visibility = "automation"
+
+["session.search"]
+title = "Search All Panes…"
+description = "Find a pane, tab or workspace by name or text."
+group = "Navigation"
+visibility = "primary"
+
+["copymode.enter"]
+title = "Select Text with Keyboard"
+description = "Move through output and select text with the keyboard."
+group = "Terminal"
+visibility = "primary"
+
+["buffer.paste"]
+title = "Paste Saved Text…"
+description = "Paste a saved snippet."
+group = "Terminal"
+visibility = "advanced"
+
+["font.adjust"]
+title = "Larger / Smaller Text"
+description = "Change the terminal text size."
+group = "Appearance"
+visibility = "primary"
+
+["history.clear"]
+title = "Clear Command History…"
+description = "Delete recorded command history."
+group = "Data and Privacy"
+visibility = "advanced"
+
+["agent.start"]
+title = "Start Agent…"
+description = "Run a coding agent in a new pane or tab."
+group = "Agents"
+visibility = "primary"
+
+["agent.close"]
+title = "Stop Agent"
+description = "End an agent and its pane's program."
+group = "Agents"
+visibility = "primary"
+
+["agent.focus"]
+title = "Go to Agent"
+description = "Show the pane where an agent runs."
+group = "Agents"
+visibility = "automation"
+
+["agent.handover"]
+title = "Hand Over to Another Agent…"
+description = "Give a task and notes to another agent."
+group = "Agents"
+visibility = "primary"
+
+["agent.interrupt"]
+title = "Interrupt Agent"
+description = "Stop the agent's current step."
+group = "Agents"
+visibility = "primary"
+
+["agent.rename"]
+title = "Rename Agent…"
+description = "Give an agent a name."
+group = "Agents"
+visibility = "advanced"
+
+["agent.snooze"]
+title = "Snooze Agent Alerts…"
+description = "Hide this agent's alerts for a while."
+group = "Agents"
+visibility = "advanced"
+
+["attention.jump"]
+title = "Go to Agent That Needs You"
+description = "Jump to the next agent waiting for input."
+group = "Agents"
+visibility = "primary"
+
+["request.answer"]
+title = "Answer Request…"
+description = "Approve or reply to a waiting request."
+group = "Agents"
+visibility = "advanced"
+
+["hooks.install"]
+title = "Connect Agent Status…"
+description = "Let a coding agent report its status to Seyal."
+group = "Agents"
+visibility = "advanced"
+
+["hooks.uninstall"]
+title = "Disconnect Agent Status…"
+description = "Remove Seyal's status reporting from an agent."
+group = "Agents"
+visibility = "advanced"
+
+["panel.toggle"]
+title = "Show / Hide Panel"
+description = "Sidebar, changes or files panel."
+group = "View"
+visibility = "primary"
+
+["diff.view"]
+title = "Open Diff in Pane"
+description = "Page through a file's changes."
+group = "View"
+visibility = "advanced"
+
+["changes.get"]
+title = "Show Changes"
+description = "List the changed files of this pane's folder."
+group = "View"
+visibility = "automation"
+
+["host.add"]
+title = "Add Remote Host…"
+description = "Save a host you connect to."
+group = "Connections"
+visibility = "primary"
+
+["host.connect"]
+title = "Connect to Host…"
+description = "Open a terminal on a saved host."
+group = "Connections"
+visibility = "primary"
+
+["host.disconnect"]
+title = "Disconnect Host"
+description = "Close the connection to a host."
+group = "Connections"
+visibility = "primary"
+
+["host.edit"]
+title = "Edit Host…"
+description = "Change a saved host."
+group = "Connections"
+visibility = "advanced"
+
+["host.remove"]
+title = "Remove Host…"
+description = "Forget a saved host."
+group = "Connections"
+visibility = "advanced"
+
+["forward.open"]
+title = "Forward a Port…"
+description = "Reach a remote port from this computer."
+group = "Connections"
+visibility = "advanced"
+
+["forward.close"]
+title = "Stop Port Forward"
+description = "Close a port forward."
+group = "Connections"
+visibility = "advanced"
+
+["settings.set"]
+title = "Change Setting…"
+description = "Edit any setting by name (advanced)."
+group = "Settings"
+visibility = "advanced"
+
+["settings.reset"]
+title = "Reset Settings…"
+description = "Return one setting, a section, or all settings to defaults."
+group = "Settings"
+visibility = "primary"
+
+["settings.list"]
+title = "All Settings"
+description = "Browse every setting."
+group = "Settings"
+visibility = "automation"
+
+["settings.get"]
+title = "Show Setting"
+description = "Show one setting's value."
+group = "Settings"
+visibility = "automation"
+
+["theme.apply"]
+title = "Choose Terminal Theme…"
+description = "Change the terminal colours."
+group = "Appearance"
+visibility = "primary"
+
+["theme.import"]
+title = "Import Terminal Theme…"
+description = "Add a theme file."
+group = "Appearance"
+visibility = "primary"
+
+["theme.preview"]
+title = "Preview Terminal Theme…"
+description = "Try a theme without saving it."
+group = "Appearance"
+visibility = "advanced"
+
+["theme.revert"]
+title = "Undo Theme Preview"
+description = "Go back to the theme you had."
+group = "Appearance"
+visibility = "advanced"
+
+["keys.bind"]
+title = "Change Keyboard Shortcut…"
+description = "Assign a key to a command."
+group = "Settings"
+visibility = "primary"
+
+["keys.unbind"]
+title = "Remove Keyboard Shortcut…"
+description = "Remove a key you assigned."
+group = "Settings"
+visibility = "advanced"
+
+["keys.reset"]
+title = "Reset Keyboard Shortcuts"
+description = "Return to the default keys."
+group = "Settings"
+visibility = "advanced"
+
+["keys.preset"]
+title = "Keyboard Shortcut Style…"
+description = "Choose a set of key bindings."
+group = "Settings"
+visibility = "advanced"
+
+["config.reload"]
+title = "Reload Configuration File"
+description = "Apply changes made in config.toml."
+group = "Settings"
+visibility = "primary"
+
+["config.init"]
+title = "Create Configuration File"
+description = "Write a documented config.toml if none exists."
+group = "Settings"
+visibility = "advanced"
+
+["config.path"]
+title = "Show Configuration File Location"
+description = "Where your config.toml is."
+group = "Settings"
+visibility = "advanced"
+
+["config.check"]
+title = "Check Configuration File"
+description = "List problems in config.toml."
+group = "Settings"
+visibility = "advanced"
+
+["privacy.export"]
+title = "Export My Data…"
+description = "Save settings, layout and history to a file."
+group = "Data and Privacy"
+visibility = "advanced"
+
+["privacy.delete"]
+title = "Delete Stored Data…"
+description = "Permanently delete chosen kinds of saved data."
+group = "Data and Privacy"
+visibility = "advanced"
+
+["diagnostics.bundle"]
+title = "Create Diagnostics Report…"
+description = "Collect logs to attach to a bug report."
+group = "Help"
+visibility = "advanced"
+
+["update.check"]
+title = "Check for Updates"
+description = "Look for a newer Seyal release."
+group = "Help"
+visibility = "primary"
+
+["core.stop"]
+title = "Quit Seyal and End All Shells"
+description = "Stop the background service and every shell."
+group = "App"
+visibility = "advanced"
+
+["core.shutdown"]
+title = "Shut Down Background Service"
+description = "Stop the background service."
+group = "App"
+visibility = "automation"
+
+["help"]
+title = "Help"
+description = "How to use Seyal."
+group = "Help"
+visibility = "primary"
+
+["checkpoint.create"]
+title = "Save Checkpoint of Files"
+description = "Snapshot the working folder so you can restore it."
+group = "Files"
+visibility = "advanced"
+
+["checkpoint.restore"]
+title = "Restore Checkpoint…"
+description = "Put the working folder back to a saved checkpoint."
+group = "Files"
+visibility = "advanced"
+
+["worktree.create"]
+title = "New Worktree…"
+description = "Create a separate checkout for parallel work."
+group = "Files"
+visibility = "advanced"
+
+["worktree.remove"]
+title = "Remove Worktree…"
+description = "Delete a worktree you created."
+group = "Files"
+visibility = "advanced"
+
+["browser.open"]
+title = "Open Agent Browser…"
+description = "Open a private browser an agent can control."
+group = "Agents"
+visibility = "advanced"
+
+["capture.start"]
+title = "Start Recording Pane"
+description = "Record this pane's output."
+group = "Terminal"
+visibility = "advanced"
+
+["capture.stop"]
+title = "Stop Recording Pane"
+description = "Stop recording this pane."
+group = "Terminal"
+visibility = "advanced"

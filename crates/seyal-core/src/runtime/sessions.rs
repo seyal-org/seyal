@@ -4,6 +4,36 @@ use super::*;
 use crate::sync::LockExt;
 
 impl Runtime {
+    /// Why `action` cannot do anything right now because of what exists (not who asks): a
+    /// machine-readable code and a sentence for a person. `None` when it can run. Only actions
+    /// whose effect is empty by the current state are listed; every other action is left to its
+    /// own validation.
+    pub(crate) fn state_unavailable(&self, action: &str) -> Option<(&'static str, &'static str)> {
+        match action {
+            "pane.reopen" if self.undo_closed.locked().is_empty() => {
+                Some(("nothing_to_reopen", "no pane has been closed recently"))
+            }
+            "tab.close_others" | "pane.close_others" => {
+                let model = self.model.locked();
+                let ws = model.workspaces.get(model.active_workspace);
+                if action == "tab.close_others" {
+                    return ws
+                        .is_none_or(|w| w.tabs.len() < 2)
+                        .then_some(("only_one_tab", "this workspace has only one tab"));
+                }
+                let mut panes = Vec::new();
+                if let Some(root) = ws
+                    .and_then(|w| w.tabs.get(w.active_tab))
+                    .and_then(|t| t.root.as_ref())
+                {
+                    root.panes(&mut panes);
+                }
+                (panes.len() < 2).then_some(("only_one_pane", "this tab has only one pane"))
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn new_session(
         &self,
         argv: &[String],
