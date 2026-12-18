@@ -10,7 +10,7 @@ default = ["embedded"]
 # The in-process runtime adapter: `--local`, `--service`, `--snapshot`, `--bench`, `--ctl`, `--mcp`
 # and the window-to-service bridge. Without it the binary is only a client of a running service
 # and does not link seyal-core at all (docs/architecture.md).
-embedded = ["dep:seyal-core"]
+embedded = ["dep:seyal-core", "dep:notify-rust"]
 # The opt-in input-to-visible latency helper (`seyal-latency-bench`, docs/perf-harness.md). Off by
 # default; its macOS bindings are optional so the default and service-only builds do not link them.
 latency-bench = [
@@ -54,7 +54,8 @@ libc = "0.2"
 # Safe getuid, setsid and getrusage; libc stays for ignoring SIGHUP (no safe signal API).
 nix = { version = "0.28", default-features = false, features = ["process", "resource"] }
 arboard = "3.7"
-notify-rust = "4.19"
+# System notifications (src/notify.rs), part of the embedded adapter only.
+notify-rust = { version = "4.19", optional = true }
 png = "0.18.1"
 # The opt-in release check (src/update.rs): one bounded GET, no cookies. native-tls uses the
 # system TLS and trust store (Security.framework; OpenSSL on Linux, so CI installs libssl-dev).
