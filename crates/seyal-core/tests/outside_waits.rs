@@ -7,8 +7,8 @@
 //! while a ranked lock is held. This test holds all of them open at once, then proves that actions
 //! taking `st.gate`, the layout write lock, `sessions`, `settings` and `model` (five of the ten
 //! ranked locks; `alerts`, `sx.config_keys`, `pane_tree`, `st.persist` and `more.save_written` are
-//! not shown to be taken here) and the domain locks beside the waits (jobs, plugins, requests, the
-//! session's own mutex) still finish promptly, that nothing was counted as a violation, and that
+//! not shown to be taken here) and the unranked domain locks (the job, plugin, request and agent
+//! tables; the waiting session's own mutex) still finish promptly, that nothing was counted as a violation, and that
 //! shutdown ends the waits.
 mod common;
 
@@ -129,7 +129,7 @@ fn slow_outside_operations_hold_no_runtime_lock() {
         "a slow operation ended before it was measured against"
     );
 
-    // While all of that is in flight, actions that take every ranked lock still finish at once.
+    // While all of that is in flight, actions that take five of the ranked locks still finish at once.
     // `workspace.create` takes `st.gate`, `model` and the layout write lock and writes the file;
     // `session.create` takes `sessions`; `settings.list` takes `settings`; `layout.get` reads the
     // model; `task.create` and `work.list` use the work store and its writer.
@@ -140,8 +140,9 @@ fn slow_outside_operations_hold_no_runtime_lock() {
     prompt(&r, "task.create", json!({"title": "during waits"}));
     prompt(&r, "work.list", json!({}));
     prompt(&r, "session.list", json!({}));
-    // The domain locks that sit beside the waits and are not ranked: the job table, the plugin
-    // table, the request table, the agent table and the waiting session's own mutex.
+    // Domain locks that are not ranked: the job table, the plugin table and the waiting session's
+    // own mutex sit beside a wait in flight (a job, a plugin process, a PTY wait); the request and
+    // agent tables have no wait in flight and are read to show nothing else holds them.
     prompt(&r, "job.list", json!({}));
     prompt(&r, "plugin.list", json!({}));
     prompt(&r, "request.list", json!({}));

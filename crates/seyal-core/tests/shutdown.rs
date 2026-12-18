@@ -151,7 +151,13 @@ fn shutdown_stops_every_kind_of_work_within_the_bound_and_twice_is_safe() {
         let _ = r4.events_after(after, Duration::from_secs(120));
         p2.store(true, Ordering::SeqCst);
     });
-    assert!(!polled.load(Ordering::SeqCst));
+    // Let the poll block (a poll that starts after shutdown began returns at once and would prove
+    // nothing); it must still be waiting when shutdown starts.
+    thread::sleep(Duration::from_millis(200));
+    assert!(
+        !polled.load(Ordering::SeqCst) && !subscriber.is_finished(),
+        "the poll is blocked before shutdown"
+    );
 
     let t0 = Instant::now();
     let report = r.shutdown(SHUTDOWN_BOUND);
@@ -179,12 +185,7 @@ fn shutdown_stops_every_kind_of_work_within_the_bound_and_twice_is_safe() {
     let plugin_out = plugin.join().unwrap();
     let remote_out = remote.join().unwrap();
     // Cancelled, not completed: neither reports success.
-    assert!(
-        plugin_out
-            .as_ref()
-            .map_or(true, |v| v["status"] != json!(0)),
-        "{plugin_out:?}"
-    );
+    assert!(common::plugin_was_stopped(&plugin_out), "{plugin_out:?}");
     let e = remote_out.expect_err("a cancelled remote request fails");
     assert!(common::is_cancelled(&e.code, &e.message), "{e:?}");
 
@@ -469,7 +470,7 @@ fn shutdown_alone_cancels_a_plugin_operation() {
     let report = shutdown_alone(&r, &d.join("layout.json"));
     let out = plugin.join().unwrap();
     assert!(
-        out.as_ref().map_or(true, |v| v["status"] != json!(0)),
+        common::plugin_was_stopped(&out),
         "cancelled, not completed: {out:?}"
     );
     assert_eq!(report.sessions_closed, 0, "{report:?}");

@@ -118,6 +118,19 @@ pub fn is_cancelled(code: &str, message: &str) -> bool {
         .contains("cancel")
 }
 
+/// A plugin action that was stopped before it finished: a run reported as timed out or with no
+/// exit status, or an error naming a cancellation or a timeout. A completed run (a status) and a
+/// refusal do not count.
+pub fn plugin_was_stopped<E: std::fmt::Debug>(out: &Result<serde_json::Value, E>) -> bool {
+    match out {
+        Ok(v) => v["timed_out"] == serde_json::json!(true) || v["status"].is_null(),
+        Err(e) => {
+            let t = format!("{e:?}").to_lowercase();
+            t.contains("cancel") || t.contains("timed out") || t.contains("timeout")
+        }
+    }
+}
+
 /// A process-unique counter value for naming directories and sockets (clock-derived names
 /// collide when parallel tests start within one clock tick).
 pub fn unique_id() -> u64 {
