@@ -102,7 +102,7 @@ Each component lists its states: default, hover, selected, keyboard focus, disab
   - **Rail item:** tile, short label, status dot.
   - **Title-bar capsule:** tile and name inside a tray.
   - The selected item is shown by the lens in every placement.
-- **Pane card:** header with tile, name, location chip, status chip and the existing four controls (split right, split down, zoom, close). The controls show on hover and focus. The focused pane has the accent ring (1.5 pt line plus a soft 5 pt halo). A pane that needs you or failed takes the status colour on its edge. A production target adds a 3 pt red leading edge and a "production" chip (§9).
+- **Pane card:** header with tile, name, location chip, status chip and the existing four controls (split right, split down, zoom, close). The controls show on hover and focus. The focused pane has the accent ring: a 1.5 pt line at 75 % accent, a 14 % halo band and a soft glow outside it. The plain card edge is a 0.5 pt hairline ring (half of `ui.border_width`). A pane that needs you or failed takes the status colour on its edge, with no header tint. An unfocused working pane shows a 1 pt top line inside its corners; the focused pane hides it. A production target adds a 3 pt red leading edge and a "production" chip (§9).
 - **Chips:** `Needs input`, `Approval`, `Running`, `Failed` (text plus dot, never colour alone). Location chips: host, or Kubernetes context · namespace.
 - **Bell and inbox:** a title-bar bell with a count of items that need you.
   - The inbox popover has three groups: **Needs you** (Review / Reject / Show), **Working**, and **Done** (with age). The sidebar has no Agents section; the inbox replaces it, and the bell count equals the Needs-you entries.
