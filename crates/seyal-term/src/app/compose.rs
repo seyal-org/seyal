@@ -10,7 +10,7 @@ impl App {
             .popover_transition
             .as_ref()
             .is_some_and(|(t, _)| t.elapsed() < Duration::from_millis(150));
-        pane || popover || self.toast_fading(Instant::now())
+        pane || popover || self.toast_fading(Instant::now()) || self.settings_animating()
     }
     pub(super) fn pane_progress(&self, now: Instant) -> f32 {
         self.transition.as_ref().map_or(1.0, |(started, _)| {

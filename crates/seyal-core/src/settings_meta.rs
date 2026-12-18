@@ -304,7 +304,7 @@ const META: &[Meta] = &[
     // workspaces: Zoom
     m("mux.zoom_focus", "workspaces", "Zoom", "Focus while zoomed", "What focusing another pane does while one is zoomed.").c(Control::Select),
     // shortcuts: Sequences
-    m("keys.prefix", "shortcuts", "Sequences", "Sequence prefix", "Chord that starts a key sequence. Separate several with commas.").c(Control::Record),
+    m("keys.prefix", "shortcuts", "Sequences", "Sequence prefix", "Chord that starts a key sequence. Record one here; the config file can list several.").c(Control::Record),
     m("keys.sequence_timeout_ms", "shortcuts", "Sequences", "Sequence timeout", "How long a started sequence waits for its next key.").u("ms"),
     m("keys.repeat_ms", "shortcuts", "Sequences", "Repeat window", "How long a repeatable binding stays armed after it ran. 0 never repeats.").u("ms"),
     // shortcuts: Command palette

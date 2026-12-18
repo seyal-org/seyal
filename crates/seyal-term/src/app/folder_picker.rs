@@ -31,3 +31,27 @@ pub(super) fn choose(start: &str) -> Option<String> {
 pub(super) fn choose(_start: &str) -> Option<String> {
     None
 }
+
+/// Asks for a file, starting in the folder of `start` when that names a file or folder. `None`
+/// when cancelled or when the platform has no chooser.
+#[cfg(target_os = "macos")]
+pub(super) fn choose_file(start: &str) -> Option<String> {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
+    use objc2_foundation::{NSString, NSURL};
+    let mtm = MainThreadMarker::new()?;
+    let panel = NSOpenPanel::openPanel(mtm);
+    panel.setCanChooseDirectories(false);
+    panel.setCanChooseFiles(true);
+    panel.setAllowsMultipleSelection(false);
+    panel.setPrompt(Some(&NSString::from_str("Choose")));
+    let dir = std::path::Path::new(start).parent().filter(|p| p.is_dir());
+    if let Some(dir) = dir.and_then(|d| d.to_str()) {
+        let url = NSURL::fileURLWithPath_isDirectory(&NSString::from_str(dir), true);
+        panel.setDirectoryURL(Some(&url));
+    }
+    if panel.runModal() != NSModalResponseOK {
+        return None;
+    }
+    panel.URL()?.path().map(|p| p.to_string())
+}

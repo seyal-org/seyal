@@ -648,8 +648,8 @@ pub(super) fn accessibility_tree(
             for (index, hit) in controls.iter().enumerate() {
                 let id = NodeId(A11Y_SETTINGS_FIRST + index as u64);
                 let mut node = Node::new(match hit.kind {
-                    super::settings_sheet::HitKind::Button
-                    | super::settings_sheet::HitKind::Spin => Role::Button,
+                    super::settings_sheet::HitKind::Button => Role::Button,
+                    super::settings_sheet::HitKind::Slider => Role::Slider,
                     super::settings_sheet::HitKind::Switch => Role::Switch,
                     super::settings_sheet::HitKind::Option => Role::ListBoxOption,
                     super::settings_sheet::HitKind::Radio => Role::RadioButton,
