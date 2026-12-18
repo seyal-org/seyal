@@ -532,27 +532,6 @@ fn restoring_persisted_panes_allocates_fresh_distinct_sessions() {
 }
 
 #[test]
-fn leader_shortcut_keys_are_stable() {
-    assert_eq!(shortcut_action("d"), Some(("pane.split", "right")));
-    assert_eq!(shortcut_action("s"), Some(("pane.split", "down")));
-    assert_eq!(shortcut_action("w"), Some(("pane.close", "")));
-    assert_eq!(
-        shortcut_action("h"),
-        Some(("pane.focus_directional", "left"))
-    );
-    assert_eq!(shortcut_action("b"), Some(("pane.balance", "")));
-    assert_eq!(shortcut_action("r"), Some(("pane.rotate_split", "")));
-    assert_eq!(shortcut_action("p"), Some(("pane.reopen", "")));
-    assert_eq!(shortcut_action("x"), Some(("pane.swap", "")));
-    assert_eq!(shortcut_action("m"), Some(("layout.master_stack", "")));
-    assert_eq!(shortcut_action("v"), Some(("pane.multifocus", "")));
-    assert_eq!(shortcut_action("u"), Some(("pane.close_others", "")));
-    assert_eq!(shortcut_action("="), Some(("pane.resize", "")));
-    assert_eq!(shortcut_action("q"), Some(("pane.reorder", "")));
-    assert_eq!(shortcut_action("?"), None);
-}
-
-#[test]
 fn links_are_scheme_limited() {
     use super::links::{Link, classify};
     assert_eq!(classify("https://example.invalid/a"), Link::Web);

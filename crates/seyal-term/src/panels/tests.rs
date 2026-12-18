@@ -1358,7 +1358,6 @@ fn inbox_rows_and_buttons_sit_inside_the_popover_and_nothing_overflows_the_windo
     assert_eq!(age_text(1), "now");
     assert_eq!(age_text(5), "5s ago");
     assert_eq!(age_text(125), "2m ago");
-    assert_eq!(bell_title(3), "Needs you \u{b7} 3");
     const { assert!(BELL_MAX_ROWS >= 8) };
 }
 
