@@ -277,7 +277,7 @@ impl Runtime {
 /// Whether a command line is an interactive shell: a shell with no command to run (`-c`) and no
 /// script operand, or with `-i`. A shell started with a command (`sh -c "a; b"`) or a script is
 /// the program the pane runs, not an idle prompt.
-fn interactive_shell(args: &str) -> bool {
+pub(crate) fn interactive_shell(args: &str) -> bool {
     let mut words = args.split_whitespace();
     let name = words
         .next()

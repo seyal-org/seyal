@@ -1747,7 +1747,8 @@ impl App {
             .iter()
             .enumerate()
             .map(|(i, b)| {
-                json!({"type":"background","bg":i,"label":b.label,"agent":b.owner,"secs":b.secs})
+                json!({"type":"background","bg":i,"label":b.label,"program":b.program,
+                    "foreground":b.foreground,"agent":b.owner,"secs":b.secs})
             })
             .collect();
         self.panels.bell.extend(background);

@@ -151,6 +151,8 @@ version = 1
 # ignore = ""
 # Most agents and most background items activity.state reports (whole number 1 to 1000)
 # max_items = 100
+# Seconds a program in front of a shell runs before it is listed as running, so instant commands do not flicker (whole number 0 to 60)
+# min_age_secs = 2
 # Show a background process's full command line (credentials masked) instead of only its program name (true or false)
 # show_args = false
 

@@ -420,6 +420,12 @@ pub const DEFS: &[Def] = &[
         description: "Most agents and most background items activity.state reports",
     },
     Def {
+        key: "activity.min_age_secs",
+        kind: Kind::Int(0, 60),
+        default: || json!(2),
+        description: "Seconds a program in front of a shell runs before it is listed as running, so instant commands do not flicker",
+    },
+    Def {
         key: "activity.show_args",
         kind: Kind::Bool,
         default: || json!(false),

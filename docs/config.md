@@ -355,7 +355,7 @@ table or from the website's settings reference, or when a default differs.
 | `term.theme_dark` | `"dark"` | config file | Theme (built-in or saved name) for a dark appearance in auto mode |
 | `agents.wrappers` | `""` | app data | Wrapper process names (comma-separated or JSON array) to merge with manifest defaults for automatic agent detection |
 | `agent.hook_post_tool` | `false` | app data | Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it) |
-| `activity.ignore` | `""` | app data | Program names (comma-separated or JSON array) the inbox's Working group leaves out of background work, e.g. helper processes an agent starts |
+| `activity.ignore` | `""` | app data | Program names (comma-separated or JSON array) the inbox's Working group and the Agents & processes list leave out, e.g. helper processes an agent starts |
 | `activity.show_args` | `false` | app data | Show a background process's full command line (credentials masked) instead of only its program name |
 | `browser.executable` | `""` | app data | Browser the agent browser runs: a program name on PATH or a full path to any Chromium-family browser. Empty finds one (see docs/config.md) |
 | `browser.headed` | `false` | app data | Open agent browsers as visible windows by default (browser.open headed:true does it for one) |
@@ -373,6 +373,7 @@ The Settings window shows these as sliders or dropdowns of preset sizes (Termina
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
+| `activity.min_age_secs` | `2` | app data | Seconds a program in front of a shell (0 to 60) runs before activity.state lists it as running (`foreground:true`); keeps instant commands from flickering |
 | `activity.max_items` | `100` | app data | Most agents and most background items activity.state reports |
 | `agent.report_ttl_secs` | `120` | app data | How long a reported agent state overrides observation |
 | `agent.wait_max_secs` | `900` | app data | The longest a reported approval or question keeps an agent blocked when no hook reports it answered |

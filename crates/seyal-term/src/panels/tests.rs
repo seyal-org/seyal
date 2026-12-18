@@ -1659,3 +1659,35 @@ fn the_sidebar_lens_is_asked_for_once_and_follows_the_rect_it_is_given() {
         words_of(&drawn_sidebar(&state, rect, [-1.0, -1.0]))
     );
 }
+
+#[test]
+fn a_program_in_front_of_a_pane_is_a_running_process_row() {
+    let activity = parse_activity(&json!({"activity":{"agents":[],"background":[
+        {"kind":"process","label":"sleep","program":"sleep","foreground":true,"secs":7,
+         "pane":"p1","workspace":"w1","tab":"t1"},
+        {"kind":"process","label":"node","program":"node","foreground":false,"secs":9}]}}));
+    assert_eq!(activity.background.len(), 2);
+    assert!(activity.background[0].foreground);
+    assert_eq!(activity.background[0].program, "sleep");
+    assert!(!activity.background[1].foreground);
+    let mut state = PanelsState::new();
+    state.activity = activity;
+    assert_eq!(state.agents_count(), 2);
+    assert_eq!(
+        state
+            .item_description(crate::app::panels::agents::Item::Process(0))
+            .as_deref(),
+        Some("Process sleep, 7s ago")
+    );
+    let rows = right::act_background(&state.activity);
+    assert_eq!(rows[0].tile.as_deref(), Some("sleep"));
+    let entries = inbox_entries(
+        &[
+            json!({"type":"background","bg":0,"label":"sleep","program":"sleep",
+            "foreground":true,"secs":7}),
+        ],
+        &Default::default(),
+    );
+    assert_eq!(entries[0].detail, "Running in the terminal");
+    assert_eq!(entries[0].program, "sleep");
+}

@@ -240,3 +240,37 @@ fn claims_follow_the_session_not_the_name() {
         "the new occupant starts clean: {s}"
     );
 }
+
+#[test]
+fn the_program_in_front_of_a_pane_is_listed_as_running() {
+    let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key":"activity.min_age_secs","value":0}),
+    )
+    .unwrap();
+    let ws = rt.call("workspace.create", json!({"name":"w"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tab = rt
+        .call("tab.create", json!({"workspace":ws,"argv":["sleep","309"]}))
+        .unwrap();
+    let pane = tab["pane"].as_str().unwrap().to_owned();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let found = loop {
+        std::thread::sleep(Duration::from_millis(100));
+        let s = rt.call("activity.state", json!({})).unwrap();
+        let hit =
+            s["background"].as_array().unwrap().iter().find(|b| {
+                b["kind"] == "process" && b["label"] == "sleep" && b["foreground"] == true
+            });
+        if let Some(b) = hit {
+            break b.clone();
+        }
+        assert!(Instant::now() < deadline, "no foreground row: {s}");
+    };
+    assert_eq!(found["pane"], pane);
+    assert_eq!(found["program"], "sleep");
+    assert_eq!(found["workspace"], ws);
+}

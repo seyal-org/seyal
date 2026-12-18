@@ -300,7 +300,9 @@ pub(in crate::app) fn act_background(activity: &Activity) -> Vec<ActRow> {
             };
             let age = activity_age(job.secs);
             ActRow {
-                tile: label.split_whitespace().next().map(str::to_owned),
+                tile: Some(job.program.clone())
+                    .filter(|p| !p.is_empty())
+                    .or_else(|| label.split_whitespace().next().map(str::to_owned)),
                 name: label,
                 chip: Some(("Running".into(), ChipTone::Run)),
                 age: None,

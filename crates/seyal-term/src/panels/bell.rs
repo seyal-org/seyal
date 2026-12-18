@@ -218,10 +218,15 @@ fn entry(
             InboxEntry {
                 group: Group::Working,
                 source,
-                program: label.split_whitespace().next().unwrap_or("").to_owned(),
-                detail: match owner {
-                    Some(o) => format!("Running for {o}"),
-                    None => "Running in the background".to_owned(),
+                program: row["program"]
+                    .as_str()
+                    .filter(|p| !p.is_empty())
+                    .map(|p| plain(p, 48))
+                    .unwrap_or_else(|| label.split_whitespace().next().unwrap_or("").to_owned()),
+                detail: match (owner, row["foreground"] == true) {
+                    (Some(o), _) => format!("Running for {o}"),
+                    (None, true) => "Running in the terminal".to_owned(),
+                    (None, false) => "Running in the background".to_owned(),
                 },
                 title: label,
                 age: row["secs"].as_u64().map_or(String::new(), age_text),
