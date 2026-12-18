@@ -191,3 +191,19 @@ fn the_tab_stripe_follows_the_border_width_and_never_gets_thinner_than_two_point
         );
     }
 }
+
+#[test]
+fn the_title_bar_names_the_active_workspace_as_a_switcher_that_yields_when_narrow() {
+    let mut app = super::ui_tests::app_with_tabs(2);
+    app.workspace = app.last_layout["model"]["workspaces"][0]["id"]
+        .as_str()
+        .expect("a workspace")
+        .to_owned();
+    assert!(!app.active_workspace_name().is_empty());
+    let wide = Toolbar::new(&app, 1200.0);
+    let at = |toolbar: &Toolbar| toolbar.hit([100.0, 18.0]).cloned();
+    assert!(at(&wide) == Some(chrome::Tool::Workspace));
+    // Too narrow for the name beside the jump box: the app name label stays, no switcher.
+    let narrow = Toolbar::new(&app, 300.0);
+    assert!(at(&narrow) != Some(chrome::Tool::Workspace));
+}

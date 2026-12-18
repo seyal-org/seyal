@@ -175,6 +175,7 @@ impl App {
                     Overlay::Sessions
                 });
             }
+            Tool::Workspace => self.open_palette_for("workspace.activate"),
             Tool::Sidebar => self.toggle_panel("sidebar"),
             Tool::Panel => self.toggle_panel("right"),
             Tool::Attention if self.overlay == Overlay::Bell => self.set_overlay(Overlay::None),

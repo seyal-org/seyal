@@ -160,8 +160,7 @@ impl App {
         true
     }
 
-    #[cfg(test)]
-    pub(super) fn active_workspace_name(&self) -> String {
+    pub(in crate::app) fn active_workspace_name(&self) -> String {
         self.last_layout["model"]["workspaces"]
             .as_array()
             .and_then(|all| all.iter().find(|w| w["id"] == self.workspace.as_str()))

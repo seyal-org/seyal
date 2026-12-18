@@ -234,6 +234,8 @@ pub(super) enum Tool {
     Sidebar,
     Attention,
     Palette,
+    /// The name of the active workspace: opens the list to switch to another.
+    Workspace,
     Connections,
     Panel,
     NewTab,
@@ -285,6 +287,21 @@ impl Toolbar {
             controls.push((
                 [tools_left - 28.0, CONTROL_Y, 28.0, CONTROL_HEIGHT],
                 Tool::Palette,
+            ));
+        }
+        // The workspace name sits where the app name was, as a switcher. It yields to the
+        // jump box when the window is narrow.
+        let name_room = (width - jump_width.max(0.0)) * 0.5 - title_x - 10.0;
+        if name_room >= 72.0 && !app.active_workspace_name().is_empty() {
+            let wanted = app.active_workspace_name().chars().count() as f32 * 7.4 + 70.0;
+            controls.push((
+                [
+                    title_x - 6.0,
+                    CONTROL_Y,
+                    wanted.clamp(96.0, 230.0).min(name_room),
+                    CONTROL_HEIGHT,
+                ],
+                Tool::Workspace,
             ));
         }
         let [tab_start, tab_y, tab_width, tab_height] = app.geometry().tab_strip();
@@ -386,14 +403,20 @@ impl Toolbar {
             NONE,
         );
         let title_x = title_start(app);
-        label(
-            scene,
-            [title_x, 0.0, 52.0, TITLE_HEIGHT],
-            "Seyal",
-            colors.metrics.text_size,
-            colors.text,
-            true,
-        );
+        if !self
+            .controls
+            .iter()
+            .any(|(_, tool)| *tool == Tool::Workspace)
+        {
+            label(
+                scene,
+                [title_x, 0.0, 52.0, TITLE_HEIGHT],
+                "Seyal",
+                colors.metrics.text_size,
+                colors.text,
+                true,
+            );
+        }
         shape(scene, geometry.tab_strip_fill(), 0.0, colors.bar, NONE);
         draw_bottom_margin(scene, geometry.status_line(), colors);
         if app.snapshot_mode {
@@ -488,6 +511,10 @@ impl Toolbar {
                         align_right: true,
                         ..Default::default()
                     });
+                    continue;
+                }
+                Tool::Workspace => {
+                    draw_workspace_switcher(scene, app, rect, hot, colors);
                     continue;
                 }
                 Tool::Palette => Icon::Search,
@@ -621,6 +648,102 @@ impl Toolbar {
                 );
             }
         }
+    }
+}
+
+/// The workspace name with a chevron, and one small pill summarising every other workspace:
+/// the count of those that need you or failed, else a quiet "+N". Details are in the list.
+fn draw_workspace_switcher(
+    scene: &mut UiScene,
+    app: &App,
+    rect: Rect,
+    hot: bool,
+    colors: ChromeColors,
+) {
+    use super::panels::NavigatorRow;
+    let [x, y, w, h] = rect;
+    if hot || app.overlay == Overlay::Palette {
+        shape(
+            scene,
+            rect,
+            colors.metrics.radius + 2.0,
+            colors.surface,
+            NONE,
+        );
+    }
+    let others: Vec<_> = app
+        .panels
+        .navigator
+        .iter()
+        .filter_map(|row| match row {
+            NavigatorRow::Workspace(workspace) if !workspace.active => Some(workspace),
+            _ => None,
+        })
+        .collect();
+    let urgent = others
+        .iter()
+        .filter(|workspace| {
+            workspace
+                .states
+                .iter()
+                .any(|status| status.needs_you() || *status == Status::Failed)
+        })
+        .count();
+    let top = others
+        .iter()
+        .flat_map(|workspace| workspace.states.iter().copied())
+        .max_by_key(|status| status.priority());
+    let pill_width = if others.is_empty() { 0.0 } else { 30.0 };
+    let name = app.active_workspace_name();
+    name_label(
+        scene,
+        [x + 8.0, y, (w - 34.0 - pill_width).max(0.0), h],
+        &name,
+        colors.metrics.text_size + 1.0,
+        colors.text,
+        true,
+    );
+    icon(
+        scene,
+        [x + w - 12.0, y + h * 0.5],
+        Icon::ChevronDown,
+        colors.muted,
+    );
+    if !others.is_empty() {
+        let pill = [
+            x + w - 22.0 - pill_width,
+            y + (h - 18.0) * 0.5,
+            pill_width,
+            18.0,
+        ];
+        shape(
+            scene,
+            pill,
+            9.0,
+            tween::mix_color(colors.bar, colors.text, 0.08),
+            NONE,
+        );
+        let dot = top.map_or(colors.muted, |status| colors.status_color(status));
+        shape(
+            scene,
+            [pill[0] + 7.0, pill[1] + 5.0, 8.0, 8.0],
+            4.0,
+            dot,
+            NONE,
+        );
+        let text = if urgent > 0 {
+            urgent.to_string()
+        } else {
+            format!("+{}", others.len().min(99))
+        };
+        label(
+            scene,
+            [pill[0] + 17.0, pill[1], pill[2] - 17.0, pill[3]],
+            &text,
+            colors.metrics.text_size - 1.5,
+            colors.muted,
+            true,
+        );
     }
 }
 
