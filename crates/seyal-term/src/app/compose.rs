@@ -16,6 +16,7 @@ impl App {
         pane || popover
             || self.toast_fading(Instant::now())
             || self.focus_ring_moving(Instant::now())
+            || self.sidebar_lens_moving(Instant::now())
             || self.settings_animating()
     }
     /// True while a tab's cards are entering after a tab or workspace switch.
@@ -466,13 +467,26 @@ impl App {
         }
         let pointer = self.logical_pointer();
         if let Some(rect) = geometry.left_panel {
-            panels::draw_sidebar(
+            let (now, motion_ok) = (Instant::now(), self.motion_allowed());
+            let (lens, settled) = (&mut self.sidebar_lens, &mut self.sidebar_lens_settled);
+            let mut glide = |target: Option<[f32; 4]>| {
+                let Some(target) = target else {
+                    *settled = true;
+                    return None;
+                };
+                let tween = lens.get_or_insert_with(|| motion::RectTween::rest(target, now));
+                tween.retarget(target, now, motion::MID, motion::Curve::SPRING, motion_ok);
+                *settled = tween.is_done(now);
+                Some(tween.at(now))
+            };
+            panels::draw_sidebar_with(
                 &mut chrome,
                 rect,
                 &self.panels,
                 pointer,
                 colors,
                 &self.appearance,
+                Some(&mut glide),
             );
         }
         if let Some(rect) = geometry.right_panel {
@@ -1034,6 +1048,13 @@ impl App {
             radii: [radius + 0.5; 4],
             ..super::gpu::UiShape::default()
         });
+    }
+
+    /// True while the sidebar's selection lens is still gliding to its row.
+    pub(super) fn sidebar_lens_moving(&self, now: Instant) -> bool {
+        self.sidebar_lens
+            .as_ref()
+            .is_some_and(|lens| lens.deadline(now).is_some())
     }
 
     /// True while the focus ring is still gliding: the frame loop keeps drawing until it rests.

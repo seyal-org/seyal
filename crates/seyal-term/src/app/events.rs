@@ -708,7 +708,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.force_dirty = true;
         }
         if active {
-            if self.focus_ring_moving(Instant::now()) {
+            if self.focus_ring_moving(Instant::now()) || self.sidebar_lens_moving(Instant::now()) {
                 // The ring is drawn on the CPU-built layer: rebuild it for this frame.
                 self.force_dirty = true;
             }
@@ -721,6 +721,7 @@ impl ApplicationHandler<UserEvent> for App {
             if self.transition.is_some()
                 || self.popover_transition.is_some()
                 || !self.focus_ring_settled
+                || !self.sidebar_lens_settled
             {
                 self.force_dirty = true;
             }

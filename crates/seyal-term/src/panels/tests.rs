@@ -1576,3 +1576,31 @@ fn a_tab_row_shows_the_resolved_tile_and_never_a_command_line() {
         "no tile: the process draws"
     );
 }
+
+#[test]
+fn the_sidebar_lens_is_asked_for_once_and_follows_the_rect_it_is_given() {
+    let rect = [0.0, 0.0, 240.0, 600.0];
+    let state = busy(3, 0);
+    let appearance = super::super::appearance::Appearance::default();
+    let colors = appearance.colors(false, false);
+    let mut asked = Vec::new();
+    let mut scene = UiScene::default();
+    let mut glide = |target: Option<[f32; 4]>| {
+        asked.push(target);
+        target.map(|[x, y, w, h]| [x, y + 30.0, w, h])
+    };
+    draw_sidebar_with(
+        &mut scene,
+        rect,
+        &state,
+        [-1.0, -1.0],
+        colors,
+        &appearance,
+        Some(&mut glide),
+    );
+    assert_eq!(asked.len(), 1, "one lens for the whole list");
+    assert_eq!(
+        words_of(&scene),
+        words_of(&drawn_sidebar(&state, rect, [-1.0, -1.0]))
+    );
+}

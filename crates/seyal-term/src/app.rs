@@ -639,6 +639,9 @@ struct App {
     popover_transition: Option<(Instant, bool)>,
     /// The focus ring: the tab it is in and where it is drawn, gliding to the focused card.
     focus_ring: Option<(String, motion::RectTween)>,
+    /// The sidebar's selection lens, gliding between rows (`motion::MID`, spring).
+    sidebar_lens: Option<motion::RectTween>,
+    sidebar_lens_settled: bool,
     /// The last frame drew the ring at rest; when not, one more frame is due once it settles.
     focus_ring_settled: bool,
     cell_transforms: Vec<[f32; 5]>,
@@ -896,6 +899,8 @@ impl App {
             transition: None,
             focus_ring: None,
             focus_ring_settled: true,
+            sidebar_lens: None,
+            sidebar_lens_settled: true,
             popover_transition: None,
             cell_transforms: Vec::new(),
             cell_offsets: Vec::new(),

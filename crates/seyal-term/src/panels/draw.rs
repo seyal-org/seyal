@@ -84,6 +84,7 @@ pub(super) fn tab_subtitle(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(super) fn draw_tab_row(
     scene: &mut UiScene,
     r: Rect,
@@ -93,11 +94,26 @@ pub(super) fn draw_tab_row(
     colors: ChromeColors,
     appearance: &super::super::appearance::Appearance,
 ) {
+    draw_tab_row_with(scene, r, tab, keyed, pointer, colors, appearance, true);
+}
+
+/// `own_lens` is false when the caller draws one gliding lens under every row.
+#[allow(clippy::too_many_arguments)]
+fn draw_tab_row_with(
+    scene: &mut UiScene,
+    r: Rect,
+    tab: &navigator::TabRow,
+    keyed: bool,
+    pointer: Point,
+    colors: ChromeColors,
+    appearance: &super::super::appearance::Appearance,
+    own_lens: bool,
+) {
     let [x, y, w, h] = r;
     let mid = y + h * 0.5;
     // The lens marks the selection: this row, unless its panes are listed and one of them is
     // the selected row.
-    if tab.active && !tab.expanded {
+    if own_lens && tab.active && !tab.expanded {
         lens(scene, r, colors);
     }
     highlight(scene, r, false, keyed, pointer, colors, colors.surface);
@@ -168,6 +184,7 @@ pub(super) fn draw_tab_row(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_pane_row(
     scene: &mut UiScene,
     r: Rect,
@@ -176,11 +193,12 @@ fn draw_pane_row(
     pointer: Point,
     colors: ChromeColors,
     appearance: &super::super::appearance::Appearance,
+    own_lens: bool,
 ) {
     let [x, y, w, h] = r;
     let mid = y + h * 0.5;
     let text_size = colors.metrics.text_size;
-    if pane.focused {
+    if own_lens && pane.focused {
         lens(scene, r, colors);
     }
     highlight(scene, r, false, keyed, pointer, colors, colors.surface);
@@ -284,6 +302,7 @@ fn draw_rail_item(
     });
 }
 
+#[cfg(test)]
 pub(in crate::app) fn draw_sidebar(
     scene: &mut UiScene,
     rect: Rect,
@@ -291,6 +310,34 @@ pub(in crate::app) fn draw_sidebar(
     pointer: Point,
     colors: ChromeColors,
     appearance: &super::super::appearance::Appearance,
+) {
+    draw_sidebar_with(scene, rect, state, pointer, colors, appearance, None);
+}
+
+/// The selection lens's target in the sidebar: the active tab row, or the focused pane row.
+fn lens_target(state: &PanelsState, rows: &[(Rect, usize)]) -> Option<Rect> {
+    rows.iter().find_map(|&(r, index)| match state.navigator.get(index)? {
+        NavigatorRow::Tab(tab) if tab.active && !state.rail && !tab.expanded => Some(r),
+        NavigatorRow::Pane(pane) if pane.focused && !state.rail => {
+            let [x, y, w, h] = r;
+            Some([x + SIDEBAR_CHILD_INSET, y, w - SIDEBAR_CHILD_INSET, h])
+        }
+        _ => None,
+    })
+}
+
+/// A hook that receives the selection lens's target rect (`None` when nothing is selected) and
+/// returns the rect to draw this frame, so the lens can glide between rows.
+pub(in crate::app) type LensGlide<'a> = &'a mut dyn FnMut(Option<Rect>) -> Option<Rect>;
+
+pub(in crate::app) fn draw_sidebar_with(
+    scene: &mut UiScene,
+    rect: Rect,
+    state: &PanelsState,
+    pointer: Point,
+    colors: ChromeColors,
+    appearance: &super::super::appearance::Appearance,
+    mut glide: Option<LensGlide<'_>>,
 ) {
     let text_size = colors.metrics.text_size;
     // No edge line: the sidebar's tint and the pane cards' gap separate it from the panes.
@@ -369,6 +416,13 @@ pub(in crate::app) fn draw_sidebar(
             false,
         );
     }
+    // With a glide hook the one lens is drawn first, under every row, wherever it is this frame.
+    let own_lens = glide.is_none();
+    if let Some(glide) = glide.as_mut()
+        && let Some(at) = glide(lens_target(state, &layout.rows))
+    {
+        lens(scene, at, colors);
+    }
     for &(row_rect, index) in &layout.rows {
         let Some(entry) = state.navigator.get(index) else {
             continue;
@@ -379,7 +433,9 @@ pub(in crate::app) fn draw_sidebar(
                 draw_rail_item(scene, row_rect, tab, keyed, pointer, colors, appearance);
             }
             NavigatorRow::Tab(tab) => {
-                draw_tab_row(scene, row_rect, tab, keyed, pointer, colors, appearance);
+                draw_tab_row_with(
+                    scene, row_rect, tab, keyed, pointer, colors, appearance, own_lens,
+                );
             }
             NavigatorRow::Pane(pane) => {
                 let [x, y, w, h] = row_rect;
@@ -392,6 +448,7 @@ pub(in crate::app) fn draw_sidebar(
                     pointer,
                     colors,
                     appearance,
+                    own_lens,
                 );
             }
         }
