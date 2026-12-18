@@ -38,7 +38,7 @@ fn the_empty_palette_offers_popular_commands_by_their_titles() {
     let app = opened();
     assert!(!app.filtered.is_empty());
     // The open tabs come first, then the actions.
-    assert_eq!(app.filtered[0]["section"], "Open tabs");
+    assert_eq!(app.filtered[0]["section"], "Tabs");
     let actions = actions_only(&app);
     assert_eq!(actions[0]["section"], "Popular");
     for row in &actions {

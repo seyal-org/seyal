@@ -59,8 +59,8 @@ fn the_palette_lists_titles_descriptions_chips_and_the_footer() {
         "Title tab.create",
         "Unavailable: There is only one tab.",
         "Show advanced",
-        "Run",
-        "Select",
+        "open",
+        "move",
     ] {
         assert!(has(&texts, wanted), "{wanted} missing from {texts:?}");
     }
@@ -78,7 +78,7 @@ fn the_palette_lists_titles_descriptions_chips_and_the_footer() {
     // With nothing to select or run, no hint for keys that would do nothing.
     app.filtered.clear();
     let texts = drawn(&app, 900.0, 600.0);
-    assert!(!has(&texts, "Run") && !has(&texts, "Select"), "{texts:?}");
+    assert!(!has(&texts, "open") && !has(&texts, "move"), "{texts:?}");
     assert!(has(&texts, "Show advanced"));
 }
 
@@ -684,7 +684,7 @@ fn an_empty_query_lists_every_tab_first_with_tile_location_and_slot() {
     assert_eq!(jump.len(), 2, "{:?}", app.filtered);
     assert!(app.filtered.iter().skip(2).all(|r| !r["tab"].is_object()));
     let texts = drawn(&app, 1180.0, 740.0);
-    assert!(has(&texts, "Open tabs"), "{texts:?}");
+    assert!(has(&texts, "Tabs"), "{texts:?}");
     for tab in crate::app::tab_jump::tabs(&app, true) {
         assert!(has(&texts, &tab.title), "{}", tab.title);
         assert!(has(&texts, &tab.located()), "{}", tab.located());

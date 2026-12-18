@@ -182,6 +182,13 @@ impl App {
         }
         let (mut rows, empty_state) =
             palette_rows::arrange(rows, &query, &self.palette_recent, self.palette_advanced);
+        // Commands share one caption; Recent and Advanced keep theirs, and a tab keeps "Tabs".
+        for row in &mut rows {
+            let section = row["section"].as_str().unwrap_or("");
+            if !matches!(section, "Recent" | "Popular" | "Advanced" | "Tabs" | "More") {
+                row["section"] = json!(palette_rows::ACTION_SECTION);
+            }
+        }
         if query.is_empty() {
             // With nothing typed the palette is a jump list first: every tab of every
             // workspace, then the actions.

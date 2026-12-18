@@ -16,7 +16,7 @@ use crate::app::kit::{self, Leading, RowSpec, RowState};
 use crate::app::process_tile::TileKind;
 use crate::app::tokens;
 
-pub(super) const WIDTH: f32 = 660.0;
+pub(super) const WIDTH: f32 = 560.0;
 const MARGIN: f32 = 12.0;
 const TOP: f32 = 74.0;
 /// The borderless search header.
@@ -407,7 +407,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         text_line(
             scene,
             [field[0] + 2.0, field[1], field[2], field[3]],
-            "Jump to a tab or run a command\u{2026}",
+            "Jump to a tab, pane or action\u{2026}",
             tokens::text_tertiary(chrome.dark),
             15.0,
         );
@@ -527,7 +527,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     let mid = l.footer[1] + FOOT * 0.5;
     let mut x = l.footer[0] + 16.0;
     if !app.filtered.is_empty() {
-        for (cap, label) in [("\u{2191}\u{2193}", "Select"), ("\u{21b5}", "Run")] {
+        for (cap, label) in [("\u{2191}\u{2193}", "move"), ("\u{21b5}", "open")] {
             x += hint(scene, x, mid, cap, label, chrome);
         }
     }
