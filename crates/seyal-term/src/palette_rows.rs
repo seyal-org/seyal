@@ -152,6 +152,9 @@ pub(super) fn rows_from_search(
         "form": shown["form"],
         "fields": shown["fields"],
         "require": shown["require"],
+        "submit": shown["submit"],
+        "labels": shown["labels"],
+        "hints": shown["hints"],
         "preset": main_preset,
         "scope": result["scope"],
     });

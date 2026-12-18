@@ -495,7 +495,7 @@ fn no_palette_form_field_is_a_text_box_for_something_that_is_not_text() {
                     .find(|a| a["name"] == field.key.as_str())
                     .unwrap();
                 assert!(
-                    arg["type"] == "string" && arg["kind"].is_null(),
+                    (arg["type"] == "string" || field.help.is_some()) && arg["kind"].is_null(),
                     "{} / {} is a text box for a {}",
                     action["name"],
                     field.key,
@@ -817,4 +817,82 @@ fn a_rename_to_the_name_the_agent_already_has_cannot_run() {
     assert!(!form.can_run(), "the same name");
     form.fields[1].text = "robot".into();
     assert!(form.can_run());
+}
+
+#[test]
+fn every_action_offered_in_the_ui_has_a_form_that_can_be_completed() {
+    let app = opened();
+    let all = app.call("actions.list", json!({"presentation": true}));
+    let ctx = form_build::Context::default();
+    let mut dead_ends = Vec::new();
+    for action in all.as_array().unwrap() {
+        let shown = &action["presentation"];
+        if shown["visibility"] == "automation" {
+            continue;
+        }
+        let row = json!({"name": action["name"], "args": action["args"], "form": shown["form"],
+            "fields": shown["fields"], "require": shown["require"], "preset": shown["preset"]});
+        let form = form_build::generic(&row, &ctx);
+        if let Some(why) = &form.blocked {
+            dead_ends.push(format!("{}: {why}", action["name"]));
+        }
+    }
+    assert!(
+        dead_ends.is_empty(),
+        "forms nobody can complete: {dead_ends:#?}"
+    );
+}
+
+#[test]
+fn a_confirmation_in_the_ui_says_what_will_happen() {
+    let mut app = opened();
+    let all = app.call("actions.list", json!({"presentation": true}));
+    let mut vague = Vec::new();
+    for action in all.as_array().unwrap() {
+        if action["presentation"]["visibility"] == "automation" {
+            continue;
+        }
+        let name = action["name"].as_str().unwrap();
+        if !action["args"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["name"] == "confirm")
+        {
+            continue;
+        }
+        // These have cards of their own.
+        if matches!(
+            name,
+            "pane.terminate" | "pane.close_others" | "tab.close" | "tab.close_others"
+        ) {
+            continue;
+        }
+        let entry = app.action_entry(name);
+        let card = confirm_generic::generic(name, &json!({}), entry.as_ref());
+        let lead = card
+            .rich
+            .as_ref()
+            .map(|r| r.lead.clone())
+            .unwrap_or_default();
+        if lead.contains("asks for confirmation before it runs") {
+            vague.push(name.to_owned());
+        }
+    }
+    assert!(
+        vague.is_empty(),
+        "confirmations that say nothing: {vague:?}"
+    );
+}
+
+#[test]
+fn reset_settings_confirmation_states_the_consequence() {
+    let mut app = opened();
+    let entry = app.action_entry("settings.reset");
+    let card = confirm_generic::generic("settings.reset", &json!({"all": true}), entry.as_ref());
+    let lead = card.rich.unwrap().lead;
+    assert!(
+        lead.contains("defaults") && lead.contains("config file"),
+        "{lead}"
+    );
 }

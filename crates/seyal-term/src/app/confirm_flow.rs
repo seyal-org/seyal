@@ -38,8 +38,13 @@ impl App {
         // Asked on demand: a card opens rarely, and the window keeps no copy of the list.
         let listed = self
             .rt
-            .call("actions.list", json!({}))
-            .map(|v| v["actions"].as_array().cloned().unwrap_or_default())
+            .call("actions.list", json!({"presentation": true}))
+            .map(|v| {
+                v.as_array()
+                    .or(v["actions"].as_array())
+                    .cloned()
+                    .unwrap_or_default()
+            })
             .unwrap_or_default();
         let list_entry = confirm_generic::entry(&listed, name).cloned();
         self.rt
@@ -51,6 +56,14 @@ impl App {
                     && let Some(d) = list_entry.as_ref().map(|e| e["description"].clone())
                 {
                     m["description"] = d;
+                }
+                // What confirming does is the catalogue's sentence for the action.
+                if let Some(c) = list_entry
+                    .as_ref()
+                    .map(|e| e["presentation"]["consequence"].clone())
+                    .filter(Value::is_string)
+                {
+                    m["consequence"] = c;
                 }
                 m
             })
