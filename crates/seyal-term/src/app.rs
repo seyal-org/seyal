@@ -623,6 +623,8 @@ struct App {
     copy_mode: bool,
     pending_paste: Option<(String, String)>,
     bell_until: Option<Instant>,
+    /// The focused button of the inbox entry that is selected.
+    inbox_act: usize,
     /// Set when the last pane or tab closed: the window closes, the service keeps running.
     close_window: bool,
     profiler: perf::FrameProfiler,
@@ -866,6 +868,7 @@ impl App {
             copy_mode: false,
             pending_paste: None,
             bell_until: None,
+            inbox_act: 0,
             close_window: false,
             profiler: perf::FrameProfiler::new(std::env::var_os("SEYAL_PERF").is_some()),
         }
@@ -1282,7 +1285,63 @@ impl App {
         });
     }
 
+    /// Raises a toast for each agent that just began to wait for the person, and withdraws the
+    /// toast of one that no longer waits. The first read after start-up toasts nothing: what
+    /// already waited is in the inbox.
+    fn toast_waiting_agents(&mut self, before: Option<&Value>, now: &Value) {
+        let was_waiting = |name: &str| {
+            before.is_some_and(|list| {
+                list.as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|a| a["agent"].as_str() == Some(name) && a["state"] == "blocked")
+            })
+        };
+        let mut waiting = Vec::new();
+        for agent in now.as_array().into_iter().flatten() {
+            let (Some(name), true) = (agent["agent"].as_str(), agent["state"] == "blocked") else {
+                continue;
+            };
+            waiting.push(name.to_owned());
+            let looking =
+                self.window_focused && agent["pane"].as_str() == Some(self.focused.as_str());
+            if before.is_none() || was_waiting(name) || looking {
+                continue;
+            }
+            let ws = agent["workspace"]
+                .as_str()
+                .and_then(|id| self.panels.workspace_names.get(id))
+                .cloned()
+                .unwrap_or_default();
+            let tab = agent["tab"]["name"].as_str().unwrap_or("");
+            let place = match (ws.is_empty(), tab.is_empty()) {
+                (false, false) => format!("{ws} > {tab}"),
+                (false, true) => ws,
+                (true, false) => tab.to_owned(),
+                (true, true) => String::new(),
+            };
+            let message = agent["reported_message"]
+                .as_str()
+                .filter(|m| !m.is_empty())
+                .map(str::to_owned)
+                .or_else(|| agent_ui::Wait::parse(&agent["wait"]).map(|w| w.headline()))
+                .unwrap_or_else(|| "Waiting for you".to_owned());
+            self.notices.push_attention(
+                notices::Who {
+                    agent: name.to_owned(),
+                    program: agent["kind"].as_str().unwrap_or("").to_owned(),
+                    place: text_safe::clean(&place),
+                },
+                &text_safe::clean(&message),
+                Instant::now(),
+            );
+        }
+        self.notices.settle_attention(&waiting);
+    }
+
     fn apply_agents(&mut self, handovers: Value, agents: Value) {
+        let before = (!self.agents.is_null()).then(|| self.agents.clone());
+        self.toast_waiting_agents(before.as_ref(), &agents);
         self.agent_status.clear();
         self.panels.live.clear();
         self.panels.live_wait.clear();

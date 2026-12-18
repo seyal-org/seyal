@@ -33,6 +33,8 @@ pub(super) const A11Y_TABS: u64 = 0x7000_C000;
 pub(super) const A11Y_CONFIRM_BODY: u64 = 0x7400_0000;
 /// The pop-up list and its rows.
 pub(super) const A11Y_POPUPS: u64 = 0x7500_0000;
+/// The inbox's rows and their buttons: four ids for each entry, the row then its buttons.
+pub(super) const A11Y_INBOX: u64 = 0x7700_0000;
 /// The parts of the request card and of the paste prompt.
 pub(super) const A11Y_CARD: u64 = 0x7600_0000;
 const MAX_TABS: usize = 0x3fff;

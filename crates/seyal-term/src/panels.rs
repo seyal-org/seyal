@@ -22,7 +22,7 @@ mod sidebar_layout;
 pub(super) use navigator::{NavigatorRow, TreeDepth, navigator_rows};
 #[cfg(test)]
 use sidebar_layout::sidebar_layout;
-pub(super) use sidebar_layout::{ACT_LINE, SidebarHit, SidebarMetrics, sidebar_hit};
+pub(super) use sidebar_layout::{SidebarHit, SidebarMetrics, sidebar_hit};
 use sidebar_layout::{SidebarLayout, sidebar_layout_with};
 #[path = "panels/bell.rs"]
 mod bell;
@@ -30,13 +30,16 @@ mod bell;
 #[path = "panels/tests.rs"]
 mod tests;
 #[cfg(test)]
-pub(in crate::app) use self::bell::bell_title;
+pub(in crate::app) use self::bell::Group;
 #[cfg(test)]
-use self::bell::{BELL_MAX_ROWS, age_text};
-pub(in crate::app) use self::bell::{bell_layout, draw_bell, draw_popups};
-use self::draw::*;
+use self::bell::age_text;
+#[cfg(test)]
+pub(in crate::app) use self::bell::bell_title;
+pub(in crate::app) use self::bell::{
+    Act, BELL_MAX_ROWS, InboxEntry, InboxView, draw_inbox, draw_popups, entries as inbox_entries,
+    inbox_layout,
+};
 pub(super) use self::draw::{draw_right, draw_sidebar, draw_workspace_menu};
-use super::agent_ui::draw_dot;
 pub(super) const SIDEBAR_MIN_WINDOW: f32 = 700.0;
 pub(super) const RIGHT_MIN_WINDOW: f32 = 980.0;
 const NONE: UiColor = [0; 4];
@@ -309,14 +312,6 @@ pub(super) struct Activity {
 }
 
 impl Activity {
-    /// The dot of an agent by its pane, if the list knows it.
-    pub(crate) fn dot_of_pane(&self, pane: &str) -> Option<Dot> {
-        self.agents
-            .iter()
-            .find(|a| a.place.as_ref().is_some_and(|p| p.pane == pane))
-            .map(|a| a.dot)
-    }
-
     /// Whether the agent on `pane` finished and has not been looked at.
     pub(crate) fn unseen_pane(&self, pane: &str) -> bool {
         self.agents
@@ -394,216 +389,6 @@ pub(super) fn parse_activity(state: &Value) -> Activity {
         active_workspace: opt(&a["active"]["workspace"], 64).unwrap_or_default(),
         active_tab: opt(&a["active"]["tab"], 64).unwrap_or_default(),
     }
-}
-
-/// A line of the activity block.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum ActLine {
-    /// `agents` picks the section; `alert` counts agents that need the person.
-    Header {
-        agents: bool,
-        count: usize,
-        open: bool,
-        alert: usize,
-    },
-    Agent {
-        name: String,
-        message: Option<String>,
-        dot: Dot,
-        depth: u8,
-        place: Option<Place>,
-    },
-    /// A subagent; a click goes to the agent that runs it.
-    Sub { kind: String, place: Option<Place> },
-    Bg {
-        label: String,
-        owner: Option<String>,
-        secs: u64,
-        place: Option<Place>,
-    },
-    /// The tail of a section that has more items than fit: `rest` are below the window, `page`
-    /// is how far a click scrolls.
-    More {
-        agents: bool,
-        rest: usize,
-        page: usize,
-    },
-}
-
-/// What a click on a line does.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum ActClick {
-    /// Open or close a section (true = Agents).
-    Toggle(bool),
-    Goto(Place),
-    /// Scroll a section's window by a page (`wrap`: back to its top).
-    Scroll {
-        agents: bool,
-        page: usize,
-        wrap: bool,
-    },
-}
-
-impl ActLine {
-    pub(crate) fn click(&self) -> Option<ActClick> {
-        match self {
-            ActLine::Header { agents, .. } => Some(ActClick::Toggle(*agents)),
-            ActLine::Agent { place, .. }
-            | ActLine::Sub { place, .. }
-            | ActLine::Bg { place, .. } => place.clone().map(ActClick::Goto),
-            ActLine::More { agents, rest, page } => Some(ActClick::Scroll {
-                agents: *agents,
-                page: *page,
-                wrap: *rest == 0,
-            }),
-        }
-    }
-}
-
-/// All the lines of a section's items (headers excluded), agents nested under their parent and
-/// subagents under their agent.
-fn agent_items(act: &Activity) -> Vec<ActLine> {
-    let mut out = vec![];
-    let mut order: Vec<(&AgentNode, u8)> = vec![];
-    let known = |n: &str| act.agents.iter().any(|g| g.name == n);
-    let mut stack: Vec<(&AgentNode, u8)> = act
-        .agents
-        .iter()
-        .filter(|g| g.parent.as_deref().is_none_or(|p| !known(p)))
-        .rev()
-        .map(|g| (g, 0))
-        .collect();
-    while let Some((g, d)) = stack.pop() {
-        if order.iter().any(|(o, _)| o.name == g.name) {
-            continue;
-        }
-        order.push((g, d));
-        for c in act
-            .agents
-            .iter()
-            .filter(|c| c.parent.as_deref() == Some(g.name.as_str()))
-            .rev()
-        {
-            stack.push((c, (d + 1).min(3)));
-        }
-    }
-    for (g, d) in order {
-        out.push(ActLine::Agent {
-            name: g.title.clone(),
-            message: g.message.clone(),
-            dot: g.dot,
-            depth: d,
-            place: g.place.clone(),
-        });
-        out.extend(g.subagents.iter().map(|s| ActLine::Sub {
-            kind: s.clone(),
-            place: g.place.clone(),
-        }));
-    }
-    out
-}
-
-/// One section cut to `budget` lines: its items from `first`, then a "+N more" line when the
-/// rest does not fit. Returns the lines and the largest useful `first`.
-fn section_window(
-    mut items: Vec<ActLine>,
-    agents: bool,
-    budget: usize,
-    first: usize,
-) -> (Vec<ActLine>, usize) {
-    if items.len() <= budget {
-        return (items, 0);
-    }
-    if budget == 0 {
-        return (vec![], 0);
-    }
-    if budget == 1 {
-        let max = items.len() - 1;
-        return (vec![items.swap_remove(first.min(max))], max);
-    }
-    let page = budget - 1;
-    let max = items.len() - page;
-    let start = first.min(max);
-    let mut shown: Vec<ActLine> = items.drain(start..start + page).collect();
-    shown.push(ActLine::More {
-        agents,
-        rest: max - start,
-        page: page.max(1),
-    });
-    (shown, max)
-}
-
-/// Agents then background work in `fit` lines. When everything fits, all of it; otherwise both
-/// headers stay and each section shows a window of its items (from `first[section]`) ending in a
-/// "+N more" line that scrolls it. Also returns the largest `first` of each section.
-pub(super) fn activity_window(
-    act: &Activity,
-    agents_open: bool,
-    bg_open: bool,
-    fit: usize,
-    first: [usize; 2],
-) -> (Vec<ActLine>, [usize; 2]) {
-    let head_a = ActLine::Header {
-        agents: true,
-        count: act.agents.len(),
-        open: agents_open,
-        alert: act.blocked,
-    };
-    let head_b = ActLine::Header {
-        agents: false,
-        count: act.background.len(),
-        open: bg_open,
-        alert: 0,
-    };
-    let items_a = if agents_open {
-        agent_items(act)
-    } else {
-        vec![]
-    };
-    let items_b: Vec<ActLine> = if bg_open {
-        act.background
-            .iter()
-            .map(|b| ActLine::Bg {
-                label: b.label.clone(),
-                owner: b.owner.clone(),
-                secs: b.secs,
-                place: b.place.clone(),
-            })
-            .collect()
-    } else {
-        vec![]
-    };
-    let (na, nb) = (items_a.len(), items_b.len());
-    if 2 + na + nb <= fit {
-        let mut out = vec![head_a];
-        out.extend(items_a);
-        out.push(head_b);
-        out.extend(items_b);
-        return (out, [0, 0]);
-    }
-    if fit < 2 {
-        return (vec![head_a, head_b].into_iter().take(fit).collect(), [0, 0]);
-    }
-    let avail = fit - 2;
-    let a = na.min(avail.saturating_sub(nb.min(avail / 2)));
-    let b = nb.min(avail - a);
-    let (lines_a, max_a) = section_window(items_a, true, a, first[0]);
-    let (lines_b, max_b) = section_window(items_b, false, b, first[1]);
-    let mut out = vec![head_a];
-    out.extend(lines_a);
-    out.push(head_b);
-    out.extend(lines_b);
-    (out, [max_a, max_b])
-}
-
-/// The section (0 agents, 1 background) the line at `index` belongs to.
-pub(super) fn section_of(lines: &[ActLine], index: usize) -> usize {
-    let headers = lines
-        .iter()
-        .take(index + 1)
-        .filter(|l| matches!(l, ActLine::Header { .. }))
-        .count();
-    usize::from(headers > 1)
 }
 
 pub(super) fn evidence_text(source: &str) -> &'static str {
@@ -857,35 +642,6 @@ pub(super) fn workspace_menu_layout(
     )
 }
 
-/// Rectangle of line `i` of the activity block.
-pub(super) fn act_line_rect(layout: &SidebarLayout, i: usize) -> Rect {
-    let [x, y, w, _] = layout.activity;
-    [x, y + i as f32 * ACT_LINE, w, ACT_LINE - 2.0]
-}
-
-/// The lines of the block that are really on screen with their rectangles: what is drawn and
-/// what can be hit are the same set (a block without height has none).
-pub(super) fn visible_act_lines(
-    layout: &SidebarLayout,
-    count: usize,
-) -> impl Iterator<Item = (usize, Rect)> + '_ {
-    let bottom = layout.activity[1] + layout.activity[3] + 0.5;
-    (0..count)
-        .map(|i| (i, act_line_rect(layout, i)))
-        .filter(move |(_, r)| r[1] + r[3] <= bottom)
-}
-
-/// The line under `point` and what clicking it does.
-pub(super) fn activity_hit(
-    layout: &SidebarLayout,
-    lines: &[ActLine],
-    point: Point,
-) -> Option<ActClick> {
-    visible_act_lines(layout, lines.len())
-        .find(|(_, r)| contains(*r, point))
-        .and_then(|(i, _)| lines[i].click())
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct RightLayout {
     pub tabs: [(Rect, RightMode); 2],
@@ -1019,10 +775,6 @@ pub(super) struct PanelsState {
     pub workspace_names: std::collections::HashMap<String, String>,
     pub navigator: Vec<NavigatorRow>,
     pub activity: Activity,
-    pub agents_open: bool,
-    pub bg_open: bool,
-    /// First shown item of the Agents and of the Background section.
-    pub act_first: [usize; 2],
     /// Live state of the agent on each pane (the activity list lags behind it).
     pub live: std::collections::HashMap<String, String>,
     /// Why the live agent on a pane waits, when Core said.
@@ -1071,9 +823,6 @@ impl PanelsState {
             workspace_names: Default::default(),
             navigator: Vec::new(),
             activity: Activity::default(),
-            agents_open: true,
-            bg_open: true,
-            act_first: [0, 0],
             live: Default::default(),
             live_wait: Default::default(),
             seen_pane: None,
@@ -1094,18 +843,6 @@ impl PanelsState {
             changes_at: None,
             changes_gen: None,
             bell: Vec::new(),
-        }
-    }
-
-    /// The dot of the agent on `pane`: its live state with the unseen flag of the activity list.
-    pub(crate) fn dot_for(&self, pane: &str) -> Option<Dot> {
-        match self.live.get(pane) {
-            Some(state) => Some(Dot::with_wait(
-                state,
-                self.activity.unseen_pane(pane),
-                self.live_wait.get(pane),
-            )),
-            None => self.activity.dot_of_pane(pane),
         }
     }
 
@@ -1159,7 +896,7 @@ impl PanelsState {
     }
 
     pub(super) fn pane_directory_at(&self, rect: Rect, pointer: Point) -> Option<(Rect, &str)> {
-        let layout = self.activity_view(rect).0;
+        let layout = self.sidebar_view(rect);
         let &(row, index) = layout
             .rows
             .iter()
@@ -1180,58 +917,20 @@ impl PanelsState {
             .rposition(|row| matches!(row, NavigatorRow::Tab(_)))
     }
 
-    /// The sidebar layout and the activity lines that fit in it.
-    pub(crate) fn activity_view(&self, rect: Rect) -> (SidebarLayout, Vec<ActLine>) {
-        let (layout, lines, _) = self.activity_view_full(rect);
-        (layout, lines)
-    }
-
-    /// As `activity_view`, with the largest scroll offset of each section.
-    pub(crate) fn activity_view_full(
-        &self,
-        rect: Rect,
-    ) -> (SidebarLayout, Vec<ActLine>, [usize; 2]) {
-        let (agents, bg) = (self.agents_open, self.bg_open);
-        let hide_background = self.activity.background.is_empty();
-        let show_activity = !self.activity.agents.is_empty() || !hide_background;
+    /// The sidebar's layout. The list owns the whole column: agents and background work are in
+    /// the bell's inbox, not under the tabs.
+    pub(crate) fn sidebar_view(&self, rect: Rect) -> SidebarLayout {
         let metrics = SidebarMetrics {
             rail: self.rail,
             ..self.sidebar_metrics
         };
-        let layout = sidebar_layout_with(
+        sidebar_layout_with(
             rect,
             self.navigator_len(),
             self.sidebar_first,
-            show_activity,
             metrics,
             &|index| self.owning_tab(index),
-        );
-        let fit = (layout.activity[3] / ACT_LINE).floor() as usize;
-        if fit == 0 {
-            return (layout, Vec::new(), [0, 0]);
-        }
-        let (mut lines, max) = activity_window(
-            &self.activity,
-            agents,
-            bg,
-            fit + usize::from(hide_background),
-            self.act_first,
-        );
-        if hide_background {
-            lines.retain(|line| !matches!(line, ActLine::Header { agents: false, .. }));
-        }
-        for line in &mut lines {
-            if let ActLine::Agent {
-                dot,
-                place: Some(p),
-                ..
-            } = line
-                && let Some(live) = self.dot_for(&p.pane)
-            {
-                *dot = live;
-            }
-        }
-        (layout.pinned(lines.len()), lines, max)
+        )
     }
 
     pub(crate) fn focused_row(&self) -> Option<&PaneRow> {
@@ -1256,18 +955,8 @@ impl PanelsState {
     }
 }
 
-/// How long something has been running: "42s", "5m", "2h".
-fn run_text(secs: u64) -> String {
-    match secs {
-        0..=59 => format!("{secs}s"),
-        60..=3599 => format!("{}m", secs / 60),
-        _ => format!("{}h", secs / 3600),
-    }
-}
-
 // ------------------------------------------------------------ accessibility
 
-const A11Y_ACTIVITY: u64 = 0x7000_4000;
 const A11Y_RIGHT: u64 = 0x7000_8000;
 
 /// The one rule for "needs you": agents waiting, requests nobody answered, errors not cleared.
@@ -1295,55 +984,6 @@ fn status_word(status: char) -> &'static str {
     }
 }
 
-/// How long, said in words for a screen reader.
-fn spoken_duration(secs: u64) -> String {
-    let (n, unit) = match secs {
-        0..=59 => (secs, "second"),
-        60..=3599 => (secs / 60, "minute"),
-        _ => (secs / 3600, "hour"),
-    };
-    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
-}
-
-/// Every activity row (not only the ones that fit on screen) with its spoken name and where a
-/// click on it goes.
-pub(super) fn accessible_activity(act: &Activity) -> Vec<(String, Option<Place>)> {
-    let mut out = vec![];
-    for g in &act.agents {
-        out.push((
-            match &g.message {
-                Some(message) => format!("Agents: {}, {}, {message}", g.title, g.dot.word()),
-                None => format!("Agents: {}, {}", g.title, g.dot.word()),
-            },
-            g.place.clone(),
-        ));
-        for kind in &g.subagents {
-            out.push((
-                format!("Agents: {}, subagent {kind}", g.title),
-                g.place.clone(),
-            ));
-        }
-    }
-    for b in &act.background {
-        out.push((
-            format!(
-                "Background: {}, running {}",
-                b.label,
-                spoken_duration(b.secs)
-            ),
-            b.place.clone(),
-        ));
-    }
-    out
-}
-
-/// The activity row a node id names, if it is one.
-pub(super) fn activity_row_of(id: u64) -> Option<usize> {
-    id.checked_sub(A11Y_ACTIVITY + 1)
-        .filter(|n| *n < 0x3fff)
-        .map(|n| n as usize)
-}
-
 /// The actions that take the person to `place`, in order: its workspace (when not the active
 /// one), its tab (when not the shown one), then the pane itself, made visible even when another
 /// pane is zoomed over it.
@@ -1363,27 +1003,8 @@ pub(super) fn goto_actions(
     out
 }
 
-pub(super) fn accessible_panels(
-    state: &PanelsState,
-    left: bool,
-    right: bool,
-) -> Vec<AccessiblePanel> {
+pub(super) fn accessible_panels(state: &PanelsState, right: bool) -> Vec<AccessiblePanel> {
     let mut out = Vec::new();
-    if left {
-        let activity: Vec<_> = accessible_activity(&state.activity)
-            .into_iter()
-            .enumerate()
-            .take(0x3fff)
-            .map(|(i, (text, _))| (A11Y_ACTIVITY + 1 + i as u64, text, false))
-            .collect();
-        if !activity.is_empty() {
-            out.push(AccessiblePanel {
-                id: A11Y_ACTIVITY,
-                label: "Activity".into(),
-                rows: activity,
-            });
-        }
-    }
     if right {
         let (label, rows) = match state.mode {
             RightMode::Changes => (

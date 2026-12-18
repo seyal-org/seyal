@@ -39,6 +39,8 @@ pub(crate) enum Command {
     PreviousPane,
     ClosePane,
     JumpToAttention,
+    /// The bell's inbox: open it, or close it.
+    ToggleInbox,
     ToggleSidebar,
     /// The right panel as the focused pane's changed files, or as its folder.
     ToggleChanges,
@@ -121,6 +123,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (false, true, Key::Char('d')) => Some(SplitDown),
             (false, false, Key::Char('w')) => Some(ClosePane),
             (false, false, Key::Char('j')) => Some(JumpToAttention),
+            (false, true, Key::Char('b')) => Some(ToggleInbox),
             (false, false, Key::Char('\\')) => Some(ToggleSidebar),
             (false, true, Key::Char('g')) => Some(ToggleChanges),
             (false, true, Key::Char('o')) => Some(ToggleFiles),
@@ -160,6 +163,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             Key::Char('e') => Some(SplitDown),
             Key::Char('w') => Some(ClosePane),
             Key::Char('j') => Some(JumpToAttention),
+            Key::Char('b') => Some(ToggleInbox),
             Key::Char('\\') => Some(ToggleSidebar),
             Key::Char('g') => Some(ToggleChanges),
             Key::Char('o') => Some(ToggleFiles),
@@ -345,6 +349,7 @@ mod tests {
         assert_eq!(mac(CMD_SHIFT, c('d')), Some(SplitDown));
         assert_eq!(mac(CMD, c('w')), Some(ClosePane));
         assert_eq!(mac(CMD, c('j')), Some(JumpToAttention));
+        assert_eq!(mac(CMD_SHIFT, c('b')), Some(ToggleInbox));
         assert_eq!(mac(CMD, c('\\')), Some(ToggleSidebar));
         assert_eq!(mac(CMD_SHIFT, c('g')), Some(ToggleChanges));
         assert_eq!(mac(CMD_SHIFT, c('o')), Some(ToggleFiles));
@@ -377,6 +382,7 @@ mod tests {
         assert_eq!(other(CTRL_SHIFT, c('e')), Some(SplitDown));
         assert_eq!(other(CTRL_SHIFT, c('w')), Some(ClosePane));
         assert_eq!(other(CTRL_SHIFT, c('j')), Some(JumpToAttention));
+        assert_eq!(other(CTRL_SHIFT, c('b')), Some(ToggleInbox));
         assert_eq!(other(CTRL_SHIFT, c('z')), Some(ReopenClosed));
         assert_eq!(other(CTRL_SHIFT, c('f')), Some(Find));
         assert_eq!(other(CTRL_SHIFT, c('g')), Some(ToggleChanges));

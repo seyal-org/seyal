@@ -276,7 +276,7 @@ const META: &[Meta] = &[
     m("agent.report_ttl_secs", "advanced", "How long an agent's own report counts", "How long what an agent reports about itself outranks what Seyal sees. Typical: 120 seconds.").u("s").f(),
     m("agent.wait_max_secs", "advanced", "Longest an approval keeps an agent waiting", "If an agent asks for approval or asks a question and nothing reports an answer, Seyal stops showing it as waiting after this long. Typical: 15 minutes.").u("s").f(),
     m("agent.hook_post_tool", "advanced", "Clear answered approvals sooner", "Adds a small step after every tool call an agent makes, so an approval you answered clears at once. Each tool call starts one extra process. After changing it, run seyal --ctl hook install claude --yes (or codex --yes) again."),
-    m("activity.ignore", "advanced", "Programs to leave out of background activity", "Programs the sidebar's background list skips, such as helpers an agent starts. Separate them with commas."),
+    m("activity.ignore", "advanced", "Programs to leave out of background activity", "Programs the inbox's Working group skips, such as helpers an agent starts. Separate them with commas."),
     m("activity.max_items", "advanced", "Most background items listed", "The most agents and background programs listed at once. Typical: 100.").f(),
     m("activity.show_args", "advanced", "Show full commands in background activity", "Show a background program's whole command line, with passwords masked, instead of only its name."),
     m("browser.executable", "advanced", "Agent browser program", "The Chromium-based browser agents drive: a program name or a full path. Empty finds one for you."),

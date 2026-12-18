@@ -1,4 +1,4 @@
-//! Layout and hit testing for workspace navigation and activity.
+//! Layout and hit testing for workspace navigation.
 
 use super::{Point, Rect, contains};
 
@@ -14,7 +14,7 @@ pub(in crate::app) struct SidebarMetrics {
     pub padding: f32,
     pub spacing: f32,
     pub text: f32,
-    /// The narrow rail: one tile and a short label per tab, no nested panes, no activity cards.
+    /// The narrow rail: one tile and a short label per tab, no nested panes.
     pub rail: bool,
 }
 
@@ -47,38 +47,14 @@ pub(in crate::app) struct SidebarLayout {
     /// (rect, index into the rows) of the rows that are visible.
     pub rows: Vec<(Rect, usize)>,
     pub visible: usize,
-    /// Where the activity lines go; `lines` of them fit.
-    pub activity: Rect,
 }
-
-impl SidebarLayout {
-    /// Shrink the activity block to `lines` lines on the bottom edge: a short list leaves the gap
-    /// above the cards, not below them.
-    pub(in crate::app) fn pinned(mut self, lines: usize) -> Self {
-        let used = (lines as f32 * ACT_LINE).min(self.activity[3]);
-        self.activity[1] += self.activity[3] - used;
-        self.activity[3] = used;
-        self
-    }
-}
-
-/// Height of one activity line.
-pub(in crate::app) const ACT_LINE: f32 = 32.0;
 
 #[cfg(test)]
 pub(in crate::app) fn sidebar_layout(rect: Rect, row_count: usize, first: usize) -> SidebarLayout {
-    sidebar_layout_with(
-        rect,
-        row_count,
-        first,
-        false,
-        SidebarMetrics::default(),
-        &|_| None,
-    )
+    sidebar_layout_with(rect, row_count, first, SidebarMetrics::default(), &|_| None)
 }
 
-/// Reserve the activity viewport based on window height so the divider stays in place as
-/// tabs and agents are added, removed, or collapsed.
+/// The tab list's rows that fit in `rect`.
 ///
 /// `owner` maps a nested pane row to the tab row above it (and a tab row to `None`). Nested rows
 /// are shorter than tab rows. A list longer than its window keeps one slot for the tab that owns
@@ -88,7 +64,6 @@ pub(in crate::app) fn sidebar_layout_with(
     rect: Rect,
     row_count: usize,
     first: usize,
-    show_activity: bool,
     metrics: SidebarMetrics,
     owner: &dyn Fn(usize) -> Option<usize>,
 ) -> SidebarLayout {
@@ -141,19 +116,9 @@ pub(in crate::app) fn sidebar_layout_with(
     let label = [x + pad, rows_top, inner, 12.0];
     let bottom = y + h - 8.0;
     let gap = 14.0;
-    let room = (bottom - rows_top - gap).max(0.0);
-    let activity_lines = if show_activity && !rail {
-        let preferred = ((room * 0.4) / ACT_LINE).floor().max(3.0);
-        let available = ((room - tab_height - spacing) / ACT_LINE).floor().max(0.0);
-        preferred.min(available)
-    } else {
-        0.0
-    };
-    let act_h = activity_lines * ACT_LINE;
-    let act_top = bottom - act_h;
     // The rail's "+" sits under its last item and keeps its room.
     let rail_add = if rail { ADD_SIZE + RAIL_GAP + 4.0 } else { 0.0 };
-    let available = (act_top - gap - rows_top - rail_add).max(0.0);
+    let available = (bottom - gap - rows_top - rail_add).max(0.0);
     // How many rows from `from` fit in `room`.
     let fit = |from: usize, room: f32| {
         let mut used = 0.0;
@@ -232,7 +197,6 @@ pub(in crate::app) fn sidebar_layout_with(
         label,
         rows,
         visible,
-        activity: [x + pad, act_top, inner, act_h],
     }
 }
 

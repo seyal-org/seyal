@@ -356,26 +356,28 @@ fn the_bell_lists_blocked_agents_first_and_jumping_focuses_one() {
     app.call("agent.report", json!({"agent":"finished","state":"done"}));
     app.call("agent.report", json!({"agent":"waiting","state":"blocked"}));
     app.refresh_agent_status();
-    // Only panes' agents count towards the badge (blocked and done, not working), plus
-    // unanswered requests.
-    assert_eq!(app.attention_count(), 2);
+    // The badge counts what needs the person: a waiting agent, plus unanswered requests. An
+    // agent that works or finished does not.
+    assert_eq!(app.attention_count(), 1);
     app.pending_total = 5;
-    assert_eq!(app.attention_count(), 7);
+    assert_eq!(app.attention_count(), 6);
     app.pending_total = 0;
     let names: Vec<String> = app
         .bell_items()
         .iter()
         .map(|a| a["agent"].as_str().unwrap_or("").to_owned())
         .collect();
-    assert_eq!(names, ["waiting", "finished"]);
+    assert_eq!(names, ["waiting", "idle-one", "finished"]);
 
     app.open_bell();
     assert!(app.overlay == Overlay::Bell);
-    assert_eq!(app.panels.bell.len(), 2);
+    assert_eq!(app.panels.bell.len(), 3);
     assert_eq!(app.selected, 0);
     app.bell_key(&WinitKey::Named(NamedKey::ArrowDown));
     app.bell_key(&WinitKey::Named(NamedKey::ArrowDown));
-    assert_eq!(app.selected, 1, "the selection stops at the last row");
+    app.bell_key(&WinitKey::Named(NamedKey::ArrowDown));
+    assert_eq!(app.selected, 2, "the selection stops at the last row");
+    app.bell_key(&WinitKey::Named(NamedKey::ArrowUp));
     app.bell_key(&WinitKey::Named(NamedKey::ArrowUp));
     assert_eq!(app.selected, 0);
     app.bell_key(&WinitKey::Named(NamedKey::ArrowUp));
@@ -414,7 +416,11 @@ fn a_failed_agent_counts_for_the_bell_after_the_blocked_ones() {
     app.call("agent.report", json!({"agent":"broken","state":"failed"}));
     app.call("agent.report", json!({"agent":"waiting","state":"blocked"}));
     app.refresh_agent_status();
-    assert_eq!(app.attention_count(), 2);
+    assert_eq!(
+        app.attention_count(),
+        1,
+        "a failed agent is Done or Failed, not Needs you"
+    );
     let names: Vec<String> = app
         .bell_items()
         .iter()
@@ -428,7 +434,7 @@ fn clicking_the_sidebar_focuses_panes_adds_a_tab_and_takes_the_keyboard() {
     let mut app = panel_app(1);
     assert_eq!(app.panels.rows.len(), 2);
     let rect = app.geometry().left_panel.expect("a sidebar");
-    let (layout, _) = app.panels.activity_view(rect);
+    let layout = app.panels.sidebar_view(rect);
     assert!(app.panel_contains(point_in(rect).into_logical()));
 
     // A pane row focuses its pane (workspace rows in the tree collapse or expand instead).
@@ -453,7 +459,7 @@ fn clicking_the_sidebar_focuses_panes_adds_a_tab_and_takes_the_keyboard() {
     assert_eq!(tabs(&app), before + 1);
 
     let rect = app.geometry().left_panel.unwrap();
-    let (layout, _) = app.panels.activity_view(rect);
+    let layout = app.panels.sidebar_view(rect);
 
     // Blank sidebar space takes the keyboard for the sidebar.
     app.panels.focus = None;
@@ -725,7 +731,7 @@ fn clicking_a_tab_row_selects_and_expands_it_and_a_second_click_folds_it() {
     };
     let body = |app: &App, id: &str| {
         let rect = app.geometry().left_panel.expect("a sidebar");
-        let (layout, _) = app.panels.activity_view(rect);
+        let layout = app.panels.sidebar_view(rect);
         let (row, _) = *layout
             .rows
             .iter()

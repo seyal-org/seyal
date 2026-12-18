@@ -154,19 +154,6 @@ impl Dot {
     pub(crate) fn needs_you(self) -> bool {
         matches!(self, Dot::Blocked | Dot::Approval)
     }
-
-    pub(crate) fn word(self) -> &'static str {
-        match self {
-            Dot::Approval => "needs approval",
-            Dot::Blocked => "needs input",
-            Dot::Background => "background",
-            Dot::Unseen => "finished",
-            Dot::Failed => "failed",
-            Dot::Working => "working",
-            Dot::Idle => "idle",
-            Dot::Unknown => "unknown",
-        }
-    }
 }
 
 impl PartialOrd for Dot {
@@ -187,39 +174,6 @@ impl Ord for Dot {
             Dot::Approval => 7,
         };
         rank(self).cmp(&rank(other))
-    }
-}
-
-/// The pane-header status an agent dot stands for, so the Agents card and the pane headers
-/// share one vocabulary. An unknown state has none.
-pub(super) fn dot_status(dot: Dot) -> Option<super::appearance::Status> {
-    use super::appearance::Status;
-    match dot {
-        Dot::Approval => Some(Status::Approval),
-        Dot::Blocked => Some(Status::AwaitingInput),
-        Dot::Background => Some(Status::Background(None)),
-        Dot::Working => Some(Status::Working),
-        Dot::Unseen => Some(Status::Completed),
-        Dot::Failed => Some(Status::Failed),
-        Dot::Idle => Some(Status::Idle),
-        Dot::Unknown => None,
-    }
-}
-
-/// Draws the agent's state mark in `rect` (a square): the same ring and glyph as a pane header.
-pub(super) fn draw_dot(scene: &mut UiScene, rect: Rect, dot: Dot, colors: ChromeColors) {
-    match dot_status(dot) {
-        Some(status) => super::chrome::status_mark(scene, rect, status, colors),
-        None => {
-            let [x, y, w, h] = rect;
-            shape(
-                scene,
-                [x + w * 0.35, y + h * 0.35, w * 0.3, h * 0.3],
-                w * 0.15,
-                colors.border,
-                [0; 4],
-            );
-        }
     }
 }
 
@@ -319,7 +273,6 @@ pub(super) fn draw_cards(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::appearance::Status;
 
     #[test]
     fn a_handover_is_sent_by_the_agent_in_front() {
@@ -389,9 +342,7 @@ mod tests {
         );
         assert!(Dot::Approval.needs_you() && Dot::Blocked.needs_you());
         assert!(!Dot::Background.needs_you() && !Dot::Working.needs_you());
-        assert_eq!(Dot::Background.word(), "background");
         assert!(Dot::Approval > Dot::Blocked && Dot::Blocked > Dot::Background);
-        assert_eq!(dot_status(Dot::Background), Some(Status::Background(None)));
     }
 
     #[test]
@@ -422,39 +373,5 @@ mod tests {
             notification_body("done", "claimed", &json!({"kind":"input"})),
             "State: done (claimed)"
         );
-    }
-
-    #[test]
-    fn agent_rows_share_the_pane_header_status_marks_and_never_rely_on_colour() {
-        use crate::app::appearance::Appearance;
-        let colors = Appearance::default().colors(true, false);
-        let draw = |dot| {
-            let mut scene = UiScene::default();
-            draw_dot(&mut scene, [0.0, 0.0, 13.0, 13.0], dot, colors);
-            scene
-        };
-        let glyph = |dot| draw(dot).texts().first().map(|t| t.text.clone());
-        assert_eq!(glyph(Dot::Approval).as_deref(), Some("!"));
-        assert_eq!(glyph(Dot::Blocked).as_deref(), Some("?"));
-        // Background work is a ring with three dots, drawn rather than typed.
-        let background = draw(Dot::Background);
-        assert!(background.texts().is_empty());
-        assert_eq!(background.shapes().len(), 4);
-        assert_eq!(glyph(Dot::Unseen).as_deref(), Some("\u{2713}"));
-        assert_eq!(glyph(Dot::Idle).as_deref(), Some("\u{2013}"));
-        // Working is a ring with a dot, drawn rather than typed.
-        let working = draw(Dot::Working);
-        assert!(working.texts().is_empty());
-        assert_eq!(working.shapes().len(), 2);
-        assert_eq!(dot_status(Dot::Unknown), None);
-        // Same colour and glyph as the pane header's chip for the same status.
-        let mut chip = UiScene::default();
-        crate::app::chrome::status_mark(
-            &mut chip,
-            [0.0, 0.0, 13.0, 13.0],
-            crate::app::appearance::Status::AwaitingInput,
-            colors,
-        );
-        assert!(chip.texts()[0] == draw(Dot::Blocked).texts()[0]);
     }
 }

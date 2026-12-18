@@ -938,8 +938,7 @@ fn sidebar_lists_the_active_workspaces_tabs_and_reveals_a_pane_directly() {
     let rect = app.geometry().left_panel.unwrap();
     let target = app
         .panels
-        .activity_view(rect)
-        .0
+        .sidebar_view(rect)
         .rows
         .iter()
         .find(|(_, i)| *i == inactive_row)
@@ -952,7 +951,7 @@ fn sidebar_lists_the_active_workspaces_tabs_and_reveals_a_pane_directly() {
     assert_eq!(Some(app.focused.clone()), pane_of_tab(&app, &inactive_tab));
 
     // The header's + opens a new tab in the same workspace.
-    let add = app.panels.activity_view(rect).0.add;
+    let add = app.panels.sidebar_view(rect).add;
     app.pointer = (f64::from(add[0] + 4.0), f64::from(add[1] + 4.0));
     assert!(app.panel_click_at_pointer());
     app.refresh_layout();
@@ -1041,7 +1040,7 @@ fn pane_context_menu_renames_the_clicked_pane_without_switching_workspaces() {
     let focused = app.focused.clone();
     let target = pane_of_tab(&app, &tabs[1]).unwrap();
     let geometry = app.geometry().left_panel.unwrap();
-    let layout = app.panels.activity_view(geometry).0;
+    let layout = app.panels.sidebar_view(geometry);
     let (rect, _) = layout.rows.iter().find(|(_, index)| {
         matches!(&app.panels.navigator[*index], panels::NavigatorRow::Pane(p) if p.id == target)
     }).unwrap();

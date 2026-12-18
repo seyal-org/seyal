@@ -10,14 +10,6 @@ pub(super) fn is_light(colors: ChromeColors) -> bool {
     !colors.dark
 }
 
-pub(super) fn state_color(state: &str, colors: ChromeColors) -> UiColor {
-    match state {
-        "blocked" | "failed" => colors.danger,
-        "working" => colors.text,
-        _ => colors.muted,
-    }
-}
-
 pub(super) fn card(scene: &mut UiScene, rect: Rect, colors: ChromeColors, focused: bool) {
     shape(
         scene,
@@ -69,16 +61,6 @@ fn disclosure(scene: &mut UiScene, x: f32, y: f32, expanded: bool, color: UiColo
         Icon::ChevronRight
     };
     icon(scene, [x, y], kind, color);
-}
-
-/// Where an agent runs, as "workspace · folder". Parts that repeat each other are shown once.
-pub(super) fn agent_context(workspace: Option<&str>, directory: Option<&str>) -> Option<String> {
-    match (workspace, directory) {
-        (Some(workspace), Some(directory)) if !workspace.eq_ignore_ascii_case(directory) => {
-            Some(format!("{workspace} \u{b7} {directory}"))
-        }
-        (workspace, directory) => workspace.or(directory).map(str::to_owned),
-    }
 }
 
 /// The tile for a tab or pane: the program's tile, or the neutral one when
@@ -368,7 +350,7 @@ pub(in crate::app) fn draw_sidebar(
         colors.border,
         NONE,
     );
-    let (layout, lines) = state.activity_view(rect);
+    let layout = state.sidebar_view(rect);
     let tabs = state
         .navigator
         .iter()
@@ -464,209 +446,6 @@ pub(in crate::app) fn draw_sidebar(
                     appearance,
                 );
             }
-        }
-    }
-    // Each section is a rounded, bordered card pinned to the bottom of the sidebar.
-    let spans: Vec<(usize, Rect)> = visible_act_lines(&layout, lines.len()).collect();
-    for card in act_cards(&lines, &spans) {
-        shape(scene, card, 10.0, colors.canvas, colors.border);
-    }
-    for (i, r) in visible_act_lines(&layout, lines.len()) {
-        let line = &lines[i];
-        let [x, y, w, h] = r;
-        let clickable = line.click().is_some();
-        let hot = clickable && contains(r, pointer);
-        let keyed = state.focus == Some(PanelFocus::Sidebar) && state.sidebar_sel == count + i;
-        // Approval and input need the person; background work does not, so it never tints a row.
-        let urgent = matches!(line, ActLine::Agent { dot, .. } if dot.needs_you());
-        if hot || urgent || keyed {
-            // An urgent agent gets a tinted row, not an outline: the outline read as a text field.
-            // The status dot and the words on the row carry the state without colour.
-            let mut tint = colors.status_color(Status::AwaitingInput);
-            tint[3] = 24;
-            shape(
-                scene,
-                [x + 3.0, y, w - 6.0, h],
-                7.0,
-                if hot || keyed { colors.surface } else { tint },
-                if keyed { colors.accent } else { NONE },
-            );
-        }
-        match line {
-            ActLine::Header {
-                agents,
-                count,
-                open,
-                alert,
-            } => {
-                let name = if *agents { "Agents" } else { "Background" };
-                label(
-                    scene,
-                    [x + 12.0, y, w - 70.0, h],
-                    name,
-                    14.0,
-                    colors.text,
-                    true,
-                );
-                if *count > 0 {
-                    icon(
-                        scene,
-                        [x + w - 14.0, y + h * 0.5],
-                        if *open {
-                            Icon::ChevronDown
-                        } else {
-                            Icon::ChevronRight
-                        },
-                        colors.muted,
-                    );
-                }
-                if *alert > 0 {
-                    label(
-                        scene,
-                        [x + 68.0, y, w - 124.0, h],
-                        &format!("{alert} needs you"),
-                        11.0,
-                        colors.status_color(Status::AwaitingInput),
-                        true,
-                    );
-                }
-                if *count > 0 {
-                    label(
-                        scene,
-                        [
-                            x + w - 30.0 - 7.0 * count.to_string().len() as f32,
-                            y,
-                            24.0,
-                            h,
-                        ],
-                        &count.to_string(),
-                        12.0,
-                        colors.sidebar_muted,
-                        false,
-                    );
-                }
-            }
-            ActLine::Agent {
-                name,
-                message,
-                dot,
-                depth,
-                place,
-            } => {
-                let ind = 10.0 + f32::from(*depth) * 12.0;
-                let ring = crate::app::chrome::STATUS_RING;
-                draw_dot(scene, [x + ind - 2.0, y + 3.0, ring, ring], *dot, colors);
-                let workspace = place.as_ref().and_then(|place| {
-                    state
-                        .workspace_names
-                        .get(&place.workspace)
-                        .map(String::as_str)
-                });
-                let directory = place
-                    .as_ref()
-                    .and_then(|place| state.pane_metadata(&place.pane))
-                    .map(|row| row.folder.as_str())
-                    // A folder named like the agent only repeats the row's own title.
-                    .filter(|folder| !folder.eq_ignore_ascii_case(name));
-                let workspace_and_directory = agent_context(workspace, directory);
-                let text = [x + ind + 16.0, y + 2.0, w - ind - 22.0, 16.0];
-                // The status word sits at the right of the name line when it fits; otherwise
-                // it leads the secondary line, and the mark alone still carries the state.
-                let word = dot.word();
-                let word_width = word.chars().count() as f32 * 6.4 + 4.0;
-                let name_width = name.chars().count() as f32 * 6.8 + 8.0;
-                let word_fits = text[2] - name_width >= word_width;
-                let detail = match (message, workspace_and_directory.as_deref(), word_fits) {
-                    (Some(message), _, _) => message.clone(),
-                    (None, Some(context), true) => context.to_owned(),
-                    (None, Some(context), false) => format!("{word} · {context}"),
-                    (None, None, true) => String::new(),
-                    (None, None, false) => word.to_owned(),
-                };
-                label(
-                    scene,
-                    [
-                        text[0],
-                        text[1],
-                        text[2] - if word_fits { word_width } else { 0.0 },
-                        text[3],
-                    ],
-                    name,
-                    12.0,
-                    colors.text,
-                    dot.needs_you(),
-                );
-                if word_fits {
-                    label(
-                        scene,
-                        [text[0] + text[2] - word_width, text[1], word_width, text[3]],
-                        word,
-                        10.5,
-                        if dot.needs_you() {
-                            colors.status_color(Status::AwaitingInput)
-                        } else {
-                            colors.sidebar_muted
-                        },
-                        dot.needs_you(),
-                    );
-                }
-                label(
-                    scene,
-                    [text[0], y + 17.0, text[2], h - 18.0],
-                    &detail,
-                    11.0,
-                    colors.sidebar_muted,
-                    false,
-                );
-            }
-            ActLine::Sub { kind, .. } => label(
-                scene,
-                [x + 34.0, y, w - 40.0, h],
-                &format!("↳ {kind}"),
-                11.0,
-                colors.muted,
-                false,
-            ),
-            ActLine::Bg {
-                label: text,
-                owner,
-                secs,
-                ..
-            } => {
-                let tail = match owner {
-                    Some(o) => format!("{o} · {}", run_text(*secs)),
-                    None => run_text(*secs),
-                };
-                let tail_w = 78.0;
-                label(
-                    scene,
-                    [x + 10.0, y, w - 16.0 - tail_w, h],
-                    text,
-                    11.5,
-                    colors.text,
-                    false,
-                );
-                label(
-                    scene,
-                    [x + w - tail_w - 6.0, y, tail_w, h],
-                    &tail,
-                    10.5,
-                    colors.muted,
-                    false,
-                );
-            }
-            ActLine::More { rest, .. } => label(
-                scene,
-                [x + 10.0, y, w - 16.0, h],
-                &if *rest == 0 {
-                    "back to top".to_owned()
-                } else {
-                    format!("+{rest} more")
-                },
-                11.0,
-                colors.muted,
-                false,
-            ),
         }
     }
 }
@@ -1082,21 +861,4 @@ pub(super) fn draw_files(
             false,
         );
     }
-}
-
-/// The rectangles of the activity cards: one per section, from its header to the line before the
-/// next header, with a small gap between cards.
-pub(super) fn act_cards(lines: &[ActLine], spans: &[(usize, Rect)]) -> Vec<Rect> {
-    let mut cards: Vec<Rect> = Vec::new();
-    for &(index, rect) in spans {
-        match (&lines[index], cards.last_mut()) {
-            (ActLine::Header { .. }, _) | (_, None) => cards.push(rect),
-            (_, Some(card)) => card[3] = rect[1] + rect[3] - card[1],
-        }
-    }
-    let last = cards.len().saturating_sub(1);
-    for (i, card) in cards.iter_mut().enumerate() {
-        card[3] += if i == last { 3.0 } else { -4.0 };
-    }
-    cards
 }

@@ -363,7 +363,7 @@ pub const DEFS: &[Def] = &[
         key: "activity.ignore",
         kind: Kind::Text,
         default: || json!(""),
-        description: "Program names (comma-separated or JSON array) the sidebar's background list leaves out, e.g. helper processes an agent starts",
+        description: "Program names (comma-separated or JSON array) the inbox's Working group leaves out of background work, e.g. helper processes an agent starts",
     },
     Def {
         key: "activity.max_items",

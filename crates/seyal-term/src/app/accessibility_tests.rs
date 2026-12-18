@@ -682,7 +682,8 @@ fn every_accessibility_id_base_is_distinct_and_leaves_room_for_its_rows() {
         ("navigation", A11Y_NAVIGATION, 0x100_0000),
         ("card", A11Y_CARD, 4096),
         ("settings", A11Y_SETTINGS_FIRST, 0x20_0000),
-        ("popups", A11Y_POPUPS, 16),
+        ("popups", A11Y_POPUPS, 32),
+        ("inbox", A11Y_INBOX, 4 * 64 + 8),
         ("confirmation body", A11Y_CONFIRM_BODY, 0x1000),
         ("palette form", A11Y_FORM, 0x1_0000),
     ];

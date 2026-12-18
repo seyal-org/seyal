@@ -36,6 +36,9 @@ pub(super) enum Level {
     Info,
     /// Something failed and a person should know.
     Error,
+    /// An agent waits for the person. It stays until dismissed or until the agent no longer
+    /// waits, and it is not in the inbox (the agent's own row is).
+    Attention,
 }
 
 #[derive(Clone, Debug)]
@@ -51,6 +54,17 @@ pub(super) struct Notice {
     /// The person has looked at it in the centre or dismissed it.
     pub seen: bool,
     pub details_open: bool,
+    /// For `Level::Attention`: who waits, and where (`workspace > tab`).
+    pub who: Option<Who>,
+}
+
+/// The agent an attention toast is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Who {
+    pub agent: String,
+    /// The program whose glyph tile the toast carries.
+    pub program: String,
+    pub place: String,
 }
 
 #[derive(Default)]
@@ -78,11 +92,34 @@ impl Notices {
             popup_dismissed: false,
             seen: false,
             details_open: false,
+            who: None,
         });
         while self.items.len() > KEEP {
             self.items.pop_front();
         }
         id
+    }
+
+    /// A toast for an agent that waits for the person. One toast per agent: a second report
+    /// replaces the first.
+    pub(super) fn push_attention(&mut self, who: Who, text: &str, now: Instant) -> u64 {
+        self.items
+            .retain(|n| !(n.level == Level::Attention && n.who.as_ref() == Some(&who)));
+        let id = self.push(Level::Attention, text, None, now);
+        if let Some(n) = self.items.iter_mut().find(|n| n.id == id) {
+            n.who = Some(who);
+            // Seen once the person looks at it; it never counts as a notice of its own.
+            n.seen = true;
+        }
+        id
+    }
+
+    /// Drops the toasts of agents that no longer wait (`waiting` names those that do).
+    pub(super) fn settle_attention(&mut self, waiting: &[String]) {
+        self.items.retain(|n| match (&n.level, &n.who) {
+            (Level::Attention, Some(who)) => waiting.contains(&who.agent),
+            _ => true,
+        });
     }
 
     /// Pop-ups to draw now, oldest first. Off shows none. An error stays until dismissed; a
@@ -96,7 +133,7 @@ impl Notices {
             .iter()
             .filter(|n| !n.popup_dismissed)
             .filter(|n| match n.level {
-                Level::Error => true,
+                Level::Error | Level::Attention => true,
                 Level::Info => {
                     mode == Mode::All
                         && now.saturating_duration_since(n.at)
@@ -171,7 +208,10 @@ impl Notices {
 
     /// Newest first, for the centre.
     pub(super) fn recent(&self) -> impl Iterator<Item = &Notice> {
-        self.items.iter().rev()
+        self.items
+            .iter()
+            .rev()
+            .filter(|n| n.level != Level::Attention)
     }
 }
 
@@ -207,17 +247,30 @@ pub(super) struct Popup {
     pub id: u64,
     pub rect: Rect,
     pub error: bool,
+    /// An agent waits: the toast offers Jump and Later.
+    pub attention: bool,
+    pub title: String,
+    /// The program whose glyph tile the toast carries (empty: the neutral tile).
+    pub program: String,
+    pub tile: Rect,
     pub rows: Vec<String>,
     pub detail_rows: Vec<String>,
+    /// Later for an attention toast, Dismiss for the others.
     pub dismiss: Rect,
+    /// The small close mark at the top right.
+    pub close: Rect,
     /// Only when the notice has technical detail to disclose.
     pub details: Option<Rect>,
+    /// Only an attention toast: goes to the agent that waits.
+    pub jump: Option<Rect>,
 }
 
 /// How many notices the centre lists.
 pub(super) const CENTRE_ROWS: usize = 12;
 
 const POPUP_W: f32 = 360.0;
+/// Where the text column starts, inside a pop-up: padding, the 30 pt tile and its gap.
+pub(super) const POPUP_TEXT_X: f32 = 14.0 + 30.0 + 11.0;
 
 /// Stacks `popups` (oldest first) up from the bottom right of `workspace`. Rows are escaped
 /// ASCII laid out at the approval layout's bound, so nothing is cut.
@@ -227,44 +280,88 @@ pub(super) fn layout_popups(workspace: Rect, popups: &[&Notice]) -> Vec<Popup> {
     let mut bottom = workspace[1] + workspace[3] - 12.0;
     let mut out = Vec::new();
     for n in popups.iter().rev() {
-        let rows = super::request_card::wrap(&n.text, w - 48.0, 12.5);
+        let attention = n.level == Level::Attention;
+        let body = match &n.who {
+            Some(who) if attention && !who.place.is_empty() => {
+                format!("{} - {}", who.place, n.text)
+            }
+            _ => n.text.clone(),
+        };
+        let rows = super::request_card::wrap(&body, w - POPUP_TEXT_X - 36.0, 12.5);
         let detail_rows = match (&n.detail, n.details_open) {
             (Some(d), true) => super::request_card::wrap(d, w - 28.0, 11.0),
             _ => vec![],
         };
-        let h =
-            12.0 + rows.len() as f32 * 18.0 + detail_rows.len() as f32 * 16.0 + 6.0 + 28.0 + 10.0;
+        let h = 14.0
+            + 20.0
+            + rows.len() as f32 * 18.0
+            + detail_rows.len() as f32 * 16.0
+            + 8.0
+            + 28.0
+            + 12.0;
         let rect = [x, bottom - h, w, h];
-        let buttons_y = rect[1] + h - 10.0 - 28.0;
-        let dismiss = [x + 14.0, buttons_y, 84.0, 28.0];
-        let details = n
-            .detail
-            .as_ref()
-            .map(|_| [dismiss[0] + dismiss[2] + 8.0, buttons_y, 84.0, 28.0]);
+        let buttons_y = rect[1] + h - 12.0 - 28.0;
+        let left = x + POPUP_TEXT_X;
+        let (jump, dismiss, details) = if attention {
+            let jump = [left, buttons_y, 112.0, 28.0];
+            let later = [jump[0] + jump[2] + 6.0, buttons_y, 70.0, 28.0];
+            (Some(jump), later, None)
+        } else {
+            let dismiss = [left, buttons_y, 84.0, 28.0];
+            let details = n
+                .detail
+                .as_ref()
+                .map(|_| [dismiss[0] + dismiss[2] + 8.0, buttons_y, 84.0, 28.0]);
+            (None, dismiss, details)
+        };
         out.push(Popup {
             id: n.id,
             rect,
             error: n.level == Level::Error,
+            attention,
+            title: match (&n.level, &n.who) {
+                (Level::Attention, _) => "Agent needs input".to_owned(),
+                (Level::Error, _) => "Something went wrong".to_owned(),
+                _ => "Notice".to_owned(),
+            },
+            program: n
+                .who
+                .as_ref()
+                .map(|w| w.program.clone())
+                .unwrap_or_default(),
+            tile: [x + 14.0, rect[1] + 14.0, 30.0, 30.0],
             rows,
             detail_rows,
             dismiss,
+            close: [x + w - 14.0 - 22.0, rect[1] + 10.0, 22.0, 22.0],
             details,
+            jump,
         });
         bottom = rect[1] - 8.0;
     }
     out
 }
 
-/// A pop-up control under a point: `(notice id, dismiss?)`; `false` means the details control.
-pub(super) fn popup_hit(popups: &[Popup], point: [f32; 2]) -> Option<(u64, bool)> {
+/// What a press on a pop-up control does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PopupHit {
+    Dismiss(u64),
+    Details(u64),
+    Jump(u64),
+}
+
+/// A pop-up control under a point.
+pub(super) fn popup_hit(popups: &[Popup], point: [f32; 2]) -> Option<PopupHit> {
     let inside = |r: Rect| {
         point[0] >= r[0] && point[0] < r[0] + r[2] && point[1] >= r[1] && point[1] < r[1] + r[3]
     };
     popups.iter().find_map(|p| {
-        if inside(p.dismiss) {
-            Some((p.id, true))
+        if inside(p.dismiss) || inside(p.close) {
+            Some(PopupHit::Dismiss(p.id))
+        } else if p.jump.is_some_and(inside) {
+            Some(PopupHit::Jump(p.id))
         } else if p.details.is_some_and(inside) {
-            Some((p.id, false))
+            Some(PopupHit::Details(p.id))
         } else {
             None
         }
@@ -364,11 +461,14 @@ mod tests {
             assert!(p.rect[0] >= 0.0 && p.rect[0] + p.rect[2] <= 1000.0 && p.rect[1] >= 0.0);
         }
         let d = laid[1].dismiss;
-        assert_eq!(popup_hit(&laid, [d[0] + 2.0, d[1] + 2.0]), Some((1, true)));
+        assert_eq!(
+            popup_hit(&laid, [d[0] + 2.0, d[1] + 2.0]),
+            Some(PopupHit::Dismiss(1))
+        );
         let det = laid[1].details.unwrap();
         assert_eq!(
             popup_hit(&laid, [det[0] + 2.0, det[1] + 2.0]),
-            Some((1, false))
+            Some(PopupHit::Details(1))
         );
         assert!(laid[0].details.is_none());
         assert!(popup_contains(

@@ -939,13 +939,16 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
         scene.start_overlay();
         scene.start_popover();
         let chrome = app.chrome_colors();
-        super::panels::draw_bell(
+        let entries = app.inbox_entries();
+        super::panels::draw_inbox(
             scene,
-            width,
-            &app.panels.bell,
-            app.attention_count(),
-            app.selected,
-            app.logical_pointer(),
+            (width, height),
+            &super::panels::InboxView {
+                entries: &entries,
+                selected: app.selected,
+                act: app.inbox_act,
+                pointer: app.logical_pointer(),
+            },
             chrome,
         );
         return;

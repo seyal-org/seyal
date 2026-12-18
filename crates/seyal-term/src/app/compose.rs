@@ -667,11 +667,8 @@ impl App {
                     .join(". ");
                 (text, laid.controls)
             });
-        let mut panel_nodes = panels::accessible_panels(
-            &self.panels,
-            geometry.left_panel.is_some(),
-            geometry.right_panel.is_some(),
-        );
+        let mut panel_nodes =
+            panels::accessible_panels(&self.panels, geometry.right_panel.is_some());
         // Pop-ups that are up: one row each (press it to dismiss), so a reader can reach them.
         let popups = self.popup_layout();
         if !popups.is_empty() {
@@ -681,19 +678,35 @@ impl App {
                 rows: popups
                     .iter()
                     .enumerate()
-                    .map(|(i, p)| {
-                        (
+                    .flat_map(|(i, p)| {
+                        let first = (
                             accessibility::A11Y_POPUPS + 1 + i as u64,
                             format!(
-                                "{}{} Press to dismiss.",
-                                if p.error { "Problem. " } else { "" },
-                                p.rows.join(" ")
+                                "{}. {} Press to {}.",
+                                p.title,
+                                p.rows.join(" "),
+                                if p.attention {
+                                    "close it for later"
+                                } else {
+                                    "dismiss"
+                                }
                             ),
                             false,
-                        )
+                        );
+                        let jump = p.jump.map(|_| {
+                            (
+                                accessibility::A11Y_POPUPS + 9 + i as u64,
+                                format!("Jump to the agent: {}", p.rows.join(" ")),
+                                false,
+                            )
+                        });
+                        std::iter::once(first).chain(jump)
                     })
                     .collect(),
             });
+        }
+        if self.overlay == Overlay::Bell {
+            panel_nodes.push(self.accessible_inbox());
         }
         if geometry.left_panel.is_some() {
             panel_nodes.insert(0, ids.navigation_panel(&self.panels, self.appearance));

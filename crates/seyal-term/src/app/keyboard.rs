@@ -881,6 +881,17 @@ impl App {
             return;
         }
         if self.overlay == Overlay::Bell {
+            // The chord that opens the inbox closes it.
+            if base.is_some_and(|base| {
+                keys::command(
+                    cfg!(target_os = "macos"),
+                    commands::mods_of(self.modifiers),
+                    base,
+                ) == Some(keys::Command::ToggleInbox)
+            }) {
+                self.show_notifications();
+                return;
+            }
             self.bell_key(&key);
             return;
         }

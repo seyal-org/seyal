@@ -248,6 +248,18 @@ impl ApplicationHandler<UserEvent> for App {
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
+                        && self.overlay == Overlay::Bell
+                        && let Some(slot) = request
+                            .target_node
+                            .0
+                            .checked_sub(accessibility::A11Y_INBOX + 1)
+                            .filter(|i| *i < 4 * 64) =>
+                {
+                    self.accessible_inbox_click((slot / 4) as usize, (slot % 4) as usize);
+                }
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
                         && matches!(self.overlay, Overlay::Attention | Overlay::Paste)
                         && let Some(index) = request
                             .target_node
@@ -295,8 +307,6 @@ impl ApplicationHandler<UserEvent> for App {
                         .navigation_target(request.target_node)
                     {
                         self.activate_accessible_navigation(target);
-                    } else if let Some(index) = panels::activity_row_of(request.target_node.0) {
-                        self.accessible_activity_click(index);
                     } else if let Some(id) = self
                         .accessibility_ids
                         .tab_of_node(request.target_node)

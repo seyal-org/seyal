@@ -7,11 +7,10 @@ use super::{
     App, Overlay, UserEvent,
     accessibility::NavigationTarget,
     panels::{
-        ACT_LINE, ActClick, ActLine, NavigatorRow, PanelFocus, PanelPlan, Place, RAIL_SNAP,
-        RAIL_WIDTH, RightHit, RightMode, RightPref, SidebarHit, TreeDepth, accessible_activity,
-        activity_hit, goto_actions, join_path, keep_visible, navigator_rows, pane_rows, parent_of,
-        parse_activity, parse_changes, parse_entries, plan, right_hit, right_layout, section_of,
-        sidebar_hit,
+        NavigatorRow, PanelFocus, PanelPlan, Place, RAIL_SNAP, RAIL_WIDTH, RightHit, RightMode,
+        RightPref, SidebarHit, TreeDepth, goto_actions, join_path, keep_visible, navigator_rows,
+        pane_rows, parent_of, parse_activity, parse_changes, parse_entries, plan, right_hit,
+        right_layout, sidebar_hit,
     },
     scene::contains,
 };
@@ -421,7 +420,7 @@ impl App {
             && self.panels.sidebar_sel < self.panels.navigator_len()
             && let Some(rect) = self.geometry().left_panel
         {
-            let visible = self.panels.activity_view(rect).0.visible;
+            let visible = self.panels.sidebar_view(rect).visible;
             self.panels.sidebar_first = keep_visible(
                 self.panels.sidebar_first,
                 self.panels.sidebar_sel,
@@ -692,34 +691,6 @@ impl App {
         self.sync();
     }
 
-    /// What a click on an activity line does (also its Enter key).
-    fn act_click(&mut self, click: ActClick) {
-        match click {
-            ActClick::Toggle(agents) => {
-                if agents {
-                    self.panels.agents_open = !self.panels.agents_open;
-                } else {
-                    self.panels.bg_open = !self.panels.bg_open;
-                }
-                self.panels.act_first = [0, 0];
-            }
-            ActClick::Goto(place) => self.goto_place(&place),
-            ActClick::Scroll { agents, page, wrap } => {
-                let first = &mut self.panels.act_first[usize::from(!agents)];
-                *first = if wrap { 0 } else { *first + page };
-            }
-        }
-        self.force_dirty = true;
-    }
-
-    /// A screen reader's click on activity row `index` (rows are listed in full, not as drawn).
-    pub(super) fn accessible_activity_click(&mut self, index: usize) {
-        if let Some((_, Some(place))) = accessible_activity(&self.panels.activity).get(index) {
-            let place = place.clone();
-            self.goto_place(&place);
-        }
-    }
-
     /// Tells Core the focused pane was looked at, when the window is in front and the pane
     /// changed or its agent finished unseen. Older Cores without the action are fine.
     pub(super) fn mark_focused_seen(&mut self) {
@@ -822,7 +793,7 @@ impl App {
         let target = geometry
             .left_panel
             .and_then(|rect| {
-                let layout = self.panels.activity_view(rect).0;
+                let layout = self.panels.sidebar_view(rect);
                 let SidebarHit::Row(index) = sidebar_hit(&layout, anchor)? else {
                     return None;
                 };
@@ -912,7 +883,7 @@ impl App {
         let Some(rect) = self.geometry().left_panel else {
             return;
         };
-        let layout = self.panels.activity_view(rect).0;
+        let layout = self.panels.sidebar_view(rect);
         let row = layout
             .rows
             .iter()
@@ -1017,11 +988,7 @@ impl App {
         if let Some(rect) = geometry.left_panel
             && contains(rect, point)
         {
-            let (layout, lines) = self.panels.activity_view(rect);
-            if let Some(click) = activity_hit(&layout, &lines, point) {
-                self.act_click(click);
-                return true;
-            }
+            let layout = self.panels.sidebar_view(rect);
             match sidebar_hit(&layout, point) {
                 Some(SidebarHit::Row(i)) => {
                     let row = layout
@@ -1114,24 +1081,12 @@ impl App {
         if let Some(rect) = geometry.left_panel
             && contains(rect, point)
         {
-            let (layout, shown, max) = self.panels.activity_view_full(rect);
-            if contains(
-                [rect[0], layout.activity[1], rect[2], layout.activity[3]],
-                point,
-            ) && !shown.is_empty()
-            {
-                let at = (((point[1] - layout.activity[1]) / ACT_LINE).max(0.0) as usize)
-                    .min(shown.len() - 1);
-                let section = section_of(&shown, at);
-                let first = self.panels.act_first[section];
-                self.panels.act_first[section] = step(first, max[section], 0);
-            } else {
-                self.panels.sidebar_first = step(
-                    self.panels.sidebar_first,
-                    self.panels.navigator_len(),
-                    layout.visible,
-                );
-            }
+            let layout = self.panels.sidebar_view(rect);
+            self.panels.sidebar_first = step(
+                self.panels.sidebar_first,
+                self.panels.navigator_len(),
+                layout.visible,
+            );
         } else if let Some(rect) = geometry.right_panel
             && contains(rect, point)
         {
@@ -1184,12 +1139,7 @@ impl App {
             return false;
         };
         let (rows, page) = match focus {
-            PanelFocus::Sidebar => {
-                let shown = geometry
-                    .left_panel
-                    .map_or(0, |rect| self.panels.activity_view(rect).1.len());
-                (self.panels.navigator_len() + shown, 4)
-            }
+            PanelFocus::Sidebar => (self.panels.navigator_len(), 4),
             PanelFocus::Right => match self.panels.mode {
                 RightMode::Changes => (self.panels.changes.files.len(), 4),
                 RightMode::Files => (self.panels.files.row_count(), 8),
@@ -1224,27 +1174,9 @@ impl App {
             }
             NamedKey::PageDown | NamedKey::PageUp if focus == PanelFocus::Sidebar => {
                 let sign = if *named == NamedKey::PageDown { 1 } else { -1 };
-                let nav_len = self.panels.navigator_len();
                 if let Some(rect) = geometry.left_panel {
-                    let (layout, shown, max) = self.panels.activity_view_full(rect);
-                    if self.panels.sidebar_sel < nav_len {
-                        delta = sign * layout.visible.max(1) as i64;
-                    } else if !shown.is_empty() {
-                        let index = (self.panels.sidebar_sel - nav_len).min(shown.len() - 1);
-                        let section = section_of(&shown, index);
-                        let page = shown
-                            .iter()
-                            .enumerate()
-                            .filter(|(index, line)| {
-                                !matches!(line, ActLine::Header { .. } | ActLine::More { .. })
-                                    && section_of(&shown, *index) == section
-                            })
-                            .count()
-                            .max(1) as i64;
-                        let first = &mut self.panels.act_first[section];
-                        *first =
-                            (*first as i64 + sign * page).clamp(0, max[section] as i64) as usize;
-                    }
+                    let layout = self.panels.sidebar_view(rect);
+                    delta = sign * layout.visible.max(1) as i64;
                 }
             }
             NamedKey::PageDown | NamedKey::PageUp if focus == PanelFocus::Right => {
@@ -1289,14 +1221,8 @@ impl App {
             NamedKey::Enter => match focus {
                 PanelFocus::Sidebar => {
                     let at = self.panels.sidebar_sel;
-                    let nav_len = self.panels.navigator_len();
-                    if at < nav_len {
+                    if at < self.panels.navigator_len() {
                         self.activate_sidebar_row(at);
-                    } else if let Some(rect) = geometry.left_panel {
-                        let lines = self.panels.activity_view(rect).1;
-                        if let Some(click) = lines.get(at - nav_len).and_then(|l| l.click()) {
-                            self.act_click(click);
-                        }
                     }
                 }
                 PanelFocus::Right => match self.panels.mode {
@@ -1349,7 +1275,7 @@ impl App {
         if focus == PanelFocus::Sidebar
             && let Some(rect) = self.geometry().left_panel
         {
-            let visible = self.panels.activity_view(rect).0.visible;
+            let visible = self.panels.sidebar_view(rect).visible;
             let nav_len = self.panels.navigator_len();
             if self.panels.sidebar_sel < nav_len {
                 self.panels.sidebar_first = keep_visible(
@@ -1451,47 +1377,77 @@ impl App {
 
     // ------------------------------------------------------------- bell
 
-    /// Agents waiting for a person, finished or failed, plus requests nobody has answered.
+    /// What needs a person: agents waiting, requests nobody has answered, problems not cleared.
+    /// The badge on the bell and the inbox's Needs-you group count the same things.
     pub(super) fn attention_count(&self) -> usize {
         super::panels::needs_you_count(
             self.agent_status
                 .values()
-                .filter(|(_, state, _)| matches!(state.as_str(), "blocked" | "done" | "failed"))
+                .filter(|(_, state, _)| state == "blocked")
                 .count(),
             self.pending_total.max(self.pending_requests.len()),
             self.notices.open_errors(),
         )
     }
 
-    /// Opens the notification centre, or closes it when it is open.
+    /// Opens the inbox, or closes it when it is open.
     pub(super) fn show_notifications(&mut self) {
         if self.overlay == Overlay::Bell {
             self.set_overlay(Overlay::None);
             return;
         }
-        // The notification centre: everything that needs a person, set-aside requests
-        // included, and what was routed there. A request opens from its row.
+        // The inbox: everything that needs a person, set-aside requests included, then what is
+        // working and what finished. A request opens from its row.
         self.reload_pending(false);
         self.open_bell();
         self.force_dirty = true;
     }
 
     pub(super) fn open_bell(&mut self) {
-        self.panels.bell = self.centre_rows();
-        self.panels.bell.extend(self.bell_items());
+        self.read_inbox();
         self.notices.mark_all_seen();
         self.selected = 0;
+        self.inbox_act = 0;
         self.set_overlay(Overlay::Bell);
     }
 
-    /// Jumps to the agent a bell row names.
-    pub(super) fn bell_activate(&mut self, index: usize) {
-        let Some(row) = self.panels.bell.get(index).cloned() else {
+    /// Reads the rows the inbox groups: requests and notices, then agents.
+    fn read_inbox(&mut self) {
+        self.panels.bell = self.centre_rows();
+        self.panels.bell.extend(self.bell_items());
+        // Background work (processes and jobs an agent or a tab started) is working too.
+        let background: Vec<Value> = self
+            .panels
+            .activity
+            .background
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                json!({"type":"background","bg":i,"label":b.label,"agent":b.owner,"secs":b.secs})
+            })
+            .collect();
+        self.panels.bell.extend(background);
+    }
+
+    /// The inbox's entries in the order they are drawn and walked with the keys.
+    pub(super) fn inbox_entries(&self) -> Vec<super::panels::InboxEntry> {
+        super::panels::inbox_entries(&self.panels.bell, &self.panels.workspace_names)
+    }
+
+    /// Does what button `act` of entry `index` says.
+    pub(super) fn inbox_act(&mut self, index: usize, act: super::panels::Act) {
+        use super::panels::Act;
+        let entries = self.inbox_entries();
+        let Some(entry) = entries.get(index) else {
             return;
         };
-        match row["type"].as_str() {
-            Some("request") => {
-                // Reaching a set-aside request puts it first in line again.
+        let Some(row) = self.panels.bell.get(entry.source).cloned() else {
+            return;
+        };
+        match act {
+            Act::Review | Act::Answer => {
+                // Reaching a request puts it first in line again, on the card that shows all of
+                // it: Allow is answered there, never from a row that shows only a headline.
                 let id = row["request_id"].as_str().unwrap_or("").to_owned();
                 self.set_overlay(Overlay::None);
                 self.replace_pending(|app| {
@@ -1508,35 +1464,86 @@ impl App {
                 self.attention_shown_at = Some(Instant::now());
                 self.open_attention(true);
                 self.sync();
-                return;
             }
-            Some("notice") => {
+            Act::Reject => {
+                let id = row["request_id"].as_str().unwrap_or("").to_owned();
+                let Some(request) = self
+                    .pending_requests
+                    .iter()
+                    .find(|r| r["id"] == id.as_str())
+                    .cloned()
+                else {
+                    return;
+                };
+                let (method, params) =
+                    super::request_card::Card::from_request(&request).deny_call();
+                self.answer_with(&id, &method, params);
+                self.refresh_inbox_after_answer();
+                self.sync();
+            }
+            Act::Show => {
+                let pane = row["pane"].as_str().map(str::to_owned);
+                self.set_overlay(Overlay::None);
+                match row["type"].as_str() {
+                    Some("background") => {
+                        let place = row["bg"]
+                            .as_u64()
+                            .and_then(|i| self.panels.activity.background.get(i as usize))
+                            .and_then(|b| b.place.clone());
+                        if let Some(place) = place {
+                            self.goto_place(&place);
+                        }
+                    }
+                    Some("request") => {
+                        if let Some(pane) = pane {
+                            self.action("pane.focus", json!({"pane": pane}));
+                        }
+                    }
+                    _ => {
+                        let agent = row["agent"].clone();
+                        self.action("agent.focus", json!({"agent": agent}));
+                    }
+                }
+                self.sync();
+            }
+            Act::Clear => {
                 if let Some(id) = row["notice_id"].as_u64() {
                     self.notices.clear(id);
                 }
-                self.panels.bell.remove(index);
-                self.force_dirty = true;
+                self.refresh_inbox_after_answer();
                 self.sync();
-                return;
             }
-            _ => {}
         }
-        let agent = row["agent"].clone();
-        self.set_overlay(Overlay::None);
-        self.action("agent.focus", json!({"agent":agent}));
-        self.sync();
     }
 
-    /// A press while the bell's list is open. True when it was used.
+    /// Reads the list again after an entry went away and keeps the selection on a real row.
+    fn refresh_inbox_after_answer(&mut self) {
+        self.read_inbox();
+        let last = self.inbox_entries().len().saturating_sub(1);
+        self.selected = self.selected.min(last);
+        self.inbox_act = 0;
+        self.force_dirty = true;
+    }
+
+    /// A press while the inbox is open. True when it was used.
     pub(super) fn bell_click(&mut self, toolbar_hit: bool) -> bool {
         let point = self.logical_pointer();
-        let width = self.geometry().viewport[2];
-        let (frame, rows) = super::panels::bell_layout(width, self.panels.bell.len());
-        if let Some(i) = rows.iter().position(|r| contains(*r, point)) {
-            self.bell_activate(i);
-            return true;
+        let [_, _, width, height] = self.geometry().viewport;
+        let entries = self.inbox_entries();
+        let layout = super::panels::inbox_layout(width, height, &entries);
+        for row in &layout.rows {
+            if let Some((_, act)) = row.acts.iter().find(|(r, _)| contains(*r, point)) {
+                self.selected = row.entry;
+                self.inbox_act(row.entry, *act);
+                return true;
+            }
+            if contains(row.rect, point) {
+                self.selected = row.entry;
+                self.inbox_act(row.entry, entries[row.entry].primary);
+                return true;
+            }
         }
-        if contains(frame, point) {
+        if contains(layout.frame, point) {
             return true;
         }
         if !toolbar_hit {
@@ -1547,33 +1554,142 @@ impl App {
         false
     }
 
+    /// Keys in the inbox: Up and Down walk the entries, Left and Right (or Tab) the buttons of
+    /// the one selected, Enter presses the focused button, Escape closes.
     pub(super) fn bell_key(&mut self, key: &WinitKey) {
-        let count = self.panels.bell.len().min(8);
+        let entries = self.inbox_entries();
+        let count = entries.len().min(super::panels::BELL_MAX_ROWS);
+        let buttons = entries.get(self.selected).map_or(0, |e| e.acts.len());
         match key {
             WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
             WinitKey::Named(NamedKey::ArrowDown) => {
                 self.selected = (self.selected + 1).min(count.saturating_sub(1));
+                self.inbox_act = 0;
             }
-            WinitKey::Named(NamedKey::ArrowUp) => self.selected = self.selected.saturating_sub(1),
-            WinitKey::Named(NamedKey::Enter) => self.bell_activate(self.selected),
+            WinitKey::Named(NamedKey::ArrowUp) => {
+                self.selected = self.selected.saturating_sub(1);
+                self.inbox_act = 0;
+            }
+            WinitKey::Named(NamedKey::ArrowRight | NamedKey::Tab) => {
+                if buttons > 0 {
+                    self.inbox_act = (self.inbox_act + 1) % buttons;
+                }
+            }
+            WinitKey::Named(NamedKey::ArrowLeft) => {
+                if buttons > 0 {
+                    self.inbox_act = (self.inbox_act + buttons - 1) % buttons;
+                }
+            }
+            WinitKey::Named(NamedKey::Enter) => {
+                if let Some(entry) = entries.get(self.selected) {
+                    let act = entry
+                        .acts
+                        .get(self.inbox_act)
+                        .copied()
+                        .unwrap_or(entry.primary);
+                    self.inbox_act(self.selected, act);
+                }
+            }
             _ => {}
         }
         self.force_dirty = true;
         self.sync();
     }
 
-    /// Agents that want a person or just finished, across every workspace: the bell's list.
+    /// The inbox as a screen reader reads it: a list with one row per entry (pressing it does the
+    /// entry's main action, and the row says what that is) and one row per extra button.
+    pub(super) fn accessible_inbox(&self) -> super::panels::AccessiblePanel {
+        let entries = self.inbox_entries();
+        let mut rows = Vec::new();
+        for (i, entry) in entries
+            .iter()
+            .enumerate()
+            .take(super::panels::BELL_MAX_ROWS)
+        {
+            let base = super::accessibility::A11Y_INBOX + 1 + 4 * i as u64;
+            let age = if entry.age.is_empty() {
+                String::new()
+            } else {
+                format!(", {}", entry.age)
+            };
+            rows.push((
+                base,
+                format!(
+                    "{}: {}. {}{age}. Press to {}.",
+                    entry.group.title(),
+                    entry.title,
+                    entry.detail,
+                    entry.primary.label().to_lowercase()
+                ),
+                i == self.selected,
+            ));
+            // The first button is the row's own action; the others get their own rows.
+            for (j, act) in entry.acts.iter().enumerate().skip(1).take(2) {
+                rows.push((
+                    base + j as u64,
+                    format!("{}: {}", act.label(), entry.title),
+                    i == self.selected && j == self.inbox_act,
+                ));
+            }
+        }
+        super::panels::AccessiblePanel {
+            id: super::accessibility::A11Y_INBOX,
+            label: format!("Notifications, {} need you", self.attention_count()),
+            rows,
+        }
+    }
+
+    /// An assistive technology pressing button `act` (0 = the row's own action) of entry `index`.
+    pub(super) fn accessible_inbox_click(&mut self, index: usize, act: usize) {
+        let entries = self.inbox_entries();
+        let Some(entry) = entries.get(index) else {
+            return;
+        };
+        let act = if act == 0 {
+            entry.primary
+        } else {
+            match entry.acts.get(act) {
+                Some(a) => *a,
+                None => return,
+            }
+        };
+        self.selected = index;
+        self.inbox_act(index, act);
+    }
+
+    /// Agents on every workspace, grouped for the inbox: the ones waiting for a person, then the
+    /// ones working, then the ones that finished or failed.
     pub(super) fn bell_items(&self) -> Vec<Value> {
         let mut items: Vec<Value> = self
             .call("agent.list", json!({}))
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|a| matches!(a["state"].as_str(), Some("blocked" | "done" | "failed")))
+            .filter(|a| {
+                matches!(
+                    a["state"].as_str(),
+                    Some("blocked" | "working" | "done" | "failed")
+                )
+            })
             .cloned()
             .collect();
-        items.sort_by_key(|a| a["state"] != "blocked");
+        items.sort_by_key(|a| match a["state"].as_str() {
+            Some("blocked") => 0,
+            Some("working") => 1,
+            _ => 2,
+        });
         items
+    }
+}
+
+#[cfg(test)]
+impl App {
+    /// Presses the main button of the inbox entry made from source row `source`.
+    pub(super) fn bell_activate(&mut self, source: usize) {
+        let entries = self.inbox_entries();
+        if let Some(i) = entries.iter().position(|e| e.source == source) {
+            self.inbox_act(i, entries[i].primary);
+        }
     }
 }
 
