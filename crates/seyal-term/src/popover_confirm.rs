@@ -2,9 +2,9 @@
 //! one row per parameter, a warning box, and the field for typed confirmation.
 
 use super::{CLEAR, Colors, UiText, button, paint_text, shape, text};
-use crate::app::kit::ButtonKind;
 use crate::app::confirm::{Confirm, Layout, MAX_NOTE_LINES, MAX_ROWS};
 use crate::app::gpu::{UiColor, UiRect, UiScene};
+use crate::app::kit::ButtonKind;
 
 /// The danger ink, its text colour and the note box tint, from the finish's danger token.
 fn danger(colors: &Colors) -> (UiColor, UiColor, UiColor) {

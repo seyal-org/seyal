@@ -511,7 +511,14 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
             }
         }
         if let Some(err) = &field.error {
-            text(scene, f.note, err.as_str(), colors.chrome.danger, 12.0, false);
+            text(
+                scene,
+                f.note,
+                err.as_str(),
+                colors.chrome.danger,
+                12.0,
+                false,
+            );
         } else if let Some(detail) = option_note(field) {
             text(scene, f.note, detail, colors.primary, 12.0, true);
         } else if let Some(help) = &field.help {

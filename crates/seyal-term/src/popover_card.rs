@@ -1,7 +1,7 @@
 //! Draws the request card and the paste prompt from their layouts (`request_layout.rs`).
 
-use crate::app::kit::ButtonKind;
 use super::{App, Colors, UiColor, UiScene, UiText, nonempty, paint_text, shape};
+use crate::app::kit::ButtonKind;
 use crate::app::request_card::Risk;
 use crate::app::request_layout::{Item, Laid, Tone};
 

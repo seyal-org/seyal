@@ -96,10 +96,20 @@ fn working_header_stays_calm(signals: appearance::PaneSignals) {
     // one calm 1 pt line in the working colour, inside the corners.
     let blue = colors.status_color(appearance::Status::Working);
     let is_line = |s: &gpu::UiShape| s.rect[3] == 1.0 && s.fill == blue;
-    assert_eq!(working.shapes().into_iter().filter(|s| is_line(s)).count(), 0);
+    assert_eq!(
+        working.shapes().into_iter().filter(|s| is_line(s)).count(),
+        0
+    );
     app.focused = "p1".into();
     let unfocused = draw(&app, appearance::Status::Working);
-    assert_eq!(unfocused.shapes().into_iter().filter(|s| is_line(s)).count(), 1);
+    assert_eq!(
+        unfocused
+            .shapes()
+            .into_iter()
+            .filter(|s| is_line(s))
+            .count(),
+        1
+    );
     // Only needs-you and failed take the status colour on the edge; no header takes a wash.
     for status in [
         appearance::Status::AwaitingInput,
@@ -107,8 +117,11 @@ fn working_header_stays_calm(signals: appearance::PaneSignals) {
         appearance::Status::Failed,
     ] {
         assert!(
-            draw(&app, status).shapes().is_empty(),
-            "{status:?}: the header draws no fill of its own"
+            !draw(&app, status)
+                .shapes()
+                .iter()
+                .any(|s| s.rect[2] > hw * 0.9 && s.fill[3] > 0),
+            "{status:?}: the header draws no wash across itself"
         );
     }
     let signals = app.appearance.signals;

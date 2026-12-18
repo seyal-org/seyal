@@ -843,7 +843,7 @@ fn the_confirm_dialog_rings_cancel_first_in_the_accent() {
     let mut scene = UiScene::default();
     draw_overlay(&app, &mut scene, 900.0, 600.0);
     let accent = app.chrome_colors().accent;
-    let layout = app.confirm_layout().expect("layout");
+    let layout = ConfirmLayout::of(app.confirm.as_ref().expect("card"), 900.0, 600.0);
     let ring = |rect: [f32; 4]| {
         scene.shapes().iter().any(|s| {
             s.border == accent

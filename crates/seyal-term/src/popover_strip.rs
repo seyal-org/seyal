@@ -1,9 +1,9 @@
 //! Drawing of the inline pane-close strip and the undo toast (see `pane_close.rs`).
 
 use super::{CLEAR, Colors, button, shape, text};
-use crate::app::kit::{ButtonKind, focus_ring};
 use crate::app::App;
 use crate::app::gpu::{UiColor, UiScene};
+use crate::app::kit::{ButtonKind, focus_ring};
 use crate::app::pane_close::{Focus, ToastLayout};
 use crate::app::scene::Geometry;
 use std::time::Instant;

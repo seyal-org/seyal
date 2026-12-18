@@ -240,7 +240,12 @@ pub(super) fn draw_cards(
     // Bottom right: the top right holds each pane's own controls.
     let mut y = workspace[1] + workspace[3] - 8.0 - 46.0 * cards.len() as f32 + 6.0;
     for card in cards {
-        super::kit::popover_surface(scene, [x, y, w, 40.0], super::kit::Radius::HoverCard, colors);
+        super::kit::popover_surface(
+            scene,
+            [x, y, w, 40.0],
+            super::kit::Radius::HoverCard,
+            colors,
+        );
         label(
             scene,
             [x + 12.0, y + 3.0, w - 24.0, 18.0],

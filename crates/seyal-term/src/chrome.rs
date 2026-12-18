@@ -990,7 +990,12 @@ pub(super) fn header(
         let line = shown_status.unwrap_or(Status::Working);
         let inner = radius.min(w * 0.25);
         scene.shape(UiShape {
-            rect: [x + border + inner, y + border, w - 2.0 * (border + inner), 1.0],
+            rect: [
+                x + border + inner,
+                y + border,
+                w - 2.0 * (border + inner),
+                1.0,
+            ],
             fill: colors.status_color(line),
             motion: if line == Status::Working {
                 app.signal_motion(signals, Motion::Sweep)
@@ -1310,7 +1315,12 @@ pub(super) fn banner(scene: &mut UiScene, workspace: Rect, colors: ChromeColors,
     let w = (workspace[2] - 16.0).min(470.0);
     let x = workspace[0] + (workspace[2] - w) * 0.5;
     let y = workspace[1] + workspace[3] - 42.0;
-    super::kit::popover_surface(scene, [x, y, w, 30.0], super::kit::Radius::HoverCard, colors);
+    super::kit::popover_surface(
+        scene,
+        [x, y, w, 30.0],
+        super::kit::Radius::HoverCard,
+        colors,
+    );
     label(
         scene,
         [x + 12.0, y, w - 24.0, 30.0],

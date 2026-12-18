@@ -1,9 +1,9 @@
 //! Drawing of the "Close Seyal?" dialog (see `quit.rs` for what it says and how it is operated).
 
 use super::{CLEAR, Colors, button, column, inset, shape, text};
-use crate::app::kit::{ButtonKind, CapSurface, focus_ring, keycap, keycap_width};
 use crate::app::App;
 use crate::app::gpu::{UiColor, UiRect, UiScene};
+use crate::app::kit::{ButtonKind, CapSurface, focus_ring, keycap, keycap_width};
 use crate::app::quit::{Dialog, Focus, Layout, Row, Tone};
 
 struct Palette {
