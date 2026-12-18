@@ -1407,6 +1407,7 @@ impl App {
         self.read_inbox();
         self.notices.mark_all_seen();
         self.selected = 0;
+        self.inbox_first = 0;
         self.inbox_act = 0;
         self.set_overlay(Overlay::Bell);
     }
@@ -1427,6 +1428,38 @@ impl App {
             })
             .collect();
         self.panels.bell.extend(background);
+        let finished = self.finished_turn_rows();
+        self.panels.bell.extend(finished);
+    }
+
+    /// Agents that finished a turn and are idle again, from Core's unread alerts: they have no
+    /// row of their own, so this is where "finished" is listed until it is seen.
+    fn finished_turn_rows(&self) -> Vec<Value> {
+        let alerts = self.call("alert.list", json!({"unread": true, "limit": 50}));
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let mut seen = std::collections::HashSet::new();
+        alerts["alerts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|a| a["kind"] == "turn")
+            .filter_map(|a| {
+                let name = a["agent"].as_str()?;
+                let agent = self
+                    .agents
+                    .as_array()?
+                    .iter()
+                    .find(|x| x["agent"] == name && x["state"] == "idle")?;
+                seen.insert(name.to_owned()).then(|| {
+                    json!({"type": "alert", "alert_id": a["id"], "agent": name,
+                        "pane": agent["pane"], "workspace": agent["workspace"],
+                        "program": agent["kind"],
+                        "age_secs": a["at_ms"].as_u64().map(|at| now_ms.saturating_sub(at) / 1000)})
+                })
+            })
+            .collect()
     }
 
     /// The inbox's entries in the order they are drawn and walked with the keys.
@@ -1496,12 +1529,16 @@ impl App {
                     }
                     Some("request") => {
                         if let Some(pane) = pane {
-                            self.action("pane.focus", json!({"pane": pane}));
+                            self.reveal_pane(pane);
                         }
                     }
                     _ => {
                         let agent = row["agent"].clone();
                         self.action("agent.focus", json!({"agent": agent}));
+                        // Its tab (and workspace) come to the front too.
+                        if let Some(pane) = pane {
+                            self.reveal_pane(pane);
+                        }
                     }
                 }
                 self.sync();
@@ -1509,6 +1546,10 @@ impl App {
             Act::Clear => {
                 if let Some(id) = row["notice_id"].as_u64() {
                     self.notices.clear(id);
+                }
+                if let Some(id) = row["alert_id"].as_str() {
+                    // Seen: Core keeps the alert, no longer unread.
+                    self.action("alert.ack", json!({"id": id}));
                 }
                 self.refresh_inbox_after_answer();
                 self.sync();
@@ -1530,7 +1571,7 @@ impl App {
         let point = self.logical_pointer();
         let [_, _, width, height] = self.geometry().viewport;
         let entries = self.inbox_entries();
-        let layout = super::panels::inbox_layout(width, height, &entries);
+        let layout = super::panels::inbox_layout(width, height, &entries, self.inbox_first);
         for row in &layout.rows {
             if let Some((_, act)) = row.acts.iter().find(|(r, _)| contains(*r, point)) {
                 self.selected = row.entry;
@@ -1559,6 +1600,7 @@ impl App {
     pub(super) fn bell_key(&mut self, key: &WinitKey) {
         let entries = self.inbox_entries();
         let count = entries.len().min(super::panels::BELL_MAX_ROWS);
+        let height = self.geometry().viewport[3];
         let buttons = entries.get(self.selected).map_or(0, |e| e.acts.len());
         match key {
             WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
@@ -1592,8 +1634,25 @@ impl App {
             }
             _ => {}
         }
+        // The selected entry stays in view.
+        self.inbox_first =
+            super::panels::inbox_first(height, &entries, self.selected, self.inbox_first);
         self.force_dirty = true;
         self.sync();
+    }
+
+    /// The wheel over the inbox: it moves by whole entries. True when the inbox took it.
+    pub(super) fn bell_wheel(&mut self, rows: isize) -> bool {
+        let [_, _, width, height] = self.geometry().viewport;
+        let entries = self.inbox_entries();
+        let layout = super::panels::inbox_layout(width, height, &entries, self.inbox_first);
+        if !contains(layout.frame, self.logical_pointer()) {
+            return false;
+        }
+        self.inbox_first = super::panels::inbox_wheel(height, &entries, self.inbox_first, rows);
+        self.force_dirty = true;
+        self.sync();
+        true
     }
 
     /// The inbox as a screen reader reads it: a list with one row per entry (pressing it does the
@@ -1618,7 +1677,11 @@ impl App {
                     "{}: {}. {}{age}. Press to {}.",
                     entry.group.title(),
                     entry.title,
-                    entry.detail,
+                    if entry.evidence.is_empty() {
+                        entry.detail.clone()
+                    } else {
+                        format!("{} ({})", entry.detail, entry.evidence)
+                    },
                     entry.primary.label().to_lowercase()
                 ),
                 i == self.selected,

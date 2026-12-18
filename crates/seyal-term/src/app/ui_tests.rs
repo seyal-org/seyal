@@ -2,30 +2,6 @@ use super::compose::animation_progress;
 use super::*;
 
 #[test]
-fn agent_notifications_only_fire_for_new_blocked_or_done_states_when_unfocused() {
-    assert!(should_notify_agent_transition(
-        Some("working"),
-        "blocked",
-        false
-    ));
-    assert!(!should_notify_agent_transition(
-        Some("blocked"),
-        "blocked",
-        false
-    ));
-    assert!(!should_notify_agent_transition(
-        Some("working"),
-        "done",
-        true
-    ));
-    assert!(!should_notify_agent_transition(
-        Some("idle"),
-        "working",
-        false
-    ));
-}
-
-#[test]
 fn work_popover_labels_managed_jobs_and_observed_changes() {
     assert_eq!(
         work_inbox_line(&json!({"group":"blocked","kind":"agent","title":"review"})),

@@ -955,6 +955,7 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
                 selected: app.selected,
                 act: app.inbox_act,
                 pointer: app.logical_pointer(),
+                first: app.inbox_first,
             },
             chrome,
         );

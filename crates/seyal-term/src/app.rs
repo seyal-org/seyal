@@ -516,6 +516,9 @@ struct App {
     os_high_contrast: bool,
     cursor_visible: bool,
     window_focused: bool,
+    /// The tab last reported to Core's alert policy (`alert.focus`): `Some(None)` is "looking at
+    /// nothing", `None` is "never reported".
+    alert_focus: Option<Option<String>>,
     window_occluded: bool,
     viewport_size: (u32, u32),
     initial_window_size: (u32, u32),
@@ -639,6 +642,8 @@ struct App {
     bell_until: Option<Instant>,
     /// The focused button of the inbox entry that is selected.
     inbox_act: usize,
+    /// The first inbox entry shown (the list scrolls by whole entries).
+    inbox_first: usize,
     /// Set when the last pane or tab closed: the window closes, the service keeps running.
     close_window: bool,
     profiler: perf::FrameProfiler,
@@ -791,6 +796,7 @@ impl App {
             os_high_contrast: os_increase_contrast(),
             cursor_visible: true,
             window_focused: true,
+            alert_focus: None,
             window_occluded: false,
             viewport_size: (1280, 800),
             initial_window_size: (900, 600),
@@ -887,6 +893,7 @@ impl App {
             pending_paste: None,
             bell_until: None,
             inbox_act: 0,
+            inbox_first: 0,
             close_window: false,
             profiler: perf::FrameProfiler::new(std::env::var_os("SEYAL_PERF").is_some()),
         }
@@ -1127,33 +1134,8 @@ impl App {
                     .cloned()
                     .unwrap_or_default();
             }
-            if e["kind"] == "agent.state" && !self.rt.is_remote() {
-                let name = e["agent"].as_str().unwrap_or("agent").to_owned();
-                let previous = self
-                    .agent_status
-                    .values()
-                    .find(|(agent, _, _)| agent == &name)
-                    .map(|(_, state, _)| state.clone());
-                let agent = self.call("agent.get", json!({"agent":name}));
-                let state = agent["state"]
-                    .as_str()
-                    .unwrap_or(e["state"].as_str().unwrap_or("unknown"))
-                    .to_owned();
-                let source = agent["source"].as_str().unwrap_or("unknown").to_owned();
-                // With a service, the service notifies (also while no window is open).
-                // `ui.toasts = off` silences this too, with or without a service.
-                if !self.rt.is_remote()
-                    && self.system_notification_wanted(previous.as_deref(), &state)
-                {
-                    let title = format!("Agent {name}");
-                    let body = agent_ui::notification_body(&state, &source, &agent["wait"]);
-                    std::thread::spawn(move || {
-                        let _ = notify_rust::Notification::new()
-                            .summary(&title)
-                            .body(&body)
-                            .show();
-                    });
-                }
+            if e["kind"] == "alert.new" {
+                self.on_alert(&e["data"]);
             }
             if e["kind"]
                 .as_str()
@@ -1311,63 +1293,94 @@ impl App {
         });
     }
 
-    /// Raises a toast for each agent that just began to wait for the person, and withdraws the
-    /// toast of one that no longer waits. The first read after start-up toasts nothing: what
-    /// already waited is in the inbox.
-    fn toast_waiting_agents(&mut self, before: Option<&Value>, now: &Value) {
-        let was_waiting = |name: &str| {
-            before.is_some_and(|list| {
-                list.as_array()
-                    .into_iter()
-                    .flatten()
-                    .any(|a| a["agent"].as_str() == Some(name) && a["state"] == "blocked")
-            })
-        };
-        let mut waiting = Vec::new();
-        for agent in now.as_array().into_iter().flatten() {
-            let (Some(name), true) = (agent["agent"].as_str(), agent["state"] == "blocked") else {
-                continue;
-            };
-            waiting.push(name.to_owned());
-            let looking =
-                self.window_focused && agent["pane"].as_str() == Some(self.focused.as_str());
-            if before.is_none() || was_waiting(name) || looking {
-                continue;
+    /// Tells Core which tab this window is showing (nothing while it is not in front), so its
+    /// alert policy stays quiet about what the person is looking at and marks it seen. Called
+    /// when it may have changed; one call only when it did.
+    pub(super) fn report_attention_focus(&mut self) {
+        let looking = (self.window_focused && !self.tab.is_empty()).then(|| self.tab.clone());
+        if self.alert_focus.as_ref() == Some(&looking) {
+            return;
+        }
+        self.alert_focus = Some(looking.clone());
+        let mut params = json!({"client": format!("term-{}", std::process::id())});
+        if let Some(tab) = looking {
+            params["tab"] = json!(tab);
+        }
+        let _ = self.rt.call("alert.focus", params);
+    }
+
+    /// One alert from Core (`alert.new`): the one path agent news takes to a person. Core has
+    /// already applied mute, sub-agent, focus and repeat rules and `notify.channel`; this window
+    /// shows what is left. `in_app` raises a toast (`ui.toasts` decides which kinds show); with a
+    /// service, the service sends system notifications, and only a window running its own
+    /// runtime sends them here.
+    fn on_alert(&mut self, alert: &Value) {
+        match alert["channel"].as_str() {
+            Some("in_app") => self.toast_alert(alert),
+            Some("system") if !self.rt.is_remote() => {
+                notify::show_alert(alert);
             }
-            let ws = agent["workspace"]
-                .as_str()
-                .and_then(|id| self.panels.workspace_names.get(id))
-                .cloned()
-                .unwrap_or_default();
-            let tab = agent["tab"]["name"].as_str().unwrap_or("");
-            let place = match (ws.is_empty(), tab.is_empty()) {
-                (false, false) => format!("{ws} > {tab}"),
-                (false, true) => ws,
-                (true, false) => tab.to_owned(),
-                (true, true) => String::new(),
-            };
-            let message = agent["reported_message"]
-                .as_str()
-                .filter(|m| !m.is_empty())
+            _ => {}
+        }
+    }
+
+    /// A toast for an alert about an agent. An approval request has its own card.
+    fn toast_alert(&mut self, alert: &Value) {
+        let (Some(name), true) = (alert["agent"].as_str(), alert["request"].is_null()) else {
+            return;
+        };
+        let news = match alert["kind"].as_str() {
+            Some("request") => notices::News::Request,
+            Some("failed") => notices::News::Failed,
+            Some("done" | "turn") => notices::News::Finished,
+            _ => return,
+        };
+        let agent = self.call("agent.get", json!({"agent": name}));
+        let ws = agent["workspace"]
+            .as_str()
+            .and_then(|id| self.panels.workspace_names.get(id))
+            .cloned()
+            .unwrap_or_default();
+        let reported = agent["reported_message"].as_str().filter(|m| !m.is_empty());
+        let message = match news {
+            notices::News::Request => reported
                 .map(str::to_owned)
                 .or_else(|| agent_ui::Wait::parse(&agent["wait"]).map(|w| w.headline()))
-                .unwrap_or_else(|| "Waiting for you".to_owned());
-            self.notices.push_attention(
-                notices::Who {
-                    agent: name.to_owned(),
-                    program: agent["kind"].as_str().unwrap_or("").to_owned(),
-                    place: text_safe::clean(&place),
-                },
-                &text_safe::clean(&message),
-                Instant::now(),
-            );
-        }
+                .unwrap_or_else(|| "Waiting for you".to_owned()),
+            notices::News::Failed => {
+                reported.map_or_else(|| "Failed".to_owned(), |m| format!("Failed: {m}"))
+            }
+            notices::News::Finished if alert["kind"] == "turn" => "Finished its turn".to_owned(),
+            notices::News::Finished => "Finished".to_owned(),
+        };
+        self.notices.push_attention(
+            notices::Who {
+                agent: name.to_owned(),
+                program: agent["kind"].as_str().unwrap_or("").to_owned(),
+                workspace: text_safe::clean(&ws),
+                tab: text_safe::clean(agent["tab"]["name"].as_str().unwrap_or("")),
+                news,
+            },
+            &text_safe::clean(&message),
+            Instant::now(),
+        );
+        self.force_dirty = true;
+    }
+
+    /// Withdraws the toast of an agent that no longer waits.
+    fn settle_waiting_toasts(&mut self, agents: &Value) {
+        let waiting: Vec<String> = agents
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|a| a["state"] == "blocked")
+            .filter_map(|a| a["agent"].as_str().map(str::to_owned))
+            .collect();
         self.notices.settle_attention(&waiting);
     }
 
     fn apply_agents(&mut self, handovers: Value, agents: Value) {
-        let before = (!self.agents.is_null()).then(|| self.agents.clone());
-        self.toast_waiting_agents(before.as_ref(), &agents);
+        self.settle_waiting_toasts(&agents);
         self.agent_status.clear();
         self.panels.live.clear();
         self.panels.live_wait.clear();
@@ -1411,12 +1424,6 @@ impl App {
             w.request_redraw();
         }
     }
-    /// Whether an agent's change to `state` raises a system notification from this window.
-    fn system_notification_wanted(&self, previous: Option<&str>, state: &str) -> bool {
-        self.toast_mode != notices::Mode::Off
-            && should_notify_agent_transition(previous, state, self.window_focused)
-    }
-
     fn geometry(&self) -> Geometry {
         Geometry::new(
             self.viewport_size,
@@ -1465,10 +1472,6 @@ impl App {
         self.action("pane.zoom_toggle", json!({"pane":self.focused}));
         self.sync();
     }
-}
-
-fn should_notify_agent_transition(previous: Option<&str>, next: &str, focused: bool) -> bool {
-    !focused && previous != Some(next) && matches!(next, "blocked" | "done" | "failed")
 }
 
 fn display_cwd(path: &str) -> String {

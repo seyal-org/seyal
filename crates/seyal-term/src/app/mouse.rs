@@ -717,6 +717,20 @@ impl App {
             return;
         }
         let geometry = self.geometry();
+        if self.overlay == Overlay::Bell {
+            // The inbox scrolls by whole entries.
+            self.wheel_remainder = WheelRemainder::default();
+            let rows = match delta {
+                MouseScrollDelta::LineDelta(_, y) => -y.signum() * y.abs().ceil(),
+                MouseScrollDelta::PixelDelta(p) => {
+                    -(p.y / f64::from(self.scale) / 50.0).round() as f32
+                }
+            };
+            if rows != 0.0 {
+                self.bell_wheel(rows as isize);
+            }
+            return;
+        }
         if self.overlay == Overlay::Attention && self.card_contains(point) {
             self.wheel_remainder = WheelRemainder::default();
             let dy = self.wheel_points(delta, 20.0);

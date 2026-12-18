@@ -57,7 +57,7 @@ pub(crate) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "attention.jump",
-        description: "Focus the pane of the next agent that is blocked, or of the next pane with a pending request for a person (after the focused one); jumped is false when none waits",
+        description: "Show and focus the pane of the next agent that is blocked, or of the next pane with a pending request for a person (after the focused one), switching to its tab and workspace; jumped is false when none waits",
         scope: "control",
         params: "{}",
     },
@@ -313,10 +313,11 @@ impl Runtime {
                 let Some(target) = next_target(&targets, focused.as_deref()) else {
                     return Ok(json!({"jumped": false}));
                 };
+                // Reveal first (its tab and workspace come to the front, a zoom that hides it is
+                // undone); focusing an agent also marks it seen.
+                self.call("pane.reveal", json!({"pane": target["pane"]}))?;
                 if let Some(name) = target["agent"].as_str() {
                     self.call("agent.focus", json!({"agent": name}))?;
-                } else {
-                    self.call("pane.focus", json!({"pane": target["pane"]}))?;
                 }
                 Ok(json!({"jumped": true, "agent": target["agent"], "pane": target["pane"]}))
             }

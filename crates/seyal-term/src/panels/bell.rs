@@ -4,23 +4,27 @@
 //! button does) is in `panel_ctl.rs`. Every button runs an action Core already has.
 
 use super::*;
-use crate::app::gpu::UiShape;
-use crate::app::{
-    process_tile,
-    tokens::{self, Elevation},
-};
+use crate::app::kit;
+use crate::app::process_tile::TileKind;
+use crate::app::tokens;
 
-/// Entries one inbox lists at most; the rest are counted in a closing line.
-pub(in crate::app) const BELL_MAX_ROWS: usize = 12;
+fn with_alpha(mut c: UiColor, a: u8) -> UiColor {
+    c[3] = a;
+    c
+}
+
+/// Entries one inbox holds at most (a screen reader numbers this many). A longer list scrolls.
+pub(in crate::app) const BELL_MAX_ROWS: usize = 64;
 const INBOX_W: f32 = 380.0;
-const HEAD_H: f32 = 28.0;
 const ROW_H: f32 = 50.0;
 const ROW_BUTTONS_H: f32 = 34.0;
-const BUTTON_H: f32 = 26.0;
 const PAD: f32 = 6.0;
 const TILE: f32 = 30.0;
-const EMPTY_H: f32 = 40.0;
-const MORE_H: f32 = 24.0;
+/// The empty state's room: tile, title and two lines of detail.
+const EMPTY_H: f32 = 132.0;
+/// The inbox is never taller than the window less this, and never shorter than `MIN_HEIGHT`.
+const WINDOW_MARGIN: f32 = 120.0;
+const MIN_HEIGHT: f32 = 160.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum Group {
@@ -66,6 +70,15 @@ impl Act {
     }
 }
 
+/// What the tile of an entry shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum Tile {
+    /// The agent's program (its `program` text).
+    Program,
+    Notice,
+    Problem,
+}
+
 /// One row of the inbox.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) struct InboxEntry {
@@ -79,6 +92,10 @@ pub(in crate::app) struct InboxEntry {
     pub state: &'static str,
     /// The program whose tile the row carries.
     pub program: String,
+    pub tile: Tile,
+    /// How Core knows (`claimed`, `observed`, ...): for a screen reader and a tooltip, not the
+    /// subtitle.
+    pub evidence: String,
     /// Buttons under the text; empty for a row that is only a link to its pane.
     pub acts: Vec<Act>,
     /// What pressing the row (or Enter on it) does.
@@ -138,8 +155,35 @@ fn entry(
                 age: age("age_secs"),
                 state: "blocked",
                 program: String::new(),
+                tile: Tile::Program,
+                evidence: String::new(),
                 primary: acts[0],
                 acts,
+            }
+        }
+        Some("alert") => {
+            // Finished its turn: the agent is idle, so it has no row of its own.
+            let name = plain(row["agent"].as_str().unwrap_or("agent"), 48);
+            let title = match row["workspace"].as_str().and_then(|id| workspaces.get(id)) {
+                Some(ws) if !ws.is_empty() => format!("{name} \u{b7} {}", plain(ws, 32)),
+                _ => name,
+            };
+            InboxEntry {
+                group: Group::Done,
+                source,
+                title,
+                detail: if row["pane"].is_string() || row["agent"].is_string() {
+                    "Finished its turn".to_owned()
+                } else {
+                    String::new()
+                },
+                age: age("age_secs"),
+                state: "done",
+                program: plain(row["program"].as_str().unwrap_or(""), 48),
+                tile: Tile::Program,
+                evidence: String::new(),
+                acts: vec![Act::Show, Act::Clear],
+                primary: Act::Show,
             }
         }
         Some("notice") => {
@@ -152,6 +196,8 @@ fn entry(
                 age: age("age_secs"),
                 state: if error { "failed" } else { "done" },
                 program: String::new(),
+                tile: if error { Tile::Problem } else { Tile::Notice },
+                evidence: String::new(),
                 acts: vec![Act::Clear],
                 primary: Act::Clear,
             }
@@ -170,6 +216,8 @@ fn entry(
                 title: label,
                 age: row["secs"].as_u64().map_or(String::new(), age_text),
                 state: "working",
+                tile: Tile::Program,
+                evidence: String::new(),
                 acts: vec![],
                 primary: Act::Show,
             }
@@ -202,10 +250,8 @@ fn entry(
                 },
             };
             let blocked = state == "blocked";
-            let detail = format!(
-                "{detail} \u{b7} {}",
-                evidence_text(row["source"].as_str().unwrap_or("unknown")).to_lowercase()
-            );
+            let evidence =
+                evidence_text(row["source"].as_str().unwrap_or("unknown")).to_lowercase();
             InboxEntry {
                 group: match state {
                     "blocked" => Group::NeedsYou,
@@ -218,6 +264,8 @@ fn entry(
                 age: age("state_secs"),
                 state,
                 program: plain(row["kind"].as_str().unwrap_or(""), 48),
+                tile: Tile::Program,
+                evidence,
                 acts: if blocked { vec![Act::Show] } else { vec![] },
                 primary: Act::Show,
             }
@@ -233,48 +281,116 @@ pub(in crate::app) struct RowLayout {
 
 pub(in crate::app) struct InboxLayout {
     pub frame: Rect,
+    /// Where the list sits inside the frame (the scroll cues are drawn over it).
+    pub list: Rect,
     pub heads: Vec<(Rect, Group, usize)>,
     pub rows: Vec<RowLayout>,
-    /// Entries that did not fit and are only counted.
-    pub hidden: usize,
+    /// The first entry shown and how many are (a list that does not fit scrolls by whole rows).
+    pub first: usize,
+    pub shown: usize,
+    pub total: usize,
 }
 
-fn button_width(act: Act) -> f32 {
-    (act.label().chars().count() as f32 * 6.6 + 26.0).max(56.0)
+fn row_height(e: &InboxEntry) -> f32 {
+    ROW_H
+        + if e.acts.is_empty() {
+            0.0
+        } else {
+            ROW_BUTTONS_H
+        }
 }
 
-/// The popover under the bell: its frame, group heads and entries (each with its buttons).
+/// The room a list of entries gets in a window `window_height` high.
+fn list_room(window_height: f32) -> f32 {
+    let y = crate::app::scene::TITLE_HEIGHT - 6.0;
+    (window_height - y - 12.0)
+        .min(window_height - WINDOW_MARGIN)
+        .max(MIN_HEIGHT)
+}
+
+/// How many entries from `first` fit, counting a group head above the first one and wherever the
+/// group changes.
+fn fit(entries: &[InboxEntry], first: usize, room: f32) -> usize {
+    let mut used = PAD;
+    let mut shown = 0;
+    for (i, e) in entries.iter().enumerate().skip(first).take(BELL_MAX_ROWS) {
+        let head = if i == first || entries[i - 1].group != e.group {
+            kit::GROUP_HEIGHT
+        } else {
+            0.0
+        };
+        used += head + row_height(e);
+        if used + PAD > room && shown > 0 {
+            break;
+        }
+        shown += 1;
+    }
+    shown
+}
+
+/// `first`, moved only as far as needed for entry `selected` to be shown in a window
+/// `window_height` high.
+pub(in crate::app) fn inbox_first(
+    window_height: f32,
+    entries: &[InboxEntry],
+    selected: usize,
+    first: usize,
+) -> usize {
+    let room = list_room(window_height);
+    let mut first = first.min(entries.len().saturating_sub(1));
+    if selected < first {
+        return selected;
+    }
+    while selected >= first + fit(entries, first, room).max(1) && first < selected {
+        first += 1;
+    }
+    first
+}
+
+/// `first` moved by `rows` whole entries, kept within the list.
+pub(in crate::app) fn inbox_wheel(
+    window_height: f32,
+    entries: &[InboxEntry],
+    first: usize,
+    rows: isize,
+) -> usize {
+    let room = list_room(window_height);
+    let mut last_first = entries.len().saturating_sub(1);
+    // The last position that still fills the window: from there to the end fits.
+    while last_first > 0 && fit(entries, last_first - 1, room) >= entries.len() - (last_first - 1) {
+        last_first -= 1;
+    }
+    first.saturating_add_signed(rows).min(last_first)
+}
+
+/// The popover under the bell: its frame, group heads and entries (each with its buttons), from
+/// entry `first` on.
 pub(in crate::app) fn inbox_layout(
     window_width: f32,
     window_height: f32,
     entries: &[InboxEntry],
+    first: usize,
 ) -> InboxLayout {
     let w = INBOX_W.min((window_width - 16.0).max(0.0));
     let x = (window_width - w - 8.0).max(0.0);
     let y = crate::app::scene::TITLE_HEIGHT - 6.0;
-    let room = (window_height - y - 12.0).max(0.0);
+    let room = list_room(window_height);
+    let first = first.min(entries.len().saturating_sub(1));
+    let shown = fit(entries, first, room);
     let mut used = PAD;
     let mut heads = Vec::new();
     let mut rows = Vec::new();
-    let mut last = None;
-    let mut shown = 0;
-    for (i, e) in entries.iter().enumerate().take(BELL_MAX_ROWS) {
-        let height = ROW_H
-            + if e.acts.is_empty() {
-                0.0
-            } else {
-                ROW_BUTTONS_H
-            };
-        let head = if last == Some(e.group) { 0.0 } else { HEAD_H };
-        if used + head + height + PAD + MORE_H > room && shown > 0 {
-            break;
-        }
-        if head > 0.0 {
+    for (i, e) in entries.iter().enumerate().skip(first).take(shown) {
+        if i == first || entries[i - 1].group != e.group {
             let count = entries.iter().filter(|o| o.group == e.group).count();
-            heads.push(([x + PAD, y + used, w - 2.0 * PAD, HEAD_H], e.group, count));
-            used += HEAD_H;
-            last = Some(e.group);
+            heads.push((
+                [x + PAD, y + used, w - 2.0 * PAD, kit::GROUP_HEIGHT],
+                e.group,
+                count,
+            ));
+            used += kit::GROUP_HEIGHT;
         }
+        let height = row_height(e);
         let rect = [x + PAD, y + used, w - 2.0 * PAD, height];
         let mut bx = rect[0] + 10.0 + TILE + 10.0;
         let by = rect[1] + ROW_H - 2.0;
@@ -282,7 +398,12 @@ pub(in crate::app) fn inbox_layout(
             .acts
             .iter()
             .map(|a| {
-                let r = [bx, by, button_width(*a), BUTTON_H];
+                let r = [
+                    bx,
+                    by,
+                    kit::button_width(a.label(), None, true),
+                    kit::BUTTON_HEIGHT_SMALL,
+                ];
                 bx += r[2] + 6.0;
                 (r, *a)
             })
@@ -293,20 +414,19 @@ pub(in crate::app) fn inbox_layout(
             acts,
         });
         used += height;
-        shown += 1;
     }
-    let hidden = entries.len() - shown;
     if entries.is_empty() {
         used += EMPTY_H;
     }
-    if hidden > 0 {
-        used += MORE_H;
-    }
+    let frame = [x, y, w, used + PAD];
     InboxLayout {
-        frame: [x, y, w, used + PAD],
+        frame,
+        list: [x + PAD, y + PAD, w - 2.0 * PAD, used - PAD],
         heads,
         rows,
-        hidden,
+        first,
+        shown,
+        total: entries.len(),
     }
 }
 
@@ -316,25 +436,22 @@ pub(in crate::app) fn bell_title(needs_you: usize) -> String {
     format!("Needs you \u{b7} {needs_you}")
 }
 
-fn menu_fill(colors: ChromeColors) -> UiColor {
-    if colors.dark {
-        [38, 39, 44, 255]
-    } else {
-        [255, 255, 255, 255]
-    }
-}
-
-fn with_alpha(mut c: UiColor, a: u8) -> UiColor {
-    c[3] = a;
-    c
-}
-
 pub(in crate::app) struct InboxView<'a> {
     pub entries: &'a [InboxEntry],
     pub selected: usize,
     /// The focused button of the selected entry.
     pub act: usize,
     pub pointer: Point,
+    /// The first entry shown.
+    pub first: usize,
+}
+
+/// The hint on the Needs-you head: the key that goes to the next one waiting.
+fn needs_you_hint() -> String {
+    format!(
+        "{} next",
+        kit::format_chord(if kit::MAC { "cmd+j" } else { "ctrl+shift+j" }, kit::MAC)
+    )
 }
 
 pub(in crate::app) fn draw_inbox(
@@ -343,57 +460,40 @@ pub(in crate::app) fn draw_inbox(
     view: &InboxView<'_>,
     colors: ChromeColors,
 ) {
-    let layout = inbox_layout(window.0, window.1, view.entries);
-    scene.shape(UiShape {
-        rect: layout.frame,
-        fill: menu_fill(colors),
-        border: if colors.dark {
-            [255, 255, 255, 26]
-        } else {
-            [0, 0, 0, 22]
-        },
-        border_width: Some(0.5),
-        radii: [16.0; 4],
-        shadows: tokens::elevation(Elevation::Floating, colors.dark),
-        ..UiShape::default()
-    });
+    let layout = inbox_layout(window.0, window.1, view.entries, view.first);
+    kit::popover_surface(scene, layout.frame, kit::Radius::Popover, colors);
+    let surface = kit::surface_fill(colors);
     let need_color = colors.status_color(Status::AwaitingInput);
+    let (t2, t3) = (
+        tokens::text_secondary(colors.dark),
+        tokens::text_tertiary(colors.dark),
+    );
+    let hint = needs_you_hint();
     for (rect, group, count) in &layout.heads {
-        label(
+        kit::section_header(
             scene,
-            [rect[0] + 10.0, rect[1] + 6.0, 120.0, 18.0],
+            *rect,
             group.title(),
-            11.5,
-            colors.muted,
-            true,
-        );
-        label(
-            scene,
-            [
-                rect[0] + 10.0 + group.title().len() as f32 * 6.4 + 8.0,
-                rect[1] + 6.0,
-                30.0,
-                18.0,
-            ],
-            &count.to_string(),
-            11.5,
-            with_alpha(colors.muted, 170),
-            false,
+            Some(*count),
+            (*group == Group::NeedsYou).then_some(hint.as_str()),
+            kit::HeaderStyle::Group,
+            colors,
         );
     }
     if view.entries.is_empty() {
-        label(
+        kit::empty_state(
             scene,
             [
-                layout.frame[0] + 16.0,
-                layout.frame[1] + PAD + 10.0,
-                layout.frame[2] - 32.0,
-                20.0,
+                layout.frame[0] + PAD,
+                layout.frame[1] + PAD,
+                layout.frame[2] - 2.0 * PAD,
+                EMPTY_H,
             ],
-            "Nothing needs you",
-            12.5,
-            colors.muted,
-            false,
+            TileKind::Notice,
+            "You\u{2019}re all caught up",
+            "Agents that need you, finish or fail show up here.",
+            None,
+            colors,
         );
     }
     for row in &layout.rows {
@@ -408,25 +508,27 @@ pub(in crate::app) fn draw_inbox(
                 with_alpha(need_color, if colors.dark { 30 } else { 26 }),
                 NONE,
             );
-        } else if picked || contains(r, view.pointer) {
+        }
+        if picked || contains(r, view.pointer) {
             shape(scene, r, 12.0, tokens::hover(colors.dark), NONE);
         }
-        if picked {
-            shape(scene, r, 12.0, NONE, colors.accent);
-        }
-        let process = Some(e.program.as_str()).filter(|p| !p.is_empty());
         let status = match e.state {
             "blocked" => Some(Status::AwaitingInput),
             "failed" => Some(Status::Failed),
             _ => None,
         };
-        process_tile::draw(
+        let tile = match e.tile {
+            Tile::Program => TileKind::Process(Some(e.program.as_str()).filter(|p| !p.is_empty())),
+            Tile::Notice => TileKind::Notice,
+            Tile::Problem => TileKind::Problem,
+        };
+        kit::glyph_tile(
             scene,
             [r[0] + 10.0, r[1] + 10.0],
             TILE,
-            process,
+            tile,
             status,
-            menu_fill(colors),
+            surface,
             colors,
         );
         let text_x = r[0] + 10.0 + TILE + 10.0;
@@ -443,12 +545,12 @@ pub(in crate::app) fn draw_inbox(
             [r[0] + r[2] - 66.0, r[1] + 8.0, 56.0, 16.0],
             &e.age,
             11.0,
-            with_alpha(colors.muted, 190),
+            t3,
             false,
         );
         let detail_color = match e.state {
             "failed" => colors.danger,
-            _ => colors.muted,
+            _ => t2,
         };
         label(
             scene,
@@ -461,43 +563,34 @@ pub(in crate::app) fn draw_inbox(
         for (j, (rect, act)) in row.acts.iter().enumerate() {
             let primary =
                 j == 0 && e.group == Group::NeedsYou && *act != Act::Show && *act != Act::Clear;
-            let focused = picked && j == view.act;
-            let hot = contains(*rect, view.pointer);
-            let (fill, ink) = if primary {
-                (colors.accent, [255, 255, 255, 255])
-            } else {
-                (tokens::tray(colors.dark), colors.text)
-            };
-            shape(
+            kit::pill_button(
                 scene,
                 *rect,
-                9.0,
-                if hot { with_alpha(fill, 235) } else { fill },
-                if focused { colors.text } else { NONE },
-            );
-            label(
-                scene,
-                [rect[0] + 12.0, rect[1] + 4.0, rect[2] - 16.0, 18.0],
                 act.label(),
-                12.0,
-                ink,
-                true,
+                if primary {
+                    kit::ButtonKind::Primary
+                } else {
+                    kit::ButtonKind::Secondary
+                },
+                kit::ButtonState {
+                    hot: contains(*rect, view.pointer),
+                    focused: picked && j == view.act,
+                    ..kit::ButtonState::default()
+                },
+                None,
+                colors,
             );
         }
     }
-    if layout.hidden > 0 {
-        label(
+    if layout.total > layout.shown {
+        kit::scroll_affordance(
             scene,
-            [
-                layout.frame[0] + 16.0,
-                layout.frame[1] + layout.frame[3] - PAD - MORE_H + 2.0,
-                layout.frame[2] - 32.0,
-                18.0,
-            ],
-            &format!("{} more not shown", layout.hidden),
-            11.5,
-            colors.muted,
-            false,
+            layout.list,
+            layout.first,
+            layout.shown,
+            layout.total,
+            surface,
+            colors,
         );
     }
 }
@@ -511,128 +604,31 @@ pub(super) fn age_text(secs: u64) -> String {
     }
 }
 
-/// The chord that jumps to the agent that needs the person, for the Jump button's key cap.
-fn jump_chord() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "\u{2318}J"
-    } else {
-        "Ctrl+Shift+J"
-    }
-}
-
-/// Toasts: a glyph tile, a title, the text (for an agent, `workspace > tab` and the message), and
-/// buttons. An agent that waits gets Jump (the key cap names its chord) and Later; the others
-/// Dismiss and, with technical detail, Details. Rows are escaped ASCII laid out to fit.
+/// Toasts (K10): a glyph tile, a title, `workspace › tab · message`, and buttons. An agent toast
+/// gets Jump (Primary, with the chord on an OnPrimary cap) and Later; the others Dismiss and, with
+/// technical detail, Details. The kit lays them out and draws them.
 pub(in crate::app) fn draw_popups(
     scene: &mut UiScene,
     popups: &[crate::app::notices::Popup],
+    pointer: Point,
     colors: ChromeColors,
 ) {
-    let tray = tokens::tray(colors.dark);
+    let chord = crate::app::notices::jump_chord();
     for p in popups {
-        scene.shape(UiShape {
-            rect: p.rect,
-            fill: menu_fill(colors),
-            border: if colors.dark {
-                [255, 255, 255, 26]
-            } else {
-                [0, 0, 0, 22]
-            },
-            border_width: Some(0.5),
-            radii: [16.0; 4],
-            shadows: tokens::elevation(Elevation::Floating, colors.dark),
-            ..UiShape::default()
-        });
-        process_tile::draw(
+        let spec = crate::app::kit::ToastSpec {
+            kind: p.kind,
+            program: &p.program,
+            title: &p.title,
+            body: &p.body,
+            has_details: p.details.is_some(),
+            jump_chord: Some(chord.as_str()),
+        };
+        crate::app::kit::toast(
             scene,
-            [p.tile[0], p.tile[1]],
-            p.tile[2],
-            Some(p.program.as_str()).filter(|n| !n.is_empty()),
-            if p.attention {
-                Some(Status::AwaitingInput)
-            } else if p.error {
-                Some(Status::Failed)
-            } else {
-                None
-            },
-            menu_fill(colors),
+            &spec,
+            &p.layout,
+            crate::app::notices::popup_hot(p, pointer),
             colors,
         );
-        let text_x = p.rect[0] + crate::app::notices::POPUP_TEXT_X;
-        label(
-            scene,
-            [
-                text_x,
-                p.rect[1] + 12.0,
-                p.rect[2] - (text_x - p.rect[0]) - 40.0,
-                20.0,
-            ],
-            &p.title,
-            13.0,
-            colors.text,
-            true,
-        );
-        crate::app::chrome::icon(
-            scene,
-            [p.close[0] + p.close[2] * 0.5, p.close[1] + p.close[3] * 0.5],
-            crate::app::chrome::Icon::Close,
-            colors.muted,
-        );
-        let mut y = p.rect[1] + 34.0;
-        for row in &p.rows {
-            label(
-                scene,
-                [text_x, y, p.rect[2] - (text_x - p.rect[0]) - 14.0, 18.0],
-                row,
-                12.5,
-                colors.muted,
-                false,
-            );
-            y += 18.0;
-        }
-        for row in &p.detail_rows {
-            label(
-                scene,
-                [p.rect[0] + 14.0, y, p.rect[2] - 28.0, 16.0],
-                row,
-                11.0,
-                colors.muted,
-                false,
-            );
-            y += 16.0;
-        }
-        if let Some(r) = p.jump {
-            shape(scene, r, 9.0, colors.accent, NONE);
-            label(
-                scene,
-                [r[0] + 14.0, r[1] + 5.0, 50.0, 18.0],
-                "Jump",
-                12.0,
-                [255, 255, 255, 255],
-                true,
-            );
-            label(
-                scene,
-                [r[0] + 54.0, r[1] + 6.0, r[2] - 58.0, 16.0],
-                jump_chord(),
-                11.0,
-                [255, 255, 255, 200],
-                false,
-            );
-        }
-        let dismiss = if p.attention { "Later" } else { "Dismiss" };
-        for (rect, text) in [(Some(p.dismiss), dismiss), (p.details, "Details")] {
-            if let Some(r) = rect {
-                shape(scene, r, 9.0, tray, NONE);
-                label(
-                    scene,
-                    [r[0] + 12.0, r[1] + 5.0, r[2] - 16.0, 18.0],
-                    text,
-                    12.0,
-                    colors.text,
-                    true,
-                );
-            }
-        }
     }
 }

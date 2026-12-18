@@ -1075,10 +1075,22 @@ const TOAST_CLOSE: f32 = 22.0;
 pub(super) enum ToastKind {
     /// An agent waits: Jump (Primary, with the chord) and Later.
     Attention,
+    /// An agent finished (its turn or its run): Jump and Later, with the agent's tile and no
+    /// waiting mark.
+    Finished,
+    /// An agent failed: Jump and Later, with the agent's tile and the failure mark.
+    Failed,
     /// Information: Dismiss, and Details when there is detail.
     Info,
     /// A failure: like information, with the alert tile.
     Problem,
+}
+
+impl ToastKind {
+    /// The toast is about an agent: it offers Jump and Later.
+    pub(super) fn is_agent(self) -> bool {
+        matches!(self, Self::Attention | Self::Finished | Self::Failed)
+    }
 }
 
 /// What a toast says.
@@ -1149,14 +1161,14 @@ pub(super) fn toast_layout(
             TOAST_PAD + 18.0 + lines.len() as f32 * 17.0 + TOAST_GAP + BUTTON_HEIGHT + TOAST_PAD;
         let rect = [x, bottom - height, width, height];
         let buttons_y = rect[1] + height - TOAST_PAD - BUTTON_HEIGHT;
-        let (first_label, second_label) = match spec.kind {
-            ToastKind::Attention => ("Jump", Some("Later")),
-            _ => ("Dismiss", spec.has_details.then_some("Details")),
+        let (first_label, second_label) = if spec.kind.is_agent() {
+            ("Jump", Some("Later"))
+        } else {
+            ("Dismiss", spec.has_details.then_some("Details"))
         };
         let first_w = button_width(
             first_label,
-            spec.jump_chord
-                .filter(|_| spec.kind == ToastKind::Attention),
+            spec.jump_chord.filter(|_| spec.kind.is_agent()),
             false,
         );
         let first = [text_x, buttons_y, first_w, BUTTON_HEIGHT];
@@ -1220,11 +1232,11 @@ pub(super) fn toast(
     colors: ChromeColors,
 ) {
     popover_surface(scene, layout.rect, Radius::Popover, colors);
+    let process = TileKind::Process(Some(spec.program).filter(|p| !p.is_empty()));
     let (kind, status) = match spec.kind {
-        ToastKind::Attention => (
-            TileKind::Process(Some(spec.program).filter(|p| !p.is_empty())),
-            Some(Status::AwaitingInput),
-        ),
+        ToastKind::Attention => (process, Some(Status::AwaitingInput)),
+        ToastKind::Finished => (process, None),
+        ToastKind::Failed => (process, Some(Status::Failed)),
         ToastKind::Info => (TileKind::Notice, None),
         ToastKind::Problem => (TileKind::Problem, None),
     };
@@ -1274,7 +1286,7 @@ pub(super) fn toast(
         Icon::Close,
         tokens::text_secondary(colors.dark),
     );
-    let attention = spec.kind == ToastKind::Attention;
+    let attention = spec.kind.is_agent();
     pill_button(
         scene,
         layout.first,

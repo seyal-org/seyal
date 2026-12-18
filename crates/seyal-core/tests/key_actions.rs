@@ -149,6 +149,25 @@ fn attention_jump_reaches_a_pane_with_a_pending_request_and_no_blocked_agent() {
         (jumped["jumped"].clone(), jumped["pane"].clone()),
         (json!(true), json!(b))
     );
+    // A pane in another tab is shown, not only focused.
+    let other = rt
+        .call("tab.create", json!({"argv":["/bin/sh","-c","sleep 30"]}))
+        .unwrap();
+    let c = other["pane"].as_str().unwrap().to_owned();
+    rt.call("pane.focus", json!({"pane": c})).unwrap();
+    let jumped = rt.call("attention.jump", json!({})).unwrap();
+    assert_eq!(jumped["pane"], json!(b));
+    let tabs = rt.call("tab.list", json!({})).unwrap();
+    let active = tabs
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["active"] == true)
+        .unwrap();
+    assert!(
+        active["panes"].as_array().unwrap().contains(&json!(b)),
+        "{tabs}"
+    );
     // Once answered nothing waits again.
     rt.call("request.cancel", json!({"id": id})).unwrap();
     rt.call("pane.focus", json!({"pane": a})).unwrap();

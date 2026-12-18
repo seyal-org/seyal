@@ -874,11 +874,8 @@ fn the_inbox_groups_needs_you_then_working_then_done_and_failed() {
     );
     assert_eq!(entries[0].title, "ask \u{b7} api");
     assert!(entries[0].detail.starts_with("Needs input: edit x"));
-    assert!(
-        entries[0].detail.ends_with("observed"),
-        "{}",
-        entries[0].detail
-    );
+    assert_eq!(entries[0].detail, "Needs input: edit x");
+    assert_eq!(entries[0].evidence, "observed", "not part of the subtitle");
     assert_eq!(entries[1].acts, [Act::Review, Act::Reject, Act::Show]);
     assert_eq!(entries[2].acts, [Act::Clear]);
     assert_eq!(entries[3].state, "working");
@@ -905,11 +902,14 @@ fn a_question_is_answered_not_approved() {
 #[test]
 fn inbox_rows_and_buttons_sit_inside_the_popover_and_nothing_overflows_the_window() {
     let entries = inbox_entries(&inbox_rows(), &Default::default());
-    let layout = inbox_layout(1000.0, 900.0, &entries);
+    let layout = inbox_layout(1000.0, 900.0, &entries, 0);
     let frame = layout.frame;
     assert_eq!(layout.heads.len(), 3);
     assert_eq!(layout.rows.len(), entries.len());
-    assert_eq!(layout.hidden, 0);
+    assert_eq!(
+        (layout.first, layout.shown, layout.total),
+        (0, entries.len(), entries.len())
+    );
     for row in &layout.rows {
         let r = row.rect;
         assert!(r[0] >= frame[0] && r[0] + r[2] <= frame[0] + frame[2]);
@@ -921,17 +921,139 @@ fn inbox_rows_and_buttons_sit_inside_the_popover_and_nothing_overflows_the_windo
     // The request's three buttons do not overlap.
     let request = layout.rows.iter().find(|r| r.entry == 1).unwrap();
     assert!(request.acts[0].0[0] + request.acts[0].0[2] <= request.acts[1].0[0]);
-    // A short window cuts the list and says how many are not shown.
-    let short = inbox_layout(1000.0, 300.0, &entries);
-    assert!(short.hidden > 0 && short.frame[1] + short.frame[3] <= 300.0);
+    // A short window shows whole entries and scrolls the rest; nothing says "not shown".
+    let short = inbox_layout(1000.0, 300.0, &entries, 0);
+    assert!(short.shown < entries.len() && short.frame[1] + short.frame[3] <= 300.0);
+    assert_eq!(short.total, entries.len());
     // The empty inbox has a frame to say so in; a narrow window keeps it on screen.
-    assert!(inbox_layout(1000.0, 800.0, &[]).frame[3] > 0.0);
-    assert!(inbox_layout(200.0, 800.0, &entries).frame[0] >= 0.0);
+    assert!(inbox_layout(1000.0, 800.0, &[], 0).frame[3] > 0.0);
+    assert!(inbox_layout(200.0, 800.0, &entries, 0).frame[0] >= 0.0);
     assert_eq!(age_text(1), "now");
     assert_eq!(age_text(5), "5s ago");
     assert_eq!(age_text(125), "2m ago");
     assert_eq!(bell_title(3), "Needs you \u{b7} 3");
     const { assert!(BELL_MAX_ROWS >= 8) };
+}
+
+fn drawn_inbox(entries: &[InboxEntry], selected: usize, act: usize, first: usize) -> UiScene {
+    use crate::app::appearance::Appearance;
+    let mut scene = UiScene::default();
+    draw_inbox(
+        &mut scene,
+        (1180.0, 740.0),
+        &InboxView {
+            entries,
+            selected,
+            act,
+            pointer: [-1.0, -1.0],
+            first,
+        },
+        Appearance::default().colors(false, false),
+    );
+    scene
+}
+
+#[test]
+fn the_empty_inbox_says_all_caught_up_and_the_old_words_are_gone() {
+    let scene = drawn_inbox(&[], 0, 0, 0);
+    let words: Vec<&str> = scene.texts().iter().map(|t| t.text.as_str()).collect();
+    assert!(words.contains(&"You\u{2019}re all caught up"), "{words:?}");
+    assert!(!words.iter().any(|w| w.contains("Nothing needs you")));
+}
+
+#[test]
+fn error_notices_get_the_problem_tile_and_the_needs_you_head_hints_the_jump_key() {
+    let rows =
+        [json!({"type":"notice","notice_id":1,"error":true,"headline":"Broke","age_secs":1})];
+    let entries = inbox_entries(&rows, &Default::default());
+    assert_eq!(entries[0].tile, Tile::Problem);
+    assert_eq!(entries[0].title, "Problem");
+    let scene = drawn_inbox(&entries, 0, 0, 0);
+    let words: Vec<&str> = scene.texts().iter().map(|t| t.text.as_str()).collect();
+    assert!(
+        words
+            .iter()
+            .any(|w| w.ends_with(" next") && w.contains('J')),
+        "{words:?}"
+    );
+}
+
+#[test]
+fn a_primary_button_has_a_gradient_and_the_focused_one_the_accent_ring() {
+    use crate::app::appearance::Appearance;
+    let colors = Appearance::default().colors(false, false);
+    let entries = inbox_entries(&inbox_rows(), &Default::default());
+    let review = entries
+        .iter()
+        .position(|e| e.acts.first() == Some(&Act::Review))
+        .unwrap();
+    let scene = drawn_inbox(&entries, review, 0, 0);
+    assert!(
+        scene
+            .shapes()
+            .iter()
+            .any(|s| s.fill_end.is_some() && s.fill[3] == 255),
+        "Review is a Primary button"
+    );
+    assert!(
+        scene
+            .shapes()
+            .iter()
+            .any(|s| s.border == colors.accent && s.border_width == Some(2.0)),
+        "the focused button has the accent ring"
+    );
+    // Not a black outline.
+    assert!(
+        !scene
+            .shapes()
+            .iter()
+            .any(|s| s.border == colors.text && s.border_width.is_some_and(|w| w >= 1.5))
+    );
+}
+
+#[test]
+fn twenty_entries_scroll_by_whole_rows_with_no_more_not_shown_line() {
+    let rows: Vec<Value> = (0..20)
+        .map(|i| json!({"agent":format!("a{i}"),"state":"done","source":"observed","state_secs":5}))
+        .collect();
+    let entries = inbox_entries(&rows, &Default::default());
+    let top = inbox_layout(1180.0, 740.0, &entries, 0);
+    assert!(top.shown < 20 && top.shown > 3);
+    assert_eq!(top.total, 20);
+    let scene = drawn_inbox(&entries, 0, 0, 0);
+    assert!(!scene.texts().iter().any(|t| t.text.contains("not shown")));
+    // The thumb: a 3 pt wide shape at the list's right edge.
+    assert!(
+        scene
+            .shapes()
+            .iter()
+            .any(|s| s.rect[2] == 3.0 && s.rect[3] >= 24.0)
+    );
+    // The wheel moves whole entries, and the last position still fills the window.
+    let moved = inbox_wheel(740.0, &entries, 0, 3);
+    assert_eq!(moved, 3);
+    let end = inbox_wheel(740.0, &entries, 0, 100);
+    let bottom = inbox_layout(1180.0, 740.0, &entries, end);
+    assert_eq!(bottom.first + bottom.shown, 20, "the end is reachable");
+    // Keyboard selection stays in view.
+    let first = inbox_first(740.0, &entries, 15, 0);
+    let seen = inbox_layout(1180.0, 740.0, &entries, first);
+    assert!((seen.first..seen.first + seen.shown).contains(&15));
+    assert_eq!(inbox_first(740.0, &entries, 0, first), 0);
+}
+
+#[test]
+fn a_finished_turn_is_a_done_row_with_show_and_clear() {
+    let rows = [
+        json!({"type":"alert","alert_id":"n3","agent":"bot","pane":"p1",
+        "program":"claude","workspace":"w1","age_secs":30}),
+    ];
+    let names = [("w1".to_owned(), "api".to_owned())].into();
+    let entries = inbox_entries(&rows, &names);
+    assert_eq!(entries[0].group, Group::Done);
+    assert_eq!(entries[0].title, "bot \u{b7} api");
+    assert_eq!(entries[0].detail, "Finished its turn");
+    assert_eq!(entries[0].acts, [Act::Show, Act::Clear]);
 }
 
 #[test]

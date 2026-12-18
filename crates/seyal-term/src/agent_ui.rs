@@ -96,15 +96,6 @@ impl Wait {
     }
 }
 
-/// The body of a notification for a new state: the reason for the wait when Core gave one,
-/// otherwise the state word as before.
-pub(crate) fn notification_body(state: &str, source: &str, wait: &Value) -> String {
-    match Wait::parse(wait).filter(|_| state == "blocked") {
-        Some(wait) => format!("{} ({source})", wait.headline()),
-        None => format!("State: {state} ({source})"),
-    }
-}
-
 /// `hh:mm UTC` of a Unix time. UTC because the local zone needs the C library (unsafe), which
 /// this client does not allow; the zone is named so the time is never misread.
 pub(super) fn clock_text(unix: u64) -> String {
@@ -349,29 +340,5 @@ mod tests {
     fn the_clock_is_hh_mm_utc() {
         assert_eq!(clock_text(0), "00:00 UTC");
         assert_eq!(clock_text(1_700_000_000), "22:13 UTC");
-    }
-
-    #[test]
-    fn notifications_say_why_the_agent_waits() {
-        assert_eq!(
-            notification_body(
-                "blocked",
-                "claimed",
-                &json!({"kind":"approval","detail":"Bash"})
-            ),
-            "Awaiting approval (Bash) (claimed)"
-        );
-        assert_eq!(
-            notification_body("blocked", "claimed", &json!({"kind":"input"})),
-            "Needs input (claimed)"
-        );
-        assert_eq!(
-            notification_body("blocked", "observed", &Value::Null),
-            "State: blocked (observed)"
-        );
-        assert_eq!(
-            notification_body("done", "claimed", &json!({"kind":"input"})),
-            "State: done (claimed)"
-        );
     }
 }

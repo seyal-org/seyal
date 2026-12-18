@@ -334,3 +334,21 @@ fn a_pane_that_is_not_on_screen_asks_with_the_card() {
     assert!(app.strip.is_none());
     assert!(app.overlay == Overlay::Confirm);
 }
+
+#[test]
+fn the_strip_names_an_agent_pane_by_its_agent_not_its_folder() {
+    let (mut app, _, _) = app_with_panes();
+    let agent = app.call(
+        "agent.start",
+        json!({"name":"bob","kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"tab"}),
+    );
+    let pane = agent["pane"].as_str().expect("pane").to_owned();
+    app.refresh_layout();
+    app.refresh_agent_status();
+    let facts = app.close_facts(&pane).expect("facts");
+    assert_eq!(facts.name, "bob", "not the folder the pane is in");
+    // A title the person gave it comes first.
+    app.call("pane.title", json!({"pane": pane, "title": "review"}));
+    app.refresh_layout();
+    assert_eq!(app.close_facts(&pane).expect("facts").name, "review");
+}
