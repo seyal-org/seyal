@@ -557,7 +557,7 @@ impl Toolbar {
                 scene,
                 capsule,
                 (capsule[3] * 0.5).min(14.0),
-                tween::mix_color(colors.bar, colors.text, 0.06),
+                tween::mix_color(colors.bar, colors.text, 0.09),
                 NONE,
             );
         }
@@ -594,7 +594,7 @@ impl Toolbar {
                             if active || drop {
                                 colors.surface
                             } else {
-                                tween::mix_color(colors.bar, colors.text, 0.06)
+                                tween::mix_color(colors.bar, colors.text, 0.09)
                             },
                             if drop {
                                 colors.accent
@@ -638,7 +638,7 @@ impl Toolbar {
                 }
                 if pass == 1 {
                     // Plain text, with the status dot only when the tab has a verified status.
-                    let label_inset = if status.is_some() { 26.0 } else { 12.0 };
+                    let label_inset = if status.is_some() { 28.0 } else { 16.0 };
                     let reserve = if active || hot {
                         CLOSE_SIZE + 10.0
                     } else {
@@ -768,7 +768,11 @@ fn draw_workspace_switcher(
     }
 }
 
-const PILL_RADIUS: f32 = 9.0;
+const PILL_RADIUS: f32 = 11.0;
+
+pub(super) fn tab_stripe_size(w: f32, h: f32, colors: ChromeColors) -> (f32, f32) {
+    ((w * 0.4).min(28.0), stripe_thickness(colors).min(h))
+}
 
 /// The raised pill inside a tab's slot: inset so neighbours and the capsule show around it.
 fn pill([x, y, w, h]: Rect) -> Rect {
@@ -784,14 +788,14 @@ fn tab_stripe(
     colors: ChromeColors,
 ) -> (Rect, UiColor) {
     let [x, y, w, h] = tab;
-    // Inset from the pill's rounded corners.
-    let inset = (PILL_RADIUS).min(w * 0.25);
+    // A short rounded underline at the foot of the pill, not a rule across its top.
+    let (width, thickness) = tab_stripe_size(w, h, colors);
     (
         [
-            x + inset,
-            y,
-            (w - 2.0 * inset).max(0.0),
-            stripe_thickness(colors).min(h),
+            x + (w - width) * 0.5,
+            y + h - thickness - 4.0,
+            width,
+            thickness,
         ],
         colors.workspace_border(workspace, active),
     )

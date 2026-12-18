@@ -6,14 +6,15 @@ fn rects_of(scene: &gpu::UiScene) -> Vec<(Rect, gpu::UiColor)> {
     scene.shapes().iter().map(|s| (s.rect, s.fill)).collect()
 }
 
-/// The stripe along the top of a tab's raised pill (the pill is inset 4 pt from its slot, and
-/// the stripe keeps clear of the pill's rounded corners).
+/// The underline at the foot of a tab's raised pill (the pill is inset 4 pt in its slot and the
+/// underline sits 4 pt above the pill's foot).
 fn stripe_rect(slot: Rect, thickness: f32) -> Rect {
-    let inset = 9.0_f32.min(slot[2] * 0.25);
+    let width = (slot[2] * 0.4).min(28.0);
+    let foot = slot[1] + 4.0 + (slot[3] - 8.0);
     [
-        slot[0] + inset,
-        slot[1] + 4.0,
-        slot[2] - 2.0 * inset,
+        slot[0] + (slot[2] - width) * 0.5,
+        foot - thickness - 4.0,
+        width,
         thickness,
     ]
 }
