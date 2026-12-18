@@ -59,15 +59,16 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.tabs` | `"sidebar"` | Where the active workspace's tabs are listed: in the sidebar or in the title bar (`titlebar`). **Not in release 2026.12.16.** |
 | `ui.sidebar_mode` | `"panes"` | Whether the sidebar lists the active tab's panes under it. **Not in release 2026.12.16**: the release lists workspaces, their tabs and panes. |
 | `ui.sidebar_width` | `41` | Width of the expanded sidebar. **Not in release 2026.12.16**: the default is 41 here and 32 in the release. |
-| `ui.sidebar_padding` | `7` | Space at the sides of the sidebar rows. |
-| `ui.sidebar_spacing` | `7` | Space between sidebar rows. |
+| `ui.sidebar_padding` | `14` | Space at the sides of the sidebar rows. |
+| `ui.sidebar_spacing` | `2` | Space between sidebar rows. |
 | `ui.right_panel` | `"auto"` | Changed files and diff, or the folder, for the focused pane. Auto shows it while the pane has an agent or its repository has changes. |
 | `ui.show_pane_header` | `true` | Show each pane's header and its controls. |
 | `ui.show_pane_cwd` | `true` | Show the working directory in pane details. |
 | `ui.show_process` | `true` | Show the name of the program running in a pane. |
-| `ui.show_process_icon` | `true` | Show a coloured tile with the program's initials on sidebar rows. **Not in release 2026.12.16**: the default is on here and off in the release. |
+| `ui.show_process_icon` | `true` | Show a coloured tile with a glyph for the program on sidebar rows, the rail and pane headers. **Not in release 2026.12.16**: the default is on here and off in the release. |
+| `ui.process_icons` | `""` | Extra process-icon entries separated by semicolons: a glyph (`shell git build agent test logs folder bench node remote vm`), a `#RRGGBB` colour and program names, for example `git #ef6a3a jj; test #2fa36b mytests`. Yours come before the shipped list; a program in no entry gets the shell glyph. |
 | `ui.show_pane_status` | `true` | Show verified agent status in pane headers. |
-| `ui.pane_padding` | `10` | Space between a pane's edge and its text. |
+| `ui.pane_padding` | `18` | Space between a pane's side edges and its text. The bottom keeps 4 less. |
 | `ui.pane_gap` | `10` | Space between split panes. |
 | `ui.border_width` | `1` | Thickness of pane and sidebar borders. |
 | `ui.corner_radius` | `5` | Roundness of selections and controls. |

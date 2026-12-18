@@ -3,12 +3,14 @@ use super::{DividerAxis, DividerHit, PaneView, appearance::Appearance, panels::P
 pub(super) type Rect = [f32; 4];
 pub(super) type Point = [f32; 2];
 
-pub(super) const TITLE_HEIGHT: f32 = 34.0;
+pub(super) const TITLE_HEIGHT: f32 = 54.0;
 /// Empty margin under the pane grid; the window shows no status row.
 const BOTTOM_MARGIN: f32 = 6.0;
 /// The pane grid starts right under the title bar: tabs live in the sidebar or in the title bar.
 pub(super) const GRID_TOP: f32 = TITLE_HEIGHT;
-pub(super) const HEADER_HEIGHT: f32 = 29.0;
+pub(super) const HEADER_HEIGHT: f32 = 42.0;
+/// Space between a card header and the first terminal row.
+const HEADER_TEXT_GAP: f32 = 4.0;
 pub(super) const PANE_CONTROL_SIZE: f32 = 24.0;
 pub(super) const PANE_CONTROL_COUNT: usize = 4;
 
@@ -155,15 +157,23 @@ impl Geometry {
         } else {
             0.0
         };
+        // The side inset is the setting; the bottom keeps 4 less (18 and 14 by default). Under a
+        // header the text starts a few points below it, with none the full inset applies.
         let padding = self.appearance.metrics.pane_padding;
+        let bottom = (padding - 4.0).max(0.0);
+        let top = if self.appearance.show_header {
+            HEADER_TEXT_GAP.min(padding)
+        } else {
+            padding
+        };
         let header = [card_x, card_y, card_w, card_h.min(header_height)];
         let origin = [
             ((card_x + padding) * self.scale).ceil(),
-            ((card_y + header_height + padding) * self.scale).ceil(),
+            ((card_y + header_height + top) * self.scale).ceil(),
         ];
         let end = [
             ((card_x + card_w - padding) * self.scale).floor(),
-            ((card_y + card_h - padding) * self.scale).floor(),
+            ((card_y + card_h - bottom) * self.scale).floor(),
         ];
         let slot = std::array::from_fn(|i| (origin[i] / self.cell[i]).floor() as usize);
         let size = std::array::from_fn(|i| {
@@ -333,6 +343,24 @@ mod tests {
         assert!(contains(geometry.workspace, [x, y]));
         assert!(!contains(geometry.workspace, [x - 0.5, y]));
         assert!(!contains(geometry.workspace, [x + w, y + h]));
+    }
+
+    #[test]
+    fn the_terminal_is_inset_18_at_the_sides_and_14_at_the_bottom_under_a_42_point_header() {
+        // One-point cells at scale 1, so the content rectangle is exact.
+        let geometry = Geometry::new((1000, 800), 1.0, (1.0, 1.0), false);
+        let pane = geometry.pane([0.0, 0.0, 1.0, 1.0]);
+        let [cx, cy, cw, ch] = pane.card;
+        assert_eq!(pane.header[3], 42.0);
+        assert_eq!(pane.content[0] - cx, 18.0);
+        assert_eq!(cx + cw - (pane.content[0] + pane.content[2]), 18.0);
+        assert_eq!(cy + ch - (pane.content[1] + pane.content[3]), 14.0);
+        assert_eq!(pane.content[1] - (cy + 42.0), 4.0);
+        // The PTY grid is exactly the content rectangle.
+        assert_eq!(
+            [pane.size[0] as f32, pane.size[1] as f32],
+            [pane.content[2], pane.content[3]]
+        );
     }
 
     #[test]

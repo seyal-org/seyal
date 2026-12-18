@@ -2,8 +2,12 @@
 
 use super::{Point, Rect, contains};
 
-const SIDEBAR_HEADING_HEIGHT: f32 = 28.0;
-const SIDEBAR_TOP_PAD: f32 = 3.0;
+const SIDEBAR_HEADING_HEIGHT: f32 = 30.0;
+const SIDEBAR_TOP_PAD: f32 = 2.0;
+/// A tab row (`docs/design/design-system.md` §3): 46 pt, taller if the interface text is.
+const TAB_ROW: f32 = 46.0;
+/// The "+" button beside the header, and the one that ends the rail's list.
+const ADD_SIZE: f32 = 26.0;
 
 #[derive(Clone, Copy)]
 pub(in crate::app) struct SidebarMetrics {
@@ -17,8 +21,8 @@ pub(in crate::app) struct SidebarMetrics {
 impl Default for SidebarMetrics {
     fn default() -> Self {
         Self {
-            padding: 7.0,
-            spacing: 7.0,
+            padding: 14.0,
+            spacing: 2.0,
             text: 14.0,
             rail: false,
         }
@@ -26,11 +30,11 @@ impl Default for SidebarMetrics {
 }
 
 /// Height of a nested pane row, and the gap above it.
-pub(in crate::app) const CHILD_ROW: f32 = 30.0;
+pub(in crate::app) const CHILD_ROW: f32 = 32.0;
 const CHILD_GAP: f32 = 2.0;
-/// A rail item: the 32 pt tile, its short label and the room around them.
-pub(in crate::app) const RAIL_ITEM: f32 = 58.0;
-const RAIL_PAD: f32 = 8.0;
+/// A rail item: the 32 pt tile, its short label and the room around them (62 x 64 pt).
+pub(in crate::app) const RAIL_ITEM: f32 = 64.0;
+const RAIL_PAD: f32 = 9.0;
 const RAIL_GAP: f32 = 4.0;
 
 // ----------------------------------------------------------------- layout
@@ -94,7 +98,7 @@ pub(in crate::app) fn sidebar_layout_with(
     let tab_height = if rail {
         RAIL_ITEM
     } else {
-        metrics.text * 2.0 + 9.0
+        (metrics.text * 2.0 + 9.0).max(TAB_ROW)
     };
     let spacing = if rail { RAIL_GAP } else { metrics.spacing };
     let height_of = |i: usize| {
@@ -110,34 +114,29 @@ pub(in crate::app) fn sidebar_layout_with(
         _ => spacing,
     };
     let heading_height = SIDEBAR_HEADING_HEIGHT.max(metrics.text + 8.0);
-    let rows_top = y + heading_height + 5.0;
-    let inner = (w - 2.0 * pad).max(0.0);
-    let (header, add) = if rail {
-        let size = 28.0_f32.min(inner);
-        (
-            [x + pad, y + SIDEBAR_TOP_PAD, 0.0, heading_height],
-            [
-                x + (w - size) * 0.5,
-                y + SIDEBAR_TOP_PAD + (heading_height - size) * 0.5,
-                size,
-                size,
-            ],
-        )
+    // The rail has no header: its list starts at the top and the "+" ends it.
+    let rows_top = y + if rail {
+        SIDEBAR_TOP_PAD + 4.0
     } else {
-        (
-            [
-                x + pad,
-                y + SIDEBAR_TOP_PAD,
-                (inner - 28.0).max(0.0),
-                heading_height,
-            ],
-            [
-                x + w - pad - 25.0,
-                y + SIDEBAR_TOP_PAD,
-                25.0,
-                heading_height,
-            ],
-        )
+        heading_height + 7.0
+    };
+    let inner = (w - 2.0 * pad).max(0.0);
+    let add_size = ADD_SIZE.min(inner);
+    let mut add = [
+        x + w - pad - add_size,
+        y + SIDEBAR_TOP_PAD + (heading_height - add_size) * 0.5,
+        add_size,
+        add_size,
+    ];
+    let header = if rail {
+        [x + pad, y + SIDEBAR_TOP_PAD, 0.0, heading_height]
+    } else {
+        [
+            x + pad,
+            y + SIDEBAR_TOP_PAD,
+            (inner - add_size - 4.0).max(0.0),
+            heading_height,
+        ]
     };
     let label = [x + pad, rows_top, inner, 12.0];
     let bottom = y + h - 8.0;
@@ -152,7 +151,9 @@ pub(in crate::app) fn sidebar_layout_with(
     };
     let act_h = activity_lines * ACT_LINE;
     let act_top = bottom - act_h;
-    let available = (act_top - gap - rows_top).max(0.0);
+    // The rail's "+" sits under its last item and keeps its room.
+    let rail_add = if rail { ADD_SIZE + RAIL_GAP + 4.0 } else { 0.0 };
+    let available = (act_top - gap - rows_top - rail_add).max(0.0);
     // How many rows from `from` fit in `room`.
     let fit = |from: usize, room: f32| {
         let mut used = 0.0;
@@ -216,6 +217,14 @@ pub(in crate::app) fn sidebar_layout_with(
         let row_height = height_of(index);
         rows.push(([x + pad, cursor, inner, row_height], index));
         cursor += row_height;
+    }
+    if rail {
+        let top = if rows.is_empty() {
+            rows_top
+        } else {
+            cursor + RAIL_GAP + 4.0
+        };
+        add = [x + (w - add_size) * 0.5, top, add_size, add_size];
     }
     SidebarLayout {
         header,

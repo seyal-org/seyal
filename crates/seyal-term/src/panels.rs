@@ -42,9 +42,9 @@ pub(super) const RIGHT_MIN_WINDOW: f32 = 980.0;
 const NONE: UiColor = [0; 4];
 
 /// How far nested pane rows sit in from their tab row.
-const SIDEBAR_CHILD_INSET: f32 = 14.0;
+const SIDEBAR_CHILD_INSET: f32 = 24.0;
 /// A click this close to a tab row's left edge folds or opens its panes.
-pub(super) const TAB_DISCLOSURE_END: f32 = 20.0;
+pub(super) const TAB_DISCLOSURE_END: f32 = 22.0;
 /// The rail's width, and the width below which dragging the sidebar snaps to it.
 pub(super) const RAIL_WIDTH: f32 = 80.0;
 pub(super) const RAIL_SNAP: f32 = 150.0;

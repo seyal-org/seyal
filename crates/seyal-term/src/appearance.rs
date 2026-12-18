@@ -117,7 +117,7 @@ impl Default for Metrics {
     fn default() -> Self {
         Self {
             text_size: 12.0,
-            pane_padding: 10.0,
+            pane_padding: 18.0,
             pane_gap: 10.0,
             window_inset: 5.0,
             border: 1.0,

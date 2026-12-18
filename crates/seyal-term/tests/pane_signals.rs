@@ -87,7 +87,7 @@ fn blue_between(image: &(u32, u32, Vec<u8>), y: u32, x0: u32, x1: u32) -> usize 
 /// mode draws the working line, across the three unfocused cards (the focused fourth card
 /// wears the accent ring). Header icons start lower, so they do not count.
 fn top_blue(image: &(u32, u32, Vec<u8>)) -> usize {
-    (39..46)
+    (58..66)
         .map(|y| blue_between(image, y, 210, 620))
         .max()
         .unwrap_or(0)

@@ -713,6 +713,8 @@ fn clicking_a_tab_row_selects_and_expands_it_and_a_second_click_folds_it() {
     app.viewport_size = (1280, 760);
     app.cell = (8.0, 16.0);
     app.scale = 1.0;
+    // Only a tab with several panes opens and folds.
+    super::ui_tests::split_tabs(&mut app, &tabs);
     app.settings();
     app.refresh_panels();
     let tab_state = |app: &App, id: &str| {

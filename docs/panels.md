@@ -17,17 +17,21 @@ window side; both have tests).
 - **Sidebar.** It lists the tabs of the active workspace under a **Tabs** header with their count; the
   workspaces themselves are in the title-bar dropdown (right-click a workspace there to rename it, change
   its colour, close it, copy its ID or reveal its folder). Each tab row has a process tile, the tab name,
-  `folder · program` and, for a verified agent state, a chip with the state in words. The active tab is
-  the raised lens and its panes are nested below it as small rows (`ui.sidebar_mode = panes`; `tabs`
-  lists only tabs). The tile is a rounded square in a colour and one or two letters derived from the
-  foreground program's name, so there is no list of known tools; a pane with no known program has a
-  neutral terminal tile, and `ui.show_process_icon = false` makes every tile neutral. The status dot sits
-  on the tile's corner.
-  Click a tab row to select it and open its panes; click the selected tab again to fold them. The
-  chevron toggles the panes without changing the selection. Click a pane row to focus that pane. With
+  `path · program` (the tilde path, its start elided so the folder stays visible) and, for a verified
+  agent state, a chip with the state in words. The active tab is the raised lens. A tab with more than
+  one pane shows a disclosure chevron and its panes nested below it as small rows, the focused pane
+  carrying the lens (`ui.sidebar_mode = panes`; `tabs` lists only tabs); a tab with one pane has no
+  chevron and no rows. The tile is a rounded glossy square with a white glyph (git, folder, build, test,
+  logs, bench, agent, node, remote, vm, or the shell prompt). Which glyph and colour stand for which
+  program is data: `crates/seyal-term/src/process_icons.txt`, extended by `ui.process_icons`. Shells and
+  programs no entry names get the shell prompt on a neutral tile, and `ui.show_process_icon = false`
+  makes every tile neutral. The status dot sits on the tile's corner.
+  Click a tab row to select it and, if it has several panes, open them; click the selected tab again to
+  fold them. The chevron toggles the panes without changing the selection. Click a pane row to focus that pane. With
   sidebar focus, use Left and Right to fold and unfold, and Left on a pane to select its tab.
-  A fresh session starts in **Workspace**. New workspaces use the first available default name,
-  such as **Workspace 2**. Right-click a tab or pane in the sidebar (or a tab in the title bar) to
+  A fresh session starts in **Workspace**. A new workspace made without a name, from the dropdown, ⇧⌘N or
+  `workspace.create`, gets a generated name such as **quiet-harbor** (word lists in
+  `workspace.name_adjectives` and `workspace.name_nouns`); **Create** in the dropdown keeps the name you typed. Right-click a tab or pane in the sidebar (or a tab in the title bar) to
   rename it. In the workspace dropdown, right-click a workspace for its menu. **Change Color…** takes a
   hex colour such as `#0f887b` (**Apply**); clear the field and apply to restore the palette colour. Seyal
   saves the override and uses it on the workspace orb (pane edges never carry it). The default shortcuts are

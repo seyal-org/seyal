@@ -41,6 +41,18 @@ pub(super) fn is_home_path(path: &str) -> bool {
         || home_relative_path(path).is_some_and(|relative| relative.as_os_str().is_empty())
 }
 
+/// The path as a person writes it: `~` and `~/rel` under the home directory, otherwise as given.
+pub(super) fn tilde_path(path: &str) -> String {
+    match home_relative_path(path) {
+        Some(relative) if relative.as_os_str().is_empty() => "~".to_owned(),
+        Some(relative) => format!("~/{}", relative.display()),
+        None => match path.trim_end_matches('/') {
+            "" => "/".to_owned(),
+            trimmed => trimmed.to_owned(),
+        },
+    }
+}
+
 /// The last path component, or `Home` / `/` for a home or root directory.
 pub(super) fn cwd_name(cwd: &str) -> String {
     let trimmed = cwd.trim_end_matches('/');

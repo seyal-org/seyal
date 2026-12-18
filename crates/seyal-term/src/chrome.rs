@@ -84,7 +84,6 @@ fn label_with(
 }
 
 const NONE: UiColor = [0; 4];
-const PALETTE_WIDTH: f32 = 184.0;
 const PALETTE_MIN_TEXT_WIDTH: f32 = 150.0;
 pub(super) const LOCAL_HOST: &str = if cfg!(target_os = "macos") {
     "This Mac"
@@ -95,10 +94,9 @@ pub(super) const LOCAL_HOST: &str = if cfg!(target_os = "macos") {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Icon {
     Sidebar,
-    Terminal,
+    Bell,
     ChevronRight,
     ChevronDown,
-    Attention,
     Search,
     PanelRight,
     Add,
@@ -152,15 +150,17 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
             diagonal(scene, -4.0, -2.0, 0.0, 2.0);
             diagonal(scene, 0.0, 2.0, 4.0, -2.0);
         }
-        Icon::Terminal => {
-            frame(scene, 14.0, 12.0);
-            diagonal(scene, -3.5, -2.0, -1.0, 0.0);
-            diagonal(scene, -1.0, 0.0, -3.5, 2.0);
-            bar(scene, [0.0, 1.0, 4.0, 1.2]);
-        }
-        Icon::Attention => {
-            shape(scene, [x - 7.5, y - 5.0, 15.0, 10.0], 5.0, NONE, color);
-            dot(scene, 0.0, 0.0, 2.0);
+        Icon::Bell => {
+            // The dome, the rim and the clapper.
+            scene.shape(UiShape {
+                rect: [x - 4.75, y - 6.0, 9.5, 10.0],
+                border: color,
+                border_width: Some(1.3),
+                radii: [4.75, 4.75, 1.5, 1.5],
+                ..Default::default()
+            });
+            bar(scene, [-6.25, 3.25, 12.5, 1.4]);
+            dot(scene, 0.0, 6.4, 1.5);
         }
         Icon::Search => {
             shape(scene, [x - 5.0, y - 5.0, 8.5, 8.5], 4.25, NONE, color);
@@ -196,15 +196,21 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
     }
 }
 
-fn button(scene: &mut UiScene, rect: Rect, kind: Icon, hot: bool, colors: ChromeColors) {
+/// An icon button: the hover wash only under the pointer; `lit` (an open popover or a shown
+/// panel) darkens the icon.
+fn button(scene: &mut UiScene, rect: Rect, kind: Icon, hot: bool, lit: bool, colors: ChromeColors) {
     if hot {
-        shape(scene, rect, 6.0, colors.surface, NONE);
+        shape(scene, rect, 9.0, super::tokens::hover(colors.dark), NONE);
     }
     icon(
         scene,
         [rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5],
         kind,
-        if hot { colors.text } else { colors.muted },
+        if hot || lit {
+            colors.text
+        } else {
+            colors.muted
+        },
     );
 }
 
@@ -217,16 +223,24 @@ pub(super) enum Tool {
     Sidebar,
     Attention,
     Palette,
-    Connections,
     Panel,
     NewTab,
     Tab(String),
     TabClose(String),
 }
 
-const CONTROL_Y: f32 = 5.0;
-const CONTROL_HEIGHT: f32 = 26.0;
-const NEW_TAB_WIDTH: f32 = 24.0;
+/// Icon buttons in the title bar are 30 pt squares, centred on the bar.
+const BUTTON: f32 = 30.0;
+const BUTTON_GAP: f32 = 2.0;
+/// The jump field: a rounded pill, 190 x 32 pt.
+const JUMP_WIDTH: f32 = 190.0;
+const JUMP_HEIGHT: f32 = 32.0;
+const BAR_PAD_RIGHT: f32 = 14.0;
+const NEW_TAB_WIDTH: f32 = 28.0;
+
+fn centered(x: f32, w: f32, h: f32) -> Rect {
+    [x, (TITLE_HEIGHT - h) * 0.5, w, h]
+}
 
 pub(super) struct Toolbar {
     controls: Vec<(Rect, Tool)>,
@@ -236,9 +250,9 @@ pub(super) struct Toolbar {
 }
 
 /// The tray and the capsules in it (`docs/design/design-system.md` §3, §5).
-const TRAY_Y: f32 = 4.0;
-const TRAY_HEIGHT: f32 = 26.0;
-const TRAY_PAD: f32 = 2.0;
+const TRAY_HEIGHT: f32 = 42.0;
+const TRAY_Y: f32 = (TITLE_HEIGHT - TRAY_HEIGHT) * 0.5;
+const TRAY_PAD: f32 = 4.0;
 const CAPSULE_Y: f32 = TRAY_Y + TRAY_PAD;
 const CAPSULE_HEIGHT: f32 = TRAY_HEIGHT - 2.0 * TRAY_PAD;
 
@@ -250,78 +264,56 @@ pub(super) fn tabs_in_titlebar(app: &App) -> bool {
 
 impl Toolbar {
     pub(crate) fn new(app: &App, width: f32) -> Self {
-        let title_x = title_start(app);
-        let right = width - 8.0;
-        let pointer = app.logical_pointer();
         let mut controls = Vec::new();
-        let workspace = super::workspaces::button_rect(
-            app,
-            app.chrome_colors(),
-            title_x,
-            (width * 0.3).min(260.0),
-        );
+        let pointer = app.logical_pointer();
+        // Left: the sidebar toggle, then the workspace button (traffic lights come before).
+        let mut x = title_start(app);
+        controls.push((centered(x, BUTTON, BUTTON), Tool::Sidebar));
+        x += BUTTON + 8.0;
+        let workspace =
+            super::workspaces::button_rect(app, app.chrome_colors(), x, (width * 0.3).min(260.0));
         controls.push((workspace, Tool::Workspaces));
-        let title_x = workspace[0] + workspace[2] - 52.0;
-        let mut slots = Vec::new();
-        let mut tools_left = right;
-        for tool in [Tool::Panel, Tool::Sidebar, Tool::Attention] {
-            if tools_left - 28.0 >= title_x + 48.0 {
-                tools_left -= 28.0;
-                controls.push(([tools_left, CONTROL_Y, 28.0, CONTROL_HEIGHT], tool));
-                tools_left -= 2.0;
-            }
+        let left_end = workspace[0] + workspace[2];
+        // Right, from the edge in: the right-panel toggle, the bell, the jump field.
+        let mut tools_left = width - BAR_PAD_RIGHT;
+        let place = |tools_left: &mut f32, size: f32, floor: f32| {
+            (*tools_left - size >= floor).then(|| {
+                *tools_left -= size;
+                *tools_left
+            })
+        };
+        if let Some(at) = place(&mut tools_left, BUTTON, left_end + 8.0) {
+            controls.push((centered(at, BUTTON, BUTTON), Tool::Panel));
+            tools_left -= BUTTON_GAP;
+        }
+        if let Some(at) = place(&mut tools_left, BUTTON, left_end + 8.0) {
+            controls.push((centered(at, BUTTON, BUTTON), Tool::Attention));
+            tools_left -= 8.0;
         }
         if !tabs_in_titlebar(app) {
-            // Tabs are in the sidebar: the jump field stays centred in the bar.
-            if tools_left - 82.0 >= width * 0.5 + PALETTE_MIN_TEXT_WIDTH * 0.5 + 8.0 {
-                tools_left -= 82.0;
-                controls.push((
-                    [tools_left, CONTROL_Y, 82.0, CONTROL_HEIGHT],
-                    Tool::Connections,
-                ));
-                tools_left -= 2.0;
-            }
-            let jump_width = PALETTE_WIDTH
-                .min((tools_left - width * 0.5 - 6.0) * 2.0)
-                .min((width * 0.5 - title_x - 58.0) * 2.0);
-            if jump_width >= PALETTE_MIN_TEXT_WIDTH {
-                controls.push((
-                    [(width - jump_width) * 0.5, 6.0, jump_width, 22.0],
-                    Tool::Palette,
-                ));
-            } else if tools_left - 28.0 >= title_x + 48.0 {
-                controls.push((
-                    [tools_left - 28.0, CONTROL_Y, 28.0, CONTROL_HEIGHT],
-                    Tool::Palette,
-                ));
+            // Tabs are in the sidebar: the jump field sits against the bell.
+            if let Some(at) = place(&mut tools_left, JUMP_WIDTH, left_end + 16.0) {
+                controls.push((centered(at, JUMP_WIDTH, JUMP_HEIGHT), Tool::Palette));
+            } else if let Some(at) = place(&mut tools_left, BUTTON, left_end + 8.0) {
+                controls.push((centered(at, BUTTON, BUTTON), Tool::Palette));
             }
             return Self {
                 controls,
-                tabs: slots,
+                tabs: Vec::new(),
                 tray: None,
             };
         }
         // Tabs are in the title bar, in a tray after the workspace button; the jump field and the
         // tools stay at the right.
-        let tab_start = workspace[0] + workspace[2] + 8.0;
-        if tools_left - 82.0 - PALETTE_WIDTH - 12.0 >= tab_start + 240.0 {
-            tools_left -= 82.0;
-            controls.push((
-                [tools_left, CONTROL_Y, 82.0, CONTROL_HEIGHT],
-                Tool::Connections,
-            ));
-            tools_left -= 2.0;
-        }
-        let tab_end = if tools_left - PALETTE_WIDTH - 10.0 >= tab_start + 200.0 {
-            let x = tools_left - PALETTE_WIDTH;
-            controls.push(([x, 6.0, PALETTE_WIDTH, 22.0], Tool::Palette));
-            x - 10.0
-        } else if tools_left - 28.0 >= tab_start + 120.0 {
-            controls.push((
-                [tools_left - 28.0, CONTROL_Y, 28.0, CONTROL_HEIGHT],
-                Tool::Palette,
-            ));
-            tools_left - 28.0 - 8.0
+        let mut slots = Vec::new();
+        let tab_start = left_end + 8.0;
+        let tab_end = if tools_left - JUMP_WIDTH - 10.0 >= tab_start + 200.0 {
+            let at = tools_left - JUMP_WIDTH;
+            controls.push((centered(at, JUMP_WIDTH, JUMP_HEIGHT), Tool::Palette));
+            at - 10.0
+        } else if tools_left - BUTTON >= tab_start + 120.0 {
+            controls.push((centered(tools_left - BUTTON, BUTTON, BUTTON), Tool::Palette));
+            tools_left - BUTTON - 8.0
         } else {
             tools_left - 6.0
         };
@@ -439,14 +431,20 @@ impl Toolbar {
         );
         draw_bottom_margin(scene, geometry.status_line(), colors);
         if app.snapshot_mode {
+            // Stand-ins for the system's traffic lights in captures.
             for (index, fill) in [[255, 95, 87, 255], [254, 188, 46, 255], [40, 200, 64, 255]]
                 .into_iter()
                 .enumerate()
             {
                 shape(
                     scene,
-                    [9.5 + index as f32 * 15.5, 11.5, 10.0, 10.0],
-                    5.0,
+                    [
+                        20.0 + index as f32 * 20.0,
+                        (TITLE_HEIGHT - 12.0) * 0.5,
+                        12.0,
+                        12.0,
+                    ],
+                    6.0,
                     fill,
                     NONE,
                 );
@@ -462,40 +460,34 @@ impl Toolbar {
                 }
                 Tool::Sidebar => Icon::Sidebar,
                 Tool::Sessions => Icon::Overflow,
-                Tool::Connections => {
-                    if hot {
-                        shape(scene, rect, colors.metrics.radius, colors.surface, NONE);
-                    }
-                    label(
-                        scene,
-                        [rect[0] + 7.0, rect[1], rect[2] - 13.0, rect[3]],
-                        "Connections",
-                        colors.metrics.text_size - 1.0,
-                        colors.text,
-                        false,
-                    );
-                    continue;
-                }
                 Tool::Attention => {
                     let count = app.attention_count();
                     let on = hot || app.overlay == Overlay::Bell;
-                    button(scene, rect, Icon::Attention, on, colors);
+                    button(scene, rect, Icon::Bell, hot, on, colors);
                     if count > 0 {
                         let text = if count > 9 {
                             "9+".to_owned()
                         } else {
                             count.to_string()
                         };
-                        let pill = [rect[0] + rect[2] - 9.0, rect[1] - 2.0, 15.0, 14.0];
-                        shape(scene, pill, 7.0, colors.accent, colors.bar);
-                        label(
+                        // The needs-you colour, like the workspace button's pip.
+                        let pill = [rect[0] + rect[2] - 14.0, rect[1] - 1.0, 16.0, 16.0];
+                        shape(
                             scene,
-                            [pill[0] + 3.0, pill[1], pill[2] - 3.0, pill[3]],
-                            &text,
-                            9.0,
-                            colors.canvas,
-                            true,
+                            pill,
+                            8.0,
+                            colors.status_color(Status::AwaitingInput),
+                            colors.bar,
                         );
+                        scene.text(UiText {
+                            rect: pill,
+                            text,
+                            color: [255; 4],
+                            size: 9.5,
+                            weight: true,
+                            align_center: true,
+                            ..UiText::default()
+                        });
                     }
                     continue;
                 }
@@ -504,32 +496,36 @@ impl Toolbar {
                     shape(
                         scene,
                         rect,
-                        colors.metrics.radius,
-                        colors.surface,
+                        11.0,
                         if hot || app.overlay == Overlay::Palette {
+                            super::tokens::hover(colors.dark)
+                        } else {
+                            super::tokens::tray(colors.dark)
+                        },
+                        if app.overlay == Overlay::Palette {
                             colors.accent
                         } else {
-                            colors.border
+                            NONE
                         },
                     );
-                    icon(scene, [x + 14.0, y + h * 0.5], Icon::Search, colors.muted);
+                    icon(scene, [x + 16.0, y + h * 0.5], Icon::Search, colors.muted);
                     label(
                         scene,
-                        [x + 23.0, y, w - 73.0, h],
+                        [x + 30.0, y, w - 76.0, h],
                         "Jump to anything",
-                        10.0,
+                        12.5,
                         colors.muted,
                         false,
                     );
                     scene.text(UiText {
-                        rect: [x + w - 56.0, y, 44.0, h],
+                        rect: [x + w - 52.0, y, 42.0, h],
                         text: if cfg!(target_os = "macos") {
-                            "⌘⇧P"
+                            "\u{21e7}\u{2318}P"
                         } else {
-                            "Ctrl+⇧P"
+                            "Ctrl+\u{21e7}P"
                         }
                         .into(),
-                        size: 10.0,
+                        size: 11.0,
                         color: colors.muted,
                         align_right: true,
                         ..Default::default()
@@ -547,16 +543,10 @@ impl Toolbar {
                 Tool::Sessions => app.overlay == Overlay::Sessions,
                 _ => false,
             };
-            button(scene, rect, kind, hot || selected, colors);
+            button(scene, rect, kind, hot, selected, colors);
         }
         if let Some(tray) = self.tray {
-            shape(
-                scene,
-                tray,
-                tray[3] * 0.5,
-                super::tokens::tray(colors.dark),
-                NONE,
-            );
+            shape(scene, tray, 15.0, super::tokens::tray(colors.dark), NONE);
         }
         for (rect, index, tab) in &self.tabs {
             let [x, y, w, h] = *rect;
@@ -577,24 +567,18 @@ impl Toolbar {
                 colors.bar
             };
             if active {
-                scene.shape(super::tokens::raised_shape(*rect, h * 0.5, colors.dark));
+                scene.shape(super::tokens::raised_shape(*rect, 11.0, colors.dark));
             } else if hot || drop {
-                shape(
-                    scene,
-                    *rect,
-                    h * 0.5,
-                    super::tokens::hover(colors.dark),
-                    NONE,
-                );
+                shape(scene, *rect, 11.0, super::tokens::hover(colors.dark), NONE);
             }
             if drop {
-                shape(scene, *rect, h * 0.5, NONE, colors.accent);
+                shape(scene, *rect, 11.0, NONE, colors.accent);
             }
             // The tile carries the program and, as its corner dot, the verified status.
-            let tile = 16.0;
+            let tile = 18.0;
             super::process_tile::draw(
                 scene,
-                [x + 6.0, y + (h - tile) * 0.5],
+                [x + 8.0, y + (h - tile) * 0.5],
                 tile,
                 tab_id
                     .and_then(|id| app.panels.tab_process(id))
@@ -603,12 +587,12 @@ impl Toolbar {
                 surface,
                 colors,
             );
-            let label_inset = 6.0 + tile + 6.0;
+            let label_inset = 8.0 + tile + 8.0;
             let reserve = if active || hot { CLOSE_SIZE + 6.0 } else { 8.0 };
             scene.text(UiText {
                 rect: [x + label_inset, y, (w - label_inset - reserve).max(0.0), h],
                 text: title,
-                size: colors.metrics.text_size,
+                size: 13.0,
                 color: if active { colors.text } else { colors.muted },
                 medium: true,
                 ellipsize_middle: true,
@@ -643,9 +627,10 @@ fn draw_bottom_margin(scene: &mut UiScene, bounds: Rect, colors: ChromeColors) {
 
 fn title_start(app: &App) -> f32 {
     if cfg!(target_os = "macos") || app.snapshot_mode {
-        78.0
+        // Clear of the three traffic lights (20 pt in, 20 pt apart).
+        88.0
     } else {
-        12.0
+        14.0
     }
 }
 
@@ -829,6 +814,66 @@ pub(super) struct HeaderText<'a> {
     pub status: Option<Status>,
 }
 
+/// Whether a pane's header controls are drawn: on the focused pane and on the one under the
+/// pointer. They stay in place and keep their hit targets (and accessibility actions) on every
+/// pane, so showing them is only a matter of drawing.
+pub(super) fn controls_visible(app: &App, view: &PaneView, card: Rect) -> bool {
+    if view.pane == app.focused {
+        return true;
+    }
+    let pane = app.geometry().pane(view.rect);
+    matches!(app.overlay, Overlay::None | Overlay::Work)
+        && contains(card, app.pane_pointer(view, &pane, app.logical_pointer()))
+}
+
+/// The status pill: a tinted capsule with a dot and the word in the status colour (deepened on
+/// light finishes). Text plus dot, never colour alone. Returns the width used, 0 if it does not
+/// fit.
+pub(super) fn status_pill(
+    scene: &mut UiScene,
+    [x, y, w, h]: Rect,
+    status: Status,
+    colors: ChromeColors,
+) -> f32 {
+    let word = status.label();
+    let size = 10.5;
+    let width = (word.chars().count() as f32 * size * 0.56 + 26.0).min(132.0);
+    if width > w {
+        return 0.0;
+    }
+    let rect = [x + w - width, y + (h - 18.0) * 0.5, width, 18.0];
+    let base = colors.status_color(status);
+    let mut tint = base;
+    tint[3] = if colors.dark { 40 } else { 36 };
+    shape(scene, rect, 9.0, tint, NONE);
+    let (dx, dy) = (rect[0] + 10.0, rect[1] + 9.0);
+    if matches!(status, Status::Background(_)) {
+        // A hollow ring says "waiting" without colour.
+        shape(scene, [dx - 3.5, dy - 3.5, 7.0, 7.0], 3.5, NONE, base);
+    } else {
+        shape(scene, [dx - 3.0, dy - 3.0, 6.0, 6.0], 3.0, base, NONE);
+    }
+    let text = if colors.dark {
+        base
+    } else {
+        [base[0] / 5 * 4, base[1] / 5 * 4, base[2] / 5 * 4, 255]
+    };
+    label(
+        scene,
+        [rect[0] + 17.0, rect[1], width - 20.0, 18.0],
+        &word,
+        size,
+        text,
+        true,
+    );
+    width
+}
+
+/// Header text size and the process tile beside it (`docs/design/design-system.md` §3, §4).
+const HEADER_TITLE_SIZE: f32 = 12.5;
+const HEADER_PATH_SIZE: f32 = 12.0;
+const HEADER_TILE: f32 = 20.0;
+
 pub(super) fn header(
     scene: &mut UiScene,
     app: &App,
@@ -853,12 +898,16 @@ pub(super) fn header(
     let radius = (colors.metrics.pane_radius - border).max(0.0);
     let signals = appearance.signals;
     let shown_status = status.filter(|_| appearance.show_status);
-    scene.shape(UiShape {
-        rect: [x + border, y + border, w - 2.0 * border, h - border],
-        fill: colors.pane_header_fill(shown_status, signals),
-        radii: [radius, radius, 0.0, 0.0],
-        ..Default::default()
-    });
+    // The card is the surface: the header only takes a wash when the pane needs you or failed.
+    let fill = colors.pane_header_fill(shown_status, signals);
+    if fill != colors.pane_header {
+        scene.shape(UiShape {
+            rect: [x + border, y + border, w - 2.0 * border, h - border],
+            fill,
+            radii: [radius, radius, 0.0, 0.0],
+            ..Default::default()
+        });
+    }
     if signals != PaneSignals::Classic
         && matches!(shown_status, Some(Status::Working | Status::Running))
     {
@@ -882,93 +931,127 @@ pub(super) fn header(
     let zoomed = app.zoomed(&view.pane);
     let mut right = x + w - 8.0;
     let color = if focused { colors.accent } else { colors.muted };
+    let show_controls = controls_visible(app, view, pane.card);
     for (rect, control) in header_buttons(bounds) {
+        // The room is kept either way, so nothing moves when the controls appear.
         right = right.min(rect[0] - 4.0);
+        if !show_controls {
+            continue;
+        }
         if matches!(app.overlay, Overlay::None | Overlay::Work) && contains(rect, pointer) {
-            shape(scene, rect, colors.metrics.radius, colors.surface, NONE);
+            shape(
+                scene,
+                rect,
+                colors.metrics.radius + 3.0,
+                super::tokens::hover(colors.dark),
+                NONE,
+            );
         }
         icon(
             scene,
             [rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5],
             control.icon(zoomed),
-            color,
+            if contains(rect, pointer) {
+                colors.text
+            } else {
+                color
+            },
         );
     }
     let first_line = HEADER_HEIGHT.max(colors.metrics.text_size + 5.0).min(h);
-    let title_x = x + 29.0;
-    if right - x >= 26.0 {
-        icon(
+    let mid = y + first_line * 0.5;
+    let tile_x = x + 14.0;
+    let mut title_x = x + 14.0;
+    if right - x >= 40.0 && first_line >= HEADER_TILE + 4.0 {
+        super::process_tile::draw(
             scene,
-            [x + 16.0, y + HEADER_HEIGHT.min(h) * 0.5],
-            Icon::Terminal,
-            color,
+            [tile_x, mid - HEADER_TILE * 0.5],
+            HEADER_TILE,
+            process.filter(|_| appearance.show_process_icon),
+            None,
+            colors.canvas,
+            colors,
         );
+        title_x = tile_x + HEADER_TILE + 10.0;
     }
     let process = process
         .filter(|_| appearance.show_process)
         .filter(|process| !process.eq_ignore_ascii_case(title));
-    let status = status.filter(|_| appearance.show_status);
-    let title_size = colors.metrics.text_size;
-    let detail_size = title_size - 1.0;
+    let status = status
+        .filter(|_| appearance.show_status)
+        .filter(|status| *status != Status::Idle || process.is_some());
+    let title_width = (title.chars().count() as f32 * HEADER_TITLE_SIZE * 0.62 + 10.0)
+        .min((right - title_x).max(0.0) * 0.6);
+    scene.text(UiText {
+        rect: [title_x, y, title_width.max(0.0), first_line],
+        text: title.to_owned(),
+        color: if focused { colors.text } else { colors.muted },
+        size: HEADER_TITLE_SIZE,
+        weight: focused,
+        medium: !focused,
+        ellipsize_middle: true,
+        ..UiText::default()
+    });
+    let mut cursor = title_x + title_width + 8.0;
     if appearance.header == HeaderDensity::Minimal {
+        // The muted tilde path (its start elided so the folder stays visible), then the chip.
         let cwd = cwd.filter(|_| appearance.show_cwd);
-        let process = process.filter(|process| !process.eq_ignore_ascii_case(title));
-        let status = status.filter(|status| *status != Status::Idle || process.is_some());
-        let has_details = cwd.is_some() || process.is_some() || status.is_some();
-        let detail_x = if has_details && right - title_x >= 56.0 {
-            title_x
-                + (title.chars().count() as f32 * title_size * 0.55 + 10.0)
-                    .min((right - title_x) * 0.52)
-        } else {
-            right
-        };
-        label(
-            scene,
-            [title_x, y, detail_x - title_x, first_line],
-            title,
-            title_size,
-            colors.text,
-            true,
-        );
-        pane_detail(
-            scene,
-            [detail_x, y, right - detail_x, first_line],
-            cwd,
-            process,
-            status,
-            appearance,
-            colors,
-        );
+        let chip_room = status.map_or(0.0, |s| {
+            (s.label().chars().count() as f32 * 10.5 * 0.56 + 26.0).min(132.0) + 8.0
+        });
+        if let Some(cwd) = cwd {
+            let wanted = cwd.chars().count() as f32 * HEADER_PATH_SIZE * 0.56 + 4.0;
+            let room = (right - cursor - chip_room).max(0.0);
+            let width = wanted.min(room);
+            if width >= 24.0 {
+                scene.text(UiText {
+                    rect: [cursor, y, width, first_line],
+                    text: cwd.to_owned(),
+                    color: [colors.muted[0], colors.muted[1], colors.muted[2], 170],
+                    size: HEADER_PATH_SIZE,
+                    ellipsize_start: true,
+                    ..UiText::default()
+                });
+                cursor += width + 8.0;
+            }
+        }
+        if let Some(status) = status {
+            let room = (right - cursor).max(0.0);
+            let wanted = (chip_room - 8.0).min(room);
+            let used = status_pill(scene, [cursor, y, wanted, first_line], status, colors);
+            if used == 0.0 && room >= STATUS_RING {
+                status_mark(
+                    scene,
+                    [cursor, mid - STATUS_RING * 0.5, STATUS_RING, STATUS_RING],
+                    status,
+                    colors,
+                );
+            }
+        }
     } else {
-        label(
-            scene,
-            [title_x, y, right - title_x, first_line],
-            title,
-            title_size,
-            colors.text,
-            true,
-        );
+        let title_size = colors.metrics.text_size;
+        let detail_size = title_size - 1.0;
         let row_height = appearance.header_detail_height();
         let control_rows = PANE_CONTROL_COUNT.div_ceil(pane_control_columns(w));
         let mut detail_y = y + first_line + (control_rows - 1) as f32 * PANE_CONTROL_SIZE;
         let cwd = cwd.filter(|_| appearance.show_cwd);
-        let detail_x = title_x.min(x + 8.0 + w * 0.25);
+        let detail_x = tile_x.min(x + 8.0 + w * 0.25);
         let detail_width = x + w - 8.0 - detail_x;
         if appearance.header == HeaderDensity::Detailed && appearance.show_cwd {
             if let Some(cwd) = cwd {
-                label(
-                    scene,
-                    [
+                scene.text(UiText {
+                    rect: [
                         detail_x,
                         detail_y,
                         detail_width,
                         row_height.min(y + h - detail_y),
                     ],
-                    cwd,
-                    detail_size,
-                    colors.muted,
-                    false,
-                );
+                    text: cwd.to_owned(),
+                    color: colors.muted,
+                    size: detail_size,
+                    ellipsize_start: true,
+                    ..UiText::default()
+                });
             }
             detail_y += row_height;
         }
@@ -983,17 +1066,9 @@ pub(super) fn header(
             cwd.filter(|_| appearance.header == HeaderDensity::Compact),
             process,
             status,
-            appearance,
             colors,
         );
     }
-    shape(
-        scene,
-        [x + border, y + h - border, w - 2.0 * border, border],
-        0.0,
-        colors.border,
-        NONE,
-    );
 }
 
 pub(super) const STATUS_RING: f32 = 13.0;
@@ -1108,7 +1183,6 @@ fn pane_detail(
     cwd: Option<&str>,
     process: Option<&str>,
     status: Option<Status>,
-    appearance: super::appearance::Appearance,
     colors: ChromeColors,
 ) {
     let [mut x, y, w, h] = bounds;
@@ -1135,10 +1209,6 @@ fn pane_detail(
     }
     if let Some(status) = status.filter(|_| right - x >= 14.0 && h >= 9.0) {
         x += status_chip(scene, [x, y, right - x, h], status, detail_size, colors);
-    }
-    if appearance.show_process_icon && process.is_some() && h >= 12.0 && right - x >= 17.0 {
-        icon(scene, [x + 7.0, y + h * 0.5], Icon::Terminal, colors.muted);
-        x += 17.0;
     }
     let detail = match process {
         Some(text) => text,
@@ -1325,7 +1395,8 @@ mod tests {
             assert!(pane.content[1] > pane.header[1] + pane.header[3]);
             assert!(pane.content[1] + pane.content[3] <= pane.card[1] + pane.card[3]);
         }
-        assert_eq!(header_heights, [29.0, 44.0, 59.0]);
+        // 42 pt first line, 15 pt for each detail line.
+        assert_eq!(header_heights, [42.0, 57.0, 72.0]);
         appearance.show_header = false;
         let hidden = geometry
             .with_appearance(appearance)

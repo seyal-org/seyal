@@ -224,15 +224,16 @@ table or from the website's settings reference, or when a default differs.
 | `ui.tabs` | `"sidebar"` | config file | Where the active workspace's tabs are listed: in the sidebar, or as capsules in a tray in the title bar (`titlebar`). With `titlebar` the sidebar is not shown; tabs also move to the title bar whenever the sidebar is hidden or the window is too narrow for it. No row of tabs sits under the title bar in either case |
 | `ui.sidebar_mode` | `"panes"` | config file | Whether the sidebar lists the active tab's panes nested under it (`panes`) or only the tabs (`tabs`; `workspaces` is the older name for the same). Workspaces are in the title-bar dropdown, not the sidebar |
 | `ui.sidebar_width` | `41` | config file | Sidebar width in cells when expanded (about 256 pt). Double-click the sidebar's edge to return to this width |
-| `ui.sidebar_padding` | `7` | config file | Horizontal sidebar padding in logical points |
-| `ui.sidebar_spacing` | `7` | config file | Space between sidebar tab rows in logical points |
+| `ui.sidebar_padding` | `14` | config file | Horizontal sidebar padding in logical points |
+| `ui.sidebar_spacing` | `2` | config file | Space between sidebar tab rows in logical points |
 | `ui.right_panel` | `"auto"` | config file | The panel on the right: the focused pane's changed files and diff, or its folder; auto shows it while the pane has an agent or its repository has changes |
 | `ui.show_pane_header` | `true` | config file | Show the pane header and its controls |
 | `ui.show_pane_cwd` | `true` | config file | Show the working directory in pane details |
 | `ui.show_process` | `true` | config file | Show the active process name |
-| `ui.show_process_icon` | `true` | config file | Show a process tile on sidebar rows, the rail and title-bar tabs: a rounded square in a colour and one or two letters taken from the foreground program's name (the same name always gets the same colour; nothing is looked up in a list of tools). A pane with no known program gets a neutral terminal tile. Off shows the neutral tile everywhere |
+| `ui.show_process_icon` | `true` | config file | Show a process tile on sidebar rows, the rail, title-bar tabs and pane headers: a rounded glossy square with a white glyph (git, folder, build, test, logs, bench, agent, shell prompt and a few more) in a hue. The glyph and hue come from the process-icon manifest below. Off shows the neutral shell tile everywhere |
+| `ui.process_icons` | `""` | config file | Extra process-icon entries, separated by semicolons, in the form `glyph #RRGGBB program program…`. They come before the shipped list and win over it. Glyphs: `shell git build agent test logs folder bench node remote vm`; an unknown glyph draws the shell prompt |
 | `ui.show_pane_status` | `true` | config file | Show verified pane status |
-| `ui.pane_padding` | `10` | config file | Padding between pane edges and terminal text in logical points |
+| `ui.pane_padding` | `18` | config file | Padding between a pane's side edges and its terminal text in logical points. The bottom edge keeps 4 less (14 at the default), and under a header the text starts 4 below it |
 | `ui.pane_gap` | `10` | config file | Spacing between split panes, and half of it around the pane grid, in logical points |
 | `ui.border_width` | `1` | config file | Pane and navigator border width in logical points |
 | `ui.corner_radius` | `5` | config file | Selection and control corner radius in logical points |
@@ -350,3 +351,7 @@ The Settings window does not show these. Set them in the config file.
 | `timeline.pane_bytes` | `4194304` | not shown in the window | Most memory one pane's timeline may use in bytes, counting the last screen it holds (estimated) and its state segments; the oldest snapshots go first (needs consent: a person must change it) |
 | `timeline.snapshot_interval_secs` | `10` | not shown in the window | Fewest seconds between two interval snapshots of one pane (needs consent: a person must change it) |
 | `timeline.total_bytes` | `33554432` | not shown in the window | Most memory all timelines together may use in bytes, counted the same way; the oldest snapshots go first, then held screens, then old segments (each pane keeps one) (needs consent: a person must change it) |
+
+## Process icons
+
+The tile in front of a tab or pane says what runs in it. Which glyph and hue stand for which program is data, not code: the shipped default is `crates/seyal-term/src/process_icons.txt` (one entry per line: a glyph, a `#RRGGBB` colour, then bare program names in lower case), and `ui.process_icons` adds entries in the same form separated by `;`. Your entries are tried first. Shells (`sh bash zsh fish` and others) and any program no entry names get the shell-prompt glyph on a neutral tile. Example: `ui.process_icons = "git #ef6a3a jj; test #2fa36b mytests"`.

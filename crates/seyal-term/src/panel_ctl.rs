@@ -233,8 +233,8 @@ impl App {
         let cells = number(self, "ui.sidebar_width", SIDEBAR_DEFAULT_CELLS);
         self.panels.sidebar_width = sidebar_width(cells);
         self.panels.sidebar_metrics = super::panels::SidebarMetrics {
-            padding: number(self, "ui.sidebar_padding", 7.0),
-            spacing: number(self, "ui.sidebar_spacing", 7.0),
+            padding: number(self, "ui.sidebar_padding", 14.0),
+            spacing: number(self, "ui.sidebar_spacing", 2.0),
             text: self.appearance.metrics.sidebar_title_size(),
             rail: self.panels.rail,
         };
@@ -1035,7 +1035,7 @@ impl App {
                         Some(NavigatorRow::Tab(tab))
                             if tree == TreeDepth::Panes && !self.panels.rail =>
                         {
-                            if tab.pane_count > 0 && offset < super::panels::TAB_DISCLOSURE_END {
+                            if tab.pane_count > 1 && offset < super::panels::TAB_DISCLOSURE_END {
                                 self.toggle_tab_disclosure(i);
                             } else {
                                 self.click_tab_row(i);
@@ -1265,7 +1265,9 @@ impl App {
                 let expand = *named == NamedKey::ArrowRight;
                 match self.panels.navigator.get(index) {
                     Some(NavigatorRow::Tab(tab))
-                        if tab.expanded != expand && self.panels.tree_depth == TreeDepth::Panes =>
+                        if tab.pane_count > 1
+                            && tab.expanded != expand
+                            && self.panels.tree_depth == TreeDepth::Panes =>
                     {
                         self.toggle_tab_disclosure(index);
                     }

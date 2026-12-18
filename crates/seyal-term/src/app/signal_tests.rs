@@ -36,7 +36,7 @@ fn title_bar_tabs_are_capsules_in_a_tray_and_the_active_one_is_raised() {
                 && s.rect[0] + s.rect[2] > slots[2].0[0] + slots[2].0[2]
         })
         .expect("a tray behind the tabs");
-    assert!(tray.radii[0] >= tray.rect[3] * 0.5 - 0.01, "a pill");
+    assert_eq!(tray.radii[0], 15.0, "the design system's tray radius");
     assert!(
         !shapes
             .iter()

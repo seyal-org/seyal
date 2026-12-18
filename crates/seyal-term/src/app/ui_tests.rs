@@ -699,14 +699,15 @@ pub(super) fn app_with_tabs(count: usize) -> App {
 }
 
 #[test]
-fn the_top_bar_is_slim_and_the_grid_starts_right_under_it() {
-    const { assert!(scene::TITLE_HEIGHT <= 36.0) };
+fn the_title_bar_is_54_points_and_the_grid_starts_right_under_it() {
+    // The design system's title bar (`docs/design/design-system.md` §3).
+    assert_eq!(scene::TITLE_HEIGHT, 54.0);
     let mut app = app_with_tabs(2);
     app.panels.tabs_titlebar = false;
     let toolbar = Toolbar::new(&app, 1200.0);
     // Controls live in the bar: nothing opens a workspace list from it.
     assert!(
-        !(0..1200).any(|x| matches!(toolbar.hit([x as f32, 17.0]), Some(Tool::Sessions))),
+        !(0..1200).any(|x| matches!(toolbar.hit([x as f32, 27.0]), Some(Tool::Sessions))),
         "the workspace dropdown is gone"
     );
     let geometry = app.geometry();
@@ -828,11 +829,32 @@ pub(super) fn app_with_real_tabs(count: usize) -> (App, Vec<String>) {
     (app, tabs)
 }
 
+/// The tab's focused pane (its only one, for a tab that is not split).
 pub(super) fn pane_of_tab(app: &App, tab: &str) -> Option<String> {
-    active_workspace_tabs(&app.last_layout)
+    let tab = active_workspace_tabs(&app.last_layout)
         .iter()
-        .find(|t| t["id"] == tab)
-        .and_then(|t| t["root"]["pane"].as_str().map(str::to_owned))
+        .find(|t| t["id"] == tab)?
+        .clone();
+    let mut panes = Vec::new();
+    tabstrip::collect(&tab["root"], &mut panes);
+    tab["focus"]
+        .as_str()
+        .filter(|focus| panes.iter().any(|p| p == focus))
+        .map(str::to_owned)
+        .or_else(|| panes.first().cloned())
+}
+
+/// Splits every tab's pane in two, so each tab has panes to list under it.
+pub(super) fn split_tabs(app: &mut App, tabs: &[String]) {
+    for tab in tabs {
+        let pane = pane_of_tab(app, tab).expect("a pane");
+        app.call(
+            "pane.split",
+            json!({"pane":pane,"dir":"right","argv":["/bin/sh","-c","sleep 30"]}),
+        );
+        app.refresh_layout();
+    }
+    app.refresh_panels();
 }
 
 #[test]
@@ -841,18 +863,27 @@ fn new_workspaces_get_available_default_names_and_start_with_a_terminal() {
     app.snapshot_mode = true;
     app.new_workspace();
     assert!(app.overlay == Overlay::None);
-    assert_eq!(app.active_workspace_name(), "Workspace");
+    // Core generated an adjective-noun name; no prompt asked for one.
+    let first = app.active_workspace_name();
+    assert!(first.contains('-') && first != "Workspace", "{first}");
     assert_eq!(active_workspace_tabs(&app.last_layout).len(), 1);
     app.start_palette_action("workspace.create".into(), &json!({}), true);
-    assert_eq!(app.active_workspace_name(), "Workspace 2");
+    let second = app.active_workspace_name();
+    assert!(second.contains('-') && second != first, "{first} {second}");
     assert_eq!(active_workspace_tabs(&app.last_layout).len(), 1);
     assert!(app.pending_action.is_none());
+    // Create with a typed filter keeps the typed name.
+    app.run_workspace_target(workspaces::Target::Create("deploy".into()));
+    app.refresh_layout();
+    assert_eq!(app.active_workspace_name(), "deploy");
+    assert_eq!(active_workspace_tabs(&app.last_layout).len(), 1);
 }
 
 #[test]
 fn sidebar_lists_the_active_workspaces_tabs_and_reveals_a_pane_directly() {
     let (mut app, tabs) = app_with_real_tabs(2);
     app.viewport_size = (1200, 720);
+    split_tabs(&mut app, &tabs);
     let first = app.workspace.clone();
     let second = app.call("workspace.create", json!({"name":"W"}))["workspace"]
         .as_str()
@@ -865,8 +896,8 @@ fn sidebar_lists_the_active_workspaces_tabs_and_reveals_a_pane_directly() {
     app.action("workspace.activate", json!({"workspace":second}));
     assert_eq!(
         app.panels.navigator_len(),
-        2,
-        "one tab and its pane: the other workspace's tabs are not listed"
+        1,
+        "one single-pane tab, no pane rows: the other workspace's tabs are not listed"
     );
     app.action("workspace.activate", json!({"workspace":first}));
     let tab_rows = |app: &App| -> Vec<usize> {
@@ -877,7 +908,7 @@ fn sidebar_lists_the_active_workspaces_tabs_and_reveals_a_pane_directly() {
     assert_eq!(tab_rows(&app).len(), 2);
     assert_eq!(
         app.panels.navigator_len(),
-        3,
+        4,
         "two tabs, and the panes of the active one only"
     );
     let inactive_tab = tabs.iter().find(|t| **t != app.tab).unwrap().clone();
@@ -892,9 +923,12 @@ fn sidebar_lists_the_active_workspaces_tabs_and_reveals_a_pane_directly() {
         assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
     }
     assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowRight)));
-    assert_eq!(app.panels.navigator_len(), 4, "its pane is listed now");
+    assert_eq!(app.panels.navigator_len(), 6, "its panes are listed now");
     assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
-    let pane = pane_of_tab(&app, &inactive_tab).unwrap();
+    let panels::NavigatorRow::Pane(selected) = &app.panels.navigator[app.panels.sidebar_sel] else {
+        panic!("a pane row is selected");
+    };
+    let pane = selected.id.clone();
     app.action("pane.title", json!({"pane":pane,"title":"Build log"}));
     assert!(matches!(
         &app.panels.navigator[app.panels.sidebar_sel],
@@ -998,6 +1032,7 @@ fn workspace_context_menu_targets_an_inactive_workspace_with_the_same_name() {
 fn pane_context_menu_renames_the_clicked_pane_without_switching_workspaces() {
     let (mut app, tabs) = app_with_real_tabs(2);
     app.viewport_size = (1200, 720);
+    split_tabs(&mut app, &tabs);
     app.action("tab.activate", json!({"tab":tabs[0]}));
     app.action(
         "workspace.collapse",
@@ -1509,4 +1544,70 @@ fn reloading_and_replacing_the_pending_list_still_shows_approvals_when_the_store
     assert!(!app.pending_requests.is_empty());
     app.reload_pending(false);
     assert!(app.eligible_request().is_some());
+}
+
+/// The control rectangles of a pane header that have something drawn in them.
+fn drawn_controls(app: &App, view: &PaneView) -> usize {
+    let colors = app.chrome_colors();
+    let header = app.geometry().pane(view.rect).header;
+    let mut scene = gpu::UiScene::default();
+    chrome::header(
+        &mut scene,
+        app,
+        view,
+        header,
+        chrome::HeaderText {
+            title: "shell",
+            ..Default::default()
+        },
+        colors,
+    );
+    let shapes = scene.shapes();
+    chrome::header_buttons(header)
+        .filter(|([x, y, w, h], _)| {
+            shapes.iter().any(|s| {
+                s.rect[0] >= *x - 1.0
+                    && s.rect[1] >= *y - 1.0
+                    && s.rect[0] + s.rect[2] <= x + w + 1.0
+                    && s.rect[1] + s.rect[3] <= y + h + 1.0
+            })
+        })
+        .count()
+}
+
+#[test]
+fn header_controls_are_drawn_only_on_the_focused_and_the_hovered_pane() {
+    let mut app = app_with_tabs(1);
+    app.views = vec![
+        PaneView {
+            pane: "p0".into(),
+            session: "s0".into(),
+            rect: [0.0, 0.0, 0.5, 1.0],
+        },
+        PaneView {
+            pane: "p1".into(),
+            session: "s1".into(),
+            rect: [0.5, 0.0, 0.5, 1.0],
+        },
+    ];
+    app.viewport_size = (1200, 720);
+    app.scale = 1.0;
+    app.focused = "p0".into();
+    // The pointer is over the title bar: only the focused pane shows its controls.
+    app.pointer = (600.0, 10.0);
+    assert_eq!(drawn_controls(&app, &app.views[0].clone()), 4);
+    assert_eq!(drawn_controls(&app, &app.views[1].clone()), 0);
+    // Hovering the other pane shows its controls too; the focused one keeps them.
+    let second = app.geometry().pane(app.views[1].rect).card;
+    app.pointer = (
+        f64::from(second[0] + second[2] * 0.5),
+        f64::from(second[1] + second[3] * 0.5),
+    );
+    assert_eq!(drawn_controls(&app, &app.views[1].clone()), 4);
+    assert_eq!(drawn_controls(&app, &app.views[0].clone()), 4);
+    // Hidden or not, every pane keeps its four hit targets.
+    for view in &app.views {
+        let header = app.geometry().pane(view.rect).header;
+        assert_eq!(chrome::header_buttons(header).count(), 4);
+    }
 }

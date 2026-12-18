@@ -46,9 +46,9 @@ version = 1
 # Whether the sidebar lists the active tab's panes under it (panes), or only the tabs (tabs or workspaces) (one of workspaces, tabs, panes)
 # sidebar_mode = "panes"
 # Horizontal sidebar padding in logical points (whole number 0 to 24)
-# sidebar_padding = 7
+# sidebar_padding = 14
 # Space between sidebar rows in logical points (whole number 0 to 20)
-# sidebar_spacing = 7
+# sidebar_spacing = 2
 # Text size of interface text (sidebar, tabs, popovers) in points (whole number 8 to 32)
 # text_size = 12
 # Application appearance independently of the terminal palette (one of system, light, dark)
@@ -81,6 +81,8 @@ version = 1
 # show_process = true
 # Show a process tile (a coloured monogram of the foreground program) on sidebar rows and the rail (true or false)
 # show_process_icon = true
+# Extra process-tile entries, separated by semicolons: a glyph (shell, git, build, agent, test, logs, folder, bench, node, remote or vm), a #RRGGBB colour and the program names it stands for, for example "git #ef6a3a jj; test #2fa36b mytests". They come before the shipped list; a program in no entry gets the shell glyph (text)
+# process_icons = ""
 # Show verified pane status (true or false)
 # show_pane_status = true
 # Pane state signals: classic shows only the header status, quiet also marks panes that need you or failed, full adds a ring and motion while the window is visible and focused (one of classic, quiet, full)
@@ -89,8 +91,8 @@ version = 1
 # status_item = true
 # Pop-up notices: important shows only errors and questions that need a person, all also shows short confirmations, off shows none and keeps everything in the notification centre with a count (one of all, important, off)
 # toasts = "important"
-# Padding between pane edges and terminal text in logical points (whole number 0 to 24)
-# pane_padding = 10
+# Padding between a pane's side edges and its terminal text in logical points; the bottom edge keeps 4 less, and under a header the text starts 4 below it (whole number 0 to 24)
+# pane_padding = 18
 # Spacing between split panes, and half of it around the pane grid, in logical points (whole number 0 to 16)
 # pane_gap = 10
 # Margin between the pane grid and the window's side edges in logical points, so rounded window corners do not clip a pane on macOS (0 turns it off; full screen has none) (whole number 0 to 16)

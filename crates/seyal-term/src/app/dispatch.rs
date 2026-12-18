@@ -482,6 +482,12 @@ mod tests {
                 json!({"workspace":workspace["workspace"],"argv":["/bin/cat"]}),
             )
             .unwrap();
+        // A second pane, so the tab lists its panes in the sidebar.
+        rt.call(
+            "pane.split",
+            json!({"pane":old["pane"],"dir":"right","argv":["/bin/cat"]}),
+        )
+        .unwrap();
         let mut app = App::with_runtime(None, rt.clone());
         app.refresh_layout();
         let pane = old["pane"].as_str().unwrap().to_owned();

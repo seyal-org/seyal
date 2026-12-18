@@ -69,6 +69,8 @@ pub(crate) struct UiText {
     pub must_fit: bool,
     /// Elide the middle when the text is too wide, so a distinguishing suffix stays visible.
     pub ellipsize_middle: bool,
+    /// Elide the start when the text is too wide, so the end (a path's leaf) stays visible.
+    pub ellipsize_start: bool,
     /// Draw only the part of each glyph inside this rectangle (a scrolling area's edge). The
     /// layout still uses `rect`, so clipping never moves or rewraps the text.
     pub clip: Option<UiRect>,
@@ -500,6 +502,7 @@ impl Raster<'_> {
             width_bits: width.to_bits(),
             weight: ui_weight(text).0,
             ellipsize_middle: text.ellipsize_middle,
+            ellipsize_start: text.ellipsize_start,
         };
         // Shaping depends only on the key (the face is fixed per renderer), so a rebuild with
         // unchanged text reuses it. Caret text changes on every keystroke and long lines are
@@ -631,6 +634,7 @@ struct ShapeKey {
     width_bits: u32,
     weight: u16,
     ellipsize_middle: bool,
+    ellipsize_start: bool,
 }
 
 struct ShapedText {
@@ -675,6 +679,8 @@ fn shape_line(
         let limit = EllipsizeHeightLimit::Lines(1);
         buffer.set_ellipsize(if key.ellipsize_middle {
             Ellipsize::Middle(limit)
+        } else if key.ellipsize_start {
+            Ellipsize::Start(limit)
         } else {
             Ellipsize::End(limit)
         });
@@ -1088,6 +1094,7 @@ mod shape_cache {
                 Weight::NORMAL.0
             },
             ellipsize_middle: middle,
+            ellipsize_start: false,
         }
     }
 

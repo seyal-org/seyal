@@ -5,7 +5,11 @@ use serde_json::json;
 fn tab_rows_are_taller_than_the_pane_rows_nested_under_them() {
     let rect = [0.0, 0.0, 256.0, 600.0];
     let owner = |index: usize| (index > 0 && index < 3).then_some(0);
-    let layout = sidebar_layout_with(rect, 4, 0, false, SidebarMetrics::default(), &owner);
+    let metrics = SidebarMetrics {
+        spacing: 7.0,
+        ..SidebarMetrics::default()
+    };
+    let layout = sidebar_layout_with(rect, 4, 0, false, metrics, &owner);
     let heights: Vec<f32> = layout.rows.iter().map(|(rect, _)| rect[3]).collect();
     assert_eq!(heights.len(), 4);
     assert!(heights[0] > heights[1] && heights[1] == heights[2] && heights[3] == heights[0]);
@@ -16,7 +20,7 @@ fn tab_rows_are_taller_than_the_pane_rows_nested_under_them() {
 }
 
 #[test]
-fn the_rail_stacks_one_item_per_tab_under_a_centred_add_button() {
+fn the_rail_stacks_one_item_per_tab_and_ends_with_a_centred_add_button() {
     let rect = [0.0, 0.0, RAIL_WIDTH, 400.0];
     let metrics = SidebarMetrics {
         rail: true,
@@ -29,9 +33,21 @@ fn the_rail_stacks_one_item_per_tab_under_a_centred_add_button() {
         assert!(row[0] >= 0.0 && row[0] + row[2] <= RAIL_WIDTH);
         assert_eq!(row[3], sidebar_layout::RAIL_ITEM);
     }
+    // The "+" ends the list: centred under the last item, not above the first.
     let add = layout.add;
     assert!((add[0] + add[2] * 0.5 - RAIL_WIDTH * 0.5).abs() < 0.01);
-    assert!(layout.rows[0].0[1] >= add[1] + add[3]);
+    let last = layout.rows[3].0;
+    assert!(
+        add[1] >= last[1] + last[3],
+        "the add button is below the last item"
+    );
+    assert!(layout.rows[0].0[1] < add[1]);
+    assert!(
+        layout
+            .rows
+            .windows(2)
+            .all(|pair| pair[0].0[1] < pair[1].0[1])
+    );
 }
 
 #[test]
@@ -154,11 +170,12 @@ fn bell_rows_sit_inside_the_dropdown() {
 
 #[test]
 fn home_rows_use_a_readable_label_and_keep_custom_pane_names() {
-    let mut layout = json!({"model":{"panes":[{"id":"p1","title":"~","cwd":"~"}],
-        "workspaces":[{"id":"w1","name":"Personal","cwd":"~/","tabs":[{"id":"t1","root":{"pane":"p1"}}]}]
+    let split = json!({"type":"split","a":{"pane":"p1"},"b":{"pane":"p2"}});
+    let mut layout = json!({"model":{"panes":[{"id":"p1","title":"~","cwd":"~"},{"id":"p2","cwd":"~"}],
+        "workspaces":[{"id":"w1","name":"Personal","cwd":"~/","tabs":[{"id":"t1","root":split}]}]
     }});
     let rows = navigator_rows(&layout, &[], TreeDepth::Panes, &mut Default::default());
-    assert!(matches!(&rows[0], NavigatorRow::Tab(t) if t.directory.as_deref() == Some("Home")));
+    assert!(matches!(&rows[0], NavigatorRow::Tab(t) if t.directory.as_deref() == Some("~")));
     assert!(matches!(&rows[1], NavigatorRow::Pane(p) if p.title == "Home"));
     layout["model"]["panes"][0]["title_override"] = json!("Notes");
     assert!(
@@ -169,7 +186,7 @@ fn home_rows_use_a_readable_label_and_keep_custom_pane_names() {
     layout["model"]["workspaces"][0]["cwd"] = json!("/tmp/~");
     let rows = navigator_rows(&layout, &[], TreeDepth::Panes, &mut Default::default());
     assert!(matches!(&rows[0], NavigatorRow::Tab(t) if t.directory.as_deref() == Some("/tmp/~")));
-    assert!(matches!(&rows[1], NavigatorRow::Pane(p) if p.title == "/tmp/~"));
+    assert!(matches!(&rows[1], NavigatorRow::Pane(p) if p.title == "~"));
 }
 
 #[test]
@@ -813,16 +830,126 @@ fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
     };
     let words = text_of(&tab(Some("node"), Some(Status::AwaitingInput)));
     assert!(
-        words.contains(&"No".to_owned()),
-        "monogram of node: {words:?}"
+        !words.contains(&"No".to_owned()),
+        "a glyph, not the program's letters: {words:?}"
     );
     assert!(words.contains(&"api".to_owned()));
     assert!(words.iter().any(|t| t.contains("Needs input")), "{words:?}");
-    assert!(words.iter().any(|t| t.contains("~/api")), "{words:?}");
+    assert!(words.iter().any(|t| t == "~/api \u{b7} node"), "{words:?}");
     let unknown = text_of(&tab(None, None));
     assert!(
-        unknown.contains(&">_".to_owned()),
-        "neutral tile: {unknown:?}"
+        !unknown.iter().any(|t| t == ">_"),
+        "no text monogram on the neutral tile: {unknown:?}"
+    );
+}
+
+#[test]
+fn the_tab_subtitle_is_the_tilde_path_elided_from_the_start_then_the_program() {
+    use crate::app::appearance::Appearance;
+    let colors = Appearance::default().colors(false, false);
+    let appearance = Appearance::default();
+    let tab = navigator::TabRow {
+        id: "t".into(),
+        workspace: "w".into(),
+        title: "build".into(),
+        active: false,
+        expanded: false,
+        pane_count: 1,
+        status: None,
+        persistent_disclosure: false,
+        directory: Some("~/code/a/very/deep/path/seyal".into()),
+        process: Some("/usr/bin/cargo".into()),
+    };
+    assert_eq!(
+        draw::tab_subtitle(&tab, &appearance).as_deref(),
+        Some("~/code/a/very/deep/path/seyal \u{b7} cargo")
+    );
+    let mut scene = UiScene::default();
+    draw::draw_tab_row(
+        &mut scene,
+        [0.0, 0.0, 180.0, 46.0],
+        &tab,
+        false,
+        &PanelsState::new(),
+        [-1.0, -1.0],
+        colors,
+        &appearance,
+    );
+    let subtitle = scene
+        .texts()
+        .into_iter()
+        .find(|t| t.text.contains("seyal"))
+        .expect("a subtitle");
+    assert!(subtitle.ellipsize_start && !subtitle.ellipsize_middle);
+}
+
+fn chevron_dots(tab: &navigator::TabRow, others: Vec<NavigatorRow>) -> usize {
+    use crate::app::appearance::Appearance;
+    let colors = Appearance::default().colors(false, false);
+    let appearance = Appearance::default();
+    let mut state = PanelsState::new();
+    state.navigator = others;
+    let mut scene = UiScene::default();
+    draw::draw_tab_row(
+        &mut scene,
+        [0.0, 0.0, 256.0, 46.0],
+        tab,
+        false,
+        &state,
+        [-1.0, -1.0],
+        colors,
+        &appearance,
+    );
+    // The disclosure chevron is a chain of tiny dots at the row's leading edge.
+    scene
+        .shapes()
+        .iter()
+        .filter(|s| s.rect[2] <= 2.0 && s.rect[0] < 15.0)
+        .count()
+}
+
+#[test]
+fn only_a_tab_with_several_panes_has_a_disclosure_chevron() {
+    let tab = |panes| navigator::TabRow {
+        id: "t".into(),
+        workspace: "w".into(),
+        title: "dev".into(),
+        active: false,
+        expanded: false,
+        pane_count: panes,
+        status: None,
+        persistent_disclosure: false,
+        directory: None,
+        process: None,
+    };
+    assert_eq!(chevron_dots(&tab(1), vec![]), 0, "one pane: no chevron");
+    assert!(chevron_dots(&tab(2), vec![]) > 0, "two panes: a chevron");
+}
+
+#[test]
+fn a_tab_with_one_pane_lists_no_pane_rows_and_a_tab_with_two_lists_both() {
+    let layout = json!({"model":{"panes":[
+            {"id":"p1","cwd":"/tmp/a"},{"id":"p2","cwd":"/tmp/b"},{"id":"p3","cwd":"/tmp/c"}],
+        "active_workspace":0,
+        "workspaces":[{"id":"w1","name":"W","active_tab":0,"tabs":[
+            {"id":"t1","name":"solo","root":{"pane":"p1"},"focus":"p1"},
+            {"id":"t2","name":"pair","root":{"type":"split","a":{"pane":"p2"},"b":{"pane":"p3"}},"focus":"p2"}]}]
+    }});
+    // Even when every tab is asked to open, only the tab with several panes nests anything.
+    let mut disclosure =
+        std::collections::HashMap::from([("t1".to_owned(), true), ("t2".to_owned(), true)]);
+    let rows = navigator_rows(&layout, &[], TreeDepth::Panes, &mut disclosure);
+    let kinds: Vec<_> = rows
+        .iter()
+        .map(|row| match row {
+            NavigatorRow::Tab(t) => format!("tab {} {}", t.id, t.expanded),
+            NavigatorRow::Pane(p) => format!("pane {}", p.id),
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        ["tab t1 false", "tab t2 true", "pane p2", "pane p3"],
+        "{kinds:?}"
     );
 }
 

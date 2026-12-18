@@ -104,7 +104,7 @@ fn every_interactive_accessibility_node_has_a_role_and_a_text_name_and_state_is_
         AccessiblePane {
             id: "pane-1".into(),
             screen: Arc::new(screen.clone()),
-            header: [10.0, 20.0, 350.0, 29.0],
+            header: [10.0, 20.0, 350.0, 42.0],
             zoomed: true,
             title: "Shell".into(),
             tab: "Terminal".into(),
@@ -113,7 +113,7 @@ fn every_interactive_accessibility_node_has_a_role_and_a_text_name_and_state_is_
         AccessiblePane {
             id: "pane-2".into(),
             screen: Arc::new(screen),
-            header: [400.0, 20.0, 350.0, 29.0],
+            header: [400.0, 20.0, 350.0, 42.0],
             zoomed: false,
             title: "Shell".into(),
             tab: "Terminal".into(),

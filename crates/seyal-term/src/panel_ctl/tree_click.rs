@@ -51,10 +51,15 @@ impl App {
             return;
         };
         let (id, was_active, expanded) = (tab.id.clone(), tab.active, tab.expanded);
+        let nests = tab.pane_count > 1;
         let repeat = self.repeated_row_click(&id);
         self.activate_sidebar_row(index);
         self.panels.focus = None;
-        if repeat || self.panels.tree_depth != TreeDepth::Panes || (!was_active && expanded) {
+        if repeat
+            || !nests
+            || self.panels.tree_depth != TreeDepth::Panes
+            || (!was_active && expanded)
+        {
             return;
         }
         let index = self

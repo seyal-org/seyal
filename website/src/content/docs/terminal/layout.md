@@ -24,7 +24,7 @@ Right-click a workspace, tab, or pane to rename it. The default shortcuts for th
 
 ## Place the tabs (Not in release 2026.12.16)
 
-**Not in release 2026.12.16.** The development branch changes where tabs live. The sidebar lists the tabs of the active workspace under a **Tabs** header. Each row has a coloured tile with the initials of the program running in the tab, the tab name, `folder · program`, and the agent state in words when Seyal has verified one. The tab you are in is raised, and its panes are nested under it. Click **+** in the header for a new tab. Workspaces are in the dropdown at the left of the title bar; right-click a workspace there to rename, recolour, or close it.
+**Not in release 2026.12.16.** The development branch changes where tabs live. The sidebar lists the tabs of the active workspace under a **Tabs** header. Each row has a coloured tile with a glyph for the program running in the tab, the tab name, `path · program`, and the agent state in words when Seyal has verified one. The tab you are in is raised. A tab with several panes lists them nested under it; a tab with one pane has nothing to expand. Click **+** in the header for a new tab. Workspaces are in the dropdown at the left of the title bar; right-click a workspace there to rename, recolour, or close it.
 
 Choose **Tabs: In the Title Bar** in the action palette to put the tabs in the title bar as a row of capsules instead (setting `ui.tabs`). The tabs are there too when the sidebar is hidden or the window is narrower than 700 px. Drag a capsule to reorder tabs. In every placement the panes start right under the title bar.
 

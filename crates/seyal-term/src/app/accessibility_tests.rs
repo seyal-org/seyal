@@ -5,7 +5,7 @@ fn accessible_test_pane(screen: Screen) -> AccessiblePane {
     AccessiblePane {
         id: "pane-1".into(),
         screen: Arc::new(screen),
-        header: [10.0, 20.0, 350.0, 29.0],
+        header: [10.0, 20.0, 350.0, 42.0],
         zoomed: false,
         title: "Shell".into(),
         tab: "Terminal".into(),
@@ -401,8 +401,8 @@ fn safe_text_returns_plain_text_unchanged_and_bounds_the_work_for_huge_input() {
 #[test]
 fn navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
     let mut state = panels::PanelsState::new();
-    let mut layout = json!({"model":{"active_workspace":0,"panes":[{"id":"p1"}],"workspaces":[
-        {"id":"w1","name":"Build","tabs":[{"id":"t1","name":"Build jobs","root":{"pane":"p1"}}]},
+    let mut layout = json!({"model":{"active_workspace":0,"panes":[{"id":"p1"},{"id":"p2"}],"workspaces":[
+        {"id":"w1","name":"Build","tabs":[{"id":"t1","name":"Build jobs","root":{"type":"split","a":{"pane":"p1"},"b":{"pane":"p2"}}}]},
         {"id":"w2","name":"Deploy","tabs":[{"id":"t2","name":"Deployment"}]}
     ]}});
     state.navigator = panels::navigator_rows(
@@ -422,7 +422,7 @@ fn navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
     let tab_node = NodeId(
         nav.rows
             .iter()
-            .find(|(_, text, _)| text == "Tab Build jobs, expanded, 1 panes")
+            .find(|(_, text, _)| text == "Tab Build jobs, expanded, 2 panes")
             .unwrap()
             .0,
     );
@@ -476,7 +476,7 @@ fn navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
     );
     let nav = ids.navigation_panel(&state, Appearance::default());
     assert!(nav.rows.iter().any(|(id, text, selected)| *id == tab_node.0
-        && text == "Tab Build jobs, collapsed, 1 panes"
+        && text == "Tab Build jobs, collapsed, 2 panes"
         && *selected));
     assert_eq!(ids.navigation_target(nav_pane_node), None);
 
@@ -492,7 +492,7 @@ fn navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
     assert!(
         nav.rows
             .iter()
-            .any(|(_, text, selected)| text == "Tab Deployment, expanded, 0 panes" && *selected)
+            .any(|(_, text, selected)| text == "Tab Deployment" && *selected)
     );
     assert_eq!(ids.navigation_target(tab_node), None);
 }
@@ -518,7 +518,7 @@ fn a_tab_row_names_its_program_and_status_in_words() {
     assert!(
         nav.rows
             .iter()
-            .any(|(_, text, _)| text == "Tab Jobs, collapsed, 1 panes, claude, Needs input"),
+            .any(|(_, text, _)| text == "Tab Jobs, claude, Needs input"),
         "{:?}",
         nav.rows
     );
@@ -529,7 +529,7 @@ fn a_tab_row_names_its_program_and_status_in_words() {
     assert!(
         nav.rows
             .iter()
-            .any(|(_, text, _)| text == "Tab Jobs, collapsed, 1 panes, claude")
+            .any(|(_, text, _)| text == "Tab Jobs, claude")
     );
 }
 

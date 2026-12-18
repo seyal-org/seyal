@@ -91,12 +91,12 @@ fn every_pane_header_shows_its_title_in_a_crowded_grid() {
         return;
     };
     // With eight columns and no sidebar, each pane card is about 150 points wide. Check title
-    // pixels between the always-visible terminal icon and the controls on the first row, which
-    // sits right under the title bar.
-    let lit = lit_pixels(&img, 190, 36, 44, 84, 64);
+    // pixels between the process tile and the (hover-only) controls on the first row, which
+    // sits right under the 54 point title bar.
+    let lit = lit_pixels(&img, 100, 50, 70, 84, 90);
     assert!(lit > 20, "the header title is missing: {lit} light pixels");
     // The focused (last) card shows the long title truncated inside its own header.
-    let lit = lit_pixels(&img, 190, 1148, 44, 1196, 64);
+    let lit = lit_pixels(&img, 190, 1160, 70, 1196, 90);
     assert!(lit > 20, "the long title is missing: {lit} light pixels");
 }
 
@@ -110,11 +110,11 @@ fn a_scrolled_sidebar_keeps_its_heading_above_the_rows() {
         return;
     };
     assert!(
-        lit_pixels(&img, 150, 12, 37, 112, 65) > 20,
+        lit_pixels(&img, 150, 20, 60, 100, 85) > 20,
         "heading missing"
     );
     assert!(
-        lit_pixels(&img, 150, 24, 86, 150, 155) > 20,
+        lit_pixels(&img, 150, 70, 96, 150, 130) > 20,
         "tree rows are missing below the heading"
     );
 }

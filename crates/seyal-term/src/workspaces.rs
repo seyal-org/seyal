@@ -94,10 +94,10 @@ fn text_width(text: &str, size: f32) -> f32 {
     text.chars().count() as f32 * size * 0.56
 }
 
-const BUTTON_HEIGHT: f32 = 30.0;
-const ORB: f32 = 18.0;
-const NAME_SIZE: f32 = 12.5;
-const HOST_SIZE: f32 = 10.0;
+const BUTTON_HEIGHT: f32 = 40.0;
+const ORB: f32 = 22.0;
+const NAME_SIZE: f32 = 13.0;
+const HOST_SIZE: f32 = 11.0;
 const PIP: f32 = 16.0;
 
 /// The button's rect at `x`, sized to the workspace name within `max_width`.

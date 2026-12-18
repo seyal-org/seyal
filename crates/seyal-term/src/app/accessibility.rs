@@ -913,12 +913,16 @@ impl AccessibilityIds {
         for row in &state.navigator {
             let (target, text, active) = match row {
                 panels::NavigatorRow::Tab(tab) => {
-                    let state = if tab.expanded {
-                        "expanded"
+                    let mut name = if tab.pane_count > 1 {
+                        let state = if tab.expanded {
+                            "expanded"
+                        } else {
+                            "collapsed"
+                        };
+                        format!("Tab {}, {state}, {} panes", tab.title, tab.pane_count)
                     } else {
-                        "collapsed"
+                        format!("Tab {}", tab.title)
                     };
-                    let mut name = format!("Tab {}, {state}, {} panes", tab.title, tab.pane_count);
                     if appearance.show_process
                         && let Some(process) = &tab.process
                     {

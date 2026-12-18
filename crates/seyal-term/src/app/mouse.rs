@@ -196,14 +196,7 @@ impl App {
             Tool::Panel => self.toggle_panel("right"),
             Tool::Attention if self.overlay == Overlay::Bell => self.set_overlay(Overlay::None),
             Tool::Attention => self.show_notifications(),
-            Tool::Palette | Tool::Connections => {
-                let prefix = if matches!(tool, Tool::Connections) {
-                    "host."
-                } else {
-                    ""
-                };
-                self.open_palette_list(prefix);
-            }
+            Tool::Palette => self.open_palette_list(""),
             Tool::NewTab => self.new_tab(),
             Tool::TabClose(id) => self.confirm_action("tab.close", "tab", id),
             Tool::Tab(id) => {

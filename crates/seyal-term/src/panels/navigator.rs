@@ -15,7 +15,7 @@ pub(in crate::app) struct TabRow {
     pub pane_count: usize,
     pub status: Option<Status>,
     pub persistent_disclosure: bool,
-    /// The folder of the tab's focused pane, as the pane rows show it.
+    /// The tilde-abbreviated path of the tab's focused pane.
     pub directory: Option<String>,
     /// The foreground program of the tab's focused pane.
     pub process: Option<String>,
@@ -127,13 +127,8 @@ pub(in crate::app) fn navigator_rows(
             .and_then(|row| row.cwd.as_deref())
             .or_else(|| layout_panes.get(id)?.get("cwd")?.as_str())
     };
-    let folder_title = |path: &str| {
-        if tabstrip::is_home_path(path) {
-            "Home".to_owned()
-        } else {
-            plain(&crate::app::display_cwd(path), 256)
-        }
-    };
+    // A pane row is named by its folder alone; the tab row shows the whole path.
+    let leaf_title = |path: &str| plain(&tabstrip::cwd_name(path), 256);
     for (index, tab) in tabs.iter().enumerate() {
         let Some(tab_id) = tab["id"].as_str() else {
             continue;
@@ -149,9 +144,11 @@ pub(in crate::app) fn navigator_rows(
             disclosed
         };
         let selected = index == active_tab;
-        let tab_expanded = depth == TreeDepth::Panes && disclosed.unwrap_or(selected);
         let mut ids = Vec::new();
         tabstrip::collect(&tab["root"], &mut ids);
+        // A tab with one pane has nothing to nest: no tree, no disclosure.
+        let tab_expanded =
+            depth == TreeDepth::Panes && ids.len() > 1 && disclosed.unwrap_or(selected);
         let status = ids
             .iter()
             .filter_map(|id| live.get(id.as_str())?.agent_status())
@@ -169,7 +166,7 @@ pub(in crate::app) fn navigator_rows(
             pane_count: ids.len(),
             status,
             persistent_disclosure,
-            directory: lead.and_then(directory).map(folder_title),
+            directory: lead.and_then(directory).map(tabstrip::tilde_path),
             process: lead.and_then(|id| live.get(id)?.process.clone()),
         }));
         if !tab_expanded {
@@ -184,7 +181,7 @@ pub(in crate::app) fn navigator_rows(
             let custom = opt(&pane["title_override"], 120);
             let has_custom_title = custom.is_some();
             let title = custom
-                .or_else(|| cwd.map(folder_title))
+                .or_else(|| cwd.map(leaf_title))
                 .unwrap_or_else(|| "Terminal".into());
             let focused = selected && tab["focus"] == id;
             out.push(NavigatorRow::Pane(TerminalRow {
