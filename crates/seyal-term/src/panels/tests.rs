@@ -629,11 +629,11 @@ fn chevron_dots(tab: &navigator::TabRow, others: Vec<NavigatorRow>) -> usize {
         colors,
         &appearance,
     );
-    // The disclosure chevron is a chain of tiny dots at the row's leading edge.
+    // The disclosure chevron is two round-capped strokes at the row's leading edge.
     scene
         .shapes()
         .iter()
-        .filter(|s| s.rect[2] <= 2.0 && s.rect[0] < 15.0)
+        .filter(|s| s.segment.is_some() && s.rect[0] < 15.0)
         .count()
 }
 
