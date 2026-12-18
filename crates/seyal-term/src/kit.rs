@@ -690,7 +690,16 @@ pub(super) fn pill_button(
     let start = drawn[0] + (drawn[2] - (text_w + cap_w)).max(0.0) * 0.5;
     label(
         scene,
-        [start, drawn[1], text_w.min(drawn[2]), drawn[3]],
+        // The width estimate is a little short of the face: leave the button's padding so the
+        // label is never cut to an ellipsis.
+        [
+            start,
+            drawn[1],
+            (drawn[0] + drawn[2] - start - 4.0)
+                .max(0.0)
+                .max(text_w.min(drawn[2])),
+            drawn[3],
+        ],
         text,
         size,
         ink,
