@@ -44,7 +44,10 @@ fn click_at(app: &mut App, point: Point) {
 
 fn window() -> App {
     let sock = serve_for_window_tests(Runtime::new());
-    window_on(&sock)
+    let mut app = window_on(&sock);
+    // These tests are about where the pointer lands, not about the settling transition.
+    app.animations = false;
+    app
 }
 
 /// Splits the focused pane to the right and returns (left, right) pane ids.
@@ -1027,4 +1030,27 @@ fn a_gesture_never_leaves_a_partial_row_for_the_next_one() {
     let line = MouseScrollDelta::LineDelta(0.0, -0.5);
     assert_eq!(wheel.accumulate(&terminal, none, line, MOVED, 20.0), 0);
     assert_eq!(wheel.accumulate(&terminal, none, line, MOVED, 20.0), 1);
+}
+
+#[test]
+fn a_split_and_a_close_animate_while_the_grid_uses_the_final_rects() {
+    let mut app = window();
+    app.animations = true;
+    app.os_reduced_motion = false;
+    app.os_high_contrast = false;
+    let (left, right) = two_panes(&mut app);
+    let (_, from) = app
+        .transition
+        .as_ref()
+        .expect("a split starts a transition");
+    // The entering pane starts as a sliver; the views already hold the settled rects.
+    let settled = view(&app, &right).rect;
+    assert!(from[&right][2] < settled[2] * 0.2);
+    assert!(app.active_transition());
+    app.transition = None;
+    app.call("pane.close", json!({"pane": right, "confirm": true}));
+    app.refresh_layout();
+    assert!(app.transition.is_some());
+    assert_eq!(app.closing_panes.len(), 1);
+    assert_eq!(view(&app, &left).rect, [0.0, 0.0, 1.0, 1.0]);
 }

@@ -54,6 +54,27 @@ impl App {
                 rect_transform(pane.card, from, self.scale, self.scale)
             })
     }
+    /// The empty cards of panes that just closed, shrinking toward the neighbour that takes
+    /// their space while fading out. Underneath the surviving panes, which grow over them.
+    fn draw_closing_panes(&self, scene: &mut UiScene, geometry: &Geometry, colors: ChromeColors) {
+        if self.transition.is_none() || self.closing_panes.is_empty() {
+            return;
+        }
+        let progress = self.pane_progress(Instant::now());
+        if progress >= 1.0 {
+            return;
+        }
+        let fade = |mut color: [u8; 4]| {
+            color[3] = (f32::from(color[3]) * (1.0 - progress)).round() as u8;
+            color
+        };
+        let body = chrome::rgb(self.current_theme.background);
+        for &(from, to) in &self.closing_panes {
+            let rect = std::array::from_fn(|i| from[i] + (to[i] - from[i]) * progress);
+            let card = geometry.pane(rect).card;
+            chrome::card(scene, card, colors, fade(body), Some(fade(colors.border)));
+        }
+    }
     pub(super) fn resize(&mut self, s: winit::dpi::PhysicalSize<u32>, scale: f32) {
         if s.width == 0 || s.height == 0 {
             return;
@@ -153,6 +174,7 @@ impl App {
             .enumerate()
             .find(|(_, tab)| tab["id"] == self.tab.as_str())
             .map_or_else(String::new, |(index, tab)| tabstrip::tab_title(tab, index));
+        self.draw_closing_panes(&mut underlay, &geometry, colors);
         for view in &self.views {
             let Some((screen, generation)) = self.rt.screen(&view.session) else {
                 continue;

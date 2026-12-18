@@ -120,6 +120,8 @@ mod pane_close_flow;
 #[cfg(test)]
 #[path = "app/pane_close_tests.rs"]
 mod pane_close_tests;
+#[path = "app/pane_motion.rs"]
+mod pane_motion;
 #[path = "panel_ctl.rs"]
 mod panel_ctl;
 #[cfg(test)]
@@ -589,6 +591,8 @@ struct App {
     last_signal_frame: Instant,
     transition: Option<(Instant, HashMap<String, [f32; 4]>)>,
     popover_transition: Option<(Instant, bool)>,
+    /// Panes leaving in the running `transition`: old rect and the sliver they shrink to.
+    closing_panes: Vec<(Rect, Rect)>,
     /// Interruptible chrome transitions (focus edge, selection slide); see `tween.rs`.
     tweens: std::cell::RefCell<tween::Tweens>,
     cell_transforms: Vec<[f32; 5]>,
@@ -831,6 +835,7 @@ impl App {
             last_signal_frame: Instant::now(),
             transition: None,
             popover_transition: None,
+            closing_panes: Vec::new(),
             tweens: std::cell::RefCell::default(),
             cell_transforms: Vec::new(),
             cell_offsets: Vec::new(),
@@ -968,6 +973,7 @@ impl App {
 
     fn apply_layout(&mut self, l: Value) {
         self.layout_serial = self.layout_serial.wrapping_add(1);
+        let (old_tab, old_workspace) = (self.tab.clone(), self.workspace.clone());
         let old: HashMap<_, _> = self
             .views
             .iter()
@@ -1025,20 +1031,26 @@ impl App {
         self.refresh_navigator();
         self.force_dirty = true;
         self.refresh_panels();
-        // An entering tile has no previous bounds. Show the settled layout immediately
-        // so it never overlaps a neighboring tile that is still shrinking.
-        let same_panes = old.len() == self.views.len()
-            && self.views.iter().all(|view| old.contains_key(&view.pane));
-        if !same_panes {
+        // Panes of the same tab move, enter from the split edge or shrink toward the neighbour
+        // that takes their space. Another tab or workspace is a different scene: no pane
+        // motion. The grid and the PTY use the final rects at once either way.
+        self.closing_panes.clear();
+        let same_scene = old_tab == self.tab && old_workspace == self.workspace;
+        let plan = (same_scene && self.motion_allowed() && self.resize_drag.is_none())
+            .then(|| {
+                let new: Vec<_> = self
+                    .views
+                    .iter()
+                    .map(|v| (v.pane.clone(), v.rect))
+                    .collect();
+                pane_motion::plan(&old, &new)
+            })
+            .flatten();
+        if let Some(plan) = plan {
+            self.closing_panes = plan.closing;
+            self.transition = Some((Instant::now(), plan.from));
+        } else if !same_scene {
             self.transition = None;
-        } else if self.motion_allowed()
-            && self.resize_drag.is_none()
-            && self
-                .views
-                .iter()
-                .any(|v| old.get(&v.pane).is_some_and(|r| *r != v.rect))
-        {
-            self.transition = Some((Instant::now(), old));
         }
     }
     fn apply_events(&mut self, events: Value) {
