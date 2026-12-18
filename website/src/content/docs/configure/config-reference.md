@@ -141,6 +141,8 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | Key | Default | Use |
 | --- | --- | --- |
 | `mux.column_presets` | `"0.33,0.5,0.66,1.0"` | The widths, from 0.2 to 1.0 of the tab, that the cycle-columns command steps through. Separate them with commas. |
+| `workspace.name_adjectives` | `"quiet,brisk,amber,gentle,lucid,mellow,nimble,patient,rugged,silver,steady,sunny,swift,tidy,velvet,wild,woolly,bright,calm,clever,cosy,crisp,dapper,eager,fresh,golden,hardy,hazy,humble,jolly,keen,lively,mossy,narrow,open,plucky,proud,rosy,sandy,serene"` | Adjectives (comma separated) for generated workspace names such as `quiet-harbor`. A `workspace.create` without a name, from any client, picks one adjective and one noun and never repeats a name in use |
+| `workspace.name_nouns` | `"harbor,meadow,lantern,orchard,summit,willow,anchor,beacon,canyon,compass,delta,ember,fjord,glacier,grove,hollow,island,juniper,kettle,lagoon,marsh,nest,oasis,pebble,quarry,ridge,river,sparrow,thicket,tundra,valley,wharf,workshop,yard,atlas,bridge,cabin,dune,forge,garden"` | Nouns (comma separated) for generated workspace names. An empty list falls back to the default |
 | `mux.drop_preview_delay_ms` | `150` | How long a dragged pane rests over a spot before Seyal shows where it would land. Typical: 150 ms. |
 | `ui.sidebar_row` | `"{name}  {state}"` | What each sidebar row says. Use {name}, {state}, {tabs}, {kind} and {host} where you want those details. |
 | `term.title_template` | `"{title}"` | What a pane's title says. Use {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab} and {host} where you want those details. |

@@ -509,10 +509,10 @@ impl App {
                 self.action("workspace.activate", serde_json::json!({"workspace": id}));
             }
             Target::Create(name) => {
-                self.action("workspace.create", serde_json::json!({"name": name}));
+                self.new_workspace_named(Some(&name));
             }
             Target::New => {
-                self.action("workspace.create", serde_json::json!({}));
+                self.new_workspace();
             }
             Target::AddHost => self.open_palette_for("host.add"),
         }

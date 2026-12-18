@@ -210,6 +210,8 @@ const META: &[Meta] = &[
     m("ui.corner_radius", "workspaces", "Control corner radius", "Roundness of selections and controls.").u("pt"),
     m("ui.pane_radius", "workspaces", "Pane corner radius", "Roundness of pane corners.").u("pt"),
     m("ui.window_inset", "workspaces", "Window margin", "Margin around the panes so rounded window corners do not clip them. 0 turns it off.").u("pt"),
+    m("workspace.name_adjectives", "workspaces", "Workspace name adjectives", "Words for generated workspace names such as quiet-harbor. Separate them with commas."),
+    m("workspace.name_nouns", "workspaces", "Workspace name nouns", "Words for generated workspace names such as quiet-harbor. Separate them with commas."),
     m("mux.last_tab_behavior", "workspaces", "When the last tab closes", "Keep an empty workspace, or end its session.").o(&[("keep_empty", "Keep it empty"), ("close_session", "Close the session")]),
     m("mux.undo_close_secs", "workspaces", "Undo close for", "How long a closed pane's session is kept so you can reopen it.").u("s"),
     m("mux.zoom_focus", "workspaces", "Focus while zoomed", "What focusing another pane does while one is zoomed.").c(Control::Select),

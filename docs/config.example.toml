@@ -140,6 +140,12 @@ version = 1
 # After a split, close, move or rotate, share each row and column equally; off keeps the ratios as dragged (true or false)
 # autobalance = true
 
+[workspace]
+# Adjectives (comma separated) for generated workspace names such as quiet-harbor; a workspace.create without a name picks one adjective and one noun and avoids names already in use (text)
+# name_adjectives = "quiet,brisk,amber,gentle,lucid,mellow,nimble,patient,rugged,silver,steady,sunny,swift,tidy,velvet,wild,woolly,bright,calm,clever,cosy,crisp,dapper,eager,fresh,golden,hardy,hazy,humble,jolly,keen,lively,mossy,narrow,open,plucky,proud,rosy,sandy,serene"
+# Nouns (comma separated) for generated workspace names such as quiet-harbor (text)
+# name_nouns = "harbor,meadow,lantern,orchard,summit,willow,anchor,beacon,canyon,compass,delta,ember,fjord,glacier,grove,hollow,island,juniper,kettle,lagoon,marsh,nest,oasis,pebble,quarry,ridge,river,sparrow,thicket,tundra,valley,wharf,workshop,yard,atlas,bridge,cabin,dune,forge,garden"
+
 [terminal]
 # Make the login shell (zsh, bash, fish) report prompts, command status and its directory; applies to shells started afterwards, never to an explicit program (true or false)
 # shell_integration = true

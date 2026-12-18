@@ -47,8 +47,13 @@ impl App {
         }
         self.force_dirty = true;
     }
-    /// Creates and focuses a workspace with the first available default name.
+    /// Creates and focuses a workspace with a name Core generates.
     pub(super) fn new_workspace(&mut self) {
+        self.new_workspace_named(None);
+    }
+
+    /// Creates and focuses a workspace; without a name Core generates one (quiet-harbor).
+    pub(super) fn new_workspace_named(&mut self, name: Option<&str>) {
         self.set_overlay(Overlay::None);
         self.overlay = Overlay::None;
         self.popover_transition = None;
@@ -56,7 +61,10 @@ impl App {
         if self.snapshot_mode {
             tab["argv"] = json!(["/bin/sh", "-i"]);
         }
-        let workspace = json!({"name":DEFAULT_WORKSPACE_NAME,"focus":true,"unique_name":true});
+        let mut workspace = json!({"focus":true,"unique_name":true});
+        if let Some(name) = name {
+            workspace["name"] = json!(name);
+        }
         self.open_terminal(tab, Some(workspace));
         self.sync();
     }

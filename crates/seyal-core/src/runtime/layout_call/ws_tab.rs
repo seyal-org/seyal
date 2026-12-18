@@ -148,23 +148,38 @@ impl Runtime {
                         "env: at most 32 variables with safe names (not PATH, HOME, SHELL, TERM, loader or Seyal socket variables) and values of at most 4096 bytes",
                     ));
                 }
-                crate::layout::check_name(&a.name).map_err(le)?;
+                let requested = a.name.as_deref().filter(|n| !n.is_empty());
+                if let Some(name) = requested {
+                    crate::layout::check_name(name).map_err(le)?;
+                }
+                let adjectives = self.setting_str("workspace.name_adjectives");
+                let nouns = self.setting_str("workspace.name_nouns");
                 let mut model = self.model.locked();
                 // A new workspace does not take the person's focus unless asked, or it is the first.
                 let was = model.active_workspace;
                 let first = model.workspaces.is_empty();
-                let mut name = a.name.clone();
-                if a.unique_name {
-                    let names: std::collections::HashSet<_> =
-                        model.workspaces.iter().map(|w| w.name.as_str()).collect();
-                    for suffix in 2..=names.len() + 1 {
-                        if !names.contains(name.as_str()) {
-                            break;
+                let names: std::collections::HashSet<_> =
+                    model.workspaces.iter().map(|w| w.name.as_str()).collect();
+                let name = match requested {
+                    None => crate::workspace_names::generate(
+                        &adjectives,
+                        &nouns,
+                        &names,
+                        crate::workspace_names::seed(),
+                    ),
+                    Some(requested) if a.unique_name => {
+                        let mut name = requested.to_owned();
+                        for suffix in 2..=names.len() + 1 {
+                            if !names.contains(name.as_str()) {
+                                break;
+                            }
+                            name = format!("{requested} {suffix}");
                         }
-                        name = format!("{} {suffix}", a.name);
+                        crate::layout::check_name(&name).map_err(le)?;
+                        name
                     }
-                    crate::layout::check_name(&name).map_err(le)?;
-                }
+                    Some(requested) => requested.to_owned(),
+                };
                 let id = model.create_workspace(&name);
                 if !a.focus && !first {
                     model.active_workspace = was;

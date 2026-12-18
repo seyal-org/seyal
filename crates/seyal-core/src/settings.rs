@@ -402,6 +402,18 @@ pub const DEFS: &[Def] = &[
         description: "Widths (0.2 to 1.0 of the tab, comma separated) that layout.columns.cycle steps through",
     },
     Def {
+        key: "workspace.name_adjectives",
+        kind: Kind::Text,
+        default: || json!(crate::workspace_names::DEFAULT_ADJECTIVES),
+        description: "Adjectives (comma separated) for generated workspace names such as quiet-harbor; a workspace.create without a name picks one adjective and one noun and avoids names already in use",
+    },
+    Def {
+        key: "workspace.name_nouns",
+        kind: Kind::Text,
+        default: || json!(crate::workspace_names::DEFAULT_NOUNS),
+        description: "Nouns (comma separated) for generated workspace names such as quiet-harbor",
+    },
+    Def {
         key: "terminal.shell_integration",
         kind: Kind::Bool,
         default: || json!(true),
