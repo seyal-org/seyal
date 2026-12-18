@@ -144,6 +144,23 @@ impl App {
         }
         let point = self.logical_pointer();
         let [_, _, width, height] = self.geometry().viewport;
+        if self.overlay == Overlay::Workspaces {
+            let dropdown = super::workspaces::Dropdown::new(self, width, height);
+            if let Some(target) = dropdown.hit(point) {
+                self.run_workspace_target(target);
+                self.sync();
+                return true;
+            }
+            if !contains(dropdown.panel, point)
+                && !Toolbar::new(self, width)
+                    .workspace_button()
+                    .is_some_and(|r| contains(r, point))
+            {
+                self.set_overlay(Overlay::None);
+                self.sync();
+                return true;
+            }
+        }
         if self.overlay == Overlay::Sessions {
             let (progress, opening) = self.popover_progress(Instant::now());
             let opacity = if opening { progress } else { 1.0 - progress };
@@ -166,6 +183,7 @@ impl App {
             return false;
         };
         match tool {
+            Tool::Workspaces => self.toggle_workspaces(),
             Tool::Sessions => {
                 self.query.clear();
                 self.selected = 0;

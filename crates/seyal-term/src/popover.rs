@@ -950,6 +950,12 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
         );
         return;
     }
+    if app.overlay == Overlay::Workspaces {
+        // A dropdown anchored to its button: no backdrop, it slides from the title bar.
+        scene.start_popover();
+        super::workspaces::draw(app, scene, width, height);
+        return;
+    }
     let colors = Colors::for_app(app);
     scene.start_overlay();
     shape(

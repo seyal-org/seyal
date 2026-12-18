@@ -495,6 +495,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             }
             if key.eq_ignore_ascii_case("Bell") {
                 app.open_bell();
+            } else if key.eq_ignore_ascii_case("Workspaces") {
+                app.toggle_workspaces();
             } else if key.eq_ignore_ascii_case("Cmd+Shift+P")
                 || key.eq_ignore_ascii_case("Ctrl+Shift+P")
             {

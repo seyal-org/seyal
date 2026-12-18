@@ -794,6 +794,31 @@ impl App {
             self.sync();
             return;
         }
+        if self.overlay == Overlay::Workspaces {
+            let count = self.workspace_row_count();
+            match key {
+                WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
+                WinitKey::Named(NamedKey::ArrowDown) => {
+                    self.selected = (self.selected + 1).min(count.saturating_sub(1));
+                }
+                WinitKey::Named(NamedKey::ArrowUp) => {
+                    self.selected = self.selected.saturating_sub(1);
+                }
+                WinitKey::Named(NamedKey::Enter) => {
+                    if let Some(target) = self.selected_workspace_target() {
+                        self.run_workspace_target(target);
+                    }
+                }
+                WinitKey::Named(NamedKey::Backspace) => {
+                    self.query.pop();
+                    self.selected = 0;
+                }
+                _ => {}
+            }
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
         if self.overlay == Overlay::Sessions {
             let tabs = filtered_session_tabs(self);
             match key {
@@ -1242,7 +1267,7 @@ impl App {
             }
             self.force_dirty = true;
             self.sync();
-        } else if self.overlay == Overlay::Sessions {
+        } else if matches!(self.overlay, Overlay::Sessions | Overlay::Workspaces) {
             self.query.push_str(&t);
             self.selected = 0;
             self.force_dirty = true;

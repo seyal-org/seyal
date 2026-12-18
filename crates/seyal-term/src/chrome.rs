@@ -228,6 +228,8 @@ fn button(scene: &mut UiScene, rect: Rect, kind: Icon, hot: bool, colors: Chrome
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) enum Tool {
+    /// The workspace button: opens the workspace dropdown.
+    Workspaces,
     /// The tab overflow list.
     Sessions,
     Sidebar,
@@ -255,6 +257,14 @@ impl Toolbar {
         let right = width - 8.0;
         let pointer = app.logical_pointer();
         let mut controls = Vec::new();
+        let workspace = super::workspaces::button_rect(
+            app,
+            app.chrome_colors(),
+            title_x,
+            (width * 0.3).min(260.0),
+        );
+        controls.push((workspace, Tool::Workspaces));
+        let title_x = workspace[0] + workspace[2] - 52.0;
         let mut slots = Vec::new();
         let mut tools_left = right;
         for tool in [Tool::Panel, Tool::Sidebar, Tool::Attention] {
@@ -361,6 +371,13 @@ impl Toolbar {
         }
     }
 
+    /// The workspace button's rect.
+    pub(crate) fn workspace_button(&self) -> Option<Rect> {
+        self.controls
+            .iter()
+            .find_map(|(rect, tool)| matches!(tool, Tool::Workspaces).then_some(*rect))
+    }
+
     /// Where the visible tabs are, left to right.
     pub(crate) fn tab_slots(&self) -> Vec<(Rect, String)> {
         self.tabs
@@ -384,15 +401,6 @@ impl Toolbar {
             colors.bar,
             NONE,
         );
-        let title_x = title_start(app);
-        label(
-            scene,
-            [title_x, 0.0, 52.0, TITLE_HEIGHT],
-            "Seyal",
-            colors.metrics.text_size,
-            colors.text,
-            true,
-        );
         shape(scene, geometry.tab_strip_fill(), 0.0, colors.bar, NONE);
         draw_bottom_margin(scene, geometry.status_line(), colors);
         if app.snapshot_mode {
@@ -413,6 +421,10 @@ impl Toolbar {
         for &(rect, ref tool) in &self.controls {
             let hot = contains(rect, pointer);
             let kind = match tool {
+                Tool::Workspaces => {
+                    super::workspaces::draw_button(scene, app, rect, colors);
+                    continue;
+                }
                 Tool::Sidebar => Icon::Sidebar,
                 Tool::Sessions => Icon::Overflow,
                 Tool::Connections => {

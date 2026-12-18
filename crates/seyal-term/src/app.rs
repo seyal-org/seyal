@@ -185,6 +185,8 @@ mod wake;
 #[cfg(feature = "embedded")]
 #[path = "windows.rs"]
 mod windows;
+#[path = "workspaces.rs"]
+mod workspaces;
 use self::accessibility::*;
 use self::appearance::{Appearance, PaneSignals};
 use self::backend::Backend;
@@ -305,6 +307,8 @@ enum Overlay {
     WorkspaceMenu,
     /// The Settings sheet (`App::settings_sheet`).
     Settings,
+    /// The title-bar workspace dropdown (`workspaces`).
+    Workspaces,
 }
 const DEFAULT_WORKSPACE_NAME: &str = "Workspace";
 
