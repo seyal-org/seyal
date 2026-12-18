@@ -1334,6 +1334,9 @@ impl App {
     fn on_alert(&mut self, alert: &Value) {
         match alert["channel"].as_str() {
             Some("in_app") => self.toast_alert(alert),
+            // Only an embedded runtime sends system notifications from the window; a
+            // service-only build always has the service send them.
+            #[cfg(feature = "embedded")]
             Some("system") if !self.rt.is_remote() => {
                 notify::show_alert(alert);
             }
