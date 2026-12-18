@@ -72,13 +72,7 @@ fn row(scene: &mut UiScene, rect: UiRect, r: &Row, inner: [f32; 3], colors: &Col
     if let Some((word, tone)) = &r.state {
         let status = row_status(word, *tone);
         let width = crate::app::chrome::status_pill_width(status);
-        status_chip(
-            scene,
-            [x, mid - 12.0, width, 24.0],
-            status,
-            false,
-            chrome,
-        );
+        status_chip(scene, [x, mid - 12.0, width, 24.0], status, false, chrome);
     }
     text(
         scene,
@@ -123,13 +117,7 @@ fn row(scene: &mut UiScene, rect: UiRect, r: &Row, inner: [f32; 3], colors: &Col
 }
 
 /// A tall choice: the kit's button surface for `kind`, then two lines of words on it.
-fn choice(
-    scene: &mut UiScene,
-    rect: UiRect,
-    kind: ButtonKind,
-    focused: bool,
-    colors: &Colors,
-) {
+fn choice(scene: &mut UiScene, rect: UiRect, kind: ButtonKind, focused: bool, colors: &Colors) {
     pill_button(
         scene,
         rect,
@@ -202,7 +190,13 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
 
     // The two choices: keeping is the accent button and first, stopping is a plain button with
     // red words.
-    choice(scene, l.keep, ButtonKind::Primary, d.focus == Focus::Keep, colors);
+    choice(
+        scene,
+        l.keep,
+        ButtonKind::Primary,
+        d.focus == Focus::Keep,
+        colors,
+    );
     text(
         scene,
         [l.keep[0] + 18.0, l.keep[1] + 10.0, l.keep[2] - 90.0, 22.0],
@@ -219,7 +213,13 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         12.5,
         false,
     );
-    choice(scene, l.stop, ButtonKind::Secondary, d.focus == Focus::Stop, colors);
+    choice(
+        scene,
+        l.stop,
+        ButtonKind::Secondary,
+        d.focus == Focus::Stop,
+        colors,
+    );
     text(
         scene,
         [l.stop[0] + 18.0, l.stop[1] + 10.0, l.stop[2] - 90.0, 22.0],

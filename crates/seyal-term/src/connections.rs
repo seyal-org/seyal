@@ -566,7 +566,10 @@ const EMPTY: f32 = 150.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Target {
-    Run { id: Option<String>, action: Action },
+    Run {
+        id: Option<String>,
+        action: Action,
+    },
     AddHost,
     /// Ask for a destination and open an ssh pane on it.
     SshPane,
@@ -851,7 +854,13 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     kit::menu_rule(scene, pop.panel[0], pop.rule, WIDTH, colors);
     let on_ssh = super::scene::contains(pop.ssh, pointer);
     for (rect, title, icon, index, hot) in [
-        (pop.add, "Add Host\u{2026}", Icon::Add, pop.items.len(), on_add),
+        (
+            pop.add,
+            "Add Host\u{2026}",
+            Icon::Add,
+            pop.items.len(),
+            on_add,
+        ),
         (
             pop.ssh,
             "Open SSH Pane Here\u{2026}",
@@ -933,7 +942,11 @@ fn draw_row(
         .map(Action::label);
     let text_left = rect[0] + 12.0 + 22.0;
     let title = fit(&item.label, 13.0, rect[2] - (text_left - rect[0]) - 100.0);
-    let detail = fit(&item.subtitle, 11.0, rect[2] - (text_left - rect[0]) - 100.0);
+    let detail = fit(
+        &item.subtitle,
+        11.0,
+        rect[2] - (text_left - rect[0]) - 100.0,
+    );
     kit::menu_row(
         scene,
         rect,

@@ -657,7 +657,7 @@ fn pointer_focus_follows_only_when_enabled_and_nothing_else_holds_the_pointer() 
 #[test]
 fn a_press_on_the_scrim_keeps_and_is_used_up() {
     let mut app = window();
-    let (left, right) = two_panes(&mut app);
+    let (_left, right) = two_panes(&mut app);
     ck!(app, content_point(&app, &right));
     app.strip = Some(
         match pane_close::plan(

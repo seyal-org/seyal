@@ -602,3 +602,30 @@ fn wrapped_lines_fit_keep_non_ascii_separators_and_end_in_an_ellipsis_when_cut()
             .all(|c| c != '\u{202e}')
     );
 }
+
+/// The old amber and green literals the dialogs, strip and quit list once carried. The kit's
+/// status colours replace them; a file that brings one back has drifted off the kit.
+#[test]
+fn the_dialogs_carry_no_retired_hardcoded_colours() {
+    let retired = [
+        "[150, 88, 8",
+        "[255, 241, 214",
+        "[236, 178, 84",
+        "[56, 43, 24",
+        "[27, 122, 70",
+        "[96, 200, 140",
+    ];
+    for (name, source) in [
+        ("popover_quit.rs", include_str!("popover_quit.rs")),
+        ("popover_strip.rs", include_str!("popover_strip.rs")),
+        ("popover.rs", include_str!("popover.rs")),
+        ("popover_card.rs", include_str!("popover_card.rs")),
+    ] {
+        for literal in retired {
+            assert!(
+                !source.contains(literal),
+                "{name} has the retired colour {literal}"
+            );
+        }
+    }
+}

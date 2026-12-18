@@ -639,9 +639,17 @@ mod tests {
         let requests = json!([]);
         let mut d = describe(Verb::Close, &running(0), &layout(), &requests);
         d.waiting = 2;
-        assert!(d.summary().ends_with("2 agents need you."), "{}", d.summary());
+        assert!(
+            d.summary().ends_with("2 agents need you."),
+            "{}",
+            d.summary()
+        );
         d.waiting = 1;
-        assert!(d.summary().ends_with("1 agent needs you."), "{}", d.summary());
+        assert!(
+            d.summary().ends_with("1 agent needs you."),
+            "{}",
+            d.summary()
+        );
     }
 
     #[test]

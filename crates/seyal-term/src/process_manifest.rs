@@ -262,7 +262,7 @@ impl Manifest {
             if self
                 .entries
                 .iter()
-                .any(|entry| entry.programs.iter().any(|p| *p == pair))
+                .any(|entry| entry.programs.contains(&pair))
             {
                 return pair;
             }
@@ -474,7 +474,8 @@ mod tests {
     #[test]
     fn a_test_runner_subcommand_takes_the_test_tile_and_names_itself() {
         let manifest = Manifest::shipped();
-        let resolve = |program: &str, words: &str| manifest.resolve_subcommand(program, &argv(words));
+        let resolve =
+            |program: &str, words: &str| manifest.resolve_subcommand(program, &argv(words));
         assert_eq!(resolve("cargo", "cargo test -p seyal-core"), "cargo test");
         assert_eq!(resolve("cargo", "cargo +nightly test"), "cargo test");
         assert_eq!(resolve("cargo", "cargo --quiet test"), "cargo test");
@@ -483,15 +484,31 @@ mod tests {
         assert_eq!(resolve("go", "go test ./..."), "go test");
         assert_eq!(resolve("npm", "npm test"), "npm test");
         assert_eq!(resolve("npm", "npm run build"), "npm");
-        for program in ["cargo test", "go test", "npm test", "pytest", "jest", "vitest"] {
+        for program in [
+            "cargo test",
+            "go test",
+            "npm test",
+            "pytest",
+            "jest",
+            "vitest",
+        ] {
             assert_eq!(manifest.lookup(program).unwrap().glyph, "test", "{program}");
         }
         // The lists are data: a user entry adds a runner without code.
         let user = Manifest::with_user("test #2fa36b make+check");
-        assert_eq!(user.resolve_subcommand("make", &argv("make check")), "make check");
+        assert_eq!(
+            user.resolve_subcommand("make", &argv("make check")),
+            "make check"
+        );
         assert_eq!(user.lookup("make check").unwrap().glyph, "test");
-        assert_eq!(super::super::process_tile::shown_program("/usr/bin/cargo", Some("cargo test")), "cargo test");
-        assert_eq!(super::super::process_tile::shown_program("sudo", Some("vim")), "sudo");
+        assert_eq!(
+            super::super::process_tile::shown_program("/usr/bin/cargo", Some("cargo test")),
+            "cargo test"
+        );
+        assert_eq!(
+            super::super::process_tile::shown_program("sudo", Some("vim")),
+            "sudo"
+        );
     }
 
     #[test]

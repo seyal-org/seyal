@@ -41,7 +41,14 @@ fn draw_dialog(app: &App, scene: &mut UiScene, l: &Layout, colors: &Colors) {
         text(scene, line.rect, &line.text, colors.muted, 12.5, false);
     }
     for line in &l.request {
-        text(scene, line.rect, &line.text, colors.chrome.danger, 12.5, true);
+        text(
+            scene,
+            line.rect,
+            &line.text,
+            colors.chrome.danger,
+            12.5,
+            true,
+        );
     }
     for line in &l.details {
         text(scene, line.rect, &line.text, colors.muted, 12.5, false);
@@ -68,7 +75,12 @@ fn draw_dialog(app: &App, scene: &mut UiScene, l: &Layout, colors: &Colors) {
         let after_x = hint.rect[0] + before_w + cap + 6.0;
         text(
             scene,
-            [after_x, hint.rect[1], (hint.rect[0] + hint.rect[2] - after_x).max(0.0), hint.rect[3]],
+            [
+                after_x,
+                hint.rect[1],
+                (hint.rect[0] + hint.rect[2] - after_x).max(0.0),
+                hint.rect[3],
+            ],
             &hint.after,
             colors.muted,
             12.5,
@@ -117,12 +129,7 @@ fn draw_dialog(app: &App, scene: &mut UiScene, l: &Layout, colors: &Colors) {
     let p = Curve::SPRING.at(age);
     scene.fade_from(start, p.clamp(0.0, 1.0));
     let centre = [l.rect[0] + l.rect[2] * 0.5, l.rect[1] + l.rect[3] * 0.5];
-    scene.transform_from(
-        panel_start,
-        centre,
-        -10.0 * (1.0 - p),
-        0.97 + 0.03 * p,
-    );
+    scene.transform_from(panel_start, centre, -10.0 * (1.0 - p), 0.97 + 0.03 * p);
 }
 
 /// How far into its entry the dialog is, 0 to 1 (1 without motion).
@@ -162,7 +169,12 @@ fn draw_toast(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: &Colo
     for (i, line) in layout.body.iter().enumerate() {
         text(
             scene,
-            [r[0] + 54.0, r[1] + 30.0 + i as f32 * 16.0, r[2] - 68.0, 16.0],
+            [
+                r[0] + 54.0,
+                r[1] + 30.0 + i as f32 * 16.0,
+                r[2] - 68.0,
+                16.0,
+            ],
             line,
             colors.muted,
             12.0,
@@ -192,7 +204,11 @@ fn draw_toast(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: &Colo
     // The entry: translate 14 and scale .96 on the spring, fading with `a`.
     scene.fade_from(start, a);
     let centre = [r[0] + r[2] * 0.5, r[1] + r[3] * 0.5];
-    let scale = if enter < 1.0 { 0.96 + 0.04 * enter } else { 1.0 };
+    let scale = if enter < 1.0 {
+        0.96 + 0.04 * enter
+    } else {
+        1.0
+    };
     scene.transform_from(start, centre, dy, scale);
 }
 

@@ -389,7 +389,9 @@ pub(crate) fn plan(facts: &Facts, confirm_pane: bool) -> Plan {
 impl Strip {
     /// The safe button's label.
     pub(crate) fn keep_label(&self) -> String {
-        self.keep_text.clone().unwrap_or_else(|| "Cancel".to_owned())
+        self.keep_text
+            .clone()
+            .unwrap_or_else(|| "Cancel".to_owned())
     }
 
     pub(crate) fn key(&mut self, key: &WinitKey, shift: bool) -> Outcome {
@@ -479,7 +481,11 @@ const LINK_LABEL: &str = "Don\u{2019}t ask again";
 
 fn wrapped(text: &str, width: f32, size: f32, lines: usize) -> Vec<String> {
     let rows = super::kit::wrap_lines(text, width, size, lines);
-    if rows.is_empty() { vec![String::new()] } else { rows }
+    if rows.is_empty() {
+        vec![String::new()]
+    } else {
+        rows
+    }
 }
 
 /// Words wrapped to `width` pixels at roughly `em` pixels a character; a single word longer than
@@ -535,7 +541,8 @@ impl Layout {
             .map(|(label, body)| wrapped(&format!("{label}: {body}"), inner, 12.5, 4))
             .collect();
         let keep_w = super::kit::button_width(&strip.keep_label(), None, false);
-        let close_w = super::kit::button_width(&strip.close_label, None, false).min(inner - keep_w - 8.0);
+        let close_w =
+            super::kit::button_width(&strip.close_label, None, false).min(inner - keep_w - 8.0);
         let link_w = super::kit::button_width(LINK_LABEL, None, false);
         let link_beside = strip.can_skip && link_w + 12.0 + keep_w + 8.0 + close_w <= inner;
         let link_below = strip.can_skip && !link_beside;
@@ -543,7 +550,10 @@ impl Layout {
         let mut height = PAD + TILE + 10.0 + title.len() as f32 * TITLE_LINE + 4.0;
         height += lead.len() as f32 * TEXT_LINE;
         height += request.len() as f32 * TEXT_LINE;
-        height += details.iter().map(|d| d.len() as f32 * TEXT_LINE).sum::<f32>();
+        height += details
+            .iter()
+            .map(|d| d.len() as f32 * TEXT_LINE)
+            .sum::<f32>();
         if strip.hint.is_some() {
             height += TEXT_LINE + 4.0;
         }
@@ -1056,11 +1066,21 @@ mod tests {
                         vec![("tile", l.tile), ("keep", l.keep), ("close", l.close)];
                     parts.extend(l.link.map(|r| ("link", r)));
                     parts.extend(l.hint.as_ref().map(|h| ("hint", h.rect)));
-                    for t in l.title.iter().chain(&l.lead).chain(&l.request).chain(&l.details) {
+                    for t in l
+                        .title
+                        .iter()
+                        .chain(&l.lead)
+                        .chain(&l.request)
+                        .chain(&l.details)
+                    {
                         parts.push(("text", t.rect));
                     }
                     for (name, p) in &parts {
-                        assert!(inside(l.rect, *p), "{who}: {name} {p:?} outside {:?}", l.rect);
+                        assert!(
+                            inside(l.rect, *p),
+                            "{who}: {name} {p:?} outside {:?}",
+                            l.rect
+                        );
                     }
                     for (i, (an, a)) in parts.iter().enumerate() {
                         for (bn, b) in &parts[i + 1..] {

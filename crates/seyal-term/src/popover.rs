@@ -39,7 +39,6 @@ struct Colors {
     /// The accent: focus rings, primary buttons, selection marks (never a fixed blue).
     blue: UiColor,
     on_blue: UiColor,
-    on_blue_muted: UiColor,
     blue_tint: UiColor,
     blue_text: UiColor,
     backdrop: UiColor,
@@ -72,7 +71,6 @@ impl Colors {
             muted: super::tokens::text_secondary(chrome.dark),
             blue: chrome.accent,
             on_blue: super::tokens::ON_LENS,
-            on_blue_muted: super::tokens::ON_LENS_MUTED,
             blue_tint: blend(fill, chrome.accent, 0.14),
             blue_text: chrome.accent,
             backdrop: super::tokens::scrim(chrome.dark),
