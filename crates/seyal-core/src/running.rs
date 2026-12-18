@@ -48,21 +48,6 @@ struct Notice {
     notice: String,
 }
 
-/// Whether a command name is a shell: any entry of the system's list of login shells, or the
-/// user's own login shell (discovered, not a list of ours).
-fn is_shell(name: &str) -> bool {
-    let base = |p: &str| p.rsplit('/').next().unwrap_or(p).to_owned();
-    if base(&crate::pty::login_shell()) == name {
-        return true;
-    }
-    std::fs::read_to_string("/etc/shells").is_ok_and(|t| {
-        t.lines()
-            .map(str::trim)
-            .filter(|l| l.starts_with('/'))
-            .any(|l| base(l) == name)
-    })
-}
-
 fn valid_notice(name: &str) -> bool {
     (1..=32).contains(&name.len())
         && name
@@ -220,7 +205,7 @@ impl Runtime {
             if !session.is_login_shell()
                 && child_row
                     .as_ref()
-                    .is_none_or(|r| !interactive_shell(&r.args))
+                    .is_none_or(|r| !crate::activity::interactive_shell(&r.args))
             {
                 found = Some(label(child, child_row.as_ref()));
             }
@@ -274,29 +259,6 @@ impl Runtime {
     }
 }
 
-/// Whether a command line is an interactive shell: a shell with no command to run (`-c`) and no
-/// script operand, or with `-i`. A shell started with a command (`sh -c "a; b"`) or a script is
-/// the program the pane runs, not an idle prompt.
-pub(crate) fn interactive_shell(args: &str) -> bool {
-    let mut words = args.split_whitespace();
-    let name = words
-        .next()
-        .map(|w| w.trim_start_matches('-').rsplit('/').next().unwrap_or(w))
-        .unwrap_or("");
-    if !is_shell(name) {
-        return false;
-    }
-    let (mut command, mut interactive, mut operand) = (false, false, false);
-    for w in words {
-        if let Some(flags) = w.strip_prefix('-').filter(|f| !f.starts_with('-')) {
-            command |= flags.contains('c');
-            interactive |= flags.contains('i');
-        } else if !w.starts_with("--") {
-            operand = true;
-        }
-    }
-    !command && (interactive || !operand)
-}
 
 #[cfg(test)]
 mod tests {
@@ -305,7 +267,7 @@ mod tests {
     #[test]
     fn a_shell_with_a_command_or_a_script_is_not_an_interactive_prompt() {
         for idle in ["/bin/sh", "-zsh", "bash -i", "sh -i", "/bin/bash --norc"] {
-            assert!(interactive_shell(idle), "{idle}");
+            assert!(crate::activity::interactive_shell(idle), "{idle}");
         }
         for busy in [
             "/bin/sh -c sleep 1; sleep 30",
@@ -314,7 +276,7 @@ mod tests {
             "sleep 30",
             "node server.js",
         ] {
-            assert!(!interactive_shell(busy), "{busy}");
+            assert!(!crate::activity::interactive_shell(busy), "{busy}");
         }
     }
 

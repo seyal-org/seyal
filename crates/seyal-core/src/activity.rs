@@ -20,7 +20,7 @@ use crate::runtime::{ActionSpec, CallResult, Runtime, err, params};
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "activity.state",
-        description: "Everything running: agents (subagents nested; their state is observed or claimed) and running work (managed jobs; the program in front of a terminal's shell, foreground:true, once it has run activity.min_age_secs; and processes of a terminal that lead their own process group without being its foreground). Agents are ranked (needs you, unseen, working, rest) before activity.max_items is applied; counts cover the full list. A pure read. processes:false skips the process-table read; processes_available is false when the process table could not be read",
+        description: "Everything running: agents (subagents nested; their state is observed or claimed) and running work (managed jobs; the program in front of a terminal's shell, foreground:true, once it has held the terminal for activity.min_age_secs; and processes of a terminal that lead their own process group without being its foreground). Agents are ranked (needs you, unseen, working, rest) before activity.max_items is applied; counts cover the full list. A pure read. processes:false skips the process-table read; processes_available is false when the process table could not be read",
         scope: "read",
         params: "{processes?}",
     },
@@ -308,7 +308,7 @@ impl<'a> Tree<'a> {
                 if r.pid == fg
                     && !r.stat.starts_with('Z')
                     && !ignore.contains(program(&r.args))
-                    && !crate::running::interactive_shell(&r.args)
+                    && !interactive_shell(&r.args)
                 {
                     return Some((*r).clone());
                 }
@@ -713,7 +713,7 @@ impl Runtime {
                     .filter(|r| {
                         !r.stat.starts_with('Z')
                             && !ignore.contains(program(&r.args))
-                            && !crate::running::interactive_shell(&r.args)
+                            && !interactive_shell(&r.args)
                     })
                     .cloned();
                 found.or(own).filter(|r| r.secs >= min_age)
@@ -768,6 +768,46 @@ pub(crate) fn indicator_with_wait(rt: &Runtime, state: &str, wait: Option<&str>)
         v["wait_text"] = json!(text);
     }
     v
+}
+
+
+/// Whether a command name is a shell: any entry of the system's list of login shells, or the
+/// user's own login shell (discovered, not a list of ours).
+fn is_shell(name: &str) -> bool {
+    let base = |p: &str| p.rsplit('/').next().unwrap_or(p).to_owned();
+    if base(&crate::pty::login_shell()) == name {
+        return true;
+    }
+    std::fs::read_to_string("/etc/shells").is_ok_and(|t| {
+        t.lines()
+            .map(str::trim)
+            .filter(|l| l.starts_with('/'))
+            .any(|l| base(l) == name)
+    })
+}
+
+/// Whether a command line is an interactive shell: a shell with no command to run (`-c`) and no
+/// script operand, or with `-i`. A shell started with a command (`sh -c "a; b"`) or a script is
+/// the program the pane runs, not an idle prompt.
+pub(crate) fn interactive_shell(args: &str) -> bool {
+    let mut words = args.split_whitespace();
+    let name = words
+        .next()
+        .map(|w| w.trim_start_matches('-').rsplit('/').next().unwrap_or(w))
+        .unwrap_or("");
+    if !is_shell(name) {
+        return false;
+    }
+    let (mut command, mut interactive, mut operand) = (false, false, false);
+    for w in words {
+        if let Some(flags) = w.strip_prefix('-').filter(|f| !f.starts_with('-')) {
+            command |= flags.contains('c');
+            interactive |= flags.contains('i');
+        } else if !w.starts_with("--") {
+            operand = true;
+        }
+    }
+    !command && (interactive || !operand)
 }
 
 #[cfg(test)]
