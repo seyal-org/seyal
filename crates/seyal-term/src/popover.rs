@@ -4,12 +4,13 @@ mod card;
 use super::chrome::LOCAL_HOST;
 use super::confirm::Layout as ConfirmLayout;
 use super::gpu::{UiColor, UiRect, UiScene, UiShape, UiText};
-use super::palette::palette_window;
-use super::{App, Overlay, active_workspace_tabs};
+use super::{App, Overlay};
 use serde_json::Value;
 
 #[path = "popover_confirm.rs"]
 mod confirm_draw;
+#[path = "popover_overflow.rs"]
+pub(super) mod overflow;
 #[path = "popover_quit.rs"]
 mod quit_draw;
 #[path = "popover_strip.rs"]
@@ -477,226 +478,9 @@ fn draw_parameters(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
     );
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum SessionTarget {
-    Session(String),
-    NewSession,
-    AddRemoteHost,
-}
-
-#[derive(Debug, PartialEq)]
-pub(super) struct SessionHit {
-    pub(super) rect: UiRect,
-    pub(super) target: SessionTarget,
-}
-
-struct SessionLayout {
-    panel: Panel,
-    tabs: Vec<Value>,
-    first: usize,
-    count: usize,
-    footer: f32,
-}
-
-impl SessionLayout {
-    const GROUP: f32 = 74.0;
-    const TOP: f32 = 98.0;
-    const FOOT: f32 = 40.0;
-
-    fn new(app: &App, width: f32, height: f32) -> Self {
-        let tabs = filtered_session_tabs(app);
-        let capacity = row_capacity(height, Self::TOP + Self::FOOT, 9);
-        let (first, count) = palette_window(tabs.len(), app.selected, capacity);
-        let visible = if tabs.is_empty() {
-            capacity.min(1)
-        } else {
-            count
-        };
-        let footer = Self::TOP + ROW * visible as f32;
-        let panel = Panel::centered(width, height, 520.0, footer + Self::FOOT);
-        Self {
-            panel,
-            tabs,
-            first,
-            count,
-            footer,
-        }
-    }
-
-    fn rows(&self) -> impl Iterator<Item = (usize, &Value, UiRect)> {
-        self.tabs
-            .iter()
-            .enumerate()
-            .skip(self.first)
-            .take(self.count)
-            .map(|(index, tab)| {
-                let rect = self
-                    .panel
-                    .band(Self::TOP + (index - self.first) as f32 * ROW, ROW);
-                (index, tab, rect)
-            })
-    }
-
-    fn buttons(&self) -> [(UiRect, SessionTarget); 2] {
-        let footer = self.panel.band(self.footer + 9.0, ROW);
-        let width = (footer[2] - 8.0).max(0.0) * 0.5;
-        [
-            (column(footer, 0.0, width), SessionTarget::NewSession),
-            (
-                column(footer, width + 8.0, width),
-                SessionTarget::AddRemoteHost,
-            ),
-        ]
-    }
-}
-
-pub(super) fn filtered_session_tabs(app: &App) -> Vec<Value> {
-    let query = app.query.to_lowercase();
-    active_workspace_tabs(&app.last_layout)
-        .iter()
-        .enumerate()
-        .filter_map(|(index, tab)| {
-            let title = super::tabstrip::tab_title(tab, index);
-            if !query.is_empty() && !title.to_lowercase().contains(&query) {
-                return None;
-            }
-            let mut tab = tab.clone();
-            tab["name"] = Value::String(title);
-            Some(tab)
-        })
-        .collect()
-}
-
-pub(super) fn session_switcher_hits(app: &App, width: f32, height: f32) -> Vec<SessionHit> {
-    if app.overlay != Overlay::Sessions {
-        return Vec::new();
-    }
-    let layout = SessionLayout::new(app, width, height);
-    layout
-        .rows()
-        .filter_map(|(_, tab, rect)| {
-            Some((rect, SessionTarget::Session(tab["id"].as_str()?.into())))
-        })
-        .chain(layout.buttons())
-        .filter(|(rect, _)| nonempty(*rect))
-        .map(|(rect, target)| SessionHit { rect, target })
-        .collect()
-}
-
-fn draw_sessions(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
-    let layout = SessionLayout::new(app, width, height);
-    let panel = layout.panel;
-    panel.draw(scene, colors);
-    heading(scene, panel.band(0.0, 25.0), "Switch Session", colors);
-    input(
-        scene,
-        panel.band(30.0, 36.0),
-        &app.query,
-        &app.preedit,
-        "Filter or create…",
-        colors,
-    );
-    let group = panel.band(SessionLayout::GROUP, 22.0);
-    text(
-        scene,
-        column(group, GUTTER, group[2]),
-        LOCAL_HOST,
-        colors.muted,
-        12.0,
-        true,
-    );
-    if layout.tabs.is_empty() && layout.footer > SessionLayout::TOP {
-        let row = panel.band(SessionLayout::TOP, ROW);
-        text(
-            scene,
-            inset(row, GUTTER, 0.0),
-            "No matching sessions",
-            colors.muted,
-            13.0,
-            false,
-        );
-    }
-    for (index, tab, rect) in layout.rows() {
-        let selected = index == app.selected;
-        let primary = row_color(scene, rect, selected, colors);
-        let label = inset(rect, GUTTER, 0.0);
-        let hint_width = if index < 9 {
-            32.0_f32.min(label[2] * 0.25)
-        } else {
-            0.0
-        };
-        if tab["id"].as_str() == Some(app.tab.as_str()) {
-            text(scene, column(label, 0.0, 18.0), "✓", primary, 14.0, true);
-        }
-        text(
-            scene,
-            column(label, 22.0, (label[2] - 22.0 - hint_width).max(0.0)),
-            field(tab, "name", "Terminal"),
-            primary,
-            14.0,
-            true,
-        );
-        if index < 9 {
-            paint_text(
-                scene,
-                UiText {
-                    rect: column(label, label[2] - hint_width, hint_width),
-                    text: format!("⌘{}", index + 1),
-                    color: if selected {
-                        super::tokens::ON_LENS_MUTED
-                    } else {
-                        colors.muted
-                    },
-                    size: 12.0,
-                    align_right: true,
-                    ..Default::default()
-                },
-            );
-        }
-    }
-    shape(
-        scene,
-        panel.band(layout.footer + 3.0, 1.0),
-        colors.border,
-        CLEAR,
-        0.0,
-        0.0,
-    );
-    for (rect, target) in layout.buttons() {
-        let (label, color) = match target {
-            SessionTarget::NewSession => ("New Session", colors.blue_text),
-            _ => ("Add Remote Host…", colors.primary),
-        };
-        shape(scene, rect, colors.inset, CLEAR, 7.0, 0.0);
-        let label_rect = inset(rect, 9.0, 0.0);
-        let key_width = if target == SessionTarget::NewSession && rect[2] >= 130.0 {
-            31.0
-        } else {
-            0.0
-        };
-        text(
-            scene,
-            column(label_rect, 0.0, (label_rect[2] - key_width).max(0.0)),
-            label,
-            color,
-            13.0,
-            true,
-        );
-        if key_width > 0.0 {
-            paint_text(
-                scene,
-                UiText {
-                    rect: column(label_rect, label_rect[2] - key_width, key_width),
-                    text: "⌘N".into(),
-                    color: colors.muted,
-                    size: 12.0,
-                    align_right: true,
-                    ..Default::default()
-                },
-            );
-        }
-    }
-}
+pub(super) use overflow::{
+    SessionTarget, filtered_tabs as filtered_session_tabs, hits as session_switcher_hits,
+};
 
 fn field<'a>(value: &'a Value, key: &str, fallback: &'a str) -> &'a str {
     value[key].as_str().unwrap_or(fallback)
@@ -966,6 +750,12 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
         super::workspaces::draw(app, scene, width, height);
         return;
     }
+    if app.overlay == Overlay::Sessions {
+        // The tab overflow hangs from its "⋯" button, like the workspace dropdown: no backdrop.
+        scene.start_popover();
+        overflow::draw(app, scene, width, height);
+        return;
+    }
     let colors = Colors::for_app(app);
     scene.start_overlay();
     shape(
@@ -986,7 +776,6 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
             draw_parameters(app, scene, width, height, &colors)
         }
         Overlay::Palette => palette_ui::draw(app, scene, width, height, &colors),
-        Overlay::Sessions => draw_sessions(app, scene, width, height, &colors),
         Overlay::Attention => draw_attention(app, scene, width, height, &colors),
         Overlay::Confirm => draw_confirm(app, scene, width, height, &colors),
         Overlay::Quit => quit_draw::draw(app, scene, width, height, &colors),

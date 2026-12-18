@@ -28,6 +28,7 @@ Click a pane to focus it. Drag to select text, then press **Cmd+C**. When a term
 Press **Cmd+Shift+P** and type what you want to do, such as "split", "new tab" or "find". Commands are grouped (Panes, Tabs, Agents, Settings and so on) and show their shortcut when they have one. With nothing typed you see the commands you ran recently, or a short list of popular ones. A command that cannot run right now is greyed out and says why.
 
 - Move with the arrow keys and press **Enter** to run. Press **Esc** to close.
+- With nothing typed, the palette also works as a tab switcher: it lists the tabs of every workspace first (the program's tile, `workspace · folder`, the agent state, and the number key for tabs in this workspace), then actions. Typing a workspace, folder or program name finds a tab too, and **Enter** switches to it. (Not in release 2026.12.16)
 - Use **Show advanced** (or press **Tab**) to include advanced commands. It turns off again each time the palette closes, unless you set `palette.keep_advanced` to `true`. A last row such as "12 more commands" loads the next page. (Not in release 2026.12.16)
 - **Start Agent** and **Hand Over to Another Agent** are advanced commands (Not in release 2026.12.16). You do not need them to run an agent: start `claude` or `codex` in a pane and Seyal recognises it. Scripts and agents reach the same commands through `seyalctl` and MCP.
 - Common commands such as **New Tab**, **Split Pane**, **Split Pane Down** and **Close Pane** run at once on the current pane.

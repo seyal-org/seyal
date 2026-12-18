@@ -5,7 +5,8 @@
 
 use super::chrome::{self, ChromeColors, Icon, LOCAL_HOST};
 use super::gpu::{UiColor, UiRect, UiScene, UiShape, UiText};
-use super::tokens::{self, Elevation};
+use super::kit::{self, Leading, RowSpec, RowState};
+use super::tokens;
 use super::{App, Overlay};
 
 /// One workspace as the button and the dropdown show it.
@@ -163,7 +164,12 @@ fn mix(a: UiColor, b: UiColor, t: f32) -> UiColor {
 }
 
 /// A count pip: the needs-you colour with white numerals.
-fn pip(scene: &mut UiScene, [x, y]: [f32; 2], count: usize, colors: ChromeColors) {
+pub(super) fn pip(
+    scene: &mut UiScene,
+    [x, y]: [f32; 2],
+    count: usize,
+    colors: ChromeColors,
+) -> f32 {
     let text = if count > 9 {
         "9+".to_owned()
     } else {
@@ -181,6 +187,7 @@ fn pip(scene: &mut UiScene, [x, y]: [f32; 2], count: usize, colors: ChromeColors
         align_center: true,
         ..UiText::default()
     });
+    w
 }
 
 pub(super) fn draw_button(scene: &mut UiScene, app: &App, rect: UiRect, colors: ChromeColors) {
@@ -214,7 +221,7 @@ pub(super) fn draw_button(scene: &mut UiScene, app: &App, rect: UiRect, colors: 
         false,
     );
     if others > 0 {
-        pip(scene, [x + w - trailing + 4.0, y + h * 0.5], others, colors);
+        let _ = pip(scene, [x + w - trailing + 4.0, y + h * 0.5], others, colors);
     }
     chrome::icon(
         scene,
@@ -230,14 +237,14 @@ pub(super) struct Dropdown {
     pub field: UiRect,
     pub group: UiRect,
     pub rows: Vec<(UiRect, Target, Option<Entry>)>,
+    /// The top of the margin above the footer's rule.
+    pub rule: f32,
     pub footer: [(UiRect, Target); 2],
 }
 
-const WIDTH: f32 = 320.0;
-const PAD: f32 = 6.0;
-const FIELD: f32 = 36.0;
-const GROUP: f32 = 24.0;
-const ROW: f32 = 34.0;
+const WIDTH: f32 = 300.0;
+const PAD: f32 = kit::SURFACE_PADDING;
+const ROW: f32 = kit::ROW_MENU;
 
 impl Dropdown {
     pub(super) fn new(app: &App, width: f32, height: f32) -> Self {
@@ -248,17 +255,26 @@ impl Dropdown {
             .min((width - WIDTH - 8.0).max(8.0));
         let y = anchor.map_or(super::scene::TITLE_HEIGHT, |r| r[1] + r[3]) + 6.0;
         let all = rows(app, colors);
-        let room = ((height - y - 8.0 - (PAD * 2.0 + FIELD + GROUP + 2.0 * ROW + 9.0)) / ROW)
-            .floor()
-            .max(1.0) as usize;
+        let fixed = PAD * 2.0
+            + kit::FIELD_HEIGHT
+            + 8.0
+            + kit::CAPTION_HEIGHT
+            + kit::RULE_HEIGHT
+            + 2.0 * ROW;
+        let room = ((height - y - 8.0 - fixed) / ROW).floor().max(1.0) as usize;
         let selected = app.selected.min(all.len().saturating_sub(1));
         let first = selected.saturating_sub(room.saturating_sub(1));
         let shown: Vec<_> = all.into_iter().skip(first).take(room).collect();
         let mut top = y + PAD;
-        let field = [x + PAD, top, WIDTH - 2.0 * PAD, FIELD - 4.0];
-        top += FIELD;
-        let group = [x + PAD, top, WIDTH - 2.0 * PAD, GROUP];
-        top += GROUP;
+        let field = [
+            x + PAD + 2.0,
+            top + 2.0,
+            WIDTH - 2.0 * PAD - 4.0,
+            kit::FIELD_HEIGHT,
+        ];
+        top += kit::FIELD_HEIGHT + 8.0;
+        let group = [x + PAD, top, WIDTH - 2.0 * PAD, kit::CAPTION_HEIGHT];
+        top += kit::CAPTION_HEIGHT;
         let rows = shown
             .into_iter()
             .map(|(target, entry)| {
@@ -267,7 +283,9 @@ impl Dropdown {
                 (rect, target, entry)
             })
             .collect();
-        top += 9.0;
+        // The rule sits between the list and the footer rows; `rule` is the top of its margin.
+        let rule = top.max(group[1] + group[3] + ROW);
+        top = rule + kit::RULE_HEIGHT;
         let footer = [
             ([x + PAD, top, WIDTH - 2.0 * PAD, ROW], Target::New),
             (
@@ -281,6 +299,7 @@ impl Dropdown {
             field,
             group,
             rows,
+            rule,
             footer,
         }
     }
@@ -295,150 +314,89 @@ impl Dropdown {
     }
 }
 
+/// The keyboard index of the workspace row under `point`, for hover-selects-row.
+pub(super) fn row_at(app: &App, width: f32, height: f32, point: [f32; 2]) -> Option<usize> {
+    let d = Dropdown::new(app, width, height);
+    let (_, target, _) = d
+        .rows
+        .iter()
+        .find(|(rect, ..)| super::scene::contains(*rect, point))?;
+    rows(app, app.chrome_colors())
+        .iter()
+        .position(|(t, _)| t == target)
+}
+
 pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     let colors = app.chrome_colors();
     let d = Dropdown::new(app, width, height);
-    let menu = if colors.dark {
-        [38, 39, 44, 255]
-    } else {
-        [255, 255, 255, 255]
-    };
-    scene.shape(UiShape {
-        rect: d.panel,
-        fill: menu,
-        border: if colors.dark {
-            [255, 255, 255, 26]
-        } else {
-            [0, 0, 0, 22]
-        },
-        border_width: Some(0.5),
-        radii: [16.0; 4],
-        shadows: tokens::elevation(Elevation::Floating, colors.dark),
-        ..UiShape::default()
-    });
-    // The filter field.
-    let field_fill = if colors.dark {
-        [255, 255, 255, 18]
-    } else {
-        [0, 0, 0, 13]
-    };
-    chrome::shape(scene, d.field, 10.0, field_fill, [0; 4]);
-    let [fx, fy, fw, fh] = d.field;
-    chrome::icon(
+    kit::popover_surface(scene, d.panel, kit::Radius::Popover, colors);
+    kit::filter_field(
         scene,
-        [fx + 15.0, fy + fh * 0.5],
-        Icon::Search,
-        colors.muted,
+        d.field,
+        &app.query,
+        &app.preedit,
+        "Filter or create\u{2026}",
+        colors,
     );
-    let empty = app.query.is_empty() && app.preedit.is_empty();
-    scene.text(UiText {
-        rect: [fx + 30.0, fy, fw - 40.0, fh],
-        text: if empty {
-            "Filter or create…".to_owned()
-        } else {
-            format!("{}{}", app.query, app.preedit)
-        },
-        color: if empty { colors.muted } else { colors.text },
-        size: 13.0,
-        caret: true,
-        ..UiText::default()
-    });
-    let [gx, gy, gw, gh] = d.group;
-    chrome::label(
+    kit::section_header(
         scene,
-        [gx + 10.0, gy, gw - 20.0, gh],
+        d.group,
         LOCAL_HOST,
-        11.0,
-        colors.muted,
-        true,
+        None,
+        None,
+        kit::HeaderStyle::Caption(None),
+        colors,
     );
     let all = rows(app, colors);
     let selected = app.selected.min(all.len().saturating_sub(1));
     let pointer = app.logical_pointer();
+    // The lens is on one row: the footer row under the pointer, else the selected workspace row.
+    let on_footer = d
+        .footer
+        .iter()
+        .any(|(r, _)| super::scene::contains(*r, pointer));
     for (rect, target, entry) in &d.rows {
         let index = all
             .iter()
             .position(|(t, _)| t == target)
             .unwrap_or(usize::MAX);
-        let [x, y, w, h] = *rect;
-        if index == selected {
-            scene.shape(tokens::menu_lens_shape(*rect, 10.0, colors.accent));
-        } else if super::scene::contains(*rect, pointer) {
-            chrome::shape(scene, *rect, 10.0, tokens::hover(colors.dark), [0; 4]);
-        }
-        let on_lens = index == selected;
-        let (text_color, muted_color) = if on_lens {
-            (tokens::ON_LENS, tokens::ON_LENS_MUTED)
+        let state = if index == selected && !on_footer {
+            RowState::Selected
         } else {
-            (colors.text, colors.muted)
+            RowState::Normal
         };
-        let mid = y + h * 0.5;
         match (target, entry) {
             (Target::Workspace(_), Some(e)) => {
-                if e.active {
-                    scene.text(UiText {
-                        rect: [x + 6.0, y, 16.0, h],
-                        text: "✓".into(),
-                        color: if on_lens {
-                            tokens::ON_LENS
-                        } else {
-                            colors.accent
+                let hint = (e.slot < 9)
+                    .then(|| kit::format_chord(&format!("alt+cmd+{}", e.slot + 1), kit::MAC));
+                kit::menu_row(
+                    scene,
+                    *rect,
+                    &RowSpec {
+                        leading: Leading::Orb {
+                            color: e.color,
+                            checked: e.active,
                         },
-                        size: 13.0,
-                        weight: true,
-                        ..UiText::default()
-                    });
-                }
-                orb(scene, [x + 32.0, mid], 16.0, e.color);
-                let hint = if e.slot < 9 {
-                    format!("⌥⌘{}", e.slot + 1)
-                } else {
-                    String::new()
-                };
-                let hint_w = if hint.is_empty() { 0.0 } else { 40.0 };
-                let pip_w = if e.waiting > 0 { PIP + 8.0 } else { 0.0 };
-                scene.text(UiText {
-                    rect: [x + 48.0, y, (w - 58.0 - hint_w - pip_w).max(0.0), h],
-                    text: e.name.clone(),
-                    color: text_color,
-                    size: 13.0,
-                    medium: true,
-                    ellipsize_middle: true,
-                    ..UiText::default()
-                });
-                if e.waiting > 0 {
-                    pip(scene, [x + w - 10.0 - hint_w - PIP, mid], e.waiting, colors);
-                }
-                if !hint.is_empty() {
-                    scene.text(UiText {
-                        rect: [x + w - 10.0 - hint_w, y, hint_w, h],
-                        text: hint,
-                        color: muted_color,
-                        size: 11.5,
-                        align_right: true,
-                        ..UiText::default()
-                    });
-                }
+                        hint: hint.as_deref(),
+                        badge: (e.waiting > 0).then_some(e.waiting),
+                        ..RowSpec::new(&e.name)
+                    },
+                    state,
+                    colors,
+                );
             }
             (Target::Create(name), _) => {
-                chrome::icon(
+                let title = format!("Create \u{201c}{name}\u{201d}");
+                kit::menu_row(
                     scene,
-                    [x + 32.0, mid],
-                    Icon::Add,
-                    if on_lens {
-                        tokens::ON_LENS
-                    } else {
-                        colors.accent
+                    *rect,
+                    &RowSpec {
+                        leading: Leading::Icon(Icon::Add),
+                        ..RowSpec::new(&title)
                     },
+                    state,
+                    colors,
                 );
-                scene.text(UiText {
-                    rect: [x + 48.0, y, w - 58.0, h],
-                    text: format!("Create “{name}”"),
-                    color: text_color,
-                    size: 13.0,
-                    medium: true,
-                    ..UiText::default()
-                });
             }
             _ => {}
         }
@@ -447,56 +405,39 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         let [x, y, w, _] = d.group;
         chrome::label(
             scene,
-            [x + 10.0, y + GROUP, w - 20.0, ROW],
+            [x + 12.0, y + kit::CAPTION_HEIGHT, w - 24.0, ROW],
             "No matching workspaces",
             12.5,
             colors.muted,
             false,
         );
     }
-    let [rx, ry, rw, _] = d.footer[0].0;
-    chrome::shape(
-        scene,
-        [rx + 4.0, ry - 5.0, rw - 8.0, 1.0],
-        0.0,
-        colors.border,
-        [0; 4],
-    );
+    kit::menu_rule(scene, d.panel[0], d.rule, WIDTH, colors);
     for (rect, target) in &d.footer {
-        let [x, y, w, h] = *rect;
-        if super::scene::contains(*rect, pointer) {
-            chrome::shape(scene, *rect, 10.0, tokens::hover(colors.dark), [0; 4]);
-        }
-        let (text, key) = match target {
+        let (title, icon, hint) = match target {
             Target::New => (
                 "New Workspace",
-                if cfg!(target_os = "macos") {
-                    "⇧⌘N"
-                } else {
-                    "Ctrl+⇧N"
-                },
+                Icon::Add,
+                Some(kit::format_chord("cmd+shift+n", kit::MAC)),
             ),
-            _ => ("Add Remote Host…", ""),
+            _ => ("Add Remote Host\u{2026}", Icon::Remote, None),
         };
-        chrome::icon(scene, [x + 32.0, y + h * 0.5], Icon::Add, colors.muted);
-        scene.text(UiText {
-            rect: [x + 48.0, y, w - 100.0, h],
-            text: text.into(),
-            color: colors.text,
-            size: 13.0,
-            medium: true,
-            ..UiText::default()
-        });
-        if !key.is_empty() {
-            scene.text(UiText {
-                rect: [x + w - 70.0, y, 60.0, h],
-                text: key.into(),
-                color: colors.muted,
-                size: 11.5,
-                align_right: true,
-                ..UiText::default()
-            });
-        }
+        let hot = super::scene::contains(*rect, pointer);
+        kit::menu_row(
+            scene,
+            *rect,
+            &RowSpec {
+                leading: Leading::Icon(icon),
+                hint: hint.as_deref(),
+                ..RowSpec::new(title)
+            },
+            if hot {
+                RowState::Selected
+            } else {
+                RowState::Normal
+            },
+            colors,
+        );
     }
 }
 

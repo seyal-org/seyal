@@ -278,6 +278,41 @@ pub(super) fn arrange(
     (out, empty_state)
 }
 
+/// The section of the jump rows an empty query lists first.
+pub(super) const JUMP_SECTION: &str = "Open tabs";
+
+/// The palette row that jumps to a tab: its name, `workspace · path` as the description, and
+/// what the row needs to draw itself (the program for the tile, the quick slot for ⌘N). The
+/// `keywords` carry the path and program, so a typed query finds a tab by either. It runs
+/// `tab.activate`, which also switches to the tab's workspace.
+pub(super) fn jump_row(tab: &super::tab_jump::TabEntry) -> Value {
+    // A tab elsewhere is named with its workspace, so two tabs called "build" stay distinct.
+    let name = if tab.in_active_workspace {
+        format!("Go to Tab: {}", tab.title)
+    } else {
+        format!("Go to Tab: {} ({})", tab.title, tab.workspace)
+    };
+    let mut row = local_row(
+        &name,
+        &tab.located(),
+        "Tabs",
+        json!({"action":"tab.activate","params":{"tab":tab.id}}),
+    );
+    row["title"] = json!(tab.title);
+    row["keywords"] = json!(format!(
+        "{} {}",
+        tab.directory.as_deref().unwrap_or(""),
+        tab.process.as_deref().unwrap_or("")
+    ));
+    row["tab"] = json!({
+        "id": tab.id,
+        "workspace": tab.workspace,
+        "process": tab.process,
+        "slot": tab.quick_slot(),
+    });
+    row
+}
+
 /// The last row of a list that has more to load: choosing it adds the next page.
 pub(super) fn more_row(left: usize) -> Value {
     json!({"name": "palette.more", "title": format!("{left} more commands"),
@@ -440,6 +475,33 @@ mod tests {
         // A query leaves the empty state at once.
         let (shown, empty) = arrange(vec![row("a", "Panes", false)], "a", &[], false);
         assert!(!empty && shown[0]["section"] == "Panes");
+    }
+
+    #[test]
+    fn a_jump_row_runs_tab_activate_and_carries_what_it_draws() {
+        let tab = super::super::tab_jump::TabEntry {
+            id: "t7".into(),
+            workspace_id: "w2".into(),
+            workspace: "shy-valley".into(),
+            in_active_workspace: false,
+            index: 0,
+            title: "web".into(),
+            directory: Some("~/src/api".into()),
+            process: Some("node".into()),
+            status: None,
+        };
+        let row = jump_row(&tab);
+        assert_eq!(row["title"], "web");
+        assert_eq!(row["name"], "Go to Tab: web (shy-valley)");
+        assert_eq!(row["description"], "shy-valley \u{b7} ~/src/api");
+        assert_eq!(row["run"]["action"], "tab.activate");
+        assert_eq!(row["run"]["params"]["tab"], "t7");
+        assert_eq!(row["tab"]["process"], "node");
+        assert!(
+            row["tab"]["slot"].is_null(),
+            "no quick slot in another workspace"
+        );
+        assert!(row["keywords"].as_str().unwrap().contains("node"));
     }
 
     #[test]

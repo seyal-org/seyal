@@ -1297,20 +1297,9 @@ impl App {
     /// The palette's rows for the tabs and agents there are right now: each runs a Core action.
     pub(super) fn palette_extras(&self) -> Vec<Value> {
         let mut out = Vec::new();
-        for (index, tab) in super::active_workspace_tabs(&self.last_layout)
-            .iter()
-            .enumerate()
-        {
-            let Some(id) = tab["id"].as_str() else {
-                continue;
-            };
-            let name = super::panels::plain(&super::tabstrip::tab_title(tab, index), 60);
-            out.push(palette_rows::local_row(
-                &format!("Go to Tab: {name}"),
-                "Switch to this tab.",
-                "Tabs",
-                json!({"action":"tab.activate","params":{"tab":id}}),
-            ));
+        // Every tab of every workspace: a jump to it.
+        for tab in super::tab_jump::tabs(self, true) {
+            out.push(palette_rows::jump_row(&tab));
         }
         for agent in &self.palette_agents {
             let Some(name) = agent["agent"].as_str() else {

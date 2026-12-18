@@ -84,7 +84,6 @@ fn label_with(
 }
 
 const NONE: UiColor = [0; 4];
-const PALETTE_MIN_TEXT_WIDTH: f32 = 150.0;
 pub(super) const LOCAL_HOST: &str = if cfg!(target_os = "macos") {
     "This Mac"
 } else {
@@ -98,6 +97,8 @@ pub(super) enum Icon {
     ChevronRight,
     ChevronDown,
     Search,
+    /// A remote machine: a monitor on a stand.
+    Remote,
     PanelRight,
     Add,
     Overflow,
@@ -181,6 +182,18 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
             shape(scene, [x - 5.0, y - 5.0, 8.5, 8.5], 4.25, NONE, color);
             diagonal(scene, 2.0, 2.0, 5.0, 5.0);
         }
+        Icon::Remote => {
+            scene.shape(UiShape {
+                rect: [x - 6.5, y - 6.0, 13.0, 9.0],
+                border: color,
+                border_width: Some(1.3),
+                radii: [2.0; 4],
+                snap: true,
+                ..Default::default()
+            });
+            bar(scene, [-0.6, 3.0, 1.2, 2.0]);
+            bar(scene, [-3.5, 4.6, 7.0, 1.2]);
+        }
         Icon::Add => {
             bar(scene, [-5.0, -0.75, 10.0, 1.5]);
             bar(scene, [-0.75, -5.0, 1.5, 10.0]);
@@ -237,7 +250,6 @@ pub(super) enum Tool {
     Sessions,
     Sidebar,
     Attention,
-    Palette,
     Panel,
     NewTab,
     Tab(String),
@@ -247,14 +259,43 @@ pub(super) enum Tool {
 /// Icon buttons in the title bar are 30 pt squares, centred on the bar.
 const BUTTON: f32 = 30.0;
 const BUTTON_GAP: f32 = 2.0;
-/// The jump field: a rounded pill, 190 x 32 pt.
-const JUMP_WIDTH: f32 = 190.0;
-const JUMP_HEIGHT: f32 = 32.0;
 const BAR_PAD_RIGHT: f32 = 14.0;
-const NEW_TAB_WIDTH: f32 = 28.0;
+/// A capsule's padding (left, right) around its tile, name and the room kept for the close
+/// button; the gap between those parts.
+const CAPSULE_PAD_LEFT: f32 = 8.0;
+const CAPSULE_PAD_RIGHT: f32 = 12.0;
+const CAPSULE_GAP: f32 = 8.0;
+const CAPSULE_TILE: f32 = 18.0;
+/// The active capsule shows its folder up to this wide.
+const CAPSULE_PATH_MAX: f32 = 120.0;
+/// Space between the tray and the "+" / "⋯" buttons beside it.
+const TRAY_BUTTONS_GAP: f32 = 6.0;
 
 fn centered(x: f32, w: f32, h: f32) -> Rect {
     [x, (TITLE_HEIGHT - h) * 0.5, w, h]
+}
+
+/// The folder the active capsule shows after its name: the focused pane's, tilde-abbreviated.
+fn tab_path(app: &App, tab: &Value) -> Option<String> {
+    super::tab_jump::directory_of(app, tab)
+}
+
+/// The room a folder takes in a capsule: the estimate runs short for the face, so lean generous.
+fn path_width(path: &str) -> f32 {
+    (super::kit::text_width(path, 12.0) * 1.15 + 4.0).min(CAPSULE_PATH_MAX)
+}
+
+/// A capsule's width: padding, tile, name and, on the active one, its folder and the close
+/// button. The name part is clamped to 72–200 pt; the folder is added on top (up to 120).
+fn capsule_width(title: &str, path: Option<String>, active: bool) -> f32 {
+    let name = super::kit::text_width(title, 13.0) * 1.04;
+    let lead = CAPSULE_PAD_LEFT + CAPSULE_TILE + CAPSULE_GAP + name;
+    if !active {
+        return (lead + CAPSULE_PAD_RIGHT).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH);
+    }
+    let base = (lead + CAPSULE_GAP + CLOSE_SIZE + 6.0).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH);
+    let path = path.map_or(0.0, |path| CAPSULE_GAP + path_width(&path));
+    base + path
 }
 
 pub(super) struct Toolbar {
@@ -291,7 +332,8 @@ impl Toolbar {
             super::workspaces::button_rect(app, app.chrome_colors(), x, (width * 0.3).min(260.0));
         controls.push((workspace, Tool::Workspaces));
         let left_end = workspace[0] + workspace[2];
-        // Right, from the edge in: the right-panel toggle, the bell, the jump field.
+        // Right, from the edge in: the right-panel toggle, then the bell. The palette has no
+        // button: it opens on its shortcut and from the menu.
         let mut tools_left = width - BAR_PAD_RIGHT;
         let place = |tools_left: &mut f32, size: f32, floor: f32| {
             (*tools_left - size >= floor).then(|| {
@@ -308,12 +350,6 @@ impl Toolbar {
             tools_left -= 8.0;
         }
         if !tabs_in_titlebar(app) {
-            // Tabs are in the sidebar: the jump field sits against the bell.
-            if let Some(at) = place(&mut tools_left, JUMP_WIDTH, left_end + 16.0) {
-                controls.push((centered(at, JUMP_WIDTH, JUMP_HEIGHT), Tool::Palette));
-            } else if let Some(at) = place(&mut tools_left, BUTTON, left_end + 8.0) {
-                controls.push((centered(at, BUTTON, BUTTON), Tool::Palette));
-            }
             return Self {
                 controls,
                 tabs: Vec::new(),
@@ -321,73 +357,70 @@ impl Toolbar {
                 window: None,
             };
         }
-        // Tabs are in the title bar, in a tray after the workspace button; the jump field and the
-        // tools stay at the right.
+        // Tabs are in the title bar: a tray after the workspace button holds content-sized
+        // capsules, and the "+" and "⋯" buttons follow it, outside the tray.
         let mut slots = Vec::new();
-        let tab_start = left_end + 8.0;
-        let tab_end = if tools_left - JUMP_WIDTH - 10.0 >= tab_start + 200.0 {
-            let at = tools_left - JUMP_WIDTH;
-            controls.push((centered(at, JUMP_WIDTH, JUMP_HEIGHT), Tool::Palette));
-            at - 10.0
-        } else if tools_left - BUTTON >= tab_start + 120.0 {
-            controls.push((centered(tools_left - BUTTON, BUTTON, BUTTON), Tool::Palette));
-            tools_left - BUTTON - 8.0
-        } else {
-            tools_left - 6.0
-        };
+        let tray_start = left_end + 8.0;
+        let region_end = tools_left - 6.0;
         let tabs = active_workspace_tabs(&app.last_layout);
-        let inner_start = tab_start + TRAY_PAD;
-        let inner_end = (tab_end - TRAY_PAD).min(width);
-        let button = NEW_TAB_WIDTH + TAB_GAP;
-        let available = (inner_end - inner_start - button).max(0.0);
-        let fit = |span: f32| ((span + TAB_GAP) / (TAB_MIN_WIDTH + TAB_GAP)) as usize;
-        let overflow = tabs.len() > fit(available);
-        let span = if overflow {
-            available - button
-        } else {
-            available
-        }
-        .max(0.0);
-        let count = if overflow {
-            fit(span).max(1).min(tabs.len())
-        } else {
-            tabs.len()
+        let active = tabs
+            .iter()
+            .position(|tab| tab["id"] == app.tab)
+            .unwrap_or(0);
+        let widths: Vec<f32> = tabs
+            .iter()
+            .enumerate()
+            .map(|(index, tab)| {
+                capsule_width(
+                    &tab_title(tab, index),
+                    (index == active).then(|| tab_path(app, tab)).flatten(),
+                    index == active,
+                )
+            })
+            .collect();
+        let with_gaps = |from: usize, to: usize| -> f32 {
+            widths[from..to].iter().sum::<f32>() + TAB_GAP * to.saturating_sub(from + 1) as f32
         };
-        let mut x = inner_start;
-        let mut window = None;
-        if count > 0 && span >= TAB_MIN_WIDTH {
-            let active = tabs
-                .iter()
-                .position(|tab| tab["id"] == app.tab)
-                .unwrap_or(0);
-            let extra_tabs = count.saturating_sub(1) as f32;
-            let usable = span - TAB_GAP * extra_tabs;
-            let equal = (usable / count as f32).min(TAB_MAX_WIDTH);
-            // The active tab always carries its close button. Give its title the spare width.
-            let active_width = equal.max(128.0).min(usable - TAB_MIN_WIDTH * extra_tabs);
-            let inactive_width = ((usable - active_width) / extra_tabs.max(1.0)).min(TAB_MAX_WIDTH);
-            let following = active.saturating_add(1).saturating_sub(count);
+        let room = (region_end - tray_start - 2.0 * TRAY_PAD - TRAY_BUTTONS_GAP - BUTTON).max(0.0);
+        let overflow = !tabs.is_empty() && with_gaps(0, tabs.len()) > room;
+        let room = if overflow { room - BUTTON } else { room }.max(0.0);
+        // How many capsules fit from `first`: at least one while any are left.
+        let fit = |first: usize| {
+            let mut count = 0;
+            while first + count < tabs.len() && with_gaps(first, first + count + 1) <= room {
+                count += 1;
+            }
+            count.max(usize::from(first < tabs.len()))
+        };
+        let mut first = 0;
+        let mut count = tabs.len();
+        if overflow {
             // A wheel scroll over the strip picks the first tab shown, until another tab becomes
             // active (then the strip follows it again).
-            let first = match &app.tab_strip_scroll {
-                Some((first, tab)) if *tab == app.tab => {
-                    (*first).min(tabs.len().saturating_sub(count))
+            first = match &app.tab_strip_scroll {
+                Some((first, tab)) if *tab == app.tab => (*first).min(tabs.len() - 1),
+                _ => {
+                    let mut first = 0;
+                    while active >= first + fit(first) {
+                        first += 1;
+                    }
+                    first
                 }
-                _ => following,
             };
+            count = fit(first);
+        }
+        let mut x = tray_start + TRAY_PAD;
+        let mut window = None;
+        if count > 0 && room >= TAB_MIN_WIDTH {
             window = Some((first, count, tabs.len()));
             for (index, tab) in tabs.iter().enumerate().skip(first).take(count) {
-                let each = if tab["id"] == app.tab {
-                    active_width
-                } else {
-                    inactive_width
-                };
+                let each = widths[index].min((tray_start + TRAY_PAD + room - x).max(TAB_MIN_WIDTH));
                 let bounds = [x, CAPSULE_Y, each, CAPSULE_HEIGHT];
                 if let Some(id) = tab["id"].as_str() {
                     // The close button shows on the active tab and the one under the pointer.
-                    if tab["id"] == app.tab || contains(bounds, pointer) {
+                    if index == active || contains(bounds, pointer) {
                         let close = [
-                            x + each - CLOSE_SIZE - 3.0,
+                            x + each - CLOSE_SIZE - 6.0,
                             CAPSULE_Y + (CAPSULE_HEIGHT - CLOSE_SIZE) * 0.5,
                             CLOSE_SIZE,
                             CLOSE_SIZE,
@@ -400,26 +433,23 @@ impl Toolbar {
                 x += each + TAB_GAP;
             }
         }
-        if overflow && x + NEW_TAB_WIDTH <= inner_end {
-            controls.push((
-                [x, CAPSULE_Y, NEW_TAB_WIDTH, CAPSULE_HEIGHT],
-                Tool::Sessions,
-            ));
-            x += button;
-        }
-        if x + NEW_TAB_WIDTH <= inner_end {
-            controls.push(([x, CAPSULE_Y, NEW_TAB_WIDTH, CAPSULE_HEIGHT], Tool::NewTab));
-            x += button;
-        }
         // The tray hugs what it holds; with nothing laid out there is none.
-        let tray = (x > inner_start).then(|| {
+        let tray = (x > tray_start + TRAY_PAD).then(|| {
             [
-                tab_start,
+                tray_start,
                 TRAY_Y,
-                (x - TAB_GAP + TRAY_PAD - tab_start).max(0.0),
+                (x - TAB_GAP + TRAY_PAD - tray_start).max(0.0),
                 TRAY_HEIGHT,
             ]
         });
+        let mut at = tray.map_or(tray_start, |t| t[0] + t[2] + TRAY_BUTTONS_GAP);
+        if at + BUTTON <= region_end {
+            controls.push((centered(at, BUTTON, BUTTON), Tool::NewTab));
+            at += BUTTON;
+        }
+        if overflow && at + BUTTON <= region_end {
+            controls.push((centered(at, BUTTON, BUTTON), Tool::Sessions));
+        }
         Self {
             controls,
             tabs: slots,
@@ -436,6 +466,13 @@ impl Toolbar {
     /// `(first shown, count shown, total)` tabs when the title bar holds tabs.
     pub(crate) fn tab_window(&self) -> Option<(usize, usize, usize)> {
         self.window
+    }
+
+    /// The "⋯" button's rect, when tabs overflow the title bar.
+    pub(crate) fn sessions_button(&self) -> Option<Rect> {
+        self.controls
+            .iter()
+            .find_map(|(rect, tool)| matches!(tool, Tool::Sessions).then_some(*rect))
     }
 
     /// The workspace button's rect.
@@ -530,48 +567,6 @@ impl Toolbar {
                     }
                     continue;
                 }
-                Tool::Palette if rect[2] >= PALETTE_MIN_TEXT_WIDTH => {
-                    let [x, y, w, h] = rect;
-                    shape(
-                        scene,
-                        rect,
-                        11.0,
-                        if hot || app.overlay == Overlay::Palette {
-                            super::tokens::hover(colors.dark)
-                        } else {
-                            super::tokens::tray(colors.dark)
-                        },
-                        if app.overlay == Overlay::Palette {
-                            colors.accent
-                        } else {
-                            NONE
-                        },
-                    );
-                    icon(scene, [x + 16.0, y + h * 0.5], Icon::Search, colors.muted);
-                    label(
-                        scene,
-                        [x + 30.0, y, w - 76.0, h],
-                        "Jump to anything",
-                        12.5,
-                        colors.muted,
-                        false,
-                    );
-                    scene.text(UiText {
-                        rect: [x + w - 52.0, y, 42.0, h],
-                        text: if cfg!(target_os = "macos") {
-                            "\u{21e7}\u{2318}P"
-                        } else {
-                            "Ctrl+\u{21e7}P"
-                        }
-                        .into(),
-                        size: 11.0,
-                        color: colors.muted,
-                        align_right: true,
-                        ..Default::default()
-                    });
-                    continue;
-                }
-                Tool::Palette => Icon::Search,
                 Tool::Panel => Icon::PanelRight,
                 Tool::NewTab => Icon::Add,
                 Tool::Tab(_) | Tool::TabClose(_) => continue,
@@ -626,10 +621,24 @@ impl Toolbar {
                 surface,
                 colors,
             );
-            let label_inset = 8.0 + tile + 8.0;
-            let reserve = if active || hot { CLOSE_SIZE + 6.0 } else { 8.0 };
+            let title_x = x + CAPSULE_PAD_LEFT + tile + CAPSULE_GAP;
+            let shows_close = active || hot;
+            // The close button sits at the right end; the name and the folder end before it.
+            let text_end = x + w
+                - if shows_close {
+                    CLOSE_SIZE + 6.0 + CAPSULE_GAP
+                } else {
+                    CAPSULE_PAD_RIGHT
+                };
+            let path = if active { tab_path(app, tab) } else { None };
+            let path_w = path.as_deref().map_or(0.0, |path| path_width(path));
+            let name_end = if path_w > 0.0 {
+                (text_end - path_w - CAPSULE_GAP).max(title_x)
+            } else {
+                text_end
+            };
             scene.text(UiText {
-                rect: [x + label_inset, y, (w - label_inset - reserve).max(0.0), h],
+                rect: [title_x, y, (name_end - title_x).max(0.0), h],
                 text: title,
                 size: 13.0,
                 color: if active { colors.text } else { colors.muted },
@@ -637,12 +646,22 @@ impl Toolbar {
                 ellipsize_middle: true,
                 ..UiText::default()
             });
+            if let Some(path) = path.filter(|_| path_w > 0.0) {
+                scene.text(UiText {
+                    rect: [text_end - path_w, y, path_w, h],
+                    text: path,
+                    size: 12.0,
+                    color: super::tokens::text_tertiary(colors.dark),
+                    ellipsize_start: true,
+                    ..UiText::default()
+                });
+            }
         }
         for &(rect, ref tool) in &self.controls {
             if matches!(tool, Tool::TabClose(_)) {
                 let hot = contains(rect, pointer);
                 if hot {
-                    shape(scene, rect, 5.0, colors.canvas, NONE);
+                    shape(scene, rect, 6.0, super::tokens::hover(colors.dark), NONE);
                 }
                 icon(
                     scene,
@@ -868,6 +887,11 @@ pub(super) fn controls_visible(app: &App, view: &PaneView, card: Rect) -> bool {
 /// The status pill: a tinted capsule with a dot and the word in the status colour (deepened on
 /// light finishes). Text plus dot, never colour alone. Returns the width used, 0 if it does not
 /// fit.
+/// The width of the chip [`status_pill`] draws for `status`.
+pub(super) fn status_pill_width(status: Status) -> f32 {
+    (status.label().chars().count() as f32 * 10.5 * 0.56 + 26.0).min(132.0)
+}
+
 pub(super) fn status_pill(
     scene: &mut UiScene,
     [x, y, w, h]: Rect,
@@ -876,7 +900,7 @@ pub(super) fn status_pill(
 ) -> f32 {
     let word = status.label();
     let size = 10.5;
-    let width = (word.chars().count() as f32 * size * 0.56 + 26.0).min(132.0);
+    let width = status_pill_width(status);
     if width > w {
         return 0.0;
     }

@@ -266,7 +266,16 @@ pub(super) fn accessibility_tree(
                 } else {
                     title.to_owned()
                 };
-                option.set_label(safe_text(&title, 200));
+                // A jump row is a tab: say so, and name the shortcut it has in this workspace.
+                let jump = action["tab"].is_object();
+                option.set_label(safe_text(
+                    &if jump {
+                        format!("Tab {title}")
+                    } else {
+                        title.clone()
+                    },
+                    200,
+                ));
                 let available = action["available"] != false;
                 let detail = if available {
                     action["description"].as_str().unwrap_or("").to_owned()
@@ -278,13 +287,16 @@ pub(super) fn accessibility_tree(
                             .unwrap_or("not possible right now")
                     )
                 };
-                let keys: String = action["chips"]
+                let mut keys: String = action["chips"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter_map(|c| c.as_str())
                     .collect::<Vec<_>>()
                     .join(" ");
+                if let Some(slot) = action["tab"]["slot"].as_u64() {
+                    keys = super::kit::format_chord(&format!("cmd+{slot}"), super::kit::MAC);
+                }
                 let detail = if keys.is_empty() {
                     detail
                 } else {

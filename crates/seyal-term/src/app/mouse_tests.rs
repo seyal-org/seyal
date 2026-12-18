@@ -521,14 +521,22 @@ fn a_header_click_without_movement_only_focuses() {
 }
 
 #[test]
-fn toolbar_buttons_open_the_palette_and_toggle_the_sidebar() {
+fn the_sidebar_button_toggles_and_the_title_bar_has_no_jump_field() {
     let mut app = window();
     let was = app.panels.sidebar_on;
     ck!(app, tool_point(&app, |t| *t == Tool::Sidebar));
     assert_ne!(app.panels.sidebar_on, was);
     ck!(app, tool_point(&app, |t| *t == Tool::Sidebar));
     assert_eq!(app.panels.sidebar_on, was);
-    ck!(app, tool_point(&app, |t| *t == Tool::Palette));
+    // The palette has no button in the bar: it stays on its shortcut and in the menu.
+    let width = app.geometry().viewport[2];
+    let mut scene = UiScene::default();
+    Toolbar::new(&app, width).draw(&mut scene, &app, width, app.chrome_colors());
+    assert!(
+        scene.texts().iter().all(|t| t.text != "Jump to anything"),
+        "the jump field is gone"
+    );
+    app.open_palette_list("");
     assert!(app.overlay == Overlay::Palette);
     app.settle_palette();
     assert!(!app.filtered.is_empty(), "the palette lists actions");

@@ -182,6 +182,20 @@ impl App {
         }
         let (mut rows, empty_state) =
             palette_rows::arrange(rows, &query, &self.palette_recent, self.palette_advanced);
+        if query.is_empty() {
+            // With nothing typed the palette is a jump list first: every tab of every
+            // workspace, then the actions.
+            let mut all: Vec<Value> = tab_jump::tabs(self, true)
+                .iter()
+                .map(palette_rows::jump_row)
+                .map(|mut row| {
+                    row["section"] = json!(palette_rows::JUMP_SECTION);
+                    row
+                })
+                .collect();
+            all.append(&mut rows);
+            rows = all;
+        }
         let left = self.palette_matches.saturating_sub(self.palette_raw.len());
         if left > 0 && !empty_state {
             rows.push(palette_rows::more_row(left));
@@ -295,7 +309,10 @@ impl App {
             return self.palette_more();
         }
         let name = row["name"].as_str().unwrap_or("").to_owned();
-        palette_rows::remember(&mut self.palette_recent, palette_rows::key_of(&row));
+        // A jump is not a command to repeat: only commands are remembered under Recent.
+        if !row["tab"].is_object() {
+            palette_rows::remember(&mut self.palette_recent, palette_rows::key_of(&row));
+        }
         self.start_palette_action(name, &row, true);
     }
 

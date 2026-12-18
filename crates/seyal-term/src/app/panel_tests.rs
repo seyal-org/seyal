@@ -326,7 +326,7 @@ fn the_palette_lists_every_tab_and_agent_as_an_action() {
         .unwrap();
     assert_eq!(tab["run"]["action"], "tab.activate");
     assert_eq!(tab["run"]["params"]["tab"], tabs[1].as_str());
-    // A query lists them next to Core's rows; an empty query leaves the list to Core.
+    // A query lists them next to Core's rows.
     app.query = "go to tab".into();
     app.refilter_now();
     assert!(
@@ -334,9 +334,23 @@ fn the_palette_lists_every_tab_and_agent_as_an_action() {
             .iter()
             .any(|row| row["name"] == "Go to Tab: t1")
     );
+    // An empty query puts every tab first, as jump rows, before the actions; nothing else is a
+    // local `run` row.
     app.query.clear();
     app.refilter_now();
-    assert!(app.filtered.iter().all(|row| !row["run"].is_object()));
+    let jumps: Vec<_> = app
+        .filtered
+        .iter()
+        .take_while(|row| row["tab"].is_object())
+        .collect();
+    assert_eq!(jumps.len(), 2, "{:?}", app.filtered);
+    assert!(jumps.iter().all(|row| row["section"] == "Open tabs"));
+    assert!(
+        app.filtered
+            .iter()
+            .skip(2)
+            .all(|row| !row["tab"].is_object() && !row["run"].is_object())
+    );
 }
 
 #[test]

@@ -3,8 +3,8 @@
 use serde_json::Value;
 
 pub(crate) const TAB_GAP: f32 = 2.0;
-pub(crate) const TAB_MIN_WIDTH: f32 = 92.0;
-pub(crate) const TAB_MAX_WIDTH: f32 = 144.0;
+pub(crate) const TAB_MIN_WIDTH: f32 = 72.0;
+pub(crate) const TAB_MAX_WIDTH: f32 = 200.0;
 pub(crate) const CLOSE_SIZE: f32 = 18.0;
 
 pub(super) fn is_generic(name: &str) -> bool {

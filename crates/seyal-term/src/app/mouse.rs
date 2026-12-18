@@ -171,8 +171,18 @@ impl App {
                 match hit.target {
                     SessionTarget::Session(id) => self.activate_tab(&id),
                     SessionTarget::NewSession => self.new_tab(),
-                    SessionTarget::AddRemoteHost => self.open_palette_for("host.add"),
                 }
+                self.sync();
+                return true;
+            }
+            // A click anywhere else closes the dropdown (the "⋯" button toggles it below).
+            let panel = super::popover::overflow::layout(self, width, height).panel;
+            if !contains(panel, popup_point)
+                && !Toolbar::new(self, width)
+                    .sessions_button()
+                    .is_some_and(|r| contains(r, point))
+            {
+                self.set_overlay(Overlay::None);
                 self.sync();
                 return true;
             }
@@ -186,6 +196,7 @@ impl App {
             Tool::Sessions => {
                 self.query.clear();
                 self.selected = 0;
+                self.overflow_first = 0;
                 self.set_overlay(if self.overlay == Overlay::Sessions {
                     Overlay::None
                 } else {
@@ -196,7 +207,6 @@ impl App {
             Tool::Panel => self.toggle_panel("right"),
             Tool::Attention if self.overlay == Overlay::Bell => self.set_overlay(Overlay::None),
             Tool::Attention => self.show_notifications(),
-            Tool::Palette => self.open_palette_list(""),
             Tool::NewTab => self.new_tab(),
             Tool::TabClose(id) => self.confirm_action("tab.close", "tab", id),
             Tool::Tab(id) => {
@@ -550,6 +560,7 @@ impl App {
 impl App {
     pub(super) fn cursor_moved(&mut self, position: winit::dpi::PhysicalPosition<f64>) {
         self.move_pointer((position.x, position.y));
+        self.hover_selects_row();
         if self.overlay == Overlay::Confirm {
             self.confirm_hover();
         }
@@ -713,7 +724,7 @@ impl App {
             return;
         }
         let point = self.logical_pointer();
-        if self.scroll_title_tabs(delta) {
+        if self.scroll_title_tabs(delta) || self.scroll_overflow(delta) {
             return;
         }
         let geometry = self.geometry();
@@ -772,6 +783,68 @@ impl App {
 }
 
 impl App {
+    /// Hovering a row of a list that has a selection lens (the palette, the workspace dropdown,
+    /// the tab overflow) moves the selection there, so the lens follows the pointer.
+    pub(super) fn hover_selects_row(&mut self) {
+        let [_, _, width, height] = self.geometry().viewport;
+        let point = self.logical_pointer();
+        let picked = match self.overlay {
+            Overlay::Sessions => super::popover::overflow::row_at(self, width, height, point),
+            Overlay::Workspaces => super::workspaces::row_at(self, width, height, point),
+            Overlay::Palette if self.form.is_none() && self.pending_action.is_none() => {
+                match super::popover::palette_hit(self, width, height, point) {
+                    Some(super::popover::PaletteHit::Row(index)) => Some(index),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some(index) = picked
+            && index != self.selected
+        {
+            self.selected = index;
+            self.force_dirty = true;
+            self.sync();
+        }
+    }
+
+    /// A wheel over the tab-overflow list moves it by whole rows; true when the pointer was over
+    /// the dropdown (the scroll is not for anything else).
+    pub(super) fn scroll_overflow(&mut self, delta: MouseScrollDelta) -> bool {
+        if self.overlay != Overlay::Sessions {
+            return false;
+        }
+        let [_, _, width, height] = self.geometry().viewport;
+        let layout = super::popover::overflow::layout(self, width, height);
+        if !contains(layout.panel, self.logical_pointer()) {
+            return false;
+        }
+        let row = super::kit::ROW_TWO_LINE;
+        let travel = match delta {
+            MouseScrollDelta::LineDelta(_, y) => -y * row,
+            MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / self.scale,
+        };
+        let total = layout.tabs.len();
+        if !travel.is_finite() || total <= layout.capacity {
+            return true;
+        }
+        self.overflow_wheel += travel;
+        let steps = (self.overflow_wheel / row).trunc();
+        if steps != 0.0 {
+            self.overflow_wheel -= steps * row;
+            let first =
+                super::kit::wheel_window(layout.first, total, layout.capacity, steps as isize);
+            if first != layout.first {
+                self.overflow_first = first;
+                // The selection stays among the rows shown.
+                self.selected = self.selected.clamp(first, first + layout.capacity - 1);
+                self.force_dirty = true;
+                self.sync();
+            }
+        }
+        true
+    }
+
     /// A wheel or trackpad scroll over the title-bar tabs moves the strip by whole tabs; true
     /// when the pointer was over the strip (the scroll is not for anything else).
     pub(super) fn scroll_title_tabs(&mut self, delta: MouseScrollDelta) -> bool {

@@ -182,6 +182,8 @@ mod snapshot;
 #[cfg(feature = "embedded")]
 #[path = "app/snapshot_cli.rs"]
 mod snapshot_cli;
+#[path = "tab_jump.rs"]
+mod tab_jump;
 #[path = "tabstrip.rs"]
 mod tabstrip;
 #[path = "text_safe.rs"]
@@ -503,6 +505,10 @@ struct App {
     tab_strip_scroll: Option<(usize, String)>,
     /// Wheel travel over the title-bar tabs not yet worth a whole tab.
     tab_strip_wheel: f32,
+    /// The first row the tab-overflow dropdown shows (the list scrolls by whole rows).
+    overflow_first: usize,
+    /// Wheel travel over the overflow list not yet worth a whole row.
+    overflow_wheel: f32,
     /// When the last tab switch started its rise-into-place (see `pane_transform`).
     tab_swap: Option<Instant>,
     font_fallback: String,
@@ -779,6 +785,8 @@ impl App {
             ui_font: "system".into(),
             tab_strip_scroll: None,
             tab_strip_wheel: 0.0,
+            overflow_first: 0,
+            overflow_wheel: 0.0,
             tab_swap: None,
             font_fallback: String::new(),
             font_italic: false,

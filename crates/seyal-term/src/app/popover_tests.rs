@@ -1,34 +1,16 @@
 //! Popover drawing and hit-testing: real windows and overlays in, drawn text and hit rects out.
 
 use super::*;
+use crate::app::Toolbar;
 use crate::app::ui_tests::app_with_real_tabs;
 use serde_json::json;
 use seyal_core::runtime::Runtime;
+use winit::event::MouseScrollDelta;
 
 fn drawn(app: &App, width: f32, height: f32) -> Vec<String> {
     let mut scene = UiScene::default();
     draw_overlay(app, &mut scene, width, height);
     scene.texts().iter().map(|t| t.text.clone()).collect()
-}
-
-/// The vertical centre of every drawn text equal to `wanted`.
-fn centres(app: &App, wanted: &str) -> Vec<f32> {
-    let mut scene = UiScene::default();
-    draw_overlay(app, &mut scene, 900.0, 600.0);
-    scene
-        .texts()
-        .iter()
-        .filter(|t| t.text == wanted)
-        .map(|t| t.rect[1] + t.rect[3] / 2.0)
-        .collect()
-}
-
-/// Whether some `mark` is drawn on the same line as some `label`.
-fn on_the_same_line(app: &App, label: &str, mark: &str) -> bool {
-    let marks = centres(app, mark);
-    centres(app, label)
-        .iter()
-        .any(|l| marks.iter().any(|m| (l - m).abs() < 4.0))
 }
 
 fn has(texts: &[String], wanted: &str) -> bool {
@@ -89,7 +71,7 @@ fn the_palette_lists_titles_descriptions_chips_and_the_footer() {
         "an unavailable row shows its reason instead"
     );
     assert!(!has(&texts, "pane.split"), "no raw id is the primary text");
-    for gone in ["tab", "esc", "Advanced", "Close"] {
+    for gone in ["tab", "Advanced", "Close"] {
         assert!(
             !has(&texts, gone),
             "no key hint for Tab or Esc ({gone}): {texts:?}"
@@ -178,7 +160,7 @@ fn the_parameter_prompt_names_the_field_and_marks_optional_ones() {
 }
 
 #[test]
-fn the_session_switcher_hits_cover_each_tab_and_both_footer_buttons() {
+fn the_session_switcher_hits_cover_each_tab_and_the_new_tab_footer() {
     let (mut app, tabs) = app_with_real_tabs(3);
     assert!(session_switcher_hits(&app, 900.0, 600.0).is_empty());
     app.overlay = Overlay::Sessions;
@@ -188,15 +170,15 @@ fn the_session_switcher_hits_cover_each_tab_and_both_footer_buttons() {
         assert!(targets.contains(&&SessionTarget::Session(tab.clone())));
     }
     assert!(targets.contains(&&SessionTarget::NewSession));
-    assert!(targets.contains(&&SessionTarget::AddRemoteHost));
-    assert_eq!(hits.len(), 5);
-    // Rows are stacked in tab order and never overlap.
+    assert_eq!(hits.len(), 4, "three tabs and the footer");
+    // Rows are stacked in tab order and never overlap; the footer is below them.
     let rows: Vec<UiRect> = hits.iter().take(3).map(|h| h.rect).collect();
     assert!(rows.windows(2).all(|w| w[0][1] + w[0][3] <= w[1][1]));
-    // The two buttons sit side by side below the rows.
-    let (new, host) = (hits[3].rect, hits[4].rect);
-    assert!(new[0] + new[2] <= host[0]);
-    assert!(new[1] >= rows[2][1] + rows[2][3]);
+    assert!(
+        rows.iter().all(|r| (r[3] - 46.0).abs() < 0.01),
+        "two-line rows"
+    );
+    assert!(hits[3].rect[1] >= rows[2][1] + rows[2][3]);
 }
 
 #[test]
@@ -204,42 +186,133 @@ fn the_session_switcher_filters_tabs_by_name_and_draws_them() {
     let (mut app, _) = app_with_real_tabs(3);
     app.overlay = Overlay::Sessions;
     let texts = drawn(&app, 900.0, 600.0);
-    for want in [
-        "Switch Session",
-        "t0",
-        "t1",
-        "t2",
-        "New Session",
-        "Add Remote Host…",
-    ] {
+    for want in ["t0", "t1", "t2", "New Tab", "Filter tabs\u{2026}"] {
         assert!(has(&texts, want), "{want} missing from {texts:?}");
     }
-    assert!(has(&texts, "⌘1") && has(&texts, "⌘3"));
+    assert!(has(&texts, "\u{2318}1") && has(&texts, "\u{2318}3"));
+    assert!(
+        !has(&texts, "Switch Session"),
+        "no heading: a dropdown, not a dialog"
+    );
     app.query = "T1".into();
     assert_eq!(filtered_session_tabs(&app).len(), 1);
     let texts = drawn(&app, 900.0, 600.0);
     assert!(has(&texts, "t1") && !has(&texts, "t0"));
-    assert_eq!(session_switcher_hits(&app, 900.0, 600.0).len(), 3);
+    assert_eq!(session_switcher_hits(&app, 900.0, 600.0).len(), 2);
     app.query = "nothing-like-it".into();
-    assert!(has(&drawn(&app, 900.0, 600.0), "No matching sessions"));
+    let texts = drawn(&app, 900.0, 600.0);
+    assert!(has(&texts, "No matching tabs"), "{texts:?}");
 }
 
 #[test]
-fn the_session_switcher_marks_the_active_tab_with_a_check() {
+fn the_session_switcher_marks_the_active_tab_with_a_check_stroke() {
     let (mut app, tabs) = app_with_real_tabs(2);
     app.overlay = Overlay::Sessions;
     app.tab = tabs[1].clone();
-    assert_eq!(
-        drawn(&app, 900.0, 600.0)
-            .iter()
-            .filter(|t| *t == "✓")
-            .count(),
-        1
-    );
-    assert!(on_the_same_line(&app, "t1", "✓"));
-    assert!(!on_the_same_line(&app, "t0", "✓"));
+    // The check is a drawn mark now, not the text glyph.
+    assert!(!has(&drawn(&app, 900.0, 600.0), "\u{2713}"));
+    let strokes = |app: &App| {
+        let mut scene = UiScene::default();
+        draw_overlay(app, &mut scene, 900.0, 600.0);
+        scene.shapes().len()
+    };
+    let with = strokes(&app);
     app.tab = "elsewhere".into();
-    assert!(!has(&drawn(&app, 900.0, 600.0), "✓"));
+    assert_eq!(strokes(&app) + 2, with, "two strokes make the check");
+}
+
+fn overflow_scene(app: &App, width: f32, height: f32) -> UiScene {
+    let mut scene = UiScene::default();
+    draw_overlay(app, &mut scene, width, height);
+    scene
+}
+
+#[test]
+fn the_overflow_dropdown_hangs_under_its_button_with_no_scrim() {
+    let mut app = crate::app::ui_tests::app_with_tabs(20);
+    app.overlay = Overlay::Sessions;
+    let width = 1180.0;
+    let button = Toolbar::new(&app, width)
+        .sessions_button()
+        .expect("the \u{22ef} button");
+    let layout = overflow::layout(&app, width, 740.0);
+    let panel = layout.panel;
+    assert!(
+        (panel[1] - (button[1] + button[3] - 0.0)).abs() <= 8.0,
+        "6 pt under the button"
+    );
+    assert!(panel[1] >= button[1] + button[3]);
+    assert!(
+        panel[0] + panel[2] >= button[0] + button[2] - 0.01 && panel[0] <= button[0],
+        "right-aligned with the button: {panel:?} {button:?}"
+    );
+    assert_eq!(panel[2], 340.0);
+    let scene = overflow_scene(&app, width, 740.0);
+    assert!(
+        scene
+            .shapes()
+            .iter()
+            .all(|s| !(s.rect[2] >= width && s.rect[3] >= 740.0)),
+        "no scrim over the window"
+    );
+}
+
+#[test]
+fn the_overflow_list_shows_eight_rows_with_a_thumb_and_the_wheel_moves_one_row() {
+    let mut app = crate::app::ui_tests::app_with_tabs(20);
+    app.snapshot_mode = true;
+    app.viewport_size = (1180, 740);
+    app.overlay = Overlay::Sessions;
+    let before = overflow::layout(&app, 1180.0, 740.0);
+    assert_eq!(before.rows.len(), 8);
+    assert_eq!(before.tabs.len(), 20);
+    let scene = overflow_scene(&app, 1180.0, 740.0);
+    let thumb = scene
+        .shapes()
+        .iter()
+        .filter(|s| s.rect[2] == 3.0 && s.rect[3] >= 24.0)
+        .count();
+    assert_eq!(thumb, 1, "one scroll thumb");
+    // The pointer must be over the dropdown for the wheel to move the list.
+    let at = before.rows[2].1;
+    app.pointer = (
+        f64::from((at[0] + 20.0) * app.scale),
+        f64::from((at[1] + 20.0) * app.scale),
+    );
+    assert!(app.scroll_overflow(MouseScrollDelta::LineDelta(0.0, -1.0)));
+    let after = overflow::layout(&app, 1180.0, 740.0);
+    assert_eq!(after.first, before.first + 1, "one whole row");
+    assert!(app.selected >= after.first && app.selected < after.first + 8);
+}
+
+#[test]
+fn overflow_rows_carry_the_path_and_the_program() {
+    let (mut app, _) = app_with_real_tabs(2);
+    app.overlay = Overlay::Sessions;
+    let texts = drawn(&app, 900.0, 600.0);
+    let tabs = crate::app::tab_jump::tabs(&app, false);
+    assert_eq!(tabs.len(), 2);
+    for tab in &tabs {
+        let detail = tab.detail();
+        assert!(!detail.is_empty(), "a real tab has a folder");
+        assert!(has(&texts, &detail), "{detail} missing from {texts:?}");
+    }
+}
+
+#[test]
+fn hovering_a_row_moves_the_selection_in_the_overflow_dropdown() {
+    let mut app = crate::app::ui_tests::app_with_tabs(5);
+    app.snapshot_mode = true;
+    app.viewport_size = (1180, 740);
+    app.overlay = Overlay::Sessions;
+    app.selected = 0;
+    let rows = overflow::layout(&app, 1180.0, 740.0).rows;
+    let target = rows[3].1;
+    app.cursor_moved(winit::dpi::PhysicalPosition::new(
+        f64::from((target[0] + 30.0) * app.scale),
+        f64::from((target[1] + 10.0) * app.scale),
+    ));
+    assert_eq!(app.selected, 3);
 }
 
 #[test]
@@ -522,4 +595,247 @@ fn the_wheel_moves_an_approval_card_the_way_the_fingers_move() {
     assert!((at(&app) - 25.0).abs() < 0.01);
     finger(&mut app, 1e9);
     assert_eq!(at(&app), 0.0);
+}
+
+// ---- the palette on the kit (C3) and as a jump list (W6) ----
+
+fn palette_scene(app: &App) -> UiScene {
+    let mut scene = UiScene::default();
+    draw_overlay(app, &mut scene, 1180.0, 740.0);
+    scene
+}
+
+fn palette_with(rows: Vec<Value>) -> App {
+    let mut app = bare_app();
+    app.snapshot_mode = true;
+    app.viewport_size = (1180, 740);
+    app.overlay = Overlay::Palette;
+    app.filtered = rows;
+    app.selected = 0;
+    app
+}
+
+fn chorded(name: &str, chips: &[&str]) -> Value {
+    json!({"name":name,"title":format!("Title {name}"),"description":format!("does {name}"),
+        "section":"Panes","available":true,"chips":chips})
+}
+
+#[test]
+fn palette_rows_are_forty_points_tall_and_lead_with_a_tile() {
+    let app = palette_with(actions(&["a", "b", "c"]));
+    let layout = palette_ui::layout(&app, 1180.0, 740.0);
+    assert_eq!(layout.rows.len(), 3);
+    assert!(layout.rows.iter().all(|(_, r)| (r[3] - 40.0).abs() < 0.01));
+    let scene = palette_scene(&app);
+    // A 22 pt tile per row, left of the title.
+    let tiles = scene
+        .shapes()
+        .iter()
+        .filter(|s| (s.rect[2] - 22.0).abs() < 0.01 && (s.rect[3] - 22.0).abs() < 0.01)
+        .count();
+    assert_eq!(tiles, 3);
+    // 54 pt header, 18 pt panel radius.
+    assert_eq!(layout.head[3], 54.0);
+    assert!(scene.shapes().iter().any(|s| s.radii == [18.0; 4]));
+}
+
+#[test]
+fn a_hint_on_the_lens_row_is_plain_text_at_85_percent_white_with_no_cap() {
+    let app = palette_with(vec![
+        chorded("a", &["\u{21e7}", "\u{2318}", "D"]),
+        chorded("b", &["\u{2318}", "F"]),
+    ]);
+    let scene = palette_scene(&app);
+    let all_texts = scene.texts();
+    let on_lens = all_texts
+        .iter()
+        .find(|t| t.text == "\u{21e7}\u{2318}D")
+        .expect("the hint");
+    assert_eq!(on_lens.color, crate::app::tokens::ON_LENS_MUTED);
+    assert_eq!(on_lens.color[3], 217);
+    // No cap is drawn behind a hint: the only cap fills are the plain header and footer ones.
+    assert!(
+        scene
+            .shapes()
+            .iter()
+            .all(|s| s.fill != crate::app::tokens::ON_ACCENT_CAP),
+        "no white cap on the lens"
+    );
+    let plain = all_texts
+        .iter()
+        .find(|t| t.text == "\u{2318}F")
+        .expect("the other hint");
+    assert_eq!(
+        plain.color,
+        crate::app::tokens::text_tertiary(app.chrome_colors().dark)
+    );
+}
+
+#[test]
+fn the_footer_and_header_use_plain_keycaps_and_the_toggle_uses_the_accent() {
+    let mut app = palette_with(actions(&["a"]));
+    let colors = app.chrome_colors();
+    let scene = palette_scene(&app);
+    let all_texts = scene.texts();
+    for want in ["esc", "\u{2191}\u{2193}", "\u{21b5}"] {
+        let text = all_texts.iter().find(|t| t.text == want).expect(want);
+        assert_eq!(
+            text.color,
+            crate::app::tokens::text_secondary(colors.dark),
+            "{want}"
+        );
+    }
+    let tray = crate::app::tokens::tray(colors.dark);
+    let caps = scene
+        .shapes()
+        .iter()
+        .filter(|s| s.fill == tray && (s.rect[3] - 18.0).abs() < 0.01)
+        .count();
+    assert_eq!(caps, 3, "esc plus the two footer caps");
+    assert!(
+        scene
+            .shapes()
+            .iter()
+            .all(|s| s.fill_end != Some(colors.accent)),
+        "the switch is off"
+    );
+    app.palette_advanced = true;
+    let scene = palette_scene(&app);
+    assert!(
+        scene
+            .shapes()
+            .iter()
+            .any(|s| s.fill_end == Some(colors.accent)),
+        "the switch takes the accent gradient when on"
+    );
+    assert!(has(
+        &scene
+            .texts()
+            .iter()
+            .map(|t| t.text.clone())
+            .collect::<Vec<_>>(),
+        "Show advanced"
+    ));
+}
+
+#[test]
+fn hovering_a_palette_row_moves_the_selection() {
+    let mut app = palette_with(actions(&["a", "b", "c", "d"]));
+    let rows = palette_ui::layout(&app, 1180.0, 740.0).rows;
+    let at = rows[2].1;
+    app.cursor_moved(winit::dpi::PhysicalPosition::new(
+        f64::from((at[0] + 80.0) * app.scale),
+        f64::from((at[1] + 10.0) * app.scale),
+    ));
+    assert_eq!(app.selected, 2);
+}
+
+#[test]
+fn an_empty_query_lists_every_tab_first_with_tile_location_and_slot() {
+    let (mut app, _) = app_with_real_tabs(2);
+    app.snapshot_mode = true;
+    app.viewport_size = (1180, 740);
+    app.set_overlay(Overlay::Palette);
+    app.reset_palette_items();
+    app.settle_palette();
+    let jump: Vec<&Value> = app
+        .filtered
+        .iter()
+        .take_while(|r| r["tab"].is_object())
+        .collect();
+    assert_eq!(jump.len(), 2, "{:?}", app.filtered);
+    assert!(app.filtered.iter().skip(2).all(|r| !r["tab"].is_object()));
+    let texts = drawn(&app, 1180.0, 740.0);
+    assert!(has(&texts, "Open tabs"), "{texts:?}");
+    for tab in crate::app::tab_jump::tabs(&app, true) {
+        assert!(has(&texts, &tab.title), "{}", tab.title);
+        assert!(has(&texts, &tab.located()), "{}", tab.located());
+    }
+    assert!(has(&texts, "\u{2318}1") && has(&texts, "\u{2318}2"));
+    // Choosing one switches to it.
+    app.animations = false;
+    app.run_palette_entry(1);
+    assert!(app.overlay == Overlay::None);
+}
+
+#[test]
+fn a_tab_in_another_workspace_is_listed_without_a_quick_slot() {
+    let (mut app, _) = app_with_real_tabs(1);
+    let other = app.call("workspace.create", json!({"name":"Other"}))["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.call(
+        "tab.create",
+        json!({"workspace":other,"name":"far","argv":["/bin/sh","-c","sleep 30"]}),
+    );
+    app.call(
+        "workspace.activate",
+        json!({"workspace": app.workspace.clone()}),
+    );
+    app.refresh_layout();
+    let tabs = crate::app::tab_jump::tabs(&app, true);
+    let far = tabs
+        .iter()
+        .find(|t| t.title == "far")
+        .expect("the other tab");
+    assert_eq!(far.workspace, "Other");
+    assert!(far.quick_slot().is_none() || far.in_active_workspace);
+    let row = crate::app::palette_rows::jump_row(far);
+    assert_eq!(row["run"]["action"], "tab.activate");
+}
+
+#[test]
+fn a_query_finds_a_tab_by_its_workspace_folder_or_program() {
+    let (mut app, _) = app_with_real_tabs(2);
+    let first = crate::app::tab_jump::tabs(&app, true)
+        .into_iter()
+        .next()
+        .expect("a tab");
+    app.set_overlay(Overlay::Palette);
+    app.query = first.workspace.to_lowercase();
+    app.refilter_now();
+    assert!(
+        app.filtered
+            .iter()
+            .any(|r| r["tab"]["id"] == first.id.as_str()),
+        "found by workspace name"
+    );
+}
+
+#[test]
+fn the_workspace_dropdown_is_a_kit_popover_with_icons_and_hover_selection() {
+    let mut app = bare_app();
+    app.snapshot_mode = true;
+    app.viewport_size = (1180, 740);
+    app.last_layout = json!({"model":{"active_workspace":0,"workspaces":[
+        {"id":"w1","name":"seyal","tabs":[]},{"id":"w2","name":"shy","tabs":[]}],"panes":[]}});
+    app.overlay = Overlay::Workspaces;
+    let colors = app.chrome_colors();
+    let scene = palette_scene(&app);
+    let shapes = scene.shapes();
+    let panel = shapes
+        .iter()
+        .find(|s| s.radii == [16.0; 4] && s.border_width == Some(0.5))
+        .expect("the K1 surface: radius 16, 0.5 pt ring");
+    assert_eq!(panel.fill, crate::app::kit::surface_fill(colors));
+    let texts: Vec<String> = scene.texts().iter().map(|t| t.text.clone()).collect();
+    assert!(!has(&texts, "\u{2713}"), "the check is a drawn mark");
+    assert!(has(&texts, "Add Remote Host\u{2026}"));
+    // The remote icon is a monitor frame (13 x 9) beside that row, not a plus.
+    assert!(
+        scene
+            .shapes()
+            .iter()
+            .any(|s| s.rect[2] == 13.0 && s.rect[3] == 9.0)
+    );
+    let d = crate::app::workspaces::Dropdown::new(&app, 1180.0, 740.0);
+    assert_eq!(d.panel[2], 300.0);
+    let at = d.rows[1].0;
+    app.selected = 0;
+    app.cursor_moved(winit::dpi::PhysicalPosition::new(
+        f64::from((at[0] + 60.0) * app.scale),
+        f64::from((at[1] + 10.0) * app.scale),
+    ));
+    assert_eq!(app.selected, 1);
 }
