@@ -105,16 +105,11 @@ fn left_share(app: &App) -> f32 {
         .rect[2]
 }
 
-/// The bottom of the title bar, where the toolbar controls live.
-fn bar_bottom(_app: &App) -> f32 {
-    TITLE_HEIGHT
-}
-
 /// The centre of the first toolbar control matching `want`, found by probing the title bar.
 fn tool_point(app: &App, want: impl Fn(&Tool) -> bool) -> Point {
     let width = app.geometry().viewport[2];
     let toolbar = Toolbar::new(app, width);
-    let bottom = bar_bottom(app);
+    let bottom = TITLE_HEIGHT;
     let mut y = 2.0;
     while y < bottom {
         let mut x = 0.0;

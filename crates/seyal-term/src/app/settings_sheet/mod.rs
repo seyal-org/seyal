@@ -1294,7 +1294,7 @@ impl App {
                     .and_then(|s| s.options.get(i))
                     .map(|o| o.0.clone());
                 if let Some(v) = value {
-                    let (kind, from) = self.settings_option_anim(&key, i);
+                    let (kind, from) = self.settings_option_anim(&key);
                     self.settings_anim(kind, &key, from);
                     if self.settings_set(&key, v) == Commit::Applied && kind == "tile" {
                         self.settings_anim("tile", &format!("{key}:{i}"), 0.0);
@@ -1729,7 +1729,7 @@ impl App {
     }
 
     /// The motion a choice makes: tiles ring in, a segmented pill slides from the old segment.
-    fn settings_option_anim(&self, key: &str, _to: usize) -> (&'static str, f32) {
+    fn settings_option_anim(&self, key: &str) -> (&'static str, f32) {
         let Some(s) = self.settings_sheet.as_ref().and_then(|x| x.model.get(key)) else {
             return ("segment", 0.0);
         };

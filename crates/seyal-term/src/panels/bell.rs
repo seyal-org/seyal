@@ -440,12 +440,6 @@ pub(in crate::app) fn inbox_layout(
     }
 }
 
-/// The inbox's heading: what the badge counts.
-#[cfg(test)]
-pub(in crate::app) fn bell_title(needs_you: usize) -> String {
-    format!("Needs you \u{b7} {needs_you}")
-}
-
 pub(in crate::app) struct InboxView<'a> {
     pub entries: &'a [InboxEntry],
     pub selected: usize,

@@ -40,16 +40,12 @@ pub(super) use agents::{AGENTS_DEFAULT, AgentsLayout, Item as AgentItem, draw_ag
 mod tests;
 #[cfg(test)]
 use self::bell::age_text;
-#[cfg(test)]
-pub(in crate::app) use self::bell::bell_title;
 pub(in crate::app) use self::bell::{
     Act, BELL_MAX_ROWS, InboxEntry, InboxView, draw_inbox, draw_popups, entries as inbox_entries,
     inbox_first, inbox_layout, inbox_wheel,
 };
 #[cfg(test)]
 pub(in crate::app) use self::bell::{Group, Tile};
-#[cfg(test)]
-pub(super) use self::draw::draw_sidebar;
 pub(super) use self::draw::{draw_sidebar_with, draw_workspace_menu};
 pub(super) use self::right::draw_right;
 pub(super) const SIDEBAR_MIN_WINDOW: f32 = 700.0;

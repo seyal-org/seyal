@@ -1900,10 +1900,16 @@ fn animation_runs_only_with_motion_and_only_for_the_time_it_takes() {
     assert!(app.motion_allowed());
     goto(&mut app, "Terminal");
     app.settings_activate(Target::Toggle("term.cursor_blink".into()));
+    // The change is dated an hour ahead, so a stalled test thread cannot let its 180 ms run out
+    // between the change and the check.
+    let hour = std::time::Duration::from_secs(3600);
+    for a in &mut app.settings_sheet.as_mut().unwrap().anims {
+        a.at = Instant::now() + hour;
+    }
     assert!(app.settings_animating(), "a fresh change moves");
     // After its time it is over, and an idle sheet asks for no frames.
     for a in &mut app.settings_sheet.as_mut().unwrap().anims {
-        a.at -= std::time::Duration::from_secs_f32(super::ANIM_SECS + 0.05);
+        a.at -= hour + std::time::Duration::from_secs_f32(super::ANIM_SECS + 0.05);
     }
     assert!(!app.settings_animating());
     // With reduced motion nothing is recorded or asked for.
@@ -2008,6 +2014,11 @@ fn a_page_fade_asks_for_a_rebuild_every_frame_and_one_more_when_it_ends() {
     // Idle: no frames.
     assert!(!app.settings_frame_due());
     goto(&mut app, "Terminal");
+    // Dated an hour ahead, so a stalled test thread cannot let the fade run out mid-check.
+    let hour = std::time::Duration::from_secs(3600);
+    for a in &mut app.settings_sheet.as_mut().unwrap().anims {
+        a.at = Instant::now() + hour;
+    }
     assert!(app.settings_animating());
     assert!(
         app.settings_frame_due(),
@@ -2015,7 +2026,7 @@ fn a_page_fade_asks_for_a_rebuild_every_frame_and_one_more_when_it_ends() {
     );
     // Time passes beyond the fade: the last frame was mid-fade, so one more is due.
     for a in &mut app.settings_sheet.as_mut().unwrap().anims {
-        a.at -= std::time::Duration::from_secs_f32(super::ANIM_SECS + 0.1);
+        a.at -= hour + std::time::Duration::from_secs_f32(super::ANIM_SECS + 0.1);
     }
     assert!(!app.settings_animating());
     assert!(app.settings_frame_due(), "the resting state is drawn once");

@@ -549,30 +549,40 @@ fn escape_returns_from_a_form_to_the_list_and_a_second_escape_closes() {
 #[test]
 fn typing_in_the_palette_never_waits_for_a_slow_service_and_the_newest_search_wins() {
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Condvar, Mutex};
     let mut app = opened();
     let asked = Arc::new(AtomicUsize::new(0));
-    let counter = asked.clone();
+    let answered = Arc::new(AtomicUsize::new(0));
+    // The service answers only once the test opens this gate, so how long typing takes on a
+    // loaded machine cannot change the outcome. A bounded wait keeps a regression from hanging.
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let (counter, done, held) = (asked.clone(), answered.clone(), gate.clone());
     app.palette_hook = Some(Arc::new(move |request: &Value| {
         counter.fetch_add(1, Ordering::SeqCst);
-        std::thread::sleep(Duration::from_millis(300));
+        let (open, signal) = &*held;
+        let _ = signal
+            .wait_timeout_while(open.lock().unwrap(), Duration::from_secs(20), |open| !*open)
+            .unwrap();
+        done.fetch_add(1, Ordering::SeqCst);
         let query = request["query"].as_str().unwrap_or("").to_owned();
         json!({"search":{"results":[{"id":"x.y","scope":"control","available":true,
             "presentation":{"title":format!("Answer to {query}"),"description":"d",
                 "group":"G","visibility":"primary"}}]},"agents":[]})
     }));
     let before = titles(&app);
-    let started = Instant::now();
     for c in ["a", "b", "c"] {
         press(&mut app, ch(c), ModifiersState::empty());
     }
-    // Three searches of 300 ms each: waiting for any of them would take far longer than this.
-    assert!(
-        started.elapsed() < Duration::from_millis(280),
-        "typing waited: {:?}",
-        started.elapsed()
+    // Every key was handled while the service had answered nothing: typing never waited for it.
+    assert_eq!(
+        answered.load(Ordering::SeqCst),
+        0,
+        "typing waited for the service"
     );
     assert!(app.palette_pending);
     assert_eq!(titles(&app), before, "the list stays as it was meanwhile");
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_all();
     app.settle_palette();
     let shown = titles(&app);
     assert_eq!(shown[0], "Answer to abc");

@@ -383,13 +383,7 @@ fn text_line(scene: &mut UiScene, rect: UiRect, text: &str, color: UiColor, size
     });
 }
 
-pub(super) fn draw(
-    app: &App,
-    scene: &mut UiScene,
-    width: f32,
-    height: f32,
-    _colors: &super::Colors,
-) {
+pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     let chrome = app.chrome_colors();
     let l = layout(app, width, height);
     kit::popover_surface(scene, l.panel, kit::Radius::Dialog, chrome);

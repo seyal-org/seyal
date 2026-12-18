@@ -422,33 +422,6 @@ pub(super) fn window_mode_action(key: &WinitKey) -> Option<&'static str> {
         _ => None,
     }
 }
-#[cfg(test)]
-pub(super) fn shortcut_action(key: &str) -> Option<(&'static str, &'static str)> {
-    match key.to_ascii_lowercase().as_str() {
-        "d" => Some(("pane.split", "right")),
-        "s" => Some(("pane.split", "down")),
-        "w" => Some(("pane.close", "")),
-        "h" => Some(("pane.focus_directional", "left")),
-        "j" => Some(("pane.focus_directional", "down")),
-        "k" => Some(("pane.focus_directional", "up")),
-        "l" => Some(("pane.focus_directional", "right")),
-        "b" => Some(("pane.balance", "")),
-        "r" => Some(("pane.rotate_split", "")),
-        "p" => Some(("pane.reopen", "")),
-        "x" => Some(("pane.swap", "")),
-        "m" => Some(("layout.master_stack", "")),
-        "c" => Some(("layout.columns", "")),
-        "v" => Some(("pane.multifocus", "")),
-        "u" => Some(("pane.close_others", "")),
-        "e" => Some(("pane.terminate", "")),
-        "=" => Some(("pane.resize", "")),
-        "+" => Some(("pane.resize_percent", "")),
-        "q" => Some(("pane.reorder", "")),
-        "i" => Some(("pane.move", "")),
-        "a" => Some(("tab.reorder", "")),
-        _ => None,
-    }
-}
 
 impl App {
     pub(super) fn key_pressed(&mut self, event: winit::event::KeyEvent) {

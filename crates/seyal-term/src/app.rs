@@ -74,8 +74,6 @@ mod key_tests;
 mod keyboard;
 #[path = "keys.rs"]
 mod keys;
-// The shared component kit has no callers until the surfaces adopt it.
-#[allow(dead_code)]
 #[path = "kit.rs"]
 mod kit;
 #[path = "app/launch.rs"]
@@ -224,8 +222,6 @@ use self::keyboard::*;
 pub(crate) use self::launch::run;
 use self::mouse::*;
 use self::overlays::*;
-#[cfg(test)]
-use self::palette::palette_window;
 use self::palette::{action_matches, rank_actions};
 use self::popover::{SessionTarget, draw_overlay, filtered_session_tabs, session_switcher_hits};
 #[cfg(test)]
