@@ -279,7 +279,8 @@ fn draw_row(
     let mut status = None;
     if is_jump(row) {
         let id = row["tab"]["id"].as_str().unwrap_or("");
-        status = app.panels.tab_status(id);
+        // Only a tab that needs the person carries a chip; running and done tabs stay plain.
+        status = app.panels.tab_status(id).filter(|s| s.needs_you());
         hint = row["tab"]["slot"]
             .as_u64()
             .map(|n| kit::format_chord(&format!("cmd+{n}"), kit::MAC));

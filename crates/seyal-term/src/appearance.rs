@@ -42,15 +42,15 @@ impl Status {
         }
     }
 
-    fn word(self) -> &'static str {
+    pub(super) fn word(self) -> &'static str {
         match self {
             Self::Working => "Working",
             Self::AwaitingInput => "Needs input",
-            Self::Approval => "Awaiting approval",
+            Self::Approval => "Approval",
             Self::Background(_) => "Waiting on background",
             Self::Running => "Running",
             Self::Succeeded => "Succeeded",
-            Self::Completed => "Completed",
+            Self::Completed => "Done",
             Self::Failed => "Failed",
             Self::Idle => "Idle",
         }

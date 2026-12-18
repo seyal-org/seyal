@@ -6,8 +6,8 @@
 //! Conventions:
 //! - Every draw function takes the `scene`, a logical-point rect or anchor, what to show, its
 //!   state, and the `ChromeColors` last.
-//! - Text widths are estimates ([`text_width`]); labels carry an ellipsis, so an underestimate
-//!   never overflows.
+//! - Text widths come from the measured glyph advances ([`text_width`]); labels carry an
+//!   ellipsis, so an underestimate never overflows.
 //! - Nothing here animates or asks for frames. Motion belongs to the caller and honours
 //!   `motion_allowed()`; an idle kit surface draws zero frames.
 //! - Lists are windowed in whole rows (no shape clip exists); see [`wheel_window`].
@@ -26,9 +26,21 @@ use super::tokens::{self, Elevation};
 /// True where shortcuts print as macOS glyphs.
 pub(super) const MAC: bool = cfg!(target_os = "macos");
 
-/// The estimated width of `text` at `size` in the UI face.
+/// The width of `text` at `size` in the UI face, from the glyph advances the renderer measured in
+/// the face it loaded (`approval::glyph_px`, a per-glyph table, so a lookup per character and no
+/// shaping on the frame path). The table carries a margin for kerning, so a label sized from this
+/// is never cut by an ellipsis. Before the face is measured (and for glyphs outside printable
+/// ASCII) a proportional guess stands in.
 pub(super) fn text_width(text: &str, size: f32) -> f32 {
-    text.chars().count() as f32 * size * 0.56
+    text.chars()
+        .map(|c| {
+            super::approval::glyph_px(c, size).unwrap_or(match c {
+                '\u{00B7}' | '\u{2026}' | '\u{2022}' => size * 0.5,
+                _ if c.is_ascii() => size * 0.62,
+                _ => size,
+            })
+        })
+        .sum()
 }
 
 /// Wraps `text` (cleaned of characters that reorder or hide text) into at most `max_lines` rows no
@@ -314,7 +326,12 @@ pub(super) fn menu_row(
     state: RowState,
     colors: ChromeColors,
 ) -> Ink {
-    let ink = row_ink(state, colors);
+    let mut ink = row_ink(state, colors);
+    if spec.destructive && state == RowState::Normal {
+        // A destructive row reads red before the lens reaches it.
+        ink.title = colors.danger;
+        ink.icon = colors.danger;
+    }
     let [x, y, w, h] = rect;
     if state == RowState::Selected {
         let fill = if spec.destructive {
@@ -366,7 +383,7 @@ pub(super) fn menu_row(
     }
     if let Some(hint) = spec.hint {
         // The width is an estimate and the key glyphs come from another face: leave slack.
-        let hint_w = (text_width(hint, 12.0) * 1.15 + 10.0).min(w * 0.4);
+        let hint_w = (text_width(hint, 12.0) + 10.0).min(w * 0.4);
         hint_text(
             scene,
             [right - hint_w, y, hint_w, h],
@@ -396,7 +413,7 @@ pub(super) fn menu_row(
     right -= 8.0;
     let avail = (right - left).max(0.0);
     // The estimate runs short for a medium face; labels carry an ellipsis, so lean generous.
-    let title_w = (text_width(spec.title, 13.0) * 1.15 + 6.0).min(avail);
+    let title_w = (text_width(spec.title, 13.0) + 6.0).min(avail);
     let title_rect = if two_line {
         [left, y + 5.0, avail, 20.0]
     } else {
@@ -1024,7 +1041,7 @@ pub(super) fn section_header(
     );
     match style {
         HeaderStyle::Group => {
-            let title_w = text_width(title, 11.5) * 1.05;
+            let title_w = text_width(title, 11.5);
             label(
                 scene,
                 [x + 10.0, y + 8.0, title_w.min((w - 20.0).max(0.0)), 14.0],
@@ -1422,7 +1439,8 @@ pub(super) fn toast(
     popover_surface(scene, layout.rect, Radius::Popover, colors);
     let process = TileKind::Process(Some(spec.program).filter(|p| !p.is_empty()));
     let (kind, status) = match spec.kind {
-        ToastKind::Attention => (process, Some(Status::AwaitingInput)),
+        // The title already says it needs the person; the tile carries no status dot.
+        ToastKind::Attention => (process, None),
         ToastKind::Finished => (process, None),
         ToastKind::Failed => (process, Some(Status::Failed)),
         ToastKind::Info => (TileKind::Notice, None),
@@ -1472,7 +1490,7 @@ pub(super) fn toast(
             layout.close[1] + layout.close[3] * 0.5,
         ],
         Icon::Close,
-        tokens::text_secondary(colors.dark),
+        tokens::text_tertiary(colors.dark),
     );
     let attention = spec.kind.is_agent();
     pill_button(

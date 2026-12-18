@@ -1105,6 +1105,7 @@ impl App {
             current_color,
         });
         self.selected = 0;
+        self.menu_lens = false;
         self.set_overlay(Overlay::WorkspaceMenu);
     }
 
@@ -1137,6 +1138,7 @@ impl App {
                 return;
             };
             self.show_sidebar_menu(target, [button[0] + 15.0, button[1] + button[3]]);
+            self.menu_lens = true;
             self.sync();
             return;
         }
@@ -1158,6 +1160,7 @@ impl App {
             .find(|(_, i)| *i == index)
             .map_or(layout.header, |(row, _)| *row);
         self.show_sidebar_menu(target, [row[0] + 15.0, row[1] + row[3]]);
+        self.menu_lens = true;
         self.sync();
     }
 
@@ -1173,6 +1176,7 @@ impl App {
     pub(super) fn workspace_menu_hover(&mut self) {
         if let Some(choice) = self.workspace_menu_item_at_pointer() {
             self.selected = choice;
+            self.menu_lens = true;
         }
     }
 
@@ -1186,8 +1190,14 @@ impl App {
             .workspace_menu
             .as_ref()
             .map_or(1, |menu| menu.actions.len());
+        // A key brings the lens up; Enter acts only on a row that was shown.
+        let lens_was_shown = std::mem::replace(&mut self.menu_lens, true);
         match key {
             WinitKey::Named(NamedKey::Escape) => self.finish_workspace_menu(None),
+            WinitKey::Named(NamedKey::Enter) if !lens_was_shown => {
+                self.force_dirty = true;
+                self.sync();
+            }
             WinitKey::Named(NamedKey::Enter) => self.finish_workspace_menu(Some(self.selected)),
             WinitKey::Named(NamedKey::ArrowDown | NamedKey::ArrowUp | NamedKey::Tab) => {
                 let previous = *key == WinitKey::Named(NamedKey::ArrowUp)
@@ -1724,6 +1734,7 @@ impl App {
         self.selected = 0;
         self.inbox_first = 0;
         self.inbox_act = 0;
+        self.menu_lens = false;
         self.set_overlay(Overlay::Bell);
     }
 
@@ -1932,6 +1943,7 @@ impl App {
         let count = entries.len().min(super::panels::BELL_MAX_ROWS);
         let height = self.geometry().viewport[3];
         let buttons = entries.get(self.selected).map_or(0, |e| e.acts.len());
+        self.menu_lens = true;
         match key {
             WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
             WinitKey::Named(NamedKey::ArrowDown) => {

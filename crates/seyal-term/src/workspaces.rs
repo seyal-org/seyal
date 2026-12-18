@@ -96,11 +96,7 @@ pub(super) fn rows(app: &App, colors: ChromeColors) -> Vec<(Target, Option<Entry
     out
 }
 
-/// Estimated width of `text` at `size`, for sizing the button before the text is shaped. The
-/// label itself ellipsizes, so an underestimate never overflows.
-fn text_width(text: &str, size: f32) -> f32 {
-    text.chars().count() as f32 * size * 0.56
-}
+use super::kit::text_width;
 
 const BUTTON_HEIGHT: f32 = 40.0;
 const ORB: f32 = 22.0;
@@ -224,7 +220,7 @@ pub(super) fn draw_button(scene: &mut UiScene, app: &App, rect: UiRect, colors: 
         [text_x, y + NAME_SIZE + 4.0, text_w, HOST_SIZE + 3.0],
         LOCAL_HOST,
         HOST_SIZE,
-        colors.muted,
+        tokens::text_secondary(colors.dark),
         false,
     );
     if others > 0 {
@@ -238,7 +234,12 @@ pub(super) fn draw_button(scene: &mut UiScene, app: &App, rect: UiRect, colors: 
         (true, None) => 1.0,
         (false, None) => 0.0,
     };
-    chrome::chevron_turned(scene, [x + w - 11.0, y + h * 0.5], turn, colors.muted);
+    chrome::chevron_turned(
+        scene,
+        [x + w - 11.0, y + h * 0.5],
+        turn,
+        tokens::text_tertiary(colors.dark),
+    );
 }
 
 /// The dropdown's geometry below the button.

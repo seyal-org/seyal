@@ -82,7 +82,7 @@ impl Wait {
         }
     }
 
-    /// "Awaiting approval (Bash)": what a notification says.
+    /// "Approval (Bash)": what a notification says.
     pub(super) fn headline(&self) -> String {
         let mut text = self.status().label();
         if let Some(detail) = self
@@ -170,14 +170,8 @@ impl Ord for Dot {
 
 /// What the state label of an agent says.
 pub(super) fn state_text(state: &str) -> &'static str {
-    match state {
-        "blocked" => "Needs input",
-        "working" => "Working",
-        "done" => "Done",
-        "failed" => "Failed",
-        "idle" => "Idle",
-        _ => "Unknown",
-    }
+    // One vocabulary: the words of `Status`, so no surface names a state differently.
+    super::appearance::Status::parse(state).map_or("Unknown", super::appearance::Status::word)
 }
 
 /// One handover as the window shows it.
@@ -307,7 +301,7 @@ mod tests {
         assert_eq!(w.since_unix, Some(1_000_000 - 120));
         assert_eq!(w.status().label(), "Waiting on background (3)");
         let ask = Wait::parse_at(&json!({"kind":"approval","detail":"Bash"}), 0).unwrap();
-        assert_eq!(ask.headline(), "Awaiting approval (Bash)");
+        assert_eq!(ask.headline(), "Approval (Bash)");
         // Unknown kinds, a missing object (older Core) and a non-object give nothing.
         assert_eq!(Wait::parse_at(&json!({"kind":"later"}), 0), None);
         assert_eq!(Wait::parse_at(&Value::Null, 0), None);

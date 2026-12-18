@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::app::gpu::{UiShape, UiText};
+use crate::app::menu_glyphs::{self, Glyph};
 use crate::app::process_tile::TileKind;
 use crate::app::{kit, tokens};
 
@@ -177,7 +178,10 @@ pub(in crate::app) fn right_hit(layout: &RightLayout, point: Point) -> Option<Ri
 pub(in crate::app) enum ChipTone {
     /// Needs the person (an approval or a question).
     Need,
+    /// A background job or process that runs (the design's green `Running`).
     Run,
+    /// An agent turn in progress: the colour of the `Working` status everywhere else.
+    Work,
     Bad,
 }
 
@@ -261,7 +265,7 @@ pub(in crate::app) fn act_agents(agents: &Value) -> Vec<ActRow> {
                     .to_owned(),
                     ChipTone::Need,
                 )),
-                "working" => Some(("Working".to_owned(), ChipTone::Run)),
+                "working" => Some(("Working".to_owned(), ChipTone::Work)),
                 "failed" => Some(("Failed".to_owned(), ChipTone::Bad)),
                 _ => None,
             };
@@ -523,7 +527,7 @@ pub(in crate::app) fn draw_right(
         scene,
         [close[0] + close[2] * 0.5, close[1] + close[3] * 0.5],
         super::super::chrome::Icon::Close,
-        t2(colors),
+        t3(colors),
     );
     scene.shape(UiShape {
         rect: layout.rule,
@@ -579,15 +583,30 @@ fn file_row(
         row_wash(scene, rect, colors);
     }
     let [x, y, w, h] = rect;
-    kit::glyph_tile(
-        scene,
-        [x + 8.0, y + (h - FILE_TILE) * 0.5],
-        FILE_TILE,
-        tile,
-        None,
-        colors.surface,
-        colors,
-    );
+    // A plain folder or file is a line glyph; only a changed file keeps its lettered tile.
+    let plain = match tile {
+        TileKind::Action("folder") => Some(Glyph::Folder),
+        TileKind::Action("logs") => Some(Glyph::Lines),
+        _ => None,
+    };
+    if let Some(glyph) = plain {
+        menu_glyphs::draw(
+            scene,
+            [x + 8.0 + FILE_TILE * 0.5, y + h * 0.5],
+            glyph,
+            colors.text,
+        );
+    } else {
+        kit::glyph_tile(
+            scene,
+            [x + 8.0, y + (h - FILE_TILE) * 0.5],
+            FILE_TILE,
+            tile,
+            None,
+            colors.surface,
+            colors,
+        );
+    }
     let dir_w = if dir.is_empty() {
         0.0
     } else {
@@ -869,7 +888,10 @@ fn draw_files(
         empty(scene, layout, "Can't read this folder", error, colors);
         return;
     }
-    let shown_path = shorten_path(&files.dir, (layout.title[2] / 6.4) as usize);
+    let shown_path = shorten_path(
+        &crate::app::tabstrip::tilde_path(&files.dir),
+        (layout.title[2] / 6.4) as usize,
+    );
     kit::section_header(
         scene,
         [
@@ -954,6 +976,7 @@ fn chip_colors(tone: ChipTone, colors: ChromeColors) -> (UiColor, UiColor) {
     let base = colors.status_color(match tone {
         ChipTone::Need => Status::AwaitingInput,
         ChipTone::Run => Status::Running,
+        ChipTone::Work => Status::Working,
         ChipTone::Bad => Status::Failed,
     });
     let ink = if colors.dark {
@@ -984,7 +1007,7 @@ fn chip(
     colors: ChromeColors,
 ) -> f32 {
     let (wash, ink) = chip_colors(tone, colors);
-    let width = 7.0 + 6.0 + 5.0 + kit::text_width(label, 10.5) * 1.05 + 7.0;
+    let width = 7.0 + 6.0 + 5.0 + kit::text_width(label, 10.5) + 7.0;
     let rect = [right - width, mid_y - 9.0, width, 18.0];
     scene.shape(UiShape {
         rect,
@@ -1042,7 +1065,7 @@ fn draw_act_row(scene: &mut UiScene, rect: Rect, row: &ActRow, lit: bool, colors
         let used = chip(scene, right, line_y + 8.0, label, *tone, colors);
         room -= used + 9.0;
     } else if let Some(age) = &row.age {
-        let age_w = kit::text_width(age, 11.0) * 1.3 + 4.0;
+        let age_w = kit::text_width(age, 11.0) + 4.0;
         text(
             scene,
             [right - age_w, line_y, age_w, 16.0],
@@ -1127,7 +1150,17 @@ fn draw_activity(
                 selectable_shown += 1;
                 let Some(row) = rows.get(*n) else { continue };
                 let selected = *n == state.act_sel;
-                draw_act_row(scene, at, row, selected || contains(at, pointer), colors);
+                // The row shows what its pane shows: that pane's tile and "name · workspace".
+                let mut shown = row.clone();
+                if let Some(place) = &row.place {
+                    if let Some(tile) = state.pane_tile(&place.pane) {
+                        shown.tile = Some(tile.to_owned());
+                    }
+                    if let Some(workspace) = state.workspace_name(&place.workspace) {
+                        shown.name = format!("{} \u{b7} {workspace}", row.name);
+                    }
+                }
+                draw_act_row(scene, at, &shown, selected || contains(at, pointer), colors);
                 if keyed && selected {
                     ring = Some(at);
                 }

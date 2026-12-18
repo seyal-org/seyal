@@ -390,7 +390,7 @@ pub(in crate::app) fn draw_agents(
         );
     }
     let title = "Agents & processes";
-    let title_w = crate::app::kit::text_width(title, 11.5) * 1.05;
+    let title_w = crate::app::kit::text_width(title, 11.5);
     label(
         scene,
         [hx + 14.0, hy + 8.0, title_w + 4.0, 18.0],

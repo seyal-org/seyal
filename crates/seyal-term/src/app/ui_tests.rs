@@ -976,6 +976,7 @@ fn workspace_context_menu_targets_an_inactive_workspace_with_the_same_name() {
     };
 
     open(&mut app);
+    app.menu_lens = true;
     app.workspace_menu_key(&WinitKey::Named(NamedKey::Enter));
     assert_eq!(app.param_values["workspace"], inactive);
     app.query = "2026".into();
@@ -1060,6 +1061,10 @@ fn pane_context_menu_renames_the_clicked_pane_without_switching_workspaces() {
         app.panels.workspace_menu.as_ref().unwrap().actions,
         [panels::SidebarMenuAction::RenamePane]
     );
+    // A menu opened with the pointer shows no lens: the first key shows it, the next acts.
+    assert!(!app.menu_lens);
+    app.workspace_menu_key(&WinitKey::Named(NamedKey::Enter));
+    assert!(app.overlay == Overlay::WorkspaceMenu && app.menu_lens);
     app.workspace_menu_key(&WinitKey::Named(NamedKey::Enter));
     assert_eq!(app.sidebar_rename_labels(), ("Rename Pane", "Pane name"));
     app.workspace_rename_text("Build logs");

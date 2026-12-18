@@ -70,11 +70,7 @@ pub(super) fn tab_subtitle(
         .process
         .as_deref()
         .map(crate::app::process_tile::program_name)
-        .filter(|process| {
-            appearance.show_process
-                && !process.is_empty()
-                && !tab.title.eq_ignore_ascii_case(process)
-        });
+        .filter(|process| appearance.show_process && !process.is_empty());
     match (cwd, process) {
         (Some(cwd), Some(process)) => Some(format!("{cwd} \u{b7} {process}")),
         (Some(text), None) => Some(text.to_owned()),
@@ -463,6 +459,17 @@ pub(in crate::app) fn draw_workspace_menu(
             colors,
         );
     }
+    if let Some(rect) = layout.color_caption {
+        kit::section_header(
+            scene,
+            rect,
+            "Change Color",
+            None,
+            None,
+            HeaderStyle::Caption(None),
+            colors,
+        );
+    }
     for &top in &layout.rules {
         kit::menu_rule(
             scene,
@@ -476,7 +483,12 @@ pub(in crate::app) fn draw_workspace_menu(
         let on = selected == index;
         if let SidebarMenuAction::Color(n) = action {
             let orb = swatch_color(n, colors);
-            shape(scene, rect, rect[2] * 0.5, orb, NONE);
+            crate::app::workspaces::orb(
+                scene,
+                [rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5],
+                rect[2],
+                orb,
+            );
             // The workspace's own colour is ringed; the row under the pointer or the keyboard
             // gets the accent ring.
             if menu.current_color == Some(n) {

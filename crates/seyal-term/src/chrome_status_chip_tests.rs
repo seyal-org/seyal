@@ -66,7 +66,7 @@ fn background_waiting_is_muted_not_amber_and_names_its_count_until_it_is_narrow(
         words(200.0, Status::Background(None)),
         ["Waiting on background"]
     );
-    assert_eq!(words(200.0, Status::Approval), ["!", "Awaiting approval"]);
+    assert_eq!(words(200.0, Status::Approval), ["!", "Approval"]);
     assert_eq!(words(200.0, Status::AwaitingInput), ["?", "Needs input"]);
     // Narrow: the word goes, and the ring with its three dots still says it.
     assert!(words(24.0, Status::Background(Some(2))).is_empty());

@@ -636,6 +636,9 @@ struct App {
     search_results: Vec<Value>,
     hint_results: Vec<Value>,
     selected: usize,
+    /// Whether a context menu shows its lens: not until the pointer moves over it or a key is
+    /// pressed (a menu opened from the keyboard shows it at once).
+    menu_lens: bool,
     result: Option<(String, Instant)>,
     animations: bool,
     reduced_motion: bool,
@@ -917,6 +920,7 @@ impl App {
             search_results: vec![],
             hint_results: vec![],
             selected: 0,
+            menu_lens: false,
             result: None,
             animations: true,
             reduced_motion: false,

@@ -77,7 +77,7 @@ window side; both have tests).
 - **Pane labels.** The first line shows the pane's name or path. The second line shows the
   foreground executable, such as `zsh` or `node`. Hover over a pane row for the full directory.
   When an agent reports a state, the pane's status text and dot reflect it. Amber means the
-  agent needs you: a `!` mark is an approval ("Awaiting approval") and a `?` mark is a
+  agent needs you: a `!` mark is an approval ("Approval") and a `?` mark is a
   question ("Needs input"). Blue means working, green means success, red means failure, and
   grey means the agent reported idle. A dotted, muted ring means the turn is over but background
   tasks it started are still running ("Waiting on background (2)"); the word drops first in

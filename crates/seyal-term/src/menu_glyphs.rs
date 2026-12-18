@@ -11,6 +11,8 @@ pub(super) enum Glyph {
     Copy,
     Trash,
     TitleBar,
+    /// A text file: three lines.
+    Lines,
 }
 
 pub(super) fn draw(scene: &mut UiScene, [x, y]: [f32; 2], glyph: Glyph, color: UiColor) {
@@ -49,6 +51,11 @@ pub(super) fn draw(scene: &mut UiScene, [x, y]: [f32; 2], glyph: Glyph, color: U
             frame(scene, [-4.0, -2.0, 8.0, 8.0], 1.5);
             stroke(scene, [-6.0, -3.5], [6.0, -3.5]);
             stroke(scene, [-2.0, -5.5], [2.0, -5.5]);
+        }
+        Glyph::Lines => {
+            stroke(scene, [-5.5, -4.0], [5.5, -4.0]);
+            stroke(scene, [-5.5, 0.0], [5.5, 0.0]);
+            stroke(scene, [-5.5, 4.0], [2.5, 4.0]);
         }
         Glyph::TitleBar => {
             frame(scene, [-7.0, -5.5, 14.0, 11.0], 2.5);

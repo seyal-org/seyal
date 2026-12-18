@@ -141,6 +141,9 @@ pub(super) fn mix(a: UiColor, b: UiColor, t: f32) -> UiColor {
     [m(a[0], b[0]), m(a[1], b[1]), m(a[2], b[2]), 255]
 }
 
+/// The height kept under the settings rows for the "more below" cue.
+const MORE_CUE_H: f32 = 24.0;
+
 pub(super) struct Out<'a> {
     pub(super) scene: Option<&'a mut UiScene>,
     pub(super) hits: Vec<Hit>,
@@ -962,7 +965,8 @@ pub(super) fn build_with(
         .map(|i| item_height(sheet, i, col_w, env.config_saves))
         .collect();
     let total_h: f32 = heights.iter().sum::<f32>() + 8.0;
-    let rows_bottom = bottom;
+    // A strip under the rows is kept for the "more below" cue, so it never covers a row.
+    let rows_bottom = if full { bottom } else { bottom - MORE_CUE_H };
     let rows_h = rows_bottom - top;
     let (start, frac) = if full {
         (0, 0.0)
@@ -1175,9 +1179,8 @@ pub(super) fn build_with(
     let past = total_h - (offset + rows_h);
     if past > 0.5 && !full {
         let more = items.len().saturating_sub(start + whole).max(1);
-        let pill = [cx0 + (col_w - 150.0) * 0.5, rows_bottom - 34.0, 150.0, 28.0];
-        out.shape(pill, c.surface, [0; 4], 14.0, 10.0);
-        out.text_aligned(pill, &format!("{more} more below"), c.muted, 12.0, false, 1);
+        let cue = [cx0, rows_bottom, col_w, MORE_CUE_H];
+        out.text_aligned(cue, &format!("{more} more below"), c.muted, 12.0, false, 1);
     }
 
     // Notice and Undo float over the bottom of the page.

@@ -119,8 +119,8 @@ pub(super) fn chevron_turned(scene: &mut UiScene, center: Point, turn: f32, colo
             center[1] + dx * sin + dy * cos,
         ]
     };
-    scene.shape(UiShape::stroke(at(-4.0, -2.0), at(0.0, 2.0), 1.7, color));
-    scene.shape(UiShape::stroke(at(0.0, 2.0), at(4.0, -2.0), 1.7, color));
+    scene.shape(UiShape::stroke(at(-4.0, -2.0), at(0.0, 2.0), 1.5, color));
+    scene.shape(UiShape::stroke(at(0.0, 2.0), at(4.0, -2.0), 1.5, color));
 }
 
 pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColor) {
@@ -235,9 +235,11 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
                 bar(scene, [direction * far - 0.6, y0 - 0.6, 1.2, length]);
             }
         }
+        // A light 11 pt cross (1.4 pt stroke): a dismiss mark, not a control, so it never reads
+        // bolder than the text beside it.
         Icon::Close => {
-            diagonal(scene, -3.6, -3.6, 3.6, 3.6);
-            diagonal(scene, 3.6, -3.6, -3.6, 3.6);
+            diagonal_wide(scene, 1.4, -3.2, -3.2, 3.2, 3.2);
+            diagonal_wide(scene, 1.4, 3.2, -3.2, -3.2, 3.2);
         }
     }
 }
@@ -255,7 +257,7 @@ fn button(scene: &mut UiScene, rect: Rect, kind: Icon, hot: bool, lit: bool, col
         if hot || lit {
             colors.text
         } else {
-            colors.muted
+            super::tokens::text_secondary(colors.dark)
         },
     );
 }
@@ -300,16 +302,18 @@ fn tab_path(app: &App, tab: &Value) -> Option<String> {
 
 /// The room a folder takes in a capsule: the estimate runs short for the face, so lean generous.
 fn path_width(path: &str) -> f32 {
-    (super::kit::text_width(path, 12.0) * 1.15 + 4.0).min(CAPSULE_PATH_MAX)
+    (super::kit::text_width(path, 12.0) + 4.0).min(CAPSULE_PATH_MAX)
 }
 
 /// A capsule's width: padding, tile, name and, on the active one, its folder and the close
 /// button. The name part is clamped to 72–200 pt; the folder is added on top (up to 120).
 fn capsule_width(title: &str, path: Option<String>, active: bool) -> f32 {
-    let name = super::kit::text_width(title, 13.0) * 1.04;
+    let name = super::kit::text_width(title, 13.0);
     let lead = CAPSULE_PAD_LEFT + CAPSULE_TILE + CAPSULE_GAP + name;
     if !active {
-        return (lead + CAPSULE_PAD_RIGHT).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH);
+        // The close button appears on hover in room kept for it, so the name never shortens.
+        return (lead + CAPSULE_PAD_RIGHT.max(CLOSE_SIZE + 6.0))
+            .clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH);
     }
     let base = (lead + CAPSULE_GAP + CLOSE_SIZE + 6.0).clamp(TAB_MIN_WIDTH, TAB_MAX_WIDTH);
     let path = path.map_or(0.0, |path| CAPSULE_GAP + path_width(&path));
@@ -598,9 +602,9 @@ impl Toolbar {
                 Tool::NewTab => Icon::Add,
                 Tool::Tab(_) | Tool::TabClose(_) => continue,
             };
+            // A panel toggle keeps its quiet ink while its panel is shown, as in the design; only
+            // an open popover darkens its button.
             let selected = match tool {
-                Tool::Sidebar => app.panels.sidebar_on,
-                Tool::Panel => app.panels.right_shown(),
                 Tool::Sessions => app.overlay == Overlay::Sessions,
                 _ => false,
             };
@@ -697,7 +701,11 @@ impl Toolbar {
                     scene,
                     [rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5],
                     Icon::Close,
-                    if hot { colors.text } else { colors.muted },
+                    if hot {
+                        colors.text
+                    } else {
+                        super::tokens::text_tertiary(colors.dark)
+                    },
                 );
             }
         }
@@ -1053,7 +1061,8 @@ pub(super) fn header(
     let pointer = app.pane_pointer(view, &pane, app.logical_pointer());
     let zoomed = app.zoomed(&view.pane);
     let mut right = x + w - 8.0;
-    let color = if focused { colors.accent } else { colors.muted };
+    // The pane controls are tertiary ink on every pane, focused or not.
+    let color = super::tokens::text_tertiary(colors.dark);
     let show_controls = controls_visible(app, view, pane.card);
     for (rect, control) in header_buttons(bounds) {
         // The room is kept either way, so nothing moves when the controls appear.
