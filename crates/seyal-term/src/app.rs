@@ -170,6 +170,8 @@ mod snapshot_cli;
 mod tabstrip;
 #[path = "text_safe.rs"]
 mod text_safe;
+#[path = "tween.rs"]
+mod tween;
 #[cfg(test)]
 #[path = "app/ui_tests.rs"]
 mod ui_tests;
@@ -587,6 +589,8 @@ struct App {
     last_signal_frame: Instant,
     transition: Option<(Instant, HashMap<String, [f32; 4]>)>,
     popover_transition: Option<(Instant, bool)>,
+    /// Interruptible chrome transitions (focus edge, selection slide); see `tween.rs`.
+    tweens: std::cell::RefCell<tween::Tweens>,
     cell_transforms: Vec<[f32; 5]>,
     cell_offsets: Vec<Option<Point>>,
     underlay: UiScene,
@@ -827,6 +831,7 @@ impl App {
             last_signal_frame: Instant::now(),
             transition: None,
             popover_transition: None,
+            tweens: std::cell::RefCell::default(),
             cell_transforms: Vec::new(),
             cell_offsets: Vec::new(),
             underlay: UiScene::default(),

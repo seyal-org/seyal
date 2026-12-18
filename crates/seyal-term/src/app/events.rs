@@ -599,6 +599,7 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::Focused(focused) => {
                 self.window_focused = focused;
                 if focused {
+                    self.refresh_os_accessibility();
                     self.panels.seen_pane = None;
                     self.mark_focused_seen();
                     self.take_over_sizing();

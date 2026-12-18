@@ -184,6 +184,17 @@ impl App {
             && !self.window_occluded
     }
 
+    /// Re-reads the OS reduced-motion and increased-contrast preferences, which a person
+    /// changes in system settings while the app runs. Called when the window gains focus.
+    pub(super) fn refresh_os_accessibility(&mut self) {
+        let (motion, contrast) = (os_reduce_motion(), os_increase_contrast());
+        if (motion, contrast) != (self.os_reduced_motion, self.os_high_contrast) {
+            self.os_reduced_motion = motion;
+            self.os_high_contrast = contrast;
+            self.force_dirty = true;
+        }
+    }
+
     pub(super) fn motion_allowed(&self) -> bool {
         self.animations && !self.reduced_motion && !self.os_reduced_motion && !self.os_high_contrast
     }

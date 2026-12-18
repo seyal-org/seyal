@@ -7,6 +7,7 @@ use super::{
         pane_control_columns,
     },
     tabstrip::{CLOSE_SIZE, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_WIDTH, tab_title},
+    tween,
 };
 use seyal_protocol::screen::Rgb;
 
@@ -516,17 +517,34 @@ impl Toolbar {
                 .drop_preview
                 .as_ref()
                 .is_some_and(|(target, edge)| tab["id"] == *target && edge == "tab");
-            if active || hot || drop {
+            // The selected tab's pill and stripe slide from the previously selected tab.
+            let selected = active.then(|| {
+                app.tween(
+                    tween::Surface::TabSelection,
+                    tab["id"].as_str().unwrap_or_default(),
+                    *rect,
+                    tween::SELECTION,
+                )
+            });
+            if hot || drop || active {
                 shape(
                     scene,
-                    *rect,
+                    selected.unwrap_or(*rect),
                     0.0,
                     colors.surface,
                     if drop { colors.accent } else { NONE },
                 );
             }
-            let (stripe, stripe_color) = tab_stripe(*rect, active, workspace_color, colors);
-            shape(scene, stripe, 0.0, stripe_color, NONE);
+            // Settled, the selected tab has only its full stripe; while sliding, the tab it
+            // left or is reaching shows the dimmed one underneath.
+            if selected != Some(*rect) {
+                let (stripe, stripe_color) = tab_stripe(*rect, false, workspace_color, colors);
+                shape(scene, stripe, 0.0, stripe_color, NONE);
+            }
+            if let Some(slid) = selected {
+                let (stripe, stripe_color) = tab_stripe(slid, true, workspace_color, colors);
+                shape(scene, stripe, 0.0, stripe_color, NONE);
+            }
             if let Some(status) = status {
                 shape(
                     scene,

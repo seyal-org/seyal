@@ -10,7 +10,26 @@ impl App {
             .popover_transition
             .as_ref()
             .is_some_and(|(t, _)| t.elapsed() < Duration::from_millis(150));
-        pane || popover || self.toast_fading(Instant::now())
+        let tweens = self.motion_allowed() && self.tweens.borrow().active(Instant::now());
+        pane || popover || tweens || self.toast_fading(Instant::now())
+    }
+    /// The value to draw for a chrome surface now (see `tween.rs`): moves to a new `tag`'s
+    /// target over `duration` when motion is allowed, else is the target at once.
+    pub(super) fn tween(
+        &self,
+        surface: tween::Surface,
+        tag: &str,
+        to: tween::Value,
+        duration: Duration,
+    ) -> tween::Value {
+        self.tweens.borrow_mut().drive(
+            surface,
+            tag,
+            to,
+            duration,
+            Instant::now(),
+            self.motion_allowed(),
+        )
     }
     pub(super) fn pane_progress(&self, now: Instant) -> f32 {
         self.transition.as_ref().map_or(1.0, |(started, _)| {
@@ -93,6 +112,7 @@ impl App {
         if current_generations == self.generation && !self.force_dirty && !retry_images {
             return;
         }
+        self.tweens.borrow_mut().begin_frame();
         let mut images = Vec::new();
         let mut images_pending = false;
         let (width, height) = self.viewport_size;
@@ -158,6 +178,13 @@ impl App {
                 pane_transform[3],
             ];
             underlay.set_pane_transform(motion);
+            let focused = view.pane == self.focused;
+            let focus = self.tween(
+                tween::Surface::Focus(view.pane.clone()),
+                if focused { "focused" } else { "unfocused" },
+                [f32::from(focused), 0.0, 0.0, 0.0],
+                tween::FOCUS,
+            )[0];
             let metadata = self.panels.pane_metadata(&view.pane);
             let process = metadata.and_then(|row| row.process.as_deref());
             let status = metadata.and_then(panels::PaneRow::agent_status);
@@ -171,10 +198,10 @@ impl App {
                 } else {
                     snap.screen.background
                 }),
-                Some(colors.pane_edge(
-                    edge_status,
-                    view.pane == self.focused,
-                    self.appearance.signals,
+                Some(tween::mix_color(
+                    colors.pane_edge(edge_status, false, self.appearance.signals),
+                    colors.pane_edge(edge_status, true, self.appearance.signals),
+                    focus,
                 )),
             );
             let model_pane = self.last_layout["model"]["panes"]
@@ -219,11 +246,10 @@ impl App {
                 },
                 colors,
             );
-            if let Some(line) = colors.focus_line(
-                edge_status,
-                view.pane == self.focused,
-                self.appearance.signals,
-            ) {
+            if let Some(mut line) = colors.focus_line(edge_status, true, self.appearance.signals)
+                && focus > 0.0
+            {
+                line[3] = (f32::from(line[3]) * focus).round() as u8;
                 chrome::focus_line(&mut underlay, pane.card, colors, line);
             }
             chrome::signal_halo(&mut underlay, self, pane.card, edge_status, colors);
@@ -439,8 +465,10 @@ impl App {
                 pointer,
                 colors,
                 &self.appearance,
+                &|surface, id, rect| self.tween(surface, id, rect, tween::SELECTION),
             );
         }
+        self.tweens.borrow_mut().end_frame();
         if let Some(rect) = geometry.right_panel {
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
         }

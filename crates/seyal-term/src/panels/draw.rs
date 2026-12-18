@@ -1,5 +1,6 @@
 use super::*;
 use crate::app::chrome::{Icon, icon};
+use crate::app::tween::Surface;
 
 pub(super) fn is_light(colors: ChromeColors) -> bool {
     !colors.dark
@@ -266,6 +267,7 @@ pub(in crate::app) fn draw_sidebar(
     pointer: Point,
     colors: ChromeColors,
     appearance: &super::super::appearance::Appearance,
+    slide: &dyn Fn(Surface, &str, Rect) -> Rect,
 ) {
     let [x, y, w, h] = rect;
     let text_size = colors.metrics.text_size;
@@ -350,7 +352,8 @@ pub(in crate::app) fn draw_sidebar(
         match entry {
             NavigatorRow::Workspace(workspace) => {
                 if workspace.active {
-                    workspace_card(scene, r, colors);
+                    let id = workspace.id.as_str();
+                    workspace_card(scene, slide(Surface::WorkspaceSelection, id, r), colors);
                 }
                 highlight(
                     scene,
@@ -367,7 +370,8 @@ pub(in crate::app) fn draw_sidebar(
                 // With panes listed, the focused pane carries the selection; the tab only does
                 // while it is collapsed.
                 if tab.active && !tab.expanded {
-                    child_chip(scene, r, colors);
+                    let id = tab.id.as_str();
+                    child_chip(scene, slide(Surface::TabRowSelection, id, r), colors);
                 }
                 highlight(scene, r, false, keyed, pointer, colors, colors.surface);
                 if state.tree_depth == TreeDepth::Panes && tab.pane_count > 0 {
@@ -407,7 +411,8 @@ pub(in crate::app) fn draw_sidebar(
             }
             NavigatorRow::Pane(pane) => {
                 if pane.focused {
-                    child_chip(scene, r, colors);
+                    let id = pane.id.as_str();
+                    child_chip(scene, slide(Surface::PaneRowSelection, id, r), colors);
                 }
                 highlight(scene, r, false, keyed, pointer, colors, colors.surface);
                 if pane.focused {
