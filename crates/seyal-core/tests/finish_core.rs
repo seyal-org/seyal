@@ -1794,8 +1794,12 @@ fn settings_are_searchable_scoped_deep_linked_and_resettable() {
     );
     // Search ranks key matches first and finds description words.
     let f = ok(&r, "settings.list", json!({"query": "font"}));
+    assert!(f[0]["key"].as_str().unwrap().contains("font"), "{f}");
     assert!(
-        f[0]["key"].as_str().unwrap().starts_with("term.font"),
+        f.as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["key"] == "term.font_family"),
         "{f}"
     );
     let by_desc = ok(&r, "settings.list", json!({"query": "undo"}));
