@@ -1116,6 +1116,7 @@ impl App {
             sheet.scroll = item;
             sheet.scroll_px = px;
             sheet.hover = None;
+            sheet.note_anim("scroll", "thumb", 0.0);
         }
         self.force_dirty = true;
         self.sync();
@@ -1287,7 +1288,7 @@ impl App {
                 let Some(s) = sheet.model.get(&key) else {
                     return;
                 };
-                let on = s.value != true;
+                let on = !s.is_on();
                 self.settings_anim("toggle", &key, if on { 0.0 } else { 1.0 });
                 let Some(sheet) = self.settings_sheet.as_mut() else {
                     return;
@@ -1295,16 +1296,17 @@ impl App {
                 let Some(s) = sheet.model.get(&key) else {
                     return;
                 };
+                let written = s.switch_value(on);
                 if on && s.consent && !s.consequence.is_empty() {
                     sheet.popup = Some(Popup::Consent {
                         key,
-                        value: json!(true),
+                        value: written,
                         focus: 0,
                         reset: false,
                     });
                     sheet.focus = Target::ConsentCancel;
                 } else {
-                    self.settings_set(&key, json!(on));
+                    self.settings_set(&key, written);
                 }
             }
             Target::Option(key, i) => {

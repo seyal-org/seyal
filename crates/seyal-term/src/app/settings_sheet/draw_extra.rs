@@ -504,7 +504,7 @@ fn text_of<'a>(sheet: &'a SettingsSheet, key: &str) -> &'a str {
 }
 
 fn flag(sheet: &SettingsSheet, key: &str) -> bool {
-    sheet.model.get(key).is_some_and(|s| s.value == true)
+    sheet.model.get(key).is_some_and(|s| s.is_on())
 }
 
 /// The window in miniature: sidebar, panes and a header, from the current interface settings.
@@ -1036,7 +1036,7 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
             let Some(s) = sheet.model.get(key) else {
                 return;
             };
-            let on = *value == true;
+            let on = *value == true || *value == "on";
             let verb = if on { "Turn on" } else { "Change" };
             let what = if s.consequence.is_empty() {
                 "This setting changes what Seyal records or which address it contacts. Change it only if you mean to."

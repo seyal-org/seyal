@@ -11,20 +11,26 @@ use super::{SettingsSheet, Target};
 use crate::app::gpu::{UiRect, UiShape};
 use crate::app::tokens;
 
-pub(super) const CTL_H: f32 = 30.0;
-pub(super) const PAD_X: f32 = 18.0;
+pub(super) const CTL_H: f32 = 26.0;
+pub(super) const PAD_X: f32 = 14.0;
 const PAD_Y: f32 = 11.0;
-pub(super) const MIN_ROW: f32 = 48.0;
-/// Room at the right of a row for the reset and copy buttons.
-const SLOTS: f32 = 84.0;
-const TITLE_LINE: f32 = 20.0;
-const HELP_LINE: f32 = 17.0;
-const CAPTION_LINE: f32 = 15.0;
-const SEGMENT_PAD: f32 = 26.0;
+pub(super) const MIN_ROW: f32 = 44.0;
+/// Room beside a row's control for its copy button, and (once changed) its reset button. Both
+/// show only while the row is hovered or one of them has focus.
+pub(super) const COPY_W: f32 = 24.0;
+pub(super) const RESET_W: f32 = 44.0;
+pub(super) const TITLE_PT: f32 = 13.0;
+pub(super) const HELP_PT: f32 = 11.0;
+const TITLE_LINE: f32 = 17.0;
+const HELP_LINE: f32 = 14.0;
+const CAPTION_LINE: f32 = 13.0;
+const SEGMENT_PAD: f32 = 20.0;
 const TILE_W: f32 = 118.0;
 const TILE_GAP: f32 = 16.0;
 const TILE_H: f32 = 84.0;
-const CHIP_H: f32 = 28.0;
+const CHIP_H: f32 = 26.0;
+const SLIDER_W: f32 = 150.0;
+const VALUE_W: f32 = 76.0;
 
 /// Where one row puts its pieces, relative to the row's top left corner.
 pub(super) struct RowLayout {
@@ -36,8 +42,11 @@ pub(super) struct RowLayout {
     pub caption_y: f32,
     /// Control rectangles, one per member.
     pub controls: Vec<UiRect>,
-    /// Where the reset and copy buttons sit.
+    /// Where the reset and copy buttons sit (left edge of the reset button, top of both).
+    pub slots_x: f32,
     pub slots_y: f32,
+    /// The help had to be cut to one line.
+    pub help_cut: bool,
     pub height: f32,
 }
 
@@ -48,37 +57,16 @@ fn members<'a>(sheet: &'a SettingsSheet, row: &Row) -> Vec<&'a Setting> {
         .collect()
 }
 
-fn saved_to(s: &Setting, config_saves: bool) -> &'static str {
-    if s.portable && config_saves {
-        "Saved to your config file"
-    } else if s.portable {
-        "This session only"
-    } else {
-        "Saved in Seyal's app data, not your config file"
-    }
-}
-
-fn row_caption(sheet: &SettingsSheet, row: &Row, config_saves: bool) -> String {
-    let ms = members(sheet, row);
-    let changed = ms.iter().any(|s| s.changed && s.ctl != Ctl::ReadOnly);
-    if !changed && !sheet.show_names {
+/// The line under a row's text: the config file name, shown only when names are turned on.
+fn row_caption(sheet: &SettingsSheet, row: &Row) -> String {
+    if !sheet.show_names {
         return String::new();
     }
-    let saved = saved_to(ms[0], config_saves);
-    let mut parts: Vec<String> = Vec::new();
-    if changed {
-        parts.push("Changed".to_owned());
-    }
-    if sheet.show_names {
-        parts.push(
-            ms.iter()
-                .map(|s| s.file_name())
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
-    }
-    parts.push(saved.to_owned());
-    parts.join(" · ")
+    members(sheet, row)
+        .iter()
+        .map(|s| s.file_name())
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The width and height a control takes, and whether it goes under the text (a wide control).
@@ -89,17 +77,17 @@ fn control_size(
     width: f32,
 ) -> (f32, f32, bool) {
     if s.file_only {
-        return (330.0, CTL_H, false);
+        return (300.0, CTL_H, false);
     }
     match s.ctl {
-        Ctl::Toggle => (48.0, 28.0, false),
+        Ctl::Toggle => (38.0, 22.0, false),
         Ctl::Segmented => {
             let w = s
                 .options
                 .iter()
-                .map(|(_, l)| tw(l, 13.0) + SEGMENT_PAD)
+                .map(|(_, l)| tw(l, 12.0) + SEGMENT_PAD)
                 .sum::<f32>()
-                + 6.0;
+                + 4.0;
             (w, CTL_H, w > 300.0)
         }
         Ctl::Tiles => {
@@ -110,29 +98,29 @@ fn control_size(
         Ctl::Select => (
             (s.options
                 .iter()
-                .map(|(_, l)| tw(l, 13.0))
-                .fold(tw(&s.display_value(), 13.0), f32::max)
-                + 56.0)
-                .clamp(150.0, 300.0),
+                .map(|(_, l)| tw(l, 12.0))
+                .fold(tw(&s.display_value(), 12.0), f32::max)
+                + 44.0)
+                .clamp(120.0, 260.0),
             CTL_H,
             false,
         ),
         Ctl::Font => (
-            (tw(&sheet.font_label_for(&s.key), 13.0) + 60.0).clamp(200.0, 280.0),
+            (tw(&sheet.font_label_for(&s.key), 12.0) + 48.0).clamp(160.0, 260.0),
             CTL_H,
             false,
         ),
-        Ctl::Slider => (330.0, CTL_H, false),
+        Ctl::Slider => ((width * 0.35).clamp(96.0, SLIDER_W) + VALUE_W, CTL_H, false),
         Ctl::Swatch if s.key == "ui.workspace_colors" => (4.0 * 36.0, 32.0, false),
         Ctl::Swatch if in_group => (28.0 + 8.0 + tw(&s.label, 13.0) + 14.0, 32.0, false),
-        Ctl::Swatch | Ctl::ColorWell => (230.0, CTL_H, false),
+        Ctl::Swatch | Ctl::ColorWell => (180.0, CTL_H, false),
         Ctl::Chips => {
             let lines = chip_lines(&s.list(), width).len().max(1);
             (width, lines as f32 * (CHIP_H + 8.0), true)
         }
-        Ctl::Record => (170.0, CTL_H, false),
-        Ctl::File => (330.0, CTL_H, false),
-        Ctl::Text | Ctl::ReadOnly => (240.0, CTL_H, false),
+        Ctl::Record => (150.0, CTL_H, false),
+        Ctl::File => (250.0, CTL_H, false),
+        Ctl::Text | Ctl::ReadOnly => (200.0, CTL_H, false),
     }
 }
 
@@ -162,7 +150,7 @@ pub(super) fn row_layout(
     sheet: &SettingsSheet,
     row: &Row,
     width: f32,
-    config_saves: bool,
+    _config_saves: bool,
 ) -> RowLayout {
     let ms = members(sheet, row);
     let inner = width - 2.0 * PAD_X;
@@ -172,35 +160,35 @@ pub(super) fn row_layout(
         .collect();
     let stacked = sizes.iter().any(|s| s.2) || ms.len() > 1 && sizes.len() > 3;
     let cw: f32 = sizes.iter().map(|s| s.0 + 10.0).sum();
-    let inline = !stacked && inner - SLOTS - cw - 16.0 >= 190.0;
+    let has_copy = !ms[0].file_only;
+    let changed = ms.iter().any(|s| s.changed && s.ctl != Ctl::ReadOnly);
+    let slots = if has_copy { COPY_W } else { 0.0 } + if changed { RESET_W } else { 0.0 };
+    let inline = !stacked && inner - slots - cw - 16.0 >= 104.0;
     let text_w = if inline {
-        inner - SLOTS - cw - 16.0
+        inner - slots - cw - 16.0
     } else {
-        inner - SLOTS
+        inner - slots
     };
-    let title = wrap(&row.title, 14.0, text_w, 2);
-    let help = wrap(&row.help, 12.5, text_w, 8);
-    let caption = wrap(
-        &row_caption(sheet, row, config_saves),
-        11.5,
-        text_w,
-        usize::MAX,
-    )
-    .into_iter()
-    .filter(|l| !l.is_empty())
-    .collect::<Vec<_>>();
+    let title = wrap(&row.title, TITLE_PT, text_w, 2);
+    let help = wrap(&row.help, HELP_PT, text_w, 1);
+    let help_cut = !row.help.is_empty() && wrap(&row.help, HELP_PT, text_w, 2).len() > 1;
+    let caption = wrap(&row_caption(sheet, row), 10.5, text_w, 1)
+        .into_iter()
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>();
     let help_y = PAD_Y + title.len() as f32 * TITLE_LINE;
     let caption_y = help_y + help.len() as f32 * HELP_LINE + 1.0;
     let text_h = caption_y + caption.len() as f32 * CAPTION_LINE + PAD_Y;
     let mut controls = Vec::new();
-    let (height, slots_y) = if inline {
-        let mut cx = width - PAD_X - SLOTS - cw + 10.0;
+    let (height, slots_x, slots_y) = if inline {
+        let first = width - PAD_X - cw + 10.0;
+        let mut cx = first;
         let body = text_h.max(MIN_ROW);
         for (w, h, _) in &sizes {
             controls.push([cx, (body - h) * 0.5, *w, *h]);
             cx += w + 10.0;
         }
-        (body, (body - 24.0) * 0.5)
+        (body, first - 6.0 - slots, (body - 22.0) * 0.5)
     } else {
         let (mut x, mut y) = (PAD_X, text_h);
         for (w, h, _) in &sizes {
@@ -214,6 +202,7 @@ pub(super) fn row_layout(
         }
         (
             controls.iter().map(|c| c[1] + c[3]).fold(text_h, f32::max) + PAD_Y,
+            width - PAD_X - slots,
             PAD_Y,
         )
     };
@@ -230,7 +219,9 @@ pub(super) fn row_layout(
         caption,
         caption_y,
         controls,
+        slots_x,
         slots_y,
+        help_cut,
         height,
     }
 }
@@ -311,10 +302,10 @@ pub(super) fn draw_control(
     }
     match s.ctl {
         Ctl::Toggle => {
-            let on = s.value == true;
+            let on = s.is_on();
             draw_toggle(
                 out,
-                [r[0], r[1], 48.0, 28.0],
+                [r[0], r[1], 38.0, 22.0],
                 on,
                 &s.key,
                 Target::Toggle(s.key.clone()),
@@ -323,14 +314,14 @@ pub(super) fn draw_control(
             );
         }
         Ctl::Segmented => {
-            // The kit's segmented tray (K6, sidebar metrics): padding 3, radius 11, item radius 8.
-            out.shape(r, tokens::tray(c.dark), [0; 4], 11.0, 0.0);
+            // The segmented tray: padding 2, radius 9, item radius 7.
+            out.shape(r, tokens::tray(c.dark), [0; 4], 9.0, 0.0);
             let widths: Vec<f32> = s
                 .options
                 .iter()
-                .map(|(_, l)| tw(l, 13.0) + SEGMENT_PAD)
+                .map(|(_, l)| tw(l, 12.0) + SEGMENT_PAD)
                 .collect();
-            let start = |i: usize| r[0] + 3.0 + widths[..i].iter().sum::<f32>();
+            let start = |i: usize| r[0] + 2.0 + widths[..i].iter().sum::<f32>();
             let now = s.options.iter().position(|(v, _)| *v == s.value);
             if let Some(now) = now {
                 // The pill slides from where it was.
@@ -348,15 +339,15 @@ pub(super) fn draw_control(
                 };
                 let x = x0 + (x1 - x0) * frac;
                 let w = widths[lo] + (w1 - widths[lo]) * frac;
-                out.raised([x, r[1] + 3.0, w, r[3] - 6.0], 8.0);
+                out.raised([x, r[1] + 2.0, w, r[3] - 4.0], 7.0);
             }
             for (i, (v, label)) in s.options.iter().enumerate() {
-                let seg = [start(i), r[1] + 3.0, widths[i], r[3] - 6.0];
+                let seg = [start(i), r[1] + 2.0, widths[i], r[3] - 4.0];
                 let on = *v == s.value;
                 if !on && out.hovered(seg) && active {
-                    out.shape(seg, tokens::hover(c.dark), [0; 4], 8.0, 0.0);
+                    out.shape(seg, tokens::hover(c.dark), [0; 4], 7.0, 0.0);
                 }
-                out.text_aligned(seg, label, if on { c.text } else { c.muted }, 13.0, on, 1);
+                out.text_aligned(seg, label, if on { c.text } else { c.muted }, 12.0, on, 1);
                 out.hit(
                     seg,
                     Target::Option(s.key.clone(), i),
@@ -375,17 +366,21 @@ pub(super) fn draw_control(
             } else {
                 s.display_value()
             };
-            out.shape(r, pill, [0; 4], 8.0, 0.0);
+            out.shape(r, pill, [0; 4], 7.0, 0.0);
             out.text(
-                [r[0] + 12.0, r[1], r[2] - 44.0, r[3]],
+                [r[0] + 10.0, r[1], r[2] - 32.0, r[3]],
                 &shown,
                 c.text,
-                13.0,
+                12.0,
                 false,
             );
-            let button = [r[0] + r[2] - 26.0, r[1] + 5.0, 20.0, 20.0];
-            out.shape(button, mix(c.surface, c.text, 0.1), [0; 4], 10.0, 0.0);
-            out.chevron([button[0] + 10.0, button[1] + 11.0], -2, 3.5, 1.6, c.muted);
+            out.chevron(
+                [r[0] + r[2] - 14.0, r[1] + r[3] * 0.5 + 1.5],
+                -2,
+                3.0,
+                1.4,
+                c.muted,
+            );
             out.hit(
                 r,
                 Target::Select(s.key.clone()),
@@ -576,7 +571,7 @@ pub(super) fn grey_button(
     if out.hovered(rect) && active {
         out.shape(rect, tokens::hover(c.dark), [0; 4], rect[3] * 0.5, 0.0);
     }
-    out.text_aligned(rect, label, c.text, 13.0, false, 1);
+    out.text_aligned(rect, label, c.text, 12.0, false, 1);
     out.hit(rect, target, name, HitKind::Button, "", None, active);
 }
 
@@ -604,7 +599,7 @@ pub(super) fn record_button(
             out.shape(rect, tokens::hover(c.dark), [0; 4], rect[3] * 0.5, 0.0);
         }
     }
-    out.text_aligned(rect, label, c.text, 13.0, recording, 1);
+    out.text_aligned(rect, label, c.text, 12.0, recording, 1);
     out.hit(rect, target, name, HitKind::Button, label, None, active);
 }
 
@@ -622,10 +617,10 @@ fn draw_slider(out: &mut Out, sheet: &SettingsSheet, s: &Setting, r: UiRect, act
         _ => shown_value as f32,
     };
     let frac = ((at - lo as f32) / span).clamp(0.0, 1.0);
-    let value_w = 78.0;
+    let value_w = VALUE_W;
     let track = [r[0], r[1], r[2] - value_w, r[3]];
-    let (x0, x1) = (track[0] + 10.0, track[0] + track[2] - 10.0);
-    let y = track[1] + 12.0;
+    let (x0, x1) = (track[0] + 8.0, track[0] + track[2] - 8.0);
+    let y = track[1] + (track[3] - 4.0) * 0.5;
     out.shape(
         [x0, y, x1 - x0, 4.0],
         mix(c.surface, c.text, 0.14),
@@ -635,21 +630,11 @@ fn draw_slider(out: &mut Out, sheet: &SettingsSheet, s: &Setting, r: UiRect, act
     );
     let tx = x0 + (x1 - x0) * frac;
     out.shape([x0, y, (tx - x0).max(0.0), 4.0], c.accent, [0; 4], 2.0, 0.0);
-    for i in 0..5 {
-        let dx = x0 + (x1 - x0) * i as f32 / 4.0;
-        out.shape(
-            [dx - 1.5, y + 13.0, 3.0, 3.0],
-            mix(c.surface, c.text, 0.3),
-            [0; 4],
-            1.5,
-            0.0,
-        );
-    }
     out.styled(UiShape {
-        rect: [tx - 10.0, y - 8.0, 20.0, 20.0],
+        rect: [tx - 8.0, y + 2.0 - 8.0, 16.0, 16.0],
         fill: [255, 255, 255, 255],
         border: mix(c.surface, c.text, 0.2),
-        radii: [10.0; 4],
+        radii: [8.0; 4],
         shadows: tokens::elevation(tokens::Elevation::Raised, c.dark),
         ..UiShape::default()
     });
@@ -657,7 +642,7 @@ fn draw_slider(out: &mut Out, sheet: &SettingsSheet, s: &Setting, r: UiRect, act
         [r[0] + r[2] - value_w + 6.0, r[1], value_w - 6.0, r[3]],
         &s.display(&json!(shown_value)),
         readable(c.muted, c.surface, c.text),
-        12.5,
+        12.0,
         false,
         2,
     );

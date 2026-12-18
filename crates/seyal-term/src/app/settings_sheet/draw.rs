@@ -10,7 +10,9 @@ use super::Anim;
 use super::draw_extra::draw_popup;
 use super::measure::{tw, wrap};
 use super::model::{ConfigAction, Ctl, Item, PageData, Preview, Row, Section};
-use super::rows::{MIN_ROW, PAD_X, RowLayout, consent_box, draw_toggle, grey_button, row_layout};
+use super::rows::{
+    COPY_W, MIN_ROW, PAD_X, RESET_W, RowLayout, consent_box, draw_toggle, grey_button, row_layout,
+};
 use super::{SettingsSheet, Target};
 use crate::app::appearance::ChromeColors;
 use crate::app::gpu::{UiColor, UiRect, UiScene, UiShape, UiText};
@@ -18,14 +20,17 @@ use crate::app::tokens;
 
 pub(super) use super::rows::CTL_H;
 
-pub(super) const NAV_WIDTH: f32 = 244.0;
+pub(super) const NAV_WIDTH: f32 = 170.0;
 /// Below this width the navigator folds into a rail of icons.
-const NARROW: f32 = 760.0;
-const RAIL_WIDTH: f32 = 68.0;
+const NARROW: f32 = 460.0;
+const RAIL_WIDTH: f32 = 56.0;
+/// The strip under the page: where settings are saved, and the names switch.
+const FOOTER_H: f32 = 34.0;
+const NAV_ROW: f32 = 30.0;
+const NAV_PITCH: f32 = 32.0;
 /// The navigator starts below the window's own buttons (close, minimise, zoom), which sit over
 /// the top-left corner of a window whose content runs under its title bar.
 const NAV_TOP: f32 = 40.0;
-const ROW_ICON: f32 = 24.0;
 
 /// What a screen reader is told a control is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,9 +145,6 @@ pub(super) fn mix(a: UiColor, b: UiColor, t: f32) -> UiColor {
     let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     [m(a[0], b[0]), m(a[1], b[1]), m(a[2], b[2]), 255]
 }
-
-/// The height kept under the settings rows for the "more below" cue.
-const MORE_CUE_H: f32 = 24.0;
 
 pub(super) struct Out<'a> {
     pub(super) scene: Option<&'a mut UiScene>,
@@ -603,13 +605,13 @@ pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene
     build_with(sheet, env, scene, false)
 }
 
-const TITLE_H: f32 = 38.0;
-const CARD_R: f32 = 14.0;
+const TITLE_H: f32 = 30.0;
+const CARD_R: f32 = 12.0;
 
 /// Height of an item of a card that is not a settings row: a title, a line of help and a button.
 fn plain_height(help: &str, width: f32) -> f32 {
-    let lines = wrap(help, 12.5, width - 2.0 * PAD_X - 200.0, 4).len() as f32;
-    (2.0 * 11.0 + 20.0 + lines * 17.0).max(MIN_ROW)
+    let lines = wrap(help, 11.0, width - 2.0 * PAD_X - 160.0, 3).len() as f32;
+    (2.0 * 11.0 + 17.0 + lines * 14.0).max(MIN_ROW)
 }
 
 /// Every item of the page, with the data it needs.
@@ -719,9 +721,14 @@ pub(super) fn build_with(
 
     // Search field: top of the navigator (in the page header when the navigator is a rail).
     let search = if narrow {
-        [vw - 12.0 - 190.0 - 44.0 - 52.0, 16.0, 190.0, 32.0]
+        [
+            RAIL_WIDTH + 12.0,
+            NAV_TOP + 30.0,
+            (vw - RAIL_WIDTH - 24.0).max(120.0),
+            28.0,
+        ]
     } else {
-        [12.0, NAV_TOP, nav_w - 24.0, 32.0]
+        [10.0, NAV_TOP, nav_w - 20.0, 28.0]
     };
     let search_bg = if narrow { c.canvas } else { c.sidebar };
     out.shape(
@@ -732,28 +739,28 @@ pub(super) fn build_with(
         } else {
             [0; 4]
         },
-        9.0,
+        8.0,
         0.0,
     );
     // A magnifier drawn from two shapes: a ring and a handle.
-    let glass = [search[0] + 11.0, search[1] + 9.0, 11.0, 11.0];
-    out.shape(glass, [0; 4], c.muted, 5.5, 0.0);
+    let glass = [search[0] + 9.0, search[1] + 8.0, 10.0, 10.0];
+    out.shape(glass, [0; 4], c.muted, 5.0, 0.0);
     out.stroke(
-        [glass[0] + 9.0, glass[1] + 9.0],
-        [glass[0] + 13.5, glass[1] + 13.5],
-        1.6,
+        [glass[0] + 8.0, glass[1] + 8.0],
+        [glass[0] + 12.0, glass[1] + 12.0],
+        1.5,
         c.muted,
     );
     let placeholder = sheet.query.is_empty();
     out.text(
-        [search[0] + 32.0, search[1], search[2] - 40.0, search[3]],
+        [search[0] + 28.0, search[1], search[2] - 34.0, search[3]],
         if placeholder {
-            "Search settings"
+            "Search"
         } else {
             sheet.query.as_str()
         },
         if placeholder { c.muted } else { c.text },
-        13.5,
+        13.0,
         false,
     );
     out.hit(
@@ -766,16 +773,22 @@ pub(super) fn build_with(
         base,
     );
 
-    // Sections, with a gap between clusters and a selection that slides.
+    // Sections, with a small gap between clusters and a selection that slides.
     let mut ys: Vec<f32> = Vec::new();
-    let mut sy = if narrow { 62.0 } else { NAV_TOP + 46.0 };
+    let mut sy = if narrow {
+        NAV_TOP + 4.0
+    } else {
+        NAV_TOP + 40.0
+    };
     for (i, sec) in sections.iter().enumerate() {
         if i > 0 && sections[i - 1].cluster != sec.cluster {
-            sy += 14.0;
+            sy += 10.0;
         }
         ys.push(sy);
-        sy += 38.0;
+        sy += NAV_PITCH;
     }
+    let row_x = if narrow { 8.0 } else { 10.0 };
+    let row_w = nav_w - 2.0 * row_x;
     if !searching && let Some(&y_now) = ys.get(sheet.section) {
         let y = match out.anim("nav", "selection") {
             Some((from, t)) => {
@@ -784,21 +797,30 @@ pub(super) fn build_with(
             }
             None => y_now,
         };
-        out.raised([8.0, y, nav_w - 16.0, 36.0], tokens::RADIUS_LENS);
+        out.raised([row_x, y, row_w, NAV_ROW], 8.0);
     }
     for (i, sec) in sections.iter().enumerate() {
-        let r = [8.0, ys[i], nav_w - 16.0, 36.0];
+        let r = [row_x, ys[i], row_w, NAV_ROW];
         let selected = !searching && i == sheet.section;
         if !selected && out.hovered(r) && base {
-            out.shape(r, tokens::hover(c.dark), [0; 4], tokens::RADIUS_LENS, 0.0);
+            out.shape(r, tokens::hover(c.dark), [0; 4], 8.0, 0.0);
         }
-        super::draw_extra::section_tile(&mut out, [r[0] + 8.0, r[1] + 6.0, 24.0, 24.0], &sec.id);
+        let icon = if narrow { 16.0 } else { 10.0 };
+        super::draw_extra::section_tile(
+            &mut out,
+            [r[0] + icon * 0.5 + 2.0, r[1] + 5.0, 20.0, 20.0],
+            &sec.id,
+        );
         if !narrow {
             out.text(
-                [r[0] + 42.0, r[1], r[2] - 48.0, r[3]],
+                [r[0] + 36.0, r[1], r[2] - 40.0, r[3]],
                 &sec.label,
-                c.text,
-                13.5,
+                if selected {
+                    c.text
+                } else {
+                    mix(c.text, c.sidebar, 0.25)
+                },
+                13.0,
                 selected,
             );
         }
@@ -813,64 +835,46 @@ pub(super) fn build_with(
         );
     }
 
-    // Page header: back and forward capsule, switches at the right, then the large title.
-    let col_w = (vw - nav_w - 40.0).clamp(280.0, 780.0);
+    // Page header: the title at the left; back, forward and close as flat small buttons at the
+    // right of the same row.
+    let col_w = (vw - nav_w - 40.0).clamp(260.0, 580.0);
     let cx0 = nav_w + ((vw - nav_w) - col_w).max(40.0) * 0.5;
     let cx0 = cx0.min(vw - col_w - 12.0).max(nav_w + 12.0);
     let cx1 = cx0 + col_w;
-    let capsule = [cx0, 16.0, 78.0, 32.0];
-    out.raised(capsule, 16.0);
-    out.shape(
-        [capsule[0] + 38.0, capsule[1] + 8.0, 1.0, 16.0],
-        mix(c.surface, c.text, 0.12),
-        [0; 4],
-        0.0,
-        0.0,
-    );
+    let title_y = NAV_TOP - 2.0;
     let can_back = sheet.cursor > 0;
     let can_fwd = sheet.cursor + 1 < sheet.history.len();
+    let close = [cx1 - 24.0, title_y + 2.0, 24.0, 24.0];
+    let fwd = [close[0] - 26.0, close[1], 24.0, 24.0];
+    let back = [fwd[0] - 24.0, close[1], 24.0, 24.0];
     for (r, glyph, target, label, enabled) in [
-        (
-            [capsule[0], capsule[1], 38.0, 32.0],
-            -1,
-            Target::Back,
-            "Back",
-            can_back,
-        ),
-        (
-            [capsule[0] + 39.0, capsule[1], 39.0, 32.0],
-            1,
-            Target::Forward,
-            "Forward",
-            can_fwd,
-        ),
+        (back, -1, Target::Back, "Back", can_back),
+        (fwd, 1, Target::Forward, "Forward", can_fwd),
     ] {
         let ink = if enabled {
             c.text
         } else {
-            mix(c.surface, c.text, 0.3)
+            mix(c.surface, c.text, 0.25)
         };
+        if enabled && out.hovered(r) && base {
+            out.shape(r, tokens::hover(c.dark), [0; 4], 7.0, 0.0);
+        }
         let tip = [r[0] + r[2] * 0.5 - glyph as f32 * 2.0, r[1] + r[3] * 0.5];
-        out.chevron(tip, glyph, 4.5, 1.8, ink);
+        out.chevron(tip, glyph, 4.0, 1.6, ink);
         if enabled {
             out.hit(r, target, label, HitKind::Button, "", None, base);
         }
     }
-    let close = [cx1 - 32.0, 16.0, 32.0, 32.0];
-    out.raised(close, 16.0);
-    let mid = [close[0] + 16.0, close[1] + 16.0];
-    out.stroke(
-        [mid[0] - 4.5, mid[1] - 4.5],
-        [mid[0] + 4.5, mid[1] + 4.5],
-        1.8,
-        c.text,
-    );
-    out.stroke(
-        [mid[0] - 4.5, mid[1] + 4.5],
-        [mid[0] + 4.5, mid[1] - 4.5],
-        1.8,
-        c.text,
-    );
+    if out.hovered(close) && base {
+        out.shape(close, tokens::hover(c.dark), [0; 4], 7.0, 0.0);
+    }
+    let mid = [close[0] + 12.0, close[1] + 12.0];
+    for (a, b) in [
+        ([mid[0] - 4.0, mid[1] - 4.0], [mid[0] + 4.0, mid[1] + 4.0]),
+        ([mid[0] - 4.0, mid[1] + 4.0], [mid[0] + 4.0, mid[1] - 4.0]),
+    ] {
+        out.stroke(a, b, 1.6, c.muted);
+    }
     out.hit(
         close,
         Target::Close,
@@ -880,32 +884,6 @@ pub(super) fn build_with(
         None,
         base,
     );
-    let names = [cx1 - 32.0 - 14.0 - 44.0, 20.0, 44.0, 24.0];
-    draw_toggle(
-        &mut out,
-        names,
-        sheet.show_names,
-        "names",
-        Target::Names,
-        "Show setting names",
-        base,
-    );
-    let names_label_w = tw("Show setting names", 12.5) + 8.0;
-    let label_from = if narrow {
-        search[0] + search[2] + 12.0
-    } else {
-        cx0 + 300.0
-    };
-    if names[0] - names_label_w - 6.0 > label_from {
-        out.text_aligned(
-            [names[0] - names_label_w - 6.0, 16.0, names_label_w, 32.0],
-            "Show setting names",
-            c.muted,
-            12.5,
-            false,
-            2,
-        );
-    }
     let title = if searching {
         "Search results".to_owned()
     } else {
@@ -914,37 +892,34 @@ pub(super) fn build_with(
             .map_or("Settings", |s| s.label.as_str())
             .to_owned()
     };
-    let saves = if env.config_saves {
-        "Changes apply at once and visual settings save to your config file."
-    } else {
-        "Changes apply at once. This window is not saving to a config file."
-    };
-    let subtitle = if searching {
+    out.text(
+        [cx0, title_y, (back[0] - cx0 - 8.0).max(60.0), 28.0],
+        &title,
+        c.text,
+        17.0,
+        true,
+    );
+    let mut top = title_y + 32.0 + if narrow { 36.0 } else { 0.0 };
+    if searching {
         let n = sheet.results.len();
-        match n {
+        let subtitle = match n {
             0 => format!("No settings match \u{201c}{}\u{201d}", sheet.query),
             1 => format!("1 setting matches \u{201c}{}\u{201d}", sheet.query),
             n => format!("{n} settings match \u{201c}{}\u{201d}", sheet.query),
-        }
-    } else {
-        let summary = sections
-            .get(sheet.section)
-            .map_or("", |s| s.summary.as_str());
-        format!("{summary}. {saves}")
-    };
-    let title_y = 60.0;
-    out.text([cx0, title_y, col_w, 36.0], &title, c.text, 26.0, true);
-    for (i, line) in wrap(&subtitle, 12.5, col_w, 2).iter().enumerate() {
+        };
+        let line = wrap(&subtitle, 11.5, col_w, 1)
+            .into_iter()
+            .next()
+            .unwrap_or_default();
         out.text(
-            [cx0, title_y + 36.0 + i as f32 * 17.0, col_w, 17.0],
-            line,
+            [cx0 + 2.0, top - 4.0, col_w, 16.0],
+            &line,
             c.muted,
-            12.5,
+            11.5,
             false,
         );
+        top += 14.0;
     }
-    let sub_lines = wrap(&subtitle, 12.5, col_w, 2).len() as f32;
-    let mut top = title_y + 36.0 + sub_lines * 17.0 + 12.0;
 
     // The Interface page keeps a live preview under the header while the cards scroll.
     let on_interface = !searching
@@ -954,19 +929,18 @@ pub(super) fn build_with(
     if on_interface {
         let h = 150.0;
         super::draw_extra::draw_interface_preview(&mut out, sheet, [cx0, top, col_w, h]);
-        top += h + 12.0;
+        top += h + 4.0;
     }
 
     let snack = sheet.notice.is_some() || sheet.undo.is_some();
-    let bottom = vh - 12.0 - if snack { 52.0 } else { 0.0 };
+    let bottom = vh - FOOTER_H - if snack { 48.0 } else { 0.0 };
     let items = page_items(sheet, &sections);
     let heights: Vec<f32> = items
         .iter()
         .map(|i| item_height(sheet, i, col_w, env.config_saves))
         .collect();
     let total_h: f32 = heights.iter().sum::<f32>() + 8.0;
-    // A strip under the rows is kept for the "more below" cue, so it never covers a row.
-    let rows_bottom = if full { bottom } else { bottom - MORE_CUE_H };
+    let rows_bottom = bottom;
     let rows_h = rows_bottom - top;
     let (start, frac) = if full {
         (0, 0.0)
@@ -1006,6 +980,7 @@ pub(super) fn build_with(
         }
     }
 
+    #[cfg(test)]
     let mut whole = 0usize;
     let mut previous_in_card = false;
     for (n, item) in items.iter().enumerate() {
@@ -1017,10 +992,10 @@ pub(super) fn build_with(
             match item {
                 Item::Card(title) => {
                     out.text(
-                        [cx0 + 6.0, y + 12.0, col_w, 24.0],
+                        [cx0 + 2.0, y + 10.0, col_w, 18.0],
                         title,
-                        c.text,
-                        15.0,
+                        c.muted,
+                        11.5,
                         true,
                     );
                 }
@@ -1166,6 +1141,7 @@ pub(super) fn build_with(
                 }
             }
         }
+        #[cfg(test)]
         if y >= top - 0.5 && y + h <= rows_bottom + 0.5 {
             whole += 1;
         }
@@ -1176,16 +1152,64 @@ pub(super) fn build_with(
     }
     out.alpha = 1.0;
     out.clip = None;
-    let past = total_h - (offset + rows_h);
-    if past > 0.5 && !full {
-        let more = items.len().saturating_sub(start + whole).max(1);
-        let cue = [cx0, rows_bottom, col_w, MORE_CUE_H];
-        out.text_aligned(cue, &format!("{more} more below"), c.muted, 12.0, false, 1);
+    // A thin overlay scrollbar, only while the page is being scrolled.
+    if total_h > rows_h + 0.5
+        && !full
+        && let Some((_, t)) = out.anim("scroll", "thumb")
+    {
+        let track_h = rows_h - 8.0;
+        let thumb_h = (track_h * rows_h / total_h).max(24.0);
+        let at = offset / (total_h - rows_h).max(1.0);
+        let ty = top + 4.0 + (track_h - thumb_h) * at.clamp(0.0, 1.0);
+        let mut ink = mix(c.surface, c.text, 0.45);
+        ink[3] = (200.0 * (1.0 - t)) as u8;
+        out.shape(
+            [(cx1 + 6.0).min(vw - 8.0), ty, 4.0, thumb_h],
+            ink,
+            [0; 4],
+            2.0,
+            0.0,
+        );
     }
+
+    // The strip under the page: where changes are saved, and the switch for setting names.
+    let foot_y = vh - FOOTER_H;
+    let saves = if env.config_saves {
+        "Changes apply at once. Visual settings save to your config file; the rest stay in Seyal's app data."
+    } else {
+        "Changes apply at once. This window is not saving to a config file."
+    };
+    let names = [cx1 - 30.0, foot_y + 8.0, 30.0, 18.0];
+    let label = "Setting names";
+    let label_w = tw(label, 11.0) + 6.0;
+    let label_rect = [names[0] - 8.0 - label_w, foot_y, label_w, FOOTER_H - 2.0];
+    out.text_aligned(label_rect, label, c.muted, 11.0, false, 2);
+    draw_toggle(
+        &mut out,
+        names,
+        sheet.show_names,
+        "names",
+        Target::Names,
+        "Show setting names",
+        base,
+    );
+    let note_w = (label_rect[0] - cx0 - 12.0).max(0.0);
+    if let Some(line) = wrap(saves, 11.0, note_w, 1).into_iter().next()
+        && note_w > 120.0
+    {
+        out.text(
+            [cx0 + 2.0, foot_y, note_w, FOOTER_H - 2.0],
+            &line,
+            c.muted,
+            11.0,
+            false,
+        );
+    }
+    out.notes.push(saves.to_owned());
 
     // Notice and Undo float over the bottom of the page.
     if snack {
-        let bar = [cx0, vh - 12.0 - 40.0, col_w, 40.0];
+        let bar = [cx0, vh - FOOTER_H - 44.0, col_w, 40.0];
         out.shape(bar, c.surface, mix(c.surface, c.text, 0.1), 20.0, 12.0);
         let mut text_w = bar[2] - 28.0;
         if sheet.undo.is_some() {
@@ -1259,18 +1283,18 @@ fn plain_text(out: &mut Out, rect: UiRect, title: &str, help: &str, right: f32) 
     let c = out.c;
     let w = rect[2] - 2.0 * PAD_X - right;
     out.text(
-        [rect[0] + PAD_X, rect[1] + 11.0, w, 20.0],
+        [rect[0] + PAD_X, rect[1] + 11.0, w, 17.0],
         title,
         c.text,
-        14.0,
+        13.0,
         false,
     );
-    for (i, line) in wrap(help, 12.5, w, 4).iter().enumerate() {
+    for (i, line) in wrap(help, 11.0, w, 3).iter().enumerate() {
         out.text(
-            [rect[0] + PAD_X, rect[1] + 31.0 + i as f32 * 17.0, w, 17.0],
+            [rect[0] + PAD_X, rect[1] + 28.0 + i as f32 * 14.0, w, 14.0],
             line,
             c.muted,
-            12.5,
+            11.0,
             false,
         );
     }
@@ -1356,10 +1380,10 @@ fn draw_row(
     let text_w = layout.text_w;
     for (i, line) in layout.title.iter().enumerate() {
         out.text(
-            [tx, y + 11.0 + i as f32 * 20.0, text_w, 22.0],
+            [tx, y + 11.0 + i as f32 * 17.0, text_w, 17.0],
             line,
             c.text,
-            14.0,
+            13.0,
             false,
         );
     }
@@ -1367,14 +1391,14 @@ fn draw_row(
     out.parts.push((
         n,
         "title",
-        [tx, y + 11.0, text_w, layout.title.len() as f32 * 20.0],
+        [tx, y + 11.0, text_w, layout.title.len() as f32 * 17.0],
     ));
     for (i, line) in layout.help.iter().enumerate() {
         out.text(
-            [tx, y + layout.help_y + i as f32 * 17.0, text_w, 17.0],
+            [tx, y + layout.help_y + i as f32 * 14.0, text_w, 14.0],
             line,
             c.muted,
-            12.5,
+            11.0,
             false,
         );
     }
@@ -1386,7 +1410,7 @@ fn draw_row(
             tx,
             y + layout.help_y,
             text_w,
-            layout.help.len() as f32 * 17.0,
+            layout.help.len() as f32 * 14.0,
         ],
     ));
     let members: Vec<&super::model::Setting> = row
@@ -1397,10 +1421,10 @@ fn draw_row(
     let first = members[0];
     for (i, line) in layout.caption.iter().enumerate() {
         out.text(
-            [tx, y + layout.caption_y + i as f32 * 15.0, text_w, 15.0],
+            [tx, y + layout.caption_y + i as f32 * 13.0, text_w, 13.0],
             line,
             caption_color(&c),
-            11.5,
+            10.5,
             false,
         );
     }
@@ -1412,7 +1436,7 @@ fn draw_row(
             tx,
             y + layout.caption_y,
             text_w,
-            layout.caption.len() as f32 * 15.0,
+            layout.caption.len() as f32 * 13.0,
         ],
     ));
     let described_from = out.hits.len();
@@ -1429,33 +1453,33 @@ fn draw_row(
     for hit in &mut out.hits[described_from..] {
         hit.description.clone_from(&description);
     }
-    // Reset (when changed) and copy sit at the right edge, shown while they matter.
+    // A changed row carries a small accent dot. Reset and copy sit left of the control and show
+    // only while the row is hovered or one of them has focus; both stay in the tab order.
     let any_changed = members.iter().any(|s| s.changed && s.ctl != Ctl::ReadOnly);
-    let copy = [
-        x + w - PAD_X - ROW_ICON,
-        y + layout.slots_y,
-        ROW_ICON,
-        ROW_ICON,
-    ];
-    let reset = [copy[0] - 4.0 - 48.0, copy[1], 48.0, ROW_ICON];
-    #[cfg(test)]
-    out.parts.push((
-        n,
-        "status",
-        [reset[0], reset[1], 48.0 + 4.0 + ROW_ICON, ROW_ICON],
-    ));
+    let row_hover = out.hovered([x, y, w, h]) && base;
+    let slots_top = y + layout.slots_y;
+    let mut slot_x = x + layout.slots_x;
     if any_changed {
-        out.text_aligned(
-            reset,
-            "Reset",
-            readable(c.accent, c.surface, c.text),
-            12.5,
-            true,
-            1,
-        );
+        let dot = [x + 4.0, y + 11.0 + 5.0, 5.0, 5.0];
+        out.shape(dot, c.accent, [0; 4], 2.5, 0.0);
+        let reset = [slot_x, slots_top, RESET_W, 22.0];
+        slot_x += RESET_W;
+        let target = Target::Reset(first.key.clone());
+        if row_hover || out.focus == target {
+            out.text_aligned(
+                reset,
+                "Reset",
+                readable(c.accent, c.surface, c.text),
+                11.0,
+                true,
+                1,
+            );
+        }
+        #[cfg(test)]
+        out.parts.push((n, "status", reset));
         out.hit(
             reset,
-            Target::Reset(first.key.clone()),
+            target,
             &format!("Reset {}", row.title),
             HitKind::Button,
             "",
@@ -1465,21 +1489,20 @@ fn draw_row(
     }
     // A config-file-only row already has its own "Copy TOML" button.
     if !first.file_only {
-        let row_hover = out.hovered([x, y, w, h]) && base;
+        let copy = [slot_x, slots_top, COPY_W, 22.0];
         let copy_focus = out.focus == Target::CopyToml(first.key.clone());
-        let show_copy = row_hover || copy_focus;
-        if show_copy {
+        if row_hover || copy_focus {
             // Two overlapped squares.
             let ink = readable(c.muted, c.surface, c.text);
             out.shape(
-                [copy[0] + 6.0, copy[1] + 4.0, 10.0, 11.0],
+                [copy[0] + 5.0, copy[1] + 4.0, 9.0, 10.0],
                 [0; 4],
                 ink,
                 2.5,
                 0.0,
             );
             out.shape(
-                [copy[0] + 9.0, copy[1] + 8.0, 10.0, 11.0],
+                [copy[0] + 8.0, copy[1] + 7.0, 9.0, 10.0],
                 c.surface,
                 ink,
                 2.5,
@@ -1498,8 +1521,13 @@ fn draw_row(
         if out.hovered(copy) && base {
             out.tip = Some((copy, first.toml()));
         }
-        let _ = env;
+    } else if out.hovered([x, y, w, h]) && base && layout.help_cut {
+        out.tip = Some(([tx, y, text_w, h], row.help.clone()));
     }
+    if layout.help_cut && out.hovered([tx, y, text_w, h]) && base && out.tip.is_none() {
+        out.tip = Some(([tx, y, text_w, h], row.help.clone()));
+    }
+    let _ = env;
     // The consequence of turning a consent setting on.
     if !first.consequence.is_empty() && first.ctl == Ctl::Toggle && first.value == false {
         let lines = super::rows::consequence_lines(&first.consequence, w);

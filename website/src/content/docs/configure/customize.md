@@ -9,15 +9,9 @@ Rows and steps marked **Not in release 2026.12.16** are on the development branc
 
 ## The Settings window (Not in release 2026.12.16)
 
-Choose **Seyal > Settings…** in the app menu (macOS), or open the palette (**Cmd+Shift+P** on macOS, **Ctrl+Shift+P** on Linux) and choose **Settings…**. Changes apply at once. Under each setting the window says where it is saved:
+Choose **Seyal > Settings…** in the app menu (macOS), or open the palette (**Cmd+Shift+P** on macOS, **Ctrl+Shift+P** on Linux) and choose **Settings…**. Changes apply at once. A line at the bottom of each page says where settings are saved: visual settings (looks, fonts, themes, the cursor) are written into your config file, so they follow the file if you back it up; the rest are kept in Seyal's app data and are not in your file, though you can still put them in the file yourself. If the window cannot write the file, the line says changes apply to this session only.
 
-| The window says | Meaning |
-| --- | --- |
-| Saved to your config file | The setting is written into your config file, so it follows the file if you back it up. This is true of looks, fonts, themes and the cursor. |
-| Saved in Seyal's app data, not your config file | The setting is kept by Seyal and is not in your file. You can still put it in the file yourself. |
-| This session only | The window could not write the file this time. |
-
-The window has ten pages: General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents & integrations, Notifications, Privacy and Advanced. Search sits at the top of the sidebar. Turn on **Show setting names** to see each setting's config-file key; a changed row has **Reset**. Settings that only make sense as text (such as `term.title_template`) are in Advanced under **Configuration file only**, with a **Copy TOML** button. The [settings reference](/configure/config-reference/) lists every setting, its default and what it does.
+The window has ten pages: General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents, Notifications, Privacy and Advanced. Search sits at the top of the sidebar. Turn on **Setting names** (bottom right of the page) to see each setting's config-file key. A setting changed from its default shows a small dot; point at the row, or tab to it, to reveal **Reset** and a copy button. Long descriptions are cut to one line; point at the text to read all of it. Settings that only make sense as text (such as `term.title_template`) are in Advanced under **Configuration file only**, with a **Copy TOML** button. The [settings reference](/configure/config-reference/) lists every setting, its default and what it does.
 
 ## What only the config file can do
 
