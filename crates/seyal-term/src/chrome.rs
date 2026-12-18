@@ -340,8 +340,10 @@ impl Toolbar {
             let usable = span - TAB_GAP * extra_tabs;
             let equal = (usable / count as f32).min(TAB_MAX_WIDTH);
             // The active tab always carries its close button. Give its title the spare width.
-            let active_width = equal.max(128.0).min(usable - min_width * extra_tabs);
-            let inactive_width = ((usable - active_width) / extra_tabs.max(1.0)).min(TAB_MAX_WIDTH);
+            // Every tab is the same width, selected or not: choosing one must not reflow the
+            // others while its pill slides.
+            let active_width = equal;
+            let inactive_width = equal;
             let first = active.saturating_add(1).saturating_sub(count);
             for (index, tab) in tabs.iter().enumerate().skip(first).take(count) {
                 let each = if tab["id"] == app.tab {
