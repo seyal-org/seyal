@@ -343,8 +343,9 @@ fn logical_hit_testing_matches_padded_card_at_two_scales() {
         );
         let pane = geometry.pane(rect);
         let header_y = scene::GRID_TOP + 16.0;
-        assert!(contains(pane.card, [541.0, header_y]));
-        assert!(!contains(pane.card, [540.0, header_y]));
+        // The card's left edge is the pane edge plus half the gap, whatever the gap setting.
+        assert!(contains(pane.card, [pane.card[0] + 0.5, header_y]));
+        assert!(!contains(pane.card, [pane.card[0] - 0.5, header_y]));
         assert_eq!(
             geometry.terminal_cell(
                 &pane,

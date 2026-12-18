@@ -232,10 +232,10 @@ table or from the website's settings reference, or when a default differs.
 | `ui.show_process_icon` | `false` | config file | Show a process icon beside process metadata |
 | `ui.show_pane_status` | `true` | config file | Show verified pane status |
 | `ui.pane_padding` | `10` | config file | Padding between pane edges and terminal text in logical points |
-| `ui.pane_gap` | `2` | config file | Spacing between split panes in logical points |
+| `ui.pane_gap` | `8` | config file | Spacing between split panes in logical points |
 | `ui.border_width` | `1` | config file | Pane and navigator border width in logical points |
 | `ui.corner_radius` | `5` | config file | Selection and control corner radius in logical points |
-| `ui.pane_radius` | `0` | config file | Pane corner radius in logical points |
+| `ui.pane_radius` | `10` | config file | Pane corner radius in logical points |
 | `ui.window_inset` | `5` | config file | Margin between the pane grid and the window's side edges in logical points, so rounded window corners do not clip a pane on macOS (0 turns it off; full screen has none) |
 | `mux.last_tab_behavior` | `"keep_empty"` | app data | Behavior when the last tab closes |
 | `mux.undo_close_secs` | `10` | app data | Seconds to retain closed pane sessions for undo |

@@ -272,7 +272,7 @@ pub const DEFS: &[Def] = &[
     Def {
         key: "ui.pane_gap",
         kind: Kind::Int(0, 16),
-        default: || json!(2),
+        default: || json!(8),
         description: "Spacing between split panes in logical points",
     },
     Def {
@@ -296,7 +296,7 @@ pub const DEFS: &[Def] = &[
     Def {
         key: "ui.pane_radius",
         kind: Kind::Int(0, 16),
-        default: || json!(0),
+        default: || json!(10),
         description: "Pane corner radius in logical points",
     },
     Def {

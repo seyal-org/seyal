@@ -1282,12 +1282,12 @@ mod tests {
                         assert_eq!(shape.border_width, Some(colors.metrics.border));
                     }
                     assert_eq!(shapes[0].border, edge);
-                    // Square by default: no clipped corners where panes meet.
+                    // Rounded cards by default; `ui.pane_radius = 0` makes them square.
                     assert_eq!(shapes[0].radii, [colors.metrics.pane_radius; 4]);
                 }
             }
         }
-        assert_eq!(colors.metrics.pane_radius, 0.0);
+        assert_eq!(colors.metrics.pane_radius, 10.0);
     }
     use crate::app::scene::Geometry;
 

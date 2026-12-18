@@ -118,11 +118,11 @@ impl Default for Metrics {
         Self {
             text_size: 12.0,
             pane_padding: 10.0,
-            pane_gap: 2.0,
+            pane_gap: 8.0,
             window_inset: 5.0,
             border: 1.0,
             radius: 5.0,
-            pane_radius: 0.0,
+            pane_radius: 10.0,
         }
     }
 }

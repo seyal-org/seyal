@@ -90,7 +90,7 @@ version = 1
 # Padding between pane edges and terminal text in logical points (whole number 0 to 24)
 # pane_padding = 10
 # Spacing between split panes in logical points (whole number 0 to 16)
-# pane_gap = 2
+# pane_gap = 8
 # Margin between the pane grid and the window's side edges in logical points, so rounded window corners do not clip a pane on macOS (0 turns it off; full screen has none) (whole number 0 to 16)
 # window_inset = 5
 # Pane and navigator border width in logical points (whole number 0 to 4)
@@ -98,7 +98,7 @@ version = 1
 # Selection and control corner radius in logical points (whole number 0 to 16)
 # corner_radius = 5
 # Pane corner radius in logical points (whole number 0 to 16)
-# pane_radius = 0
+# pane_radius = 10
 # Sidebar row text with {name}, {state}, {tabs}, {kind} and {host} (text)
 # sidebar_row = "{name}  {state}"
 # What a horizontal trackpad swipe does: nothing, toggle the sidebar, or switch tabs (one of off, sidebar, tabs)
