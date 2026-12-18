@@ -280,27 +280,20 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
             false,
         );
     }
-    // The focused choice shows the key that presses it.
-    let focused = match d.focus {
-        Focus::Keep => Some(l.keep),
-        Focus::Stop => Some(l.stop),
+    // The focused choice shows the key that presses it: a kit keycap.
+    if let Some(r) = match d.focus {
+        Focus::Keep => Some((l.keep, CapSurface::OnPrimary)),
+        Focus::Stop => Some((l.stop, CapSurface::Plain)),
         _ => None,
-    };
-    if let Some(r) = focused {
-        let chip = [r[0] + r[2] - 64.0, r[1] + 12.0, 46.0, 22.0];
-        let ink = if d.focus == Focus::Keep {
-            colors.on_blue_muted
-        } else {
-            colors.muted
-        };
-        shape(scene, chip, CLEAR, ink, 6.0, 0.0);
-        text(
+    } {
+        let (r, surface) = r;
+        keycap(
             scene,
-            [chip[0] + 7.0, chip[1], 40.0, chip[3]],
+            r[0] + r[2] - 18.0 - keycap_width("Enter"),
+            r[1] + 23.0,
             "Enter",
-            ink,
-            11.0,
-            false,
+            surface,
+            colors.chrome,
         );
     }
 
