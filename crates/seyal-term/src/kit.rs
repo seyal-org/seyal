@@ -214,6 +214,8 @@ pub(super) enum Leading<'a> {
     None,
     /// A 14 pt chrome icon in the secondary text colour.
     Icon(Icon),
+    /// A 14 pt line glyph from the menu set (pen, folder, copy, trash, title bar).
+    Glyph(super::menu_glyphs::Glyph),
     /// A glyph tile: 22 pt, or 24 pt on a two-line row.
     Tile(TileKind<'a>),
     /// A 14 pt column that holds a check mark when `true`.
@@ -323,6 +325,10 @@ pub(super) fn menu_row(
         Leading::None => {}
         Leading::Icon(icon) => {
             chrome::icon(scene, [left + 7.0, mid], icon, ink.icon);
+            left += 14.0 + 10.0;
+        }
+        Leading::Glyph(glyph) => {
+            super::menu_glyphs::draw(scene, [left + 7.0, mid], glyph, ink.icon);
             left += 14.0 + 10.0;
         }
         Leading::Check(on) => {

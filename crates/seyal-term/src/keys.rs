@@ -41,6 +41,9 @@ pub(crate) enum Command {
     JumpToAttention,
     /// The bell's inbox: open it, or close it.
     ToggleInbox,
+    /// Full sidebar and compact rail, one after the other (the sidebar stays on screen).
+    CompactSidebar,
+    /// Shows or hides the sidebar.
     ToggleSidebar,
     /// The right panel as the focused pane's changed files, or as its folder.
     ToggleChanges,
@@ -124,7 +127,8 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (false, false, Key::Char('w')) => Some(ClosePane),
             (false, false, Key::Char('j')) => Some(JumpToAttention),
             (false, true, Key::Char('b')) => Some(ToggleInbox),
-            (false, false, Key::Char('\\')) => Some(ToggleSidebar),
+            (false, false, Key::Char('\\')) => Some(CompactSidebar),
+            (true, false, Key::Char('\\')) => Some(ToggleSidebar),
             (false, true, Key::Char('g')) => Some(ToggleChanges),
             (false, true, Key::Char('o')) => Some(ToggleFiles),
             (false, _, Key::Char('=')) => Some(FontLarger),
@@ -164,7 +168,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             Key::Char('w') => Some(ClosePane),
             Key::Char('j') => Some(JumpToAttention),
             Key::Char('b') => Some(ToggleInbox),
-            Key::Char('\\') => Some(ToggleSidebar),
+            Key::Char('\\') => Some(CompactSidebar),
             Key::Char('g') => Some(ToggleChanges),
             Key::Char('o') => Some(ToggleFiles),
             Key::Char('=') => Some(FontLarger),
@@ -181,6 +185,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (true, Key::Up) => Some(PreviousPrompt),
             (true, Key::Down) => Some(NextPrompt),
             (false, Key::Char('0')) => Some(Activity),
+            (false, Key::Char('\\')) => Some(ToggleSidebar),
             (false, Key::Char(c @ '1'..='9')) => digit(c).map(WorkspaceSlot),
             _ => None,
         };
@@ -350,7 +355,8 @@ mod tests {
         assert_eq!(mac(CMD, c('w')), Some(ClosePane));
         assert_eq!(mac(CMD, c('j')), Some(JumpToAttention));
         assert_eq!(mac(CMD_SHIFT, c('b')), Some(ToggleInbox));
-        assert_eq!(mac(CMD, c('\\')), Some(ToggleSidebar));
+        assert_eq!(mac(CMD, c('\\')), Some(CompactSidebar));
+        assert_eq!(mac(CMD_ALT, c('\\')), Some(ToggleSidebar));
         assert_eq!(mac(CMD_SHIFT, c('g')), Some(ToggleChanges));
         assert_eq!(mac(CMD_SHIFT, c('o')), Some(ToggleFiles));
         assert_eq!(mac(CTRL_CMD, c('f')), Some(ToggleFullscreen));

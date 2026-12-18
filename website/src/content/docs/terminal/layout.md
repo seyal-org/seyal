@@ -28,6 +28,10 @@ Right-click a workspace, tab, or pane to rename it. The default shortcuts for th
 
 Choose **Tabs: In the Title Bar** in the action palette to put the tabs in the title bar as a row of capsules instead (setting `ui.tabs`). The tabs are there too when the sidebar is hidden or the window is narrower than 700 px. Drag a capsule to reorder tabs. In every placement the panes start right under the title bar.
 
+The bottom of the sidebar is a pinned **Agents & processes** section. Each agent shows its state (needs you, working, done or failed), its tab and folder, and a **Show** action that takes you to it; running background processes are listed under the agents. Drag the divider above the section to resize it, or click its header to fold it; it is always there. With the tabs in the title bar the sidebar shows only this section. On the rail the agents are small tiles with a status dot.
+
+Press **Cmd+Backslash** to switch the sidebar between full and compact (the rail); **Cmd+Option+Backslash** hides or shows it. Double-click a tab, pane or workspace name to rename it in place. Right-click a tab, an empty part of the sidebar, the tab tray in the title bar, or a workspace for its menu, which includes moving the tabs between the sidebar and the title bar and a row of colour swatches for the workspace.
+
 Drag the sidebar's right edge to resize it. Narrower than about 150 pt it becomes a rail of tiles with a short label under each; drag the rail's edge out to bring the full sidebar back, or double-click the edge to return to the default width. The tile colour comes from the program's name, so the same program always has the same colour. A pane with no known program has a grey terminal tile. Set `ui.show_process_icon` to `false` to make every tile grey.
 
 ## Adjust pane headers

@@ -24,8 +24,11 @@ pub(super) use navigator::{NavigatorRow, TreeDepth, navigator_rows};
 use sidebar_layout::sidebar_layout;
 pub(super) use sidebar_layout::{SidebarHit, SidebarMetrics, sidebar_hit};
 use sidebar_layout::{SidebarLayout, sidebar_layout_with};
+#[path = "panels/agents.rs"]
+mod agents;
 #[path = "panels/bell.rs"]
 mod bell;
+pub(super) use agents::{AGENTS_DEFAULT, AgentsLayout, Item as AgentItem, draw_agents};
 #[cfg(test)]
 #[path = "panels/tests.rs"]
 mod tests;
@@ -46,8 +49,6 @@ const NONE: UiColor = [0; 4];
 
 /// How far nested pane rows sit in from their tab row.
 const SIDEBAR_CHILD_INSET: f32 = 24.0;
-/// A click this close to a tab row's left edge folds or opens its panes.
-pub(super) const TAB_DISCLOSURE_END: f32 = 22.0;
 /// The rail's width, and the width below which dragging the sidebar snaps to it.
 pub(super) const RAIL_WIDTH: f32 = 80.0;
 pub(super) const RAIL_SNAP: f32 = 150.0;
@@ -578,25 +579,91 @@ pub(super) fn keep_visible(first: usize, selected: usize, visible: usize, len: u
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SidebarMenuAction {
     RenameWorkspace,
-    ChangeWorkspaceColor,
+    /// One orb of the colour row: the nth swatch of [`swatch_color`].
+    Color(u8),
+    /// The hex entry, for a colour the orbs do not offer.
+    CustomColor,
     CloseWorkspace,
     CopyWorkspaceId,
     RevealDirectory,
     RenameTab,
     RenamePane,
+    MoveTabsToTitleBar,
+    MoveTabsToSidebar,
+    NewTab,
+    CollapseToRail,
+    ExpandSidebar,
+}
+
+/// How many orbs the workspace menu's colour row has.
+pub(super) const SWATCHES: u8 = 6;
+
+/// The nth workspace swatch: the four default workspace colours, then two more.
+pub(super) fn swatch_color(index: u8, colors: ChromeColors) -> UiColor {
+    match index {
+        0..=3 => colors.workspace_color(usize::from(index)),
+        4 => [217, 139, 31, 255],
+        _ => [47, 158, 87, 255],
+    }
+}
+
+/// `#rrggbb`, how a workspace colour is stored.
+pub(super) fn color_hex(color: UiColor) -> String {
+    format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2])
 }
 
 impl SidebarMenuAction {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::RenameWorkspace => "Rename Workspace…",
-            Self::ChangeWorkspaceColor => "Change Color…",
+            Self::Color(0) => "Color Blue",
+            Self::Color(1) => "Color Teal",
+            Self::Color(2) => "Color Red",
+            Self::Color(3) => "Color Purple",
+            Self::Color(4) => "Color Amber",
+            Self::Color(_) => "Color Green",
+            Self::CustomColor => "Custom Color…",
             Self::CloseWorkspace => "Close Workspace…",
             Self::CopyWorkspaceId => "Copy Workspace ID",
             Self::RevealDirectory if cfg!(target_os = "macos") => "Show in Finder",
             Self::RevealDirectory => "Show in File Manager",
             Self::RenameTab => "Rename Tab…",
             Self::RenamePane => "Rename Pane…",
+            Self::MoveTabsToTitleBar => "Move Tabs to Title Bar",
+            Self::MoveTabsToSidebar => "Move Tabs to Sidebar",
+            Self::NewTab => "New Tab",
+            Self::CollapseToRail => "Collapse to Rail",
+            Self::ExpandSidebar => "Expand Sidebar",
+        }
+    }
+
+    /// Items of one group sit together; a rule separates groups.
+    pub(super) fn group(self) -> u8 {
+        match self {
+            Self::RenameWorkspace | Self::RevealDirectory | Self::CopyWorkspaceId => 0,
+            Self::Color(_) | Self::CustomColor => 1,
+            Self::CloseWorkspace => 2,
+            Self::RenameTab | Self::RenamePane | Self::NewTab => 0,
+            Self::MoveTabsToTitleBar
+            | Self::MoveTabsToSidebar
+            | Self::CollapseToRail
+            | Self::ExpandSidebar => 1,
+        }
+    }
+
+    pub(super) fn destructive(self) -> bool {
+        self == Self::CloseWorkspace
+    }
+
+    /// The default chord shown beside the item, as Core writes it.
+    pub(super) fn chord(self) -> Option<&'static str> {
+        let mac = cfg!(target_os = "macos");
+        match self {
+            Self::NewTab => Some(if mac { "cmd+t" } else { "ctrl+shift+t" }),
+            Self::CollapseToRail | Self::ExpandSidebar => {
+                Some(if mac { "cmd+\\" } else { "ctrl+shift+\\" })
+            }
+            _ => None,
         }
     }
 }
@@ -605,41 +672,89 @@ pub(super) struct SidebarMenu {
     pub target: super::accessibility::NavigationTarget,
     pub anchor: Point,
     pub actions: Vec<SidebarMenuAction>,
+    /// The workspace the menu is about: its colour and name, for the caption.
+    pub caption: Option<(UiColor, String)>,
+    /// Which swatch is the workspace's colour now (it gets the ring).
+    pub current_color: Option<u8>,
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct MenuLayout {
+    pub frame: Rect,
+    pub caption: Option<Rect>,
+    /// One rect per action. The orbs of the colour row are small and share one row.
+    pub items: Vec<Rect>,
+    /// The tops of the rules (each [`kit::RULE_HEIGHT`] tall).
+    pub rules: Vec<f32>,
+}
+
+const MENU_WIDTH: f32 = 236.0;
+const ORB: f32 = 22.0;
+const ORB_PITCH: f32 = 31.0;
 
 pub(super) fn workspace_menu_layout(
     anchor: Point,
     width: f32,
     height: f32,
-    actions: &[SidebarMenuAction],
-) -> (Rect, Vec<Rect>) {
-    let w = 210.0_f32.min(width);
-    let mut top = 5.0_f32;
-    let offsets: Vec<_> = actions
-        .iter()
-        .map(|action| {
-            if matches!(
-                action,
-                SidebarMenuAction::CloseWorkspace | SidebarMenuAction::CopyWorkspaceId
-            ) {
-                top += 8.0;
+    menu: &SidebarMenu,
+) -> MenuLayout {
+    use crate::app::kit;
+    let pad = kit::SURFACE_PADDING;
+    let w = MENU_WIDTH.min(width);
+    let mut top = pad;
+    let caption_top = top;
+    if menu.caption.is_some() {
+        top += kit::CAPTION_HEIGHT;
+    }
+    let mut rules = Vec::new();
+    let mut offsets: Vec<f32> = Vec::new();
+    let mut previous: Option<SidebarMenuAction> = None;
+    let mut row_top = top;
+    for &action in &menu.actions {
+        let same_row = matches!(
+            (previous, action),
+            (
+                Some(SidebarMenuAction::Color(_)),
+                SidebarMenuAction::Color(_)
+            )
+        );
+        if !same_row {
+            if previous.is_some_and(|p| p.group() != action.group()) {
+                rules.push(top);
+                top += kit::RULE_HEIGHT;
             }
-            let y = top;
-            top += 30.0;
-            y
-        })
-        .collect();
-    let h = (top + 5.0).min(height);
-    let scale = h / (top + 5.0);
+            row_top = top;
+            top += kit::ROW_MENU;
+        }
+        offsets.push(row_top);
+        previous = Some(action);
+    }
+    let h = (top + pad).min(height);
     let x = anchor[0].clamp(0.0, (width - w).max(0.0));
     let y = anchor[1].clamp(0.0, (height - h).max(0.0));
-    (
-        [x, y, w, h],
-        offsets
-            .into_iter()
-            .map(|offset| [x + 5.0, y + offset * scale, w - 10.0, 30.0 * scale])
-            .collect(),
-    )
+    let items = menu
+        .actions
+        .iter()
+        .zip(&offsets)
+        .map(|(action, &offset)| match action {
+            SidebarMenuAction::Color(n) => [
+                x + pad + 12.0 + f32::from(*n) * ORB_PITCH,
+                y + offset + (kit::ROW_MENU - ORB) * 0.5,
+                ORB,
+                ORB,
+            ],
+            _ => [x + pad, y + offset, w - 2.0 * pad, kit::ROW_MENU],
+        })
+        .collect();
+    MenuLayout {
+        frame: [x, y, w, h],
+        caption: menu
+            .caption
+            .as_ref()
+            .map(|_| [x + pad, y + caption_top, w - 2.0 * pad, kit::CAPTION_HEIGHT]),
+        items,
+        rules: rules.into_iter().map(|r| y + r).collect(),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -759,6 +874,14 @@ pub(super) struct PanelsState {
     pub rail: bool,
     /// `ui.tabs` is `titlebar`.
     pub tabs_titlebar: bool,
+    /// The agents and processes section is folded to its header.
+    pub agents_collapsed: bool,
+    /// The open section's height; the person drags it with the divider.
+    pub agents_height: f32,
+    /// The first entry of the section that is scrolled into view.
+    pub agents_first: usize,
+    /// A divider drag: where the pointer pressed and the section's height then.
+    pub agents_drag: Option<(f32, f32)>,
     pub tree_depth: TreeDepth,
     pub sidebar_width: f32,
     pub sidebar_metrics: SidebarMetrics,
@@ -809,6 +932,10 @@ impl PanelsState {
             sidebar_on: true,
             rail: false,
             tabs_titlebar: false,
+            agents_collapsed: false,
+            agents_height: AGENTS_DEFAULT,
+            agents_first: 0,
+            agents_drag: None,
             tree_depth: TreeDepth::Panes,
             sidebar_width: 255.0,
             sidebar_metrics: SidebarMetrics::default(),
@@ -917,20 +1044,29 @@ impl PanelsState {
             .rposition(|row| matches!(row, NavigatorRow::Tab(_)))
     }
 
-    /// The sidebar's layout. The list owns the whole column: agents and background work are in
-    /// the bell's inbox, not under the tabs.
+    /// The sidebar's layout: the tab list on top and the agents and processes section pinned
+    /// under it. With the tabs in the title bar the section is the whole sidebar.
     pub(crate) fn sidebar_view(&self, rect: Rect) -> SidebarLayout {
         let metrics = SidebarMetrics {
             rail: self.rail,
             ..self.sidebar_metrics
         };
-        sidebar_layout_with(
-            rect,
-            self.navigator_len(),
+        let (tabs, section) = self.agents_split(rect);
+        let titlebar = self.tabs_titlebar;
+        let mut layout = sidebar_layout_with(
+            tabs,
+            if titlebar { 0 } else { self.navigator_len() },
             self.sidebar_first,
             metrics,
             &|index| self.owning_tab(index),
-        )
+        );
+        if titlebar {
+            // No tab list: no "+" and no heading.
+            layout.add = [0.0; 4];
+            layout.header = [0.0; 4];
+        }
+        layout.agents = self.agents_layout(section);
+        layout
     }
 
     pub(crate) fn focused_row(&self) -> Option<&PaneRow> {

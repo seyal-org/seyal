@@ -37,9 +37,9 @@ version = 1
 [ui]
 # The interface font: `system` (the platform interface face), or a comma-separated list of family names, the first installed one used (text)
 # font = "system"
-# The tab sidebar: hidden, a narrow rail of tab tiles, or full rows (one of hidden, collapsed, expanded)
+# The sidebar: hidden, a compact rail of tab tiles (`collapsed`), or full rows. Shown, it always lists agents and background processes below the tabs (one of hidden, collapsed, expanded)
 # sidebar = "expanded"
-# Where the active workspace's tabs are listed: in the sidebar, or as tabs in the title bar. They are in the title bar whenever the sidebar is hidden or does not fit (one of sidebar, titlebar)
+# Where the active workspace's tabs are listed: in the sidebar, or as tabs in the title bar. With the tabs in the title bar the sidebar stays and shows only agents and background processes. They are in the title bar whenever the sidebar is hidden or does not fit (one of sidebar, titlebar)
 # tabs = "sidebar"
 # The panel on the right: the focused pane's changed files and diff, or its folder; auto shows it while the pane has an agent or its repository has changes (one of auto, changes, files, hidden)
 # right_panel = "auto"

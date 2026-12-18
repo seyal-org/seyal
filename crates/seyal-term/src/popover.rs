@@ -329,6 +329,58 @@ impl WorkspaceRenameLayout {
     }
 }
 
+/// The in-place rename field: the card fill, a 2 pt accent ring, and the name selected.
+fn draw_inline_rename(app: &App, scene: &mut UiScene, field: UiRect) {
+    let colors = app.chrome_colors();
+    let radius = 7.0;
+    // The ring sits outside the field, so the text does not move when it appears.
+    scene.shape(UiShape {
+        rect: field,
+        fill: super::tokens::popover_fill(colors.dark),
+        border: colors.accent,
+        border_width: Some(2.0),
+        radii: [radius; 4],
+        ..UiShape::default()
+    });
+    let mut name = app.query.clone();
+    let mut caret = app.workspace_name_caret.min(name.len());
+    if !app.preedit.is_empty() {
+        if app.workspace_name_selected {
+            name.clone_from(&app.preedit);
+            caret = name.len();
+        } else {
+            name.insert_str(caret, &app.preedit);
+            caret += app.preedit.len();
+        }
+    }
+    let text_rect = inset(field, 8.0, 0.0);
+    if app.workspace_name_selected && app.preedit.is_empty() && !name.is_empty() {
+        // Typing replaces the selected name: show it selected.
+        let width = (name.chars().count() as f32 * 7.2 + 2.0).min(text_rect[2]);
+        let mut wash = colors.accent;
+        wash[3] = 70;
+        scene.shape(UiShape {
+            rect: [text_rect[0] - 1.0, field[1] + 4.0, width, field[3] - 8.0],
+            fill: wash,
+            radii: [3.0; 4],
+            ..UiShape::default()
+        });
+    }
+    paint_text(
+        scene,
+        UiText {
+            rect: text_rect,
+            text: name,
+            color: colors.text,
+            size: 13.0,
+            weight: true,
+            caret: !app.workspace_name_selected || !app.preedit.is_empty(),
+            caret_index: Some(caret),
+            ..Default::default()
+        },
+    );
+}
+
 fn draw_workspace_rename(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
     let layout = WorkspaceRenameLayout::new(width, height);
     layout.panel.draw(scene, colors);
@@ -964,6 +1016,16 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
         // A dropdown anchored to its button: no backdrop, it slides from the title bar.
         scene.start_popover();
         super::workspaces::draw(app, scene, width, height);
+        return;
+    }
+    if app.overlay == Overlay::Palette
+        && app.renaming_sidebar_item()
+        && let Some(field) = app.inline_rename_rect()
+    {
+        // The name is edited where it is shown: no backdrop, no dialog.
+        scene.start_overlay();
+        scene.start_popover();
+        draw_inline_rename(app, scene, field);
         return;
     }
     let colors = Colors::for_app(app);

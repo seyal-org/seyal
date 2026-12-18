@@ -209,6 +209,12 @@ const SIDEBAR_MODE: &[(&str, &str)] = &[
     ("tabs", "Tabs only"),
     ("panes", "Tabs and panes"),
 ];
+/// `collapsed` is the stored name of the compact rail; configuration files keep working.
+const SIDEBAR_STATE: &[(&str, &str)] = &[
+    ("hidden", "Hidden"),
+    ("collapsed", "Compact"),
+    ("expanded", "Full"),
+];
 const TAB_PLACEMENT: &[(&str, &str)] = &[("sidebar", "Sidebar"), ("titlebar", "Title bar")];
 
 /// Settings with presentation. Order within a section is table order.
@@ -229,7 +235,7 @@ const META: &[Meta] = &[
     m("update.auto_check", "general", "Updates", "Check for updates", "Once a day, ask the release address whether a newer Seyal exists. It sends nothing else.").x("Once a day Seyal contacts the release address to ask whether a newer version exists. It sends nothing else. Turn it off to stop."),
     m("update.last_check_status", "general", "Updates", "Last update check", "Date of the latest automatic update check. A record, not a preference.").c(Control::ReadOnly),
     // interface: Sidebar
-    m("ui.sidebar", "interface", "Sidebar", "Sidebar", "Show the tab sidebar in full, as a narrow rail, or hide it."),
+    m("ui.sidebar", "interface", "Sidebar", "Sidebar", "Show the sidebar in full, as a compact rail, or hide it. It always lists agents and background processes.").o(SIDEBAR_STATE),
     m("ui.tabs", "interface", "Sidebar", "Tab placement", "Where the active workspace's tabs are listed. They are in the title bar whenever the sidebar is hidden or does not fit.").o(TAB_PLACEMENT).c(Control::Segmented),
     m("ui.sidebar_mode", "interface", "Sidebar", "Sidebar depth", "Whether the sidebar lists the active tab's panes under it.").o(SIDEBAR_MODE).c(Control::Tiles),
     m("ui.sidebar_width", "interface", "Sidebar", "Sidebar width", "Width of the expanded sidebar.").u("cells"),

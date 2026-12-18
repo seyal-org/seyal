@@ -106,6 +106,17 @@ pub(crate) fn hover(dark: bool) -> UiColor {
     }
 }
 
+/// The sidebar row hover wash: the mockup's 4% black on light finishes and 4.5% white on dark
+/// ones, drawn over the sidebar's own tint, which reads about 2.5 times stronger than
+/// [`hover`] there.
+pub(crate) fn row_hover(dark: bool) -> UiColor {
+    if dark {
+        [255, 255, 255, 26]
+    } else {
+        [0, 0, 0, 24]
+    }
+}
+
 /// The tray that holds title-bar tab capsules: a little stronger than a hover wash.
 pub(crate) fn tray(dark: bool) -> UiColor {
     if dark {

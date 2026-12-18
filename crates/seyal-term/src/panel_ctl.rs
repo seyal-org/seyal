@@ -129,7 +129,13 @@ impl App {
         self.sync();
     }
 
-    fn set_sidebar_state(&mut self, value: &str) {
+    /// Full sidebar and compact rail, one after the other; a hidden sidebar comes back in full.
+    pub(super) fn compact_sidebar(&mut self) {
+        let full = self.panels.sidebar_on && !self.panels.rail;
+        self.set_panel("compact", full, false);
+    }
+
+    pub(super) fn set_sidebar_state(&mut self, value: &str) {
         let params = appearance_setting_params(
             "ui.sidebar",
             json!(value),
@@ -218,8 +224,9 @@ impl App {
         };
         let sidebar = setting(self, "ui.sidebar");
         self.panels.tabs_titlebar = setting(self, "ui.tabs") == "titlebar";
-        // Tabs in the title bar replace the sidebar's tab list, so the sidebar steps aside.
-        self.panels.sidebar_on = sidebar != "hidden" && !self.panels.tabs_titlebar;
+        // Tabs in the title bar replace the sidebar's tab list; the sidebar stays for the agents
+        // and processes it always lists.
+        self.panels.sidebar_on = sidebar != "hidden";
         let old_rail = self.panels.rail;
         self.panels.rail = sidebar == "collapsed";
         let old_depth = self.panels.tree_depth;
@@ -600,19 +607,6 @@ impl App {
 
     /// Shows or hides a panel through `panel.toggle`; opening one by command gives it the keyboard.
     pub(super) fn toggle_panel(&mut self, which: &str) {
-        // With tabs in the title bar the sidebar is out of the way; showing it brings the tabs
-        // back into it.
-        if which == "sidebar" && self.panels.tabs_titlebar {
-            if let Err(e) = self
-                .rt
-                .call("settings.set", json!({"key":"ui.tabs","value":"sidebar"}))
-            {
-                self.fail(&e.code, &e.message);
-                return;
-            }
-            self.set_panel("sidebar", true, true);
-            return;
-        }
         let right = self.panels.right_shown();
         let on = match which {
             "sidebar" => !self.panels.sidebar_on,
@@ -648,6 +642,17 @@ impl App {
     }
 
     pub(super) fn activate_accessible_navigation(&mut self, target: NavigationTarget) {
+        if let NavigationTarget::Activity(key) = &target {
+            let item = self
+                .panels
+                .activity_items()
+                .into_iter()
+                .find_map(|(k, item)| (k == *key).then_some(item));
+            if let Some(item) = item {
+                self.activate_agent_item(item);
+            }
+            return;
+        }
         let index = self
             .panels
             .navigator
@@ -675,6 +680,67 @@ impl App {
 
     /// Takes the person to a pane: its workspace and tab first, then the pane itself, shown
     /// even when another pane is zoomed over it.
+    /// A click or Show on a row of the agents and processes section: takes the person there.
+    pub(super) fn activate_agent_item(&mut self, item: super::panels::AgentItem) {
+        if let Some(place) = self.panels.item_place(item).cloned() {
+            self.goto_place(&place);
+        }
+    }
+
+    /// Folds the agents and processes section to its header, or opens it again.
+    pub(super) fn toggle_agents_section(&mut self) {
+        if self.panels.tabs_titlebar {
+            // It is the whole sidebar then: there is nothing to fold it into.
+            return;
+        }
+        self.panels.agents_collapsed = !self.panels.agents_collapsed;
+        self.panels.agents_first = 0;
+        self.force_dirty = true;
+        self.sync();
+    }
+
+    /// A press on the divider above the section starts resizing it.
+    pub(super) fn begin_agents_drag(&mut self) -> bool {
+        if !matches!(self.overlay, Overlay::None) {
+            return false;
+        }
+        let Some(rect) = self.geometry().left_panel else {
+            return false;
+        };
+        let point = self.logical_pointer();
+        let layout = self.panels.sidebar_view(rect);
+        if !contains(layout.agents.divider, point) {
+            return false;
+        }
+        let height = layout.agents.section[3];
+        self.panels.agents_drag = Some((point[1], height));
+        if let Some(window) = &self.window {
+            window.set_cursor(winit::window::CursorIcon::RowResize);
+        }
+        true
+    }
+
+    pub(super) fn update_agents_drag(&mut self) {
+        let Some((origin, start)) = self.panels.agents_drag else {
+            return;
+        };
+        let pointer = self.logical_pointer()[1];
+        // Dragging up grows the section. Its own limits apply when the layout is computed.
+        self.panels.agents_height = (start + origin - pointer).max(0.0);
+        self.force_dirty = true;
+        self.sync();
+    }
+
+    pub(super) fn end_agents_drag(&mut self) {
+        if self.panels.agents_drag.take().is_some() {
+            if let Some(window) = &self.window {
+                window.set_cursor(winit::window::CursorIcon::Default);
+            }
+            self.force_dirty = true;
+            self.sync();
+        }
+    }
+
     pub(super) fn goto_place(&mut self, place: &Place) {
         if self.input_transition.pending && !place.tab.is_empty() {
             self.panels.focus = None;
@@ -790,21 +856,43 @@ impl App {
         if !matches!(self.overlay, Overlay::None | Overlay::WorkspaceMenu) {
             return;
         }
+        let width = geometry.viewport[2];
+        let toolbar = super::chrome::Toolbar::new(self, width);
         let target = geometry
             .left_panel
-            .and_then(|rect| {
+            .filter(|rect| contains(*rect, anchor))
+            .map(|rect| {
                 let layout = self.panels.sidebar_view(rect);
-                let SidebarHit::Row(index) = sidebar_hit(&layout, anchor)? else {
-                    return None;
-                };
-                self.panels.navigator.get(index).map(NavigatorRow::target)
+                match sidebar_hit(&layout, anchor) {
+                    Some(SidebarHit::Row(index)) => self
+                        .panels
+                        .navigator
+                        .get(index)
+                        .map_or(NavigationTarget::Sidebar, NavigatorRow::target),
+                    // Empty space, the section's rows and header: the sidebar's own menu.
+                    _ => NavigationTarget::Sidebar,
+                }
             })
             .or_else(|| {
-                super::chrome::Toolbar::new(self, geometry.viewport[2])
+                toolbar
                     .tab_slots()
                     .into_iter()
                     .find(|(rect, _)| contains(*rect, anchor))
                     .map(|(_, tab)| NavigationTarget::Tab(tab))
+            })
+            // The workspace button opens the menu of the workspace it names.
+            .or_else(|| {
+                toolbar
+                    .workspace_button()
+                    .filter(|rect| contains(*rect, anchor))
+                    .map(|_| NavigationTarget::Workspace(self.workspace.clone()))
+            })
+            // The rest of the tab tray in the title bar.
+            .or_else(|| {
+                toolbar
+                    .tray()
+                    .filter(|rect| contains(*rect, anchor))
+                    .map(|_| NavigationTarget::TabTray)
             })
             .or_else(|| {
                 let (view, pane, point) = self.pane_at(anchor)?;
@@ -832,29 +920,88 @@ impl App {
 
     fn show_sidebar_menu(&mut self, target: NavigationTarget, anchor: super::Point) {
         use super::panels::{SidebarMenu, SidebarMenuAction::*};
+        let colors = self.chrome_colors();
+        let mut caption = None;
+        let mut current_color = None;
+        let tabs_in_titlebar = self.panels.tabs_titlebar;
         let actions = match &target {
             NavigationTarget::Workspace(id) => {
-                let mut actions = vec![
-                    RenameWorkspace,
-                    ChangeWorkspaceColor,
-                    CloseWorkspace,
-                    CopyWorkspaceId,
-                ];
+                let mut actions = vec![RenameWorkspace];
                 if cfg!(unix) && self.workspace_directory(id).is_some() {
                     actions.push(RevealDirectory);
                 }
+                actions.push(CopyWorkspaceId);
+                actions.extend((0..super::panels::SWATCHES).map(Color));
+                actions.push(CustomColor);
+                actions.push(CloseWorkspace);
+                let slot = self.last_layout["model"]["workspaces"]
+                    .as_array()
+                    .and_then(|all| all.iter().position(|w| w["id"] == id.as_str()));
+                if let Some(workspace) =
+                    slot.and_then(|i| self.last_layout["model"]["workspaces"].get(i))
+                {
+                    let color = workspace["color"]
+                        .as_str()
+                        .and_then(super::appearance::hex_color)
+                        .unwrap_or_else(|| colors.workspace_color(slot.unwrap_or(0)));
+                    let name = workspace["name"].as_str().unwrap_or("Workspace").to_owned();
+                    current_color = (0..super::panels::SWATCHES)
+                        .find(|n| super::panels::swatch_color(*n, colors) == color);
+                    caption = Some((color, name));
+                }
                 actions
             }
-            NavigationTarget::Tab(_) => vec![RenameTab],
+            NavigationTarget::Tab(_) => vec![
+                RenameTab,
+                if tabs_in_titlebar {
+                    MoveTabsToSidebar
+                } else {
+                    MoveTabsToTitleBar
+                },
+            ],
             NavigationTarget::Pane(_) => vec![RenamePane],
+            NavigationTarget::Sidebar => vec![
+                NewTab,
+                if self.panels.rail {
+                    ExpandSidebar
+                } else {
+                    CollapseToRail
+                },
+                if tabs_in_titlebar {
+                    MoveTabsToSidebar
+                } else {
+                    MoveTabsToTitleBar
+                },
+            ],
+            NavigationTarget::TabTray => vec![MoveTabsToSidebar],
+            NavigationTarget::Activity(_) => return,
         };
         self.panels.workspace_menu = Some(SidebarMenu {
             target,
             anchor,
             actions,
+            caption,
+            current_color,
         });
         self.selected = 0;
         self.set_overlay(Overlay::WorkspaceMenu);
+    }
+
+    /// Stores one `ui.*` choice through `settings.set` and reads the panels again.
+    fn set_ui_choice(&mut self, key: &str, value: &str) {
+        let params = appearance_setting_params(
+            key,
+            json!(value),
+            self.saves_portable_preferences("settings.set"),
+        );
+        match self.rt.call("settings.set", params) {
+            Ok(_) => {
+                self.read_panel_settings();
+                self.refresh_navigator();
+                self.force_dirty = true;
+            }
+            Err(error) => self.toast(error.message),
+        }
     }
 
     /// Opens the menu of `target` from the keyboard or a screen reader. A workspace's menu hangs
@@ -896,8 +1043,8 @@ impl App {
     fn workspace_menu_item_at_pointer(&self) -> Option<usize> {
         let menu = self.panels.workspace_menu.as_ref()?;
         let [_, _, w, h] = self.geometry().viewport;
-        super::panels::workspace_menu_layout(menu.anchor, w, h, &menu.actions)
-            .1
+        super::panels::workspace_menu_layout(menu.anchor, w, h, menu)
+            .items
             .iter()
             .position(|rect| contains(*rect, self.logical_pointer()))
     }
@@ -941,9 +1088,24 @@ impl App {
         {
             match (action, menu.target) {
                 (RenameWorkspace, NavigationTarget::Workspace(id)) => self.rename_workspace_at(&id),
-                (ChangeWorkspaceColor, NavigationTarget::Workspace(id)) => {
-                    self.change_workspace_color(&id)
+                (CustomColor, NavigationTarget::Workspace(id)) => self.change_workspace_color(&id),
+                (Color(n), NavigationTarget::Workspace(id)) => {
+                    let color = super::panels::color_hex(super::panels::swatch_color(
+                        *n,
+                        self.chrome_colors(),
+                    ));
+                    let mut params = json!({"workspace":id,"color":color});
+                    if self.saves_portable_preferences("workspace.defaults") {
+                        params["config"] = json!(true);
+                    }
+                    self.action("workspace.defaults", params);
+                    self.refresh_layout();
                 }
+                (MoveTabsToTitleBar, _) => self.set_ui_choice("ui.tabs", "titlebar"),
+                (MoveTabsToSidebar, _) => self.set_ui_choice("ui.tabs", "sidebar"),
+                (NewTab, _) => self.new_tab(),
+                (CollapseToRail, _) => self.set_sidebar_state("collapsed"),
+                (ExpandSidebar, _) => self.set_sidebar_state("expanded"),
                 (CloseWorkspace, NavigationTarget::Workspace(id)) => {
                     self.confirm_action("workspace.close", "workspace", &id)
                 }
@@ -991,27 +1153,35 @@ impl App {
             let layout = self.panels.sidebar_view(rect);
             match sidebar_hit(&layout, point) {
                 Some(SidebarHit::Row(i)) => {
-                    let row = layout
-                        .rows
-                        .iter()
-                        .find(|(_, index)| *index == i)
-                        .map(|(row, _)| *row);
-                    let offset = row.map_or(f32::INFINITY, |row| point[0] - row[0]);
+                    // A second press on a tab or pane name edits the name in place.
+                    let rename = self
+                        .panels
+                        .navigator
+                        .get(i)
+                        .filter(|_| !self.panels.rail)
+                        .map(NavigatorRow::target);
+                    if let Some(target) = rename
+                        && self.double_clicked_name(&target)
+                    {
+                        self.panels.focus = None;
+                        self.start_inline_rename(&target);
+                        self.force_dirty = true;
+                        return true;
+                    }
                     let tree = self.panels.tree_depth;
                     match self.panels.navigator.get(i) {
-                        Some(NavigatorRow::Tab(tab))
+                        Some(NavigatorRow::Tab(_))
                             if tree == TreeDepth::Panes && !self.panels.rail =>
                         {
-                            if tab.pane_count > 1 && offset < super::panels::TAB_DISCLOSURE_END {
-                                self.toggle_tab_disclosure(i);
-                            } else {
-                                self.click_tab_row(i);
-                            }
+                            self.click_tab_row(i);
                         }
                         _ => self.activate_sidebar_row(i),
                     }
                 }
                 Some(SidebarHit::NewTab) => self.new_tab(),
+                Some(SidebarHit::Agent(item)) => self.activate_agent_item(item),
+                Some(SidebarHit::AgentsHeader) => self.toggle_agents_section(),
+                Some(SidebarHit::AgentsDivider) => {}
                 _ => self.panels.focus = Some(PanelFocus::Sidebar),
             }
             self.force_dirty = true;
@@ -1082,11 +1252,17 @@ impl App {
             && contains(rect, point)
         {
             let layout = self.panels.sidebar_view(rect);
-            self.panels.sidebar_first = step(
-                self.panels.sidebar_first,
-                self.panels.navigator_len(),
-                layout.visible,
-            );
+            if contains(layout.agents.section, point) {
+                let entries = layout.agents.entries;
+                self.panels.agents_first =
+                    step(self.panels.agents_first, entries, layout.agents.visible);
+            } else {
+                self.panels.sidebar_first = step(
+                    self.panels.sidebar_first,
+                    self.panels.navigator_len(),
+                    layout.visible,
+                );
+            }
         } else if let Some(rect) = geometry.right_panel
             && contains(rect, point)
         {

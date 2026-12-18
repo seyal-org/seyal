@@ -47,6 +47,8 @@ pub(in crate::app) struct SidebarLayout {
     /// (rect, index into the rows) of the rows that are visible.
     pub rows: Vec<(Rect, usize)>,
     pub visible: usize,
+    /// The pinned agents and processes section under the tab list.
+    pub agents: super::AgentsLayout,
 }
 
 #[cfg(test)]
@@ -197,6 +199,7 @@ pub(in crate::app) fn sidebar_layout_with(
         label,
         rows,
         visible,
+        agents: Default::default(),
     }
 }
 
@@ -204,9 +207,25 @@ pub(in crate::app) fn sidebar_layout_with(
 pub(in crate::app) enum SidebarHit {
     Row(usize),
     NewTab,
+    /// A row of the agents and processes section.
+    Agent(super::AgentItem),
+    /// The section's header: folds or opens it.
+    AgentsHeader,
+    /// The strip between the tabs and the section that resizes it.
+    AgentsDivider,
 }
 
 pub(in crate::app) fn sidebar_hit(layout: &SidebarLayout, point: Point) -> Option<SidebarHit> {
+    let agents = &layout.agents;
+    if contains(agents.divider, point) {
+        return Some(SidebarHit::AgentsDivider);
+    }
+    if contains(agents.header, point) {
+        return Some(SidebarHit::AgentsHeader);
+    }
+    if let Some((_, item)) = agents.rows.iter().find(|(r, _)| contains(*r, point)) {
+        return Some(SidebarHit::Agent(*item));
+    }
     layout
         .rows
         .iter()

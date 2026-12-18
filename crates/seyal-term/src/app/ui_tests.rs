@@ -993,8 +993,21 @@ fn workspace_context_menu_targets_an_inactive_workspace_with_the_same_name() {
     assert_eq!(app.active_workspace_name(), "W");
 
     open(&mut app);
-    app.workspace_menu_key(&WinitKey::Named(NamedKey::ArrowDown));
-    app.workspace_menu_key(&WinitKey::Named(NamedKey::ArrowDown));
+    let close = app
+        .panels
+        .workspace_menu
+        .as_ref()
+        .unwrap()
+        .actions
+        .iter()
+        .position(|action| *action == panels::SidebarMenuAction::CloseWorkspace)
+        .unwrap();
+    // Up from the first item wraps to the last, which is Close Workspace.
+    assert_eq!(
+        close,
+        app.panels.workspace_menu.as_ref().unwrap().actions.len() - 1
+    );
+    app.workspace_menu_key(&WinitKey::Named(NamedKey::ArrowUp));
     app.workspace_menu_key(&WinitKey::Named(NamedKey::Enter));
     let card = app.confirm.as_ref().unwrap();
     assert_eq!(card.subject, "2026");
@@ -1011,7 +1024,7 @@ fn workspace_context_menu_targets_an_inactive_workspace_with_the_same_name() {
         .iter()
         .position(|action| *action == panels::SidebarMenuAction::CloseWorkspace)
         .unwrap();
-    let delete = panels::workspace_menu_layout(menu.anchor, w, h, &menu.actions).1[choice];
+    let delete = panels::workspace_menu_layout(menu.anchor, w, h, menu).items[choice];
     app.pointer = (f64::from(delete[0] + 2.0), f64::from(delete[1] + 2.0));
     app.left_press();
     assert!(app.overlay == Overlay::Confirm);
@@ -1095,9 +1108,15 @@ fn workspace_context_menu_includes_id_and_only_a_configured_directory() {
         app.panels.workspace_menu.as_ref().unwrap().actions,
         [
             RenameWorkspace,
-            ChangeWorkspaceColor,
+            CopyWorkspaceId,
+            Color(0),
+            Color(1),
+            Color(2),
+            Color(3),
+            Color(4),
+            Color(5),
+            CustomColor,
             CloseWorkspace,
-            CopyWorkspaceId
         ]
     );
     app.finish_workspace_menu(None);
@@ -1115,10 +1134,16 @@ fn workspace_context_menu_includes_id_and_only_a_configured_directory() {
         app.panels.workspace_menu.as_ref().unwrap().actions,
         [
             RenameWorkspace,
-            ChangeWorkspaceColor,
-            CloseWorkspace,
+            RevealDirectory,
             CopyWorkspaceId,
-            RevealDirectory
+            Color(0),
+            Color(1),
+            Color(2),
+            Color(3),
+            Color(4),
+            Color(5),
+            CustomColor,
+            CloseWorkspace,
         ]
     );
 }
@@ -1148,6 +1173,8 @@ fn rename_dialog_buttons_cancel_or_commit_the_current_name() {
         app.left_press();
     };
     app.rename_workspace_prompt();
+    // The dialog is what shows when the name is not edited in place.
+    app.inline_rename = None;
     assert!(app.renaming_sidebar_item());
     assert_eq!(app.query, "W");
     app.workspace_rename_text("Draft");
@@ -1169,6 +1196,8 @@ fn rename_dialog_buttons_cancel_or_commit_the_current_name() {
     assert_eq!(app.active_workspace_name(), "W");
 
     app.rename_workspace_prompt();
+    // The dialog is what shows when the name is not edited in place.
+    app.inline_rename = None;
     app.workspace_rename_key(&WinitKey::Named(NamedKey::Backspace));
     click(&mut app, layout.buttons[1]);
     assert!(

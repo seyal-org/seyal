@@ -31,9 +31,9 @@ pub(crate) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "panel.toggle",
-        description: "Show or hide a panel of the window: the pane sidebar, the right panel, or its changes or files view (on omitted flips it)",
+        description: "Show or hide a panel of the window: the pane sidebar, the right panel, or its changes or files view (on omitted flips it). `compact` switches the sidebar between its full form and the compact rail",
         scope: "control",
-        params: "{panel:sidebar|right|changes|files, on?}",
+        params: "{panel:sidebar|compact|right|changes|files, on?}",
     },
     ActionSpec {
         name: "diff.view",
@@ -358,13 +358,15 @@ impl Runtime {
     fn panel_toggle(self: &Arc<Self>, a: Toggle) -> CallResult {
         let (key, shown_when, on_value) = match a.panel.as_str() {
             "sidebar" => ("ui.sidebar", None, "expanded"),
+            // The compact rail is on, or the full sidebar is: it never hides the sidebar.
+            "compact" => ("ui.sidebar", Some("collapsed"), "collapsed"),
             "right" => ("ui.right_panel", None, "auto"),
             "changes" => ("ui.right_panel", Some("changes"), "changes"),
             "files" => ("ui.right_panel", Some("files"), "files"),
             _ => {
                 return Err(err(
                     "invalid_params",
-                    "panel must be sidebar, right, changes or files",
+                    "panel must be sidebar, compact, right, changes or files",
                 ));
             }
         };
@@ -374,7 +376,8 @@ impl Runtime {
             None => current != "hidden",
         };
         let on = a.on.unwrap_or(!shown);
-        let value = if on { on_value } else { "hidden" };
+        let off_value = if a.panel == "compact" { "expanded" } else { "hidden" };
+        let value = if on { on_value } else { off_value };
         self.call("settings.set", json!({"key": key, "value": value}))?;
         Ok(json!({"panel": a.panel, "shown": on, "setting": key, "value": value}))
     }

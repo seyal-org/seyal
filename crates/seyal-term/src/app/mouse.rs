@@ -182,7 +182,16 @@ impl App {
             return false;
         };
         match tool {
-            Tool::Workspaces => self.toggle_workspaces(),
+            Tool::Workspaces => {
+                let target = accessibility::NavigationTarget::Workspace(self.workspace.clone());
+                if self.double_clicked_name(&target) {
+                    // The first press opened the dropdown; the second edits the name.
+                    self.set_overlay(Overlay::None);
+                    self.start_inline_rename(&target);
+                    return true;
+                }
+                self.toggle_workspaces()
+            }
             Tool::Sessions => {
                 self.query.clear();
                 self.selected = 0;
@@ -200,6 +209,11 @@ impl App {
             Tool::NewTab => self.new_tab(),
             Tool::TabClose(id) => self.confirm_action("tab.close", "tab", id),
             Tool::Tab(id) => {
+                let target = accessibility::NavigationTarget::Tab(id.clone());
+                if self.double_clicked_name(&target) {
+                    self.start_inline_rename(&target);
+                    return true;
+                }
                 self.activate_tab(id);
                 self.tab_drag = Some(TabDrag {
                     tab: id.clone(),
@@ -472,7 +486,10 @@ impl App {
                 return;
             }
         }
-        if self.begin_sidebar_drag() || self.activate_toolbar_at_pointer() {
+        if self.begin_agents_drag()
+            || self.begin_sidebar_drag()
+            || self.activate_toolbar_at_pointer()
+        {
             return;
         }
         if !matches!(self.overlay, Overlay::None | Overlay::Work) {
@@ -563,6 +580,10 @@ impl App {
         }
         if self.strip.is_some() {
             self.strip_hover();
+        }
+        if self.panels.agents_drag.is_some() {
+            self.update_agents_drag();
+            return;
         }
         if self.sidebar_drag.is_some() {
             self.update_sidebar_drag();
@@ -816,6 +837,10 @@ impl App {
     pub(super) fn left_release(&mut self) {
         if self.settings_open() {
             self.settings_release();
+            return;
+        }
+        if self.panels.agents_drag.is_some() {
+            self.end_agents_drag();
             return;
         }
         if self.sidebar_drag.is_some() {

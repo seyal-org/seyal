@@ -56,6 +56,12 @@ pub(super) enum NavigationTarget {
     Workspace(String),
     Tab(String),
     Pane(String),
+    /// The sidebar's own space, for its menu.
+    Sidebar,
+    /// The tray behind the title-bar tabs, for its menu.
+    TabTray,
+    /// An agent or a background process of the sidebar's pinned section.
+    Activity(String),
 }
 
 /// Text from a terminal, a program or a remote host, made safe for a screen reader: control,
@@ -539,6 +545,9 @@ pub(super) fn accessibility_tree(
                 NavigationTarget::Workspace(_) => "Workspace actions",
                 NavigationTarget::Tab(_) => "Tab actions",
                 NavigationTarget::Pane(_) => "Pane actions",
+                NavigationTarget::Sidebar => "Sidebar actions",
+                NavigationTarget::TabTray => "Tab placement",
+                NavigationTarget::Activity(_) => "Actions",
             });
             let options: Vec<_> = context
                 .actions
@@ -965,6 +974,23 @@ impl AccessibilityIds {
                 continue;
             }
             rows.push((id, text, active));
+            self.navigation.insert(target, id);
+        }
+        // The pinned section: agents, then the processes that run.
+        for (key, item) in state.activity_items() {
+            let Some(text) = state.item_description(item) else {
+                continue;
+            };
+            let target = NavigationTarget::Activity(key);
+            let id = previous.remove(&target).unwrap_or_else(|| {
+                let id = A11Y_NAVIGATION + 2 + self.next_navigation;
+                self.next_navigation += 1;
+                id
+            });
+            if id >= A11Y_NAVIGATION_LIMIT {
+                continue;
+            }
+            rows.push((id, text, false));
             self.navigation.insert(target, id);
         }
         panels::AccessiblePanel {
