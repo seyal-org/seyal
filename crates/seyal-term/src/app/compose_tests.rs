@@ -531,12 +531,12 @@ fn a_toast_slides_in_and_out_and_then_asks_for_no_frames() {
 }
 
 #[test]
-fn a_popover_open_asks_for_frames_for_150_ms_and_then_none() {
+fn a_popover_open_asks_for_frames_while_it_moves_and_then_none() {
     let mut app = motion_app();
     assert!(!app.active_transition());
     app.set_overlay(Overlay::Palette);
     assert!(app.active_transition(), "opening asks for frames");
-    app.popover_transition = Some((Instant::now() - Duration::from_millis(200), true));
+    app.popover_transition = Some((Instant::now() - Duration::from_millis(400), true));
     assert!(!app.active_transition(), "settled draws nothing");
     // Without motion nothing is ever scheduled.
     app.reduced_motion = true;

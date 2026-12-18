@@ -296,10 +296,11 @@ impl App {
     /// Frames are only needed during the fade.
     pub(super) fn toast_fading(&self, now: Instant) -> bool {
         self.motion_allowed()
-            && self
+            && (self
                 .undo_toast
                 .as_ref()
                 .is_some_and(|t| t.remaining(now) < pane_close::FADE || t.animating(now))
+                || self.notices.arriving(self.toast_mode, now, motion::TOAST))
     }
 
     pub(super) fn toast_wake(&self, now: Instant) -> Option<Instant> {

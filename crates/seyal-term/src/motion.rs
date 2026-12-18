@@ -58,6 +58,8 @@ pub(crate) const MID: Duration = Duration::from_millis(300);
 pub(crate) const POP: Duration = Duration::from_millis(240);
 /// A dialog, sheet or palette drops in over 300 ms on the spring (the design's `drop`).
 pub(crate) const DROP: Duration = Duration::from_millis(300);
+/// A toast arrives over 500 ms on the spring (the design's `tst`).
+pub(crate) const TOAST: Duration = Duration::from_millis(500);
 /// A popover leaves in 120 ms (the design's `popout`).
 pub(crate) const POPOUT: Duration = Duration::from_millis(120);
 /// The tab and workspace swap: the incoming cards rise and fade in (the design's `swap`).

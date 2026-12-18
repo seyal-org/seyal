@@ -616,9 +616,13 @@ pub(in crate::app) fn draw_popups(
     popups: &[crate::app::notices::Popup],
     pointer: Point,
     colors: ChromeColors,
+    now: std::time::Instant,
+    motion: bool,
 ) {
+    use crate::app::motion::{Curve, TOAST};
     let chord = crate::app::notices::jump_chord();
     for p in popups {
+        let start = scene.len();
         let spec = crate::app::kit::ToastSpec {
             kind: p.kind,
             program: &p.program,
@@ -634,5 +638,14 @@ pub(in crate::app) fn draw_popups(
             crate::app::notices::popup_hot(p, pointer),
             colors,
         );
+        // The entry (the design's `tst`): translateY 14 and scale .96 to rest, on the spring,
+        // fading in. Settled or with motion off, nothing changes.
+        let age = now.saturating_duration_since(p.at);
+        if motion && age < TOAST {
+            let t = Curve::SPRING.at(age.as_secs_f32() / TOAST.as_secs_f32());
+            scene.fade_from(start, t.clamp(0.0, 1.0));
+            let centre = [p.rect[0] + p.rect[2] * 0.5, p.rect[1] + p.rect[3] * 0.5];
+            scene.transform_from(start, centre, 14.0 * (1.0 - t), 0.96 + 0.04 * t);
+        }
     }
 }

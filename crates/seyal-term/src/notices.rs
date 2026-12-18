@@ -214,6 +214,13 @@ impl Notices {
             .count()
     }
 
+    /// Whether a pop-up that `popups` shows is younger than `span`: it is still arriving.
+    pub(super) fn arriving(&self, mode: Mode, now: Instant, span: Duration) -> bool {
+        self.popups(mode, now)
+            .iter()
+            .any(|n| now.saturating_duration_since(n.at) < span)
+    }
+
     /// When the next timed notice fades, so the window redraws then and not before.
     pub(super) fn next_fade(&self, mode: Mode, now: Instant) -> Option<Instant> {
         self.items
@@ -333,6 +340,8 @@ pub(super) struct Popup {
     /// Only an agent toast: goes to that agent.
     pub jump: Option<Rect>,
     pub layout: kit::ToastLayout,
+    /// When the notice was raised, for its entry motion.
+    pub at: Instant,
 }
 
 /// How many notices the centre lists.
@@ -426,6 +435,7 @@ pub(super) fn layout_popups(workspace: Rect, clearance: f32, popups: &[&Notice])
                 details: if agent { None } else { layout.second },
                 jump: agent.then_some(layout.first),
                 layout,
+                at: n.at,
             }
         })
         .rev()

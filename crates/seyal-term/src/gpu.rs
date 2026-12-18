@@ -41,7 +41,8 @@ pub(crate) use self::frame::{FrameReadback, FrameTexture};
 use self::instances::*;
 use self::shader::*;
 pub(crate) use self::window::WindowGpu;
-pub(super) const POPOVER_TRAVEL: f32 = 10.0;
+/// The `popin` travel in points; a dialog or the palette (`drop`) travels two and a half times it.
+pub(super) const POPOVER_TRAVEL: f32 = 4.0;
 pub(crate) use images_gpu::{ImageDraw, ImageKey};
 use images_gpu::{ImagePainter, TEXTURE_CACHE_BYTES};
 use ui_gpu::UiRenderer;
@@ -65,7 +66,8 @@ struct CellInstance {
 struct ViewUniform {
     size: [f32; 4],
     timeline: [f32; 4],
-    /// The popover surface's top-left in device pixels (its scale origin); `.zw` unused.
+    /// The popover surface's scale origin in device pixels (`.xy`), the unclamped spring progress
+    /// of an opening one (`.z`) and 1 in `.w` for a dialog or the palette.
     popover: [f32; 4],
 }
 
@@ -114,6 +116,10 @@ pub(super) struct FrameAnimation {
     pub swap_fade: bool,
     /// Where the popover layer scales from, in device pixels.
     pub popover_origin: [f32; 2],
+    /// The opening spring's progress before clamping (it overshoots a little), and whether the
+    /// layer is a dialog or the palette (`drop`) rather than a popover (`popin`).
+    pub popover_raw: f32,
+    pub popover_drop: bool,
     /// Seconds on the looping frame clock that drives signal motion (zero when none runs).
     pub clock: f32,
 }
@@ -856,6 +862,8 @@ impl GpuPainter {
                 popover_opening: true,
                 swap_fade: false,
                 popover_origin: [0.0; 2],
+                popover_raw: 1.0,
+                popover_drop: false,
                 clock: 0.0,
             },
         )
@@ -892,8 +900,8 @@ impl GpuPainter {
                 popover: [
                     animation.popover_origin[0],
                     animation.popover_origin[1],
-                    0.0,
-                    0.0,
+                    animation.popover_raw,
+                    if animation.popover_drop { 1.0 } else { 0.0 },
                 ],
             }),
         );

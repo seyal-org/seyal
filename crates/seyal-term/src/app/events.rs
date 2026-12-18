@@ -761,7 +761,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             if self
                 .popover_transition
-                .is_some_and(|(started, _)| started.elapsed() >= Duration::from_millis(150))
+                .is_some_and(|(started, opening)| started.elapsed() >= self.popover_span(opening))
             {
                 let closing = self.popover_transition.is_some_and(|(_, opening)| !opening);
                 if closing {

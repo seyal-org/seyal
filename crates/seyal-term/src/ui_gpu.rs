@@ -260,10 +260,12 @@ impl UiScene {
         }
     }
 
-    /// The top-left corner of the popover layer's surface, where it scales from while it opens
-    /// or closes: the union of its shapes, ignoring any that cover most of `viewport` (a scrim).
-    pub(crate) fn popover_origin(&self, viewport: [f32; 2]) -> Option<[f32; 2]> {
+    /// Where the popover layer's surface scales from while it opens or closes: its top-left
+    /// corner (a popover, `popin`), or its centre when `center` (a dialog or the palette,
+    /// `drop`). The union of its shapes, ignoring any that cover most of `viewport` (a scrim).
+    pub(crate) fn popover_origin(&self, viewport: [f32; 2], center: bool) -> Option<[f32; 2]> {
         let mut origin: Option<[f32; 2]> = None;
+        let mut far: Option<[f32; 2]> = None;
         for command in &self.commands {
             let Primitive::Shape(shape) = &command.primitive else {
                 continue;
@@ -276,8 +278,13 @@ impl UiScene {
             }
             let [x, y] = [shape.rect[0], shape.rect[1]];
             origin = Some(origin.map_or([x, y], |o| [o[0].min(x), o[1].min(y)]));
+            let [x2, y2] = [x + shape.rect[2], y + shape.rect[3]];
+            far = Some(far.map_or([x2, y2], |o| [o[0].max(x2), o[1].max(y2)]));
         }
-        origin
+        match (origin, far) {
+            (Some(o), Some(f)) if center => Some([(o[0] + f[0]) * 0.5, (o[1] + f[1]) * 0.5]),
+            _ => origin,
+        }
     }
 
     pub(crate) fn shape(&mut self, shape: UiShape) {
@@ -1134,9 +1141,18 @@ struct Out {
     var pixel = (i.rect.xy + half_size + local) * transform.zw + transform.xy;
     let overlay_opacity = select(1.0 - view.timeline.y, view.timeline.y, view.timeline.z > 0.5);
     if i.layer == 2u {
-        pixel.y -= i.style.z * (1.0 - overlay_opacity);
-        // popin: the surface grows from its top-left corner from 0.95 to full size.
-        let grow = mix(0.95, 1.0, overlay_opacity);
+        // popover.z is the unclamped spring progress of an opening surface (it may overshoot
+        // 1), popover.w is 1 for a dialog or the palette (`drop`) and 0 for a popover (`popin`).
+        let drop_mode = view.popover.w > 0.5;
+        var grow = mix(0.97, 1.0, overlay_opacity);
+        if view.timeline.z > 0.5 {
+            // popin: translateY -4 and scale .95 from the top-left; drop: translateY -10 and
+            // scale .97 from the centre. Both ride the spring, which may overshoot.
+            let travel = select(i.style.z, i.style.z * 2.5, drop_mode);
+            pixel.y -= travel * (1.0 - view.popover.z);
+            grow = mix(select(0.95, 0.97, drop_mode), 1.0, view.popover.z);
+        }
+        // Leaving is a plain fade to .97, with no slide.
         pixel = view.popover.xy + (pixel - view.popover.xy) * grow;
     }
     var o: Out;
