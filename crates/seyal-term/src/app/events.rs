@@ -684,13 +684,20 @@ impl ApplicationHandler<UserEvent> for App {
         self.toast_tick(Instant::now());
         let active = self.active_transition();
         if active {
+            if self.focus_ring_moving(Instant::now()) {
+                // The ring is drawn on the CPU-built layer: rebuild it for this frame.
+                self.force_dirty = true;
+            }
             self.sync();
             if let Some(w) = &self.window {
                 w.request_redraw()
             }
             el.set_control_flow(ControlFlow::Poll)
         } else {
-            if self.transition.is_some() || self.popover_transition.is_some() {
+            if self.transition.is_some()
+                || self.popover_transition.is_some()
+                || !self.focus_ring_settled
+            {
                 self.force_dirty = true;
             }
             if self

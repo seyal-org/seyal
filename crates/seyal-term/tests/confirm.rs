@@ -119,15 +119,17 @@ fn shift_tab_in_the_strip_goes_back_to_the_link_and_enter_there_leaves_the_pane_
 
 #[test]
 fn closing_a_tab_still_asks_in_the_centred_card_cancel_keeps_and_accept_closes() {
-    // Two tabs of one pane each; the shown tab's close button is at (474, 50) in a 800x500 window.
+    // Two tabs of one pane each, in the title bar; the shown tab's close button is at (467, 17)
+    // in a 800x500 window.
     let steps = |last: Value| {
         vec![
+            json!({"action":"settings.set","params":{"key":"ui.tabs","value":"titlebar"}}),
             json!({"action":"tab.create","params":{"workspace":"active"}}),
             json!({"wait_ms":500}),
             json!({"assert_panes":2}),
-            json!({"mouse":"move","x":474,"y":50}),
-            json!({"mouse":"down","x":474,"y":50}),
-            json!({"mouse":"up","x":474,"y":50}),
+            json!({"mouse":"move","x":467,"y":17}),
+            json!({"mouse":"down","x":467,"y":17}),
+            json!({"mouse":"up","x":467,"y":17}),
             last,
             json!({"wait_ms":500}),
         ]

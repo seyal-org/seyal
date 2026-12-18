@@ -5,9 +5,9 @@
 The owner approved the [design system](design-system.md) as the target for desktop chrome. Until each part ships, the implemented rules below stay authoritative for current behaviour. When a part ships, these decisions replace the conflicting rules:
 
 1. **Navigation.** Workspaces move to a title-bar workspace dropdown, and the sidebar lists the active workspace's tabs (with the active tab's panes nested). This replaces the three navigator modes. Tabs can also sit in the title bar (`ui.tabs`), and the sidebar can be expanded, a rail, or hidden (`ui.sidebar`), and is resizable.
-2. **Panes are rounded cards** separated by a gap (defaults: 14 pt radius, 10 pt gap). This replaces the 2026-12-16 square-pane decision. `ui.window_inset` remains for panes that touch the window edge.
+2. **Panes are rounded cards** separated by a gap (defaults: 14 pt radius, 10 pt gap; half the gap also surrounds the grid). This replaces the 2026-12-16 square-pane decision. `ui.window_inset` remains for panes that touch the window edge. *Shipped.*
 3. **Workspace colour** is shown as the workspace orb and tint in the dropdown and title bar. It no longer appears as the tab stripe.
-4. **Focus** is the accent ring (line plus soft halo) instead of the brighter neutral outline. Status colours on pane edges are unchanged.
+4. **Focus** is the accent ring (line plus soft halo) instead of the brighter neutral outline and the inner neutral line. It is drawn around the card when a tab has more than one pane, glides to the newly focused card (spring, 300 ms) and snaps when motion is off. Status colours on pane edges are unchanged. *Shipped.*
 5. **Process icons** are on by default (`ui.show_process_icon = true`), drawn as tiles from a user-extendable manifest.
 6. **New settings:** `ui.tabs`, a `rail` value for `ui.sidebar`, and `ui.tab_hover_delay_ms`, alongside the existing motion and shortcut-hint settings.
 

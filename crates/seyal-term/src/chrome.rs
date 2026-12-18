@@ -799,27 +799,6 @@ pub(super) fn signal_halo(
     });
 }
 
-/// The neutral focus line just inside a state-coloured pane edge, at the one border width.
-pub(super) fn focus_line(scene: &mut UiScene, card: Rect, colors: ChromeColors, color: UiColor) {
-    let border = colors.metrics.border;
-    if card[2] <= 4.0 * border || card[3] <= 4.0 * border {
-        return;
-    }
-    scene.shape(UiShape {
-        rect: [
-            card[0] + border,
-            card[1] + border,
-            card[2] - 2.0 * border,
-            card[3] - 2.0 * border,
-        ],
-        fill: NONE,
-        border: color,
-        border_width: Some(border),
-        radii: [(colors.metrics.pane_radius - border).max(0.0); 4],
-        ..Default::default()
-    });
-}
-
 pub(super) fn card(
     scene: &mut UiScene,
     bounds: Rect,
@@ -1279,32 +1258,24 @@ mod tests {
         let colors = Appearance::default().colors(true, false);
         for signals in [PaneSignals::Quiet, PaneSignals::Full] {
             for status in [None, Some(Status::AwaitingInput), Some(Status::Failed)] {
-                for focused in [false, true] {
-                    let mut scene = UiScene::default();
-                    let edge = colors.pane_edge(status, focused, signals);
-                    card(
-                        &mut scene,
-                        [0.0, 0.0, 100.0, 80.0],
-                        colors,
-                        NONE,
-                        Some(edge),
-                    );
-                    if let Some(line) = colors.focus_line(status, focused, signals) {
-                        focus_line(&mut scene, [0.0, 0.0, 100.0, 80.0], colors, line);
-                    }
-                    let shapes = scene.shapes();
-                    // The card, plus the neutral focus line only for a focused state edge.
-                    assert_eq!(shapes.len(), 1 + usize::from(focused && status.is_some()));
-                    for shape in &shapes {
-                        assert_eq!(shape.border_width, Some(colors.metrics.border));
-                    }
-                    assert_eq!(shapes[0].border, edge);
-                    // Square by default: no clipped corners where panes meet.
-                    assert_eq!(shapes[0].radii, [colors.metrics.pane_radius; 4]);
-                }
+                let mut scene = UiScene::default();
+                let edge = colors.pane_edge(status, signals);
+                card(
+                    &mut scene,
+                    [0.0, 0.0, 100.0, 80.0],
+                    colors,
+                    NONE,
+                    Some(edge),
+                );
+                let shapes = scene.shapes();
+                assert_eq!(shapes.len(), 1);
+                assert_eq!(shapes[0].border_width, Some(colors.metrics.border));
+                assert_eq!(shapes[0].border, edge);
+                assert_eq!(shapes[0].radii, [colors.metrics.pane_radius; 4]);
             }
         }
-        assert_eq!(colors.metrics.pane_radius, 0.0);
+        // Panes are rounded cards with room between them.
+        assert_eq!(colors.metrics.pane_radius, 14.0);
     }
     use crate::app::scene::Geometry;
 

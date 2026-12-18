@@ -10,7 +10,9 @@ impl App {
             .popover_transition
             .as_ref()
             .is_some_and(|(t, _)| t.elapsed() < Duration::from_millis(150));
-        pane || popover || self.toast_fading(Instant::now())
+        pane || popover
+            || self.toast_fading(Instant::now())
+            || self.focus_ring_moving(Instant::now())
     }
     pub(super) fn pane_progress(&self, now: Instant) -> f32 {
         self.transition.as_ref().map_or(1.0, |(started, _)| {
@@ -133,6 +135,7 @@ impl App {
             .enumerate()
             .find(|(_, tab)| tab["id"] == self.tab.as_str())
             .map_or_else(String::new, |(index, tab)| tabstrip::tab_title(tab, index));
+        let mut focused_card = None;
         for view in &self.views {
             let Some((screen, generation)) = self.rt.screen(&view.session) else {
                 continue;
@@ -148,6 +151,9 @@ impl App {
             let snap = ScreenSnap { screen, generation };
             gs.push((view.session.clone(), snap.generation));
             let pane = geometry.pane(view.rect);
+            if view.pane == self.focused && self.views.len() > 1 {
+                focused_card = Some(pane.card);
+            }
             let [x, y] = pane.slot;
             let [cw, ch] = pane.size;
             let pane_transform = self.pane_transform(view, &pane);
@@ -171,11 +177,7 @@ impl App {
                 } else {
                     snap.screen.background
                 }),
-                Some(colors.pane_edge(
-                    edge_status,
-                    view.pane == self.focused,
-                    self.appearance.signals,
-                )),
+                Some(colors.pane_edge(edge_status, self.appearance.signals)),
             );
             let model_pane = self.last_layout["model"]["panes"]
                 .as_array()
@@ -219,13 +221,6 @@ impl App {
                 },
                 colors,
             );
-            if let Some(line) = colors.focus_line(
-                edge_status,
-                view.pane == self.focused,
-                self.appearance.signals,
-            ) {
-                chrome::focus_line(&mut underlay, pane.card, colors, line);
-            }
             chrome::signal_halo(&mut underlay, self, pane.card, edge_status, colors);
             if self.appearance.show_header && self.broadcasting(&view.pane) {
                 chrome::broadcast_badge(&mut underlay, pane.header, colors);
@@ -312,6 +307,7 @@ impl App {
                 s.title = snap.screen.title.clone();
             }
         }
+        self.draw_focus_ring(&mut underlay, focused_card, colors);
         if let Some(cursor) = s.cursor.filter(|_| self.overlay == Overlay::None) {
             let start = usize::from(cursor.y) * cols + usize::from(cursor.x);
             for (offset, ch) in self.preedit.chars().take(cursor_extent).enumerate() {
@@ -935,6 +931,66 @@ pub(super) fn pane_images(
     }
     pending
 }
+impl App {
+    /// The focus ring around the focused card when a tab has more than one pane. It glides
+    /// (spring, `motion::MID`) from the card that had focus, on its own layer over the cards, so
+    /// no terminal content moves; without motion, or on another tab, it snaps.
+    fn draw_focus_ring(
+        &mut self,
+        underlay: &mut UiScene,
+        card: Option<[f32; 4]>,
+        colors: chrome::ChromeColors,
+    ) {
+        let Some(card) = card else {
+            self.focus_ring = None;
+            self.focus_ring_settled = true;
+            return;
+        };
+        let now = Instant::now();
+        let motion_ok = self.motion_allowed();
+        let tab = self.tab.clone();
+        let ring = match &mut self.focus_ring {
+            Some((ring_tab, ring)) if *ring_tab == tab => {
+                ring.retarget(card, now, motion::MID, motion::Curve::SPRING, motion_ok);
+                *ring
+            }
+            _ => {
+                let ring = motion::RectTween::rest(card, now);
+                self.focus_ring = Some((tab, ring));
+                ring
+            }
+        };
+        self.focus_ring_settled = ring.is_done(now);
+        let [x, y, w, h] = ring.at(now);
+        let radius = colors.metrics.pane_radius;
+        let mut halo = colors.accent;
+        halo[3] = 46;
+        underlay.set_pane_transform([0.0, 0.0, 1.0, 1.0]);
+        // A soft outer band, then the 1.5 pt accent line on the card's edge.
+        underlay.shape(super::gpu::UiShape {
+            rect: [x - 4.0, y - 4.0, w + 8.0, h + 8.0],
+            border: halo,
+            border_width: Some(3.5),
+            radii: [radius + 4.0; 4],
+            ..super::gpu::UiShape::default()
+        });
+        underlay.shape(super::gpu::UiShape {
+            rect: [x - 0.5, y - 0.5, w + 1.0, h + 1.0],
+            border: colors.accent,
+            border_width: Some(1.5),
+            radii: [radius + 0.5; 4],
+            ..super::gpu::UiShape::default()
+        });
+    }
+
+    /// True while the focus ring is still gliding: the frame loop keeps drawing until it rests.
+    pub(super) fn focus_ring_moving(&self, now: Instant) -> bool {
+        self.focus_ring
+            .as_ref()
+            .is_some_and(|(_, ring)| ring.deadline(now).is_some())
+    }
+}
+
 pub(super) fn animation_progress(start: Instant, now: Instant, duration: Duration) -> f32 {
     if duration.is_zero() {
         return 1.0;

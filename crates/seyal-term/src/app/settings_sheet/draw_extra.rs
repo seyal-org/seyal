@@ -60,7 +60,7 @@ pub(super) fn draw_signal_preview(out: &mut Out, rect: UiRect, value: &Value) {
         let x = rect[0] + 16.0 + i as f32 * (cw + 12.0);
         let y = rect[1] + 38.0;
         let card = [x, y, cw, 64.0];
-        let edge = c.pane_edge(Some(*status), false, signals);
+        let edge = c.pane_edge(Some(*status), signals);
         let header = c.pane_header_fill(Some(*status), signals);
         if signals == PaneSignals::Full && (status.needs_you() || *status == Status::Failed) {
             out.shape(

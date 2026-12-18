@@ -321,3 +321,67 @@ fn the_work_overlay_and_the_bell_compose_without_losing_the_terminal() {
     app.popover_transition = None;
     render_until(&mut app, "still-42");
 }
+
+fn split_window() -> (App, String, String) {
+    let sock = serve_for_window_tests(Runtime::new());
+    let mut app = window_on(&sock);
+    let first = app.views[0].pane.clone();
+    app.call("pane.split", json!({"pane":first,"dir":"right"}));
+    app.refresh_layout();
+    let mut views = app.views.clone();
+    views.sort_by(|a, b| a.rect[0].total_cmp(&b.rect[0]));
+    (app, views[0].pane.clone(), views[1].pane.clone())
+}
+
+fn focus(app: &mut App, pane: &str) {
+    app.call("pane.focus", json!({"pane":pane}));
+    app.refresh_layout();
+    assert_eq!(app.focused, pane);
+}
+
+fn card_of(app: &App, pane: &str) -> [f32; 4] {
+    let view = app.views.iter().find(|v| v.pane == pane).expect("pane");
+    app.geometry().pane(view.rect).card
+}
+
+#[test]
+fn the_focus_ring_glides_between_cards_then_stops_drawing() {
+    let (mut app, left, right) = split_window();
+    (app.animations, app.reduced_motion) = (true, false);
+    (app.os_reduced_motion, app.os_high_contrast) = (false, false);
+    focus(&mut app, &left);
+    framed(&mut app);
+    let (_, ring) = app.focus_ring.clone().expect("a ring with two panes");
+    assert_eq!(ring.target(), card_of(&app, &left));
+    assert!(!app.focus_ring_moving(Instant::now()));
+
+    focus(&mut app, &right);
+    framed(&mut app);
+    let (_, ring) = app.focus_ring.clone().expect("ring");
+    assert_eq!(ring.target(), card_of(&app, &right));
+    // It starts where it was and asks for frames until it lands.
+    assert!(app.focus_ring_moving(Instant::now()));
+    assert!(app.active_transition());
+    let later = Instant::now() + motion::MID * 2;
+    assert!(!app.focus_ring_moving(later));
+    assert_eq!(ring.at(later), card_of(&app, &right));
+}
+
+#[test]
+fn without_motion_the_focus_ring_snaps_and_one_pane_has_none() {
+    let (mut app, left, right) = split_window();
+    app.reduced_motion = true;
+    focus(&mut app, &left);
+    framed(&mut app);
+    focus(&mut app, &right);
+    framed(&mut app);
+    let (_, ring) = app.focus_ring.clone().expect("ring");
+    assert_eq!(ring.at(Instant::now()), card_of(&app, &right));
+    assert!(!app.focus_ring_moving(Instant::now()));
+    assert!(!app.active_transition());
+
+    app.call("pane.close", json!({"pane":right,"confirm":true}));
+    app.refresh_layout();
+    framed(&mut app);
+    assert!(app.focus_ring.is_none());
+}

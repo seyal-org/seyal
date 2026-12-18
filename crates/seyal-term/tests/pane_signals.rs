@@ -73,9 +73,9 @@ fn amber_on_row(image: &(u32, u32, Vec<u8>), y: u32) -> usize {
         .count()
 }
 
-/// Blue-hued pixels (the working colour) on one row, right of the sidebar.
-fn blue_on_row(image: &(u32, u32, Vec<u8>), y: u32) -> usize {
-    (210..image.0)
+/// Blue-hued pixels (the working or accent colour) on one row between two columns.
+fn blue_between(image: &(u32, u32, Vec<u8>), y: u32, x0: u32, x1: u32) -> usize {
+    (x0..x1.min(image.0))
         .filter(|x| {
             let [r, g, b] = px(image, *x, y).map(i32::from);
             b > 150 && b > r + 60 && b > g + 40
@@ -84,9 +84,13 @@ fn blue_on_row(image: &(u32, u32, Vec<u8>), y: u32) -> usize {
 }
 
 /// The most working-blue pixels on any of the rows just inside a pane's top edge, where quiet
-/// mode draws the working line. Header icons start lower, so they do not count.
+/// mode draws the working line, across the three unfocused cards (the focused fourth card
+/// wears the accent ring). Header icons start lower, so they do not count.
 fn top_blue(image: &(u32, u32, Vec<u8>)) -> usize {
-    (65..69).map(|y| blue_on_row(image, y)).max().unwrap_or(0)
+    (39..46)
+        .map(|y| blue_between(image, y, 210, 620))
+        .max()
+        .unwrap_or(0)
 }
 
 fn agents(signals: &str) -> Vec<Value> {
@@ -108,7 +112,7 @@ fn agents(signals: &str) -> Vec<Value> {
 }
 
 #[test]
-fn quiet_signals_mark_a_waiting_pane_and_focus_is_neutral() {
+fn quiet_signals_mark_a_waiting_pane_and_focus_is_the_accent_ring() {
     let Some(image) = snapshot("quiet", "1080x675", agents("quiet")) else {
         return;
     };
@@ -122,18 +126,12 @@ fn quiet_signals_mark_a_waiting_pane_and_focus_is_neutral() {
         amber_on_row(&image, y) >= 2,
         "a waiting pane shows an amber edge"
     );
-    // The focused pane's outline is a neutral light grey: equal channels, bright.
-    // Sampled on a row near the bottom of the window, where no terminal text can be.
-    let edge_row = h - 12;
-    let neutral = (210..image.0)
-        .filter(|x| {
-            let [r, g, b] = px(&image, *x, edge_row);
-            r > 200 && r.abs_diff(g) < 10 && g.abs_diff(b) < 10
-        })
-        .count();
+    // The focused pane wears the accent ring: its two sides cross a row near the bottom of the
+    // window, where no terminal text can be and no working line is drawn.
+    let ring = blue_between(&image, h - 40, 210, image.0);
     assert!(
-        neutral >= 2,
-        "the focused pane has a neutral outline, got {neutral}"
+        ring >= 2,
+        "the focused pane has the accent ring, got {ring}"
     );
 }
 

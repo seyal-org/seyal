@@ -68,10 +68,10 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.show_process_icon` | `true` | Show a coloured tile with the program's initials on sidebar rows. **Not in release 2026.12.16**: the default is on here and off in the release. |
 | `ui.show_pane_status` | `true` | Show verified agent status in pane headers. |
 | `ui.pane_padding` | `10` | Space between a pane's edge and its text. |
-| `ui.pane_gap` | `2` | Space between split panes. |
+| `ui.pane_gap` | `10` | Space between split panes. |
 | `ui.border_width` | `1` | Thickness of pane and sidebar borders. |
 | `ui.corner_radius` | `5` | Roundness of selections and controls. |
-| `ui.pane_radius` | `0` | Roundness of pane corners. |
+| `ui.pane_radius` | `14` | Roundness of pane corners. |
 | `ui.window_inset` | `5` | Margin around the panes so rounded window corners do not clip them. 0 turns it off. (Not in release 2026.12.16) |
 | `mux.last_tab_behavior` | `"keep_empty"` | Keep an empty workspace, or end its session. |
 | `mux.undo_close_secs` | `10` | How long a closed pane's session is kept so you can reopen it. |

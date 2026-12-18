@@ -173,8 +173,9 @@ fn bundled_clients_access_panes_and_capture_the_last_offscreen_frame() {
     let (mixed_size, mixed_pixels) = read_png(&mixed);
     assert_eq!(mixed_size, size);
     let pixel = |pixels: &[u8], x, y| pixels.as_chunks::<3>().0[(x + y * size.0) as usize];
-    assert_eq!(pixel(&mixed_pixels, 60, 28), [36, 42, 51]);
-    assert_eq!(pixel(&pixels, 60, 28), [234, 237, 242]);
+    // The title bar takes the dark (Graphite) or light (Porcelain) chrome.
+    assert_eq!(pixel(&mixed_pixels, 60, 28), [0x17, 0x18, 0x1b]);
+    assert_eq!(pixel(&pixels, 60, 28), [0xf1, 0xf1, 0xf4]);
     assert_eq!(pixel(&mixed_pixels, 180, 200), [255, 255, 255]);
     assert_eq!(pixel(&pixels, 180, 200), [255, 255, 255]);
     assert_eq!(read_png(&capture), (size, pixels.clone()));

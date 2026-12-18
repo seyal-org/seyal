@@ -138,13 +138,9 @@ impl Geometry {
         let top = rect[1].clamp(0.0, 1.0);
         let right = (rect[0] + rect[2]).clamp(left, 1.0);
         let bottom = (rect[1] + rect[3]).clamp(top, 1.0);
-        let inset = |v: f32, direction: f32| {
-            if v == 0.0 || v == 1.0 {
-                0.0
-            } else {
-                direction * self.appearance.metrics.pane_gap * 0.5
-            }
-        };
+        // Every card edge keeps half the gap: between cards that adds up to the whole gap, and
+        // at the grid's edge it leaves room for the focus ring around a rounded card.
+        let inset = |_: f32, direction: f32| direction * self.appearance.metrics.pane_gap * 0.5;
         let card_x = x + left * w + inset(left, 1.0);
         let card_y = y + top * h + inset(top, 1.0);
         let card_w = (x + right * w + inset(right, -1.0) - card_x).max(0.0);
@@ -308,9 +304,14 @@ mod tests {
                     assert!(edge >= curve(from_bottom), "corner of the card is clipped");
                 }
             }
-            // A zoomed (full-grid) pane's card is the workspace itself, and so are its PTY cells.
+            // A zoomed (full-grid) pane's card keeps half the gap inside the workspace, room for
+            // the focus ring.
             let pane = geometry.pane([0.0, 0.0, 1.0, 1.0]);
-            assert_eq!(pane.card, geometry.workspace);
+            let half = geometry.appearance.metrics.pane_gap * 0.5;
+            assert_eq!(
+                pane.card,
+                [x + half, y + half, w - 2.0 * half, h - 2.0 * half]
+            );
             // The bottom margin reaches the window edge beside the inset grid.
             let margin = geometry.status_line();
             if plan.left == 0.0 {

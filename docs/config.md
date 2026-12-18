@@ -233,10 +233,10 @@ table or from the website's settings reference, or when a default differs.
 | `ui.show_process_icon` | `true` | config file | Show a process tile on sidebar rows, the rail and title-bar tabs: a rounded square in a colour and one or two letters taken from the foreground program's name (the same name always gets the same colour; nothing is looked up in a list of tools). A pane with no known program gets a neutral terminal tile. Off shows the neutral tile everywhere |
 | `ui.show_pane_status` | `true` | config file | Show verified pane status |
 | `ui.pane_padding` | `10` | config file | Padding between pane edges and terminal text in logical points |
-| `ui.pane_gap` | `2` | config file | Spacing between split panes in logical points |
+| `ui.pane_gap` | `10` | config file | Spacing between split panes, and half of it around the pane grid, in logical points |
 | `ui.border_width` | `1` | config file | Pane and navigator border width in logical points |
 | `ui.corner_radius` | `5` | config file | Selection and control corner radius in logical points |
-| `ui.pane_radius` | `0` | config file | Pane corner radius in logical points |
+| `ui.pane_radius` | `14` | config file | Pane corner radius in logical points |
 | `ui.window_inset` | `5` | config file | Margin between the pane grid and the window's side edges in logical points, so rounded window corners do not clip a pane on macOS (0 turns it off; full screen has none) |
 | `mux.last_tab_behavior` | `"keep_empty"` | app data | Behavior when the last tab closes |
 | `mux.undo_close_secs` | `10` | app data | Seconds to retain closed pane sessions for undo |

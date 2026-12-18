@@ -93,7 +93,10 @@ mod menu_model;
 #[path = "app/menu_tests.rs"]
 mod menu_tests;
 #[path = "motion.rs"]
-#[allow(dead_code, reason = "the indicator layer and finishes adopt it next")]
+#[allow(
+    dead_code,
+    reason = "durations and accessors for the selection lens, which adopts them next"
+)]
 mod motion;
 #[path = "app/mouse.rs"]
 mod mouse;
@@ -600,6 +603,10 @@ struct App {
     last_signal_frame: Instant,
     transition: Option<(Instant, HashMap<String, [f32; 4]>)>,
     popover_transition: Option<(Instant, bool)>,
+    /// The focus ring: the tab it is in and where it is drawn, gliding to the focused card.
+    focus_ring: Option<(String, motion::RectTween)>,
+    /// The last frame drew the ring at rest; when not, one more frame is due once it settles.
+    focus_ring_settled: bool,
     cell_transforms: Vec<[f32; 5]>,
     cell_offsets: Vec<Option<Point>>,
     underlay: UiScene,
@@ -840,6 +847,8 @@ impl App {
             clock_epoch: Instant::now(),
             last_signal_frame: Instant::now(),
             transition: None,
+            focus_ring: None,
+            focus_ring_settled: true,
             popover_transition: None,
             cell_transforms: Vec::new(),
             cell_offsets: Vec::new(),
