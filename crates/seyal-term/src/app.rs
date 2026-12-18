@@ -92,6 +92,9 @@ mod menu_model;
 #[cfg(all(test, target_os = "macos"))]
 #[path = "app/menu_tests.rs"]
 mod menu_tests;
+#[path = "motion.rs"]
+#[allow(dead_code, reason = "the indicator layer and finishes adopt it next")]
+mod motion;
 #[path = "app/mouse.rs"]
 mod mouse;
 #[cfg(test)]

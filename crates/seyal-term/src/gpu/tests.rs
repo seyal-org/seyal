@@ -483,3 +483,95 @@ fn signal_motion_is_driven_by_the_frame_clock_on_the_gpu() {
     // Same clock, same pixels: nothing else changes the frame.
     assert_eq!(frame(0.3125), frame(0.3125));
 }
+
+/// Gradient fill, the inner top highlight and offset drop shadows (design system §2, §10).
+#[test]
+fn raised_shapes_draw_gradient_highlight_and_offset_shadow_on_gpu() {
+    let (mut painter, adapter, hardware) = match pollster::block_on(create_headless()) {
+        Ok(gpu) => gpu,
+        Err(error) => {
+            crate::test_support::skipped(&format!("raised shape GPU test: {error}"));
+            return;
+        }
+    };
+    eprintln!(
+        "raised shape adapter: {} (hardware={hardware})",
+        adapter.name
+    );
+    let size = (120, 80);
+    painter.resize(size.0, size.1, 1.0, 2, 1);
+    let backdrop = [200, 200, 200, 255];
+    let mut underlay = UiScene::default();
+    underlay.shape(UiShape {
+        rect: [0.0, 0.0, 120.0, 80.0],
+        fill: backdrop,
+        ..UiShape::default()
+    });
+    painter.set_underlay(&underlay, 1.0);
+    let mut ui = UiScene::default();
+    // A vertical gradient from white to black with a red top highlight and no border.
+    ui.shape(UiShape {
+        rect: [10.0, 10.0, 40.0, 40.0],
+        fill: [255, 255, 255, 255],
+        fill_end: Some([0, 0, 0, 255]),
+        highlight: [255, 0, 0, 255],
+        border: [0; 4],
+        radii: [8.0; 4],
+        ..UiShape::default()
+    });
+    // A flat card with one black shadow moved 10 px down and 6 px right, no blur.
+    ui.shape(UiShape {
+        rect: [70.0, 10.0, 30.0, 30.0],
+        fill: [255, 255, 255, 255],
+        border: [0; 4],
+        shadows: [
+            ui_gpu::UiShadow {
+                color: [0, 0, 0, 255],
+                offset: [6.0, 10.0],
+                blur: 0.0,
+                spread: 0.0,
+            },
+            ui_gpu::UiShadow::default(),
+        ],
+        ..UiShape::default()
+    });
+    painter.set_ui(&ui, 1.0);
+    let screen = Screen {
+        cols: 2,
+        rows: vec![vec![Cell::default(), Cell::default()]],
+        ..Screen::default()
+    };
+    let rgba = painter.render_rgba(size, &screen).unwrap();
+    let pixel = |x: u32, y: u32| {
+        let start = ((y * size.0 + x) * 4) as usize;
+        [
+            rgba[start],
+            rgba[start + 1],
+            rgba[start + 2],
+            rgba[start + 3],
+        ]
+    };
+    let luma = |p: [u8; 4]| u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]);
+    // Gradient: lighter near the top than near the bottom, through the middle column.
+    assert!(
+        luma(pixel(30, 16)) > luma(pixel(30, 30)) + 60,
+        "{:?}",
+        pixel(30, 16)
+    );
+    assert!(luma(pixel(30, 30)) > luma(pixel(30, 46)) + 60);
+    // Highlight: the top inside edge is red; the bottom inside edge has no red tint.
+    let top = pixel(30, 10);
+    assert!(top[0] > 200 && top[1] < 120, "top edge {top:?}");
+    let bottom = pixel(30, 49);
+    assert!(bottom[0] < 40, "bottom edge {bottom:?}");
+    // Shadow: dark below-right of the card where the card does not cover, untouched above-left.
+    assert!(luma(pixel(98, 45)) < 60, "shadow {:?}", pixel(98, 45));
+    assert_eq!(pixel(72, 8), backdrop, "no shadow above the card");
+    assert_eq!(
+        pixel(85, 25),
+        [255, 255, 255, 255],
+        "the card covers its own shadow"
+    );
+    // A flat shape with no new fields draws exactly as before: no gradient across it.
+    assert_eq!(pixel(75, 12), pixel(75, 38));
+}

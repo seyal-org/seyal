@@ -20,9 +20,25 @@ pub(crate) struct UiShape {
     pub radii: [f32; 4],
     /// Shadow blur in logical pixels. Zero disables the shadow.
     pub shadow: f32,
+    /// Bottom colour of a top-to-bottom linear gradient; `None` fills with `fill` alone.
+    pub fill_end: Option<UiColor>,
+    /// A one-point inner light along the top edge (raised surfaces). Transparent draws none.
+    pub highlight: UiColor,
+    /// Up to two drop shadows drawn under the shape (elevation). A zero colour alpha draws none.
+    pub shadows: [UiShadow; 2],
     /// Time-driven modulation done on the GPU from the frame clock, so an idle scene costs no
     /// rebuild: a light sweeping along the shape, or a slow pulse of its alpha.
     pub motion: Motion,
+}
+
+/// A drop shadow in logical points: a Gaussian blur of the shape grown by `spread`, moved by
+/// `offset`.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub(crate) struct UiShadow {
+    pub color: UiColor,
+    pub offset: [f32; 2],
+    pub blur: f32,
+    pub spread: f32,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -39,7 +55,10 @@ pub(crate) struct UiText {
     pub text: String,
     pub color: UiColor,
     pub size: f32,
+    /// Semibold. Takes precedence over `medium`.
     pub weight: bool,
+    /// Medium (500), the weight between regular and semibold.
+    pub medium: bool,
     pub align_right: bool,
     pub align_center: bool,
     pub caret: bool,
@@ -184,10 +203,13 @@ struct Instance {
     border: [f32; 4],
     radii_or_uv: [f32; 4],
     pane_transform: [f32; 4],
-    // Border thickness, shadow sigma, popover travel (physical pixels).
-    style: [f32; 3],
+    // Gradient bottom colour (equal to `fill` when flat) and the inner top highlight.
+    fill_end: [f32; 4],
+    highlight: [f32; 4],
+    // Border thickness, shadow sigma, popover travel, highlight width (physical pixels).
+    style: [f32; 4],
     // 0: rounded rect, 1: coverage glyph, 2: color glyph, 3: solid caret, 4: rounded rect with a
-    // sweeping light, 5: rounded rect with a pulsing alpha.
+    // sweeping light, 5: rounded rect with a pulsing alpha, 6: drop shadow.
     kind: u32,
     layer: u32,
 }
@@ -195,15 +217,19 @@ struct Instance {
 impl Instance {
     fn shape(shape: &UiShape, rect: UiRect, scale: f32) -> Self {
         let radius_limit = rect[2].min(rect[3]) * 0.5;
+        let fill = linear_color(shape.fill);
         Self {
             rect,
-            fill: linear_color(shape.fill),
+            fill,
             border: linear_color(shape.border),
             radii_or_uv: shape.radii.map(|r| (r * scale).max(0.0).min(radius_limit)),
+            fill_end: shape.fill_end.map_or(fill, linear_color),
+            highlight: linear_color(shape.highlight),
             style: [
                 shape.border_width.unwrap_or(1.0) * scale,
                 (shape.shadow * scale).max(0.0),
                 0.0,
+                scale,
             ],
             kind: match shape.motion {
                 Motion::None => 0,
@@ -212,6 +238,42 @@ impl Instance {
             },
             ..Self::zeroed()
         }
+    }
+
+    /// The drop shadow of a shape whose physical rect is `rect`, or `None` when it draws nothing.
+    fn drop_shadow(shadow: &UiShadow, shape: &UiShape, rect: UiRect, scale: f32) -> Option<Self> {
+        let finite = [
+            shadow.blur,
+            shadow.spread,
+            shadow.offset[0],
+            shadow.offset[1],
+        ]
+        .iter()
+        .all(|v| v.is_finite());
+        if shadow.color[3] == 0 || !finite {
+            return None;
+        }
+        let spread = shadow.spread * scale;
+        let grown = [
+            rect[0] + shadow.offset[0] * scale - spread,
+            rect[1] + shadow.offset[1] * scale - spread,
+            rect[2] + 2.0 * spread,
+            rect[3] + 2.0 * spread,
+        ];
+        if !valid_rect(grown) {
+            return None;
+        }
+        let limit = grown[2].min(grown[3]) * 0.5;
+        Some(Self {
+            rect: grown,
+            fill: linear_color(shadow.color),
+            radii_or_uv: shape
+                .radii
+                .map(|r| (r * scale + spread).max(0.0).min(limit)),
+            style: [0.0, (shadow.blur * scale).max(0.0), 0.0, 0.0],
+            kind: 6,
+            ..Self::zeroed()
+        })
     }
 
     fn glyph(rect: UiRect, glyph: AtlasGlyph, clip: UiRect, color: [f32; 4]) -> Option<Self> {
@@ -291,6 +353,12 @@ impl SceneBuffer {
                 Primitive::Shape(shape) => {
                     let rect = shape.rect.map(|v| v * scale);
                     if valid_rect(rect) {
+                        instances.extend(
+                            shape
+                                .shadows
+                                .iter()
+                                .filter_map(|s| Instance::drop_shadow(s, shape, rect, scale)),
+                        );
                         instances.push(Instance::shape(shape, rect, scale));
                     }
                 }
@@ -332,6 +400,16 @@ impl SceneBuffer {
             pass.set_vertex_buffer(0, buffer.slice(..));
             pass.draw(0..6, 0..self.len);
         }
+    }
+}
+
+fn ui_weight(text: &UiText) -> Weight {
+    if text.weight {
+        Weight::SEMIBOLD
+    } else if text.medium {
+        Weight::MEDIUM
+    } else {
+        Weight::NORMAL
     }
 }
 
@@ -405,11 +483,7 @@ impl Raster<'_> {
         let attrs = Attrs::new()
             .family(self.family.map_or(Family::SansSerif, Family::Name))
             .cache_key_flags(cosmic_text::CacheKeyFlags::DISABLE_HINTING)
-            .weight(if text.weight {
-                Weight::SEMIBOLD
-            } else {
-                Weight::NORMAL
-            });
+            .weight(ui_weight(text));
         let caret_text = text.caret_index.is_some();
         // A caret position counts bytes of the text as given; removed characters shift it.
         let caret_at = text.caret_index.map(|at| {
@@ -424,7 +498,7 @@ impl Raster<'_> {
             text: line.to_owned(),
             size_bits: size.to_bits(),
             width_bits: width.to_bits(),
-            semibold: text.weight,
+            weight: ui_weight(text).0,
             ellipsize_middle: text.ellipsize_middle,
         };
         // Shaping depends only on the key (the face is fixed per renderer), so a rebuild with
@@ -555,7 +629,7 @@ struct ShapeKey {
     text: String,
     size_bits: u32,
     width_bits: u32,
-    semibold: bool,
+    weight: u16,
     ellipsize_middle: bool,
 }
 
@@ -646,7 +720,8 @@ impl UiRenderer {
         });
         let attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4,
-            4 => Float32x4, 5 => Float32x3, 6 => Uint32, 7 => Uint32
+            4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Uint32,
+            9 => Uint32
         ];
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("instanced pixel UI"),
@@ -755,9 +830,11 @@ struct In {
     @location(2) border: vec4<f32>,
     @location(3) radii_or_uv: vec4<f32>,
     @location(4) pane_transform: vec4<f32>,
-    @location(5) style: vec3<f32>,
-    @location(6) kind: u32,
-    @location(7) layer: u32,
+    @location(5) fill_end: vec4<f32>,
+    @location(6) highlight: vec4<f32>,
+    @location(7) style: vec4<f32>,
+    @location(8) kind: u32,
+    @location(9) layer: u32,
 };
 
 struct Out {
@@ -771,6 +848,9 @@ struct Out {
     @location(6) @interpolate(flat) kind: u32,
     @location(7) @interpolate(flat) opacity: f32,
     @location(8) @interpolate(flat) clock: f32,
+    @location(9) @interpolate(flat) fill_end: vec4<f32>,
+    @location(10) @interpolate(flat) highlight: vec4<f32>,
+    @location(11) @interpolate(flat) highlight_width: f32,
 };
 
 @vertex fn vs_main(i: In, @builtin(vertex_index) index: u32) -> Out {
@@ -796,6 +876,9 @@ struct Out {
     o.border = i.border;
     o.radii = i.radii_or_uv;
     o.style = i.style.xy;
+    o.fill_end = i.fill_end;
+    o.highlight = i.highlight;
+    o.highlight_width = i.style.w;
     o.kind = i.kind;
     o.clock = view.timeline.w;
     o.opacity = select(1.0, overlay_opacity, i.layer != 0u);
@@ -812,6 +895,14 @@ fn rounded_distance(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32
 
 @fragment fn fs_main(i: Out) -> @location(0) vec4<f32> {
     let pixel_step = fwidth(i.local);
+    if i.kind == 6u {
+        // Gaussian-blurred rounded rect: the normal CDF of the signed distance (erf ~ tanh).
+        let d = rounded_distance(i.local, i.half_size, i.radii);
+        let fringe = max(0.001, max(pixel_step.x, pixel_step.y));
+        let sigma = max(i.style.y, fringe * 0.5);
+        let alpha = i.fill.a * 0.5 * (1.0 - tanh(0.85 * d / sigma));
+        return vec4<f32>(i.fill.rgb * alpha, alpha) * i.opacity;
+    }
     if i.kind == 0u || i.kind >= 4u {
         var motion = 1.0;
         if i.kind == 4u {
@@ -827,16 +918,24 @@ fn rounded_distance(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32
         let coverage = clamp(0.5 - d / fringe, 0.0, 1.0);
         let border_weight = coverage - clamp(0.5 - (d + i.style.x) / fringe, 0.0, 1.0);
         let border_alpha = i.border.a * border_weight;
-        let fill_alpha = i.fill.a * (coverage - border_alpha);
+        let t = clamp(i.local.y / (i.half_size.y * 2.0) + 0.5, 0.0, 1.0);
+        let fill = mix(i.fill, i.fill_end, t);
+        let fill_alpha = fill.a * (coverage - border_alpha);
+        // The inner top light: a band one highlight-width inside the edge, fading down the sides.
+        let band = clamp(0.5 - (d + i.highlight_width) / fringe, 0.0, 1.0);
+        let top = smoothstep(0.0, i.half_size.y, -i.local.y);
+        let light = i.highlight.a * (coverage - band) * top;
         var shadow_alpha = 0.0;
         if i.style.y > 0.0 && d > 0.0 {
             let distance = d / i.style.y;
             shadow_alpha = 0.32 * smoothstep(0.0, fringe, d)
                 * exp(-0.5 * distance * distance) * (1.0 - smoothstep(2.5, 3.0, distance));
         }
+        let body = vec4<f32>(fill.rgb * fill_alpha, fill_alpha);
+        let lit = vec4<f32>(i.highlight.rgb * max(light, 0.0), max(light, 0.0)) + body * (1.0 - max(light, 0.0));
         return vec4<f32>(
-            i.fill.rgb * fill_alpha + i.border.rgb * border_alpha,
-            fill_alpha + border_alpha + shadow_alpha * (1.0 - fill_alpha - border_alpha)
+            lit.rgb + i.border.rgb * border_alpha,
+            lit.a + border_alpha + shadow_alpha * (1.0 - lit.a - border_alpha)
         ) * i.opacity * motion;
     }
     if i.kind == 2u {
@@ -983,7 +1082,11 @@ mod shape_cache {
             text: text.to_owned(),
             size_bits: size.to_bits(),
             width_bits: width.to_bits(),
-            semibold,
+            weight: if semibold {
+                Weight::SEMIBOLD.0
+            } else {
+                Weight::NORMAL.0
+            },
             ellipsize_middle: middle,
         }
     }
@@ -991,11 +1094,7 @@ mod shape_cache {
     fn shape(fonts: &mut FontSystem, k: &ShapeKey) -> ShapedText {
         let attrs = Attrs::new()
             .family(Family::SansSerif)
-            .weight(if k.semibold {
-                Weight::SEMIBOLD
-            } else {
-                Weight::NORMAL
-            });
+            .weight(Weight(k.weight));
         let size = f32::from_bits(k.size_bits);
         let width = f32::from_bits(k.width_bits);
         ShapedText {
