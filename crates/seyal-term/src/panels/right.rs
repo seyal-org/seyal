@@ -270,8 +270,8 @@ pub(in crate::app) fn act_agents(agents: &Value) -> Vec<ActRow> {
                 chip,
                 // A row with a chip still shows how long the state has lasted in its subtitle.
                 age: if state == "done" { age } else { None },
-                sub: match (host, state, age_for_sub(item)) {
-                    (Some(host), _, _) => format!("{host} · {sub}"),
+                sub: match host {
+                    Some(host) => format!("{host} · {sub}"),
                     _ => sub,
                 },
                 place: place(item),
@@ -280,10 +280,6 @@ pub(in crate::app) fn act_agents(agents: &Value) -> Vec<ActRow> {
         }
     }
     rows
-}
-
-fn age_for_sub(_item: &Value) -> Option<String> {
-    None
 }
 
 /// The background jobs of the activity view as rows.

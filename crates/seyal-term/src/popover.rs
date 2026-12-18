@@ -855,7 +855,7 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
         Overlay::Palette if app.pending_action.is_some() => {
             draw_parameters(app, scene, width, height, &colors)
         }
-        Overlay::Palette => palette_ui::draw(app, scene, width, height, &colors),
+        Overlay::Palette => palette_ui::draw(app, scene, width, height),
         Overlay::Attention => draw_attention(app, scene, width, height, &colors),
         Overlay::Confirm => draw_confirm(app, scene, width, height, &colors),
         Overlay::Quit => quit_draw::draw(app, scene, width, height, &colors),
