@@ -151,16 +151,15 @@ fn settled(shared: &Shared, wait: Wait, s: &Settings) -> bool {
     }
 }
 
-/// The bounding box of the pixels that change across a series of frames while nothing is typed
-/// (the union over every consecutive pair, so slow columns show too): where something keeps
-/// moving (the output-load pane), in frame pixels, with the frame size. At least `MOVING_FRAMES`
-/// frames must arrive within `window`.
+/// What changes across a series of frames while nothing is typed (every consecutive pair, so slow
+/// columns show too): where something keeps moving (the output-load pane), as per-column counts
+/// and a hull, in frame pixels. At least `MOVING_FRAMES` frames must arrive.
 pub(crate) fn moving_bounds(
     window: &Retained<SCWindow>,
     wait: Wait,
     s: &Settings,
     span: Duration,
-) -> io::Result<(Rect, usize, usize)> {
+) -> io::Result<diff::Movement> {
     let shared = Shared::default();
     shared.watch(Watch::Off, s.pixel_threshold);
     shared.keep_full_frames(true);
@@ -194,11 +193,9 @@ pub(crate) fn moving_bounds(
             ));
         }
         let views: Vec<_> = frames.iter().map(|f| f.view()).collect();
-        diff::union_bounds(&views, s.pixel_threshold)
-            .map(|bounds| (bounds, frames[0].width, frames[0].height))
-            .ok_or_else(|| {
-                io::Error::other("nothing moved on screen: the output load is not visible")
-            })
+        diff::movement(&views, s.pixel_threshold).ok_or_else(|| {
+            io::Error::other("the captured frames cannot be compared (they differ in size, or a frame is unusable); the window may have changed size")
+        })
     })();
     let stopped = capture.stop();
     let found = result?;
@@ -208,7 +205,7 @@ pub(crate) fn moving_bounds(
 
 /// Finds the rectangle where one typed key changes the window: the bounding box of the pixels
 /// that differ between the frame before and the frame after `stimulus`, grown by `margin`. With
-/// `within`, only pixels inside that area are compared (the rest of the window, for example a
+/// `within` (the area and the exact frame size of the look it was measured in), only pixels inside that area are compared (the rest of the window, for example a
 /// pane that keeps scrolling, is ignored), and the grown rectangle must stay inside it.
 pub(crate) fn probe_region(
     window: &Retained<SCWindow>,
@@ -217,7 +214,7 @@ pub(crate) fn probe_region(
     wait: Wait,
     s: &Settings,
     margin: usize,
-    within: Option<&Rect>,
+    within: Option<(&Rect, (usize, usize))>,
 ) -> io::Result<Rect> {
     let shared = Shared::default();
     shared.watch(Watch::Off, s.pixel_threshold);
@@ -249,13 +246,20 @@ pub(crate) fn probe_region(
             .ok_or_else(|| io::Error::other("no frame after the probe key"))?;
         restore()?;
         wait(QUIET * 2);
-        if (before.width, before.height) != (after.width, after.height)
-            || within.is_some_and(|area| !area.fits(before.width, before.height))
+        let sizes = ((before.width, before.height), (after.width, after.height));
+        if let Some(why) =
+            within.and_then(|(_, look)| diff::probe_size_refusal(look, sizes.0, sizes.1))
+        {
+            return Err(io::Error::other(why));
+        }
+        if sizes.0 != sizes.1
+            || within.is_some_and(|(area, _)| !area.fits(before.width, before.height))
         {
             return Err(io::Error::other(
-                "the window changed size between locating the output load and the probe; run again without touching the window",
+                "the window changed size during the probe; run again without touching the window",
             ));
         }
+        let within = within.map(|(area, _)| area);
         let bounds = diff::change_bounds_in(
             &before.view(),
             &after.view(),

@@ -79,9 +79,9 @@ impl Rect {
     }
 }
 
-/// Where the typing pane's pixels can be: everything left of the output-load pane's measured
-/// moving pixels (`flood`, the union over many frames; the load pane is to the right of the
-/// typing pane over the full height, checked on the layout), minus `guard` pixels. This is a
+/// Where the typing pane's pixels can be: everything left of the output-load pane's dense moving
+/// block (`flood`, from `Movement::dense_edge`; the load pane is to the right of the typing pane
+/// over the full height, checked on the layout), minus `guard` pixels. This is a
 /// measurement, not a proof: a column the load program never writes, or padding, does not move
 /// and is not seen. `None` when nothing is left.
 pub(crate) fn typing_area(
@@ -99,34 +99,224 @@ pub(crate) fn typing_area(
     })
 }
 
-/// The bounding box of every pixel that changes between consecutive frames of `frames` (all the
-/// same size): a long enough series shows slow columns too. `None` with fewer than two frames,
-/// mixed sizes, or nothing changing.
-pub(crate) fn union_bounds(frames: &[Frame], threshold: u16) -> Option<Rect> {
+const MOVING_LOOK_NOTE: &str = "look at the window before the probe";
+
+/// A column counts as part of the moving output only when at least this percent of the window's
+/// height changed in it (an animated indicator or badge touches only a few pixels per column)...
+const DENSE_MIN_PCT_OF_HEIGHT: usize = 8;
+/// ... and at least this percent of the busiest column's count (the load pane's text columns).
+const DENSE_MIN_PCT_OF_MAX: usize = 30;
+/// Dense columns closer together than this fraction of the window width (1/N) are one block: the
+/// glyph shapes leave some columns unchanged between the ones that change.
+const BLOCK_GAP_DIVISOR: usize = 8;
+
+/// Which pixels changed across a series of frames, kept as a per-column count so a dense moving
+/// block (the output-load pane) can be told from a few animated pixels elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Movement {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    /// For each pixel column, how many pixels changed in at least one consecutive pair.
+    pub(crate) columns: Vec<usize>,
+    /// The bounding box of every changed pixel (the outermost one: sensitive to a single badge).
+    pub(crate) hull: Option<Rect>,
+    /// Every pixel that changed in at least one pair (`width * height`, row by row; one frame's
+    /// worth, so bounded by the window size).
+    moved: Vec<bool>,
+}
+
+/// What changed between consecutive frames of `frames` (all the same size). `None` with fewer
+/// than two frames or mixed sizes.
+pub(crate) fn movement(frames: &[Frame], threshold: u16) -> Option<Movement> {
     let first = frames.first()?;
-    if frames
-        .iter()
-        .any(|f| (f.width, f.height) != (first.width, first.height))
+    if frames.len() < 2
+        || frames
+            .iter()
+            .any(|f| (f.width, f.height) != (first.width, first.height) || !f.is_consistent())
     {
         return None;
     }
-    let mut union: Option<Rect> = None;
+    let (width, height) = (first.width, first.height);
+    let mut seen = vec![false; width * height];
     for pair in frames.windows(2) {
-        if let Some(bounds) = change_bounds_in(&pair[0], &pair[1], threshold, None) {
-            union = Some(union.map_or(bounds, |u| hull(&u, &bounds)));
+        for y in 0..height {
+            let (a, b) = (pair[0].row(y, 0, width), pair[1].row(y, 0, width));
+            for (x, (pa, pb)) in a
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(b.as_chunks::<4>().0)
+                .enumerate()
+            {
+                if differs(pa, pb, threshold) {
+                    seen[y * width + x] = true;
+                }
+            }
         }
     }
-    union
+    let mut columns = vec![0usize; width];
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+    for y in 0..height {
+        for x in 0..width {
+            if seen[y * width + x] {
+                columns[x] += 1;
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+            }
+        }
+    }
+    let hull = (x0 != usize::MAX).then(|| Rect {
+        x: x0,
+        y: y0,
+        w: x1 - x0 + 1,
+        h: y1 - y0 + 1,
+    });
+    Some(Movement {
+        width,
+        height,
+        columns,
+        hull,
+        moved: seen,
+    })
 }
 
-fn hull(a: &Rect, b: &Rect) -> Rect {
-    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-    Rect {
-        x,
-        y,
-        w: (a.x + a.w).max(b.x + b.w) - x,
-        h: (a.y + a.h).max(b.y + b.h) - y,
+impl Movement {
+    /// The count a column needs to be "dense", or `None` when no column reaches the floor.
+    fn dense_threshold(&self) -> Option<usize> {
+        let floor = (self.height * DENSE_MIN_PCT_OF_HEIGHT / 100).max(1);
+        let max = *self.columns.iter().max()?;
+        (max >= floor).then(|| floor.max(max * DENSE_MIN_PCT_OF_MAX / 100))
     }
+
+    /// The left edge of the moving block on the right: the left-most dense column of the
+    /// right-most block of dense columns (gaps up to `width / BLOCK_GAP_DIVISOR` stay in the
+    /// block). Sparse changes (an indicator, a thin band) never count and a lone dense column
+    /// far to the left is a different block. `None` when no column is dense.
+    pub(crate) fn dense_edge(&self) -> Option<usize> {
+        let threshold = self.dense_threshold()?;
+        let max_gap = (self.width / BLOCK_GAP_DIVISOR).max(1);
+        let mut dense = (0..self.width)
+            .rev()
+            .filter(|&x| self.columns[x] >= threshold);
+        let mut edge = dense.next()?;
+        for x in dense {
+            if edge - x > max_gap {
+                break;
+            }
+            edge = x;
+        }
+        Some(edge)
+    }
+
+    /// How many pixels moved during the look inside `rect` (clipped to the frame), and the box
+    /// around them.
+    pub(crate) fn moved_in(&self, rect: &Rect) -> (usize, Option<Rect>) {
+        let (mut count, mut x0, mut y0, mut x1, mut y1) = (0, usize::MAX, usize::MAX, 0, 0);
+        for y in rect.y..(rect.y + rect.h).min(self.height) {
+            for x in rect.x..(rect.x + rect.w).min(self.width) {
+                if self.moved[y * self.width + x] {
+                    count += 1;
+                    (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+                }
+            }
+        }
+        let bounds = (count > 0).then(|| Rect {
+            x: x0,
+            y: y0,
+            w: x1 - x0 + 1,
+            h: y1 - y0 + 1,
+        });
+        (count, bounds)
+    }
+
+    /// The reason to refuse a learned glyph region (margin included) that holds any pixel that
+    /// moved during the look (something animated there would bias the trials), numbers only; `None`
+    /// when it is quiet.
+    pub(crate) fn region_unquiet(&self, region: &Rect) -> Option<String> {
+        if !region.fits(self.width, self.height) {
+            return Some(format!(
+                "the glyph region {}x{} at {},{} does not fit the {}x{} px frame of the look; the moved-pixel check cannot be made",
+                region.w, region.h, region.x, region.y, self.width, self.height
+            ));
+        }
+        match self.moved_in(region) {
+            (0, _) => None,
+            (count, bounds) => Some(format!(
+                "{count} pixel(s) moved during the {MOVING_LOOK_NOTE} inside the glyph region {}x{} at {},{} (they span {}); an animation there would bias the trials",
+                region.w,
+                region.h,
+                region.x,
+                region.y,
+                bounds.map_or("none".to_string(), |b| format!(
+                    "{}x{} at {},{}",
+                    b.w, b.h, b.x, b.y
+                ))
+            )),
+        }
+    }
+
+    /// Changed columns left of `x`, with how many there are and the highest per-column count:
+    /// the sparse changes (an indicator) that did not count as the moving block.
+    pub(crate) fn sparse_left_of(&self, x: usize) -> (usize, usize) {
+        let left = &self.columns[..x.min(self.width)];
+        (
+            left.iter().filter(|&&c| c > 0).count(),
+            left.iter().copied().max().unwrap_or(0),
+        )
+    }
+
+    /// Everything a failed run needs to see: sizes, hull, thresholds, the dense edge and the
+    /// per-column counts at nine sample columns across the window.
+    pub(crate) fn describe(&self) -> String {
+        let hull = self.hull.map_or("none".to_string(), |h| {
+            format!("{}x{} at {},{}", h.w, h.h, h.x, h.y)
+        });
+        let edge = self.dense_edge();
+        let threshold = self.dense_threshold();
+        let samples: Vec<String> = (0..=8)
+            .map(|i| {
+                let x = (self.width.saturating_sub(1) * i / 8).min(self.width.saturating_sub(1));
+                format!("x{x}={}", self.columns.get(x).copied().unwrap_or(0))
+            })
+            .collect();
+        let sparse = edge.map(|e| self.sparse_left_of(e));
+        format!(
+            "window {}x{} px; changed-pixel hull {hull}; dense-column threshold {} (of the {} px height; floor {}%, {}% of the busiest column {}); dense edge x {}; changed columns left of the edge that did not count as the block {}; changed pixels per column at {}",
+            self.width,
+            self.height,
+            threshold.map_or("none".to_string(), |t| t.to_string()),
+            self.height,
+            DENSE_MIN_PCT_OF_HEIGHT,
+            DENSE_MIN_PCT_OF_MAX,
+            self.columns.iter().max().copied().unwrap_or(0),
+            edge.map_or("none".to_string(), |e| e.to_string()),
+            sparse.map_or("n/a".to_string(), |(n, m)| format!(
+                "{n} (at most {m} px each)"
+            )),
+            samples.join(" ")
+        )
+    }
+}
+
+/// The bounding box of every pixel that changes between consecutive frames of `frames`.
+#[cfg(test)]
+pub(crate) fn union_bounds(frames: &[Frame], threshold: u16) -> Option<Rect> {
+    movement(frames, threshold)?.hull
+}
+
+/// The reason to refuse when the probe's frames are not exactly the size of the frames of the
+/// look at the moving output (the typing area and the moved-pixel mask belong to those): any
+/// other size, larger or smaller, means the window changed. Numbers only; `None` when equal.
+pub(crate) fn probe_size_refusal(
+    look: (usize, usize),
+    before: (usize, usize),
+    after: (usize, usize),
+) -> Option<String> {
+    (before != look || after != look).then(|| {
+        format!(
+            "window changed size between the look and the probe: the look was {}x{} px, the probe's frames were {}x{} and {}x{}; run again without touching the window",
+            look.0, look.1, before.0, before.1, after.0, after.1
+        )
+    })
 }
 
 /// Whether a glyph's region is no wider than `max_cells` terminal cells plus `margin` on each
@@ -580,10 +770,10 @@ mod tests {
     /// digit that changes only in the last frame, the rest stays blank.
     fn flood_frames(width: usize) -> Vec<Vec<u8>> {
         (0..6)
-            .map(|n| {
+            .map(|n: usize| {
                 let mut f = vec![0u8; width * 4 * 2];
                 let ink = |f: &mut Vec<u8>, x: usize, v: u8| f[x * 4..x * 4 + 3].fill(v);
-                ink(&mut f, 0, if n % 2 == 0 { 255 } else { 90 });
+                ink(&mut f, 0, if n.is_multiple_of(2) { 255 } else { 90 });
                 ink(&mut f, 3, if n == 5 { 255 } else { 0 });
                 f
             })
@@ -634,5 +824,385 @@ mod tests {
             glyph_width_ok(10, 400, 0, 3, 8),
             "zero columns do not divide by zero"
         );
+    }
+
+    const FW: usize = 200;
+    const FH: usize = 100;
+
+    /// Six frames of a 200x100 window. `paint(frame_index, x, y)` says whether a pixel is lit.
+    fn series(paint: impl Fn(usize, usize, usize) -> bool) -> Vec<Vec<u8>> {
+        (0..6)
+            .map(|n: usize| {
+                let mut f = vec![0u8; FW * FH * 4];
+                for y in 0..FH {
+                    for x in 0..FW {
+                        if paint(n, x, y) {
+                            f[(y * FW + x) * 4..(y * FW + x) * 4 + 3].fill(255);
+                        }
+                    }
+                }
+                f
+            })
+            .collect()
+    }
+
+    fn movement_of(data: &[Vec<u8>]) -> Movement {
+        let frames: Vec<Frame> = data
+            .iter()
+            .map(|d| Frame {
+                data: d,
+                width: FW,
+                height: FH,
+                stride: FW * 4,
+            })
+            .collect();
+        movement(&frames, 48).expect("movement")
+    }
+
+    /// The load pane: a changing column at x=120 (the per-line digit), a static gap (the word
+    /// `line`), then changing counter columns 130..135, on every row, flipping every frame.
+    fn flood(n: usize, x: usize, _y: usize) -> bool {
+        (x == 120 || (130..135).contains(&x)) && n.is_multiple_of(2)
+    }
+
+    /// A small animated indicator far left and a thin strip along the top edge.
+    fn indicator(n: usize, x: usize, y: usize) -> bool {
+        n.is_multiple_of(2) && ((x < 4 && y < 4) || y < 3)
+    }
+
+    fn area_of(m: &Movement) -> Option<Rect> {
+        let edge = m.dense_edge()?;
+        let moving = Rect {
+            x: edge,
+            y: 0,
+            w: m.width - edge,
+            h: m.height,
+        };
+        typing_area(&moving, 16, m.width, m.height)
+    }
+
+    #[test]
+    fn a_dense_flood_on_the_right_gives_its_edge_and_a_typing_area() {
+        let m = movement_of(&series(flood));
+        assert_eq!(
+            m.dense_edge(),
+            Some(120),
+            "the static gap between its columns does not split it"
+        );
+        assert_eq!(
+            area_of(&m),
+            Some(Rect {
+                x: 0,
+                y: 0,
+                w: 104,
+                h: FH
+            })
+        );
+    }
+
+    #[test]
+    fn a_pane_whose_every_column_changes_is_dense_from_its_first_column() {
+        let all = |n: usize, x: usize, _y: usize| x >= 100 && n.is_multiple_of(2);
+        let m = movement_of(&series(all));
+        assert_eq!(m.dense_edge(), Some(100));
+        assert_eq!(m.columns[100], FH);
+        assert_eq!(m.columns[199], FH);
+        assert_eq!(
+            area_of(&m),
+            Some(Rect {
+                x: 0,
+                y: 0,
+                w: 84,
+                h: FH
+            })
+        );
+        // An indicator on top of it still leaves the edge where it was.
+        let both = movement_of(&series(|n, x, y| all(n, x, y) || indicator(n, x, y)));
+        assert_eq!(both.dense_edge(), Some(100));
+    }
+
+    #[test]
+    fn an_animated_indicator_far_left_and_top_does_not_move_the_edge() {
+        let m = movement_of(&series(|n, x, y| flood(n, x, y) || indicator(n, x, y)));
+        let hull = m.hull.expect("hull");
+        assert_eq!(
+            (hull.x, hull.y),
+            (0, 0),
+            "the outermost changed pixel is at the corner"
+        );
+        // The old rule (outermost pixel) would leave no room; the dense edge still does.
+        let old = typing_area(&hull, 16, m.width, m.height);
+        assert!(old.is_none());
+        assert_eq!(m.dense_edge(), Some(120));
+        assert_eq!(
+            area_of(&m),
+            Some(Rect {
+                x: 0,
+                y: 0,
+                w: 104,
+                h: FH
+            })
+        );
+        let (columns, most) = m.sparse_left_of(120);
+        assert!(columns >= 4 && most < 15, "{columns} {most}");
+    }
+
+    #[test]
+    fn a_wide_sparse_band_is_not_mistaken_for_the_flood() {
+        let band = |n: usize, x: usize, y: usize| {
+            n.is_multiple_of(2) && (20..100).contains(&x) && (40..45).contains(&y)
+        };
+        let m = movement_of(&series(|n, x, y| flood(n, x, y) || band(n, x, y)));
+        assert_eq!(m.dense_edge(), Some(120));
+        // The band alone is not a flood.
+        let only = movement_of(&series(band));
+        assert_eq!(only.dense_edge(), None);
+    }
+
+    #[test]
+    fn a_lone_dense_column_far_left_is_a_different_block() {
+        let rule = |n: usize, x: usize, _y: usize| n.is_multiple_of(2) && x == 3;
+        let m = movement_of(&series(|n, x, y| flood(n, x, y) || rule(n, x, y)));
+        assert_eq!(
+            m.dense_edge(),
+            Some(120),
+            "3 is 117 px (more than width/8) from the block"
+        );
+    }
+
+    #[test]
+    fn without_a_flood_there_is_nothing_to_find() {
+        assert_eq!(movement_of(&series(indicator)).dense_edge(), None);
+        let quiet = movement_of(&series(|_, _, _| false));
+        assert_eq!((quiet.hull, quiet.dense_edge()), (None, None));
+        assert!(area_of(&quiet).is_none());
+    }
+
+    #[test]
+    fn a_failure_message_carries_the_numbers() {
+        let m = movement_of(&series(|n, x, y| flood(n, x, y) || indicator(n, x, y)));
+        let text = m.describe();
+        for want in [
+            "window 200x100 px",
+            "hull 200x100 at 0,0",
+            "dense edge x 120",
+            "x0=",
+            "x199=",
+        ] {
+            assert!(text.contains(want), "{want} in {text}");
+        }
+        assert!(
+            movement_of(&series(|_, _, _| false))
+                .describe()
+                .contains("dense edge x none")
+        );
+    }
+
+    #[test]
+    fn mixed_or_single_frames_give_no_movement() {
+        let data = series(flood);
+        let one = [Frame {
+            data: &data[0],
+            width: FW,
+            height: FH,
+            stride: FW * 4,
+        }];
+        assert!(movement(&one, 48).is_none());
+        let small = vec![0u8; 10 * 10 * 4];
+        let mixed = [
+            Frame {
+                data: &data[0],
+                width: FW,
+                height: FH,
+                stride: FW * 4,
+            },
+            Frame {
+                data: &small,
+                width: 10,
+                height: 10,
+                stride: 40,
+            },
+        ];
+        assert!(movement(&mixed, 48).is_none());
+    }
+
+    #[test]
+    fn an_indicator_pixel_inside_the_glyph_region_refuses_the_run() {
+        // Something animates at x 40..44, y 50..54 (every other frame) next to the flood.
+        let dot = |n: usize, x: usize, y: usize| {
+            n.is_multiple_of(2) && (40..44).contains(&x) && (50..54).contains(&y)
+        };
+        let m = movement_of(&series(|n, x, y| flood(n, x, y) || dot(n, x, y)));
+        assert_eq!(
+            m.dense_edge(),
+            Some(120),
+            "the indicator is too sparse to be the flood"
+        );
+        // A region on top of it is refused, with the count and where.
+        let on_it = Rect {
+            x: 30,
+            y: 40,
+            w: 20,
+            h: 20,
+        };
+        let why = m.region_unquiet(&on_it).expect("refused");
+        assert!(
+            why.contains("16 pixel(s)") && why.contains("4x4 at 40,50"),
+            "{why}"
+        );
+        // A region elsewhere in the typing area is accepted, and so is one that only touches
+        // the neighbourhood without covering a moving pixel.
+        assert!(
+            m.region_unquiet(&Rect {
+                x: 60,
+                y: 40,
+                w: 20,
+                h: 20
+            })
+            .is_none()
+        );
+        assert!(
+            m.region_unquiet(&Rect {
+                x: 44,
+                y: 54,
+                w: 10,
+                h: 10
+            })
+            .is_none()
+        );
+        // The flood's own pixels are not in the typing region, but the check would see them.
+        assert!(
+            m.region_unquiet(&Rect {
+                x: 110,
+                y: 0,
+                w: 20,
+                h: 20
+            })
+            .is_some()
+        );
+        assert_eq!(
+            m.moved_in(&Rect {
+                x: 0,
+                y: 0,
+                w: 5,
+                h: 5
+            }),
+            (0, None)
+        );
+    }
+
+    #[test]
+    fn the_busiest_column_bar_and_the_block_gap_decide_the_edge() {
+        // The block is columns 100..104 changing on every row; a second set of four columns at
+        // `x0` changes on the top `rows` rows only.
+        let with = |x0: usize, rows: usize| {
+            move |n: usize, x: usize, y: usize| {
+                n.is_multiple_of(2)
+                    && ((100..104).contains(&x) || ((x0..x0 + 4).contains(&x) && y < rows))
+            }
+        };
+        // 40% of the busiest column, close by (within width/8 = 25 px): part of the block.
+        assert_eq!(movement_of(&series(with(90, 40))).dense_edge(), Some(90));
+        // 20% is under the 30% bar: not part of it, however close.
+        assert_eq!(movement_of(&series(with(90, 20))).dense_edge(), Some(100));
+        // 40% but 40 px away (more than width/8): a different block.
+        assert_eq!(movement_of(&series(with(56, 40))).dense_edge(), Some(100));
+        // Exactly width/8 (25) apart stays one block; 26 does not.
+        let gap = |g: usize| {
+            move |n: usize, x: usize, _y: usize| n.is_multiple_of(2) && (x == 100 || x == 100 - g)
+        };
+        assert_eq!(movement_of(&series(gap(25))).dense_edge(), Some(75));
+        assert_eq!(movement_of(&series(gap(26))).dense_edge(), Some(100));
+    }
+
+    #[test]
+    fn a_region_stretching_toward_the_flood_is_too_wide_for_three_cells() {
+        // A glyph box learned from the typing area's left edge up to the flood is far wider
+        // than three cells of a 40-column pane.
+        let area_w = 104;
+        assert!(!glyph_width_ok(100, area_w, 40, 3, 8));
+        assert!(glyph_width_ok(22, area_w, 40, 3, 8));
+        assert!(!glyph_width_ok(23, area_w, 40, 3, 8));
+    }
+
+    #[test]
+    fn a_dense_block_far_right_of_the_flood_is_found_as_the_edge_and_leaves_the_flood_in_the_area()
+    {
+        // A second dense block at x 190..199 sits far (> width/8) from the flood at 120..135: the
+        // edge is the right-most block's, so the typing area would wrongly include the flood. The
+        // 3-cell width check and the moved-pixel check are what refuse such a run.
+        let far = |n: usize, x: usize, _y: usize| n.is_multiple_of(2) && (190..200).contains(&x);
+        let m = movement_of(&series(|n, x, y| flood(n, x, y) || far(n, x, y)));
+        assert_eq!(m.dense_edge(), Some(190));
+        let wide = Rect {
+            x: 0,
+            y: 10,
+            w: 150,
+            h: 10,
+        };
+        assert!(
+            m.region_unquiet(&wide).is_some(),
+            "the flood's moving pixels are inside it"
+        );
+        assert!(!glyph_width_ok(wide.w, 174, 40, 3, 8));
+    }
+
+    #[test]
+    fn the_probe_frame_must_be_exactly_the_size_of_the_look() {
+        let look = (200, 100);
+        assert_eq!(probe_size_refusal(look, look, look), None);
+        let larger = probe_size_refusal(look, (240, 100), (240, 100)).expect("larger");
+        assert!(
+            larger.contains("200x100") && larger.contains("240x100"),
+            "{larger}"
+        );
+        assert!(
+            probe_size_refusal(look, (180, 100), (180, 100)).is_some(),
+            "smaller"
+        );
+        assert!(
+            probe_size_refusal(look, look, (200, 120)).is_some(),
+            "changed during the probe"
+        );
+    }
+
+    #[test]
+    fn a_region_that_does_not_fit_the_mask_is_refused_not_clipped() {
+        let m = movement_of(&series(flood));
+        assert!(
+            m.region_unquiet(&Rect {
+                x: 40,
+                y: 40,
+                w: 20,
+                h: 20
+            })
+            .is_none()
+        );
+        for outside in [
+            Rect {
+                x: 190,
+                y: 0,
+                w: 20,
+                h: 10,
+            },
+            Rect {
+                x: 0,
+                y: 95,
+                w: 10,
+                h: 10,
+            },
+            Rect {
+                x: 300,
+                y: 0,
+                w: 5,
+                h: 5,
+            },
+        ] {
+            let why = m.region_unquiet(&outside).expect("refused");
+            assert!(
+                why.contains("200x100") && why.contains("does not fit"),
+                "{why}"
+            );
+        }
     }
 }
