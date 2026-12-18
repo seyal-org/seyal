@@ -59,6 +59,8 @@ pub(crate) const POP: Duration = Duration::from_millis(240);
 /// The tab and workspace swap: the incoming cards rise and fade in (the design's `swap`).
 /// The menu, palette and dropdown lens follows the pointer in 150 ms (the design's `mlens`).
 pub(crate) const MENU_LENS: Duration = Duration::from_millis(150);
+/// A new pane grows and fades in over 420 ms on the spring (the design's `born`).
+pub(crate) const BORN: Duration = Duration::from_millis(420);
 pub(crate) const SWAP: Duration = Duration::from_millis(260);
 
 /// Progress of the swap started at `started`, on the ease-out curve: 0 at the start (fully
@@ -126,6 +128,12 @@ impl RectTween {
         std::array::from_fn(|i| self.from[i] + (self.to[i] - self.from[i]) * p)
     }
 
+    /// Move the tween's start back by `by`, as if that much time had already passed (a
+    /// snapshot script's clock step).
+    pub(crate) fn advance(&mut self, by: Duration) {
+        self.started = self.started.checked_sub(by).unwrap_or(self.started);
+    }
+
     /// The target the tween settles on.
     pub(crate) fn target(&self) -> UiRect {
         self.to
@@ -149,6 +157,12 @@ impl RectTween {
             now.saturating_duration_since(self.started).as_secs_f32() / self.duration.as_secs_f32();
         self.curve.at(t)
     }
+}
+
+/// Progress of the born grow started at `started`, on the spring curve.
+pub(crate) fn born_progress(started: Instant, now: Instant) -> f32 {
+    let t = now.saturating_duration_since(started).as_secs_f32() / BORN.as_secs_f32();
+    Curve::SPRING.at(t)
 }
 
 #[cfg(test)]

@@ -616,6 +616,7 @@ impl GpuPainter {
 
     /// Offsets are physical pixel deltas from the regular grid, indexed by
     /// screen row and column. The cursor uses the offset of its cell.
+    #[cfg(test)]
     pub(crate) fn upload_rows_positioned(
         &mut self,
         screen: &Screen,
@@ -1002,6 +1003,7 @@ impl GpuPainter {
         frame.readback(&self.device, &self.queue)?.pixels()
     }
 
+    #[cfg(test)]
     pub(crate) fn render_snapshot(
         &mut self,
         size: (u32, u32),
@@ -1015,6 +1017,24 @@ impl GpuPainter {
         );
         let target = FrameTexture::new(self, size, false);
         self.render(&target.view, size, screen, true)?;
+        Ok(target)
+    }
+
+    /// A snapshot part way through an animation (`animation` carries the progress, the swap
+    /// flag and the popover origin).
+    pub(crate) fn render_snapshot_animated(
+        &mut self,
+        size: (u32, u32),
+        screen: &Screen,
+        animation: FrameAnimation,
+    ) -> Result<FrameTexture, String> {
+        self.upload_rows_with_atlas_retry(
+            screen,
+            &(0..usize::from(self.rows)).collect::<Vec<_>>(),
+            true,
+        );
+        let target = FrameTexture::new(self, size, false);
+        self.render_animated(&target.view, None, screen, true, animation)?;
         Ok(target)
     }
 }

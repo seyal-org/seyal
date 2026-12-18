@@ -338,6 +338,9 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 events_after = events_after.max(last);
                 app.apply_events(batch);
             }
+        } else if let Some(ms) = step["advance_ms"].as_u64() {
+            // A deterministic clock step: every running animation moves `ms` forward at once.
+            app.advance_animations(Duration::from_millis(ms.min(30_000)));
         } else if step["motion"].as_bool() == Some(true) {
             // Lets the sheet animate, so a capture after a wait shows a transition part way.
             app.animations = true;

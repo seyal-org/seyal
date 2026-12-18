@@ -175,6 +175,36 @@ impl Default for UiScene {
 }
 
 impl UiScene {
+    /// How many commands the scene holds, to bound a range for [`UiScene::fade_from`].
+    pub(crate) fn len(&self) -> usize {
+        self.commands.len()
+    }
+
+    /// Scale the opacity of the commands from `start` on by `alpha` (0 to 1): content that
+    /// fades in over a surface already drawn. Layer and transform are untouched.
+    pub(crate) fn fade_from(&mut self, start: usize, alpha: f32) {
+        let fade = |color: &mut UiColor| color[3] = (f32::from(color[3]) * alpha).round() as u8;
+        for command in self.commands.iter_mut().skip(start) {
+            match &mut command.primitive {
+                Primitive::Shape(shape) => {
+                    fade(&mut shape.fill);
+                    fade(&mut shape.border);
+                    fade(&mut shape.highlight);
+                    if let Some(end) = &mut shape.fill_end {
+                        fade(end);
+                    }
+                    for shadow in &mut shape.shadows {
+                        fade(&mut shadow.color);
+                    }
+                    if let Some(radial) = &mut shape.radial {
+                        radial.stops.iter_mut().for_each(fade);
+                    }
+                }
+                Primitive::Text(text) => fade(&mut text.color),
+            }
+        }
+    }
+
     /// Replace the rect of every selection lens with what `f` returns for its kind and rect.
     /// Only the rect changes, so the lens keeps its place in the draw order.
     pub(crate) fn map_lenses(&mut self, mut f: impl FnMut(LensKind, UiRect) -> UiRect) {
@@ -1062,7 +1092,7 @@ struct Out {
     // Static content entering with the tab swap fades in with the swap progress (see the cell
     // shader's `swap_fade`); every other frame it is opaque.
     let moving = any(i.pane_transform != vec4<f32>(0, 0, 1, 1));
-    let swap_fade = select(1.0, view.timeline.x, view.size.z > 0.5 && moving);
+    let swap_fade = select(1.0, clamp(view.timeline.x, 0.0, 1.0), view.size.z > 0.5 && moving);
     o.opacity = select(swap_fade, overlay_opacity, i.layer != 0u);
     return o;
 }

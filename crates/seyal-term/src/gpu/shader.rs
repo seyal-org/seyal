@@ -24,7 +24,7 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f3
 // in with the swap progress; everything else (and every frame without a swap) stays opaque.
 fn swap_fade(transform: vec4<f32>, enabled: f32, progress: f32) -> f32 {
   let moving = any(transform != vec4(0.0, 0.0, 1.0, 1.0));
-  return select(1.0, progress, enabled > 0.5 && moving);
+  return select(1.0, clamp(progress, 0.0, 1.0), enabled > 0.5 && moving);
 }
 @vertex fn vs_main(i: In, @builtin(vertex_index) vi: u32) -> Out {
   let points = array<vec2<f32>, 6>(vec2(0.0,0.0),vec2(1.0,0.0),vec2(1.0,1.0),vec2(0.0,0.0),vec2(1.0,1.0),vec2(0.0,1.0));

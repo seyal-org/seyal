@@ -521,6 +521,8 @@ struct App {
     overflow_wheel: f32,
     /// When the last tab switch started its rise-into-place (see `pane_transform`).
     tab_swap: Option<Instant>,
+    /// Panes that just appeared in the tab shown, and when (`born`: scale in and fade in).
+    born: Option<(Instant, Vec<String>)>,
     font_fallback: String,
     font_italic: bool,
     font_ligatures: bool,
@@ -648,6 +650,10 @@ struct App {
     needs_since: std::cell::RefCell<HashMap<String, (Instant, bool)>>,
     /// The drawn rects of the sidebar and the right panel while their widths ease.
     left_panel_tween: Option<motion::RectTween>,
+    /// The sidebar's last drawn mode (full list or rail) and when it last changed, for the
+    /// content fade.
+    sidebar_rail: Option<bool>,
+    sidebar_mode_at: Option<Instant>,
     /// Selection lenses (title-bar tab, segment, menu row) gliding to their rows.
     lens_glides: HashMap<(LensKind, usize), motion::RectTween>,
     /// Where the popover layer scales from, in device pixels.
@@ -819,6 +825,7 @@ impl App {
             overflow_first: 0,
             overflow_wheel: 0.0,
             tab_swap: None,
+            born: None,
             font_fallback: String::new(),
             font_italic: false,
             font_ligatures: false,
@@ -915,6 +922,8 @@ impl App {
             toast_was_animating: false,
             needs_since: std::cell::RefCell::new(HashMap::new()),
             left_panel_tween: None,
+            sidebar_rail: None,
+            sidebar_mode_at: None,
             lens_glides: HashMap::new(),
             popover_origin: [0.0; 2],
             right_panel_tween: None,
@@ -1127,6 +1136,21 @@ impl App {
                     .then(Instant::now);
             if self.tab_swap.is_some() {
                 self.transition = self.tab_swap.map(|started| (started, HashMap::new()));
+            } else if !previous_tab.is_empty()
+                && previous_tab == self.tab
+                && self.motion_allowed()
+                && old.keys().all(|id| self.views.iter().any(|v| v.pane == *id))
+            {
+                // Panes appeared in the tab being looked at: they grow in (the design's `born`).
+                let now = Instant::now();
+                let born: Vec<String> = self
+                    .views
+                    .iter()
+                    .filter(|v| !old.contains_key(&v.pane))
+                    .map(|v| v.pane.clone())
+                    .collect();
+                self.born = Some((now, born));
+                self.transition = Some((now, HashMap::new()));
             }
         } else if self.motion_allowed()
             && self.resize_drag.is_none()

@@ -27,20 +27,36 @@ impl App {
         self.tab_swap.is_some()
             && self.transition.as_ref().map(|(started, _)| *started) == self.tab_swap
     }
-    /// How long the running pane transition lasts: the swap for a tab switch, else `fast`.
+    /// The panes born in the running transition (empty unless one is running).
+    fn born_panes(&self) -> &[String] {
+        match (&self.born, &self.transition) {
+            (Some((at, panes)), Some((started, _))) if at == started => panes,
+            _ => &[],
+        }
+    }
+    /// True while content fades in with the pane transform: a swapped-to tab or a born pane.
+    pub(super) fn fading_in(&self) -> bool {
+        self.entering_tab() || !self.born_panes().is_empty()
+    }
+    /// How long the running pane transition lasts: the swap for a tab switch, the born grow
+    /// for a new pane, else `fast`.
     pub(super) fn pane_duration(&self) -> Duration {
         if self.entering_tab() {
             motion::SWAP
+        } else if !self.born_panes().is_empty() {
+            motion::BORN
         } else {
             motion::FAST
         }
     }
     pub(super) fn pane_progress(&self, now: Instant) -> f32 {
-        let entering = self.entering_tab();
+        let (entering, born) = (self.entering_tab(), !self.born_panes().is_empty());
         let duration = self.pane_duration();
         self.transition.as_ref().map_or(1.0, |(started, _)| {
             if entering {
                 motion::swap_progress(*started, now)
+            } else if born {
+                motion::born_progress(*started, now)
             } else {
                 animation_progress(*started, now, duration)
             }
@@ -57,12 +73,18 @@ impl App {
     }
     pub(super) fn pane_transform(&self, view: &PaneView, pane: &PaneGeometry) -> [f32; 5] {
         let entering_tab = self.entering_tab();
+        let born = self.born_panes().contains(&view.pane);
         self.transition
             .as_ref()
             .and_then(|(_, old)| old.get(&view.pane))
             .map_or_else(
                 || {
-                    if entering_tab {
+                    if born {
+                        // A new pane grows from 97% of its size about its centre.
+                        let [x, y, w, h] = pane.card;
+                        let from = [x + w * 0.015, y + h * 0.015, w * 0.97, h * 0.97];
+                        rect_transform(pane.card, from, self.scale, self.scale)
+                    } else if entering_tab {
                         // A tab just switched to: its cards rise into place from a few points
                         // below, on the pane transform the GPU interpolates.
                         let mut from = pane.card;
@@ -504,6 +526,7 @@ impl App {
                 tween.retarget(target, now, motion::MID, motion::Curve::SPRING, lens_motion);
                 Some(tween.at(now))
             };
+            let start = chrome.len();
             panels::draw_sidebar_with(
                 &mut chrome,
                 rect,
@@ -513,6 +536,22 @@ impl App {
                 &self.appearance,
                 Some(&mut glide),
             );
+            // Changing between the full list and the rail fades the new content in over the
+            // sidebar's surface (the first command), while the width eases.
+            if self.sidebar_rail != Some(self.panels.rail) {
+                if self.sidebar_rail.is_some() && motion_ok {
+                    self.sidebar_mode_at = Some(now);
+                }
+                self.sidebar_rail = Some(self.panels.rail);
+            }
+            if let Some(at) = self.sidebar_mode_at {
+                let t = now.saturating_duration_since(at).as_secs_f32() / motion::FAST.as_secs_f32();
+                if t >= 1.0 {
+                    self.sidebar_mode_at = None;
+                } else {
+                    chrome.fade_from(start + 1, motion::Curve::EASE_OUT.at(t));
+                }
+            }
         }
         if let Some(rect) = right {
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
@@ -928,12 +967,27 @@ impl App {
         painter.set_underlay(&self.underlay, self.scale);
         painter.set_ui(&self.chrome, self.scale);
         painter.set_images(&self.images);
-        painter.upload_rows_positioned(
+        painter.upload_rows_positioned_animated(
             screen,
             &(0..screen.rows.len()).collect::<Vec<_>>(),
             &self.cell_offsets,
+            &self.cell_transforms,
         );
-        painter.render_snapshot(self.viewport_size, screen)
+        let now = Instant::now();
+        let (popover_progress, popover_opening) = self.popover_progress(now);
+        painter.render_snapshot_animated(
+            self.viewport_size,
+            screen,
+            FrameAnimation {
+                cursor_transform: self.cursor_transform,
+                pane_progress: self.pane_progress(now),
+                popover_progress,
+                popover_opening,
+                swap_fade: self.fading_in(),
+                popover_origin: self.popover_origin,
+                clock: 0.0,
+            },
+        )
     }
     /// A frame whose approval text the renderer had to cut did not show the request in full:
     /// forget it, so it cannot be answered from that frame (the refusal text explains where to
@@ -950,7 +1004,7 @@ impl App {
         let pane_progress = self.pane_progress(now);
         let (popover_progress, popover_opening) = self.popover_progress(now);
         let clock = self.signal_clock();
-        let swap_fade = self.entering_tab();
+        let swap_fade = self.fading_in();
         let popover_origin = self.popover_origin;
         let mut clipped = false;
         if let (Some(w), Some(g), Some(s)) = (&self.window, &mut self.gpu, &self.screen) {
@@ -1128,6 +1182,46 @@ impl App {
             .any(|t| t.deadline(now).is_some())
     }
 
+    /// Step every running animation forward by `by` without waiting (a snapshot script's
+    /// `advance_ms`): each start moves back in time, so a capture shows the animation part way
+    /// and the same script always shows the same frame.
+    pub(super) fn advance_animations(&mut self, by: Duration) {
+        let back = |at: &mut Instant| *at = at.checked_sub(by).unwrap_or(*at);
+        if let Some((at, _)) = &mut self.transition {
+            back(at);
+        }
+        if let Some(at) = &mut self.tab_swap {
+            back(at);
+        }
+        if let Some((at, _)) = &mut self.born {
+            back(at);
+        }
+        if let Some((at, _)) = &mut self.popover_transition {
+            back(at);
+        }
+        if let Some(toast) = &mut self.undo_toast {
+            back(&mut toast.started);
+            toast.dismissed.iter_mut().for_each(back);
+        }
+        if let Some(at) = &mut self.sidebar_mode_at {
+            back(at);
+        }
+        for tween in self
+            .lens_glides
+            .values_mut()
+            .chain(self.sidebar_lens.iter_mut())
+            .chain(self.left_panel_tween.iter_mut())
+            .chain(self.right_panel_tween.iter_mut())
+            .chain(self.focus_ring.iter_mut().map(|(_, ring)| ring))
+        {
+            tween.advance(by);
+        }
+        for (since, _) in self.needs_since.get_mut().values_mut() {
+            back(since);
+        }
+        self.force_dirty = true;
+    }
+
     /// Glide every selection lens (title-bar tab, segment, menu row) from where it was drawn
     /// last frame to where this frame's layout puts it. A lens not drawn last frame appears at
     /// rest, and without motion every lens is at its target.
@@ -1189,7 +1283,9 @@ impl App {
 
     /// True while a panel width or a selection lens is still gliding.
     pub(super) fn sidebar_lens_moving(&self, now: Instant) -> bool {
-        self.lens_glides
+        self.sidebar_mode_at
+            .is_some_and(|at| now.saturating_duration_since(at) < motion::FAST)
+            || self.lens_glides
             .values()
             .any(|tween| tween.deadline(now).is_some())
             || self.panel_widths_moving(now)
