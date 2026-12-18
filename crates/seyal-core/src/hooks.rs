@@ -465,6 +465,16 @@ struct A {
     confirm: bool,
 }
 
+/// What `hooks.install` says when no command-line client can be resolved: the hooks it writes run
+/// `$SEYAL_CLI`, so without one they do nothing and the agent's state is only what its screen
+/// shows.
+pub(crate) const NO_CLI_WARNING: &str = "no seyalctl was found next to this program and SEYAL_CLI is not set, so the installed hooks cannot report anything yet; install seyalctl (it ships with the app) or set SEYAL_CLI to its path";
+
+/// The warning an install carries: hooks that cannot find a CLI report nothing.
+fn install_warning(install: bool, cli: Option<&str>) -> Option<&'static str> {
+    (install && cli.is_none()).then_some(NO_CLI_WARNING)
+}
+
 fn home() -> Result<PathBuf, ErrorBody> {
     std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -560,7 +570,12 @@ impl Runtime {
             .get("agent.hook_post_tool")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        run(&home()?, &a, m == "hooks.install", post_tool)
+        let install = m == "hooks.install";
+        let mut result = run(&home()?, &a, install, post_tool)?;
+        if let Some(warning) = install_warning(install, crate::pane_env::cli_path().as_deref()) {
+            result["warning"] = json!(warning);
+        }
+        Ok(result)
     }
 }
 
@@ -594,6 +609,14 @@ mod tests {
 
     fn map(agent: &str, event: &str, payload: Value) -> Option<(State, Option<Value>)> {
         map_event(agent, event, &payload).map(|m| (m.state, m.wait))
+    }
+
+    #[test]
+    fn an_install_with_no_cli_to_run_warns_and_one_with_a_cli_does_not() {
+        assert_eq!(install_warning(true, None), Some(NO_CLI_WARNING));
+        assert_eq!(install_warning(true, Some("/app/seyalctl")), None);
+        assert_eq!(install_warning(false, None), None, "removing needs none");
+        assert!(NO_CLI_WARNING.contains("seyalctl") && NO_CLI_WARNING.contains("SEYAL_CLI"));
     }
 
     #[test]

@@ -129,6 +129,36 @@ fn session_scroll_validates_its_motion_and_attention_jump_reports_none() {
 }
 
 #[test]
+fn attention_jump_reaches_a_pane_with_a_pending_request_and_no_blocked_agent() {
+    let rt = Runtime::new();
+    let (_, a, b) = two_panes(&rt);
+    // The request remembers the pane that had focus when it was asked: b.
+    rt.call("pane.focus", json!({"pane": b})).unwrap();
+    let id = rt
+        .call(
+            "request.create",
+            json!({"kind": "approve", "title": "Run it?"}),
+        )
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    rt.call("pane.focus", json!({"pane": a})).unwrap();
+    let jumped = rt.call("attention.jump", json!({})).unwrap();
+    assert_eq!(
+        (jumped["jumped"].clone(), jumped["pane"].clone()),
+        (json!(true), json!(b))
+    );
+    // Once answered nothing waits again.
+    rt.call("request.cancel", json!({"id": id})).unwrap();
+    rt.call("pane.focus", json!({"pane": a})).unwrap();
+    assert_eq!(
+        rt.call("attention.jump", json!({})).unwrap()["jumped"],
+        false
+    );
+}
+
+#[test]
 fn link_at_finds_urls_osc8_and_existing_files_and_refuses_other_schemes() {
     let rt = Runtime::new();
     let script = "printf 'see https://example.test/a, and /tmp ok\\n'; \

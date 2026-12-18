@@ -57,7 +57,7 @@ pub(crate) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "attention.jump",
-        description: "Focus the pane of the next agent that is blocked and wants a person (after the focused one); jumped is false when none does",
+        description: "Focus the pane of the next agent that is blocked, or of the next pane with a pending request for a person (after the focused one); jumped is false when none waits",
         scope: "control",
         params: "{}",
     },
@@ -122,16 +122,31 @@ fn scroll_of(a: &Scrolling) -> Result<Scroll, ErrorBody> {
     }
 }
 
-/// The agent after `current` (by pane) among those that are blocked, wrapping round.
-pub(crate) fn next_blocked<'a>(
-    agents: &'a [Value],
-    current_pane: Option<&str>,
-) -> Option<&'a Value> {
-    let blocked: Vec<&Value> = agents.iter().filter(|a| a["state"] == "blocked").collect();
-    let at = current_pane.and_then(|p| blocked.iter().position(|a| a["pane"] == p));
-    blocked
-        .get(at.map_or(0, |i| (i + 1) % blocked.len()))
-        .copied()
+/// What waits for a person, in order: blocked agents, then panes with a pending request that no
+/// listed agent already covers. Each entry names its `pane` and, for an agent, its `agent`.
+pub(crate) fn waiting_targets(agents: &[Value], requests: &[Value]) -> Vec<Value> {
+    let mut out: Vec<Value> = agents
+        .iter()
+        .filter(|a| a["state"] == "blocked" && a["pane"].is_string())
+        .map(|a| json!({"agent": a["agent"], "pane": a["pane"]}))
+        .collect();
+    for r in requests.iter().filter(|r| r["status"] == "pending") {
+        let pane = r["review"]["asked_by"]["pane"]
+            .as_str()
+            .or_else(|| r["return_pane"].as_str());
+        if let Some(pane) = pane
+            && !out.iter().any(|t| t["pane"] == pane)
+        {
+            out.push(json!({"agent": r["agent"], "pane": pane, "request": r["id"]}));
+        }
+    }
+    out
+}
+
+/// The target after `current_pane`, wrapping round.
+pub(crate) fn next_target<'a>(targets: &'a [Value], current_pane: Option<&str>) -> Option<&'a Value> {
+    let at = current_pane.and_then(|p| targets.iter().position(|a| a["pane"] == p));
+    targets.get(at.map_or(0, |i| (i + 1) % targets.len()))
 }
 
 const MAX_LINK_CELLS: u16 = 512;
@@ -288,13 +303,22 @@ impl Runtime {
                     .as_array()
                     .cloned()
                     .unwrap_or_default();
+                let requests = self
+                    .call("request.list", json!({"status": "pending"}))
+                    .ok()
+                    .and_then(|v| v.as_array().cloned().or_else(|| v["items"].as_array().cloned()))
+                    .unwrap_or_default();
+                let targets = waiting_targets(&agents, &requests);
                 let focused = self.model.locked().focused_pane();
-                let Some(agent) = next_blocked(&agents, focused.as_deref()) else {
+                let Some(target) = next_target(&targets, focused.as_deref()) else {
                     return Ok(json!({"jumped": false}));
                 };
-                let name = agent["agent"].clone();
-                self.call("agent.focus", json!({"agent": name}))?;
-                Ok(json!({"jumped": true, "agent": name, "pane": agent["pane"]}))
+                if let Some(name) = target["agent"].as_str() {
+                    self.call("agent.focus", json!({"agent": name}))?;
+                } else {
+                    self.call("pane.focus", json!({"pane": target["pane"]}))?;
+                }
+                Ok(json!({"jumped": true, "agent": target["agent"], "pane": target["pane"]}))
             }
             other => Err(err("unknown_method", format!("no action {other}"))),
         }
@@ -379,16 +403,26 @@ mod tests {
     }
 
     #[test]
-    fn jump_goes_to_the_next_blocked_agent_and_wraps() {
+    fn jump_goes_to_the_next_waiting_pane_and_wraps() {
         let agents = vec![
             json!({"agent":"a","pane":"p1","state":"blocked"}),
             json!({"agent":"b","pane":"p2","state":"working"}),
             json!({"agent":"c","pane":"p3","state":"blocked"}),
         ];
-        assert_eq!(next_blocked(&agents, None).unwrap()["agent"], "a");
-        assert_eq!(next_blocked(&agents, Some("p1")).unwrap()["agent"], "c");
-        assert_eq!(next_blocked(&agents, Some("p3")).unwrap()["agent"], "a");
-        assert_eq!(next_blocked(&agents, Some("p2")).unwrap()["agent"], "a");
-        assert!(next_blocked(&agents[1..2], None).is_none());
+        let requests = vec![
+            json!({"id":"r1","status":"pending","agent":"a","return_pane":"p1"}),
+            json!({"id":"r2","status":"pending","agent":null,"return_pane":"p4"}),
+            json!({"id":"r3","status":"answered","agent":null,"return_pane":"p5"}),
+            json!({"id":"r4","status":"pending","review":{"asked_by":{"pane":"p6"}},"return_pane":"p7"}),
+        ];
+        let t = waiting_targets(&agents, &requests);
+        let panes: Vec<_> = t.iter().map(|x| x["pane"].as_str().unwrap()).collect();
+        assert_eq!(panes, ["p1", "p3", "p4", "p6"], "an agent's own request adds nothing");
+        assert_eq!(next_target(&t, None).unwrap()["agent"], "a");
+        assert_eq!(next_target(&t, Some("p1")).unwrap()["agent"], "c");
+        assert_eq!(next_target(&t, Some("p3")).unwrap()["request"], "r2");
+        assert_eq!(next_target(&t, Some("p6")).unwrap()["pane"], "p1");
+        assert_eq!(next_target(&t, Some("p2")).unwrap()["pane"], "p1");
+        assert!(next_target(&waiting_targets(&agents[1..2], &[]), None).is_none());
     }
 }

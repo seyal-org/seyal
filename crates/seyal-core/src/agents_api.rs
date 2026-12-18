@@ -110,6 +110,18 @@ fn report_in_force(
     }
 }
 
+/// How long observed work must last for its end to count as a finished turn.
+const REAL_TURN: Duration = Duration::from_secs(3);
+
+/// Whether a change from `before` to `now_state` is the end of a real turn: work that went
+/// idle, after the agent reported it (a Stop hook) or after observed work lasting a few seconds.
+/// News only: the agent's state is not changed by it.
+pub(crate) fn turn_ended(before: State, now_state: State, source: Source, worked: Duration) -> bool {
+    before == State::Working
+        && now_state == State::Idle
+        && (source == Source::Reported || worked >= REAL_TURN)
+}
+
 impl Runtime {
     /// How long reports last now: the report TTL and the ceiling for a pending approval.
     pub(crate) fn report_limits(&self) -> Limits {
@@ -226,10 +238,17 @@ impl Runtime {
         let mut a = self.agents.locked();
         let mut since = Duration::ZERO;
         let mut changed = false;
+        let mut turn_finished = false;
         if let Some(ag) = a.get_mut(name)
             && ag.session == sid
         {
             if ag.last_state != st {
+                turn_finished = turn_ended(
+                    ag.last_state,
+                    st,
+                    src,
+                    now.saturating_duration_since(ag.state_since),
+                );
                 ag.state_since = now;
             }
             if ag.last_state != st || ag.last_wait != kind {
@@ -245,7 +264,7 @@ impl Runtime {
         if changed {
             self.emit(
                 "agent.state",
-                json!({"agent": name, "state": st, "wait": wait}),
+                json!({"agent": name, "state": st, "wait": wait, "turn_finished": turn_finished}),
             );
         }
         Ok((st, src, text, sid, wait, ended))

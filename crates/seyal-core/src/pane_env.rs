@@ -34,7 +34,7 @@ pub(crate) enum PaneRef<'a> {
 
 /// Absolute path of the command-line client: `SEYAL_CLI` when the daemon was started with one
 /// (the app that embeds the runtime sets it), else a `seyalctl` next to this program.
-fn cli_path() -> Option<String> {
+pub(crate) fn cli_path() -> Option<String> {
     let given = std::env::var_os("SEYAL_CLI").map(std::path::PathBuf::from);
     if let Some(p) = given.filter(|p| p.is_absolute() && p.is_file()) {
         return p.to_str().map(String::from);

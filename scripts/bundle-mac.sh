@@ -1,6 +1,8 @@
 #!/bin/sh
 # Builds target/Seyal.app (ad-hoc signed, unnotarized) from a release build of seyal-term.
 # seyal-term is the whole product: the window, the runtime, the CLI (--ctl) and MCP (--mcp).
+# seyalctl ships beside it: agent hooks run it (`$SEYAL_CLI agent report`) and the panes' SEYAL_CLI
+# points at the one next to the app binary.
 # Run through crates/seyal-core/scripts/with-zig.sh (the Makefile does).
 set -eu
 cd "$(dirname "$0")/.."
@@ -12,10 +14,11 @@ ver=${SEYAL_BUNDLE_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' crates/seyal-t
 case "${SEYAL_BUNDLE_VERSION:-}" in
     [0-9][0-9][0-9][0-9].[0-9][0-9].[0-9][0-9]) export SEYAL_RELEASE="$SEYAL_BUNDLE_VERSION" ;;
 esac
-cargo build --release --locked -p seyal-term
+cargo build --release --locked -p seyal-term -p seyal-core --bin seyal-term --bin seyalctl
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/seyal-term "$app/Contents/MacOS/seyal-term"
+cp target/release/seyalctl "$app/Contents/MacOS/seyalctl"
 cp LICENSE "$app/Contents/Resources/LICENSE"
 
 # Icon: drawn by scripts/make-icon.py, then iconutil.
