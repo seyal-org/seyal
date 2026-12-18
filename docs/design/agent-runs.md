@@ -185,3 +185,6 @@ Reducer: property tests that any interleaving of sources yields the precedence r
 source_seq rejected; a report with another run's `SEYAL_RUN` refused. Monitoring: stall raised and
 cleared; inbox lists ACP and screen blocks; `run.updated` coalesced. Export: JSON matches a schema,
 Markdown golden file, redaction applied, nothing outside the stored events appears.
+
+## Ownership and replay clarification
+ADR-0007/0008 govern: stable run identity is distinct from provider session ID, connection and turn epoch; native subagent rows belong to the owning harness and are not independent Core processes. Record child session ancestry and current capability/event source, never infer grants from identity. Live conversation chunks are bounded and sanitized, persisted only according to existing prompt/reply policy; archived partial content visibly truncated. Deduplicate replayed history and never re-execute effects; fork ancestry must not count copied usage twice. Report unavailable cost/usage as unknown, never zero. Native provider fork and fresh selected-context handoff are distinct; neither inherits credentials or approval grants.

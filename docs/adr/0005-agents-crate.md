@@ -55,3 +55,6 @@ No dependency on seyal-core, PTY, GPU or async runtime. A test asserts the depen
 - Core's agent modules shrink to action handlers that call the crate and perform effects.
 - Moving code happens in a no-behaviour-change step first (task `docs/tasks/agents-crate.md`).
 - Revisit only if a second consumer needs a different effect layer (e.g. a remote host agent).
+
+## Delivery boundary (18 December 2026)
+The accepted pure-domain boundary is the target after the Foundation gate. #388 owns only the existing PTY integration/lifecycle correction, with modules as the default and no prerequisite crate extraction. #86 records evidence and an independent architecture review of any physical extraction before the post-Foundation A1 work changes manifests/dependency checks. If evidence does not justify extraction, keep the same pure boundary as modules and revise this ADR explicitly. No separate service, additional agent-kind crates, or new Foundation work. #265–267 and #286 retain their full acceptance; reuse and credit the narrow slice delivered by #388.

@@ -59,3 +59,8 @@ interrupts and permission cancellations.
   reference product's rule files are not copied.
 - Profiles are untrusted input: bounded sizes, validated regexes, no shell interpolation of fields,
   config paths confined to the user's home/config dirs, approve scope + confirm for writes.
+
+## Capability and configuration boundaries (18 December 2026)
+The catalog must distinguish declared, runtime-advertised, version-qualified, unsupported and unknown capabilities. Detection, display name and an agent's self-reported identity never confer permissions. Launch, workflow, restore, MCP and UI use one validated catalog. ACP and PTY capabilities are independently qualified; an unknown program remains a normal terminal. #388 brings forward only the existing PTY correction, not new adapters, ACP or expanded UI.
+
+Native provider login remains the default; model selection and inference belong to the harness. Post-Foundation #93/#265 may evaluate named launch configurations for a harness's existing model/endpoint and credential references (not a second agent registry). No secrets in profile/export, argv, events, prompts or task artifacts; resolve narrowly for the qualified executable at launch using existing secret mechanisms and explicit consent. No implicit provider/account substitution or blanket environment inheritance. Remote inference is not remote execution; prefer HTTPS or explicit loopback SSH forwarding, reject URL credentials and insecure non-loopback endpoints in Seyal-managed config. Native external harness configuration is still usable. A first-class endpoint picker or integration is optional and requires demand and a capability/security proof, not a Foundation dependency; no inference engine or model router.
