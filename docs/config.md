@@ -104,7 +104,7 @@ take precedence over generated ones. Cursor colours that depend on the cell and 
 outside the terminal colour import. [Ghostty colour option reference](https://ghostty.org/docs/config/reference#palette)
 
 **Appearance** is independent of the terminal palette. Set `ui.appearance` to `system`, `light` or `dark`.
-`ui.light_palette` selects Light or Sand. `ui.dark_palette` selects Graphite or Aurora. Use `ui.accent`,
+The window finish is `ui.light_palette` (`light`, shown as Porcelain, or `sand`) and `ui.dark_palette` (`graphite` or `aurora`); Settings > Themes > Finish shows a swatch for each. Use `ui.accent`,
 `ui.workspace_colors` and the `ui.status_*` keys to override the supplied colours.
 Right-click a workspace and choose **Change Color…** to set an individual workspace swatch.
 See [workspace navigation](panels.md) for labels, status colours and rename shortcuts.
@@ -115,8 +115,9 @@ Use `ui.show_pane_cwd`, `ui.show_process`,
 `ui.show_pane_status` and `ui.show_process_icon` for directory, foreground executable, agent status,
 and the process tile.
 The command palette has **Pane Signals: Quiet**, **Full** and **Classic**. `ui.pane_signals` is `quiet`
-(default), `full` or `classic`. Quiet marks a pane that needs you or failed with a state-coloured edge and
-header tint, and a static top line while an agent works. Classic shows only the header status. Full adds a
+(default), `full` or `classic`. Quiet marks a pane that needs you or failed with a state-coloured edge
+(the header takes no tint), and a thin static top line on an unfocused pane while an agent works; the focused pane
+shows its accent focus ring instead. Classic shows only the header status. Full adds a
 soft ring just inside the edge of those panes. While the window is visible and focused, the halo of a pane that needs you
 pulses and a light moves along a working pane's top line. The motion runs on the GPU at about 30 frames a
 second, for at most four panes at once (others show the same marks standing still), and draws no frames when

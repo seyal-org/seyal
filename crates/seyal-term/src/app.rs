@@ -1382,7 +1382,13 @@ impl App {
         self.notices.push_attention(
             notices::Who {
                 agent: name.to_owned(),
-                program: agent["kind"].as_str().unwrap_or("").to_owned(),
+                // The tile its sidebar row shows (its pane's), else its kind.
+                program: agent["pane"]
+                    .as_str()
+                    .and_then(|pane| self.panels.pane_tile(pane))
+                    .or_else(|| agent["kind"].as_str())
+                    .unwrap_or("")
+                    .to_owned(),
                 workspace: text_safe::clean(&ws),
                 tab: text_safe::clean(agent["tab"]["name"].as_str().unwrap_or("")),
                 news,

@@ -1,8 +1,9 @@
 //! Drawing of the "Close Seyal?" dialog (see `quit.rs` for what it says and how it is operated).
 
-use super::{CLEAR, Colors, column, inset, shape, text};
+use super::{CLEAR, Colors, button, column, inset, shape, text};
 use crate::app::App;
 use crate::app::gpu::{UiColor, UiRect, UiScene};
+use crate::app::kit::{ButtonKind, CapSurface, focus_ring, keycap, keycap_width};
 use crate::app::quit::{Dialog, Focus, Layout, Row, Tone};
 
 struct Palette {
@@ -14,28 +15,22 @@ struct Palette {
 fn palette(colors: &Colors) -> Palette {
     if colors.surface[0] > 200 {
         Palette {
-            danger: [196, 43, 58, 255],
+            danger: colors.chrome.danger,
             amber: [150, 88, 8, 255],
             amber_tint: [255, 241, 214, 255],
         }
     } else {
         Palette {
-            danger: [236, 108, 118, 255],
+            danger: colors.chrome.danger,
             amber: [236, 178, 84, 255],
             amber_tint: [56, 43, 24, 255],
         }
     }
 }
 
-fn ring(scene: &mut UiScene, rect: UiRect, radius: f32, colors: &Colors) {
-    shape(
-        scene,
-        inset(rect, -3.0, -3.0),
-        CLEAR,
-        colors.blue,
-        radius + 3.0,
-        0.0,
-    );
+/// The keyboard focus ring: the kit's accent ring.
+fn ring(scene: &mut UiScene, rect: UiRect, colors: &Colors) {
+    focus_ring(scene, rect, colors.chrome);
 }
 
 /// A small label in a rounded outline: "Agent", "Working", "Idle", "Needs you".
@@ -177,7 +172,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
     let Some(d) = &app.quit else { return };
     let l = Layout::new(width, height, d);
     let pal = palette(colors);
-    shape(scene, l.panel, colors.surface, colors.border, 15.0, 22.0);
+    super::dialog_surface(scene, l.panel, colors);
     text(scene, l.title, d.title(), colors.primary, 20.0, true);
     text(scene, l.summary, d.summary(), colors.primary, 14.0, false);
 
@@ -240,7 +235,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
     // The two choices: keeping is filled and first, stopping is outlined and red.
     shape(scene, l.keep, colors.blue, CLEAR, 10.0, 0.0);
     if d.focus == Focus::Keep {
-        ring(scene, l.keep, 10.0, colors);
+        ring(scene, l.keep, colors);
     }
     text(
         scene,
@@ -260,7 +255,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
     );
     shape(scene, l.stop, colors.inset, colors.border, 10.0, 0.0);
     if d.focus == Focus::Stop {
-        ring(scene, l.stop, 10.0, colors);
+        ring(scene, l.stop, colors);
     }
     text(
         scene,
@@ -285,67 +280,48 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
             false,
         );
     }
-    // The focused choice shows the key that presses it.
-    let focused = match d.focus {
-        Focus::Keep => Some(l.keep),
-        Focus::Stop => Some(l.stop),
+    // The focused choice shows the key that presses it: a kit keycap.
+    if let Some(r) = match d.focus {
+        Focus::Keep => Some((l.keep, CapSurface::OnPrimary)),
+        Focus::Stop => Some((l.stop, CapSurface::Plain)),
         _ => None,
-    };
-    if let Some(r) = focused {
-        let chip = [r[0] + r[2] - 64.0, r[1] + 12.0, 46.0, 22.0];
-        let ink = if d.focus == Focus::Keep {
-            colors.on_blue_muted
-        } else {
-            colors.muted
-        };
-        shape(scene, chip, CLEAR, ink, 6.0, 0.0);
-        text(
+    } {
+        let (r, surface) = r;
+        keycap(
             scene,
-            [chip[0] + 7.0, chip[1], 40.0, chip[3]],
+            r[0] + r[2] - 18.0 - keycap_width("Enter"),
+            r[1] + 23.0,
             "Enter",
-            ink,
-            11.0,
-            false,
+            surface,
+            colors.chrome,
         );
     }
 
     // Footer: the settings link, Esc and Cancel.
-    if d.focus == Focus::Settings {
-        ring(
-            scene,
-            [l.link[0], l.link[1] + 6.0, 190.0, l.link[3] - 12.0],
-            6.0,
-            colors,
-        );
-    }
-    text(
+    button(
         scene,
-        [l.link[0], l.link[1], l.link[2], l.link[3]],
+        [l.link[0], l.link[1] + 4.0, 190.0, l.link[3] - 8.0],
         "Change this in Settings",
-        colors.blue_text,
-        14.0,
+        ButtonKind::Plain,
+        d.focus == Focus::Settings,
         false,
+        colors,
     );
-    shape(scene, l.cancel, colors.inset, colors.border, 8.0, 0.0);
-    if d.focus == Focus::Cancel {
-        ring(scene, l.cancel, 8.0, colors);
-    }
-    text(
+    button(
         scene,
-        [l.cancel[0] + 24.0, l.cancel[1], l.cancel[2], l.cancel[3]],
+        l.cancel,
         "Cancel",
-        colors.primary,
-        14.0,
-        true,
-    );
-    let esc = [l.cancel[0] - 50.0, l.cancel[1] + 6.0, 38.0, 22.0];
-    shape(scene, esc, CLEAR, colors.border, 6.0, 0.0);
-    text(
-        scene,
-        [esc[0] + 8.0, esc[1], 34.0, esc[3]],
-        "esc",
-        colors.muted,
-        11.0,
+        ButtonKind::Secondary,
+        d.focus == Focus::Cancel,
         false,
+        colors,
+    );
+    keycap(
+        scene,
+        l.cancel[0] - 12.0 - keycap_width("esc"),
+        l.cancel[1] + l.cancel[3] * 0.5,
+        "esc",
+        CapSurface::Plain,
+        colors.chrome,
     );
 }

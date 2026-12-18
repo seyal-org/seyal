@@ -3,8 +3,9 @@
 //! fields do not fit, whole fields scroll so the focused one stays visible.
 
 use super::{
-    CLEAR, Colors, GUTTER, MARGIN, UiColor, UiRect, UiScene, UiText, inset, paint_text, shape, text,
+    CLEAR, Colors, GUTTER, MARGIN, UiRect, UiScene, UiText, inset, paint_text, shape, text,
 };
+use crate::app::kit::ButtonKind;
 use crate::app::{
     App,
     form::{Control, Field, Form},
@@ -19,7 +20,6 @@ const OPTION: f32 = 30.0;
 const NOTE: f32 = 18.0;
 const GAP: f32 = 10.0;
 const GLYPH: f32 = 7.4;
-const ERROR: UiColor = [214, 76, 66, 255];
 
 /// Where one field's parts are.
 pub(super) struct FieldBox {
@@ -238,7 +238,7 @@ fn input_box(
     colors: &Colors,
 ) {
     let border = if field.error.is_some() {
-        ERROR
+        colors.chrome.danger
     } else if focused {
         colors.blue
     } else {
@@ -265,24 +265,14 @@ fn input_box(
 }
 
 fn small_button(scene: &mut UiScene, rect: UiRect, label: &str, focused: bool, colors: &Colors) {
-    shape(
+    super::button(
         scene,
         rect,
-        colors.inset,
-        if focused { colors.blue } else { colors.border },
-        8.0,
-        0.0,
-    );
-    paint_text(
-        scene,
-        UiText {
-            rect,
-            text: label.into(),
-            color: colors.primary,
-            size: 14.0,
-            align_center: true,
-            ..Default::default()
-        },
+        label,
+        ButtonKind::Secondary,
+        focused,
+        false,
+        colors,
     );
 }
 
@@ -291,7 +281,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         return;
     };
     let l = layout(form, width, height);
-    shape(scene, l.panel, colors.surface, colors.border, 14.0, 22.0);
+    super::dialog_surface(scene, l.panel, colors);
     text(
         scene,
         [l.back[0], l.back[1], l.back[2], l.back[3]],
@@ -521,7 +511,14 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
             }
         }
         if let Some(err) = &field.error {
-            text(scene, f.note, err.as_str(), ERROR, 12.0, false);
+            text(
+                scene,
+                f.note,
+                err.as_str(),
+                colors.chrome.danger,
+                12.0,
+                false,
+            );
         } else if let Some(detail) = option_note(field) {
             text(scene, f.note, detail, colors.primary, 12.0, true);
         } else if let Some(help) = &field.help {
@@ -535,7 +532,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
             scene,
             [l.panel[0] + 20.0, l.cancel[1] + 6.0, 300.0, 22.0],
             reason,
-            ERROR,
+            colors.chrome.danger,
             12.0,
             false,
         );
@@ -548,55 +545,23 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         0.0,
         0.0,
     );
-    let cancel_focus = form.focus == form.cancel_stop();
-    let run_focus = form.focus == form.submit_stop();
-    shape(
+    super::button(
         scene,
         l.cancel,
-        CLEAR,
-        if cancel_focus {
-            colors.blue
-        } else {
-            colors.border
-        },
-        8.0,
-        0.0,
+        "Cancel",
+        ButtonKind::Secondary,
+        form.focus == form.cancel_stop(),
+        false,
+        colors,
     );
-    paint_text(
-        scene,
-        UiText {
-            rect: l.cancel,
-            text: "Cancel".into(),
-            color: colors.primary,
-            size: 14.0,
-            align_center: true,
-            ..Default::default()
-        },
-    );
-    let run_fill = if !form.can_run() {
-        colors.border
-    } else {
-        colors.blue
-    };
-    shape(
+    super::button(
         scene,
         l.run,
-        run_fill,
-        if run_focus { colors.primary } else { run_fill },
-        8.0,
-        0.0,
-    );
-    paint_text(
-        scene,
-        UiText {
-            rect: l.run,
-            text: run_label(form),
-            color: colors.on_blue,
-            size: 14.0,
-            weight: true,
-            align_center: true,
-            ..Default::default()
-        },
+        &run_label(form),
+        ButtonKind::Primary,
+        form.focus == form.submit_stop(),
+        !form.can_run(),
+        colors,
     );
 }
 

@@ -985,6 +985,13 @@ impl PanelsState {
             .and_then(|&index| self.rows.get(index))
     }
 
+    /// The tile token of a pane, as its sidebar row resolves it: the retiled token, else the
+    /// foreground program. An agent in the inbox or a toast shows the same glyph and hue.
+    pub(super) fn pane_tile(&self, pane: &str) -> Option<&str> {
+        let row = self.pane_metadata(pane)?;
+        row.tile.as_deref().or(row.process.as_deref())
+    }
+
     pub(super) fn tab_status(&self, tab: &str) -> Option<Status> {
         self.tab_statuses.get(tab).copied()
     }

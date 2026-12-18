@@ -1,6 +1,7 @@
 //! Draws the request card and the paste prompt from their layouts (`request_layout.rs`).
 
 use super::{App, Colors, UiColor, UiScene, UiText, nonempty, paint_text, shape};
+use crate::app::kit::ButtonKind;
 use crate::app::request_card::Risk;
 use crate::app::request_layout::{Item, Laid, Tone};
 
@@ -36,7 +37,7 @@ pub(super) fn color(tone: Tone, colors: &Colors) -> UiColor {
 
 /// Paints a layout. Text is ASCII Seyal laid out to fit, so the renderer must not cut it.
 fn paint(scene: &mut UiScene, laid: &Laid, colors: &Colors) {
-    shape(scene, laid.panel, colors.surface, colors.border, 15.0, 22.0);
+    super::dialog_surface(scene, laid.panel, colors);
     for item in &laid.items {
         match item {
             Item::Box {
@@ -55,6 +56,25 @@ fn paint(scene: &mut UiScene, laid: &Laid, colors: &Colors) {
                     *shadow,
                 );
             }
+            Item::Button {
+                rect,
+                label,
+                primary,
+                focused,
+                enabled,
+            } => super::button(
+                scene,
+                *rect,
+                label,
+                if *primary {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Secondary
+                },
+                *focused,
+                !*enabled,
+                colors,
+            ),
             Item::Text {
                 rect,
                 text,

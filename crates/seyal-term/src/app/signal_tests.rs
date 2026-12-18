@@ -66,11 +66,11 @@ fn working_header_stays_calm(signals: appearance::PaneSignals) {
     };
     app.focused = "p0".into();
     let header = app.geometry().pane(view.rect).header;
-    let draw = |status| {
+    let draw = |app: &App, status| {
         let mut scene = gpu::UiScene::default();
         chrome::header(
             &mut scene,
-            &app,
+            app,
             &view,
             header,
             chrome::HeaderText {
@@ -83,7 +83,7 @@ fn working_header_stays_calm(signals: appearance::PaneSignals) {
         scene
     };
     let [hx, hy, hw, hh] = header;
-    let working = draw(appearance::Status::Working);
+    let working = draw(&app, appearance::Status::Working);
     for shape in working.shapes() {
         assert_eq!(shape.shadow, 0.0, "nothing glows");
         let [x, y, w, h] = shape.rect;
@@ -92,19 +92,38 @@ fn working_header_stays_calm(signals: appearance::PaneSignals) {
             "nothing is drawn outside the header, so there is no halo"
         );
     }
-    // One calm 2 pt line in the working colour, and the header fill stays neutral.
+    // The focused pane hides the working line (the focus ring marks it); an unfocused one shows
+    // one calm 1 pt line in the working colour, inside the corners.
     let blue = colors.status_color(appearance::Status::Working);
-    let lines = working
-        .shapes()
-        .into_iter()
-        .filter(|s| s.rect[3] == 2.0 && s.fill == blue && s.rect[2] > hw * 0.9)
-        .count();
-    assert_eq!(lines, 1);
+    let is_line = |s: &gpu::UiShape| s.rect[3] == 1.0 && s.fill == blue;
     assert_eq!(
-        colors.pane_header_fill(Some(appearance::Status::Working), app.appearance.signals),
-        colors.pane_header
+        working.shapes().into_iter().filter(|s| is_line(s)).count(),
+        0
     );
-    // Only needs-you and failed take the status colour on the edge and header fill.
+    app.focused = "p1".into();
+    let unfocused = draw(&app, appearance::Status::Working);
+    assert_eq!(
+        unfocused
+            .shapes()
+            .into_iter()
+            .filter(|s| is_line(s))
+            .count(),
+        1
+    );
+    // Only needs-you and failed take the status colour on the edge; no header takes a wash.
+    for status in [
+        appearance::Status::AwaitingInput,
+        appearance::Status::Approval,
+        appearance::Status::Failed,
+    ] {
+        assert!(
+            !draw(&app, status)
+                .shapes()
+                .iter()
+                .any(|s| s.rect[2] > hw * 0.9 && s.fill[3] > 0),
+            "{status:?}: the header draws no wash across itself"
+        );
+    }
     let signals = app.appearance.signals;
     for status in [
         appearance::Status::Working,
@@ -114,10 +133,6 @@ fn working_header_stays_calm(signals: appearance::PaneSignals) {
         appearance::Status::Idle,
     ] {
         assert_eq!(colors.pane_edge(Some(status), signals), colors.border);
-        assert_eq!(
-            colors.pane_header_fill(Some(status), signals),
-            colors.pane_header
-        );
     }
     for status in [
         appearance::Status::AwaitingInput,
@@ -125,18 +140,10 @@ fn working_header_stays_calm(signals: appearance::PaneSignals) {
         appearance::Status::Failed,
     ] {
         assert_ne!(colors.pane_edge(Some(status), signals), colors.border);
-        assert_ne!(
-            colors.pane_header_fill(Some(status), signals),
-            colors.pane_header
-        );
     }
-    // Background work does not need the person: no edge or header tint.
+    // Background work does not need the person: no edge tint.
     let background = appearance::Status::Background(Some(2));
     assert_eq!(colors.pane_edge(Some(background), signals), colors.border);
-    assert_eq!(
-        colors.pane_header_fill(Some(background), signals),
-        colors.pane_header
-    );
     assert!(appearance::Status::Approval.needs_you());
     assert!(appearance::Status::AwaitingInput.needs_you());
     assert!(!background.needs_you());

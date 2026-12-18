@@ -493,12 +493,9 @@ pub(in crate::app) fn draw_right(
     scene.shape(UiShape {
         rect,
         fill: colors.surface,
-        border: if state.focus == Some(PanelFocus::Right) {
-            colors.accent
-        } else {
-            colors.border
-        },
-        border_width: Some(colors.metrics.border),
+        // No accent outline around the whole panel: keyboard focus shows on the row.
+        border: colors.border,
+        border_width: Some(colors.metrics.border * 0.5),
         radii: [CARD_RADIUS; 4],
         shadows: tokens::elevation(tokens::Elevation::Card, colors.dark),
         ..UiShape::default()
@@ -708,7 +705,7 @@ fn draw_changes(
         }
     }
     if let Some(r) = ring {
-        kit::focus_ring(scene, r, colors);
+        kit::row_focus_ring(scene, r, colors);
     }
     kit::scroll_affordance(
         scene,
@@ -926,7 +923,7 @@ fn draw_files(
         }
     }
     if let Some(r) = ring {
-        kit::focus_ring(scene, r, colors);
+        kit::row_focus_ring(scene, r, colors);
     }
     kit::scroll_affordance(
         scene,
@@ -1143,7 +1140,7 @@ fn draw_activity(
         }
     }
     if let Some(r) = ring {
-        kit::focus_ring(scene, r, colors);
+        kit::row_focus_ring(scene, r, colors);
     }
     kit::scroll_affordance(
         scene,

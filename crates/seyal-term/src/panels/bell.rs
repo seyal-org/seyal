@@ -110,6 +110,16 @@ fn rank(group: Group) -> u8 {
     }
 }
 
+impl InboxEntry {
+    /// Gives a program-tiled entry the tile token its pane's sidebar row resolves, so an agent
+    /// shows its own glyph and hue. A notice or problem tile is left alone.
+    pub(in crate::app) fn retile(&mut self, token: &str) {
+        if self.tile == Tile::Program {
+            self.program = token.to_owned();
+        }
+    }
+}
+
 /// Groups the bell's source rows (`request`, `notice` and agent rows) into inbox entries, Needs
 /// you first, each group in the order the rows came. `workspaces` names a workspace by id.
 pub(in crate::app) fn entries(

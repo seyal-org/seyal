@@ -17,6 +17,22 @@ enum Stroke {
 }
 use Stroke::{Line, Rect, Ring};
 
+/// A circular arc as short lines (the glyph primitives have no curves): from `from` to `to`
+/// degrees (screen angles: 0 is right, 90 is down), `steps` segments.
+fn arc(cx: f32, cy: f32, r: f32, from: f32, to: f32, steps: usize) -> Vec<Stroke> {
+    let point = |deg: f32| {
+        let t = deg.to_radians();
+        (cx + r * t.cos(), cy + r * t.sin())
+    };
+    (0..steps)
+        .map(|i| {
+            let a = point(from + (to - from) * i as f32 / steps as f32);
+            let b = point(from + (to - from) * (i + 1) as f32 / steps as f32);
+            Line(a.0, a.1, b.0, b.1)
+        })
+        .collect()
+}
+
 const HEX: [Stroke; 6] = [
     Line(8.0, 2.5, 13.0, 5.2),
     Line(13.0, 5.2, 13.0, 10.8),
@@ -58,14 +74,29 @@ pub(crate) const GLYPHS: [&str; 25] = [
 
 fn strokes(name: &str) -> Vec<Stroke> {
     match name {
-        "git" => vec![
-            Ring(5.0, 4.0, 1.5),
-            Ring(5.0, 12.0, 1.5),
-            Ring(11.0, 6.0, 1.5),
-            Line(5.0, 5.5, 5.0, 10.5),
-            Line(11.0, 7.5, 10.0, 9.2),
-            Line(10.0, 9.2, 5.0, 10.6),
-        ],
+        // Three commit nodes and the branch that curves back to the trunk.
+        "git" => {
+            let mut v = vec![
+                Ring(5.0, 4.0, 1.4),
+                Ring(5.0, 12.0, 1.4),
+                Ring(11.0, 6.0, 1.4),
+                Line(5.0, 5.4, 5.0, 10.6),
+            ];
+            // The branch: a curve from the right node down and back to the trunk.
+            let (p0, p1, p2, p3) = ((11.0_f32, 7.4_f32), (11.0, 9.4), (9.0, 10.0), (5.0, 10.6));
+            let mut last = p0;
+            for i in 1..=6 {
+                let t = i as f32 / 6.0;
+                let u = 1.0 - t;
+                let at = |a: f32, b: f32, c: f32, d: f32| {
+                    u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d
+                };
+                let next = (at(p0.0, p1.0, p2.0, p3.0), at(p0.1, p1.1, p2.1, p3.1));
+                v.push(Line(last.0, last.1, next.0, next.1));
+                last = next;
+            }
+            v
+        }
         "build" => {
             let mut v = HEX.to_vec();
             v.extend([
@@ -106,7 +137,19 @@ fn strokes(name: &str) -> Vec<Stroke> {
             Line(3.0, 8.0, 10.0, 8.0),
             Line(3.0, 11.5, 12.0, 11.5),
         ],
-        "folder" => vec![Rect(2.5, 4.0, 11.0, 9.0, 1.6), Line(2.5, 6.5, 13.5, 6.5)],
+        // A folder with a tab: a rounded body, the tab sloping down into the top edge.
+        "folder" => {
+            let mut v = arc(3.5, 5.0, 1.0, 180.0, 270.0, 3);
+            v.extend([Line(3.5, 4.0, 6.5, 4.0), Line(6.5, 4.0, 7.8, 5.4)]);
+            v.push(Line(7.8, 5.4, 12.5, 5.4));
+            v.extend(arc(12.5, 6.4, 1.0, 270.0, 360.0, 3));
+            v.push(Line(13.5, 6.4, 13.5, 11.5));
+            v.extend(arc(12.5, 11.5, 1.0, 0.0, 90.0, 3));
+            v.push(Line(12.5, 12.5, 3.5, 12.5));
+            v.extend(arc(3.5, 11.5, 1.0, 90.0, 180.0, 3));
+            v.push(Line(2.5, 11.5, 2.5, 5.0));
+            v
+        }
         "bench" => vec![
             Line(3.0, 13.0, 3.0, 9.0),
             Line(6.5, 13.0, 6.5, 5.0),
@@ -174,13 +217,20 @@ fn strokes(name: &str) -> Vec<Stroke> {
             Line(5.2, 2.5, 5.2, 4.5),
             Line(8.2, 2.5, 8.2, 4.5),
         ],
+        // A seven-sided helm: the wheel with spokes, as in the cluster tools' mark.
         "k8s" => vec![
-            Ring(8.0, 8.0, 5.0),
-            Ring(8.0, 8.0, 1.2),
-            Line(8.0, 3.0, 8.0, 6.6),
-            Line(8.0, 9.4, 8.0, 13.0),
-            Line(3.0, 8.0, 6.6, 8.0),
-            Line(9.4, 8.0, 13.0, 8.0),
+            Line(8.0, 2.0, 13.0, 4.5),
+            Line(13.0, 4.5, 14.0, 10.0),
+            Line(14.0, 10.0, 10.5, 14.0),
+            Line(10.5, 14.0, 5.5, 14.0),
+            Line(5.5, 14.0, 2.0, 10.0),
+            Line(2.0, 10.0, 3.0, 4.5),
+            Line(3.0, 4.5, 8.0, 2.0),
+            Ring(8.0, 8.3, 1.6),
+            Line(8.0, 4.6, 8.0, 6.7),
+            Line(8.0, 9.9, 8.0, 12.0),
+            Line(4.7, 7.4, 6.5, 7.9),
+            Line(9.5, 8.7, 11.3, 9.2),
         ],
         "editor" => vec![
             Line(3.5, 12.5, 4.5, 9.5),
@@ -201,13 +251,14 @@ fn strokes(name: &str) -> Vec<Stroke> {
             Line(9.0, 12.5, 10.5, 8.5),
             Line(10.5, 8.5, 13.5, 8.5),
         ],
-        "cloud" => vec![
-            Ring(6.2, 7.0, 2.8),
-            Ring(10.0, 8.0, 2.4),
-            Line(4.5, 12.5, 11.5, 12.5),
-            Line(3.4, 9.0, 3.4, 11.4),
-            Line(12.6, 10.0, 12.6, 11.4),
-        ],
+        // A cloud outline: a flat base with a small lobe at each end and a big one over the top.
+        "cloud" => {
+            let mut v = vec![Line(4.5, 12.0, 11.5, 12.0)];
+            v.extend(arc(11.5, 9.2, 2.8, 90.0, -83.9, 6));
+            v.extend(arc(7.95, 7.6, 4.0, -17.3, -174.2, 8));
+            v.extend(arc(4.5, 9.6, 2.4, -101.8, -270.0, 6));
+            v
+        }
         "container" => vec![
             Rect(2.5, 7.5, 3.0, 3.0, 0.6),
             Rect(6.5, 7.5, 3.0, 3.0, 0.6),
