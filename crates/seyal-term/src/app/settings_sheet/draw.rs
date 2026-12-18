@@ -4,18 +4,27 @@
 
 use serde_json::Value;
 
-use super::draw_extra::{draw_popup, draw_signal_preview};
+use std::time::Instant;
+
+use super::Anim;
+use super::draw_extra::draw_popup;
 use super::measure::{tw, wrap};
-use super::model::{Ctl, Item, Row, Setting};
+use super::model::{ConfigAction, Ctl, Item, PageData, Preview, Row, Section};
+use super::rows::{MIN_ROW, PAD_X, RowLayout, consent_box, draw_toggle, grey_button, row_layout};
 use super::{SettingsSheet, Target};
 use crate::app::appearance::ChromeColors;
 use crate::app::gpu::{UiColor, UiRect, UiScene, UiShape, UiText};
 
-pub(super) const NAV_WIDTH: f32 = 230.0;
-const FOOT: f32 = 52.0;
-const PAD_X: f32 = 28.0;
-const SEGMENT_PAD: f32 = 26.0;
-pub(super) const CTL_H: f32 = 32.0;
+pub(super) use super::rows::CTL_H;
+
+pub(super) const NAV_WIDTH: f32 = 244.0;
+/// Below this width the navigator folds into a rail of icons.
+const NARROW: f32 = 760.0;
+const RAIL_WIDTH: f32 = 68.0;
+/// The navigator starts below the window's own buttons (close, minimise, zoom), which sit over
+/// the top-left corner of a window whose content runs under its title bar.
+const NAV_TOP: f32 = 40.0;
+const ROW_ICON: f32 = 24.0;
 
 /// What a screen reader is told a control is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,7 +35,7 @@ pub(in crate::app) enum HitKind {
     Tab,
     Combo,
     TextInput,
-    Spin,
+    Slider,
     /// An entry of an open list.
     Option,
 }
@@ -121,12 +130,6 @@ pub(super) fn caption_color(c: &ChromeColors) -> UiColor {
     readable(c.muted, c.surface, c.text)
 }
 
-/// The "Changed" badge: its fill, and its text on that fill.
-pub(super) fn badge_colors(c: &ChromeColors) -> (UiColor, UiColor) {
-    let fill = mix(c.surface, c.accent, 0.14);
-    (fill, readable(c.accent, fill, c.text))
-}
-
 pub(super) fn mix(a: UiColor, b: UiColor, t: f32) -> UiColor {
     let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     [m(a[0], b[0]), m(a[1], b[1]), m(a[2], b[2]), 255]
@@ -151,9 +154,33 @@ pub(super) struct Out<'a> {
     /// shape that crosses an edge is drawn only inside it, and a control that is not wholly
     /// inside is not reachable.
     pub(super) clip: Option<[f32; 2]>,
+    /// Opacity of everything drawn (a page fading in).
+    pub(super) alpha: f32,
+    pub(super) now: Instant,
+    pub(super) anims: &'a [Anim],
+    pub(super) motion: bool,
+    /// A tooltip for the control under the pointer: where, and what it says.
+    pub(super) tip: Option<(UiRect, String)>,
+    /// Draw focus rings: only while the keyboard drives the window, never after a click.
+    pub(super) rings: bool,
 }
 
 impl Out<'_> {
+    /// A fresh change of a control: where it came from (a number) and how far along (0 to 1,
+    /// eased). None when nothing is moving, or motion is off.
+    pub(super) fn anim(&self, kind: &str, key: &str) -> Option<(f32, f32)> {
+        if !self.motion {
+            return None;
+        }
+        let a = self
+            .anims
+            .iter()
+            .rev()
+            .find(|a| a.kind == kind && a.key == key)?;
+        let t = self.now.saturating_duration_since(a.at).as_secs_f32() / super::ANIM_SECS;
+        (t < 1.0).then(|| (a.from, 1.0 - (1.0 - t).powi(3)))
+    }
+
     /// Not wholly inside the scroll area (so not reachable).
     fn clipped(&self, rect: UiRect) -> bool {
         self.clip
@@ -178,6 +205,7 @@ impl Out<'_> {
             return;
         }
         let radius = radius.min(rect[2].min(rect[3]) * 0.5);
+        let (fill, border) = (self.faded(fill), self.faded(border));
         let Some(scene) = self.scene.as_deref_mut() else {
             return;
         };
@@ -247,6 +275,14 @@ impl Out<'_> {
         }
     }
 
+    fn faded(&self, color: UiColor) -> UiColor {
+        if self.alpha >= 1.0 {
+            color
+        } else {
+            super::rows::fade(color, self.alpha)
+        }
+    }
+
     pub(super) fn text(&mut self, rect: UiRect, s: &str, color: UiColor, size: f32, bold: bool) {
         self.text_aligned(rect, s, color, size, bold, 0);
     }
@@ -268,6 +304,7 @@ impl Out<'_> {
             .clip
             .filter(|_| self.clipped(rect))
             .map(|[t, b]| [rect[0], t, rect[2], b - t]);
+        let color = self.faded(color);
         if let Some(scene) = self.scene.as_deref_mut()
             && rect[2] > 0.0
             && rect[3] > 0.0
@@ -313,7 +350,7 @@ impl Out<'_> {
         if self.clipped(rect) {
             return;
         }
-        if let Target::Select(k) | Target::Swatch(k, _) = &target {
+        if let Target::Select(k) | Target::Swatch(k, _) | Target::ChipAdd(k) = &target {
             self.anchors.push((k.clone(), rect));
         }
         let hit = Hit {
@@ -332,7 +369,7 @@ impl Out<'_> {
             }
             return;
         }
-        if self.focus == target {
+        if self.focus == target && self.rings {
             let ring = [rect[0] - 2.0, rect[1] - 2.0, rect[2] + 4.0, rect[3] + 4.0];
             let accent = self.c.accent;
             self.shape(ring, [0; 4], accent, 8.0, 0.0);
@@ -421,45 +458,6 @@ pub(super) fn status_shape(out: &mut Out, rect: UiRect, key: &str, color: UiColo
     }
 }
 
-fn colors_of(value: &Value, slots: usize) -> Vec<String> {
-    let mut v: Vec<String> = value
-        .as_str()
-        .unwrap_or("")
-        .split(',')
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .collect();
-    v.truncate(slots);
-    v
-}
-
-/// Width of the controls of one member.
-fn control_width(s: &Setting, in_group: bool, fonts_label: &str) -> f32 {
-    match s.ctl {
-        Ctl::Toggle => 44.0,
-        Ctl::Segmented => {
-            s.options
-                .iter()
-                .map(|(_, l)| tw(l, 13.0) + SEGMENT_PAD)
-                .sum::<f32>()
-                + 8.0
-        }
-        Ctl::Select => (s
-            .options
-            .iter()
-            .map(|(_, l)| tw(l, 13.0))
-            .fold(tw(&s.display(&s.value), 13.0), f32::max)
-            + 48.0)
-            .clamp(130.0, 300.0),
-        Ctl::Font => (tw(&format!("Aa  {fonts_label}"), 13.0) + 48.0).clamp(180.0, 260.0),
-        Ctl::Stepper => 150.0,
-        Ctl::Swatch if s.key == "ui.workspace_colors" => 4.0 * 36.0,
-        Ctl::Swatch if in_group => 28.0 + 8.0 + tw(&s.label, 13.0) + 14.0,
-        Ctl::Swatch => 36.0 + 140.0,
-        Ctl::Text | Ctl::ReadOnly => 240.0,
-    }
-}
-
 /// The first item to draw and how many pixels of it are scrolled off, from the sheet's position
 /// (a whole item plus pixels into it), kept inside the content.
 pub(super) fn scroll_position(
@@ -503,143 +501,94 @@ pub(super) fn position_of(heights: &[f32], offset: f32) -> (usize, f32) {
     (0, 0.0)
 }
 
-/// Where one row puts its pieces, relative to the row's top left corner. One computation drives
-/// both the height a row takes and where it draws, so the two cannot disagree.
-struct RowLayout {
-    text_w: f32,
-    title: Vec<String>,
-    help_y: f32,
-    help: Vec<String>,
-    caption: Vec<String>,
-    caption_y: f32,
-    /// Control rectangles, one per member.
-    controls: Vec<UiRect>,
-    status_y: f32,
-    height: f32,
-}
-
-const HELP_LINE: f32 = 17.0;
-const TITLE_LINE: f32 = 20.0;
-const CAPTION_LINE: f32 = 15.0;
-
-fn row_caption(sheet: &SettingsSheet, row: &Row, config_saves: bool) -> String {
-    let members: Vec<&Setting> = row
-        .members
-        .iter()
-        .map(|&m| &sheet.model.settings[m])
+pub(super) fn colors_of(value: &Value, slots: usize) -> Vec<String> {
+    let mut v: Vec<String> = value
+        .as_str()
+        .unwrap_or("")
+        .split(',')
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
         .collect();
-    let saved = saved_to(members[0], config_saves);
-    if sheet.show_names {
-        let names: Vec<String> = members.iter().map(|s| s.file_name()).collect();
-        format!("{} · {saved}", names.join(", "))
-    } else {
-        saved.to_owned()
-    }
+    v.truncate(slots);
+    v
 }
 
-fn row_layout(sheet: &SettingsSheet, row: &Row, width: f32, config_saves: bool) -> RowLayout {
-    let members: Vec<&Setting> = row
-        .members
-        .iter()
-        .map(|&m| &sheet.model.settings[m])
-        .collect();
-    let widths: Vec<f32> = members
-        .iter()
-        .map(|s| control_width(s, members.len() > 1, &sheet.font_label()))
-        .collect();
-    let cw: f32 = widths.iter().map(|w| w + 10.0).sum();
-    // Controls beside the text when the text keeps a readable column, else under it.
-    // The status line ("Default", "Changed" and "Reset") sits under the controls and needs room.
-    let side = cw.max(130.0);
-    let inline = width - side - 32.0 >= 200.0;
-    let text_w = if inline { width - side - 32.0 } else { width };
-    let title = wrap(&row.title, 15.0, text_w, 2);
-    let help_y = 33.0 + (title.len() as f32 - 1.0) * TITLE_LINE;
-    let help = wrap(&row.help, 13.0, text_w, 8);
-    let caption = wrap(
-        &row_caption(sheet, row, config_saves),
-        11.5,
-        text_w,
-        usize::MAX,
-    );
-    let caption_y = help_y + help.len() as f32 * HELP_LINE + 1.0;
-    let text_h = caption_y + caption.len() as f32 * CAPTION_LINE + 8.0;
-    let mut controls = Vec::new();
-    let (status_y, body);
-    if inline {
-        let mut cx = width - cw + 10.0;
-        for w in &widths {
-            controls.push([cx, 12.0, *w, CTL_H]);
-            cx += w + 10.0;
-        }
-        status_y = 12.0 + CTL_H + 4.0;
-        body = text_h.max(status_y + 22.0 + 8.0);
-    } else {
-        let (mut x, mut y) = (0.0, text_h);
-        for w in &widths {
-            if x > 0.0 && x + w > width {
-                x = 0.0;
-                y += CTL_H + 8.0;
-            }
-            controls.push([x, y, *w, CTL_H]);
-            x += w + 10.0;
-        }
-        status_y = y + CTL_H + 6.0;
-        body = status_y + 22.0 + 8.0;
-    }
-    let mut height = body;
-    let s = members[0];
-    if !s.consequence.is_empty() && s.ctl == Ctl::Toggle && s.value == false {
-        height += 14.0 + consequence_lines(&s.consequence, width).len() as f32 * 18.0 + 22.0;
-    }
-    if s.key == "ui.pane_signals" {
-        height += 176.0;
-    }
-    RowLayout {
-        text_w,
-        title,
-        help_y,
-        help,
-        caption,
-        caption_y,
-        controls,
-        status_y,
-        height,
-    }
-}
-
-/// What turning a consent setting on means, as the lines of the box under its row.
-fn consequence_lines(consequence: &str, width: f32) -> Vec<String> {
-    wrap(
-        &format!("If you turn it on: {consequence}"),
-        13.0,
-        width - 28.0,
-        // What a consent means is never cut short.
-        usize::MAX,
-    )
-}
-
-fn saved_to(s: &Setting, config_saves: bool) -> &'static str {
-    if s.portable && config_saves {
-        "Saved to your config file"
-    } else if s.portable {
-        "This session only"
-    } else {
-        "Saved in Seyal's app data, not your config file"
-    }
-}
-
-pub(super) struct Env<'a> {
+pub(super) struct Env {
     pub chrome: ChromeColors,
     pub size: [f32; 2],
     pub pointer: Option<[f32; 2]>,
     /// Changing a portable setting writes the config file.
     pub config_saves: bool,
-    pub bindings: &'a [Value],
+    pub now: Instant,
+    /// Whether animation may run (`motion_allowed`).
+    pub motion: bool,
 }
 
 pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene>) -> Built {
     build_with(sheet, env, scene, false)
+}
+
+const TITLE_H: f32 = 38.0;
+const CARD_R: f32 = 16.0;
+
+/// Height of an item of a card that is not a settings row: a title, a line of help and a button.
+fn plain_height(help: &str, width: f32) -> f32 {
+    let lines = wrap(help, 12.5, width - 2.0 * PAD_X - 200.0, 4).len() as f32;
+    (2.0 * 11.0 + 20.0 + lines * 17.0).max(MIN_ROW)
+}
+
+/// Every item of the page, with the data it needs.
+fn page_items(sheet: &SettingsSheet, sections: &[Section]) -> Vec<Item> {
+    if !sheet.query.is_empty() {
+        let mut items = vec![Item::Card("Results".to_owned())];
+        items.extend(
+            sheet
+                .model
+                .result_rows(&sheet.results)
+                .into_iter()
+                .map(Item::Row),
+        );
+        if items.len() == 1 {
+            items.clear();
+        }
+        return items;
+    }
+    sections.get(sheet.section).map_or_else(Vec::new, |sec| {
+        sheet.model.section_items(
+            &sec.id,
+            &PageData {
+                integrations: &sheet.integrations,
+                bindings: &sheet.bindings,
+                filter: &sheet.binding_filter,
+                loading: sheet.page_loading,
+            },
+        )
+    })
+}
+
+fn item_height(sheet: &SettingsSheet, item: &Item, width: f32, config_saves: bool) -> f32 {
+    match item {
+        Item::Card(_) => TITLE_H,
+        Item::Row(row) => row_layout(sheet, row, width, config_saves).height,
+        Item::Action { help, .. } | Item::Link { help, .. } => plain_height(help, width),
+        Item::Integration(i) => plain_height(&integration_help(i), width),
+        Item::BindingFilter => 56.0,
+        Item::Binding(_) => MIN_ROW,
+        Item::Preview(p) => preview_height(*p),
+        Item::Note(text) => 14.0 + wrap(text, 12.5, width, 3).len() as f32 * 18.0,
+    }
+}
+
+fn integration_help(i: &super::model::Integration) -> String {
+    let mut parts: Vec<&str> = vec![if i.resume {
+        "Can resume a session"
+    } else {
+        "Launch only"
+    }];
+    if i.hook_snippet {
+        parts.push("Lifecycle hooks available");
+    }
+    parts.join(" \u{b7} ")
 }
 
 /// `full` lays every item out from the start of the content, none cut, so each control's place in
@@ -654,9 +603,9 @@ pub(super) fn build_with(
     let mut c = env.chrome;
     c.muted = caption_color(&c);
     let [vw, vh] = env.size;
-    let w = (vw - 80.0).clamp(520.0, 1040.0).min(vw - 8.0);
-    let h = (vh - 60.0).clamp(300.0, 735.0).min(vh - 8.0);
-    let panel = [(vw - w) * 0.5, (vh - h) * 0.5, w, h];
+    let narrow = vw < NARROW;
+    let nav_w = if narrow { RAIL_WIDTH } else { NAV_WIDTH };
+    let panel = [0.0, 0.0, vw, vh];
     let mut out = Out {
         scene,
         hits: Vec::new(),
@@ -671,59 +620,65 @@ pub(super) fn build_with(
         parts: Vec::new(),
         row_rects: Vec::new(),
         clip: None,
+        alpha: 1.0,
+        now: env.now,
+        anims: &sheet.anims,
+        motion: env.motion,
+        tip: None,
+        rings: sheet.keyboard_focus,
     };
     let base = !out.modal;
-    // Backdrop, sheet and navigator.
-    let backdrop = if c.dark {
-        [7, 10, 16, 150]
-    } else {
-        [20, 30, 48, 90]
-    };
-    out.shape([0.0, 0.0, vw, vh], backdrop, [0; 4], 0.0, 0.0);
-    out.shape(panel, c.surface, c.border, 14.0, 28.0);
-    let nav = [panel[0], panel[1], NAV_WIDTH, h];
-    out.shape(nav, c.sidebar, c.border, 14.0, 0.0);
+    // The window is the whole viewport: page, then navigator.
+    out.shape(panel, c.canvas, [0; 4], 0.0, 0.0);
+    out.shape([0.0, 0.0, nav_w, vh], c.sidebar, [0; 4], 0.0, 0.0);
     out.shape(
-        [nav[0] + NAV_WIDTH - 20.0, nav[1] + 1.0, 20.0, h - 2.0],
-        c.sidebar,
-        [0; 4],
-        0.0,
-        0.0,
-    );
-    out.shape(
-        [nav[0] + NAV_WIDTH - 1.0, nav[1] + 12.0, 1.0, h - 24.0],
-        c.border,
+        [nav_w - 1.0, 0.0, 1.0, vh],
+        mix(c.sidebar, c.text, 0.1),
         [0; 4],
         0.0,
         0.0,
     );
 
-    // Search field.
-    let search = [nav[0] + 16.0, nav[1] + 18.0, NAV_WIDTH - 32.0, 36.0];
+    let sections = sheet.model.sections();
+    let searching = !sheet.query.is_empty();
+
+    // Search field: top of the navigator (in the page header when the navigator is a rail).
+    let search = if narrow {
+        [vw - 12.0 - 190.0 - 44.0 - 52.0, 16.0, 190.0, 32.0]
+    } else {
+        [12.0, NAV_TOP, nav_w - 24.0, 32.0]
+    };
+    let search_bg = if narrow { c.canvas } else { c.sidebar };
     out.shape(
         search,
-        c.canvas,
+        mix(search_bg, c.text, 0.07),
         if sheet.focus == Target::Search {
             c.accent
         } else {
-            c.border
+            [0; 4]
         },
-        8.0,
+        9.0,
         0.0,
     );
-    let caret_text = if sheet.query.is_empty() {
-        "Search settings"
-    } else {
-        sheet.query.as_str()
-    };
+    // A magnifier drawn from two shapes: a ring and a handle.
+    let glass = [search[0] + 11.0, search[1] + 9.0, 11.0, 11.0];
+    out.shape(glass, [0; 4], c.muted, 5.5, 0.0);
+    out.shape(
+        [glass[0] + 9.0, glass[1] + 10.0, 5.0, 2.0],
+        c.muted,
+        [0; 4],
+        1.0,
+        0.0,
+    );
+    let placeholder = sheet.query.is_empty();
     out.text(
-        [search[0] + 12.0, search[1], search[2] - 24.0, search[3]],
-        caret_text,
-        if sheet.query.is_empty() {
-            c.muted
+        [search[0] + 32.0, search[1], search[2] - 40.0, search[3]],
+        if placeholder {
+            "Search settings"
         } else {
-            c.text
+            sheet.query.as_str()
         },
+        if placeholder { c.muted } else { c.text },
         13.5,
         false,
     );
@@ -737,56 +692,104 @@ pub(super) fn build_with(
         base,
     );
 
-    // Sections.
-    let sections = sheet.model.sections();
-    let mut sy = search[1] + search[3] + 14.0;
-    for (i, (_, label)) in sections.iter().enumerate() {
-        let r = [nav[0] + 12.0, sy, NAV_WIDTH - 24.0, 34.0];
-        let selected = sheet.query.is_empty() && i == sheet.section;
-        if selected {
-            out.shape(r, c.selection, [0; 4], 8.0, 0.0);
-        } else if out.hovered(r) && base {
-            out.shape(r, mix(c.sidebar, c.selection, 0.5), [0; 4], 8.0, 0.0);
+    // Sections, with a gap between clusters and a selection that slides.
+    let mut ys: Vec<f32> = Vec::new();
+    let mut sy = if narrow { 62.0 } else { NAV_TOP + 46.0 };
+    for (i, sec) in sections.iter().enumerate() {
+        if i > 0 && sections[i - 1].cluster != sec.cluster {
+            sy += 14.0;
         }
-        out.text(
-            [r[0] + 14.0, r[1], r[2] - 20.0, r[3]],
-            label,
-            c.text,
-            13.5,
-            selected,
-        );
+        ys.push(sy);
+        sy += 38.0;
+    }
+    if !searching && let Some(&y_now) = ys.get(sheet.section) {
+        let y = match out.anim("nav", "selection") {
+            Some((from, t)) => {
+                let y_from = ys.get(from as usize).copied().unwrap_or(y_now);
+                y_from + (y_now - y_from) * t
+            }
+            None => y_now,
+        };
+        out.shape([8.0, y, nav_w - 16.0, 36.0], c.selection, [0; 4], 10.0, 0.0);
+    }
+    for (i, sec) in sections.iter().enumerate() {
+        let r = [8.0, ys[i], nav_w - 16.0, 36.0];
+        let selected = !searching && i == sheet.section;
+        if !selected && out.hovered(r) && base {
+            out.shape(r, mix(c.sidebar, c.text, 0.05), [0; 4], 10.0, 0.0);
+        }
+        super::draw_extra::section_tile(&mut out, [r[0] + 8.0, r[1] + 6.0, 24.0, 24.0], &sec.id);
+        if !narrow {
+            out.text(
+                [r[0] + 42.0, r[1], r[2] - 48.0, r[3]],
+                &sec.label,
+                c.text,
+                13.5,
+                selected,
+            );
+        }
         out.hit(
             r,
             Target::Section(i),
-            label,
+            &sec.label,
             HitKind::Tab,
             "",
             Some(selected),
             base,
         );
-        sy += 38.0;
     }
 
-    // Content header.
-    let cx0 = panel[0] + NAV_WIDTH + PAD_X;
-    let cx1 = panel[0] + w - PAD_X;
-    let title = if sheet.query.is_empty() {
-        sections
-            .get(sheet.section)
-            .map_or("Settings", |s| s.1.as_str())
-            .to_owned()
-    } else {
-        "Search results".to_owned()
-    };
-    out.text(
-        [cx0, panel[1] + 22.0, cx1 - cx0 - 40.0, 36.0],
-        &title,
-        c.text,
-        22.0,
-        true,
+    // Page header: back and forward capsule, switches at the right, then the large title.
+    let col_w = (vw - nav_w - 40.0).clamp(280.0, 780.0);
+    let cx0 = nav_w + ((vw - nav_w) - col_w).max(40.0) * 0.5;
+    let cx0 = cx0.min(vw - col_w - 12.0).max(nav_w + 12.0);
+    let cx1 = cx0 + col_w;
+    let capsule = [cx0, 16.0, 78.0, 32.0];
+    out.shape(capsule, c.surface, [0; 4], 16.0, 6.0);
+    out.shape(
+        [capsule[0] + 38.0, capsule[1] + 8.0, 1.0, 16.0],
+        mix(c.surface, c.text, 0.12),
+        [0; 4],
+        0.0,
+        0.0,
     );
-    let close = [cx1 - 28.0, panel[1] + 22.0, 28.0, 28.0];
-    out.text_aligned(close, "×", c.muted, 20.0, false, 1);
+    let can_back = sheet.cursor > 0;
+    let can_fwd = sheet.cursor + 1 < sheet.history.len();
+    for (r, glyph, target, label, enabled) in [
+        (
+            [capsule[0], capsule[1], 38.0, 32.0],
+            "‹",
+            Target::Back,
+            "Back",
+            can_back,
+        ),
+        (
+            [capsule[0] + 39.0, capsule[1], 39.0, 32.0],
+            "›",
+            Target::Forward,
+            "Forward",
+            can_fwd,
+        ),
+    ] {
+        out.text_aligned(
+            r,
+            glyph,
+            if enabled {
+                c.text
+            } else {
+                mix(c.surface, c.text, 0.3)
+            },
+            20.0,
+            false,
+            1,
+        );
+        if enabled {
+            out.hit(r, target, label, HitKind::Button, "", None, base);
+        }
+    }
+    let close = [cx1 - 32.0, 16.0, 32.0, 32.0];
+    out.shape(close, c.surface, [0; 4], 16.0, 6.0);
+    out.text_aligned(close, "×", c.text, 20.0, false, 1);
     out.hit(
         close,
         Target::Close,
@@ -796,185 +799,332 @@ pub(super) fn build_with(
         None,
         base,
     );
-
-    let mut top = panel[1] + 64.0;
-    let bottom = panel[1] + h - FOOT;
-    let mut items: Vec<Item> = Vec::new();
-    if !sheet.query.is_empty() {
+    let names = [cx1 - 32.0 - 14.0 - 44.0, 20.0, 44.0, 24.0];
+    draw_toggle(
+        &mut out,
+        names,
+        sheet.show_names,
+        "names",
+        Target::Names,
+        "Show setting names",
+        base,
+    );
+    let names_label_w = tw("Show setting names", 12.5) + 8.0;
+    let label_from = if narrow {
+        search[0] + search[2] + 12.0
+    } else {
+        cx0 + 300.0
+    };
+    if names[0] - names_label_w - 6.0 > label_from {
+        out.text_aligned(
+            [names[0] - names_label_w - 6.0, 16.0, names_label_w, 32.0],
+            "Show setting names",
+            c.muted,
+            12.5,
+            false,
+            2,
+        );
+    }
+    let title = if searching {
+        "Search results".to_owned()
+    } else {
+        sections
+            .get(sheet.section)
+            .map_or("Settings", |s| s.label.as_str())
+            .to_owned()
+    };
+    let saves = if env.config_saves {
+        "Changes apply at once and visual settings save to your config file."
+    } else {
+        "Changes apply at once. This window is not saving to a config file."
+    };
+    let subtitle = if searching {
         let n = sheet.results.len();
-        let line = match n {
+        match n {
             0 => format!("No settings match \u{201c}{}\u{201d}", sheet.query),
             1 => format!("1 setting matches \u{201c}{}\u{201d}", sheet.query),
             n => format!("{n} settings match \u{201c}{}\u{201d}", sheet.query),
-        };
+        }
+    } else {
+        let summary = sections
+            .get(sheet.section)
+            .map_or("", |s| s.summary.as_str());
+        format!("{summary}. {saves}")
+    };
+    let title_y = 60.0;
+    out.text([cx0, title_y, col_w, 36.0], &title, c.text, 26.0, true);
+    for (i, line) in wrap(&subtitle, 12.5, col_w, 2).iter().enumerate() {
         out.text(
-            [cx0, top - 8.0, cx1 - cx0, 22.0],
-            &line,
+            [cx0, title_y + 36.0 + i as f32 * 17.0, col_w, 17.0],
+            line,
             c.muted,
-            13.0,
+            12.5,
             false,
         );
-        top += 22.0;
-        items = sheet
-            .model
-            .result_rows(&sheet.results)
-            .into_iter()
-            .map(Item::Row)
-            .collect();
-    } else if let Some((id, _)) = sections.get(sheet.section) {
-        items = sheet.model.section_items(id);
-        if *id == "keyboard" {
-            items.push(Item::Heading("Current bindings (read-only)".to_owned()));
-            items.extend(env.bindings.iter().map(|b| {
-                Item::Binding(
-                    b["chord"].as_str().unwrap_or("").to_owned(),
-                    b["action"].as_str().unwrap_or("").to_owned(),
-                )
-            }));
-            items.push(Item::Note(
-                "To change a binding, edit [keys] in your config file (see docs/term-keys.md)."
-                    .to_owned(),
-            ));
-        }
+    }
+    let sub_lines = wrap(&subtitle, 12.5, col_w, 2).len() as f32;
+    let mut top = title_y + 36.0 + sub_lines * 17.0 + 12.0;
+
+    // The Interface page keeps a live preview under the header while the cards scroll.
+    let on_interface = !searching
+        && sections
+            .get(sheet.section)
+            .is_some_and(|s| s.id == "interface");
+    if on_interface {
+        let h = 150.0;
+        super::draw_extra::draw_interface_preview(&mut out, sheet, [cx0, top, col_w, h]);
+        top += h + 12.0;
     }
 
-    // Rows from the scroll position, which is a whole item plus a number of pixels into it.
-    let width = cx1 - cx0;
-    let item_height = |item: &Item| match item {
-        Item::Heading(_) => 34.0,
-        Item::Row(row) => row_layout(sheet, row, width, env.config_saves).height,
-        Item::Binding(..) => 24.0,
-        Item::Note(text) => 12.0 + wrap(text, 12.5, width, 3).len() as f32 * 18.0,
-    };
-    let heights: Vec<f32> = items.iter().map(item_height).collect();
-    let total_h: f32 = heights.iter().sum();
-    // Leave room for the "more below" pill only when the rows do not all fit.
-    let rows_bottom = if top + total_h <= bottom {
-        bottom
-    } else {
-        bottom - 40.0
-    };
+    let snack = sheet.notice.is_some() || sheet.undo.is_some();
+    let bottom = vh - 12.0 - if snack { 52.0 } else { 0.0 };
+    let items = page_items(sheet, &sections);
+    let heights: Vec<f32> = items
+        .iter()
+        .map(|i| item_height(sheet, i, col_w, env.config_saves))
+        .collect();
+    let total_h: f32 = heights.iter().sum::<f32>() + 8.0;
+    let rows_bottom = bottom;
     let rows_h = rows_bottom - top;
     let (start, frac) = if full {
         (0, 0.0)
     } else {
         scroll_position(&heights, sheet.scroll, sheet.scroll_px, rows_h)
     };
-    let mut y = top - frac;
-    let mut whole = 0usize;
-    let offset = heights[..start].iter().sum::<f32>() + frac;
+    let offset = heights[..start.min(heights.len())].iter().sum::<f32>() + frac;
     out.clip = (!full).then_some([top, rows_bottom]);
-    for (item, &h) in items.iter().zip(&heights).skip(start) {
-        if !full && y >= rows_bottom - 0.5 {
-            break;
+    // The page fades in while a section change is fresh.
+    if let Some((from, t)) = out.anim("page", "fade") {
+        out.alpha = (from + (1.0 - from) * t).clamp(0.0, 1.0);
+    }
+
+    // Prefix sums give every item's place in the content; cards are drawn first, behind rows.
+    let mut tops: Vec<f32> = Vec::with_capacity(items.len());
+    let mut acc = 0.0;
+    for h in &heights {
+        tops.push(acc);
+        acc += h;
+    }
+    let y_of = |i: usize| top - offset + tops[i];
+    let mut i = 0;
+    while i < items.len() {
+        if let Item::Card(_) = items[i] {
+            let mut j = i + 1;
+            while j < items.len() && !matches!(items[j], Item::Card(_) | Item::Note(_)) {
+                j += 1;
+            }
+            if j > i + 1 {
+                let y0 = y_of(i + 1);
+                let h: f32 = heights[i + 1..j].iter().sum();
+                out.shape([cx0, y0, col_w, h], c.surface, [0; 4], CARD_R, 0.0);
+            }
+            i = j;
+        } else {
+            i += 1;
         }
-        match item {
-            Item::Heading(prefix) => {
-                out.text([cx0, y + 8.0, width, 22.0], prefix, c.muted, 12.0, true);
-            }
-            Item::Row(row) => {
-                let layout = row_layout(sheet, row, width, env.config_saves);
-                out.row_rects.push([cx0, y, width, h]);
-                draw_row(&mut out, sheet, row, &layout, [cx0, y, width, h]);
-            }
-            Item::Binding(chord, action) => {
-                out.text([cx0, y + 1.0, 200.0, 22.0], chord, c.text, 13.0, true);
-                out.text(
-                    [cx0 + 210.0, y + 1.0, (width - 210.0).max(60.0), 22.0],
-                    action,
-                    c.muted,
-                    13.0,
-                    false,
-                );
-            }
-            Item::Note(text) => {
-                for (i, line) in wrap(text, 12.5, width, 3).iter().enumerate() {
+    }
+
+    let mut whole = 0usize;
+    let mut previous_in_card = false;
+    for (n, item) in items.iter().enumerate() {
+        let y = y_of(n);
+        let h = heights[n];
+        let in_view = !(y + h <= top - 1.0 || y >= rows_bottom + 1.0);
+        let body = !matches!(item, Item::Card(_) | Item::Note(_));
+        if in_view || full {
+            match item {
+                Item::Card(title) => {
                     out.text(
-                        [cx0, y + 8.0 + i as f32 * 18.0, width, 18.0],
-                        line,
-                        c.muted,
-                        12.5,
+                        [cx0 + 6.0, y + 12.0, col_w, 24.0],
+                        title,
+                        c.text,
+                        15.0,
+                        true,
+                    );
+                }
+                Item::Row(row) => {
+                    let layout = row_layout(sheet, row, col_w, env.config_saves);
+                    out.row_rects.push([cx0, y, col_w, h]);
+                    if previous_in_card {
+                        hairline(&mut out, cx0, y, col_w);
+                    }
+                    draw_row(&mut out, sheet, row, &layout, [cx0, y, col_w, h], env);
+                }
+                Item::Action {
+                    action,
+                    title,
+                    help,
+                    button,
+                } => {
+                    if previous_in_card {
+                        hairline(&mut out, cx0, y, col_w);
+                    }
+                    let bw = (tw(button, 13.0) + 36.0).max(96.0);
+                    let r = [cx0 + col_w - PAD_X - bw, y + (h - CTL_H) * 0.5, bw, CTL_H];
+                    plain_text(&mut out, [cx0, y, col_w, h], title, help, bw + 12.0);
+                    // Nothing to reset: the button is shown but not available.
+                    let anything = sheet
+                        .model
+                        .settings
+                        .iter()
+                        .any(|s| s.changed && !s.consent && s.ctl != Ctl::ReadOnly);
+                    if *action == ConfigAction::ResetAll && !anything && base {
+                        out.disabled_button(r, button, Target::Config(*action));
+                    } else {
+                        grey_button(&mut out, r, button, Target::Config(*action), button, base);
+                    }
+                }
+                Item::Link {
+                    title,
+                    help,
+                    section,
+                } => {
+                    if previous_in_card {
+                        hairline(&mut out, cx0, y, col_w);
+                    }
+                    let r = [
+                        cx0 + col_w - PAD_X - 130.0,
+                        y + (h - CTL_H) * 0.5,
+                        130.0,
+                        CTL_H,
+                    ];
+                    plain_text(&mut out, [cx0, y, col_w, h], title, help, 142.0);
+                    grey_button(
+                        &mut out,
+                        r,
+                        "Open page",
+                        Target::Link(section.clone()),
+                        title,
+                        base,
+                    );
+                }
+                Item::Integration(i) => {
+                    if previous_in_card {
+                        hairline(&mut out, cx0, y, col_w);
+                    }
+                    let name = integration_name(&i.kind);
+                    plain_text(
+                        &mut out,
+                        [cx0, y, col_w, h],
+                        &name,
+                        &integration_help(i),
+                        110.0,
+                    );
+                    let word = if i.installed { "Detected" } else { "Not found" };
+                    let badge = [cx0 + col_w - PAD_X - 92.0, y + (h - 24.0) * 0.5, 92.0, 24.0];
+                    out.shape(
+                        badge,
+                        mix(c.surface, if i.installed { c.accent } else { c.text }, 0.12),
+                        [0; 4],
+                        12.0,
+                        0.0,
+                    );
+                    out.text_aligned(badge, word, c.text, 12.0, false, 1);
+                }
+                Item::BindingFilter => {
+                    let field = [cx0 + PAD_X, y + 10.0, col_w - 2.0 * PAD_X, 36.0];
+                    out.shape(
+                        field,
+                        mix(c.surface, c.text, 0.06),
+                        if sheet.focus == Target::BindingFilter {
+                            c.accent
+                        } else {
+                            [0; 4]
+                        },
+                        9.0,
+                        0.0,
+                    );
+                    let empty = sheet.binding_filter.is_empty();
+                    out.text(
+                        [field[0] + 14.0, field[1], field[2] - 28.0, field[3]],
+                        if empty {
+                            "Filter shortcuts"
+                        } else {
+                            sheet.binding_filter.as_str()
+                        },
+                        if empty { c.muted } else { c.text },
+                        13.0,
                         false,
                     );
+                    out.hit(
+                        field,
+                        Target::BindingFilter,
+                        "Filter shortcuts",
+                        HitKind::TextInput,
+                        &sheet.binding_filter,
+                        None,
+                        base,
+                    );
+                }
+                Item::Binding(b) => {
+                    hairline(&mut out, cx0, y, col_w);
+                    draw_binding(&mut out, sheet, b, [cx0, y, col_w, h], base);
+                }
+                Item::Preview(p) => {
+                    if previous_in_card {
+                        hairline(&mut out, cx0, y, col_w);
+                    }
+                    super::draw_extra::draw_preview(
+                        &mut out,
+                        sheet,
+                        *p,
+                        [cx0 + PAD_X, y + 10.0, col_w - 2.0 * PAD_X, h - 20.0],
+                    );
+                }
+                Item::Note(text) => {
+                    for (k, line) in wrap(text, 12.5, col_w, 3).iter().enumerate() {
+                        out.text(
+                            [cx0 + 6.0, y + 8.0 + k as f32 * 18.0, col_w, 18.0],
+                            line,
+                            c.muted,
+                            12.5,
+                            false,
+                        );
+                    }
                 }
             }
         }
         if y >= top - 0.5 && y + h <= rows_bottom + 0.5 {
             whole += 1;
         }
-        y += h;
+        previous_in_card = body;
+        if matches!(item, Item::Card(_)) {
+            previous_in_card = false;
+        }
     }
+    out.alpha = 1.0;
     out.clip = None;
-    if total_h - (heights[..start].iter().sum::<f32>() + frac) > rows_h + 0.5 {
+    let past = total_h - (offset + rows_h);
+    if past > 0.5 && !full {
         let more = items.len().saturating_sub(start + whole).max(1);
-        let pill = [cx0 + (width - 150.0) * 0.5, bottom - 34.0, 150.0, 26.0];
-        out.shape(pill, c.canvas, c.border, 13.0, 8.0);
+        let pill = [cx0 + (col_w - 150.0) * 0.5, rows_bottom - 34.0, 150.0, 28.0];
+        out.shape(pill, c.surface, [0; 4], 14.0, 10.0);
         out.text_aligned(pill, &format!("{more} more below"), c.muted, 12.0, false, 1);
     }
 
-    // Footer.
-    out.shape(
-        [panel[0] + NAV_WIDTH, bottom, w - NAV_WIDTH, 1.0],
-        c.border,
-        [0; 4],
-        0.0,
-        0.0,
-    );
-    let notice = sheet.notice.clone().unwrap_or_else(|| {
-        if env.config_saves {
-            "Changes apply at once. Visual settings are saved to your config file.".to_owned()
-        } else {
-            "Changes apply at once. This window is not saving to a config file.".to_owned()
+    // Notice and Undo float over the bottom of the page.
+    if snack {
+        let bar = [cx0, vh - 12.0 - 40.0, col_w, 40.0];
+        out.shape(bar, c.surface, mix(c.surface, c.text, 0.1), 20.0, 12.0);
+        let mut text_w = bar[2] - 28.0;
+        if sheet.undo.is_some() {
+            let undo = [bar[0] + bar[2] - 12.0 - 80.0, bar[1] + 5.0, 80.0, 30.0];
+            grey_button(&mut out, undo, "Undo", Target::Undo, "Undo", base);
+            text_w -= 92.0;
         }
-    });
-    let foot_y = bottom + 1.0;
-    // Stops short of the "Reset all…" button and wraps onto up to three lines, so the whole
-    // sentence shows at any window width.
-    let mut notice_w = cx1 - cx0 - 330.0;
-    if sheet.undo.is_some() {
-        let undo = [cx0 + notice_w - 70.0, foot_y + 10.0, 70.0, 32.0];
-        out.button(undo, "Undo", Target::Undo, false, base);
-        notice_w -= 80.0;
-    }
-    let lines = wrap(&notice, 12.0, notice_w, 3);
-    let top_pad = (FOOT - 1.0 - lines.len() as f32 * 16.0) * 0.5;
-    for (i, line) in lines.iter().enumerate() {
-        out.text(
-            [cx0, foot_y + top_pad + i as f32 * 16.0, notice_w, 16.0],
-            line,
-            c.muted,
-            12.0,
-            false,
-        );
-    }
-    let toggle = [cx1 - 44.0, foot_y + 14.0, 44.0, 24.0];
-    draw_toggle(
-        &mut out,
-        toggle,
-        sheet.show_names,
-        Target::Names,
-        "Show setting names",
-        base,
-    );
-    out.text_aligned(
-        [toggle[0] - 150.0, foot_y, 140.0, FOOT - 1.0],
-        "Show setting names",
-        c.text,
-        13.0,
-        false,
-        2,
-    );
-    let reset_all = [toggle[0] - 150.0 - 120.0, foot_y + 10.0, 110.0, 32.0];
-    // Nothing to reset: the button is shown but not available.
-    let anything = sheet
-        .model
-        .settings
-        .iter()
-        .any(|s| s.changed && !s.consent && s.ctl != Ctl::ReadOnly);
-    if anything || !base {
-        out.button(reset_all, "Reset all…", Target::ResetAll, false, base);
-    } else {
-        out.disabled_button(reset_all, "Reset all…", Target::ResetAll);
+        if let Some(n) = &sheet.notice {
+            let line = wrap(n, 12.5, text_w, 1)
+                .into_iter()
+                .next()
+                .unwrap_or_default();
+            out.text(
+                [bar[0] + 16.0, bar[1], text_w, bar[3]],
+                &line,
+                c.text,
+                12.5,
+                false,
+            );
+        }
     }
 
     // Popups.
@@ -983,6 +1133,9 @@ pub(super) fn build_with(
     }
     if let Some(n) = &sheet.notice {
         out.notes.push(n.clone());
+    }
+    if let Some((rect, text)) = out.tip.take() {
+        super::draw_extra::tooltip(&mut out, rect, &text, panel);
     }
     let mut tree = out.hits.clone();
     tree.extend(out.covered);
@@ -994,7 +1147,7 @@ pub(super) fn build_with(
         #[cfg(test)]
         row_rects: out.row_rects,
         #[cfg(test)]
-        rows_area: [cx0, top, cx1 - cx0, rows_bottom - top],
+        rows_area: [cx0, top, col_w, rows_bottom - top],
         hits: out.hits,
         panel,
         #[cfg(test)]
@@ -1009,68 +1162,138 @@ pub(super) fn build_with(
     }
 }
 
-fn draw_toggle(out: &mut Out, rect: UiRect, on: bool, target: Target, label: &str, active: bool) {
+fn hairline(out: &mut Out, x: f32, y: f32, w: f32) {
     let c = out.c;
-    let track = if on {
-        c.accent
-    } else {
-        mix(c.border, c.muted, 0.35)
-    };
-    out.shape(rect, track, track, 12.0, 0.0);
-    let knob = if on {
-        rect[0] + rect[2] - 22.0
-    } else {
-        rect[0] + 2.0
-    };
     out.shape(
-        [knob, rect[1] + 2.0, 20.0, 20.0],
-        c.surface,
-        c.surface,
-        10.0,
+        [x + PAD_X, y, w - 2.0 * PAD_X, 1.0],
+        mix(c.surface, c.text, 0.08),
+        [0; 4],
+        0.0,
         0.0,
     );
-    out.hit(rect, target, label, HitKind::Switch, "", Some(on), active);
 }
 
-fn draw_row(out: &mut Out, sheet: &SettingsSheet, row: &Row, layout: &RowLayout, rect: UiRect) {
+/// Title and help of a simple row, leaving `right` points free at the right.
+fn plain_text(out: &mut Out, rect: UiRect, title: &str, help: &str, right: f32) {
+    let c = out.c;
+    let w = rect[2] - 2.0 * PAD_X - right;
+    out.text(
+        [rect[0] + PAD_X, rect[1] + 11.0, w, 20.0],
+        title,
+        c.text,
+        14.0,
+        false,
+    );
+    for (i, line) in wrap(help, 12.5, w, 4).iter().enumerate() {
+        out.text(
+            [rect[0] + PAD_X, rect[1] + 31.0 + i as f32 * 17.0, w, 17.0],
+            line,
+            c.muted,
+            12.5,
+            false,
+        );
+    }
+}
+
+pub(super) fn integration_name(kind: &str) -> String {
+    let mut c = kind.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+fn draw_binding(
+    out: &mut Out,
+    sheet: &SettingsSheet,
+    b: &super::model::Binding,
+    rect: UiRect,
+    active: bool,
+) {
+    let c = out.c;
+    let index = sheet
+        .bindings
+        .iter()
+        .position(|x| x.chord == b.chord && x.context == b.context && x.action == b.action)
+        .unwrap_or(0);
+    let recording = sheet.recording_binding(index);
+    let w = rect[2] - 2.0 * PAD_X - 190.0;
+    out.text(
+        [rect[0] + PAD_X, rect[1], w, rect[3]],
+        &b.title,
+        c.text,
+        14.0,
+        false,
+    );
+    let button = [
+        rect[0] + rect[2] - PAD_X - 180.0,
+        rect[1] + (rect[3] - CTL_H) * 0.5,
+        180.0,
+        CTL_H,
+    ];
+    let label = if recording {
+        "Press keys…".to_owned()
+    } else {
+        super::rows::pretty_chord(&b.chord)
+    };
+    super::rows::record_button(
+        out,
+        button,
+        &label,
+        recording,
+        Target::RecordBinding(index),
+        &format!(
+            "{}: record a new shortcut, now {}",
+            b.title,
+            super::rows::pretty_chord(&b.chord)
+        ),
+        active,
+    );
+}
+
+fn preview_height(p: Preview) -> f32 {
+    match p {
+        Preview::Font => 128.0,
+        Preview::Cursor => 84.0,
+        Preview::Signals => 176.0,
+    }
+}
+
+fn draw_row(
+    out: &mut Out,
+    sheet: &SettingsSheet,
+    row: &Row,
+    layout: &RowLayout,
+    rect: UiRect,
+    env: &Env,
+) {
     let c = out.c;
     let [x, y, w, h] = rect;
     let base = !out.modal;
     #[cfg(test)]
     let n = out.row_rects.len() - 1;
+    let tx = x + PAD_X;
     let text_w = layout.text_w;
-    out.shape([x, y + h - 1.0, w, 1.0], c.border, [0; 4], 0.0, 0.0);
     for (i, line) in layout.title.iter().enumerate() {
         out.text(
-            [x, y + 10.0 + i as f32 * TITLE_LINE, text_w, 22.0],
+            [tx, y + 11.0 + i as f32 * 20.0, text_w, 22.0],
             line,
             c.text,
-            15.0,
-            true,
+            14.0,
+            false,
         );
     }
     #[cfg(test)]
     out.parts.push((
         n,
         "title",
-        [
-            x,
-            y + 10.0,
-            text_w,
-            22.0 + (layout.title.len() as f32 - 1.0) * TITLE_LINE,
-        ],
+        [tx, y + 11.0, text_w, layout.title.len() as f32 * 20.0],
     ));
     for (i, line) in layout.help.iter().enumerate() {
         out.text(
-            [
-                x,
-                y + layout.help_y + i as f32 * HELP_LINE,
-                text_w,
-                HELP_LINE,
-            ],
+            [tx, y + layout.help_y + i as f32 * 17.0, text_w, 17.0],
             line,
             c.muted,
-            13.0,
+            12.5,
             false,
         );
     }
@@ -1079,13 +1302,13 @@ fn draw_row(out: &mut Out, sheet: &SettingsSheet, row: &Row, layout: &RowLayout,
         n,
         "help",
         [
-            x,
+            tx,
             y + layout.help_y,
             text_w,
-            layout.help.len() as f32 * HELP_LINE,
+            layout.help.len() as f32 * 17.0,
         ],
     ));
-    let members: Vec<&Setting> = row
+    let members: Vec<&super::model::Setting> = row
         .members
         .iter()
         .map(|&m| &sheet.model.settings[m])
@@ -1093,12 +1316,7 @@ fn draw_row(out: &mut Out, sheet: &SettingsSheet, row: &Row, layout: &RowLayout,
     let first = members[0];
     for (i, line) in layout.caption.iter().enumerate() {
         out.text(
-            [
-                x,
-                y + layout.caption_y + i as f32 * CAPTION_LINE,
-                text_w,
-                CAPTION_LINE,
-            ],
+            [tx, y + layout.caption_y + i as f32 * 15.0, text_w, 15.0],
             line,
             caption_color(&c),
             11.5,
@@ -1110,10 +1328,10 @@ fn draw_row(out: &mut Out, sheet: &SettingsSheet, row: &Row, layout: &RowLayout,
         n,
         "caption",
         [
-            x,
+            tx,
             y + layout.caption_y,
             text_w,
-            layout.caption.len() as f32 * CAPTION_LINE,
+            layout.caption.len() as f32 * 15.0,
         ],
     ));
     let described_from = out.hits.len();
@@ -1121,7 +1339,7 @@ fn draw_row(out: &mut Out, sheet: &SettingsSheet, row: &Row, layout: &RowLayout,
         let rect = [x + r[0], y + r[1], r[2], r[3]];
         #[cfg(test)]
         out.parts.push((n, "control", rect));
-        draw_control(out, sheet, s, rect, members.len() > 1, base);
+        super::rows::draw_control(out, sheet, s, rect, members.len() > 1, base);
     }
     let mut description = row.help.clone();
     if !first.consequence.is_empty() && first.ctl == Ctl::Toggle && first.value == false {
@@ -1130,312 +1348,85 @@ fn draw_row(out: &mut Out, sheet: &SettingsSheet, row: &Row, layout: &RowLayout,
     for hit in &mut out.hits[described_from..] {
         hit.description.clone_from(&description);
     }
-    // Status line: Default, or Changed and Reset.
+    // Reset (when changed) and copy sit at the right edge, shown while they matter.
     let any_changed = members.iter().any(|s| s.changed && s.ctl != Ctl::ReadOnly);
-    let sy = y + layout.status_y;
+    let copy = [
+        x + w - PAD_X - ROW_ICON,
+        y + layout.slots_y,
+        ROW_ICON,
+        ROW_ICON,
+    ];
+    let reset = [copy[0] - 4.0 - 48.0, copy[1], 48.0, ROW_ICON];
     #[cfg(test)]
-    out.parts
-        .push((n, "status", [x + w - 130.0, sy, 130.0, 22.0]));
+    out.parts.push((
+        n,
+        "status",
+        [reset[0], reset[1], 48.0 + 4.0 + ROW_ICON, ROW_ICON],
+    ));
     if any_changed {
-        let reset = [x + w - 52.0, sy, 52.0, 22.0];
         out.text_aligned(
             reset,
             "Reset",
             readable(c.accent, c.surface, c.text),
             12.5,
             true,
-            2,
+            1,
         );
-        let rk = first.key.clone();
         out.hit(
-            [reset[0] - 6.0, reset[1], reset[2] + 6.0, reset[3]],
-            Target::Reset(rk),
+            reset,
+            Target::Reset(first.key.clone()),
             &format!("Reset {}", row.title),
             HitKind::Button,
             "",
             None,
             base,
         );
-        let badge = [x + w - 52.0 - 8.0 - 66.0, sy, 66.0, 22.0];
-        out.shape(
-            badge,
-            badge_colors(&c).0,
-            mix(c.surface, c.accent, 0.5),
-            6.0,
-            0.0,
-        );
-        out.text_aligned(badge, "Changed", badge_colors(&c).1, 12.0, true, 1);
-    } else if members.iter().any(|s| s.ctl != Ctl::ReadOnly) {
-        out.text_aligned(
-            [x + w - 120.0, sy, 120.0, 22.0],
-            "Default",
-            caption_color(&c),
-            12.5,
-            false,
-            2,
-        );
     }
-    let mut below = y + h;
+    // A config-file-only row already has its own "Copy TOML" button.
+    if !first.file_only {
+        let row_hover = out.hovered([x, y, w, h]) && base;
+        let copy_focus = out.focus == Target::CopyToml(first.key.clone());
+        let show_copy = row_hover || copy_focus;
+        if show_copy {
+            // Two overlapped squares.
+            let ink = readable(c.muted, c.surface, c.text);
+            out.shape(
+                [copy[0] + 6.0, copy[1] + 4.0, 10.0, 11.0],
+                [0; 4],
+                ink,
+                2.5,
+                0.0,
+            );
+            out.shape(
+                [copy[0] + 9.0, copy[1] + 8.0, 10.0, 11.0],
+                c.surface,
+                ink,
+                2.5,
+                0.0,
+            );
+        }
+        out.hit(
+            copy,
+            Target::CopyToml(first.key.clone()),
+            &format!("Copy {} as TOML", row.title),
+            HitKind::Button,
+            &first.toml(),
+            None,
+            base,
+        );
+        if out.hovered(copy) && base {
+            out.tip = Some((copy, first.toml()));
+        }
+        let _ = env;
+    }
     // The consequence of turning a consent setting on.
     if !first.consequence.is_empty() && first.ctl == Ctl::Toggle && first.value == false {
-        let lines = consequence_lines(&first.consequence, w);
+        let lines = super::rows::consequence_lines(&first.consequence, w);
         let bh = 22.0 + lines.len() as f32 * 18.0;
-        below -= bh + 14.0;
-        let r = [x, below, w, bh];
-        out.shape(
-            r,
-            mix(c.surface, c.accent, 0.1),
-            mix(c.surface, c.accent, 0.45),
-            9.0,
-            0.0,
+        consent_box(
+            out,
+            &first.consequence,
+            [x + PAD_X, y + h - bh - 14.0, w - 2.0 * PAD_X, bh],
         );
-        for (i, line) in lines.iter().enumerate() {
-            out.text(
-                [x + 14.0, below + 11.0 + i as f32 * 18.0, w - 28.0, 18.0],
-                line,
-                c.text,
-                13.0,
-                false,
-            );
-        }
-    }
-    if first.key == "ui.pane_signals" {
-        draw_signal_preview(out, [x, y + h - 176.0 + 12.0, w, 150.0], &first.value);
-    }
-}
-
-fn draw_control(
-    out: &mut Out,
-    sheet: &SettingsSheet,
-    s: &Setting,
-    r: UiRect,
-    in_group: bool,
-    active: bool,
-) {
-    let c = out.c;
-    match s.ctl {
-        Ctl::Toggle => {
-            let on = s.value == true;
-            draw_toggle(
-                out,
-                [r[0], r[1] + 4.0, 44.0, 24.0],
-                on,
-                Target::Toggle(s.key.clone()),
-                &s.label,
-                active,
-            );
-        }
-        Ctl::Segmented => {
-            out.shape(r, c.canvas, c.border, 9.0, 0.0);
-            let mut x = r[0] + 4.0;
-            for (i, (v, label)) in s.options.iter().enumerate() {
-                let ow = tw(label, 13.0) + SEGMENT_PAD;
-                let seg = [x, r[1] + 3.0, ow, r[3] - 6.0];
-                let on = *v == s.value;
-                if on {
-                    out.shape(seg, c.surface, c.accent, 7.0, 0.0);
-                } else if out.hovered(seg) && active {
-                    out.shape(seg, mix(c.canvas, c.selection, 0.5), [0; 4], 7.0, 0.0);
-                }
-                out.text_aligned(seg, label, if on { c.text } else { c.muted }, 13.0, on, 1);
-                out.hit(
-                    seg,
-                    Target::Option(s.key.clone(), i),
-                    label,
-                    HitKind::Radio,
-                    "",
-                    Some(on),
-                    active,
-                );
-                x += ow;
-            }
-        }
-        Ctl::Select | Ctl::Font => {
-            let shown = if s.ctl == Ctl::Font {
-                sheet.font_label()
-            } else {
-                s.display_value()
-            };
-            out.shape(r, c.canvas, c.border, 8.0, 0.0);
-            let inner = if s.ctl == Ctl::Font { "Aa  " } else { "" };
-            out.text(
-                [r[0] + 12.0, r[1], r[2] - 36.0, r[3]],
-                &format!("{inner}{shown}"),
-                c.text,
-                13.0,
-                false,
-            );
-            out.text_aligned(
-                [r[0] + r[2] - 28.0, r[1], 20.0, r[3]],
-                "⌄",
-                c.muted,
-                13.0,
-                false,
-                1,
-            );
-            out.hit(
-                r,
-                Target::Select(s.key.clone()),
-                &s.label,
-                HitKind::Combo,
-                &shown,
-                None,
-                active,
-            );
-        }
-        Ctl::Stepper => {
-            out.shape(r, c.canvas, c.border, 8.0, 0.0);
-            let minus = [r[0], r[1], 34.0, r[3]];
-            let plus = [r[0] + r[2] - 34.0, r[1], 34.0, r[3]];
-            out.text_aligned(minus, "–", c.text, 16.0, false, 1);
-            out.text_aligned(plus, "+", c.text, 16.0, false, 1);
-            out.shape(
-                [minus[0] + 34.0, r[1], 1.0, r[3]],
-                c.border,
-                [0; 4],
-                0.0,
-                0.0,
-            );
-            out.shape([plus[0], r[1], 1.0, r[3]], c.border, [0; 4], 0.0, 0.0);
-            let value = s.display(&s.value);
-            out.text_aligned(
-                [r[0] + 34.0, r[1], r[2] - 68.0, r[3]],
-                &value,
-                c.text,
-                13.0,
-                false,
-                1,
-            );
-            out.hit(
-                minus,
-                Target::Step(s.key.clone(), -1),
-                &format!("Decrease {}", s.label),
-                HitKind::Spin,
-                &value,
-                None,
-                active,
-            );
-            out.hit(
-                plus,
-                Target::Step(s.key.clone(), 1),
-                &format!("Increase {}", s.label),
-                HitKind::Spin,
-                &value,
-                None,
-                active,
-            );
-        }
-        Ctl::Swatch if s.key == "ui.workspace_colors" => {
-            for (i, hex) in colors_of(&s.value, 4).iter().enumerate() {
-                let chip = [r[0] + i as f32 * 36.0 + 4.0, r[1] + 2.0, 28.0, 28.0];
-                out.shape(chip, parse_hex(hex).unwrap_or(c.muted), c.border, 8.0, 0.0);
-                out.hit(
-                    chip,
-                    Target::Swatch(s.key.clone(), i),
-                    &format!("Workspace colour {}, {hex}", i + 1),
-                    HitKind::Button,
-                    hex,
-                    None,
-                    active,
-                );
-            }
-        }
-        Ctl::Swatch if in_group => {
-            let hex = s.value.as_str().unwrap_or("");
-            let color = parse_hex(hex).unwrap_or(c.muted);
-            let chip = [r[0], r[1] + 2.0, 28.0, 28.0];
-            status_shape(out, chip, &s.key, color);
-            out.text(
-                [r[0] + 36.0, r[1], r[2] - 36.0, r[3]],
-                &s.label,
-                c.text,
-                13.0,
-                false,
-            );
-            out.hit(
-                [r[0], r[1], r[2], r[3]],
-                Target::Swatch(s.key.clone(), 0),
-                &format!("{} colour, {hex}", s.label),
-                HitKind::Button,
-                hex,
-                None,
-                active,
-            );
-        }
-        Ctl::Swatch => {
-            let hex = s.value.as_str().unwrap_or("");
-            let chip = [r[0] + r[2] - 36.0, r[1] + 2.0, 28.0, 28.0];
-            match parse_hex(hex) {
-                Some(color) => out.shape(chip, color, c.border, 8.0, 0.0),
-                None => {
-                    out.shape(chip, c.canvas, c.border, 8.0, 0.0);
-                    out.text_aligned(chip, "Aa", c.muted, 11.0, false, 1);
-                }
-            }
-            let word = if hex.is_empty() {
-                "Palette default"
-            } else {
-                hex
-            };
-            out.text_aligned(
-                [r[0], r[1], r[2] - 44.0, r[3]],
-                word,
-                c.muted,
-                12.5,
-                false,
-                2,
-            );
-            out.hit(
-                [r[0], r[1], r[2], r[3]],
-                Target::Swatch(s.key.clone(), 0),
-                &format!("{}, {word}", s.label),
-                HitKind::Button,
-                hex,
-                None,
-                active,
-            );
-        }
-        Ctl::ReadOnly => {
-            let shown = match s.value.as_str() {
-                Some("") | None => "Not recorded yet".to_owned(),
-                Some(text) => text.to_owned(),
-            };
-            out.text_aligned(r, &shown, c.muted, 13.0, false, 2);
-        }
-        Ctl::Text => {
-            let editing = sheet
-                .editing
-                .as_ref()
-                .filter(|(k, _)| *k == s.key)
-                .map(|(_, t)| t.as_str());
-            out.shape(
-                r,
-                c.canvas,
-                if editing.is_some() {
-                    c.accent
-                } else {
-                    c.border
-                },
-                8.0,
-                0.0,
-            );
-            let shown = editing.map_or_else(|| s.display(&s.value), str::to_owned);
-            out.text(
-                [r[0] + 12.0, r[1], r[2] - 24.0, r[3]],
-                &shown,
-                if editing.is_some() { c.text } else { c.muted },
-                13.0,
-                false,
-            );
-            out.hit(
-                r,
-                Target::Text(s.key.clone()),
-                &s.label,
-                HitKind::TextInput,
-                &shown,
-                None,
-                active,
-            );
-        }
     }
 }

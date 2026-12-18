@@ -1096,6 +1096,12 @@ fn row(d: &Def, s: &Settings, client: Option<&str>, presentation: bool) -> Value
     v
 }
 
+/// The row without its presentation, which reads the machine (shells, sounds, browsers) and so
+/// is added after the settings lock is released and only for the rows a reply returns.
+fn bare_row(d: &Def, s: &Settings, client: Option<&str>) -> Value {
+    row(d, s, client, false)
+}
+
 fn self_get(st: &Settings, key: &str) -> Value {
     st.get(key).unwrap_or(Value::Null)
 }
@@ -1143,7 +1149,7 @@ impl Runtime {
                     return Err(err("invalid_params", "scope is client or shared"));
                 }
                 let s = self.settings.locked();
-                let mut rows: Vec<(usize, Value)> = DEFS
+                let mut rows: Vec<(usize, Value, &'static Def)> = DEFS
                     .iter()
                     .filter(|d| {
                         q.section
@@ -1168,18 +1174,24 @@ impl Runtime {
                             .or_else(|| strict(&label, 5))
                             .or_else(|| strict(help, 20))
                             .or_else(|| strict(d.description, 20))?;
-                        let v = row(d, &s, q.client.as_deref(), q.presentation);
-                        (!q.changed || v["changed"] == true).then_some((rank, v))
+                        let v = bare_row(d, &s, q.client.as_deref());
+                        (!q.changed || v["changed"] == true).then_some((rank, v, d))
                     })
                     .collect();
+                drop(s);
                 if q.query.is_some() {
                     rows.sort_by_key(|r| r.0);
                 }
                 Ok(json!(
                     rows.into_iter()
-                        .map(|r| r.1)
                         .skip(q.offset)
                         .take(q.limit.unwrap_or(usize::MAX))
+                        .map(|(_, mut v, d)| {
+                            if q.presentation {
+                                v["presentation"] = crate::settings_meta::presentation(d);
+                            }
+                            v
+                        })
                         .collect::<Vec<_>>()
                 ))
             }
@@ -1229,7 +1241,11 @@ impl Runtime {
                     .iter()
                     .find(|d| d.key == a.key)
                     .ok_or_else(|| err("not_found", format!("no setting {}", a.key)))?;
-                let mut v = row(d, &s, a.client.as_deref(), a.presentation);
+                let mut v = bare_row(d, &s, a.client.as_deref());
+                drop(s);
+                if a.presentation {
+                    v["presentation"] = crate::settings_meta::presentation(d);
+                }
                 v["key"] = json!(a.key);
                 Ok(v)
             }

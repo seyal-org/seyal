@@ -814,6 +814,10 @@ impl App {
     }
 
     pub(super) fn left_release(&mut self) {
+        if self.settings_open() {
+            self.settings_release();
+            return;
+        }
         if self.sidebar_drag.is_some() {
             self.end_sidebar_drag(true);
             return;

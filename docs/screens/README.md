@@ -12,6 +12,10 @@ term=target/release/seyal-term
 "$term" --snapshot docs/screens/29-workspaces.png --size 1080x675 --script docs/screens/workspaces.json
 "$term" --snapshot docs/screens/11-light-theme.png --size 1080x675 --script docs/screens/light-theme.json
 "$term" --snapshot docs/screens/12-hidpi-scale-2.png --size 1080x675 --scale 2 --script docs/screens/hidpi.json
+# Settings window pages (write the five snapshots into the current directory; they are not baselines)
+"$term" --snapshot settings-final.png --size 1180x760 --script docs/screens/settings.json
+# Mid-transition frames of a page change (animations on; times are approximate)
+"$term" --snapshot settings-final.png --size 1190x790 --script docs/screens/settings-transition.json
 for n in find font broadcast tabs links move; do
   "$term" --snapshot docs/screens/keys/$n-out.png --size 1080x675 --script docs/screens/keys-$n.json
 done; rm docs/screens/keys/*-out.png

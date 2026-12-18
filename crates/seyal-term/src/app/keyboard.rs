@@ -487,6 +487,10 @@ impl App {
             return;
         }
         if self.settings_open() {
+            if self.settings_recording() {
+                self.settings_record_key(&key);
+                return;
+            }
             let chord = self.modifiers.super_key()
                 || (self.modifiers.control_key() && !self.modifiers.alt_key());
             if chord && let WinitKey::Character(_) = &key {

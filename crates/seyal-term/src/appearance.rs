@@ -389,6 +389,19 @@ impl ChromeColors {
     }
 }
 
+/// The five colours a palette tile shows: canvas, sidebar, surface, text and accent. `None` for a
+/// name that is not a window palette.
+pub(super) fn palette_sample(name: &str) -> Option<[UiColor; 5]> {
+    let p = match name {
+        "light" => &LIGHT,
+        "sand" => &SAND,
+        "graphite" => &GRAPHITE,
+        "aurora" => &AURORA,
+        _ => return None,
+    };
+    Some([p.canvas, p.sidebar, p.surface, p.text, p.accent])
+}
+
 struct Palette {
     canvas: UiColor,
     bar: UiColor,

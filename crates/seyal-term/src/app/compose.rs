@@ -16,6 +16,7 @@ impl App {
         pane || popover
             || self.toast_fading(Instant::now())
             || self.focus_ring_moving(Instant::now())
+            || self.settings_animating()
     }
     pub(super) fn pane_progress(&self, now: Instant) -> f32 {
         self.transition.as_ref().map_or(1.0, |(started, _)| {

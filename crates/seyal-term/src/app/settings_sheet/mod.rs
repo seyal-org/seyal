@@ -6,6 +6,7 @@ mod draw;
 mod draw_extra;
 mod measure;
 mod model;
+mod rows;
 #[cfg(test)]
 mod tests;
 
@@ -17,7 +18,32 @@ use winit::keyboard::{Key as WinitKey, NamedKey};
 use self::draw::{Built, Env, Hit, build, parse_hex};
 pub(in crate::app) use self::draw::{Hit as SheetHit, HitKind};
 use self::draw_extra::PRESETS;
-use self::model::{Ctl, Model, Setting};
+use self::model::{Binding, ConfigAction, Ctl, Integration, Model, Setting};
+use std::time::Instant;
+
+/// How many pages Back and Forward remember.
+pub(super) const HISTORY_MAX: usize = 50;
+
+/// How long a control's change takes to settle, in seconds.
+pub(super) const ANIM_SECS: f32 = 0.18;
+
+/// A fresh change that is still moving: the control, where it came from and when it started.
+#[derive(Clone, Debug)]
+pub(super) struct Anim {
+    pub kind: &'static str,
+    pub key: String,
+    pub from: f32,
+    pub at: Instant,
+}
+
+/// What a shortcut recorder is waiting for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Recording {
+    /// A setting whose value is a chord (`keys.prefix`).
+    Setting(String),
+    /// A row of the bindings list, by index.
+    Binding(usize),
+}
 use super::{App, Overlay, UiScene};
 
 /// An interactive control of the sheet.
@@ -32,6 +58,7 @@ pub(in crate::app) enum Target {
     Toggle(String),
     Option(String, usize),
     Step(String, i8),
+    Slider(String),
     Select(String),
     Pick(usize),
     Swatch(String, usize),
@@ -45,6 +72,18 @@ pub(in crate::app) enum Target {
     ConsentAccept,
     PreviewCancel,
     PreviewApply,
+    /// Reveals a setting as a line of the config file (copies it).
+    CopyToml(String),
+    ChipRemove(String, usize),
+    ChipAdd(String),
+    Record(String),
+    RecordBinding(usize),
+    ChooseFile(String),
+    Config(ConfigAction),
+    Link(String),
+    Back,
+    Forward,
+    BindingFilter,
 }
 
 impl Target {
@@ -59,6 +98,16 @@ impl Target {
                 | Self::Swatch(..)
                 | Self::Reset(_)
                 | Self::Text(_)
+                | Self::Slider(_)
+                | Self::CopyToml(_)
+                | Self::ChipRemove(..)
+                | Self::ChipAdd(_)
+                | Self::Record(_)
+                | Self::RecordBinding(_)
+                | Self::ChooseFile(_)
+                | Self::Config(_)
+                | Self::Link(_)
+                | Self::BindingFilter
         )
     }
 }
@@ -75,6 +124,15 @@ pub(super) struct Change {
 pub(super) enum Popup {
     Select {
         key: String,
+        highlight: usize,
+        /// Typed letters that narrow a long list.
+        filter: String,
+    },
+    /// A small chooser listing real files of a directory (where the system has no chooser).
+    Files {
+        key: String,
+        dir: String,
+        entries: Vec<(String, bool)>,
         highlight: usize,
     },
     Color {
@@ -128,7 +186,31 @@ pub(super) struct SettingsSheet {
     /// The control under the pointer when the last frame was asked for.
     pub(super) hover: Option<Target>,
     /// Installed monospaced families, read when the font list is first opened.
-    pub(super) fonts: Option<Vec<String>>,
+    /// Installed monospaced families, read on a thread the first time a font list opens;
+    /// empty until the scan ends.
+    pub(super) fonts: std::sync::Arc<std::sync::Mutex<Option<Vec<String>>>>,
+    pub(super) fonts_started: bool,
+    /// The shortcuts and agent programs, read on a worker; filled when it ends.
+    pub(super) page_slot: std::sync::Arc<std::sync::Mutex<Option<RawPageData>>>,
+    pub(super) page_loading: bool,
+    /// The last frame drawn had something moving, so one more is due when it stops.
+    pub(super) moved: bool,
+    /// The last input was a key: focus rings show. A click hides them.
+    pub(super) keyboard_focus: bool,
+    pub(super) anims: Vec<Anim>,
+    /// Sections visited, for Back and Forward.
+    pub(super) history: Vec<usize>,
+    pub(super) cursor: usize,
+    pub(super) integrations: Vec<Integration>,
+    pub(super) bindings: Vec<Binding>,
+    pub(super) binding_filter: String,
+    pub(super) recording: Option<Recording>,
+    /// What the recorder said about the last chord (a clash, a missing modifier).
+    pub(super) record_note: Option<String>,
+    /// A slider being dragged: its key and the value under the pointer.
+    pub(super) drag: Option<(String, i64)>,
+    /// The last text this window put on the clipboard (a setting as TOML, the config path).
+    pub(super) copied: Option<String>,
 }
 
 impl SettingsSheet {
@@ -147,12 +229,102 @@ impl SettingsSheet {
             notice: None,
             editing: None,
             hover: None,
-            fonts: None,
+            fonts: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            fonts_started: false,
+            page_slot: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            page_loading: false,
+            moved: false,
+            keyboard_focus: false,
+            anims: Vec::new(),
+            history: vec![0],
+            cursor: 0,
+            integrations: Vec::new(),
+            bindings: Vec::new(),
+            binding_filter: String::new(),
+            recording: None,
+            record_note: None,
+            drag: None,
+            copied: None,
         }
     }
 
+    pub(super) fn recording_key(&self, key: &str) -> bool {
+        self.recording == Some(Recording::Setting(key.to_owned()))
+    }
+
+    pub(super) fn recording_binding(&self, index: usize) -> bool {
+        self.recording == Some(Recording::Binding(index))
+    }
+
+    /// Notes that a control changed, so it can move from `from` to its new place. Finished
+    /// movements are dropped here, so the list stays as short as what is still moving.
+    pub(super) fn note_anim(&mut self, kind: &'static str, key: &str, from: f32) {
+        let now = Instant::now();
+        self.anims
+            .retain(|a| now.saturating_duration_since(a.at).as_secs_f32() < ANIM_SECS);
+        self.anims.push(Anim {
+            kind,
+            key: key.to_owned(),
+            from,
+            at: now,
+        });
+    }
+
+    pub(super) fn animating(&self) -> bool {
+        let now = Instant::now();
+        self.anims
+            .iter()
+            .any(|a| now.saturating_duration_since(a.at).as_secs_f32() < ANIM_SECS)
+    }
+
+    /// The installed monospaced families found so far (none until the scan ends).
+    pub(super) fn fonts(&self) -> Vec<String> {
+        self.fonts
+            .try_lock()
+            .ok()
+            .and_then(|f| f.clone())
+            .unwrap_or_default()
+    }
+
+    /// Whether the font scan has started and not ended.
+    pub(super) fn fonts_loading(&self) -> bool {
+        self.fonts_started && self.fonts.try_lock().is_ok_and(|f| f.is_none())
+    }
+
+    /// Starts reading the installed fonts off the UI thread, once.
+    fn start_font_scan(&mut self) {
+        if self.fonts_started {
+            return;
+        }
+        self.fonts_started = true;
+        let slot = self.fonts.clone();
+        std::thread::spawn(move || {
+            let found = installed_monospace_families();
+            if let Ok(mut slot) = slot.lock() {
+                *slot = Some(found);
+            }
+        });
+    }
+
+    /// Goes to a section and remembers it for Back and Forward.
+    pub(super) fn go_to(&mut self, index: usize) {
+        if self.history.get(self.cursor) != Some(&index) {
+            self.history.truncate(self.cursor + 1);
+            self.history.push(index);
+            if self.history.len() > HISTORY_MAX {
+                self.history.remove(0);
+            }
+            self.cursor = self.history.len() - 1;
+        }
+        self.section = index;
+        self.query.clear();
+        self.results.clear();
+        self.scroll = 0;
+        self.scroll_px = 0.0;
+    }
+
     pub(super) fn section_index(&self, label: &str) -> Option<usize> {
-        self.model.sections().iter().position(|s| s.1 == label)
+        self.model.sections().iter().position(|s| s.label == label)
     }
 
     pub(super) fn font_label(&self) -> String {
@@ -166,8 +338,17 @@ impl SettingsSheet {
     pub(super) fn select_options(&self, s: &Setting) -> Vec<(Value, String)> {
         if s.ctl == Ctl::Font {
             let mut list = vec![(json!("monospace"), "System monospace".to_owned())];
-            list.extend(self.fonts.iter().flatten().map(|f| (json!(f), f.clone())));
+            list.extend(self.fonts().into_iter().map(|f| (json!(f), f.clone())));
             return list;
+        }
+        if s.ctl == Ctl::Chips {
+            let chosen = s.list();
+            return self
+                .fonts()
+                .into_iter()
+                .filter(|f| !chosen.contains(f))
+                .map(|f| (json!(f), f.clone()))
+                .collect();
         }
         let mut list = s.options.clone();
         if !list.iter().any(|(v, _)| *v == s.value) {
@@ -178,6 +359,30 @@ impl SettingsSheet {
 }
 
 /// A step that moves a wide range in about fifty presses.
+/// Puts text on the system clipboard. Tests never touch the real one.
+fn copy_to_clipboard(text: &str) -> bool {
+    #[cfg(test)]
+    {
+        let _ = text;
+        true
+    }
+    #[cfg(not(test))]
+    {
+        arboard::Clipboard::new()
+            .and_then(|mut c| c.set_text(text.to_owned()))
+            .is_ok()
+    }
+}
+
+fn action_title(action: &str) -> String {
+    let mut c = action.replace(['.', '_'], " ");
+    if let Some(first) = c.get(..1) {
+        let upper = first.to_uppercase();
+        c.replace_range(..1, &upper);
+    }
+    c
+}
+
 fn step_for(range: (i64, i64)) -> i64 {
     let span = (range.1 - range.0).max(1) / 50;
     let mut step = 1;
@@ -185,6 +390,58 @@ fn step_for(range: (i64, i64)) -> i64 {
         step *= 10;
     }
     step
+}
+
+/// The choices of a select that match what was typed (all of them when nothing was).
+pub(super) fn filtered_options(
+    sheet: &SettingsSheet,
+    s: &Setting,
+    filter: &str,
+) -> Vec<(Value, String)> {
+    let q = filter.trim().to_lowercase();
+    sheet
+        .select_options(s)
+        .into_iter()
+        .filter(|(_, label)| q.is_empty() || label.to_lowercase().contains(&q))
+        .collect()
+}
+
+/// The entries of a directory for the file chooser: the way up, folders, then files, each sorted.
+/// Only what the process may read is listed; hidden entries are left out.
+pub(super) fn file_popup(key: &str, dir: &std::path::Path) -> Popup {
+    let mut folders: Vec<(String, bool)> = Vec::new();
+    let mut files: Vec<(String, bool)> = Vec::new();
+    for entry in std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .take(2000)
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let is_dir = entry.path().is_dir();
+        if is_dir {
+            folders.push((name, true));
+        } else {
+            files.push((name, false));
+        }
+    }
+    folders.sort_by_key(|(n, _)| n.to_lowercase());
+    files.sort_by_key(|(n, _)| n.to_lowercase());
+    let mut entries = Vec::new();
+    if dir.parent().is_some() {
+        entries.push(("..".to_owned(), true));
+    }
+    entries.extend(folders);
+    entries.extend(files);
+    Popup::Files {
+        key: key.to_owned(),
+        dir: dir.display().to_string(),
+        entries,
+        highlight: 0,
+    }
 }
 
 /// Installed monospaced families, from the system's font database.
@@ -205,15 +462,16 @@ impl App {
     /// Every row with its presentation. The whole list fits one reply; it is still read in pages
     /// of 40 (a short page is the last) and the loop is bounded, so a server that ignores the
     /// offset cannot hold the window.
-    fn settings_rows(&self) -> Result<Value, ErrorBody> {
+    fn settings_rows(&self, presentation: bool) -> Result<Value, ErrorBody> {
+        const PAGE: usize = 400;
         let mut all: Vec<Value> = Vec::new();
-        for _ in 0..20 {
+        for _ in 0..5 {
             let page = self.rt.call(
                 "settings.list",
-                json!({"presentation": true, "offset": all.len(), "limit": 40}),
+                json!({"presentation": presentation, "offset": all.len(), "limit": PAGE}),
             )?;
             let rows = page.as_array().cloned().unwrap_or_default();
-            let last = rows.len() < 40;
+            let last = rows.len() < PAGE;
             all.extend(rows);
             if last {
                 break;
@@ -223,7 +481,7 @@ impl App {
     }
 
     pub(super) fn open_settings(&mut self, query: Option<&str>) {
-        let rows = self.settings_rows();
+        let rows = self.settings_rows(true);
         let mut sheet = SettingsSheet::new(rows.as_ref().unwrap_or(&Value::Null));
         if let Err(e) = rows {
             sheet.notice = Some(format!(
@@ -238,10 +496,72 @@ impl App {
             .as_array()
             .cloned()
             .unwrap_or_default();
+        self.settings_page_data();
         self.settings_search();
         self.set_overlay(Overlay::Settings);
         self.force_dirty = true;
         self.sync();
+    }
+
+    /// Starts reading what the Shortcuts and Agents pages show beyond the registry (the titles of
+    /// the key bindings and the agent programs found) on a worker, so no click waits for it. The
+    /// pages say "Loading" until `settings_poll` picks the answer up.
+    pub(super) fn settings_page_data(&mut self) {
+        let Some(sheet) = self.settings_sheet.as_mut() else {
+            return;
+        };
+        sheet.page_loading = true;
+        let slot = sheet.page_slot.clone();
+        let rt = self.rt.clone();
+        let proxy = self.proxy.clone();
+        if proxy.is_none() {
+            // No event loop to wake (a capture or a test): read it now.
+            let raw = fetch_page_data(|m, p| rt.call_background(m, p));
+            if let Ok(mut slot) = slot.lock() {
+                *slot = Some(raw);
+            }
+            self.settings_poll();
+            return;
+        }
+        std::thread::spawn(move || {
+            let raw = fetch_page_data(|m, p| rt.call_background(m, p));
+            if let Ok(mut slot) = slot.lock() {
+                *slot = Some(raw);
+            }
+            if let Some(proxy) = proxy {
+                let _ = proxy.send_event(crate::app::UserEvent::SettingsReady);
+            }
+        });
+    }
+
+    /// Takes the page data a worker finished, if any.
+    pub(super) fn settings_poll(&mut self) {
+        let Some(raw) = self
+            .settings_sheet
+            .as_ref()
+            .and_then(|s| s.page_slot.try_lock().ok().and_then(|mut v| v.take()))
+        else {
+            return;
+        };
+        let bindings = bindings_from(&self.key_bindings, &raw.titles);
+        if let Some(sheet) = &mut self.settings_sheet {
+            sheet.bindings = bindings;
+            sheet.integrations = raw.integrations;
+            sheet.page_loading = false;
+        }
+        self.force_dirty = true;
+    }
+
+    /// Whether the settings scene must be rebuilt for the next frame: something is moving, or it
+    /// moved on the last one and has to be drawn once more in its resting state.
+    pub(super) fn settings_frame_due(&mut self) -> bool {
+        let moving = self.settings_animating();
+        let Some(sheet) = self.settings_sheet.as_mut() else {
+            return false;
+        };
+        let due = moving || sheet.moved;
+        sheet.moved = moving;
+        due
     }
 
     pub(super) fn close_settings(&mut self) {
@@ -253,10 +573,19 @@ impl App {
 
     /// Reads every row again after a change, keeping the window's own state.
     fn settings_reload(&mut self) {
-        let rows = self.settings_rows();
+        // What a change can move is the values, never the labels and choices, so one read
+        // without the presentation (the larger part of a row) is enough.
+        let rows = self.settings_rows(false);
         if let Some(sheet) = &mut self.settings_sheet {
             match rows {
-                Ok(rows) => sheet.model = Model::parse(&rows),
+                Ok(rows) => {
+                    if !sheet.model.update_values(&rows) {
+                        sheet.notice = Some(
+                            "The settings changed under this window. Close and reopen it."
+                                .to_owned(),
+                        );
+                    }
+                }
                 Err(e) => {
                     sheet.notice = Some(format!(
                         "The settings could not be read again: {}.",
@@ -292,7 +621,7 @@ impl App {
             }
         };
         if let Some(sheet) = &mut self.settings_sheet {
-            // File-only settings are not in the window, so a search never lists them.
+            // A key the window does not know (a newer Core) is not listed.
             let results = results
                 .into_iter()
                 .filter(|k| sheet.model.get(k).is_some())
@@ -301,14 +630,15 @@ impl App {
         }
     }
 
-    fn settings_env(&self) -> Env<'_> {
+    fn settings_env(&self) -> Env {
         let [_, _, w, h] = self.geometry().viewport;
         Env {
             chrome: self.chrome_colors(),
             size: [w, h],
             pointer: Some(self.logical_pointer()),
             config_saves: self.saves_portable_preferences("settings.set"),
-            bindings: &self.key_bindings,
+            now: Instant::now(),
+            motion: self.motion_allowed(),
         }
     }
 
@@ -773,6 +1103,14 @@ impl App {
 
     /// Asks for a frame only when the hovered control changed.
     pub(super) fn settings_hover_moved(&mut self) {
+        if self
+            .settings_sheet
+            .as_ref()
+            .is_some_and(|s| s.drag.is_some())
+        {
+            self.settings_drag_moved();
+            return;
+        }
         let point = self.logical_pointer();
         let Some(built) = self.settings_built() else {
             return;
@@ -797,6 +1135,9 @@ impl App {
     }
 
     pub(super) fn settings_click(&mut self) {
+        if let Some(sheet) = self.settings_sheet.as_mut() {
+            sheet.keyboard_focus = false;
+        }
         let point = self.logical_pointer();
         let Some(built) = self.settings_built() else {
             return;
@@ -807,9 +1148,17 @@ impl App {
                 && point[1] >= h.rect[1]
                 && point[1] < h.rect[1] + h.rect[3]
         }) {
-            self.settings_activate(hit.target.clone());
+            if let Target::Slider(key) = &hit.target {
+                if self.settings_edit_settled() {
+                    self.settings_slider_press(&key.clone(), hit.rect, point[0]);
+                }
+            } else {
+                self.settings_activate(hit.target.clone());
+            }
         } else if !self.settings_edit_settled() {
             return;
+        } else if self.settings_cancel_recording() {
+            // A click on nothing only ends the recorder.
         } else if self
             .settings_sheet
             .as_ref()
@@ -847,25 +1196,85 @@ impl App {
         let Some(sheet) = self.settings_sheet.as_mut() else {
             return;
         };
+        // A recorder waits for keys only until the user does anything else.
+        let keeps_recording = match (&sheet.recording, &target) {
+            (Some(Recording::Setting(r)), Target::Record(k)) => r == k,
+            (Some(Recording::Binding(r)), Target::RecordBinding(i)) => r == i,
+            _ => false,
+        };
+        if !keeps_recording {
+            sheet.recording = None;
+            sheet.record_note = None;
+        }
         sheet.focus = target.clone();
         match target {
             Target::Search => {}
             Target::Section(i) => {
-                sheet.section = i;
-                sheet.query.clear();
-                sheet.results.clear();
-                sheet.scroll = 0;
-                sheet.scroll_px = 0.0;
+                let from = sheet.section;
+                sheet.go_to(i);
+                self.settings_page_changed(from);
+                return;
+            }
+            Target::Back | Target::Forward => {
+                let from = sheet.section;
+                let next = if target == Target::Back {
+                    sheet.cursor.checked_sub(1)
+                } else {
+                    Some(sheet.cursor + 1).filter(|n| *n < sheet.history.len())
+                };
+                if let Some(n) = next {
+                    sheet.cursor = n;
+                    sheet.section = sheet.history[n];
+                    sheet.query.clear();
+                    sheet.results.clear();
+                    sheet.scroll = 0;
+                    sheet.scroll_px = 0.0;
+                    self.settings_page_changed(from);
+                }
+                return;
+            }
+            Target::Link(id) => {
+                let from = sheet.section;
+                if let Some(i) = sheet.model.sections().iter().position(|s| s.id == id) {
+                    sheet.go_to(i);
+                    self.settings_page_changed(from);
+                }
+                return;
             }
             Target::Close => self.close_settings(),
             Target::Names => sheet.show_names = !sheet.show_names,
             Target::ResetAll => self.open_reset_preview(),
+            Target::Config(action) => self.settings_config_action(action),
+            Target::BindingFilter => {}
+            Target::CopyToml(key) => {
+                let Some(toml) = sheet.model.row_toml(&key) else {
+                    return;
+                };
+                let copied = copy_to_clipboard(&toml);
+                sheet.copied = Some(toml.clone());
+                sheet.notice = Some(if copied {
+                    format!("Copied to the clipboard: {}", toml.replace('\n', " "))
+                } else {
+                    format!(
+                        "Could not reach the clipboard. The line is: {}",
+                        toml.replace('\n', " ")
+                    )
+                });
+            }
+            Target::Slider(_) => {}
             Target::Undo => self.apply_undo(),
             Target::Toggle(key) => {
                 let Some(s) = sheet.model.get(&key) else {
                     return;
                 };
                 let on = s.value != true;
+                self.settings_anim("toggle", &key, if on { 0.0 } else { 1.0 });
+                let Some(sheet) = self.settings_sheet.as_mut() else {
+                    return;
+                };
+                let Some(s) = sheet.model.get(&key) else {
+                    return;
+                };
                 if on && s.consent && !s.consequence.is_empty() {
                     sheet.popup = Some(Popup::Consent {
                         key,
@@ -885,7 +1294,11 @@ impl App {
                     .and_then(|s| s.options.get(i))
                     .map(|o| o.0.clone());
                 if let Some(v) = value {
-                    self.settings_set(&key, v);
+                    let (kind, from) = self.settings_option_anim(&key, i);
+                    self.settings_anim(kind, &key, from);
+                    if self.settings_set(&key, v) == Commit::Applied && kind == "tile" {
+                        self.settings_anim("tile", &format!("{key}:{i}"), 0.0);
+                    }
                 }
             }
             Target::Step(key, dir) => {
@@ -897,35 +1310,80 @@ impl App {
                 };
                 let next = (now + i64::from(dir) * step_for(range)).clamp(range.0, range.1);
                 if next != now {
+                    self.settings_anim("slider", &key, now as f32);
                     self.settings_set(&key, json!(next));
                 }
             }
-            Target::Select(key) => {
+            Target::Select(key) | Target::ChipAdd(key) => {
                 let Some(s) = sheet.model.get(&key).cloned() else {
                     return;
                 };
-                if s.ctl == Ctl::Font && sheet.fonts.is_none() {
-                    sheet.fonts = Some(installed_monospace_families());
+                if matches!(s.ctl, Ctl::Font | Ctl::Chips) {
+                    sheet.start_font_scan();
                 }
                 let list = sheet.select_options(&s);
                 let highlight = list.iter().position(|(v, _)| *v == s.value).unwrap_or(0);
-                sheet.popup = Some(Popup::Select { key, highlight });
+                sheet.popup = Some(Popup::Select {
+                    key,
+                    highlight,
+                    filter: String::new(),
+                });
             }
             Target::Pick(i) => {
-                let Some(Popup::Select { key, .. }) = sheet.popup.clone() else {
+                if let Some(Popup::Files { .. }) = &sheet.popup {
+                    self.settings_pick_file(i);
+                    return;
+                }
+                let Some(Popup::Select { key, filter, .. }) = sheet.popup.clone() else {
                     return;
                 };
-                let value = sheet
-                    .model
-                    .get(&key)
-                    .map(|s| sheet.select_options(s))
-                    .and_then(|l| l.get(i).map(|o| o.0.clone()));
+                let Some(s) = sheet.model.get(&key) else {
+                    return;
+                };
+                let value = filtered_options(sheet, s, &filter)
+                    .get(i)
+                    .map(|o| o.0.clone());
+                let chips = s.ctl == Ctl::Chips;
+                let mut list = s.list();
                 sheet.popup = None;
-                sheet.focus = Target::Select(key.clone());
+                sheet.focus = if chips {
+                    Target::ChipAdd(key.clone())
+                } else {
+                    Target::Select(key.clone())
+                };
                 if let Some(v) = value {
-                    self.settings_set(&key, v);
+                    if chips {
+                        if let Some(name) = v.as_str() {
+                            list.push(name.to_owned());
+                        }
+                        self.settings_set(&key, json!(list.join(",")));
+                    } else {
+                        self.settings_set(&key, v);
+                    }
                 }
             }
+            Target::ChipRemove(key, i) => {
+                let Some(s) = sheet.model.get(&key) else {
+                    return;
+                };
+                let mut list = s.list();
+                if i < list.len() {
+                    list.remove(i);
+                    self.settings_set(&key, json!(list.join(",")));
+                }
+                if let Some(sheet) = self.settings_sheet.as_mut() {
+                    sheet.focus = Target::ChipAdd(key);
+                }
+            }
+            Target::Record(key) => {
+                sheet.recording = Some(Recording::Setting(key));
+                sheet.record_note = None;
+            }
+            Target::RecordBinding(i) => {
+                sheet.recording = Some(Recording::Binding(i));
+                sheet.record_note = None;
+            }
+            Target::ChooseFile(key) => self.settings_choose_file(&key),
             Target::Swatch(key, slot) => {
                 let Some(s) = sheet.model.get(&key) else {
                     return;
@@ -994,7 +1452,10 @@ impl App {
                     key, value, reset, ..
                 }) = sheet.popup.take()
                 {
-                    sheet.focus = Target::Toggle(key.clone());
+                    sheet.focus = sheet
+                        .model
+                        .get(&key)
+                        .map_or(Target::Search, Setting::control_target);
                     if reset {
                         self.settings_reset(&key);
                     } else {
@@ -1059,6 +1520,17 @@ impl App {
                 next.insert(0, '#');
             }
             *hex = take_room(&next, 7);
+        } else if let Some(Popup::Select {
+            filter, highlight, ..
+        }) = &mut sheet.popup
+        {
+            filter.push_str(&take_room(&clean, 60usize.saturating_sub(filter.len())));
+            *highlight = 0;
+        } else if sheet.popup.is_none() && sheet.focus == Target::BindingFilter {
+            sheet.binding_filter.push_str(&take_room(
+                &clean,
+                60usize.saturating_sub(sheet.binding_filter.len()),
+            ));
         } else if let Some((_, buffer)) = &mut sheet.editing {
             buffer.push_str(&take_room(&clean, 1024usize.saturating_sub(buffer.len())));
         } else if sheet.popup.is_none() && sheet.focus == Target::Search {
@@ -1078,10 +1550,13 @@ impl App {
         let Some(sheet) = self.settings_sheet.as_mut() else {
             return;
         };
+        sheet.keyboard_focus = true;
         let popup = sheet.popup.clone();
         match key {
             WinitKey::Named(NamedKey::Escape) => {
-                if popup.is_some() {
+                if sheet.recording.take().is_some() {
+                    sheet.record_note = None;
+                } else if popup.is_some() {
                     sheet.popup = None;
                     sheet.focus = Target::Search;
                 } else if sheet.editing.take().is_some() {
@@ -1095,17 +1570,23 @@ impl App {
             }
             WinitKey::Named(NamedKey::Tab) => self.settings_move_focus(if shift { -1 } else { 1 }),
             WinitKey::Named(NamedKey::ArrowDown | NamedKey::ArrowUp)
-                if matches!(popup, Some(Popup::Select { .. })) =>
+                if matches!(popup, Some(Popup::Select { .. } | Popup::Files { .. })) =>
             {
                 let down = matches!(key, WinitKey::Named(NamedKey::ArrowDown));
                 let n = match &sheet.popup {
-                    Some(Popup::Select { key: k, .. }) => sheet
+                    Some(Popup::Select { key: k, filter, .. }) => sheet
                         .model
                         .get(k)
-                        .map_or(0, |s| sheet.select_options(s).len()),
+                        .map_or(0, |s| filtered_options(sheet, s, filter).len()),
                     _ => 0,
                 };
-                if let Some(Popup::Select { highlight, .. }) = &mut sheet.popup {
+                let n = match &sheet.popup {
+                    Some(Popup::Files { entries, .. }) => entries.len(),
+                    _ => n,
+                };
+                if let Some(Popup::Select { highlight, .. } | Popup::Files { highlight, .. }) =
+                    &mut sheet.popup
+                {
                     *highlight = if down {
                         (*highlight + 1).min(n.saturating_sub(1))
                     } else {
@@ -1120,7 +1601,9 @@ impl App {
                     self.sync();
                     return;
                 }
-                if let Some(Popup::Select { highlight, .. }) = popup {
+                if let Some(Popup::Select { highlight, .. } | Popup::Files { highlight, .. }) =
+                    popup
+                {
                     self.settings_activate(Target::Pick(highlight));
                     return;
                 }
@@ -1139,6 +1622,23 @@ impl App {
             {
                 let focus = sheet.focus.clone();
                 self.settings_activate(focus);
+                return;
+            }
+            WinitKey::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight)
+                if matches!(sheet.focus, Target::Slider(_)) && popup.is_none() =>
+            {
+                let Target::Slider(k) = sheet.focus.clone() else {
+                    return;
+                };
+                let dir = if matches!(key, WinitKey::Named(NamedKey::ArrowLeft)) {
+                    -1
+                } else {
+                    1
+                };
+                self.settings_activate(Target::Step(k.clone(), dir));
+                if let Some(sheet) = self.settings_sheet.as_mut() {
+                    sheet.focus = Target::Slider(k);
+                }
                 return;
             }
             WinitKey::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight)
@@ -1166,6 +1666,16 @@ impl App {
             WinitKey::Named(NamedKey::Backspace) => {
                 if let Some(Popup::Color { hex, .. }) = &mut sheet.popup {
                     hex.pop();
+                } else if let Some(Popup::Select {
+                    filter, highlight, ..
+                }) = &mut sheet.popup
+                {
+                    filter.pop();
+                    *highlight = 0;
+                } else if sheet.popup.is_none() && sheet.focus == Target::BindingFilter {
+                    sheet.binding_filter.pop();
+                    sheet.scroll = 0;
+                    sheet.scroll_px = 0.0;
                 } else if let Some((_, buffer)) = &mut sheet.editing {
                     buffer.pop();
                 } else if sheet.popup.is_none() && sheet.focus == Target::Search {
@@ -1206,6 +1716,367 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Records a fresh change for the renderer to move through, when motion is allowed.
+    fn settings_anim(&mut self, kind: &'static str, key: &str, from: f32) {
+        if !self.motion_allowed() {
+            return;
+        }
+        if let Some(sheet) = self.settings_sheet.as_mut() {
+            sheet.note_anim(kind, key, from);
+        }
+    }
+
+    /// The motion a choice makes: tiles ring in, a segmented pill slides from the old segment.
+    fn settings_option_anim(&self, key: &str, _to: usize) -> (&'static str, f32) {
+        let Some(s) = self.settings_sheet.as_ref().and_then(|x| x.model.get(key)) else {
+            return ("segment", 0.0);
+        };
+        let from = s
+            .options
+            .iter()
+            .position(|(v, _)| *v == s.value)
+            .unwrap_or(0);
+        if s.ctl == Ctl::Tiles {
+            ("tile", 1.0)
+        } else {
+            ("segment", from as f32)
+        }
+    }
+
+    /// A page was left for another: slide the selection and fade the new page in.
+    fn settings_page_changed(&mut self, from: usize) {
+        self.settings_anim("nav", "selection", from as f32);
+        self.settings_anim("page", "fade", 0.0);
+        self.force_dirty = true;
+        self.sync();
+    }
+
+    /// Whether a frame is due only because a control is still moving (idle means no frames).
+    pub(super) fn settings_animating(&self) -> bool {
+        // Frames while a font list waits for its scan, so it fills in when the scan ends.
+        self.settings_sheet.as_ref().is_some_and(|s| {
+            (s.fonts_loading() && matches!(s.popup, Some(Popup::Select { .. })))
+                || (self.motion_allowed() && s.animating())
+        })
+    }
+
+    /// The buttons of the "Configuration file" card: each runs the same typed action every
+    /// other client uses.
+    fn settings_config_action(&mut self, action: ConfigAction) {
+        let notice = match action {
+            ConfigAction::ResetAll => {
+                self.open_reset_preview();
+                return;
+            }
+            ConfigAction::CopyPath => match self.rt.call("config.path", json!({})) {
+                Ok(v) => {
+                    let path = v["path"].as_str().unwrap_or("").to_owned();
+                    if path.is_empty() {
+                        "There is no config file in use.".to_owned()
+                    } else if copy_to_clipboard(&path) {
+                        format!("Copied the config file location: {path}")
+                    } else {
+                        format!("Your config file is at {path}")
+                    }
+                }
+                Err(e) => format!("Could not find the config file: {}", e.message),
+            },
+            ConfigAction::Reload => match self.rt.call("config.reload", json!({})) {
+                Ok(_) => {
+                    self.settings_reload();
+                    "Read the config file again.".to_owned()
+                }
+                Err(e) => format!("Could not reload: {}", e.message),
+            },
+            ConfigAction::Check => match self.rt.call("config.check", json!({})) {
+                Ok(v) => {
+                    let errors = v["errors"].as_array().map_or(0, Vec::len);
+                    if v["missing"] == true {
+                        "There is no config file; every default applies.".to_owned()
+                    } else if errors == 0 {
+                        "No problems found in the config file.".to_owned()
+                    } else {
+                        format!(
+                            "{errors} problem{} found: run seyalctl config check for the lines.",
+                            if errors == 1 { "" } else { "s" }
+                        )
+                    }
+                }
+                Err(e) => format!("Could not check: {}", e.message),
+            },
+        };
+        if let Some(sheet) = self.settings_sheet.as_mut() {
+            sheet.notice = Some(notice);
+            sheet.undo = None;
+        }
+    }
+
+    /// Opens a file chooser for a setting: the system's where there is one, else a small list of
+    /// the real files in a directory.
+    fn settings_choose_file(&mut self, key: &str) {
+        let start = self
+            .settings_sheet
+            .as_ref()
+            .and_then(|s| s.model.get(key))
+            .and_then(|s| s.value.as_str())
+            .unwrap_or("")
+            .to_owned();
+        #[cfg(all(target_os = "macos", not(test)))]
+        {
+            if let Some(path) = super::folder_picker::choose_file(&start) {
+                self.settings_set(key, json!(path));
+            }
+        }
+        #[cfg(any(not(target_os = "macos"), test))]
+        {
+            let dir = std::path::Path::new(&start)
+                .parent()
+                .filter(|p| p.is_dir())
+                .map(|p| p.to_path_buf())
+                .or_else(|| std::env::var_os("HOME").map(std::path::PathBuf::from))
+                .unwrap_or_else(|| std::path::PathBuf::from("/"));
+            if let Some(sheet) = self.settings_sheet.as_mut() {
+                sheet.popup = Some(file_popup(key, &dir));
+            }
+        }
+    }
+
+    /// An entry of the file list: a folder opens, a file is chosen.
+    fn settings_pick_file(&mut self, i: usize) {
+        let Some(Popup::Files {
+            key, dir, entries, ..
+        }) = self.settings_sheet.as_ref().and_then(|s| s.popup.clone())
+        else {
+            return;
+        };
+        let Some((name, is_dir)) = entries.get(i).cloned() else {
+            return;
+        };
+        let target = if name == ".." {
+            std::path::Path::new(&dir)
+                .parent()
+                .map_or_else(|| std::path::PathBuf::from(&dir), |p| p.to_path_buf())
+        } else {
+            std::path::Path::new(&dir).join(&name)
+        };
+        if is_dir {
+            if let Some(sheet) = self.settings_sheet.as_mut() {
+                sheet.popup = Some(file_popup(&key, &target));
+            }
+        } else {
+            if let Some(sheet) = self.settings_sheet.as_mut() {
+                sheet.popup = None;
+                sheet.focus = Target::ChooseFile(key.clone());
+            }
+            self.settings_set(&key, json!(target.display().to_string()));
+        }
+    }
+
+    /// Ends a shortcut recorder that is waiting; true when there was one.
+    fn settings_cancel_recording(&mut self) -> bool {
+        let Some(sheet) = self.settings_sheet.as_mut() else {
+            return false;
+        };
+        let was = sheet.recording.take().is_some();
+        sheet.record_note = None;
+        was
+    }
+
+    /// Whether a shortcut recorder is waiting for a chord (it takes the next key).
+    pub(super) fn settings_recording(&self) -> bool {
+        self.settings_sheet
+            .as_ref()
+            .is_some_and(|s| s.recording.is_some())
+    }
+
+    /// The chord of the next key while recording. Escape cancels; a chord needs Ctrl, Alt or Cmd
+    /// so a plain letter can never become a shortcut; one already in use asks to press again.
+    pub(super) fn settings_record_key(&mut self, key: &WinitKey) {
+        if matches!(key, WinitKey::Named(NamedKey::Escape)) {
+            if let Some(sheet) = self.settings_sheet.as_mut() {
+                sheet.recording = None;
+                sheet.record_note = None;
+            }
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        let Some(chord) = super::keyboard::key_chord(key, self.modifiers) else {
+            return;
+        };
+        let m = self.modifiers;
+        let held = m.control_key() || m.alt_key() || m.super_key();
+        let Some(sheet) = self.settings_sheet.as_mut() else {
+            return;
+        };
+        let Some(recording) = sheet.recording.clone() else {
+            return;
+        };
+        if !held {
+            sheet.record_note = Some("Add Ctrl, Alt or Cmd to the key.".to_owned());
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        let clash = sheet
+            .bindings
+            .iter()
+            .enumerate()
+            .find(|(i, b)| {
+                b.chord == chord
+                    && match &recording {
+                        Recording::Binding(me) => me != i,
+                        Recording::Setting(_) => true,
+                    }
+            })
+            .map(|(_, b)| b.title.clone());
+        let confirmed = sheet.record_note.as_deref()
+            == Some(&format!(
+                "Already used by {}. Press the same keys again to take it.",
+                clash.clone().unwrap_or_default()
+            ));
+        if let Some(title) = &clash
+            && !confirmed
+        {
+            sheet.record_note = Some(format!(
+                "Already used by {title}. Press the same keys again to take it."
+            ));
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        sheet.recording = None;
+        sheet.record_note = None;
+        match recording {
+            Recording::Setting(k) => {
+                self.settings_set(&k, json!(chord));
+            }
+            Recording::Binding(i) => self.settings_rebind(i, &chord),
+        }
+        self.force_dirty = true;
+        self.sync();
+    }
+
+    /// Moves a binding to another chord: bind the new one (taking it from whatever held it),
+    /// then free the old one.
+    fn settings_rebind(&mut self, index: usize, chord: &str) {
+        let Some(b) = self
+            .settings_sheet
+            .as_ref()
+            .and_then(|s| s.bindings.get(index).cloned())
+        else {
+            return;
+        };
+        // The same chord again changes nothing; binding then unbinding it would delete it.
+        if b.chord == chord {
+            if let Some(sheet) = self.settings_sheet.as_mut() {
+                sheet.notice = Some(format!(
+                    "{} is already {}.",
+                    b.title,
+                    rows::pretty_chord(chord)
+                ));
+            }
+            return;
+        }
+        let params = self
+            .key_bindings
+            .iter()
+            .find(|k| k["chord"] == b.chord.as_str() && k["action"] == b.action.as_str())
+            .map_or(Value::Null, |k| k["params"].clone());
+        let repeat = self
+            .key_bindings
+            .iter()
+            .find(|k| k["chord"] == b.chord.as_str() && k["action"] == b.action.as_str())
+            .is_some_and(|k| k["repeat"] == true);
+        let mut args = json!({"chord": chord, "action": b.action, "context": b.context, "replace": true, "repeat": repeat});
+        if !params.is_null() {
+            args["params"] = params;
+        }
+        let result = self.rt.call("keys.bind", args).and_then(|_| {
+            self.rt.call(
+                "keys.unbind",
+                json!({"chord": b.chord, "context": b.context}),
+            )
+        });
+        self.key_bindings = self.call("keys.list", json!({}))["bindings"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        self.user_bindings = self.key_bindings.clone();
+        self.settings_page_data();
+        if let Some(sheet) = self.settings_sheet.as_mut() {
+            sheet.notice = Some(match result {
+                Ok(_) => format!("{} is now {}.", b.title, rows::pretty_chord(chord)),
+                Err(e) => format!("Could not change {}: {}", b.title, e.message),
+            });
+            sheet.undo = None;
+        }
+    }
+
+    /// A press on a slider: takes the value under the pointer and starts a drag.
+    pub(super) fn settings_slider_press(&mut self, key: &str, rect: [f32; 4], x: f32) {
+        self.settings_slider_move_to(key, rect, x);
+        if let Some(sheet) = self.settings_sheet.as_mut() {
+            sheet.focus = Target::Slider(key.to_owned());
+        }
+    }
+
+    fn settings_slider_move_to(&mut self, key: &str, rect: [f32; 4], x: f32) {
+        let Some(sheet) = self.settings_sheet.as_mut() else {
+            return;
+        };
+        let Some(range) = sheet.model.get(key).and_then(|s| s.range) else {
+            return;
+        };
+        let (x0, x1) = (rect[0] + 10.0, rect[0] + rect[2] - 10.0);
+        let frac = ((x - x0) / (x1 - x0).max(1.0)).clamp(0.0, 1.0);
+        let span = range.1 - range.0;
+        let snap = if span <= 1000 {
+            1
+        } else {
+            (step_for(range) / 10).max(1)
+        };
+        let raw = range.0 + (frac * span as f32).round() as i64;
+        let value = (range.0 + (raw - range.0 + snap / 2) / snap * snap).clamp(range.0, range.1);
+        sheet.drag = Some((key.to_owned(), value));
+        self.force_dirty = true;
+        self.sync();
+    }
+
+    /// The pointer moved while a slider is held.
+    pub(super) fn settings_drag_moved(&mut self) {
+        let Some((key, _)) = self.settings_sheet.as_ref().and_then(|s| s.drag.clone()) else {
+            return;
+        };
+        let x = self.logical_pointer()[0];
+        let rect = self.settings_built().and_then(|b| {
+            b.hits
+                .iter()
+                .find(|h| h.target == Target::Slider(key.clone()))
+                .map(|h| h.rect)
+        });
+        if let Some(rect) = rect {
+            self.settings_slider_move_to(&key, rect, x);
+        }
+    }
+
+    /// The pointer was released: a held slider writes its value.
+    pub(super) fn settings_release(&mut self) {
+        let Some((key, value)) = self.settings_sheet.as_mut().and_then(|s| s.drag.take()) else {
+            return;
+        };
+        let now = self
+            .settings_sheet
+            .as_ref()
+            .and_then(|s| s.model.get(&key))
+            .and_then(|s| s.value.as_i64());
+        if now != Some(value) {
+            self.settings_set(&key, json!(value));
+        }
+        self.force_dirty = true;
+        self.sync();
     }
 
     /// Whether the sheet is open and holds the keyboard.
@@ -1260,4 +2131,77 @@ fn program_problem(key: &str, text: &str) -> Option<String> {
             .is_some_and(|paths| std::env::split_paths(&paths).any(|d| runnable(&d.join(text))))
     };
     (!found).then(|| format!("\u{201C}{text}\u{201D} is not a program that can be run here."))
+}
+
+/// What the worker reads for the Shortcuts and Agents pages.
+pub(super) struct RawPageData {
+    titles: std::collections::HashMap<String, String>,
+    integrations: Vec<Integration>,
+}
+
+/// The two reads behind those pages, through whatever calls the service.
+pub(super) fn fetch_page_data(
+    call: impl Fn(&str, Value) -> Result<Value, ErrorBody>,
+) -> RawPageData {
+    let titles = call("actions.search", json!({"query": "", "limit": 500}))
+        .ok()
+        .map(|v| {
+            v["results"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|a| {
+                    let title = a["presentation"]["title"]
+                        .as_str()
+                        .or(a["title"].as_str())?;
+                    Some((a["id"].as_str()?.to_owned(), title.to_owned()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let integrations = call("integration.inventory", json!({}))
+        .ok()
+        .and_then(|v| v["harnesses"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|h| {
+            Some(Integration {
+                kind: h["kind"].as_str()?.to_owned(),
+                installed: h["installed"] == true,
+                path: h["path"].as_str().unwrap_or("").to_owned(),
+                resume: h["resume"] == true,
+                hook_snippet: h["hook_snippet"] == true,
+            })
+        })
+        .collect();
+    RawPageData {
+        titles,
+        integrations,
+    }
+}
+
+/// The key bindings with their action titles, in the order the page lists them.
+fn bindings_from(
+    key_bindings: &[Value],
+    titles: &std::collections::HashMap<String, String>,
+) -> Vec<Binding> {
+    let mut bindings: Vec<Binding> = key_bindings
+        .iter()
+        .filter(|b| b["available"] != false)
+        .filter_map(|b| {
+            let action = b["action"].as_str()?.to_owned();
+            let title = titles
+                .get(&action)
+                .cloned()
+                .unwrap_or_else(|| action_title(&action));
+            Some(Binding {
+                chord: b["chord"].as_str()?.to_owned(),
+                context: b["context"].as_str().unwrap_or("global").to_owned(),
+                action,
+                title,
+            })
+        })
+        .collect();
+    bindings.sort_by_key(|b| (b.title.to_lowercase(), b.chord.clone()));
+    bindings
 }

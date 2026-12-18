@@ -465,6 +465,11 @@ impl ApplicationHandler<UserEvent> for App {
                 self.panel_state_finished(state);
                 self.sync();
             }
+            UserEvent::SettingsReady => {
+                self.settings_poll();
+                self.force_dirty = true;
+                self.sync();
+            }
             UserEvent::PaletteReady => {
                 self.poll_palette();
                 self.sync();
@@ -692,7 +697,14 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.open_attention_if_allowed();
         self.toast_tick(Instant::now());
+        self.settings_poll();
         let active = self.active_transition();
+        let settings_frame = self.settings_frame_due();
+        if settings_frame {
+            // The sheet's scene is only rebuilt when something marks it dirty, so a fade or a
+            // slide needs a rebuild every frame it runs, and one more when it has ended.
+            self.force_dirty = true;
+        }
         if active {
             if self.focus_ring_moving(Instant::now()) {
                 // The ring is drawn on the CPU-built layer: rebuild it for this frame.
@@ -724,6 +736,9 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             self.sync();
+            if settings_frame && let Some(w) = &self.window {
+                w.request_redraw();
+            }
             self.transition = None;
             let now = Instant::now();
             let result_deadline = self
