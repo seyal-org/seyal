@@ -84,7 +84,7 @@ fn slow_plugin(r: &Arc<Runtime>, d: &Path) -> PathBuf {
 #[test]
 fn shutdown_stops_every_kind_of_work_within_the_bound_and_twice_is_safe() {
     let _lane = script_lane();
-    let bin = common::stub_ssh();
+    common::stub_ssh();
     let (r, d) = rt_dir("all");
     let layout = d.join("layout.json");
 
@@ -137,11 +137,11 @@ fn shutdown_stops_every_kind_of_work_within_the_bound_and_twice_is_safe() {
     let remote = thread::spawn(move || {
         r3.call(
             "remote.exec",
-            json!({"host": "stub-host", "command": "true", "timeout_ms": 120000}),
+            json!({"host": "stubhost-combined", "command": "true", "timeout_ms": 120000}),
         )
     });
     wait_for_file(&state.join("started"));
-    wait_for_file(&bin.join("ssh-started"));
+    wait_for_file(&common::ssh_started("stubhost-combined"));
 
     // An event subscriber blocked in a long poll.
     let after = r.last_seq();
@@ -165,7 +165,7 @@ fn shutdown_stops_every_kind_of_work_within_the_bound_and_twice_is_safe() {
     assert!(report.elapsed_ms < SHUTDOWN_BOUND.as_millis() as u64);
 
     // Every blocked caller came back.
-    subscriber.join().unwrap();
+    common::join_within(subscriber, SHUTDOWN_BOUND);
     assert!(polled.load(Ordering::SeqCst));
     // The two queued calls were dropped before they started and say why; the four running ones
     // were released when their session closed.
@@ -185,7 +185,8 @@ fn shutdown_stops_every_kind_of_work_within_the_bound_and_twice_is_safe() {
             .map_or(true, |v| v["status"] != json!(0)),
         "{plugin_out:?}"
     );
-    assert!(remote_out.is_err(), "{remote_out:?}");
+    let e = remote_out.expect_err("a cancelled remote request fails");
+    assert!(common::is_cancelled(&e.code, &e.message), "{e:?}");
 
     // The layout was flushed while shutting down.
     assert!(layout.exists(), "layout flushed");
@@ -441,8 +442,12 @@ fn shutdown_alone_releases_an_event_subscriber() {
     });
     // Let the poll block before shutdown (a poll that has not started is refused, not woken).
     thread::sleep(Duration::from_millis(200));
+    assert!(
+        !subscriber.is_finished(),
+        "the poll is blocked before shutdown"
+    );
     let report = shutdown_alone(&r, &d.join("layout.json"));
-    subscriber.join().unwrap();
+    common::join_within(subscriber, SHUTDOWN_BOUND);
     assert_eq!(
         (
             report.sessions_closed,
@@ -472,17 +477,18 @@ fn shutdown_alone_cancels_a_plugin_operation() {
 
 #[test]
 fn shutdown_alone_cancels_a_remote_request() {
-    let bin = common::stub_ssh();
+    common::stub_ssh();
     let (r, d) = rt_dir("alone-remote");
     let r2 = r.clone();
     let remote = thread::spawn(move || {
         r2.call(
             "remote.exec",
-            json!({"host": "stub-host", "command": "true", "timeout_ms": 120000}),
+            json!({"host": "stubhost-alone", "command": "true", "timeout_ms": 120000}),
         )
     });
-    wait_for_file(&bin.join("ssh-started"));
+    wait_for_file(&common::ssh_started("stubhost-alone"));
     let report = shutdown_alone(&r, &d.join("layout.json"));
-    assert!(remote.join().unwrap().is_err(), "cancelled, not completed");
+    let e = common::join_within(remote, SHUTDOWN_BOUND).expect_err("cancelled, not completed");
+    assert!(common::is_cancelled(&e.code, &e.message), "{e:?}");
     assert_eq!(report.jobs_stopped, 0, "{report:?}");
 }

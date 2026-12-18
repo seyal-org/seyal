@@ -57,8 +57,10 @@ fn is_root(dir: &Path) -> bool {
 }
 
 /// Puts a stub `ssh` first on PATH once for the calling test binary (the tests are hermetic:
-/// nothing real is contacted). The stub records that it started (`<dir>/ssh-started`), then
-/// sleeps far longer than any test. Returns its directory.
+/// nothing real is contacted). The stub records that it started, per host, in
+/// [`ssh_started`]`(host)` (a host of the form `stubhost-<letters, digits, dashes>`), then sleeps
+/// far longer than any test. One marker per host, so two tests in one binary never see each
+/// other's. Returns its directory.
 pub fn stub_ssh() -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     static ONCE: std::sync::Once = std::sync::Once::new();
@@ -69,8 +71,8 @@ pub fn stub_ssh() -> PathBuf {
         std::fs::write(
             &sh,
             format!(
-                "#!/bin/sh\ntouch '{}'\nexec sleep 60\n",
-                dir.join("ssh-started").display()
+                "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in stubhost-*) touch '{}'/started-\"$a\";; esac; done\nexec sleep 60\n",
+                dir.display()
             ),
         )
         .unwrap();
@@ -85,6 +87,35 @@ pub fn stub_ssh() -> PathBuf {
         unsafe { std::env::set_var("PATH", path) };
     });
     dir
+}
+
+/// The file the stub `ssh` creates when it is started for `host` (see [`stub_ssh`]).
+pub fn ssh_started(host: &str) -> PathBuf {
+    root().join("stubbin").join(format!("started-{host}"))
+}
+
+/// Joins `h`, failing the test if the thread has not ended within `within`: a thread that should
+/// have been woken by shutdown must fail the test, not make it wait out its own long timeout.
+pub fn join_within<T: Send + 'static>(
+    h: std::thread::JoinHandle<T>,
+    within: std::time::Duration,
+) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(h.join());
+    });
+    match rx.recv_timeout(within) {
+        Ok(Ok(v)) => v,
+        Ok(Err(_)) => panic!("the thread panicked"),
+        Err(_) => panic!("the thread did not end within {within:?}"),
+    }
+}
+
+/// A runtime error is a cancellation (the outside wait was ended by shutdown), not a refusal.
+pub fn is_cancelled(code: &str, message: &str) -> bool {
+    format!("{code} {message}")
+        .to_lowercase()
+        .contains("cancel")
 }
 
 /// A process-unique counter value for naming directories and sockets (clock-derived names

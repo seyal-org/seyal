@@ -4,9 +4,12 @@
 //! stub `ssh`), a PTY, an event long poll. Each wait is a place where a held lock would stall every
 //! other caller for as long as the outside party takes. `lockrank::assert_none_held` aborts the
 //! process, under `SEYAL_LOCK_RANK=1` (set by `tests/common`), if any of the waits below is entered
-//! while a ranked lock is held. This test holds all of them open at once, then proves the actions
-//! that take every ranked lock (`st.gate`, the layout write lock, `sessions`, `settings`, `model`)
-//! still finish promptly, that nothing was counted as a violation, and that shutdown ends them.
+//! while a ranked lock is held. This test holds all of them open at once, then proves that actions
+//! taking `st.gate`, the layout write lock, `sessions`, `settings` and `model` (five of the ten
+//! ranked locks; `alerts`, `sx.config_keys`, `pane_tree`, `st.persist` and `more.save_written` are
+//! not shown to be taken here) and the domain locks beside the waits (jobs, plugins, requests, the
+//! session's own mutex) still finish promptly, that nothing was counted as a violation, and that
+//! shutdown ends the waits.
 mod common;
 
 use std::{
@@ -72,7 +75,7 @@ fn prompt(r: &Arc<Runtime>, method: &'static str, params: Value) -> Value {
 
 #[test]
 fn slow_outside_operations_hold_no_runtime_lock() {
-    let bin = common::stub_ssh();
+    common::stub_ssh();
     let d = common::unique_dir("outside-waits");
     let r = Runtime::with_state(Some(d.join("layout.json")));
     let base = lockrank::violations();
@@ -99,7 +102,7 @@ fn slow_outside_operations_hold_no_runtime_lock() {
         ("plugin.slowp.hang", json!({})),
         (
             "remote.exec",
-            json!({"host": "stub-host", "command": "true", "timeout_ms": 120000}),
+            json!({"host": "stubhost-outside", "command": "true", "timeout_ms": 120000}),
         ),
     ]
     .into_iter()
@@ -117,7 +120,14 @@ fn slow_outside_operations_hold_no_runtime_lock() {
         })
     };
     wait_for_file(&state.join("started"));
-    wait_for_file(&bin.join("ssh-started"));
+    wait_for_file(&common::ssh_started("stubhost-outside"));
+    // The PTY wait has had time to block (it has no marker of its own); none of the four waiters
+    // may have returned, or the measurements below would not be made beside a wait.
+    thread::sleep(Duration::from_millis(200));
+    assert!(
+        blocked.iter().all(|b| !b.is_finished()) && !poller.is_finished(),
+        "a slow operation ended before it was measured against"
+    );
 
     // While all of that is in flight, actions that take every ranked lock still finish at once.
     // `workspace.create` takes `st.gate`, `model` and the layout write lock and writes the file;
@@ -130,6 +140,13 @@ fn slow_outside_operations_hold_no_runtime_lock() {
     prompt(&r, "task.create", json!({"title": "during waits"}));
     prompt(&r, "work.list", json!({}));
     prompt(&r, "session.list", json!({}));
+    // The domain locks that sit beside the waits and are not ranked: the job table, the plugin
+    // table, the request table, the agent table and the waiting session's own mutex.
+    prompt(&r, "job.list", json!({}));
+    prompt(&r, "plugin.list", json!({}));
+    prompt(&r, "request.list", json!({}));
+    prompt(&r, "agent.list", json!({}));
+    prompt(&r, "session.read", json!({"session": s}));
     let extra = prompt(
         &r,
         "session.create",
@@ -155,7 +172,7 @@ fn slow_outside_operations_hold_no_runtime_lock() {
     let report = r.shutdown(SHUTDOWN_BOUND);
     assert_eq!(report.abandoned_ops, 0, "{report:?}");
     assert_eq!(report.abandoned_threads, 0, "{report:?}");
-    poller.join().unwrap();
+    common::join_within(poller, SHUTDOWN_BOUND);
     for b in blocked {
         b.join().unwrap().ok();
     }
