@@ -32,6 +32,8 @@ mod shader;
 mod tests;
 #[path = "ui_gpu.rs"]
 mod ui_gpu;
+#[path = "ui_optical.rs"]
+mod ui_optical;
 #[path = "gpu/window.rs"]
 mod window;
 use self::atlas::*;

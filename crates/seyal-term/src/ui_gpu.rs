@@ -3,6 +3,7 @@ use cosmic_text::{
     Attrs, Buffer, Cursor, Ellipsize, EllipsizeHeightLimit, Family, Metrics, Shaping, Weight, Wrap,
 };
 
+use super::ui_optical::OpticalSizes;
 use super::{AtlasError, AtlasGlyph, CellFit, GlyphAtlas, IDENTITY_TRANSFORM, srgb_to_linear};
 
 pub(crate) type UiColor = [u8; 4];
@@ -225,6 +226,8 @@ impl UiScene {
 const DEFAULT_UI_FAMILIES: &[&str] = &[
     ".AppleSystemUIFont",
     "SF Pro Text",
+    // The system's variable face; drawn at the optical size of each text (`ui_optical`).
+    "System Font",
     "Helvetica Neue",
     "Segoe UI",
     "Inter",
@@ -541,6 +544,7 @@ struct Raster<'a> {
     fonts: &'a mut cosmic_text::FontSystem,
     swash: &'a mut cosmic_text::SwashCache,
     family: Option<&'a str>,
+    optical: &'a mut OpticalSizes,
     shapes: &'a mut ShapeCache,
     retry_atlas: bool,
     reported_error: bool,
@@ -587,8 +591,18 @@ impl Raster<'_> {
                 .map_or(text.text.len(), |(index, _)| index);
             &text.text[..end]
         };
+        // A variable face is drawn at the optical size of this text (its logical point size).
+        let (optical_family, optical_size) = if self.family.is_some() {
+            self.optical.resolve(self.fonts, text.size)
+        } else {
+            (None, 0)
+        };
         let attrs = Attrs::new()
-            .family(self.family.map_or(Family::SansSerif, Family::Name))
+            .family(match (&optical_family, self.family) {
+                (Some(name), _) => Family::Name(name),
+                (None, Some(name)) => Family::Name(name),
+                (None, None) => Family::SansSerif,
+            })
             .cache_key_flags(cosmic_text::CacheKeyFlags::DISABLE_HINTING)
             .weight(ui_weight(text));
         let caret_text = text.caret_index.is_some();
@@ -606,6 +620,7 @@ impl Raster<'_> {
             size_bits: size.to_bits(),
             width_bits: width.to_bits(),
             weight: ui_weight(text).0,
+            optical_size,
             ellipsize_middle: text.ellipsize_middle,
             ellipsize_start: text.ellipsize_start,
         };
@@ -738,6 +753,8 @@ struct ShapeKey {
     size_bits: u32,
     width_bits: u32,
     weight: u16,
+    /// The optical size of a variable face (0: none), which scale and point size both feed.
+    optical_size: u32,
     ellipsize_middle: bool,
     ellipsize_start: bool,
 }
@@ -813,6 +830,7 @@ fn char_at_byte(line: &str, start: usize) -> char {
 pub(super) struct UiRenderer {
     pipeline: wgpu::RenderPipeline,
     family: Option<String>,
+    optical: OpticalSizes,
     shapes: ShapeCache,
     underlay: SceneBuffer,
     foreground: SceneBuffer,
@@ -867,6 +885,7 @@ impl UiRenderer {
         });
         Self {
             pipeline,
+            optical: OpticalSizes::new(family.as_deref().unwrap_or_default()),
             family,
             shapes: ShapeCache::default(),
             underlay: SceneBuffer::default(),
@@ -885,6 +904,7 @@ impl UiRenderer {
     /// Draws with `family` from now on; text already shaped is shaped again.
     pub(super) fn set_family(&mut self, family: Option<String>) {
         if self.family != family {
+            self.optical = OpticalSizes::new(family.as_deref().unwrap_or_default());
             self.family = family;
             self.shapes = ShapeCache::default();
             self.underlay.generation = None;
@@ -922,6 +942,7 @@ impl UiRenderer {
             fonts,
             swash,
             family: self.family.as_deref(),
+            optical: &mut self.optical,
             shapes: &mut self.shapes,
             retry_atlas,
             reported_error: false,
@@ -1118,6 +1139,23 @@ fn rounded_distance(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32
 }
 "#;
 
+/// The family name `Raster::text` shapes `family` with at `point_size`: its copy at that optical
+/// size when it is a variable face.
+fn drawn_family(
+    fonts: &mut cosmic_text::FontSystem,
+    optical: &mut OpticalSizes,
+    family: Option<&str>,
+    point_size: f32,
+) -> Option<String> {
+    let family = family?;
+    Some(
+        optical
+            .resolve(fonts, point_size)
+            .0
+            .map_or_else(|| family.to_owned(), |name| name.to_string()),
+    )
+}
+
 /// The widest printable ASCII glyph of `family`, in em, as `draw_text` would shape it: at the
 /// detail size (normal) and the title size (semibold). The approval layout reserves this much
 /// per character (`approval::advance`); `(em, glyph, size, semibold)`.
@@ -1126,11 +1164,13 @@ pub(super) fn widest_ascii_em(
     family: Option<&str>,
 ) -> (f32, char, f32, bool) {
     let mut widest: (f32, char, f32, bool) = (0.0, ' ', 0.0, false);
+    let mut optical = OpticalSizes::new(family.unwrap_or_default());
     for (size, semibold) in [(13.0_f32, false), (15.0, true)] {
+        let drawn = drawn_family(fonts, &mut optical, family, size);
         for c in ' '..='~' {
             let attrs = Attrs::new()
-                // The family exactly as `Raster::text` draws it, alias included.
-                .family(family.map_or(Family::SansSerif, Family::Name))
+                // The family exactly as `Raster::text` draws it, alias and optical size included.
+                .family(drawn.as_deref().map_or(Family::SansSerif, Family::Name))
                 .cache_key_flags(cosmic_text::CacheKeyFlags::DISABLE_HINTING)
                 .weight(if semibold {
                     Weight::SEMIBOLD
@@ -1166,13 +1206,25 @@ pub(super) fn ascii_em_table(
     fonts: &mut cosmic_text::FontSystem,
     family: Option<&str>,
 ) -> Vec<f32> {
+    let mut optical = OpticalSizes::new(family.unwrap_or_default());
+    let drawn: Vec<(f32, bool, Option<String>)> = [(13.0_f32, false), (15.0, true)]
+        .into_iter()
+        .map(|(size, semibold)| {
+            (
+                size,
+                semibold,
+                drawn_family(fonts, &mut optical, family, size),
+            )
+        })
+        .collect();
     (' '..='~')
         .map(|c| {
-            [(13.0_f32, false), (15.0, true)]
-                .into_iter()
-                .map(|(size, semibold)| {
+            drawn
+                .iter()
+                .map(|(size, semibold, drawn)| (*size, *semibold, drawn))
+                .map(|(size, semibold, drawn)| {
                     let attrs = Attrs::new()
-                        .family(family.map_or(Family::SansSerif, Family::Name))
+                        .family(drawn.as_deref().map_or(Family::SansSerif, Family::Name))
                         .cache_key_flags(cosmic_text::CacheKeyFlags::DISABLE_HINTING)
                         .weight(if semibold {
                             Weight::SEMIBOLD
@@ -1253,6 +1305,7 @@ mod shape_cache {
             } else {
                 Weight::NORMAL.0
             },
+            optical_size: 0,
             ellipsize_middle: middle,
             ellipsize_start: false,
         }

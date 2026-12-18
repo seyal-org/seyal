@@ -209,7 +209,7 @@ table or from the website's settings reference, or when a default differs.
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
 | `ui.appearance` | `"system"` | config file | Application appearance independently of the terminal palette |
-| `ui.font` | `"system"` | config file | The interface font for menus, labels and tabs: `system` (the platform interface face), or family names separated by commas; the first installed one is used, then the platform default. Changes apply live. On macOS `System Font` is the system's variable face; the renderer cannot yet set its optical size, so it draws the tight display cut at menu sizes, and the default list prefers Helvetica Neue until it can |
+| `ui.font` | `"system"` | config file | The interface font for menus, labels and tabs: `system` (the platform interface face), or family names separated by commas; the first installed one is used, then the platform default. Changes apply live. On macOS `system` is the system's variable face, drawn at the optical size of each text (its point size, at least the face's smallest cut), so small text uses the open text cut and large headings the display cut; the other platforms use the first installed of their usual faces, then the platform sans-serif |
 | `ui.light_palette` | `"light"` | config file | Application palette in light appearance |
 | `ui.dark_palette` | `"graphite"` | config file | Application palette in dark appearance |
 | `ui.accent` | `""` | config file | Application accent override (#RRGGBB), or empty for the palette default |
