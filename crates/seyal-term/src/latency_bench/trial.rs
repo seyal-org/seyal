@@ -205,7 +205,7 @@ pub(crate) fn moving_bounds(
 
 /// Finds the rectangle where one typed key changes the window: the bounding box of the pixels
 /// that differ between the frame before and the frame after `stimulus`, grown by `margin`. With
-/// `within`, only pixels inside that area are compared (the rest of the window, for example a
+/// `within` (the area and the exact frame size of the look it was measured in), only pixels inside that area are compared (the rest of the window, for example a
 /// pane that keeps scrolling, is ignored), and the grown rectangle must stay inside it.
 pub(crate) fn probe_region(
     window: &Retained<SCWindow>,
@@ -214,7 +214,7 @@ pub(crate) fn probe_region(
     wait: Wait,
     s: &Settings,
     margin: usize,
-    within: Option<&Rect>,
+    within: Option<(&Rect, (usize, usize))>,
 ) -> io::Result<Rect> {
     let shared = Shared::default();
     shared.watch(Watch::Off, s.pixel_threshold);
@@ -246,13 +246,20 @@ pub(crate) fn probe_region(
             .ok_or_else(|| io::Error::other("no frame after the probe key"))?;
         restore()?;
         wait(QUIET * 2);
-        if (before.width, before.height) != (after.width, after.height)
-            || within.is_some_and(|area| !area.fits(before.width, before.height))
+        let sizes = ((before.width, before.height), (after.width, after.height));
+        if let Some(why) =
+            within.and_then(|(_, look)| diff::probe_size_refusal(look, sizes.0, sizes.1))
+        {
+            return Err(io::Error::other(why));
+        }
+        if sizes.0 != sizes.1
+            || within.is_some_and(|(area, _)| !area.fits(before.width, before.height))
         {
             return Err(io::Error::other(
-                "the window changed size between locating the output load and the probe; run again without touching the window",
+                "the window changed size during the probe; run again without touching the window",
             ));
         }
+        let within = within.map(|(area, _)| area);
         let bounds = diff::change_bounds_in(
             &before.view(),
             &after.view(),

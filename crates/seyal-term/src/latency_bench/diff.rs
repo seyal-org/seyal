@@ -232,6 +232,12 @@ impl Movement {
     /// moved during the look (something animated there would bias the trials), numbers only; `None`
     /// when it is quiet.
     pub(crate) fn region_unquiet(&self, region: &Rect) -> Option<String> {
+        if !region.fits(self.width, self.height) {
+            return Some(format!(
+                "the glyph region {}x{} at {},{} does not fit the {}x{} px frame of the look; the moved-pixel check cannot be made",
+                region.w, region.h, region.x, region.y, self.width, self.height
+            ));
+        }
         match self.moved_in(region) {
             (0, _) => None,
             (count, bounds) => Some(format!(
@@ -274,7 +280,7 @@ impl Movement {
             .collect();
         let sparse = edge.map(|e| self.sparse_left_of(e));
         format!(
-            "window {}x{} px; changed-pixel hull {hull}; dense-column threshold {} (of the {} px height; floor {}%, {}% of the busiest column {}); dense edge x {}; sparse changed columns left of the edge {}; changed pixels per column at {}",
+            "window {}x{} px; changed-pixel hull {hull}; dense-column threshold {} (of the {} px height; floor {}%, {}% of the busiest column {}); dense edge x {}; changed columns left of the edge that did not count as the block {}; changed pixels per column at {}",
             self.width,
             self.height,
             threshold.map_or("none".to_string(), |t| t.to_string()),
@@ -295,6 +301,22 @@ impl Movement {
 #[cfg(test)]
 pub(crate) fn union_bounds(frames: &[Frame], threshold: u16) -> Option<Rect> {
     movement(frames, threshold)?.hull
+}
+
+/// The reason to refuse when the probe's frames are not exactly the size of the frames of the
+/// look at the moving output (the typing area and the moved-pixel mask belong to those): any
+/// other size, larger or smaller, means the window changed. Numbers only; `None` when equal.
+pub(crate) fn probe_size_refusal(
+    look: (usize, usize),
+    before: (usize, usize),
+    after: (usize, usize),
+) -> Option<String> {
+    (before != look || after != look).then(|| {
+        format!(
+            "window changed size between the look and the probe: the look was {}x{} px, the probe's frames were {}x{} and {}x{}; run again without touching the window",
+            look.0, look.1, before.0, before.1, after.0, after.1
+        )
+    })
 }
 
 /// Whether a glyph's region is no wider than `max_cells` terminal cells plus `margin` on each
@@ -1094,12 +1116,93 @@ mod tests {
     }
 
     #[test]
-    fn a_dense_block_far_right_of_the_flood_gives_a_region_too_wide_for_three_cells() {
+    fn a_region_stretching_toward_the_flood_is_too_wide_for_three_cells() {
         // A glyph box learned from the typing area's left edge up to the flood is far wider
         // than three cells of a 40-column pane.
         let area_w = 104;
         assert!(!glyph_width_ok(100, area_w, 40, 3, 8));
         assert!(glyph_width_ok(22, area_w, 40, 3, 8));
         assert!(!glyph_width_ok(23, area_w, 40, 3, 8));
+    }
+
+    #[test]
+    fn a_dense_block_far_right_of_the_flood_is_found_as_the_edge_and_leaves_the_flood_in_the_area()
+    {
+        // A second dense block at x 190..199 sits far (> width/8) from the flood at 120..135: the
+        // edge is the right-most block's, so the typing area would wrongly include the flood. The
+        // 3-cell width check and the moved-pixel check are what refuse such a run.
+        let far = |n: usize, x: usize, _y: usize| n.is_multiple_of(2) && (190..200).contains(&x);
+        let m = movement_of(&series(|n, x, y| flood(n, x, y) || far(n, x, y)));
+        assert_eq!(m.dense_edge(), Some(190));
+        let wide = Rect {
+            x: 0,
+            y: 10,
+            w: 150,
+            h: 10,
+        };
+        assert!(
+            m.region_unquiet(&wide).is_some(),
+            "the flood's moving pixels are inside it"
+        );
+        assert!(!glyph_width_ok(wide.w, 174, 40, 3, 8));
+    }
+
+    #[test]
+    fn the_probe_frame_must_be_exactly_the_size_of_the_look() {
+        let look = (200, 100);
+        assert_eq!(probe_size_refusal(look, look, look), None);
+        let larger = probe_size_refusal(look, (240, 100), (240, 100)).expect("larger");
+        assert!(
+            larger.contains("200x100") && larger.contains("240x100"),
+            "{larger}"
+        );
+        assert!(
+            probe_size_refusal(look, (180, 100), (180, 100)).is_some(),
+            "smaller"
+        );
+        assert!(
+            probe_size_refusal(look, look, (200, 120)).is_some(),
+            "changed during the probe"
+        );
+    }
+
+    #[test]
+    fn a_region_that_does_not_fit_the_mask_is_refused_not_clipped() {
+        let m = movement_of(&series(flood));
+        assert!(
+            m.region_unquiet(&Rect {
+                x: 40,
+                y: 40,
+                w: 20,
+                h: 20
+            })
+            .is_none()
+        );
+        for outside in [
+            Rect {
+                x: 190,
+                y: 0,
+                w: 20,
+                h: 10,
+            },
+            Rect {
+                x: 0,
+                y: 95,
+                w: 10,
+                h: 10,
+            },
+            Rect {
+                x: 300,
+                y: 0,
+                w: 5,
+                h: 5,
+            },
+        ] {
+            let why = m.region_unquiet(&outside).expect("refused");
+            assert!(
+                why.contains("200x100") && why.contains("does not fit"),
+                "{why}"
+            );
+        }
     }
 }

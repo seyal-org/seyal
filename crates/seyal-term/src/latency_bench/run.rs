@@ -367,7 +367,9 @@ fn measure(
         &mut |d| sleep(d),
         &SETTINGS,
         REGION_MARGIN,
-        output_load.as_ref().map(|(_, area, ..)| area),
+        output_load
+            .as_ref()
+            .map(|(_, area, _, _, movement)| (area, (movement.width, movement.height))),
     )
     .map_err(|e| match &output_load {
         Some((_, _, _, details, _)) => io::Error::other(format!("{e}; {details}")),
