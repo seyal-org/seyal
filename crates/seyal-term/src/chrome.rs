@@ -109,6 +109,15 @@ pub(super) enum Icon {
     Close,
 }
 
+/// A down chevron turned by `turn` (0 is down, 1 is up) about `center`, for a disclosure that
+/// rotates as it opens.
+pub(super) fn chevron_turned(scene: &mut UiScene, center: Point, turn: f32, color: UiColor) {
+    let (sin, cos) = (turn * std::f32::consts::PI).sin_cos();
+    let at = |dx: f32, dy: f32| [center[0] + dx * cos - dy * sin, center[1] + dx * sin + dy * cos];
+    scene.shape(UiShape::stroke(at(-4.0, -2.0), at(0.0, 2.0), 1.7, color));
+    scene.shape(UiShape::stroke(at(0.0, 2.0), at(4.0, -2.0), 1.7, color));
+}
+
 pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColor) {
     let [x, y] = center;
     let frame = |scene: &mut UiScene, w: f32, h: f32| {
@@ -802,6 +811,7 @@ pub(super) fn header_tooltip(
 /// signals are on. Inside, because the gap between panes leaves no room outside. The one that
 /// needs you pulses (on the GPU, within the motion budget); a failure holds still. Drawn after
 /// the card and header so it lies over their fills.
+#[cfg(test)]
 pub(super) fn signal_halo(
     scene: &mut UiScene,
     app: &App,
@@ -809,9 +819,25 @@ pub(super) fn signal_halo(
     status: Option<Status>,
     colors: ChromeColors,
 ) {
+    signal_halo_pulsing(scene, app, card, status, colors, true);
+}
+
+/// [`signal_halo`] where `pulsing` says the needs-you ring may still pulse: it pulses three
+/// times when a pane starts needing you, then holds still (`App::needs_pulsing`).
+pub(super) fn signal_halo_pulsing(
+    scene: &mut UiScene,
+    app: &App,
+    card: Rect,
+    status: Option<Status>,
+    colors: ChromeColors,
+    pulsing: bool,
+) {
     let signals = app.appearance.signals;
     let (state, wanted) = match status {
-        Some(Status::AwaitingInput | Status::Approval) => (Status::AwaitingInput, Motion::Pulse),
+        Some(Status::AwaitingInput | Status::Approval) => (
+            Status::AwaitingInput,
+            if pulsing { Motion::Pulse } else { Motion::None },
+        ),
         Some(Status::Failed) => (Status::Failed, Motion::None),
         _ => return,
     };

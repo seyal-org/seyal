@@ -642,6 +642,10 @@ struct App {
     /// The sidebar's selection lens, gliding between rows (`motion::MID`, spring).
     sidebar_lens: Option<motion::RectTween>,
     sidebar_lens_settled: bool,
+    /// A toast slide or fade ran in the last active frame: draw one more at rest.
+    toast_was_animating: bool,
+    /// When each pane started needing you (and whether its three pulses are done drawing).
+    needs_since: std::cell::RefCell<HashMap<String, (Instant, bool)>>,
     /// The drawn rects of the sidebar and the right panel while their widths ease.
     left_panel_tween: Option<motion::RectTween>,
     /// Selection lenses (title-bar tab, segment, menu row) gliding to their rows.
@@ -908,6 +912,8 @@ impl App {
             focus_ring_settled: true,
             sidebar_lens: None,
             sidebar_lens_settled: true,
+            toast_was_animating: false,
+            needs_since: std::cell::RefCell::new(HashMap::new()),
             left_panel_tween: None,
             lens_glides: HashMap::new(),
             popover_origin: [0.0; 2],

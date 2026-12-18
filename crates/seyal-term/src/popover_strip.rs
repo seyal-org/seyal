@@ -154,8 +154,12 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: 
         }
     }
     if let Some(t) = &app.undo_toast {
-        let layout = ToastLayout::new(geometry.workspace, t.toast.can_undo, &t.toast.body);
-        let a = t.opacity(Instant::now(), app.motion_allowed());
+        let now = Instant::now();
+        let (enter, dy) = t.slide(now, app.motion_allowed());
+        let mut workspace = geometry.workspace;
+        workspace[1] += dy;
+        let layout = ToastLayout::new(workspace, t.toast.can_undo, &t.toast.body);
+        let a = t.opacity(now, app.motion_allowed()) * enter;
         let green: UiColor = if colors.surface[0] > 200 {
             [27, 122, 70, 255]
         } else {

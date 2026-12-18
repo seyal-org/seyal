@@ -1,5 +1,8 @@
 use super::*;
 
+/// Three cycles of the needs-you pulse (1.25 s each).
+const NEEDS_PULSE: Duration = Duration::from_millis(3750);
+
 /// How far below its place a tab's cards start when the tab is switched to, in points.
 const TAB_SWAP_RISE: f32 = 5.0;
 
@@ -263,7 +266,15 @@ impl App {
                 },
                 colors,
             );
-            chrome::signal_halo(&mut underlay, self, pane.card, edge_status, colors);
+            let pulsing = self.needs_pulsing(&view.pane, edge_status, Instant::now());
+            chrome::signal_halo_pulsing(
+                &mut underlay,
+                self,
+                pane.card,
+                edge_status,
+                colors,
+                pulsing,
+            );
             if self.appearance.show_header && self.broadcasting(&view.pane) {
                 chrome::broadcast_badge(&mut underlay, pane.header, colors);
             }
@@ -1143,6 +1154,37 @@ impl App {
             at
         });
         self.lens_glides = seen;
+    }
+
+    /// Whether the needs-you ring of `pane` may still pulse: for three cycles after the pane
+    /// starts needing you (the design's `ring`, 3 times), never for ever.
+    pub(super) fn needs_pulsing(&self, pane: &str, status: Option<appearance::Status>, now: Instant) -> bool {
+        let mut seen = self.needs_since.borrow_mut();
+        if !matches!(status, Some(appearance::Status::AwaitingInput | appearance::Status::Approval)) {
+            seen.remove(pane);
+            return false;
+        }
+        let (since, _) = seen.entry(pane.to_owned()).or_insert((now, false));
+        now.saturating_duration_since(*since) < NEEDS_PULSE
+    }
+
+    /// Redraws once when a needs-you ring has pulsed its three times (so it holds still), and
+    /// returns the next such moment for the idle wake-up.
+    pub(super) fn needs_pulse_tick(&mut self, now: Instant) -> Option<Instant> {
+        let mut next: Option<Instant> = None;
+        for (since, settled) in self.needs_since.get_mut().values_mut() {
+            if *settled {
+                continue;
+            }
+            let end = *since + NEEDS_PULSE;
+            if end <= now {
+                *settled = true;
+                self.force_dirty = true;
+            } else {
+                next = Some(next.map_or(end, |n| n.min(end)));
+            }
+        }
+        next
     }
 
     /// True while a panel width or a selection lens is still gliding.
