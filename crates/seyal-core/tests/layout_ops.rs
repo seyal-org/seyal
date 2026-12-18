@@ -1071,3 +1071,82 @@ fn closing_a_tab_forgets_the_undo_entries_that_pointed_at_it() {
     let reopened = rt.call("pane.reopen", json!({})).unwrap();
     assert_eq!(reopened["pane"], split, "{reopened}");
 }
+
+#[test]
+fn workspaces_can_be_reordered_and_the_active_one_stays_active() {
+    let rt = Runtime::new();
+    let a = rt
+        .call("workspace.create", json!({"name": "a", "focus": true}))
+        .unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let b = rt.call("workspace.create", json!({"name": "b"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let c = rt.call("workspace.create", json!({"name": "c"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    rt.call("workspace.reorder", json!({"workspace": c, "index": 0}))
+        .unwrap();
+    let names = |rt: &std::sync::Arc<Runtime>| -> Vec<String> {
+        rt.call("workspace.list", json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(names(&rt), ["c", "a", "b"]);
+    // "a" was active and still is.
+    let active = rt.call("workspace.list", json!({})).unwrap();
+    assert!(active.to_string().contains(&a));
+    assert!(
+        rt.call("workspace.reorder", json!({"workspace": b, "index": 9}))
+            .is_err()
+    );
+    assert!(
+        rt.call(
+            "workspace.reorder",
+            json!({"workspace": "nope", "index": 0})
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn a_workspace_created_without_a_name_gets_a_generated_unique_one() {
+    let rt = Runtime::new();
+    let mut names = std::collections::HashSet::new();
+    for _ in 0..12 {
+        let id = rt.call("workspace.create", json!({})).unwrap()["workspace"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let got = rt.call("workspace.get", json!({"workspace": id})).unwrap();
+        let name = got["workspace"]["name"].as_str().unwrap().to_owned();
+        assert!(name.contains('-'), "{name}");
+        assert!(names.insert(name), "names are unique");
+    }
+    // The word lists are settings.
+    rt.call(
+        "settings.set",
+        json!({"key": "ui.workspace_name_adjectives", "value": "only"}),
+    )
+    .unwrap();
+    rt.call(
+        "settings.set",
+        json!({"key": "ui.workspace_name_nouns", "value": "one"}),
+    )
+    .unwrap();
+    let id = rt.call("workspace.create", json!({})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let got = rt.call("workspace.get", json!({"workspace": id})).unwrap();
+    assert_eq!(got["workspace"]["name"], "only-one");
+    assert!(rt.call("workspace.create", json!({"name": ""})).is_ok());
+}

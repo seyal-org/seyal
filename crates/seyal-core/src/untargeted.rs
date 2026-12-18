@@ -416,6 +416,7 @@ pub const UNTARGETED: &[&str] = &[
     "workspace.get",
     "workspace.list",
     "workspace.rename",
+    "workspace.reorder",
     "workspace.close",
     "workspace.collapse",
     "workspace.create",

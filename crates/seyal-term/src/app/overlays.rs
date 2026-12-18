@@ -56,7 +56,8 @@ impl App {
         if self.snapshot_mode {
             tab["argv"] = json!(["/bin/sh", "-i"]);
         }
-        let workspace = json!({"name":DEFAULT_WORKSPACE_NAME,"focus":true,"unique_name":true});
+        // No name: the service generates a pleasant one the person can rename.
+        let workspace = json!({"focus":true});
         self.open_terminal(tab, Some(workspace));
         self.sync();
     }

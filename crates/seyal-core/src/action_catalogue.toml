@@ -281,6 +281,12 @@ description = "Change this tab's position."
 group = "Tabs"
 visibility = "advanced"
 
+["workspace.reorder"]
+title = "Move Workspace…"
+description = "Change this workspace's position in the list."
+group = "Workspaces"
+visibility = "advanced"
+
 ["tab.move"]
 title = "Move Tab to Workspace…"
 description = "Move this tab into another workspace."

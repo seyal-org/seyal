@@ -300,6 +300,18 @@ pub const DEFS: &[Def] = &[
         description: "Pane corner radius in logical points",
     },
     Def {
+        key: "ui.workspace_name_adjectives",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "First words for generated workspace names, comma-separated; empty uses the built-in list",
+    },
+    Def {
+        key: "ui.workspace_name_nouns",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Second words for generated workspace names, comma-separated; empty uses the built-in list",
+    },
+    Def {
         key: "ui.sidebar_row",
         kind: Kind::Text,
         default: || json!("{name}  {state}"),

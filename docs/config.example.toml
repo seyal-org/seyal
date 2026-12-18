@@ -99,6 +99,10 @@ version = 1
 # corner_radius = 5
 # Pane corner radius in logical points (whole number 0 to 16)
 # pane_radius = 10
+# First words for generated workspace names, comma-separated; empty uses the built-in list (text)
+# workspace_name_adjectives = ""
+# Second words for generated workspace names, comma-separated; empty uses the built-in list (text)
+# workspace_name_nouns = ""
 # Sidebar row text with {name}, {state}, {tabs}, {kind} and {host} (text)
 # sidebar_row = "{name}  {state}"
 # What a horizontal trackpad swipe does: nothing, toggle the sidebar, or switch tabs (one of off, sidebar, tabs)

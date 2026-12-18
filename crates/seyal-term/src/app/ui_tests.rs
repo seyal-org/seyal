@@ -836,10 +836,15 @@ fn new_workspaces_get_available_default_names_and_start_with_a_terminal() {
     app.snapshot_mode = true;
     app.new_workspace();
     assert!(app.overlay == Overlay::None);
-    assert_eq!(app.active_workspace_name(), "Workspace");
+    let first = app.active_workspace_name().to_owned();
+    assert!(first.contains('-'), "a generated two-word name: {first}");
     assert_eq!(active_workspace_tabs(&app.last_layout).len(), 1);
     app.start_palette_action("workspace.create".into(), &json!({}), true);
-    assert_eq!(app.active_workspace_name(), "Workspace 2");
+    let second = app.active_workspace_name().to_owned();
+    assert!(
+        second.contains('-') && second != first,
+        "{second} differs from {first}"
+    );
     assert_eq!(active_workspace_tabs(&app.last_layout).len(), 1);
     assert!(app.pending_action.is_none());
 }
@@ -901,7 +906,7 @@ fn sidebar_expands_independent_workspaces_and_reveals_a_pane_directly() {
     let add = app.panels.activity_view(rect).0.add;
     app.pointer = (f64::from(add[0] + 4.0), f64::from(add[1] + 4.0));
     assert!(app.panel_click_at_pointer());
-    assert_eq!(app.active_workspace_name(), "Workspace");
+    assert!(app.active_workspace_name().contains('-'), "generated name");
     assert!(app.pending_action.is_none());
 }
 

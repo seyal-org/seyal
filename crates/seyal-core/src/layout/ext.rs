@@ -333,6 +333,25 @@ impl Model {
             .collect())
     }
 
+    /// Moves a workspace to `to` in the list; the active workspace stays the same one.
+    pub fn reorder_workspace(&mut self, id: &str, to: usize) -> R<()> {
+        let Some(from) = self.workspaces.iter().position(|w| w.id == id) else {
+            return Err(LayoutError::NotFound(format!("no workspace {id}")));
+        };
+        if to >= self.workspaces.len() {
+            return Err(LayoutError::Invalid("workspace index out of range".into()));
+        }
+        let active = self.workspaces.get(self.active_workspace).map(|w| w.id.clone());
+        let w = self.workspaces.remove(from);
+        self.workspaces.insert(to, w);
+        if let Some(active) = active
+            && let Some(at) = self.workspaces.iter().position(|w| w.id == active)
+        {
+            self.active_workspace = at;
+        }
+        Ok(())
+    }
+
     pub fn rename_workspace(&mut self, id: &str, name: &str) -> R<()> {
         super::check_name(name)?;
         self.ws_mut(id)?.name = name.into();

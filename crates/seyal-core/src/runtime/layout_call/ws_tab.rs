@@ -54,6 +54,14 @@ impl Runtime {
                     .map_err(le)?;
                 Value::Null
             }
+            "workspace.reorder" => {
+                let a: WsIndex = params(p)?;
+                self.model
+                    .locked()
+                    .reorder_workspace(&a.workspace, a.index)
+                    .map_err(le)?;
+                Value::Null
+            }
             "workspace.collapse" => {
                 let a: WsCollapse = params(p)?;
                 let mut model = self.model.locked();
@@ -148,13 +156,32 @@ impl Runtime {
                         "env: at most 32 variables with safe names (not PATH, HOME, SHELL, TERM, loader or Seyal socket variables) and values of at most 4096 bytes",
                     ));
                 }
-                crate::layout::check_name(&a.name).map_err(le)?;
+                let generated = a.name.is_empty();
+                let (adjectives, nouns) = {
+                    let settings = self.settings.locked();
+                    let list = |key: &str| {
+                        crate::layout::names::words(
+                            settings.get(key).as_ref().and_then(Value::as_str).unwrap_or(""),
+                        )
+                    };
+                    (list("ui.workspace_name_adjectives"), list("ui.workspace_name_nouns"))
+                };
                 let mut model = self.model.locked();
                 // A new workspace does not take the person's focus unless asked, or it is the first.
                 let was = model.active_workspace;
                 let first = model.workspaces.is_empty();
                 let mut name = a.name.clone();
-                if a.unique_name {
+                if generated {
+                    let taken: std::collections::HashSet<_> =
+                        model.workspaces.iter().map(|w| w.name.as_str()).collect();
+                    let seed = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_nanos() as u64);
+                    name = crate::layout::names::generate(&taken, &adjectives, &nouns, seed);
+                } else {
+                    crate::layout::check_name(&name).map_err(le)?;
+                }
+                if a.unique_name && !generated {
                     let names: std::collections::HashSet<_> =
                         model.workspaces.iter().map(|w| w.name.as_str()).collect();
                     for suffix in 2..=names.len() + 1 {

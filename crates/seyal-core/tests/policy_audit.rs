@@ -701,6 +701,7 @@ const SITES: &[Site] = &[
             "workspace.close",
             "workspace.collapse",
             "workspace.create",
+            "workspace.reorder",
             "workspace.slot",
         ]),
         why: "a new tab, or an empty quick slot (create:true), starts a shell; the others do not",

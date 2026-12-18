@@ -243,6 +243,7 @@ fn nf<T>(what: &str, id: &str) -> R<T> {
 
 pub(crate) mod ext;
 mod modes;
+pub(crate) mod names;
 mod ops;
 mod templates;
 mod tree;

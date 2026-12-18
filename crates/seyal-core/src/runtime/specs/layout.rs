@@ -5,9 +5,9 @@ use super::super::ActionSpec;
 pub(super) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "workspace.create",
-        description: "Create a workspace, optionally with a start directory and environment for its shells; unique_name:true adds a number if needed and focus:true selects it",
+        description: "Create a workspace, optionally with a start directory and environment for its shells; without a name it gets a generated one (sunlit-canyon) to rename later; unique_name:true adds a number if needed and focus:true selects it",
         scope: "control",
-        params: "{name, cwd?, env?:object, focus?, unique_name?:bool}",
+        params: "{name?, cwd?, env?:object, focus?, unique_name?:bool}",
     },
     ActionSpec {
         name: "workspace.close",
@@ -206,6 +206,12 @@ pub(super) const SPECS: &[ActionSpec] = &[
         description: "Move a tab to an index",
         scope: "control",
         params: "{tab, index}",
+    },
+    ActionSpec {
+        name: "workspace.reorder",
+        description: "Move a workspace to an index",
+        scope: "control",
+        params: "{workspace, index}",
     },
     ActionSpec {
         name: "workspace.collapse",

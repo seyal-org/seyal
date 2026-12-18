@@ -306,6 +306,8 @@ table or from the website's settings reference, or when a default differs.
 | --- | --- | --- | --- |
 | `mux.column_presets` | `"0.33,0.5,0.66,1.0"` | app data | Widths (0.2 to 1.0 of the tab, comma separated) that layout.columns.cycle steps through |
 | `mux.drop_preview_delay_ms` | `150` | app data | How long a dragged pane hovers over a target before its drop preview shows |
+| `ui.workspace_name_adjectives` | `""` | config file | First words of generated workspace names, comma-separated; empty uses the built-in list |
+| `ui.workspace_name_nouns` | `""` | config file | Second words of generated workspace names, comma-separated; empty uses the built-in list |
 | `ui.sidebar_row` | `"{name}  {state}"` | config file | Sidebar row text with {name}, {state}, {tabs}, {kind} and {host} |
 | `term.title_template` | `"{title}"` | app data | Pane title text with {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab} and {host} |
 | `term.font_fallback` | `""` | config file | Additional font family preference |

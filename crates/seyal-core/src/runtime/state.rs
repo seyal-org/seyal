@@ -391,6 +391,7 @@ const LAYOUT_MUTATIONS: &[&str] = &[
     "tab.reorder",
     "tab.set_gap",
     "workspace.collapse",
+    "workspace.reorder",
     "workspace.slot",
     "workspace.activate_slot",
     "pane.title",

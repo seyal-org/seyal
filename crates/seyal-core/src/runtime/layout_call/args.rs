@@ -14,6 +14,8 @@ pub(super) struct Ws {
 }
 #[derive(Deserialize)]
 pub(super) struct NewWs {
+    /// Empty or missing: a generated name (see `layout/names.rs`).
+    #[serde(default)]
     pub(super) name: String,
     #[serde(default)]
     pub(super) unique_name: bool,
@@ -145,6 +147,11 @@ pub(super) struct WsCollapse {
     pub(super) workspace: String,
     pub(super) tab: Option<String>,
     pub(super) collapsed: bool,
+}
+#[derive(Deserialize)]
+pub(super) struct WsIndex {
+    pub(super) workspace: String,
+    pub(super) index: usize,
 }
 #[derive(Deserialize)]
 pub(super) struct WsSlot {
