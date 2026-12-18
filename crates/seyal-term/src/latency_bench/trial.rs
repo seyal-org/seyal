@@ -151,16 +151,15 @@ fn settled(shared: &Shared, wait: Wait, s: &Settings) -> bool {
     }
 }
 
-/// The bounding box of the pixels that change across a series of frames while nothing is typed
-/// (the union over every consecutive pair, so slow columns show too): where something keeps
-/// moving (the output-load pane), in frame pixels, with the frame size. At least `MOVING_FRAMES`
-/// frames must arrive within `window`.
+/// What changes across a series of frames while nothing is typed (every consecutive pair, so slow
+/// columns show too): where something keeps moving (the output-load pane), as per-column counts
+/// and a hull, in frame pixels. At least `MOVING_FRAMES` frames must arrive.
 pub(crate) fn moving_bounds(
     window: &Retained<SCWindow>,
     wait: Wait,
     s: &Settings,
     span: Duration,
-) -> io::Result<(Rect, usize, usize)> {
+) -> io::Result<diff::Movement> {
     let shared = Shared::default();
     shared.watch(Watch::Off, s.pixel_threshold);
     shared.keep_full_frames(true);
@@ -194,11 +193,9 @@ pub(crate) fn moving_bounds(
             ));
         }
         let views: Vec<_> = frames.iter().map(|f| f.view()).collect();
-        diff::union_bounds(&views, s.pixel_threshold)
-            .map(|bounds| (bounds, frames[0].width, frames[0].height))
-            .ok_or_else(|| {
-                io::Error::other("nothing moved on screen: the output load is not visible")
-            })
+        diff::movement(&views, s.pixel_threshold).ok_or_else(|| {
+            io::Error::other("the captured frames differ in size; the window changed size")
+        })
     })();
     let stopped = capture.stop();
     let found = result?;

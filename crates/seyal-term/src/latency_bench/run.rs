@@ -322,14 +322,38 @@ fn measure(
     // region, is confined to the area left of that.
     let output_load = match &flood {
         Some(_) => {
-            let (moving, width, height) =
+            let movement =
                 trial::moving_bounds(&seyal_window, &mut |d| sleep(d), &SETTINGS, FLOOD_LOOK)?;
-            let area =
-                diff::typing_area(&moving, FLOOD_GUARD_PX, width, height).ok_or_else(|| {
-                    io::Error::other("no room is left of the output-load pane for the typing pane")
+            let details = movement.describe();
+            if let Some(dir) = &args.save_proof {
+                // Numbers only (per-column change counts); no frame of the window is written.
+                let counts = json!({"width": movement.width, "height": movement.height,
+                    "columns": movement.columns, "dense_edge": movement.dense_edge()});
+                fs::write(
+                    Path::new(dir).join("moving-columns.json"),
+                    serde_json::to_vec(&counts).map_err(io::Error::other)?,
+                )?;
+            }
+            let edge = movement.dense_edge().ok_or_else(|| {
+                io::Error::other(format!(
+                    "no dense moving block found: the output load is not visible as a scrolling pane; {details}"
+                ))
+            })?;
+            let moving = Rect {
+                x: edge,
+                y: 0,
+                w: movement.width - edge,
+                h: movement.height,
+            };
+            let area = diff::typing_area(&moving, FLOOD_GUARD_PX, movement.width, movement.height)
+                .ok_or_else(|| {
+                    let (columns, most) = movement.sparse_left_of(edge);
+                    io::Error::other(format!(
+                        "no room is left of the output-load pane for the typing pane (guard {FLOOD_GUARD_PX} px); {columns} sparse changed column(s) lie left of the dense edge (at most {most} px each; they were ignored for the edge); {details}"
+                    ))
                 })?;
             let size = bench.session_size(&session)?;
-            Some((moving, area, size))
+            Some((moving, area, size, details))
         }
         None => None,
     };
@@ -340,14 +364,27 @@ fn measure(
         &mut |d| sleep(d),
         &SETTINGS,
         REGION_MARGIN,
-        output_load.as_ref().map(|(_, area, _)| area),
-    )?;
-    if let Some((_, area, (cols, _))) = &output_load
+        output_load.as_ref().map(|(_, area, _, _)| area),
+    )
+    .map_err(|e| match &output_load {
+        Some((_, _, _, details)) => io::Error::other(format!("{e}; {details}")),
+        None => e,
+    })?;
+    if let Some((_, area, (cols, _), details)) = &output_load
         && !diff::glyph_width_ok(region.w, area.w, *cols, MAX_GLYPH_CELLS, REGION_MARGIN)
     {
         return Err(io::Error::other(format!(
-            "the typed glyph's region is {} px wide, more than {MAX_GLYPH_CELLS} terminal cells of the typing pane ({cols} columns over {} px); it probably reaches the output-load pane, so the run is refused",
-            region.w, area.w
+            "the typed glyph's region is {} px wide, more than {MAX_GLYPH_CELLS} terminal cells of the typing pane ({cols} columns over {} px); it probably reaches the output-load pane, so the run is refused (glyph region {}x{} at {},{}; typing area {}x{} at {},{}); {details}",
+            region.w,
+            area.w,
+            region.w,
+            region.h,
+            region.x,
+            region.y,
+            area.w,
+            area.h,
+            area.x,
+            area.y
         )));
     }
 
@@ -472,7 +509,7 @@ fn parameters(
     sha256: &str,
     info: &capture::WindowInfo,
     region: Rect,
-    output_load: Option<&(Rect, Rect, (u64, u64))>,
+    output_load: Option<&(Rect, Rect, (u64, u64), String)>,
 ) -> Value {
     json!({
         "seyal_sha256": sha256, "seyal_commit": args.seyal_commit,
@@ -485,7 +522,7 @@ fn parameters(
         "capture": "ScreenCaptureKit desktopIndependentWindow, one stream per trial, BGRA",
         "cursor_blink": false,
         "output_load": match output_load {
-            Some((moving, area, size)) => seyal_proc::output_load_record(*size, moving, area),
+            Some((moving, area, size, _)) => seyal_proc::output_load_record(*size, moving, area),
             None => json!({"enabled": false}),
         },
     })
