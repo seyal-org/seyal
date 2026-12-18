@@ -125,6 +125,11 @@ Each component lists its states: default, hover, selected, keyboard focus, disab
 | `mid` | 300 ms | spring (slight overshoot) | lens slide, sidebar ↔ rail, panel open |
 | `pop` | 240 ms | spring | menu and popover entry (scale from 0.96 plus fade) |
 | `slow` | 450 ms | ease-out | toast progress, first-run reveals |
+| `swap` | 260 ms | ease-out | incoming cards after a tab or workspace switch (rise 5 pt plus fade) |
+
+The sidebar selection lens glides between rows (`mid`, spring), and the sidebar and right panel widths ease over `mid` while the panes beside them snap to the final layout (the panels are drawn at the eased width). Also built: selection lenses for title-bar tabs, segments and menu, palette and dropdown rows glide (`mid` spring; the menu lens 150 ms); popovers scale from 95% about their top-left while they fade; the undo toast slides 14 pt in over 500 ms and 8 pt out over 200 ms on Dismiss; the workspace chevron turns over as the dropdown opens; a new pane grows from 97% and fades in over 420 ms (`born`); the sidebar content fades in over `fast` when it changes between the list and the rail; a needs-you ring pulses three times, never continuously. Not built: hover-revealed header controls, press scale, `tin`, `tipin`, inbox slide-out, the exit scale of `popout`.
+
+Snapshot scripts accept `{"advance_ms": N}`: the next capture shows every running animation N ms after it started, deterministically.
 
 Rules:
 - Layout snaps immediately; the PTY resize uses the final rect. Only the lens and the ring interpolate toward the new rect, on their own layer, so text never animates.
@@ -209,4 +214,4 @@ When the tabs in the title bar do not fit, the wheel or trackpad over the tray (
 
 ## Tab switch
 
-Switching tabs makes the new tab's cards rise 5 pt into place over `motion::FAST` (the mockup's `swap`: 5 pt up with a fade over 260 ms). It uses the pane transform the GPU interpolates, asks for frames only while it runs, and is instant under reduced motion. The fade is not drawn: the cell and card layers have no opacity channel yet.
+Switching tabs or workspaces makes the new tab's cards rise 5 pt into place while fading in, over `motion::SWAP` (260 ms, ease-out; the mockup's `swap`). Content moving on the pane transform gets an opacity equal to the swap progress: the cell and card shaders read a swap flag in the view uniform, so there is no extra attribute, pass or texture and frame time is unchanged. It asks for frames only while it runs and is instant under reduced motion.

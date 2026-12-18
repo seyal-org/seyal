@@ -45,7 +45,9 @@ pub(super) const POPOVER_TRAVEL: f32 = 10.0;
 pub(crate) use images_gpu::{ImageDraw, ImageKey};
 use images_gpu::{ImagePainter, TEXTURE_CACHE_BYTES};
 use ui_gpu::UiRenderer;
-pub(crate) use ui_gpu::{Motion, Radial, UiColor, UiRect, UiScene, UiShadow, UiShape, UiText};
+pub(crate) use ui_gpu::{
+    LensKind, Motion, Radial, UiColor, UiRect, UiScene, UiShadow, UiShape, UiText,
+};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -63,6 +65,8 @@ struct CellInstance {
 struct ViewUniform {
     size: [f32; 4],
     timeline: [f32; 4],
+    /// The popover surface's top-left in device pixels (its scale origin); `.zw` unused.
+    popover: [f32; 4],
 }
 
 pub(crate) struct GpuPainter {
@@ -106,6 +110,10 @@ pub(super) struct FrameAnimation {
     pub pane_progress: f32,
     pub popover_progress: f32,
     pub popover_opening: bool,
+    /// Content that moves with the pane transform fades in with `pane_progress` (tab swap).
+    pub swap_fade: bool,
+    /// Where the popover layer scales from, in device pixels.
+    pub popover_origin: [f32; 2],
     /// Seconds on the looping frame clock that drives signal motion (zero when none runs).
     pub clock: f32,
 }
@@ -221,6 +229,7 @@ impl GpuPainter {
             contents: bytemuck::bytes_of(&ViewUniform {
                 size: [1.0, 1.0, 0.0, 0.0],
                 timeline: [1.0, 1.0, 1.0, 0.0],
+                popover: [0.0; 4],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -523,6 +532,7 @@ impl GpuPainter {
             bytemuck::bytes_of(&ViewUniform {
                 size: [self.viewport.0, self.viewport.1, 0.0, 0.0],
                 timeline: [1.0, 1.0, 1.0, 0.0],
+                popover: [0.0; 4],
             }),
         );
         self.resize_storage(rows);
@@ -610,6 +620,7 @@ impl GpuPainter {
 
     /// Offsets are physical pixel deltas from the regular grid, indexed by
     /// screen row and column. The cursor uses the offset of its cell.
+    #[cfg(test)]
     pub(crate) fn upload_rows_positioned(
         &mut self,
         screen: &Screen,
@@ -843,6 +854,8 @@ impl GpuPainter {
                 pane_progress: 1.0,
                 popover_progress: 1.0,
                 popover_opening: true,
+                swap_fade: false,
+                popover_origin: [0.0; 2],
                 clock: 0.0,
             },
         )
@@ -864,12 +877,23 @@ impl GpuPainter {
             &self.uniform,
             0,
             bytemuck::bytes_of(&ViewUniform {
-                size: [self.viewport.0, self.viewport.1, 0.0, 0.0],
+                size: [
+                    self.viewport.0,
+                    self.viewport.1,
+                    if animation.swap_fade { 1.0 } else { 0.0 },
+                    0.0,
+                ],
                 timeline: [
                     animation.pane_progress.clamp(0.0, 1.0),
                     animation.popover_progress.clamp(0.0, 1.0),
                     if animation.popover_opening { 1.0 } else { 0.0 },
                     animation.clock,
+                ],
+                popover: [
+                    animation.popover_origin[0],
+                    animation.popover_origin[1],
+                    0.0,
+                    0.0,
                 ],
             }),
         );
@@ -988,6 +1012,7 @@ impl GpuPainter {
         frame.readback(&self.device, &self.queue)?.pixels()
     }
 
+    #[cfg(test)]
     pub(crate) fn render_snapshot(
         &mut self,
         size: (u32, u32),
@@ -1001,6 +1026,24 @@ impl GpuPainter {
         );
         let target = FrameTexture::new(self, size, false);
         self.render(&target.view, size, screen, true)?;
+        Ok(target)
+    }
+
+    /// A snapshot part way through an animation (`animation` carries the progress, the swap
+    /// flag and the popover origin).
+    pub(crate) fn render_snapshot_animated(
+        &mut self,
+        size: (u32, u32),
+        screen: &Screen,
+        animation: FrameAnimation,
+    ) -> Result<FrameTexture, String> {
+        self.upload_rows_with_atlas_retry(
+            screen,
+            &(0..usize::from(self.rows)).collect::<Vec<_>>(),
+            true,
+        );
+        let target = FrameTexture::new(self, size, false);
+        self.render_animated(&target.view, None, screen, true, animation)?;
         Ok(target)
     }
 }

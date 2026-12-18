@@ -997,7 +997,10 @@ pub(super) fn segmented(
         x += w + gap;
         let on = i == selected;
         if on {
-            scene.shape(tokens::raised_shape(item, radius, colors.dark));
+            scene.shape(UiShape {
+                lens: super::gpu::LensKind::Segment,
+                ..tokens::raised_shape(item, radius, colors.dark)
+            });
         }
         label(
             scene,

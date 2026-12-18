@@ -825,7 +825,14 @@ impl Layout {
 pub(crate) struct UndoToast {
     pub toast: Toast,
     pub started: std::time::Instant,
+    /// When Dismiss was pressed: the toast slides out for [`EXIT`] and is then gone.
+    pub dismissed: Option<std::time::Instant>,
 }
+
+/// The toast's entry (the design's `tst`: 14 pt up and a fade, on the spring) and exit (`tout`:
+/// 8 pt down and a fade).
+pub(crate) const ENTER: std::time::Duration = std::time::Duration::from_millis(500);
+pub(crate) const EXIT: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// The last stretch in which the toast fades out.
 pub(crate) const FADE: std::time::Duration = std::time::Duration::from_millis(500);
@@ -833,7 +840,33 @@ pub(crate) const FADE: std::time::Duration = std::time::Duration::from_millis(50
 impl UndoToast {
     /// `started` is when the close was requested.
     pub(crate) fn new(toast: Toast, started: std::time::Instant) -> Self {
-        Self { toast, started }
+        Self {
+            toast,
+            started,
+            dismissed: None,
+        }
+    }
+
+    /// True while the toast slides in or out, so frames are needed.
+    pub(crate) fn animating(&self, now: std::time::Instant) -> bool {
+        self.dismissed.is_some() || now.saturating_duration_since(self.started) < ENTER
+    }
+
+    /// The opacity factor and the downward offset in points of the entry or exit at `now`
+    /// (`(1.0, 0.0)` without motion or at rest).
+    pub(crate) fn slide(&self, now: std::time::Instant, motion: bool) -> (f32, f32) {
+        use super::motion::Curve;
+        if !motion {
+            return (1.0, 0.0);
+        }
+        if let Some(at) = self.dismissed {
+            let q = Curve::EASE_OUT
+                .at(now.saturating_duration_since(at).as_secs_f32() / EXIT.as_secs_f32());
+            return (1.0 - q, 8.0 * q);
+        }
+        let p = Curve::SPRING
+            .at(now.saturating_duration_since(self.started).as_secs_f32() / ENTER.as_secs_f32());
+        (p.clamp(0.0, 1.0), 14.0 * (1.0 - p))
     }
 
     pub(crate) fn remaining(&self, now: std::time::Instant) -> std::time::Duration {
@@ -843,6 +876,9 @@ impl UndoToast {
 
     pub(crate) fn expired(&self, now: std::time::Instant) -> bool {
         self.remaining(now).is_zero()
+            || self
+                .dismissed
+                .is_some_and(|at| now.saturating_duration_since(at) >= EXIT)
     }
 
     /// 1.0 until the last half second, then down to 0.0 (always 1.0 without motion).

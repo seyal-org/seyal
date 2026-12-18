@@ -33,7 +33,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `term.font_size` | `14` | Size of terminal text. |
 | `ui.pane_header` | `"minimal"` | How much each pane header shows. |
 | `term.animations` | `true` | Animate panes and popovers. |
-| `term.reduced_motion` | `false` | Turn animations off. Seyal also follows the system setting. |
+| `term.reduced_motion` | `false` | Turn animations off: tab and workspace switches, menus, lenses, toasts and panel resizing then jump straight to their end. Seyal also follows the system setting. |
 
 ### Terminal
 
@@ -100,7 +100,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | Key | Default | Use |
 | --- | --- | --- |
 | `ui.status_item` | `true` | On macOS, an icon in the menu bar lists the agents and notices and brings the window back. It shows a count when something needs you. (Not in release 2026.12.16) |
-| `ui.pane_signals` | `"quiet"` | How a pane shows that an agent needs you or failed. Classic: header status only. Quiet: also marks the pane. Full: adds a ring and motion while the window is focused. (Not in release 2026.12.16) |
+| `ui.pane_signals` | `"quiet"` | How a pane shows that an agent needs you or failed. Classic: header status only. Quiet: also marks the pane. Full: adds a ring that pulses three times when a pane starts needing you, then holds still. (Not in release 2026.12.16) |
 | `agents.autodetect` | `true` | Notice agents you start in a pane by the program's name. |
 | `agents.auto_tab_cap` | `4` | New agents split the pane until the tab holds this many, then open a tab. 0 never opens one for that reason. |
 | `agents.auto_scheme` | `"longest_side"` | Split the longer side of the focused pane, or follow the tab's own scheme. |

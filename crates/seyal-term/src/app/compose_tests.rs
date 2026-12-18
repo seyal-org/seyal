@@ -1,7 +1,7 @@
 //! Frame composition: animation maths, the terminal-resize negotiation, and what `sync` puts on
 //! the screen and in the chrome for a real window.
 
-use super::compose::{animation_progress, rect_transform};
+use super::compose::{NEEDS_PULSE, animation_progress, rect_transform};
 use super::ui_tests::{app_with_real_tabs, render_until, serve_for_window_tests, window_on};
 use super::*;
 
@@ -372,6 +372,8 @@ fn the_focus_ring_glides_between_cards_then_stops_drawing() {
 fn without_motion_the_focus_ring_snaps_and_one_pane_has_none() {
     let (mut app, left, right) = split_window();
     app.reduced_motion = true;
+    // The split above was made with motion on, so its born grow may still be running.
+    (app.transition, app.born) = (None, None);
     focus(&mut app, &left);
     framed(&mut app);
     focus(&mut app, &right);
@@ -411,7 +413,9 @@ fn a_tab_switch_rises_into_place_then_stops_drawing_and_is_instant_without_motio
         rising[1] > 0.0 && rising[2] == 1.0 && rising[3] == 1.0,
         "{rising:?}"
     );
-    assert_eq!(app.pane_progress(Instant::now() + motion::FAST), 1.0);
+    assert_eq!(app.pane_progress(Instant::now() + motion::SWAP), 1.0);
+    assert!(app.entering_tab(), "the cards fade in with the swap");
+    assert_eq!(app.pane_duration(), motion::SWAP);
     // Settled: the transition ends and the cards are where they are.
     app.transition = Some((Instant::now() - motion::FAST * 3, HashMap::new()));
     assert!(!app.active_transition());
@@ -425,4 +429,165 @@ fn a_tab_switch_rises_into_place_then_stops_drawing_and_is_instant_without_motio
     let view = app.views[0].clone();
     let pane = app.geometry().pane(view.rect);
     assert_eq!(app.pane_transform(&view, &pane), [0.0, 0.0, 1.0, 1.0, 1.0]);
+}
+
+#[test]
+fn a_side_panel_eases_its_width_then_rests_and_is_instant_without_motion() {
+    let t0 = Instant::now();
+    let mut tween = None;
+    let shown = [0.0, 40.0, 256.0, 600.0];
+    // First sight: drawn at once.
+    assert_eq!(
+        App::glide_panel(&mut tween, Some(shown), t0, true),
+        Some(shown)
+    );
+    // Narrowing to the rail eases between the two widths and ends exactly on the target.
+    let rail = [0.0, 40.0, 80.0, 600.0];
+    let first = App::glide_panel(&mut tween, Some(rail), t0, true).unwrap();
+    assert_eq!(first[2], 256.0);
+    let mid = App::glide_panel(&mut tween, Some(rail), t0 + motion::MID / 2, true).unwrap();
+    assert!(mid[2] < 256.0 && mid[2] > 80.0, "{mid:?}");
+    let end = t0 + motion::MID;
+    assert_eq!(
+        App::glide_panel(&mut tween, Some(rail), end, true),
+        Some(rail)
+    );
+    assert!(
+        tween.unwrap().deadline(end).is_none(),
+        "no frames once it rests"
+    );
+    // Hiding shrinks to nothing and then stops being drawn.
+    let mut tween = Some(motion::RectTween::rest(rail, t0));
+    let gone = App::glide_panel(&mut tween, None, t0, true);
+    assert_eq!(gone.map(|r| r[2]), Some(80.0));
+    assert_eq!(
+        App::glide_panel(&mut tween, None, t0 + motion::MID, true),
+        None
+    );
+    assert!(tween.is_none());
+    // Without motion a change jumps to the end; a height-only change never eases.
+    let mut tween = Some(motion::RectTween::rest(shown, t0));
+    assert_eq!(
+        App::glide_panel(&mut tween, Some(rail), t0, false),
+        Some(rail)
+    );
+    let taller = [0.0, 40.0, 80.0, 700.0];
+    assert_eq!(
+        App::glide_panel(&mut tween, Some(taller), t0, true),
+        Some(taller)
+    );
+}
+
+fn motion_app() -> App {
+    let mut app = App::with_runtime(None, Runtime::new());
+    (app.animations, app.reduced_motion) = (true, false);
+    (app.os_reduced_motion, app.os_high_contrast) = (false, false);
+    app
+}
+
+fn undo_toast(started: Instant) -> pane_close::UndoToast {
+    pane_close::UndoToast::new(
+        pane_close::Toast {
+            title: "Closed".into(),
+            body: "body".into(),
+            can_undo: true,
+            pane: "p".into(),
+            secs: 60,
+        },
+        started,
+    )
+}
+
+#[test]
+fn a_toast_slides_in_and_out_and_then_asks_for_no_frames() {
+    let mut app = motion_app();
+    let now = Instant::now();
+    app.undo_toast = Some(undo_toast(now));
+    assert!(app.active_transition(), "sliding in asks for frames");
+    let toast = app.undo_toast.as_ref().unwrap();
+    let (alpha, dy) = toast.slide(now, true);
+    assert!(
+        alpha < 0.05 && dy > 13.0,
+        "starts faint and 14 pt low: {alpha} {dy}"
+    );
+    assert_eq!(toast.slide(now + pane_close::ENTER, true), (1.0, 0.0));
+    assert_eq!(toast.slide(now, false), (1.0, 0.0), "no motion, no slide");
+    // Settled: no frames until the closing fade.
+    app.undo_toast = Some(undo_toast(now - pane_close::ENTER * 2));
+    assert!(!app.active_transition());
+    // Dismissed: slides out for 200 ms, then expires.
+    let mut toast = undo_toast(now - pane_close::ENTER * 2);
+    toast.dismissed = Some(Instant::now());
+    app.undo_toast = Some(toast);
+    assert!(app.active_transition());
+    let toast = app.undo_toast.as_ref().unwrap();
+    let at = toast.dismissed.unwrap();
+    let (alpha, dy) = toast.slide(at + pane_close::EXIT / 2, true);
+    assert!(alpha < 1.0 && alpha > 0.0 && dy > 0.0 && dy < 8.0);
+    assert!(!toast.expired(at + pane_close::EXIT / 2));
+    assert!(toast.expired(at + pane_close::EXIT));
+    app.undo_toast = None;
+    assert!(!app.active_transition());
+}
+
+#[test]
+fn a_popover_open_asks_for_frames_for_150_ms_and_then_none() {
+    let mut app = motion_app();
+    assert!(!app.active_transition());
+    app.set_overlay(Overlay::Palette);
+    assert!(app.active_transition(), "opening asks for frames");
+    app.popover_transition = Some((Instant::now() - Duration::from_millis(200), true));
+    assert!(!app.active_transition(), "settled draws nothing");
+    // Without motion nothing is ever scheduled.
+    app.reduced_motion = true;
+    app.set_overlay(Overlay::None);
+    app.set_overlay(Overlay::Palette);
+    assert!(app.popover_transition.is_none() && !app.active_transition());
+}
+
+#[test]
+fn a_sidebar_mode_change_asks_for_frames_until_its_fade_and_widths_rest() {
+    let mut app = motion_app();
+    let t0 = Instant::now();
+    assert!(!app.sidebar_lens_moving(t0));
+    app.sidebar_mode_at = Some(t0);
+    assert!(app.sidebar_lens_moving(t0));
+    assert!(!app.sidebar_lens_moving(t0 + motion::FAST));
+    app.sidebar_mode_at = None;
+    // The width easing ends at its duration.
+    let mut tween = None;
+    let (full, rail) = ([0.0, 0.0, 256.0, 500.0], [0.0, 0.0, 80.0, 500.0]);
+    App::glide_panel(&mut tween, Some(full), t0, true);
+    App::glide_panel(&mut tween, Some(rail), t0, true);
+    app.left_panel_tween = tween;
+    assert!(app.sidebar_lens_moving(t0));
+    assert!(!app.sidebar_lens_moving(t0 + motion::MID));
+}
+
+#[test]
+fn a_needs_you_ring_pulses_three_times_then_holds_still() {
+    let app = motion_app();
+    let t0 = Instant::now();
+    let needs = Some(appearance::Status::AwaitingInput);
+    assert!(app.needs_pulsing("p", needs, t0));
+    assert!(app.needs_pulsing("p", needs, t0 + NEEDS_PULSE / 2));
+    assert!(!app.needs_pulsing("p", needs, t0 + NEEDS_PULSE));
+    // Leaving the state and coming back starts a new run of three.
+    assert!(!app.needs_pulsing("p", None, t0 + NEEDS_PULSE));
+    assert!(app.needs_pulsing("p", needs, t0 + NEEDS_PULSE * 2));
+}
+
+#[test]
+fn born_and_lens_glides_end_on_their_targets_and_the_snapshot_clock_moves_them() {
+    let t0 = Instant::now();
+    assert_eq!(motion::born_progress(t0, t0), 0.0);
+    assert_eq!(motion::born_progress(t0, t0 + motion::BORN), 1.0);
+    let mut app = motion_app();
+    app.transition = Some((t0, HashMap::new()));
+    app.anchor_animations(Duration::from_millis(50));
+    let started = app.transition.as_ref().unwrap().0;
+    assert!(
+        started.elapsed() >= Duration::from_millis(50),
+        "{started:?}"
+    );
 }

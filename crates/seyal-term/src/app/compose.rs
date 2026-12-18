@@ -1,5 +1,8 @@
 use super::*;
 
+/// Three cycles of the needs-you pulse (1.25 s each).
+pub(super) const NEEDS_PULSE: Duration = Duration::from_millis(3750);
+
 /// How far below its place a tab's cards start when the tab is switched to, in points.
 const TAB_SWAP_RISE: f32 = 5.0;
 
@@ -8,7 +11,7 @@ impl App {
         let pane = self
             .transition
             .as_ref()
-            .is_some_and(|(t, _)| t.elapsed() < motion::FAST);
+            .is_some_and(|(t, _)| t.elapsed() < self.pane_duration());
         let popover = self
             .popover_transition
             .as_ref()
@@ -16,11 +19,47 @@ impl App {
         pane || popover
             || self.toast_fading(Instant::now())
             || self.focus_ring_moving(Instant::now())
+            || self.sidebar_lens_moving(Instant::now())
             || self.settings_animating()
     }
+    /// True while a tab's cards are entering after a tab or workspace switch.
+    pub(super) fn entering_tab(&self) -> bool {
+        self.tab_swap.is_some()
+            && self.transition.as_ref().map(|(started, _)| *started) == self.tab_swap
+    }
+    /// The panes born in the running transition (empty unless one is running).
+    fn born_panes(&self) -> &[String] {
+        match (&self.born, &self.transition) {
+            (Some((at, panes)), Some((started, _))) if at == started => panes,
+            _ => &[],
+        }
+    }
+    /// True while content fades in with the pane transform: a swapped-to tab or a born pane.
+    pub(super) fn fading_in(&self) -> bool {
+        self.entering_tab() || !self.born_panes().is_empty()
+    }
+    /// How long the running pane transition lasts: the swap for a tab switch, the born grow
+    /// for a new pane, else `fast`.
+    pub(super) fn pane_duration(&self) -> Duration {
+        if self.entering_tab() {
+            motion::SWAP
+        } else if !self.born_panes().is_empty() {
+            motion::BORN
+        } else {
+            motion::FAST
+        }
+    }
     pub(super) fn pane_progress(&self, now: Instant) -> f32 {
+        let (entering, born) = (self.entering_tab(), !self.born_panes().is_empty());
+        let duration = self.pane_duration();
         self.transition.as_ref().map_or(1.0, |(started, _)| {
-            animation_progress(*started, now, motion::FAST)
+            if entering {
+                motion::swap_progress(*started, now)
+            } else if born {
+                motion::born_progress(*started, now)
+            } else {
+                animation_progress(*started, now, duration)
+            }
         })
     }
     pub(super) fn popover_progress(&self, now: Instant) -> (f32, bool) {
@@ -33,14 +72,19 @@ impl App {
             })
     }
     pub(super) fn pane_transform(&self, view: &PaneView, pane: &PaneGeometry) -> [f32; 5] {
-        let entering_tab = self.tab_swap.is_some()
-            && self.transition.as_ref().map(|(started, _)| *started) == self.tab_swap;
+        let entering_tab = self.entering_tab();
+        let born = self.born_panes().contains(&view.pane);
         self.transition
             .as_ref()
             .and_then(|(_, old)| old.get(&view.pane))
             .map_or_else(
                 || {
-                    if entering_tab {
+                    if born {
+                        // A new pane grows from 97% of its size about its centre.
+                        let [x, y, w, h] = pane.card;
+                        let from = [x + w * 0.015, y + h * 0.015, w * 0.97, h * 0.97];
+                        rect_transform(pane.card, from, self.scale, self.scale)
+                    } else if entering_tab {
                         // A tab just switched to: its cards rise into place from a few points
                         // below, on the pane transform the GPU interpolates.
                         let mut from = pane.card;
@@ -246,7 +290,15 @@ impl App {
                 },
                 colors,
             );
-            chrome::signal_halo(&mut underlay, self, pane.card, edge_status, colors);
+            let pulsing = self.needs_pulsing(&view.pane, edge_status, Instant::now());
+            chrome::signal_halo_pulsing(
+                &mut underlay,
+                self,
+                pane.card,
+                edge_status,
+                colors,
+                pulsing,
+            );
             if self.appearance.show_header && self.broadcasting(&view.pane) {
                 chrome::broadcast_badge(&mut underlay, pane.header, colors);
             }
@@ -449,17 +501,62 @@ impl App {
             );
         }
         let pointer = self.logical_pointer();
-        if let Some(rect) = geometry.left_panel {
-            panels::draw_sidebar(
+        // The panels' widths ease (300 ms) while the layout beside them has already snapped:
+        // the sidebar and the right panel are drawn at the animated width, never the panes.
+        let (now, motion_ok) = (Instant::now(), self.motion_allowed());
+        let dragging = self.sidebar_drag.is_some() || self.right_drag.is_some();
+        let left = Self::glide_panel(
+            &mut self.left_panel_tween,
+            geometry.left_panel,
+            now,
+            motion_ok && !dragging,
+        );
+        let right = Self::glide_panel(
+            &mut self.right_panel_tween,
+            geometry.right_panel,
+            now,
+            motion_ok && !dragging,
+        );
+        let widths_moving = self.panel_widths_moving(now);
+        if let Some(rect) = left {
+            let lens = &mut self.sidebar_lens;
+            // While the width eases the rows move every frame: the lens follows them exactly.
+            let lens_motion = motion_ok && !widths_moving;
+            let mut glide = |target: Option<[f32; 4]>| {
+                let target = target?;
+                let tween = lens.get_or_insert_with(|| motion::RectTween::rest(target, now));
+                tween.retarget(target, now, motion::MID, motion::Curve::SPRING, lens_motion);
+                Some(tween.at(now))
+            };
+            let start = chrome.len();
+            panels::draw_sidebar_with(
                 &mut chrome,
                 rect,
                 &self.panels,
                 pointer,
                 colors,
                 &self.appearance,
+                Some(&mut glide),
             );
+            // Changing between the full list and the rail fades the new content in over the
+            // sidebar's surface (the first command), while the width eases.
+            if self.sidebar_rail != Some(self.panels.rail) {
+                if self.sidebar_rail.is_some() && motion_ok {
+                    self.sidebar_mode_at = Some(now);
+                }
+                self.sidebar_rail = Some(self.panels.rail);
+            }
+            if let Some(at) = self.sidebar_mode_at {
+                let t =
+                    now.saturating_duration_since(at).as_secs_f32() / motion::FAST.as_secs_f32();
+                if t >= 1.0 {
+                    self.sidebar_mode_at = None;
+                } else {
+                    chrome.fade_from(start + 1, motion::Curve::EASE_OUT.at(t));
+                }
+            }
         }
-        if let Some(rect) = geometry.right_panel {
+        if let Some(rect) = right {
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
         }
         agent_ui::draw_cards(
@@ -561,6 +658,15 @@ impl App {
                 &self.cell_transforms,
                 &cell_transforms,
             );
+            self.glide_lenses(&mut chrome, Instant::now());
+            let viewport = [
+                self.viewport_size.0 as f32 / self.scale,
+                self.viewport_size.1 as f32 / self.scale,
+            ];
+            self.popover_origin = chrome
+                .popover_origin(viewport)
+                .map_or([0.0; 2], |[x, y]| [x * self.scale, y * self.scale]);
+            self.sidebar_lens_settled = !self.sidebar_lens_moving(Instant::now());
             if let Some(g) = &mut self.gpu {
                 g.painter.set_underlay(&underlay, self.scale);
                 g.painter.set_ui(&chrome, self.scale);
@@ -865,12 +971,27 @@ impl App {
         painter.set_underlay(&self.underlay, self.scale);
         painter.set_ui(&self.chrome, self.scale);
         painter.set_images(&self.images);
-        painter.upload_rows_positioned(
+        painter.upload_rows_positioned_animated(
             screen,
             &(0..screen.rows.len()).collect::<Vec<_>>(),
             &self.cell_offsets,
+            &self.cell_transforms,
         );
-        painter.render_snapshot(self.viewport_size, screen)
+        let now = Instant::now();
+        let (popover_progress, popover_opening) = self.popover_progress(now);
+        painter.render_snapshot_animated(
+            self.viewport_size,
+            screen,
+            FrameAnimation {
+                cursor_transform: self.cursor_transform,
+                pane_progress: self.pane_progress(now),
+                popover_progress,
+                popover_opening,
+                swap_fade: self.fading_in(),
+                popover_origin: self.popover_origin,
+                clock: 0.0,
+            },
+        )
     }
     /// A frame whose approval text the renderer had to cut did not show the request in full:
     /// forget it, so it cannot be answered from that frame (the refusal text explains where to
@@ -887,6 +1008,8 @@ impl App {
         let pane_progress = self.pane_progress(now);
         let (popover_progress, popover_opening) = self.popover_progress(now);
         let clock = self.signal_clock();
+        let swap_fade = self.fading_in();
+        let popover_origin = self.popover_origin;
         let mut clipped = false;
         if let (Some(w), Some(g), Some(s)) = (&self.window, &mut self.gpu, &self.screen) {
             match g.draw_animated(
@@ -898,6 +1021,8 @@ impl App {
                     pane_progress,
                     popover_progress,
                     popover_opening,
+                    swap_fade,
+                    popover_origin,
                     clock,
                 },
                 &mut self.profiler,
@@ -1023,6 +1148,171 @@ impl App {
             radii: [radius + 0.5; 4],
             ..super::gpu::UiShape::default()
         });
+    }
+
+    /// The rect a side panel is drawn at: its layout rect, eased from the previous one over
+    /// `motion::MID` (a panel that appears grows from, and one that goes shrinks to, zero
+    /// width). `None` once it has shrunk away.
+    pub(super) fn glide_panel(
+        tween: &mut Option<motion::RectTween>,
+        layout: Option<[f32; 4]>,
+        now: Instant,
+        motion_ok: bool,
+    ) -> Option<[f32; 4]> {
+        let target = match (layout, tween.as_ref()) {
+            (Some(rect), _) => rect,
+            (None, Some(t)) => {
+                let [x, y, _, h] = t.target();
+                [x, y, 0.0, h]
+            }
+            (None, None) => return None,
+        };
+        let t = tween.get_or_insert_with(|| motion::RectTween::rest(target, now));
+        // Only a change of width eases; a window resize moves the edges at once.
+        let same_width = (t.target()[2] - target[2]).abs() < 0.5 && t.target()[0] == target[0];
+        t.retarget(
+            target,
+            now,
+            motion::MID,
+            motion::Curve::EASE_OUT,
+            motion_ok && !same_width,
+        );
+        let rect = t.at(now);
+        if layout.is_none() && rect[2] < 0.5 {
+            *tween = None;
+            return None;
+        }
+        Some(rect)
+    }
+
+    fn panel_widths_moving(&self, now: Instant) -> bool {
+        [&self.left_panel_tween, &self.right_panel_tween]
+            .into_iter()
+            .flatten()
+            .any(|t| t.deadline(now).is_some())
+    }
+
+    /// Put every running animation `elapsed` after its start (a snapshot script's
+    /// `advance_ms`), so a capture shows it part way and the same script always shows the same
+    /// frame, however long the capture itself took.
+    pub(super) fn anchor_animations(&mut self, elapsed: Duration) {
+        let now = Instant::now();
+        let anchor = |at: &mut Instant| *at = now.checked_sub(elapsed).unwrap_or(*at);
+        if let Some((at, _)) = &mut self.transition {
+            anchor(at);
+        }
+        if let Some(at) = &mut self.tab_swap {
+            anchor(at);
+        }
+        if let Some((at, _)) = &mut self.born {
+            anchor(at);
+        }
+        if let Some((at, _)) = &mut self.popover_transition {
+            anchor(at);
+        }
+        if let Some(toast) = &mut self.undo_toast {
+            anchor(&mut toast.started);
+            toast.dismissed.iter_mut().for_each(anchor);
+        }
+        if let Some(at) = &mut self.sidebar_mode_at {
+            anchor(at);
+        }
+        for tween in self
+            .lens_glides
+            .values_mut()
+            .chain(self.sidebar_lens.iter_mut())
+            .chain(self.left_panel_tween.iter_mut())
+            .chain(self.right_panel_tween.iter_mut())
+            .chain(self.focus_ring.iter_mut().map(|(_, ring)| ring))
+        {
+            tween.anchor(now, elapsed);
+        }
+        for (since, _) in self.needs_since.get_mut().values_mut() {
+            anchor(since);
+        }
+        self.force_dirty = true;
+    }
+
+    /// Glide every selection lens (title-bar tab, segment, menu row) from where it was drawn
+    /// last frame to where this frame's layout puts it. A lens not drawn last frame appears at
+    /// rest, and without motion every lens is at its target.
+    fn glide_lenses(&mut self, scene: &mut UiScene, now: Instant) {
+        let motion_ok = self.motion_allowed();
+        let mut previous = std::mem::take(&mut self.lens_glides);
+        let mut seen = HashMap::new();
+        let mut counts: HashMap<LensKind, usize> = HashMap::new();
+        scene.map_lenses(|kind, rect| {
+            let n = counts.entry(kind).or_default();
+            let key = (kind, *n);
+            *n += 1;
+            let mut tween = previous
+                .remove(&key)
+                .unwrap_or_else(|| motion::RectTween::rest(rect, now));
+            // The tab and segment lenses spring (`mid`); the menu lens follows the pointer quickly.
+            let (duration, curve) = match kind {
+                LensKind::Menu => (motion::MENU_LENS, motion::Curve::EASE_OUT),
+                _ => (motion::MID, motion::Curve::SPRING),
+            };
+            tween.retarget(rect, now, duration, curve, motion_ok);
+            let at = tween.at(now);
+            seen.insert(key, tween);
+            at
+        });
+        self.lens_glides = seen;
+    }
+
+    /// Whether the needs-you ring of `pane` may still pulse: for three cycles after the pane
+    /// starts needing you (the design's `ring`, 3 times), never for ever.
+    pub(super) fn needs_pulsing(
+        &self,
+        pane: &str,
+        status: Option<appearance::Status>,
+        now: Instant,
+    ) -> bool {
+        let mut seen = self.needs_since.borrow_mut();
+        if !matches!(
+            status,
+            Some(appearance::Status::AwaitingInput | appearance::Status::Approval)
+        ) {
+            seen.remove(pane);
+            return false;
+        }
+        let (since, _) = seen.entry(pane.to_owned()).or_insert((now, false));
+        now.saturating_duration_since(*since) < NEEDS_PULSE
+    }
+
+    /// Redraws once when a needs-you ring has pulsed its three times (so it holds still), and
+    /// returns the next such moment for the idle wake-up.
+    pub(super) fn needs_pulse_tick(&mut self, now: Instant) -> Option<Instant> {
+        let mut next: Option<Instant> = None;
+        for (since, settled) in self.needs_since.get_mut().values_mut() {
+            if *settled {
+                continue;
+            }
+            let end = *since + NEEDS_PULSE;
+            if end <= now {
+                *settled = true;
+                self.force_dirty = true;
+            } else {
+                next = Some(next.map_or(end, |n| n.min(end)));
+            }
+        }
+        next
+    }
+
+    /// True while a panel width or a selection lens is still gliding.
+    pub(super) fn sidebar_lens_moving(&self, now: Instant) -> bool {
+        self.sidebar_mode_at
+            .is_some_and(|at| now.saturating_duration_since(at) < motion::FAST)
+            || self
+                .lens_glides
+                .values()
+                .any(|tween| tween.deadline(now).is_some())
+            || self.panel_widths_moving(now)
+            || self
+                .sidebar_lens
+                .as_ref()
+                .is_some_and(|lens| lens.deadline(now).is_some())
     }
 
     /// True while the focus ring is still gliding: the frame loop keeps drawing until it rests.

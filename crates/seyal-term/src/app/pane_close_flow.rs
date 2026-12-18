@@ -281,7 +281,15 @@ impl App {
             Some(ToastButton::Undo) => {
                 self.undo_reopen();
             }
-            Some(ToastButton::Dismiss) => self.undo_toast = None,
+            Some(ToastButton::Dismiss) => {
+                if self.motion_allowed() {
+                    if let Some(toast) = &mut self.undo_toast {
+                        toast.dismissed.get_or_insert_with(Instant::now);
+                    }
+                } else {
+                    self.undo_toast = None;
+                }
+            }
             None => {}
         }
         self.force_dirty = true;
@@ -302,7 +310,7 @@ impl App {
             && self
                 .undo_toast
                 .as_ref()
-                .is_some_and(|t| t.remaining(now) < pane_close::FADE)
+                .is_some_and(|t| t.remaining(now) < pane_close::FADE || t.animating(now))
     }
 
     pub(super) fn toast_wake(&self, now: Instant) -> Option<Instant> {

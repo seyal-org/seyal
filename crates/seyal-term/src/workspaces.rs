@@ -8,6 +8,7 @@ use super::gpu::{UiColor, UiRect, UiScene, UiShape, UiText};
 use super::kit::{self, Leading, RowSpec, RowState};
 use super::tokens;
 use super::{App, Overlay};
+use std::time::Instant;
 
 /// One workspace as the button and the dropdown show it.
 #[derive(Clone, Debug, PartialEq)]
@@ -229,12 +230,15 @@ pub(super) fn draw_button(scene: &mut UiScene, app: &App, rect: UiRect, colors: 
     if others > 0 {
         let _ = pip(scene, [x + w - trailing + 4.0, y + h * 0.5], others, colors);
     }
-    chrome::icon(
-        scene,
-        [x + w - 11.0, y + h * 0.5],
-        Icon::ChevronDown,
-        colors.muted,
-    );
+    // The chevron turns over as the dropdown opens and back as it closes.
+    let (progress, opening) = app.popover_progress(Instant::now());
+    let turn = match (open, app.popover_transition) {
+        (true, Some(_)) if opening => progress,
+        (_, Some(_)) => 1.0 - progress,
+        (true, None) => 1.0,
+        (false, None) => 0.0,
+    };
+    chrome::chevron_turned(scene, [x + w - 11.0, y + h * 0.5], turn, colors.muted);
 }
 
 /// The dropdown's geometry below the button.

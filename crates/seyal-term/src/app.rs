@@ -245,7 +245,8 @@ use accesskit::{
 #[cfg(feature = "embedded")]
 use gpu::create_headless;
 use gpu::{
-    FrameAnimation, FrameTexture, GpuPainter, ImageDraw, Motion, POPOVER_TRAVEL, UiScene, WindowGpu,
+    FrameAnimation, FrameTexture, GpuPainter, ImageDraw, LensKind, Motion, POPOVER_TRAVEL, UiScene,
+    WindowGpu,
 };
 use input::key_press;
 use serde_json::{Value, json};
@@ -526,6 +527,8 @@ struct App {
     overflow_wheel: f32,
     /// When the last tab switch started its rise-into-place (see `pane_transform`).
     tab_swap: Option<Instant>,
+    /// Panes that just appeared in the tab shown, and when (`born`: scale in and fade in).
+    born: Option<(Instant, Vec<String>)>,
     font_fallback: String,
     font_italic: bool,
     font_ligatures: bool,
@@ -644,6 +647,24 @@ struct App {
     popover_transition: Option<(Instant, bool)>,
     /// The focus ring: the tab it is in and where it is drawn, gliding to the focused card.
     focus_ring: Option<(String, motion::RectTween)>,
+    /// The sidebar's selection lens, gliding between rows (`motion::MID`, spring).
+    sidebar_lens: Option<motion::RectTween>,
+    sidebar_lens_settled: bool,
+    /// A toast slide or fade ran in the last active frame: draw one more at rest.
+    toast_was_animating: bool,
+    /// When each pane started needing you (and whether its three pulses are done drawing).
+    needs_since: std::cell::RefCell<HashMap<String, (Instant, bool)>>,
+    /// The drawn rects of the sidebar and the right panel while their widths ease.
+    left_panel_tween: Option<motion::RectTween>,
+    /// The sidebar's last drawn mode (full list or rail) and when it last changed, for the
+    /// content fade.
+    sidebar_rail: Option<bool>,
+    sidebar_mode_at: Option<Instant>,
+    /// Selection lenses (title-bar tab, segment, menu row) gliding to their rows.
+    lens_glides: HashMap<(LensKind, usize), motion::RectTween>,
+    /// Where the popover layer scales from, in device pixels.
+    popover_origin: [f32; 2],
+    right_panel_tween: Option<motion::RectTween>,
     /// The last frame drew the ring at rest; when not, one more frame is due once it settles.
     focus_ring_settled: bool,
     cell_transforms: Vec<[f32; 5]>,
@@ -811,6 +832,7 @@ impl App {
             overflow_first: 0,
             overflow_wheel: 0.0,
             tab_swap: None,
+            born: None,
             font_fallback: String::new(),
             font_italic: false,
             font_ligatures: false,
@@ -902,6 +924,16 @@ impl App {
             transition: None,
             focus_ring: None,
             focus_ring_settled: true,
+            sidebar_lens: None,
+            sidebar_lens_settled: true,
+            toast_was_animating: false,
+            needs_since: std::cell::RefCell::new(HashMap::new()),
+            left_panel_tween: None,
+            sidebar_rail: None,
+            sidebar_mode_at: None,
+            lens_glides: HashMap::new(),
+            popover_origin: [0.0; 2],
+            right_panel_tween: None,
             popover_transition: None,
             cell_transforms: Vec::new(),
             cell_offsets: Vec::new(),
@@ -1111,6 +1143,23 @@ impl App {
                     .then(Instant::now);
             if self.tab_swap.is_some() {
                 self.transition = self.tab_swap.map(|started| (started, HashMap::new()));
+            } else if !previous_tab.is_empty()
+                && previous_tab == self.tab
+                && self.motion_allowed()
+                && old
+                    .keys()
+                    .all(|id| self.views.iter().any(|v| v.pane == *id))
+            {
+                // Panes appeared in the tab being looked at: they grow in (the design's `born`).
+                let now = Instant::now();
+                let born: Vec<String> = self
+                    .views
+                    .iter()
+                    .filter(|v| !old.contains_key(&v.pane))
+                    .map(|v| v.pane.clone())
+                    .collect();
+                self.born = Some((now, born));
+                self.transition = Some((now, HashMap::new()));
             }
         } else if self.motion_allowed()
             && self.resize_drag.is_none()

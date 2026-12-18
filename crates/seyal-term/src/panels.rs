@@ -48,7 +48,9 @@ pub(in crate::app) use self::bell::{
 };
 #[cfg(test)]
 pub(in crate::app) use self::bell::{Group, Tile};
-pub(super) use self::draw::{draw_sidebar, draw_workspace_menu};
+#[cfg(test)]
+pub(super) use self::draw::draw_sidebar;
+pub(super) use self::draw::{draw_sidebar_with, draw_workspace_menu};
 pub(super) use self::right::draw_right;
 pub(super) const SIDEBAR_MIN_WINDOW: f32 = 700.0;
 pub(super) const RIGHT_MIN_WINDOW: f32 = 980.0;

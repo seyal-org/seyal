@@ -727,7 +727,11 @@ impl ApplicationHandler<UserEvent> for App {
             self.force_dirty = true;
         }
         if active {
-            if self.focus_ring_moving(Instant::now()) {
+            if self.toast_fading(Instant::now()) {
+                self.toast_was_animating = true;
+                self.force_dirty = true;
+            }
+            if self.focus_ring_moving(Instant::now()) || self.sidebar_lens_moving(Instant::now()) {
                 // The ring is drawn on the CPU-built layer: rebuild it for this frame.
                 self.force_dirty = true;
             }
@@ -740,6 +744,8 @@ impl ApplicationHandler<UserEvent> for App {
             if self.transition.is_some()
                 || self.popover_transition.is_some()
                 || !self.focus_ring_settled
+                || !self.sidebar_lens_settled
+                || std::mem::take(&mut self.toast_was_animating)
             {
                 self.force_dirty = true;
             }
@@ -817,6 +823,9 @@ impl ApplicationHandler<UserEvent> for App {
             let next = self.poll_drop_hover().map_or(next, |wake| next.min(wake));
             let next = hints_due.map_or(next, |due| next.min(due));
             let next = self.toast_wake(now).map_or(next, |wake| next.min(wake));
+            let next = self
+                .needs_pulse_tick(now)
+                .map_or(next, |wake| next.min(wake));
             let next = self
                 .pending_key_sequence
                 .as_ref()
