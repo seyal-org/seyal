@@ -351,3 +351,158 @@ fn a_grandchild_holding_a_jobs_pipe_open_holds_shutdown_only_to_its_bound() {
         "shutdown took {took:?} for a {bound:?} bound"
     );
 }
+
+// ---- One kind of work at a time (F07) -------------------------------------------------------
+//
+// The combined test above proves the kinds shut down together. These prove each one stands on its
+// own: with nothing else to release it, the work still ends inside the bound, is counted under its
+// own report field only, leaves admission closed and changes nothing afterwards, and a second
+// shutdown returns the stored report.
+
+/// Shuts `r` down and checks what every kind of work must satisfy; returns the report.
+fn shutdown_alone(r: &Arc<Runtime>, layout: &Path) -> seyal_core::runtime::ShutdownReport {
+    let t0 = Instant::now();
+    let report = r.shutdown(SHUTDOWN_BOUND);
+    assert!(t0.elapsed() < SHUTDOWN_BOUND, "took {:?}", t0.elapsed());
+    assert_eq!(report.abandoned_ops, 0, "{report:?}");
+    assert_eq!(report.abandoned_threads, 0, "{report:?}");
+    let (seq, before) = (r.last_seq(), std::fs::read(layout).ok());
+    assert_eq!(code(r, "session.create", json!({})), "shutting_down");
+    assert_eq!(
+        code(r, "job.start", json!({"argv": ["/bin/true"]})),
+        "shutting_down"
+    );
+    assert_eq!(r.last_seq(), seq, "a refused call emits no event");
+    assert_eq!(std::fs::read(layout).ok(), before, "nothing persisted");
+    assert_eq!(
+        r.shutdown(SHUTDOWN_BOUND),
+        report,
+        "twice returns the same report"
+    );
+    report
+}
+
+#[test]
+fn shutdown_alone_closes_an_active_pty() {
+    let (r, d) = rt_dir("alone-pty");
+    let s = session(&r, "echo ready; sleep 60");
+    let report = shutdown_alone(&r, &d.join("layout.json"));
+    assert_eq!(report.sessions_closed, 1, "{report:?}");
+    assert_eq!(report.jobs_stopped, 0, "{report:?}");
+    assert_eq!(report.tasks_cancelled, 0, "{report:?}");
+    assert!(r.session(&s).is_none(), "the PTY session is gone");
+}
+
+#[test]
+fn shutdown_alone_stops_a_running_job() {
+    let (r, d) = rt_dir("alone-job");
+    let job = ok(
+        &r,
+        "job.start",
+        json!({"argv": ["/bin/sh", "-c", "sleep 60"]}),
+    );
+    assert!(job["job"].is_string(), "{job}");
+    let report = shutdown_alone(&r, &d.join("layout.json"));
+    assert_eq!(report.jobs_stopped, 1, "{report:?}");
+    assert_eq!(report.sessions_closed, 0, "{report:?}");
+    assert_eq!(report.tasks_cancelled, 0, "{report:?}");
+}
+
+#[test]
+fn shutdown_alone_drops_a_queued_task_and_says_why() {
+    let (r, d) = rt_dir("alone-queue");
+    let s = session(&r, "sleep 60");
+    let invoke = |r: &Arc<Runtime>, s: &str| {
+        let (r, s) = (r.clone(), s.to_string());
+        thread::spawn(move || {
+            r.call(
+                "script.invoke",
+                json!({"origin": "shutdown-alone", "action": "session.wait", "params": {"session": s, "contains": "never-appears", "timeout_ms": 60000}, "timeout_ms": 60000}),
+            )
+        })
+    };
+    let lane = || {
+        pool::lanes()
+            .0
+            .into_iter()
+            .find(|(c, _, _)| *c == Class::Script)
+            .map(|(_, running, queued)| (running, queued))
+            .unwrap()
+    };
+    let until = |what: &str, f: &dyn Fn() -> bool| {
+        let end = Instant::now() + Duration::from_secs(30);
+        while !f() {
+            assert!(Instant::now() < end, "never happened: {what}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let running: Vec<_> = (0..Class::Script.max_running())
+        .map(|_| invoke(&r, &s))
+        .collect();
+    until("lane running", &|| lane().0 == Class::Script.max_running());
+    let queued = invoke(&r, &s);
+    until("one queued", &|| lane().1 == 1);
+    let report = shutdown_alone(&r, &d.join("layout.json"));
+    assert_eq!(report.tasks_cancelled, 1, "{report:?}");
+    let e = queued.join().unwrap().expect_err("a queued call never ran");
+    assert_eq!(e.code, "shutting_down", "{e:?}");
+    for c in running {
+        c.join().unwrap().ok();
+    }
+}
+
+#[test]
+fn shutdown_alone_releases_an_event_subscriber() {
+    let (r, d) = rt_dir("alone-sub");
+    let after = r.last_seq();
+    let r2 = r.clone();
+    let subscriber = thread::spawn(move || {
+        let _ = r2.events_after(after, Duration::from_secs(120));
+    });
+    // Let the poll block before shutdown (a poll that has not started is refused, not woken).
+    thread::sleep(Duration::from_millis(200));
+    let report = shutdown_alone(&r, &d.join("layout.json"));
+    subscriber.join().unwrap();
+    assert_eq!(
+        (
+            report.sessions_closed,
+            report.jobs_stopped,
+            report.tasks_cancelled
+        ),
+        (0, 0, 0),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn shutdown_alone_cancels_a_plugin_operation() {
+    let (r, d) = rt_dir("alone-plugin");
+    let state = slow_plugin(&r, &d);
+    let r2 = r.clone();
+    let plugin = thread::spawn(move || r2.call("plugin.slowp.hang", json!({})));
+    wait_for_file(&state.join("started"));
+    let report = shutdown_alone(&r, &d.join("layout.json"));
+    let out = plugin.join().unwrap();
+    assert!(
+        out.as_ref().map_or(true, |v| v["status"] != json!(0)),
+        "cancelled, not completed: {out:?}"
+    );
+    assert_eq!(report.sessions_closed, 0, "{report:?}");
+}
+
+#[test]
+fn shutdown_alone_cancels_a_remote_request() {
+    let bin = stub_ssh();
+    let (r, d) = rt_dir("alone-remote");
+    let r2 = r.clone();
+    let remote = thread::spawn(move || {
+        r2.call(
+            "remote.exec",
+            json!({"host": "stub-host", "command": "true", "timeout_ms": 120000}),
+        )
+    });
+    wait_for_file(&bin.join("ssh-started"));
+    let report = shutdown_alone(&r, &d.join("layout.json"));
+    assert!(remote.join().unwrap().is_err(), "cancelled, not completed");
+    assert_eq!(report.jobs_stopped, 0, "{report:?}");
+}
