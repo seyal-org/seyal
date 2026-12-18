@@ -525,13 +525,13 @@ fn raised_shapes_draw_gradient_highlight_and_offset_shadow_on_gpu() {
         fill: [255, 255, 255, 255],
         border: [0; 4],
         shadows: [
-            ui_gpu::UiShadow {
+            UiShadow {
                 color: [0, 0, 0, 255],
                 offset: [6.0, 10.0],
                 blur: 0.0,
                 spread: 0.0,
             },
-            ui_gpu::UiShadow::default(),
+            UiShadow::default(),
         ],
         ..UiShape::default()
     });

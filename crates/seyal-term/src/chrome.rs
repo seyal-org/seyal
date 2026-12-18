@@ -798,6 +798,7 @@ pub(super) fn card(
         border: color,
         border_width: Some(colors.metrics.border),
         radii: [colors.metrics.pane_radius; 4],
+        shadows: super::tokens::elevation(super::tokens::Elevation::Card, colors.dark),
         ..Default::default()
     });
 }

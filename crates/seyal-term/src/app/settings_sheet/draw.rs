@@ -192,7 +192,7 @@ impl Out<'_> {
                 fill,
                 border,
                 radii: [radius; 4],
-                shadow,
+                shadows: crate::app::popover::floating(shadow, fill),
                 ..Default::default()
             });
             return;

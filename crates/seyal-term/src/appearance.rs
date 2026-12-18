@@ -444,38 +444,40 @@ struct Palette {
     pane_header: UiColor,
 }
 
+/// Porcelain: the default light finish (design system §2).
 const LIGHT: Palette = Palette {
-    canvas: color(0xf2f4f8),
-    bar: color(0xeaedf2),
+    canvas: color(0xf1f1f4),
+    bar: color(0xf1f1f4),
     surface: color(0xffffff),
-    border: color(0xd9dfe7),
-    text: color(0x293447),
-    muted: color(0x515e74),
-    sidebar: color(0xf2f4f8),
-    sidebar_text: color(0x0d0d0d),
-    sidebar_muted: color(0x485367),
-    selection: color(0xdee7f8),
-    workspace_selection: color(0xe2e9f6),
-    accent: color(0x3662e3),
-    focus: color(0x6f94e6),
-    pane_header: color(0xf5f7fa),
+    border: color(0xe3e3e8),
+    text: color(0x1c1c1f),
+    muted: color(0x5e5e66),
+    sidebar: color(0xf1f1f4),
+    sidebar_text: color(0x1c1c1f),
+    sidebar_muted: color(0x5e5e66),
+    selection: color(0xffffff),
+    workspace_selection: color(0xffffff),
+    accent: color(0x2f6bff),
+    focus: color(0x2f6bff),
+    pane_header: color(0xffffff),
 };
 
+/// Graphite: the default dark finish (design system §2).
 const GRAPHITE: Palette = Palette {
-    canvas: color(0x242a33),
-    bar: color(0x242a33),
-    surface: color(0x191c22),
-    border: color(0x373a41),
-    text: color(0xe7edf6),
-    muted: color(0xb7c3d6),
-    sidebar: color(0x242a33),
-    sidebar_text: color(0xe7edf6),
-    sidebar_muted: color(0xb7c3d6),
-    selection: color(0x38455d),
-    workspace_selection: color(0x323e50),
-    accent: color(0x8aa9f9),
-    focus: color(0x8aa9f9),
-    pane_header: color(0x222730),
+    canvas: color(0x17181b),
+    bar: color(0x17181b),
+    surface: color(0x1d1e22),
+    border: color(0x2c2d32),
+    text: color(0xececf0),
+    muted: color(0x9a9ba3),
+    sidebar: color(0x17181b),
+    sidebar_text: color(0xececf0),
+    sidebar_muted: color(0x9a9ba3),
+    selection: color(0x303136),
+    workspace_selection: color(0x303136),
+    accent: color(0x4b82ff),
+    focus: color(0x4b82ff),
+    pane_header: color(0x1d1e22),
 };
 
 const SAND: Palette = Palette {
@@ -654,8 +656,8 @@ mod tests {
     #[test]
     fn appearance_follows_the_system_and_explicit_presets_and_accents_take_precedence() {
         let defaults = Appearance::default();
-        assert_eq!(defaults.colors(false, false).sidebar, color(0xf2f4f8));
-        assert_eq!(defaults.colors(true, false).surface, color(0x191c22));
+        assert_eq!(defaults.colors(false, false).sidebar, color(0xf1f1f4));
+        assert_eq!(defaults.colors(true, false).surface, color(0x1d1e22));
         let configured = Appearance::from_settings(&json!([
             {"key": "ui.appearance", "value": "light"},
             {"key": "ui.light_palette", "value": "sand"},

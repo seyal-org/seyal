@@ -32,7 +32,7 @@ A finish is a complete token set. Terminal colours stay independent of the finis
 | `line` | hairlines | black 7 % | white 7 % |
 | `text.primary` / `secondary` / `tertiary` | | `#1c1c1f` / `#6e6e76` / `#a6a6ae` | `#ececf0` / `#9a9ba3` / `#5f6068` |
 | `accent` | focus, primary button, selection check | `#2f6bff` | `#4b82ff` |
-| `status.ok` / `warn` / `bad` | running or done / needs you / failed | `#2fa14a` / `#e08a1e` / `#d9453b` | same |
+| status colours | working, needs you, running or done, failed, idle | the existing `ui.status_*` defaults | same |
 
 **Elevation** has three tiers. Each tier combines a hairline ring, a soft offset shadow and, on dark finishes, a 1 pt inner top highlight.
 

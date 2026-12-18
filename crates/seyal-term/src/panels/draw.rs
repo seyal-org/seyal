@@ -41,7 +41,11 @@ fn highlight(
             scene,
             rect,
             colors.metrics.radius,
-            if selected { selection } else { colors.surface },
+            if selected {
+                selection
+            } else {
+                crate::app::tokens::hover(colors.dark)
+            },
             if keyed { colors.accent } else { NONE },
         );
     }
@@ -49,26 +53,18 @@ fn highlight(
 
 /// The soft card behind the selected workspace: a tinted fill with a faint accent edge.
 fn workspace_card(scene: &mut UiScene, rect: Rect, colors: ChromeColors) {
-    let mut edge = colors.accent;
-    edge[3] = edge[3].min(90);
-    shape(
-        scene,
-        rect,
-        colors.metrics.radius + 4.0,
-        colors.workspace_selection,
-        edge,
-    );
+    use crate::app::tokens;
+    scene.shape(tokens::raised_shape(rect, tokens::RADIUS_LENS, colors.dark));
 }
 
 /// The filled chip behind the selected tab or pane, a little shorter than its row slot.
 fn child_chip(scene: &mut UiScene, [x, y, w, h]: Rect, colors: ChromeColors) {
-    shape(
-        scene,
+    use crate::app::tokens;
+    scene.shape(tokens::raised_shape(
         [x, y + 2.0, w, h - 4.0],
-        colors.metrics.radius + 2.0,
-        colors.selection,
-        NONE,
-    );
+        tokens::RADIUS_LENS - 2.0,
+        colors.dark,
+    ));
 }
 
 fn disclosure(scene: &mut UiScene, x: f32, y: f32, expanded: bool, color: UiColor) {

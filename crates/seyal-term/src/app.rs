@@ -173,6 +173,8 @@ mod snapshot_cli;
 mod tabstrip;
 #[path = "text_safe.rs"]
 mod text_safe;
+#[path = "tokens.rs"]
+mod tokens;
 #[cfg(test)]
 #[path = "app/ui_tests.rs"]
 mod ui_tests;

@@ -126,6 +126,18 @@ fn nonempty(rect: UiRect) -> bool {
     rect[2] > 0.0 && rect[3] > 0.0
 }
 
+/// A surface that asked for a shadow floats: it takes the floating elevation tier.
+pub(super) fn floating(shadow: f32, fill: UiColor) -> [super::gpu::UiShadow; 2] {
+    if shadow > 0.0 {
+        super::tokens::elevation(
+            super::tokens::Elevation::Floating,
+            super::tokens::is_dark(fill),
+        )
+    } else {
+        Default::default()
+    }
+}
+
 fn shape(
     scene: &mut UiScene,
     rect: UiRect,
@@ -141,7 +153,7 @@ fn shape(
             fill,
             border,
             radii: [radius; 4],
-            shadow,
+            shadows: floating(shadow, fill),
             ..Default::default()
         });
     }
