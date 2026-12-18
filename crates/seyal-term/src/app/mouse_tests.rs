@@ -46,7 +46,9 @@ fn window() -> App {
     let sock = serve_for_window_tests(Runtime::new());
     let mut app = window_on(&sock);
     // These tests click tabs in the bar, so they put the tabs there.
-    app.panels.tabs_titlebar = true;
+    app.call("settings.set", json!({"key":"ui.tabs","value":"titlebar"}));
+    app.read_panel_settings();
+    assert!(app.panels.tabs_titlebar);
     app
 }
 

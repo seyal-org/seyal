@@ -218,10 +218,11 @@ impl App {
                 .to_owned()
         };
         let sidebar = setting(self, "ui.sidebar");
-        self.panels.sidebar_on = sidebar != "hidden";
+        self.panels.tabs_titlebar = setting(self, "ui.tabs") == "titlebar";
+        // Tabs in the title bar replace the sidebar's tab list, so the sidebar steps aside.
+        self.panels.sidebar_on = sidebar != "hidden" && !self.panels.tabs_titlebar;
         let old_rail = self.panels.rail;
         self.panels.rail = sidebar == "collapsed";
-        self.panels.tabs_titlebar = setting(self, "ui.tabs") == "titlebar";
         let old_depth = self.panels.tree_depth;
         self.panels.tree_depth = TreeDepth::parse(&setting(self, "ui.sidebar_mode"));
         let number = |app: &Self, key: &str, default: f32| {
@@ -600,6 +601,19 @@ impl App {
 
     /// Shows or hides a panel through `panel.toggle`; opening one by command gives it the keyboard.
     pub(super) fn toggle_panel(&mut self, which: &str) {
+        // With tabs in the title bar the sidebar is out of the way; showing it brings the tabs
+        // back into it.
+        if which == "sidebar" && self.panels.tabs_titlebar {
+            if let Err(e) = self
+                .rt
+                .call("settings.set", json!({"key":"ui.tabs","value":"sidebar"}))
+            {
+                self.fail(&e.code, &e.message);
+                return;
+            }
+            self.set_panel("sidebar", true, true);
+            return;
+        }
         let right = self.panels.right_shown();
         let on = match which {
             "sidebar" => !self.panels.sidebar_on,
