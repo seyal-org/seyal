@@ -813,6 +813,22 @@ impl App {
                     self.query.pop();
                     self.selected = 0;
                 }
+                // A plain key press reaches the window as a key event carrying its text (the
+                // platform sends a commit only for composed text), so the filter takes it here.
+                WinitKey::Character(_)
+                    if !self.modifiers.control_key()
+                        && !self.modifiers.super_key()
+                        && !self.modifiers.alt_key() =>
+                {
+                    if let Some(text) = input.text.as_deref().filter(|t| !t.is_empty()) {
+                        self.query.push_str(text);
+                        self.selected = 0;
+                    }
+                }
+                WinitKey::Named(NamedKey::Space) if input.text.is_some() => {
+                    self.query.push(' ');
+                    self.selected = 0;
+                }
                 _ => {}
             }
             self.force_dirty = true;

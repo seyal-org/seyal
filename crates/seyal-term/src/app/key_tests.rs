@@ -443,3 +443,24 @@ fn a_held_down_user_chord_runs_its_action_once_not_on_every_repeat() {
     app.refresh_layout();
     assert_eq!(app.active_workspace_name(), "Once");
 }
+
+#[test]
+fn typing_in_the_workspace_dropdown_filters_and_offers_create() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.last_layout = json!({"model":{"active_workspace":1,"workspaces":[
+        {"id":"w1","name":"alpha","tabs":[{"id":"t1"}]},
+        {"id":"w2","name":"beta","tabs":[{"id":"t2"}]},
+        {"id":"w3","name":"gamma","tabs":[]}
+    ]}});
+    app.toggle_workspaces();
+    assert_eq!(app.workspace_row_count(), 3);
+    // The press the window delivers for a plain letter: a key event carrying its text.
+    type_text(&mut app, "m");
+    assert_eq!(app.query, "m");
+    // "gamma" and "m" create row.
+    assert_eq!(app.workspace_row_count(), 2);
+    type_text(&mut app, "x");
+    assert_eq!(app.workspace_row_count(), 1, "only the Create row is left");
+    app.handle_key(&input(WinitKey::Named(NamedKey::Backspace), None));
+    assert_eq!(app.query, "m");
+}
