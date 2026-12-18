@@ -412,19 +412,11 @@ fn control_for(d: &Def, m: Option<&Meta>) -> Control {
 /// empty value (the default behaviour); the setting's own default is kept in the list so a
 /// person can always go back to it.
 fn discovered(d: &Def, source: &str) -> Vec<(String, String)> {
-    let (none, found): (&str, Vec<(String, String)>) = match source {
-        "shells" => (
-            "Login shell",
-            shell_choices(&std::fs::read_to_string("/etc/shells").unwrap_or_default()),
-        ),
-        "sounds" => ("None", sound_choices(&sound_dirs())),
-        "browsers" => (
-            "Automatic",
-            seyal_browser::discover::installed_here()
-                .into_iter()
-                .map(|p| (p.display().to_string(), program_label(&p)))
-                .collect(),
-        ),
+    let found = discovered_found(source);
+    let none = match source {
+        "shells" => "Login shell",
+        "sounds" => "None",
+        "browsers" => "Automatic",
         _ => return Vec::new(),
     };
     let mut list = vec![(String::new(), none.to_owned())];
@@ -434,6 +426,40 @@ fn discovered(d: &Def, source: &str) -> Vec<(String, String)> {
     }
     list.extend(found);
     list
+}
+
+/// What this machine has for a source, read at most once every few seconds however many rows
+/// or replies ask (a settings listing asks once per sourced row).
+fn discovered_found(source: &str) -> Vec<(String, String)> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    type Cache = Vec<(String, Instant, Vec<(String, String)>)>;
+    static CACHE: Mutex<Cache> = Mutex::new(Vec::new());
+    const FRESH: Duration = Duration::from_secs(10);
+    if let Ok(cache) = CACHE.lock()
+        && let Some((_, at, found)) = cache.iter().find(|(s, ..)| s == source)
+        && at.elapsed() < FRESH
+    {
+        return found.clone();
+    }
+    let found = scan_source(source);
+    if let Ok(mut cache) = CACHE.lock() {
+        cache.retain(|(s, ..)| s != source);
+        cache.push((source.to_owned(), Instant::now(), found.clone()));
+    }
+    found
+}
+
+fn scan_source(source: &str) -> Vec<(String, String)> {
+    match source {
+        "shells" => shell_choices(&std::fs::read_to_string("/etc/shells").unwrap_or_default()),
+        "sounds" => sound_choices(&sound_dirs()),
+        "browsers" => seyal_browser::discover::installed_here()
+            .into_iter()
+            .map(|p| (p.display().to_string(), program_label(&p)))
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// The login shells `/etc/shells` lists: absolute paths, one per line, `#` for comments.

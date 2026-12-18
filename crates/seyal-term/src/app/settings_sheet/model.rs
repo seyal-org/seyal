@@ -82,8 +82,38 @@ impl Setting {
         }
     }
 
+    /// The control a row draws for this setting, so focus can return to it.
+    pub(super) fn control_target(&self) -> super::Target {
+        use super::Target;
+        let key = self.key.clone();
+        if self.file_only {
+            // A config-file-only row has no editor, only the button that copies its line.
+            return Target::CopyToml(key);
+        }
+        match self.ctl {
+            Ctl::Toggle => Target::Toggle(key),
+            Ctl::Segmented | Ctl::Tiles => {
+                let at = self.options.iter().position(|(v, _)| *v == self.value);
+                Target::Option(key, at.unwrap_or(0))
+            }
+            Ctl::Select | Ctl::Font => Target::Select(key),
+            Ctl::Slider => Target::Slider(key),
+            Ctl::Swatch | Ctl::ColorWell => Target::Swatch(key, 0),
+            Ctl::Chips => Target::ChipAdd(key),
+            Ctl::Record => Target::Record(key),
+            Ctl::File => Target::ChooseFile(key),
+            Ctl::Text => Target::Text(key),
+            Ctl::ReadOnly => Target::Search,
+        }
+    }
+
     /// The setting as a line of the config file, for copying: `[section]` then `name = value`.
     pub(super) fn toml(&self) -> String {
+        self.toml_line(true)
+    }
+
+    /// The `name = value` line, with the `[section]` header above it when asked.
+    fn toml_line(&self, header: bool) -> String {
         let (section, name) = self.key.split_once('.').unwrap_or(("", &self.key));
         let value = match &self.value {
             Value::String(s) => format!(
@@ -94,7 +124,7 @@ impl Setting {
             ),
             other => other.to_string(),
         };
-        if section.is_empty() {
+        if section.is_empty() || !header {
             format!("{name} = {value}")
         } else {
             format!("[{section}]\n{name} = {value}")
@@ -257,6 +287,38 @@ impl Model {
 
     pub(super) fn get(&self, key: &str) -> Option<&Setting> {
         self.settings.iter().find(|s| s.key == key)
+    }
+
+    /// The config-file text of a row: the setting itself, or every member of its group (one
+    /// `[section]` header per run of keys from the same table).
+    pub(super) fn row_toml(&self, key: &str) -> Option<String> {
+        let s = self.get(key)?;
+        let Some((id, ..)) = &s.group else {
+            return Some(s.toml());
+        };
+        let mut members: Vec<&Setting> = self
+            .settings
+            .iter()
+            .filter(|m| m.group.as_ref().map(|g| &g.0) == Some(id))
+            .collect();
+        members.sort_by_key(|m| m.order);
+        let mut out = String::new();
+        let mut table = "";
+        for m in members {
+            let t = m.key.split_once('.').map_or("", |(t, _)| t);
+            if t != table || out.is_empty() {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                if !t.is_empty() {
+                    out.push_str(&format!("[{t}]\n"));
+                }
+                table = t;
+            }
+            out.push_str(&m.toml_line(false));
+            out.push('\n');
+        }
+        Some(out.trim_end().to_owned())
     }
 
     pub(super) fn sections(&self) -> Vec<Section> {

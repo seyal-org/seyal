@@ -163,9 +163,9 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `update.release_source` | `""` | The https address Seyal checks for newer releases. Empty uses the project's GitHub releases. Only you can change it: a program needs your approval. |
 | `core.restore` | `"on"` | When Seyal's background service starts, recreate the saved layout with fresh shells. |
 
-### Config file only
+### Limits
 
-The Settings window does not show these. Set them in the config file.
+These are sliders or dropdowns of preset sizes in the Settings window (on the Terminal, Workspaces, Notifications, Agents & integrations and Advanced pages). You can also set them in the config file. The settings that only suit a text file are listed in [Customize](/configure/customize/#what-only-the-config-file-can-do).
 
 | Key | Default | Use |
 | --- | --- | --- |

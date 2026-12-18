@@ -782,7 +782,11 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
                 out.text(
                     [field[0] + 10.0, field[1], field[2] - 20.0, field[3]],
                     if filter.is_empty() {
-                        "Search"
+                        if sheet.fonts_loading() {
+                            "Loading fonts\u{2026}"
+                        } else {
+                            "Search"
+                        }
                     } else {
                         filter.as_str()
                     },
@@ -794,7 +798,11 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
             if list.is_empty() {
                 out.text(
                     [box_[0] + 14.0, box_[1] + head + 4.0, width - 28.0, 30.0],
-                    "Nothing matches",
+                    if sheet.fonts_loading() {
+                        "Loading fonts\u{2026}"
+                    } else {
+                        "Nothing matches"
+                    },
                     c.muted,
                     13.0,
                     false,

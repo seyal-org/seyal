@@ -21,6 +21,9 @@ use self::draw_extra::PRESETS;
 use self::model::{Binding, ConfigAction, Ctl, Integration, Model, Setting};
 use std::time::Instant;
 
+/// How many pages Back and Forward remember.
+pub(super) const HISTORY_MAX: usize = 50;
+
 /// How long a control's change takes to settle, in seconds.
 pub(super) const ANIM_SECS: f32 = 0.18;
 
@@ -183,7 +186,10 @@ pub(super) struct SettingsSheet {
     /// The control under the pointer when the last frame was asked for.
     pub(super) hover: Option<Target>,
     /// Installed monospaced families, read when the font list is first opened.
-    pub(super) fonts: Option<Vec<String>>,
+    /// Installed monospaced families, read on a thread the first time a font list opens;
+    /// empty until the scan ends.
+    pub(super) fonts: std::sync::Arc<std::sync::Mutex<Option<Vec<String>>>>,
+    pub(super) fonts_started: bool,
     pub(super) anims: Vec<Anim>,
     /// Sections visited, for Back and Forward.
     pub(super) history: Vec<usize>,
@@ -216,7 +222,8 @@ impl SettingsSheet {
             notice: None,
             editing: None,
             hover: None,
-            fonts: None,
+            fonts: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            fonts_started: false,
             anims: Vec::new(),
             history: vec![0],
             cursor: 0,
@@ -259,11 +266,43 @@ impl SettingsSheet {
             .any(|a| now.saturating_duration_since(a.at).as_secs_f32() < ANIM_SECS)
     }
 
+    /// The installed monospaced families found so far (none until the scan ends).
+    pub(super) fn fonts(&self) -> Vec<String> {
+        self.fonts
+            .try_lock()
+            .ok()
+            .and_then(|f| f.clone())
+            .unwrap_or_default()
+    }
+
+    /// Whether the font scan has started and not ended.
+    pub(super) fn fonts_loading(&self) -> bool {
+        self.fonts_started && self.fonts.try_lock().is_ok_and(|f| f.is_none())
+    }
+
+    /// Starts reading the installed fonts off the UI thread, once.
+    fn start_font_scan(&mut self) {
+        if self.fonts_started {
+            return;
+        }
+        self.fonts_started = true;
+        let slot = self.fonts.clone();
+        std::thread::spawn(move || {
+            let found = installed_monospace_families();
+            if let Ok(mut slot) = slot.lock() {
+                *slot = Some(found);
+            }
+        });
+    }
+
     /// Goes to a section and remembers it for Back and Forward.
     pub(super) fn go_to(&mut self, index: usize) {
         if self.history.get(self.cursor) != Some(&index) {
             self.history.truncate(self.cursor + 1);
             self.history.push(index);
+            if self.history.len() > HISTORY_MAX {
+                self.history.remove(0);
+            }
             self.cursor = self.history.len() - 1;
         }
         self.section = index;
@@ -288,15 +327,14 @@ impl SettingsSheet {
     pub(super) fn select_options(&self, s: &Setting) -> Vec<(Value, String)> {
         if s.ctl == Ctl::Font {
             let mut list = vec![(json!("monospace"), "System monospace".to_owned())];
-            list.extend(self.fonts.iter().flatten().map(|f| (json!(f), f.clone())));
+            list.extend(self.fonts().into_iter().map(|f| (json!(f), f.clone())));
             return list;
         }
         if s.ctl == Ctl::Chips {
             let chosen = s.list();
             return self
-                .fonts
-                .iter()
-                .flatten()
+                .fonts()
+                .into_iter()
                 .filter(|f| !chosen.contains(f))
                 .map(|f| (json!(f), f.clone()))
                 .collect();
@@ -1098,6 +1136,8 @@ impl App {
             }
         } else if !self.settings_edit_settled() {
             return;
+        } else if self.settings_cancel_recording() {
+            // A click on nothing only ends the recorder.
         } else if self
             .settings_sheet
             .as_ref()
@@ -1135,6 +1175,16 @@ impl App {
         let Some(sheet) = self.settings_sheet.as_mut() else {
             return;
         };
+        // A recorder waits for keys only until the user does anything else.
+        let keeps_recording = match (&sheet.recording, &target) {
+            (Some(Recording::Setting(r)), Target::Record(k)) => r == k,
+            (Some(Recording::Binding(r)), Target::RecordBinding(i)) => r == i,
+            _ => false,
+        };
+        if !keeps_recording {
+            sheet.recording = None;
+            sheet.record_note = None;
+        }
         sheet.focus = target.clone();
         match target {
             Target::Search => {}
@@ -1176,7 +1226,7 @@ impl App {
             Target::Config(action) => self.settings_config_action(action),
             Target::BindingFilter => {}
             Target::CopyToml(key) => {
-                let Some(toml) = sheet.model.get(&key).map(Setting::toml) else {
+                let Some(toml) = sheet.model.row_toml(&key) else {
                     return;
                 };
                 let copied = copy_to_clipboard(&toml);
@@ -1247,8 +1297,8 @@ impl App {
                 let Some(s) = sheet.model.get(&key).cloned() else {
                     return;
                 };
-                if matches!(s.ctl, Ctl::Font | Ctl::Chips) && sheet.fonts.is_none() {
-                    sheet.fonts = Some(installed_monospace_families());
+                if matches!(s.ctl, Ctl::Font | Ctl::Chips) {
+                    sheet.start_font_scan();
                 }
                 let list = sheet.select_options(&s);
                 let highlight = list.iter().position(|(v, _)| *v == s.value).unwrap_or(0);
@@ -1381,7 +1431,10 @@ impl App {
                     key, value, reset, ..
                 }) = sheet.popup.take()
                 {
-                    sheet.focus = Target::Toggle(key.clone());
+                    sheet.focus = sheet
+                        .model
+                        .get(&key)
+                        .map_or(Target::Search, Setting::control_target);
                     if reset {
                         self.settings_reset(&key);
                     } else {
@@ -1680,11 +1733,11 @@ impl App {
 
     /// Whether a frame is due only because a control is still moving (idle means no frames).
     pub(super) fn settings_animating(&self) -> bool {
-        self.motion_allowed()
-            && self
-                .settings_sheet
-                .as_ref()
-                .is_some_and(SettingsSheet::animating)
+        // Frames while a font list waits for its scan, so it fills in when the scan ends.
+        self.settings_sheet.as_ref().is_some_and(|s| {
+            (s.fonts_loading() && matches!(s.popup, Some(Popup::Select { .. })))
+                || (self.motion_allowed() && s.animating())
+        })
     }
 
     /// The buttons of the "Configuration file" card: each runs the same typed action every
@@ -1799,6 +1852,16 @@ impl App {
         }
     }
 
+    /// Ends a shortcut recorder that is waiting; true when there was one.
+    fn settings_cancel_recording(&mut self) -> bool {
+        let Some(sheet) = self.settings_sheet.as_mut() else {
+            return false;
+        };
+        let was = sheet.recording.take().is_some();
+        sheet.record_note = None;
+        was
+    }
+
     /// Whether a shortcut recorder is waiting for a chord (it takes the next key).
     pub(super) fn settings_recording(&self) -> bool {
         self.settings_sheet
@@ -1884,6 +1947,17 @@ impl App {
         else {
             return;
         };
+        // The same chord again changes nothing; binding then unbinding it would delete it.
+        if b.chord == chord {
+            if let Some(sheet) = self.settings_sheet.as_mut() {
+                sheet.notice = Some(format!(
+                    "{} is already {}.",
+                    b.title,
+                    rows::pretty_chord(chord)
+                ));
+            }
+            return;
+        }
         let params = self
             .key_bindings
             .iter()

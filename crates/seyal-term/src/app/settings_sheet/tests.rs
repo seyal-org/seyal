@@ -1535,3 +1535,407 @@ fn no_text_on_any_page_is_wider_than_its_box() {
         }
     }
 }
+
+fn press(app: &mut App, named: NamedKey, mods: ModifiersState) {
+    app.modifiers = mods;
+    app.settings_record_key(&WinitKey::Named(named));
+    app.modifiers = ModifiersState::empty();
+}
+
+fn press_char(app: &mut App, c: &str, mods: ModifiersState) {
+    app.modifiers = mods;
+    app.settings_record_key(&WinitKey::Character(c.into()));
+    app.modifiers = ModifiersState::empty();
+}
+
+fn chord_of(app: &App, action: &str) -> Vec<String> {
+    app.call("keys.list", json!({}))["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["action"] == action)
+        .map(|b| b["chord"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn binding_index(app: &App, action: &str) -> usize {
+    sheet(app)
+        .bindings
+        .iter()
+        .position(|b| b.action == action)
+        .unwrap_or_else(|| panic!("no binding for {action}"))
+}
+
+#[test]
+fn recording_a_shortcut_needs_a_modifier_asks_on_a_clash_and_escape_cancels() {
+    let mut app = open();
+    goto(&mut app, "Shortcuts");
+    app.settings_activate(Target::Record("keys.prefix".into()));
+    assert!(app.settings_recording());
+    // A bare letter never becomes a shortcut.
+    press_char(&mut app, "k", ModifiersState::empty());
+    assert!(app.settings_recording());
+    assert!(sheet(&app).record_note.as_deref().unwrap().contains("Ctrl"));
+    // Escape cancels and changes nothing.
+    press(&mut app, NamedKey::Escape, ModifiersState::empty());
+    assert!(!app.settings_recording());
+    assert_eq!(value(&app, "keys.prefix"), "ctrl+b");
+    // A chord is taken.
+    app.settings_activate(Target::Record("keys.prefix".into()));
+    press_char(&mut app, "g", ModifiersState::CONTROL);
+    assert!(!app.settings_recording());
+    assert_eq!(value(&app, "keys.prefix"), "ctrl+g");
+    // A chord another binding holds asks first and needs the same keys again.
+    let held = sheet(&app).bindings[0].chord.clone();
+    let (key, mods) = {
+        // Rebuild the pressed key from the held chord (ctrl+shift+w and the like).
+        let mut m = ModifiersState::empty();
+        let mut ch = String::new();
+        for part in held.split('+') {
+            match part {
+                "ctrl" => m |= ModifiersState::CONTROL,
+                "shift" => m |= ModifiersState::SHIFT,
+                "alt" => m |= ModifiersState::ALT,
+                "cmd" | "super" => m |= ModifiersState::SUPER,
+                other => ch = other.to_owned(),
+            }
+        }
+        (ch, m)
+    };
+    if key.chars().count() == 1 && !mods.is_empty() {
+        app.settings_activate(Target::Record("keys.prefix".into()));
+        press_char(&mut app, &key, mods);
+        assert!(app.settings_recording(), "the first press only asks");
+        assert!(
+            sheet(&app)
+                .record_note
+                .as_deref()
+                .unwrap()
+                .contains("Already used by")
+        );
+        assert_eq!(value(&app, "keys.prefix"), "ctrl+g");
+        press_char(&mut app, &key, mods);
+        assert!(!app.settings_recording());
+        assert_eq!(value(&app, "keys.prefix"), held);
+    }
+}
+
+#[test]
+fn recording_a_binding_moves_it_and_the_same_chord_keeps_it() {
+    let mut app = open();
+    goto(&mut app, "Shortcuts");
+    let i = binding_index(&app, "pane.close");
+    let old = sheet(&app).bindings[i].chord.clone();
+    // The same chord again must not delete the binding.
+    app.settings_rebind(i, &old);
+    assert!(
+        chord_of(&app, "pane.close").contains(&old),
+        "{old} survived"
+    );
+    assert!(sheet(&app).notice.as_deref().unwrap().contains("already"));
+    // A new chord replaces it.
+    app.settings_rebind(i, "ctrl+alt+j");
+    let now = chord_of(&app, "pane.close");
+    assert!(now.contains(&"ctrl+alt+j".to_owned()), "{now:?}");
+    assert!(!now.contains(&old), "{now:?}");
+}
+
+#[test]
+fn recording_ends_on_any_other_click_page_change_search_or_close() {
+    let mut app = open();
+    goto(&mut app, "Shortcuts");
+    for other in [
+        Target::Section(0),
+        Target::Search,
+        Target::Names,
+        Target::Back,
+    ] {
+        app.settings_activate(Target::Record("keys.prefix".into()));
+        assert!(app.settings_recording());
+        app.settings_activate(other.clone());
+        assert!(!app.settings_recording(), "{other:?} ends the recorder");
+    }
+    // Recording the same control again keeps it recording; a click on nothing ends it.
+    app.settings_activate(Target::Record("keys.prefix".into()));
+    app.settings_activate(Target::Record("keys.prefix".into()));
+    assert!(app.settings_recording());
+    app.pointer = (1295.0, 815.0);
+    app.settings_click();
+    assert!(!app.settings_recording());
+    // Closing drops the recorder with the sheet, so keys go back to the terminal.
+    app.settings_activate(Target::Record("keys.prefix".into()));
+    app.close_settings();
+    assert!(!app.settings_recording());
+}
+
+#[test]
+fn back_and_forward_walk_the_pages_and_remember_at_most_fifty() {
+    let mut app = open();
+    goto(&mut app, "Terminal");
+    goto(&mut app, "Privacy");
+    app.settings_activate(Target::Back);
+    assert_eq!(
+        sheet(&app).model.sections()[sheet(&app).section].label,
+        "Terminal"
+    );
+    app.settings_activate(Target::Back);
+    assert_eq!(sheet(&app).section, 0);
+    app.settings_activate(Target::Forward);
+    assert_eq!(
+        sheet(&app).model.sections()[sheet(&app).section].label,
+        "Terminal"
+    );
+    // Going somewhere new drops what was ahead.
+    goto(&mut app, "Advanced");
+    app.settings_activate(Target::Forward);
+    assert_eq!(
+        sheet(&app).model.sections()[sheet(&app).section].label,
+        "Advanced"
+    );
+    // A long walk keeps only the last fifty pages.
+    for n in 0..200 {
+        let i = if n % 2 == 0 { 1 } else { 2 };
+        app.settings_activate(Target::Section(i));
+    }
+    assert_eq!(sheet(&app).history.len(), super::HISTORY_MAX);
+    assert_eq!(sheet(&app).cursor, super::HISTORY_MAX - 1);
+    for _ in 0..80 {
+        app.settings_activate(Target::Back);
+    }
+    assert_eq!(sheet(&app).cursor, 0);
+}
+
+#[test]
+fn accepting_a_consent_puts_focus_on_the_control_the_row_really_has() {
+    let mut app = open();
+    // A slider with consent.
+    goto(&mut app, "Advanced");
+    app.settings_set("timeline.snapshot_interval_secs", json!(30));
+    assert!(matches!(sheet(&app).popup, Some(Popup::Consent { .. })));
+    app.settings_activate(Target::ConsentAccept);
+    assert_eq!(value(&app, "timeline.snapshot_interval_secs"), 30);
+    assert_eq!(
+        sheet(&app).focus,
+        Target::Slider("timeline.snapshot_interval_secs".into())
+    );
+    // A config-file-only row has no editor, only its copy button.
+    app.settings_set(
+        "update.release_source",
+        json!("https://example.invalid/r.json"),
+    );
+    assert!(matches!(sheet(&app).popup, Some(Popup::Consent { .. })));
+    app.settings_activate(Target::ConsentAccept);
+    assert_eq!(
+        sheet(&app).focus,
+        Target::CopyToml("update.release_source".into())
+    );
+    // A switch still gets its switch.
+    app.settings_set("mcp.grant", json!(true));
+    app.settings_activate(Target::ConsentAccept);
+    assert_eq!(sheet(&app).focus, Target::Toggle("mcp.grant".into()));
+}
+
+#[test]
+fn copy_toml_of_a_grouped_row_copies_every_member() {
+    let mut app = open();
+    goto(&mut app, "Themes");
+    app.settings_activate(Target::CopyToml("ui.status_working".into()));
+    let copied = sheet(&app).copied.clone().unwrap();
+    for k in [
+        "status_working",
+        "status_waiting",
+        "status_running",
+        "status_failed",
+        "status_idle",
+    ] {
+        assert!(copied.contains(k), "{k} in {copied}");
+    }
+    assert_eq!(copied.matches("[ui]").count(), 1, "{copied}");
+}
+
+#[test]
+fn chips_add_remove_and_never_repeat_a_family() {
+    let mut app = open();
+    goto(&mut app, "Terminal");
+    app.settings_set("term.font_fallbacks", json!("Alpha Mono,Beta Mono"));
+    {
+        let sheet = app.settings_sheet.as_mut().unwrap();
+        *sheet.fonts.lock().unwrap() = Some(vec![
+            "Alpha Mono".into(),
+            "Beta Mono".into(),
+            "Gamma Mono".into(),
+        ]);
+        sheet.fonts_started = true;
+    }
+    app.settings_activate(Target::ChipAdd("term.font_fallbacks".into()));
+    let s = sheet(&app)
+        .model
+        .get("term.font_fallbacks")
+        .unwrap()
+        .clone();
+    let offered: Vec<String> = sheet(&app)
+        .select_options(&s)
+        .into_iter()
+        .map(|o| o.1)
+        .collect();
+    assert_eq!(
+        offered,
+        ["Gamma Mono"],
+        "families already chosen are not offered"
+    );
+    app.settings_activate(Target::Pick(0));
+    assert_eq!(
+        value(&app, "term.font_fallbacks"),
+        "Alpha Mono,Beta Mono,Gamma Mono"
+    );
+    app.settings_activate(Target::ChipRemove("term.font_fallbacks".into(), 0));
+    assert_eq!(value(&app, "term.font_fallbacks"), "Beta Mono,Gamma Mono");
+    assert_eq!(
+        sheet(&app).focus,
+        Target::ChipAdd("term.font_fallbacks".into())
+    );
+    // The scan runs off the UI thread: a list opened before it ends says so.
+    let mut app = open();
+    goto(&mut app, "Terminal");
+    app.settings_sheet.as_mut().unwrap().fonts_started = true;
+    app.settings_activate(Target::Select("term.font_family".into()));
+    assert!(sheet(&app).fonts_loading());
+    assert!(texts(&app).iter().any(|t| t.contains("Loading fonts")));
+}
+
+#[test]
+fn a_slider_drag_writes_once_on_release_and_a_consent_slider_asks_first() {
+    let mut app = open();
+    goto(&mut app, "Interface");
+    let key = "ui.sidebar_width";
+    let before = value(&app, key);
+    reveal(&mut app, &Target::Slider(key.into()));
+    let hit = app
+        .settings_hits()
+        .into_iter()
+        .find(|h| h.target == Target::Slider(key.into()))
+        .expect("slider");
+    let y = hit.rect[1] + hit.rect[3] / 2.0;
+    app.pointer = (f64::from(hit.rect[0] + 20.0), f64::from(y));
+    app.left_press();
+    // Held: the value is shown but nothing is written yet.
+    assert_eq!(value(&app, key), before);
+    assert!(sheet(&app).drag.is_some());
+    app.pointer = (f64::from(hit.rect[0] + hit.rect[2] - 20.0), f64::from(y));
+    app.settings_drag_moved();
+    assert_eq!(value(&app, key), before);
+    let wanted = sheet(&app).drag.clone().unwrap().1;
+    app.settings_release();
+    assert_eq!(value(&app, key), wanted);
+    assert!(sheet(&app).drag.is_none());
+    // A second release writes nothing more.
+    let sets = sheet(&app).model.get(key).unwrap().value.clone();
+    app.settings_release();
+    assert_eq!(sheet(&app).model.get(key).unwrap().value, sets);
+    // A consent setting asks on release, and the value stays until it is accepted.
+    goto(&mut app, "Advanced");
+    let ckey = "timeline.snapshot_interval_secs";
+    let old = value(&app, ckey);
+    reveal(&mut app, &Target::Slider(ckey.into()));
+    let hit = app
+        .settings_hits()
+        .into_iter()
+        .find(|h| h.target == Target::Slider(ckey.into()))
+        .expect("slider");
+    let y = hit.rect[1] + hit.rect[3] / 2.0;
+    app.pointer = (f64::from(hit.rect[0] + hit.rect[2] - 12.0), f64::from(y));
+    app.left_press();
+    app.settings_release();
+    assert!(matches!(sheet(&app).popup, Some(Popup::Consent { .. })));
+    assert_eq!(value(&app, ckey), old);
+}
+
+#[test]
+fn the_file_list_puts_the_way_up_then_folders_then_files_and_hides_dotfiles() {
+    let root = crate::test_support::root().join(format!("files-{}", std::process::id()));
+    let _ = crate::test_support::remove_own(&root);
+    std::fs::create_dir_all(root.join("beta")).unwrap();
+    std::fs::create_dir_all(root.join("Alpha")).unwrap();
+    std::fs::create_dir_all(root.join(".hidden")).unwrap();
+    for f in ["zed.toml", "apple.toml", ".secret"] {
+        std::fs::write(root.join(f), b"").unwrap();
+    }
+    let Popup::Files { entries, dir, .. } = super::file_popup("term.theme_file", &root) else {
+        panic!("a file list");
+    };
+    assert_eq!(dir, root.display().to_string());
+    let names: Vec<&str> = entries.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["..", "Alpha", "beta", "apple.toml", "zed.toml"]);
+    assert!(entries[1].1 && entries[2].1 && !entries[3].1);
+    // Choosing a folder opens it, the way up goes back, a file is saved as the value.
+    let mut app = open();
+    goto(&mut app, "Themes");
+    app.settings_sheet.as_mut().unwrap().popup = Some(super::file_popup("term.theme_file", &root));
+    app.settings_activate(Target::Pick(2));
+    let Some(Popup::Files { dir, .. }) = &sheet(&app).popup else {
+        panic!("still a list");
+    };
+    assert!(dir.ends_with("beta"));
+    app.settings_activate(Target::Pick(0));
+    let Some(Popup::Files { dir, .. }) = &sheet(&app).popup else {
+        panic!("still a list");
+    };
+    assert_eq!(*dir, root.display().to_string());
+    app.settings_activate(Target::Pick(4));
+    assert!(sheet(&app).popup.is_none());
+    assert_eq!(
+        value(&app, "term.theme_file"),
+        root.join("zed.toml").display().to_string()
+    );
+    let _ = crate::test_support::remove_own(&root);
+}
+
+#[test]
+fn animation_runs_only_with_motion_and_only_for_the_time_it_takes() {
+    let mut app = open();
+    app.animations = true;
+    app.reduced_motion = false;
+    app.os_reduced_motion = false;
+    app.os_high_contrast = false;
+    assert!(app.motion_allowed());
+    goto(&mut app, "Terminal");
+    app.settings_activate(Target::Toggle("term.cursor_blink".into()));
+    assert!(app.settings_animating(), "a fresh change moves");
+    // After its time it is over, and an idle sheet asks for no frames.
+    for a in &mut app.settings_sheet.as_mut().unwrap().anims {
+        a.at -= std::time::Duration::from_secs_f32(super::ANIM_SECS + 0.05);
+    }
+    assert!(!app.settings_animating());
+    // With reduced motion nothing is recorded or asked for.
+    app.settings_sheet.as_mut().unwrap().anims.clear();
+    app.reduced_motion = true;
+    app.settings_activate(Target::Toggle("term.cursor_blink".into()));
+    assert!(!app.settings_animating());
+    assert!(sheet(&app).anims.is_empty());
+}
+
+#[test]
+fn discovered_selects_render_with_the_machine_choices_and_keep_the_default() {
+    let mut app = open();
+    for (page, key, none) in [
+        ("General", "shell.program", "Login shell"),
+        ("Notifications", "notify.sound_done", "None"),
+        ("Agents & integrations", "browser.executable", "Automatic"),
+    ] {
+        goto(&mut app, page);
+        let s = sheet(&app).model.get(key).unwrap().clone();
+        assert_eq!(s.ctl, model::Ctl::Select, "{key}");
+        let options = sheet(&app).select_options(&s);
+        assert_eq!(options[0].0, json!(""), "{key} starts with the empty value");
+        assert_eq!(options[0].1, none, "{key}");
+        let default = s.default.as_str().unwrap_or("");
+        assert!(
+            default.is_empty() || options.iter().any(|o| o.0 == json!(default)),
+            "{key} keeps its default"
+        );
+        // The row shows the current choice as a label, never as a raw path or empty text.
+        reveal(&mut app, &Target::Select(key.into()));
+        let shown = sheet(&app).model.get(key).unwrap().display_value();
+        assert!(texts(&app).contains(&shown), "{key} shows {shown}");
+    }
+}

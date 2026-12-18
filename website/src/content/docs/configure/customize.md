@@ -28,13 +28,13 @@ The window cannot do these. Each is a table in the file.
 | `[keys]` | Bind a shortcut to any action, switch a default off with `"none"`, or set key sequences such as `"ctrl+b d"`. Use **Cmd+?** to check the result. |
 | `[actions."pane.split"]` (**Not in release 2026.12.16**) | Rename a command in the palette, hide or show it, add search words, and set how its form asks for details. |
 | `[workspace_colors]` | Give a workspace a color by its exact name. Right-click a workspace and choose **Change Color…** to write it for you. |
-| Limits (**Not in release 2026.12.16**) | Memory and count limits. The window does not show them. See the next section. |
+| Settings that suit text (**Not in release 2026.12.16**) | `update.release_source`, `ui.sidebar_row`, `term.title_template`, `mux.column_presets`, `term.font_fallback`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. The window shows each value under Advanced > **Configuration file only** and copies the TOML line for you. |
 
 Every other setting is in the window and can also be written in the file. A setting's table name is the first part of its name in the [settings reference](/configure/config-reference/): `confirm.pane` is `pane` in the `[confirm]` table.
 
-## Limits are set in the file (Not in release 2026.12.16)
+## Limits (Not in release 2026.12.16)
 
-These thirteen limits are meant to be set once and forgotten, so the Settings window offers them as dropdowns of preset sizes under Advanced; you can also set them in the config file. Each has a safe default; change one only when you have a reason. Sizes are in bytes, times in seconds or milliseconds as the name says.
+The Settings window shows these limits as sliders or dropdowns of preset sizes. You can also set them in the config file. Each has a safe default; change one only when you have a reason. Sizes are in bytes, times in seconds or milliseconds as the name says.
 
 | Setting | What it limits | At the limit | Default |
 | --- | --- | --- | --- |
