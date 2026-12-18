@@ -231,7 +231,11 @@ impl App {
                 .to_owned()
         };
         let sidebar = setting(self, "ui.sidebar");
-        self.panels.tabs_titlebar = setting(self, "ui.tabs") == "titlebar";
+        let titlebar = setting(self, "ui.tabs") == "titlebar";
+        if titlebar && !self.panels.tabs_titlebar {
+            self.tray_at = Some(Instant::now());
+        }
+        self.panels.tabs_titlebar = titlebar;
         // Tabs in the title bar replace the sidebar's tab list; the sidebar stays for the agents
         // and processes it always lists.
         self.panels.sidebar_on = sidebar != "hidden";
@@ -1800,6 +1804,14 @@ impl App {
         let Some(row) = self.panels.bell.get(entry.source).cloned() else {
             return;
         };
+        if act == Act::Clear && self.motion_allowed() {
+            // The row slides out while the list closes up (the design's 200 ms exit).
+            let g = self.geometry().viewport;
+            let layout = super::panels::inbox_layout(g[2], g[3], &entries, self.inbox_first);
+            if let Some(laid) = layout.rows.iter().find(|r| r.entry == index) {
+                self.inbox_leaving = Some((entry.clone(), laid.rect, Instant::now()));
+            }
+        }
         match act {
             Act::Review | Act::Answer => {
                 // Reaching a request puts it first in line again, on the card that shows all of

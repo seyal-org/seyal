@@ -801,6 +801,10 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
                 act: app.inbox_act,
                 pointer: app.logical_pointer(),
                 first: app.inbox_first,
+                leaving: app.inbox_leaving.as_ref().and_then(|(entry, rect, at)| {
+                    let t = at.elapsed().as_secs_f32() / super::motion::SLIDE_OUT.as_secs_f32();
+                    (t < 1.0).then(|| (entry.clone(), *rect, super::motion::Curve::EASE_OUT.at(t)))
+                }),
             },
             chrome,
         );

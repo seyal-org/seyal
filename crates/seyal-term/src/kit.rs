@@ -817,17 +817,10 @@ pub(super) fn pill_button(
     colors: ChromeColors,
 ) -> UiRect {
     let small = rect[3] <= BUTTON_HEIGHT_SMALL + 0.5;
-    let drawn = if state.pressed {
-        let (dx, dy) = (rect[2] * 0.01, rect[3] * 0.01);
-        [
-            rect[0] + dx,
-            rect[1] + dy,
-            rect[2] - 2.0 * dx,
-            rect[3] - 2.0 * dy,
-        ]
-    } else {
-        rect
-    };
+    // Held down, the button draws at 96 % of its size about its centre (the design's `:active`).
+    let pressed = state.pressed || press_inside(rect);
+    let first = scene.len();
+    let drawn = rect;
     let radius = tokens::RADIUS_BUTTON;
     let white = [255, 255, 255, 255];
     let ink = match kind {
@@ -919,10 +912,35 @@ pub(super) fn pill_button(
             colors,
         );
     }
+    if pressed {
+        let centre = [rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5];
+        scene.transform_from(first, centre, 0.0, PRESS_SCALE);
+    }
     if state.focused {
         focus_ring(scene, rect, colors);
     }
     drawn
+}
+
+/// How far a pressed button shrinks.
+const PRESS_SCALE: f32 = 0.96;
+
+/// Where the primary pointer button went down, in logical points, while it is still down.
+static PRESS: std::sync::Mutex<Option<[f32; 2]>> = std::sync::Mutex::new(None);
+
+/// Records the pointer button going down at `point`, or coming up (`None`).
+pub(super) fn set_press(point: Option<[f32; 2]>) {
+    if let Ok(mut held) = PRESS.lock() {
+        *held = point;
+    }
+}
+
+fn press_inside(rect: UiRect) -> bool {
+    PRESS.lock().is_ok_and(|held| {
+        held.is_some_and(|p| {
+            p[0] >= rect[0] && p[0] < rect[0] + rect[2] && p[1] >= rect[1] && p[1] < rect[1] + rect[3]
+        })
+    })
 }
 
 /// The keyboard focus ring: 2 pt in the accent, a 2 pt gap outside `rect`. Never black or blue.

@@ -587,6 +587,8 @@ impl ApplicationHandler<UserEvent> for App {
                 button: MouseButton::Left,
                 ..
             } => {
+                super::kit::set_press(Some(self.logical_pointer()));
+                self.force_dirty = true;
                 self.left_press();
             }
             WindowEvent::MouseInput {
@@ -620,6 +622,8 @@ impl ApplicationHandler<UserEvent> for App {
                 button: MouseButton::Left,
                 ..
             } => {
+                super::kit::set_press(None);
+                self.force_dirty = true;
                 self.left_release();
             }
             WindowEvent::RedrawRequested => self.draw(),

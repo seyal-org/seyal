@@ -1415,6 +1415,7 @@ fn drawn_inbox(entries: &[InboxEntry], selected: usize, act: usize, first: usize
             act,
             pointer: [-1.0, -1.0],
             first,
+            leaving: None,
         },
         Appearance::default().colors(false, false),
     );

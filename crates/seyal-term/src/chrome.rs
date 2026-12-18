@@ -606,6 +606,7 @@ impl Toolbar {
             };
             button(scene, rect, kind, hot, selected, colors);
         }
+        let tray_start = scene.len();
         if let Some(tray) = self.tray {
             shape(scene, tray, 15.0, super::tokens::tray(colors.dark), NONE);
         }
@@ -699,6 +700,18 @@ impl Toolbar {
                     Icon::Close,
                     if hot { colors.text } else { colors.muted },
                 );
+            }
+        }
+        // `tin`: the tab tray drops in on the spring, rising from 6 pt above, when the tabs
+        // move to the title bar.
+        if let (Some(tray), Some(at)) = (self.tray, app.tray_at)
+            && app.motion_allowed()
+        {
+            let age = at.elapsed();
+            if age < super::motion::TRAY {
+                let t = super::motion::Curve::SPRING.at(age.as_secs_f32() / super::motion::TRAY.as_secs_f32());
+                scene.fade_from(tray_start, t.clamp(0.0, 1.0));
+                scene.transform_from(tray_start, [tray[0], tray[1]], -6.0 * (1.0 - t), 1.0);
             }
         }
     }
@@ -1054,7 +1067,11 @@ pub(super) fn header(
     let zoomed = app.zoomed(&view.pane);
     let mut right = x + w - 8.0;
     let color = if focused { colors.accent } else { colors.muted };
-    let show_controls = controls_visible(app, view, pane.card);
+    let wanted = controls_visible(app, view, pane.card);
+    // They fade and slide in over 160 ms and out the same way.
+    let reveal = app.controls_reveal(&view.pane, wanted);
+    let show_controls = reveal > 0.0;
+    let controls_start = scene.len();
     for (rect, control) in header_buttons(bounds) {
         // The room is kept either way, so nothing moves when the controls appear.
         right = right.min(rect[0] - 4.0);
@@ -1080,6 +1097,10 @@ pub(super) fn header(
                 color
             },
         );
+    }
+    if show_controls && reveal < 1.0 {
+        scene.fade_from(controls_start, reveal);
+        scene.transform_from(controls_start, [x + w, y], -4.0 * (1.0 - reveal), 1.0);
     }
     let first_line = HEADER_HEIGHT.max(colors.metrics.text_size + 5.0).min(h);
     let mid = y + first_line * 0.5;

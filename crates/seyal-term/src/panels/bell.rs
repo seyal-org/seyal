@@ -448,6 +448,8 @@ pub(in crate::app) struct InboxView<'a> {
     pub pointer: Point,
     /// The first entry shown.
     pub first: usize,
+    /// A row just cleared, where it was and how far its slide-out has got (0 to 1).
+    pub leaving: Option<(InboxEntry, Rect, f32)>,
 }
 
 /// The hint on the Needs-you head: the key that goes to the next one waiting.
@@ -467,11 +469,6 @@ pub(in crate::app) fn draw_inbox(
     let layout = inbox_layout(window.0, window.1, view.entries, view.first);
     kit::popover_surface(scene, layout.frame, kit::Radius::Popover, colors);
     let surface = kit::surface_fill(colors);
-    let need_color = colors.status_color(Status::AwaitingInput);
-    let (t2, t3) = (
-        tokens::text_secondary(colors.dark),
-        tokens::text_tertiary(colors.dark),
-    );
     let hint = needs_you_hint();
     for (rect, group, count) in &layout.heads {
         kit::section_header(
@@ -502,89 +499,14 @@ pub(in crate::app) fn draw_inbox(
     }
     for row in &layout.rows {
         let e = &view.entries[row.entry];
-        let r = row.rect;
-        let picked = row.entry == view.selected;
-        if e.group == Group::NeedsYou {
-            shape(
-                scene,
-                r,
-                12.0,
-                with_alpha(need_color, if colors.dark { 30 } else { 26 }),
-                NONE,
-            );
-        }
-        if picked || contains(r, view.pointer) {
-            shape(scene, r, 12.0, tokens::hover(colors.dark), NONE);
-        }
-        let status = match e.state {
-            "blocked" => Some(Status::AwaitingInput),
-            "failed" => Some(Status::Failed),
-            _ => None,
-        };
-        let tile = match e.tile {
-            Tile::Program => TileKind::Process(Some(e.program.as_str()).filter(|p| !p.is_empty())),
-            Tile::Notice => TileKind::Notice,
-            Tile::Problem => TileKind::Problem,
-        };
-        kit::glyph_tile(
-            scene,
-            [r[0] + 10.0, r[1] + 10.0],
-            TILE,
-            tile,
-            status,
-            surface,
-            colors,
-        );
-        let text_x = r[0] + 10.0 + TILE + 10.0;
-        label(
-            scene,
-            [text_x, r[1] + 7.0, r[2] - (text_x - r[0]) - 64.0, 18.0],
-            &e.title,
-            12.5,
-            colors.text,
-            true,
-        );
-        label(
-            scene,
-            [r[0] + r[2] - 66.0, r[1] + 8.0, 56.0, 16.0],
-            &e.age,
-            11.0,
-            t3,
-            false,
-        );
-        let detail_color = match e.state {
-            "failed" => colors.danger,
-            _ => t2,
-        };
-        label(
-            scene,
-            [text_x, r[1] + 26.0, r[2] - (text_x - r[0]) - 10.0, 16.0],
-            &e.detail,
-            11.5,
-            detail_color,
-            false,
-        );
-        for (j, (rect, act)) in row.acts.iter().enumerate() {
-            let primary =
-                j == 0 && e.group == Group::NeedsYou && *act != Act::Show && *act != Act::Clear;
-            kit::pill_button(
-                scene,
-                *rect,
-                act.label(),
-                if primary {
-                    kit::ButtonKind::Primary
-                } else {
-                    kit::ButtonKind::Secondary
-                },
-                kit::ButtonState {
-                    hot: contains(*rect, view.pointer),
-                    focused: picked && j == view.act,
-                    ..kit::ButtonState::default()
-                },
-                None,
-                colors,
-            );
-        }
+        draw_inbox_row(scene, e, row.rect, &row.acts, row.entry == view.selected, view, colors);
+    }
+    // A row that was just cleared slides 10 pt right and fades out over 200 ms.
+    if let Some((e, rect, progress)) = &view.leaving {
+        let start = scene.len();
+        draw_inbox_row(scene, e, *rect, &[], false, view, colors);
+        scene.fade_from(start, 1.0 - progress);
+        scene.transform_from_x(start, 10.0 * progress);
     }
     if layout.total > layout.shown {
         kit::scroll_affordance(
@@ -594,6 +516,104 @@ pub(in crate::app) fn draw_inbox(
             layout.shown,
             layout.total,
             surface,
+            colors,
+        );
+    }
+}
+
+fn draw_inbox_row(
+    scene: &mut UiScene,
+    e: &InboxEntry,
+    r: Rect,
+    acts: &[(Rect, Act)],
+    picked: bool,
+    view: &InboxView<'_>,
+    colors: ChromeColors,
+) {
+    let surface = kit::surface_fill(colors);
+    let need_color = colors.status_color(Status::AwaitingInput);
+    let (t2, t3) = (
+        tokens::text_secondary(colors.dark),
+        tokens::text_tertiary(colors.dark),
+    );
+    if e.group == Group::NeedsYou {
+        shape(
+            scene,
+            r,
+            12.0,
+            with_alpha(need_color, if colors.dark { 30 } else { 26 }),
+            NONE,
+        );
+    }
+    if picked || contains(r, view.pointer) {
+        shape(scene, r, 12.0, tokens::hover(colors.dark), NONE);
+    }
+    let status = match e.state {
+        "blocked" => Some(Status::AwaitingInput),
+        "failed" => Some(Status::Failed),
+        _ => None,
+    };
+    let tile = match e.tile {
+        Tile::Program => TileKind::Process(Some(e.program.as_str()).filter(|p| !p.is_empty())),
+        Tile::Notice => TileKind::Notice,
+        Tile::Problem => TileKind::Problem,
+    };
+    kit::glyph_tile(
+        scene,
+        [r[0] + 10.0, r[1] + 10.0],
+        TILE,
+        tile,
+        status,
+        surface,
+        colors,
+    );
+    let text_x = r[0] + 10.0 + TILE + 10.0;
+    label(
+        scene,
+        [text_x, r[1] + 7.0, r[2] - (text_x - r[0]) - 64.0, 18.0],
+        &e.title,
+        12.5,
+        colors.text,
+        true,
+    );
+    label(
+        scene,
+        [r[0] + r[2] - 66.0, r[1] + 8.0, 56.0, 16.0],
+        &e.age,
+        11.0,
+        t3,
+        false,
+    );
+    let detail_color = match e.state {
+        "failed" => colors.danger,
+        _ => t2,
+    };
+    label(
+        scene,
+        [text_x, r[1] + 26.0, r[2] - (text_x - r[0]) - 10.0, 16.0],
+        &e.detail,
+        11.5,
+        detail_color,
+        false,
+    );
+    for (j, (rect, act)) in acts.iter().enumerate() {
+        let primary =
+            j == 0 && e.group == Group::NeedsYou && *act != Act::Show && *act != Act::Clear;
+        kit::pill_button(
+            scene,
+            *rect,
+            act.label(),
+            if primary {
+                kit::ButtonKind::Primary
+            } else {
+                kit::ButtonKind::Secondary
+            },
+            kit::ButtonState {
+                hot: contains(*rect, view.pointer),
+                focused: picked && j == view.act,
+                ..kit::ButtonState::default()
+            },
+            None,
             colors,
         );
     }

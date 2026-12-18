@@ -244,7 +244,7 @@ impl GpuPainter {
             label: Some("cell viewport layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -890,7 +890,14 @@ impl GpuPainter {
                     self.viewport.0,
                     self.viewport.1,
                     if animation.swap_fade { 1.0 } else { 0.0 },
-                    0.0,
+                    // The terminal background as packed sRGB bytes (the bits of a float): while a
+                    // swap fades, cells of exactly this colour draw nothing, so the card behind
+                    // them is not lightened by a second, separately fading rectangle.
+                    f32::from_bits(
+                        u32::from(screen.background.0) << 16
+                            | u32::from(screen.background.1) << 8
+                            | u32::from(screen.background.2),
+                    ),
                 ],
                 timeline: [
                     animation.pane_progress.clamp(0.0, 1.0),

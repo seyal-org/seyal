@@ -7,6 +7,49 @@ pub(super) const NEEDS_PULSE: Duration = Duration::from_millis(3750);
 const TAB_SWAP_RISE: f32 = 5.0;
 
 impl App {
+    /// How far a pane's header controls have faded in (0 hidden, 1 shown): `wanted` is whether
+    /// they should show now, and a change of mind restarts the 160 ms fade from the other end.
+    pub(super) fn controls_reveal(&self, pane: &str, wanted: bool) -> f32 {
+        if !self.motion_allowed() {
+            return if wanted { 1.0 } else { 0.0 };
+        }
+        let mut map = self.header_reveal.borrow_mut();
+        let now = Instant::now();
+        let entry = map.entry(pane.to_owned()).or_insert((wanted, now - motion::CONTROLS));
+        if entry.0 != wanted {
+            // Resume from where the other direction had got to, not from a jump.
+            let was = Self::reveal_at(*entry, now);
+            *entry = (wanted, now - motion::CONTROLS.mul_f32(if wanted { was } else { 1.0 - was }));
+        }
+        Self::reveal_at(*entry, now)
+    }
+
+    fn reveal_at((shown, since): (bool, Instant), now: Instant) -> f32 {
+        let t = (now.saturating_duration_since(since).as_secs_f32() / motion::CONTROLS.as_secs_f32())
+            .clamp(0.0, 1.0);
+        let eased = motion::Curve::EASE_OUT.at(t);
+        if shown { eased } else { 1.0 - eased }
+    }
+
+    /// True while a header's controls are fading or a tray, a tooltip or a toast is arriving.
+    fn small_motion(&self, now: Instant) -> bool {
+        if !self.motion_allowed() {
+            return false;
+        }
+        self.header_reveal
+            .borrow()
+            .values()
+            .any(|(_, since)| now.saturating_duration_since(*since) < motion::CONTROLS)
+            || self
+                .tray_at
+                .is_some_and(|at| now.saturating_duration_since(at) < motion::TRAY)
+            || self.hints.tip.arriving(now, motion::TIP).is_some()
+            || self
+                .inbox_leaving
+                .as_ref()
+                .is_some_and(|(_, _, at)| now.saturating_duration_since(*at) < motion::SLIDE_OUT)
+    }
+
     pub(super) fn active_transition(&self) -> bool {
         let pane = self
             .transition
@@ -22,6 +65,7 @@ impl App {
             .is_some_and(|s| self.motion_allowed() && s.opened.elapsed() < motion::DROP);
         pane || popover
             || strip
+            || self.small_motion(Instant::now())
             || self.toast_fading(Instant::now())
             || self.focus_ring_moving(Instant::now())
             || self.sidebar_lens_moving(Instant::now())

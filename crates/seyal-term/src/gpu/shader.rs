@@ -55,6 +55,14 @@ fn swap_fade(transform: vec4<f32>, enabled: f32, progress: f32) -> f32 {
   if ((i.flags & 536870912u) != 0u && i.local.x > 0.14 && i.local.x < 0.86 && i.local.y > 0.14 && i.local.y < 0.86) { discard; }
   if ((i.flags & 4u) != 0u && i.local.y > 0.90) { return vec4(i.fg.rgb, i.fg.a * i.fade); }
   if ((i.flags & 8u) != 0u && i.local.y > 0.48 && i.local.y < 0.53) { return vec4(i.fg.rgb, i.fg.a * i.fade); }
+  if (i.fade < 1.0) {
+    // The pane card behind already paints the terminal background; fading a second copy of it
+    // lightens the card for the length of the swap, so cells of that colour are left out.
+    let packed = bitcast<u32>(view.size.w);
+    let srgb = vec3<f32>(f32((packed >> 16u) & 255u), f32((packed >> 8u) & 255u), f32(packed & 255u)) / 255.0;
+    let lin = select(pow((srgb + vec3(0.055)) / 1.055, vec3(2.4)), srgb / 12.92, srgb <= vec3(0.04045));
+    if (all(abs(i.bg.rgb - lin) < vec3(0.003)) && packed != 0u) { discard; }
+  }
   return vec4(i.bg.rgb, i.bg.a * i.fade);
 }
 "#;

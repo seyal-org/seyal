@@ -256,6 +256,27 @@ impl UiScene {
         }
     }
 
+    /// Move every command from `start` on by `dx` points to the right.
+    pub(crate) fn transform_from_x(&mut self, start: usize, dx: f32) {
+        for command in self.commands.iter_mut().skip(start) {
+            match &mut command.primitive {
+                Primitive::Shape(shape) => {
+                    shape.rect[0] += dx;
+                    if let Some(segment) = &mut shape.segment {
+                        segment.a[0] += dx;
+                        segment.b[0] += dx;
+                    }
+                }
+                Primitive::Text(text) => {
+                    text.rect[0] += dx;
+                    if let Some(clip) = &mut text.clip {
+                        clip[0] += dx;
+                    }
+                }
+            }
+        }
+    }
+
     /// Replace the rect of every selection lens with what `f` returns for its kind and rect.
     /// Only the rect changes, so the lens keeps its place in the draw order.
     pub(crate) fn map_lenses(&mut self, mut f: impl FnMut(LensKind, UiRect) -> UiRect) {
