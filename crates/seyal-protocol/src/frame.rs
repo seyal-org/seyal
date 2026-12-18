@@ -307,20 +307,19 @@ pub enum Unsent {
     Refused(ErrorBody),
 }
 
-/// Every check a request passes before it is sent, in one order, so each boundary refuses the
-/// same request the same way: one user-input message over
-/// [`INPUT_MESSAGE_BYTES`](crate::limits::INPUT_MESSAGE_BYTES) is `too_large` (with the
-/// `bulk.transfer` hint), then [`check_request`]: a frame over the control limit is
-/// [`Unsent::TooLarge`], nesting too deep is the reader's refusal ([`FrameError::refusal`]).
-/// The socket client and the in-process adapter both call this.
+/// Every check a request passes before it is sent, in the order the service applies them: the
+/// frame reader first (a body over the control frame, then nesting too deep, before the method is
+/// known), then the one-user-input-message limit of the call itself. A request refused here is
+/// refused the same way by the daemon. The socket client and the in-process adapter both call this.
 pub fn screen_request(method: &str, params: &Value) -> Result<(), Unsent> {
-    if let Some(n) = crate::limits::input_too_large(method, params) {
-        return Err(Unsent::Refused(crate::limits::input_refusal(method, n)));
-    }
     match check_request(method, params) {
-        Ok(()) => Ok(()),
-        Err(e @ FrameError::TooLarge { .. }) => Err(Unsent::TooLarge(e)),
-        Err(e) => Err(Unsent::Refused(e.refusal())),
+        Ok(()) => {}
+        Err(e @ FrameError::TooLarge { .. }) => return Err(Unsent::TooLarge(e)),
+        Err(e) => return Err(Unsent::Refused(e.refusal())),
+    }
+    match crate::limits::input_too_large(method, params) {
+        Some(n) => Err(Unsent::Refused(crate::limits::input_refusal(method, n))),
+        None => Ok(()),
     }
 }
 

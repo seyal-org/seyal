@@ -1,7 +1,7 @@
 //! The embedded adapter as a typed client: the same `seyal_client::Calls` surface as the socket
 //! client, over `Runtime::call` in process. There is no link, so it never returns a link error.
 //! A request passes the checks the socket client applies before sending
-//! (`seyal_protocol::screen_request`: one input message, the control frame, the nesting limit), and a reply to the same size class as on the socket
+//! (`seyal_protocol::screen_request`: the control frame, the nesting limit, then one input message), and a reply to the same size class as on the socket
 //! (`limits::reply_class`), so a call refused over the socket is refused here too, with the same
 //! code: the adapter accepts no payload the daemon rejects.
 
@@ -58,6 +58,18 @@ pub(crate) fn check_reply_size(method: &str, result: &Value) -> Result<(), Error
     Ok(())
 }
 
+/// An oversized user-input message refused here, before `Runtime::call`, is counted as
+/// `Runtime::call` counts it, so `core.health` reports every one. Only the input refusal counts:
+/// a frame or nesting refusal is what the daemon counts as a frame refusal, and it does not reach
+/// the input counter.
+fn count_refused_input(checked: &Result<(), Unsent>) {
+    if matches!(checked, Err(Unsent::Refused(e)) if e.code == "too_large") {
+        crate::limits::global()
+            .inputs_too_large
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 impl Runtime {
     /// `call` at the embedded boundary: the request held to what a socket peer can deliver, the
     /// reply to the same size class as on the socket. What is refused over the socket is refused
@@ -67,7 +79,9 @@ impl Runtime {
         method: &str,
         params: Value,
     ) -> Result<Value, ErrorBody> {
-        match screen_request(method, &params) {
+        let checked = screen_request(method, &params);
+        count_refused_input(&checked);
+        match checked {
             Ok(()) => self.call_reply_within_class(method, params),
             Err(Unsent::TooLarge(e)) => Err(e.refusal()),
             Err(Unsent::Refused(e)) => Err(e),
@@ -93,7 +107,9 @@ impl Calls for Embedded {
         params: Value,
     ) -> Result<Result<Value, ErrorBody>, ClientError> {
         // Exactly what the socket client does before sending (nothing is sent there).
-        match screen_request(method, &params) {
+        let checked = screen_request(method, &params);
+        count_refused_input(&checked);
+        match checked {
             Ok(()) => Ok(self.0.call_reply_within_class(method, params)),
             Err(Unsent::TooLarge(e)) => Err(ClientError::Frame(e)),
             Err(Unsent::Refused(e)) => Ok(Err(e)),

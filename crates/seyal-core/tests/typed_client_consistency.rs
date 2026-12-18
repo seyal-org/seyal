@@ -369,3 +369,26 @@ fn a_refused_request_keeps_the_same_connection_serving_at_both_boundaries() {
         assert_eq!(emb.info().unwrap().protocol, 1, "{method}");
     }
 }
+
+/// An oversized input refused at the in-process boundary, before `Runtime::call`, is still counted
+/// in `core.health`, as it is when a socket peer sends it. The counter is process-wide and other
+/// tests in this binary refuse inputs too, so only an increase is asserted.
+#[test]
+fn a_refused_input_is_counted_at_the_embedded_boundary() {
+    let rt = runtime("counted");
+    let count = |rt: &Arc<Runtime>| {
+        rt.call("core.health", json!({})).unwrap()["limits"]["inputs_too_large"]
+            .as_u64()
+            .unwrap()
+    };
+    let before = count(&rt);
+    let refused = Embedded(rt.clone())
+        .call_checked(
+            "session.paste",
+            json!({"session": "s1", "text": "x".repeat(20_000)}),
+        )
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(refused.code, "too_large");
+    assert!(count(&rt) > before, "the refusal was not counted");
+}

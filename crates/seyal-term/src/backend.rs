@@ -20,7 +20,7 @@ use seyal_client::{
 #[cfg(feature = "embedded")]
 use seyal_core::runtime::Runtime;
 use seyal_protocol::{
-    ErrorBody,
+    ErrorBody, FrameError,
     screen::{Screen, Theme},
 };
 
@@ -141,6 +141,12 @@ impl Remote {
             };
             match client.call_checked(method, params.clone()) {
                 Ok(answer) => return answer,
+                // Refused before it was sent (over the control frame): nothing reached the service
+                // and the stream is still in step, so the connection stays and the answer is the
+                // same `too_large` the in-process backend gives.
+                Err(ClientError::Frame(e @ FrameError::TooLarge { .. })) if !client.is_broken() => {
+                    return Err(e.refusal());
+                }
                 Err(e) => {
                     *conn = None;
                     // Only a definite link failure (the request was never fully sent) is retried.
@@ -643,6 +649,102 @@ mod lost_reply_tests {
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
         n
+    }
+
+    /// The window's Remote backend against a service: an oversized request is refused by the client
+    /// as `too_large` (what the in-process backend answers), not as `unavailable`, nothing is sent,
+    /// and the same connection still answers the next call.
+    #[test]
+    fn an_oversized_request_is_too_large_not_unavailable_and_the_connection_stays() {
+        use seyal_protocol::limits::CONTROL_FRAME_BYTES;
+        let dir = crate::test_support::root().join(format!("oversized-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
+        let path = dir.join("svc.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let seen = Arc::new(AtomicU64::new(0));
+        let counted = seen.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut conn) = conn else { continue };
+                let counted = counted.clone();
+                std::thread::spawn(move || {
+                    while let Ok(Some(Frame::Request(q))) = read_frame(&mut conn) {
+                        counted.fetch_add(1, Ordering::SeqCst);
+                        let _ = write_frame(
+                            &mut conn,
+                            &Response::success(q.id, json!({"protocol": 1})),
+                        );
+                    }
+                });
+            }
+        });
+        let remote = Remote::connect(path.clone(), || {}, || {});
+        let big = "x".repeat(CONTROL_FRAME_BYTES);
+        let e = remote
+            .call("session.rename", json!({"session": "s404", "name": big}))
+            .unwrap_err();
+        assert_eq!(e.code, "too_large", "{e}");
+        assert!(e.message.contains("frame too large"), "{e}");
+        assert_eq!(
+            seen.load(Ordering::SeqCst),
+            0,
+            "the oversized request was sent"
+        );
+        let info = remote.call("core.info", json!({})).unwrap();
+        assert_eq!(info["protocol"], 1);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    /// A reply the client cannot read (its header is over the control limit) breaks the stream: the
+    /// window drops that connection and reports `unavailable` (the request may have run), and the
+    /// next call reconnects. `is_broken` keeps the request-side refusal from taking this path.
+    #[test]
+    fn an_unreadable_reply_drops_the_connection_and_the_next_call_reconnects() {
+        use seyal_protocol::limits::CONTROL_FRAME_BYTES;
+        let dir = crate::test_support::root().join(format!("badreply-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
+        let path = dir.join("svc.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let connections = Arc::new(AtomicU64::new(0));
+        let counted = connections.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut conn) = conn else { continue };
+                // The first connection answers with a header over the control limit; later ones
+                // answer properly.
+                let first = counted.fetch_add(1, Ordering::SeqCst) == 0;
+                std::thread::spawn(move || {
+                    while let Ok(Some(Frame::Request(q))) = read_frame(&mut conn) {
+                        if first {
+                            let _ =
+                                conn.write_all(&((CONTROL_FRAME_BYTES as u32) + 1).to_be_bytes());
+                            return;
+                        }
+                        let _ = write_frame(
+                            &mut conn,
+                            &Response::success(q.id, json!({"protocol": 1})),
+                        );
+                    }
+                });
+            }
+        });
+        let remote = Remote::connect(path.clone(), || {}, || {});
+        let e = remote.call("core.info", json!({})).unwrap_err();
+        assert_eq!(e.code, "unavailable", "{e}");
+        let info = remote.call("core.info", json!({})).unwrap();
+        assert_eq!(info["protocol"], 1);
+        assert_eq!(
+            connections.load(Ordering::SeqCst),
+            2,
+            "the broken stream was not replaced"
+        );
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
     }
 
     #[test]
