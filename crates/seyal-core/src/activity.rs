@@ -1,5 +1,5 @@
 //! What is running around the panes: agents with their subagents, and background work (managed
-//! jobs and processes a terminal or an agent left running). One read action, `activity.state`,
+//! jobs, the program in front of a shell, and processes a terminal or an agent left running). One read action, `activity.state`,
 //! feeds the sidebar, the CLI and MCP alike. Agents and jobs are the runtime's own records;
 //! processes are read from the process table; subagents are claims made through
 //! `pane.subagent`. Nothing here names a program: noise is hidden with the `activity.ignore`
@@ -20,7 +20,7 @@ use crate::runtime::{ActionSpec, CallResult, Runtime, err, params};
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "activity.state",
-        description: "Everything running: agents (subagents nested; their state is observed or claimed) and background work (running managed jobs, and processes of a terminal that lead their own process group without being its foreground). Agents are ranked (needs you, unseen, working, rest) before activity.max_items is applied; counts cover the full list. A pure read. processes:false skips the process-table read; processes_available is false when the process table could not be read",
+        description: "Everything running: agents (subagents nested; their state is observed or claimed) and running work (managed jobs; the program in front of a terminal's shell, foreground:true, once it has run activity.min_age_secs; and processes of a terminal that lead their own process group without being its foreground). Agents are ranked (needs you, unseen, working, rest) before activity.max_items is applied; counts cover the full list. A pure read. processes:false skips the process-table read; processes_available is false when the process table could not be read",
         scope: "read",
         params: "{processes?}",
     },
@@ -47,6 +47,9 @@ pub(crate) const MAX_SUBAGENTS: usize = 64;
 pub(crate) const MAX_LABEL: usize = 160;
 const DEFAULT_MAX_ITEMS: u64 = 100;
 /// Background processes read per terminal before ranking and the item cap.
+/// A program in front of the shell is listed once it has run this long (`activity.min_age_secs`),
+/// so instant commands never flicker in and out.
+const DEFAULT_MIN_AGE_SECS: u64 = 2;
 const SCAN_CAP: usize = 1000;
 /// Process table rows kept from one read.
 const MAX_ROWS: usize = 50_000;
@@ -283,6 +286,35 @@ impl<'a> Tree<'a> {
             kids.entry(r.ppid).or_default().push(r);
         }
         Tree { kids }
+    }
+
+    /// The program holding the terminal in front of `shell`: the leader of the foreground process
+    /// group when it is a live descendant that is neither the shell nor ignored. None at a
+    /// prompt, or when the group's leader is not in the table.
+    pub(crate) fn foreground(
+        &self,
+        shell: i32,
+        fg_pgid: Option<i32>,
+        ignore: &HashSet<String>,
+    ) -> Option<Row> {
+        let fg = fg_pgid.filter(|g| *g != shell)?;
+        let (mut seen, mut stack) = (HashSet::from([shell]), vec![shell]);
+        while let Some(pid) = stack.pop() {
+            for r in self.kids.get(&pid).into_iter().flatten() {
+                if !seen.insert(r.pid) {
+                    continue;
+                }
+                stack.push(r.pid);
+                if r.pid == fg
+                    && !r.stat.starts_with('Z')
+                    && !ignore.contains(program(&r.args))
+                    && !crate::running::interactive_shell(&r.args)
+                {
+                    return Some((*r).clone());
+                }
+            }
+        }
+        None
     }
 
     /// Live descendants of `shell` that lead their own process group and are not the foreground
@@ -635,6 +667,7 @@ impl Runtime {
             .get("activity.show_args")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        let min_age = self.setting_u64("activity.min_age_secs", DEFAULT_MIN_AGE_SECS);
         let tree = Tree::new(table);
         let mut sessions: Vec<(String, Arc<crate::session::Session>)> = self
             .sessions
@@ -661,12 +694,35 @@ impl Runtime {
                 .find(|x| x.session == sid)
                 .map(|x| x.id.clone());
             let place = pane.as_deref().and_then(|p| self.tab_of_pane_id(p));
+            let owner = owner_of(&sid);
+            let row = |r: &Row, foreground: bool| {
+                json!({"kind": "process", "id": r.pid, "label": process_label(&r.args, show_args),
+                    "program": plain(program(&r.args), MAX_LABEL), "secs": r.secs,
+                    "foreground": foreground, "session": sid, "pane": pane, "agent": owner,
+                    "workspace": place.as_ref().map(|p| p.0.clone()), "tab": place.as_ref().map(|p| p.1.clone())})
+            };
+            // What holds the terminal now: a program in front of the shell, or the pane's own
+            // command when it was started without a shell. An agent's pane is listed as the agent.
+            let foreground = if owner.is_some() {
+                None
+            } else {
+                let found = tree.foreground(shell as i32, fg, &ignore);
+                let own = (found.is_none() && fg == Some(shell as i32) && !s.is_login_shell())
+                    .then(|| table.iter().find(|r| r.pid == shell as i32))
+                    .flatten()
+                    .filter(|r| {
+                        !r.stat.starts_with('Z')
+                            && !ignore.contains(program(&r.args))
+                            && !crate::running::interactive_shell(&r.args)
+                    })
+                    .cloned();
+                found.or(own).filter(|r| r.secs >= min_age)
+            };
+            if let Some(r) = &foreground {
+                bg.push(row(r, true));
+            }
             for r in tree.background(shell as i32, fg, &ignore, SCAN_CAP) {
-                bg.push(
-                    json!({"kind": "process", "id": r.pid, "label": process_label(&r.args, show_args), "secs": r.secs,
-                    "session": sid, "pane": pane, "agent": owner_of(&sid),
-                    "workspace": place.as_ref().map(|p| p.0.clone()), "tab": place.as_ref().map(|p| p.1.clone())}),
-                );
+                bg.push(row(&r, false));
             }
         }
     }
@@ -796,6 +852,20 @@ mod tests {
             [300, 320],
             "fg group, members, zombies, ignored are left out"
         );
+    }
+
+    #[test]
+    fn the_foreground_program_is_found_unless_shell_zombie_or_ignored() {
+        let rows = parse_rows(TABLE);
+        let tree = Tree::new(&rows);
+        let none = HashSet::new();
+        assert_eq!(tree.foreground(100, Some(200), &none).map(|r| r.pid), Some(200));
+        assert!(tree.foreground(100, Some(100), &none).is_none(), "the shell is not a program");
+        assert!(tree.foreground(100, None, &none).is_none());
+        assert!(tree.foreground(100, Some(400), &none).is_none(), "zombie");
+        assert!(tree.foreground(100, Some(999), &none).is_none(), "leader not in the table");
+        let ignore = HashSet::from([program(&rows.iter().find(|r| r.pid == 200).unwrap().args).to_string()]);
+        assert!(tree.foreground(100, Some(200), &ignore).is_none());
     }
 
     #[test]

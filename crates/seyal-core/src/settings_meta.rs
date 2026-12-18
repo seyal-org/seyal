@@ -343,6 +343,7 @@ const META: &[Meta] = &[
     m("agent.hook_post_tool", "agents", "Agent state and hooks", "Clear answered approvals sooner", "Adds a small step after every tool call an agent makes, so an approval you answered clears at once. Each tool call starts one extra process. After changing it, run seyal --ctl hook install claude --yes (or codex --yes) again."),
     m("agents.detect_interval_ms", "agents", "Agent state and hooks", "How often to look for agents", "How often Seyal checks for newly started agents. 0 turns automatic detection off. Typical: 1000 ms.").u("ms"),
     m("activity.max_items", "agents", "Agent state and hooks", "Most background items listed", "The most agents and background programs listed at once. Typical: 100."),
+    m("activity.min_age_secs", "agents", "Agent state and hooks", "Seconds before a program counts as running", "How long a program in a terminal runs before it is listed under Agents & processes, so instant commands do not flicker. Typical: 2."),
     m("activity.show_args", "agents", "Agent state and hooks", "Show full commands in background activity", "Show a background program's whole command line, with passwords masked, instead of only its name."),
     // agents: Agent browser
     m("browser.executable", "agents", "Agent browser", "Agent browser program", "The Chromium-based browser agents drive: a program name or a full path. Empty finds one for you.").c(Control::Select).src("browsers"),

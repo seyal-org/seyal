@@ -17,7 +17,10 @@ without being the thing you look at: managed jobs and processes left running by 
   start|stop` reads the hook's JSON on stdin; `hooks.install` adds the entries). A claim, shown as such,
   bounded per agent (64) and dropped when the agent's session ends.
 - **Background:** (a) managed jobs, `job.list` state `running`, labelled with `started_by`;
-  (b) processes of a session's tree: live descendants of the session's shell that lead their own
+  (b) the foreground program of each pane (`foreground:true`): the leader of the terminal's
+  foreground group when it is not the shell, not an interactive shell, not ignored, and has run
+  `activity.min_age_secs` (default 2) so instant commands never flicker; a pane whose own command is
+  the program counts too. A pane with an agent lists the agent instead; (c) processes of a session's tree: live descendants of the session's shell that lead their own
   process group and are not the foreground group (a `cmd &`, a dev server an agent started). One `ps`
   snapshot per call, bounded (`activity.max_items`, default 100).
 - **Noise control is data:** `activity.ignore` (comma list of program names, default empty) hides
@@ -28,7 +31,7 @@ Read on the sidebar's existing refresh (focus, layout, agent change, 3 s while v
 scan runs only when the sidebar is shown and a call asks for it (`processes` flag, true for the sidebar).
 
 ## Limits
-Processes that share the foreground group (agent children that never `setsid`) are not listed;
+Processes that share the foreground group beyond its leader (agent children that never `setsid`) are not listed;
 subagents appear only for agents whose hooks are installed.
 
 ## News about an agent (inbox and toasts)

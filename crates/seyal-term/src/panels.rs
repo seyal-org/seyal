@@ -424,6 +424,10 @@ pub(super) struct AgentNode {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct BgItem {
     pub label: String,
+    /// The program's name, for its tile.
+    pub program: String,
+    /// In front of its shell (the pane's running program), not left behind a prompt.
+    pub foreground: bool,
     pub owner: Option<String>,
     pub secs: u64,
     pub place: Option<Place>,
@@ -504,6 +508,8 @@ pub(super) fn parse_activity(state: &Value) -> Activity {
         .flatten()
         .map(|x| BgItem {
             label: plain(x["label"].as_str().unwrap_or(""), 160),
+            program: plain(x["program"].as_str().unwrap_or(""), 48),
+            foreground: x["foreground"].as_bool().unwrap_or(false),
             owner: opt(&x["agent"], 48),
             secs: x["secs"].as_u64().unwrap_or(0),
             place: place(x),

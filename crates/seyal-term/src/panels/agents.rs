@@ -201,7 +201,12 @@ impl PanelsState {
 
     /// The text of an agent row's second line: its tab, then its folder.
     fn agent_detail(&self, agent: &AgentNode) -> String {
-        let Some(place) = &agent.place else {
+        self.place_detail(agent.place.as_ref())
+    }
+
+    /// The tab a thing runs in, then its folder.
+    fn place_detail(&self, place: Option<&Place>) -> String {
+        let Some(place) = place else {
             return String::new();
         };
         let tab = self
@@ -230,13 +235,16 @@ impl PanelsState {
     }
 
     fn process_detail(&self, item: &BgItem) -> String {
-        let owner = item.owner.as_deref().unwrap_or_default();
         let age = super::bell::age_text(item.secs);
-        if owner.is_empty() {
-            age
-        } else {
-            format!("{owner} \u{b7} {age}")
-        }
+        [
+            item.owner.clone().unwrap_or_default(),
+            self.place_detail(item.place.as_ref()),
+            age,
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ")
     }
 
     /// What the agent says its state is: the chip's word and status.
@@ -522,7 +530,7 @@ fn draw_row(
                 bg.label.clone(),
                 state.process_detail(bg),
                 Some(("Running".to_owned(), Status::Running)),
-                None,
+                Some(process_tile(state, bg)),
             )
         }
     };
@@ -592,4 +600,22 @@ fn agent_tile(state: &PanelsState, agent: &AgentNode) -> String {
         .and_then(|place| state.pane_tile(&place.pane))
         .map(str::to_owned)
         .unwrap_or_else(|| agent.title.to_lowercase())
+}
+
+/// The tile a process row shows: the pane's own tile for the program in front of its shell, else
+/// the program's name (the manifest decides the glyph and hue).
+fn process_tile(state: &PanelsState, bg: &BgItem) -> String {
+    bg.place
+        .as_ref()
+        .filter(|_| bg.foreground)
+        .and_then(|place| state.pane_tile(&place.pane))
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            let program = if bg.program.is_empty() {
+                bg.label.split_whitespace().next().unwrap_or_default()
+            } else {
+                &bg.program
+            };
+            program.to_lowercase()
+        })
 }
