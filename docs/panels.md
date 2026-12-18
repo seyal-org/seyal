@@ -9,8 +9,9 @@ window side; both have tests).
 |---|---|---|
 | Sidebar: the active workspace's tabs, with the active tab's panes nested under it. Click **+** in its header to open a new tab. | `layout.get`, `panel.state`, `tab.create`, `tab.activate`, `workspace.collapse`, `pane.reveal` | ⌘\ / Ctrl+Shift+\ |
 | Right panel, Changes: status letters (A M D R), the selected file's diff (bounded, printable text only, added/removed lines tinted); Enter or a second click opens the diff in a **new pane** that pages it (`q` closes it) | `changes.get`, `diff.view` | ⌘⇧G / Ctrl+Shift+G |
+| Right panel, Activity: the agents (blocked, working, done, failed) and the background jobs, each with a tile, status chip and subtitle; click or Enter jumps to its pane | `agent.list`, `panel.state`, `pane.reveal` | ⌘⌥0 / Ctrl+Alt+0 |
 | Right panel, Files: the pane's folder; Enter opens a folder or **types the file's quoted name** into the terminal (never runs it); Backspace/← goes up | `files.list`, `session.insert_path` | ⌘⇧O / Ctrl+Shift+O |
-| Show or hide any of them | `panel.toggle {panel: sidebar\|right\|changes\|files, on?}` (settings `ui.sidebar`, `ui.right_panel`) | the keys above; the top-bar buttons; × in the panel |
+| Show or hide any of them | `panel.toggle {panel: sidebar\|right\|changes\|files\|activity, on?}` (settings `ui.sidebar`, `ui.right_panel`, `ui.right_panel_width`) | the keys above; the top-bar buttons; × in the panel |
 | Bell: agents that need input or finished, across every workspace, with a count; click or Enter jumps there | `agent.list`, `agent.focus` | ⌘J jumps to the next blocked agent (`attention.jump`) |
 | Palette also lists your tabs and agents | `tab.activate`, `agent.focus` | ⌘⇧P / Ctrl+Shift+P |
 
@@ -75,8 +76,13 @@ window side; both have tests).
   records shell prompt and command exit states. **Idle** means the shell reached its prompt,
   and **Succeeded** means the preceding command exited with zero. Those states stay out of
   ordinary shell and tool labels. Agents and Background remain global.
-- **Auto-show.** `ui.right_panel = auto` (default) shows the right panel while the focused pane has an
-  agent or its repository has changes. `hidden` / `changes` / `files` pin it.
+- **Right panel.** One card with a Changes / Files / Activity segment, a close button and a hairline. It is
+  closed until you open it (`ui.right_panel = hidden`, the default); `changes` / `files` / `activity` pin a
+  segment. Drag its left edge to resize (`ui.right_panel_width`, double-click resets). Changes and Files rows
+  are 30 pt with a status or kind tile; the diff shows hunks and lines only. Empty states say what is
+  missing: no repository, no changes, no folder, no agent activity.
+- **Auto-show.** `ui.right_panel = auto` shows the right panel while the focused pane has an
+  agent or its repository has changes.
 - **Narrow windows** have no sidebar (under 700 px) and no right panel (under 980 px).
 - **Keyboard.** A panel takes the keyboard only when you opened it with its key or clicked in it. Up/Down
   select, Enter acts, PageUp/PageDown scroll the diff, Tab moves between the panels, Esc gives the

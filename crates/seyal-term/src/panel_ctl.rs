@@ -8,9 +8,9 @@ use super::{
     accessibility::NavigationTarget,
     panels::{
         NavigatorRow, PanelFocus, PanelPlan, Place, RAIL_SNAP, RAIL_WIDTH, RightHit, RightMode,
-        RightPref, SidebarHit, TreeDepth, goto_actions, join_path, keep_visible, navigator_rows,
-        pane_rows, parent_of, parse_activity, parse_changes, parse_entries, plan, right_hit,
-        right_layout, sidebar_hit,
+        RightPref, SidebarHit, TreeDepth, act_hit, act_keep_visible, goto_actions, join_path,
+        keep_visible, navigator_rows, pane_rows, parent_of, parse_activity, parse_changes,
+        parse_entries, plan, right_hit, right_layout, sidebar_hit,
     },
     scene::contains,
 };
@@ -49,6 +49,9 @@ fn sidebar_width(cells: f32) -> f32 {
 
 #[path = "panel_ctl/preferences.rs"]
 mod preferences;
+#[path = "panel_ctl/right_resize.rs"]
+mod right_resize;
+pub(super) use right_resize::RightDrag;
 #[path = "panel_ctl/tree_click.rs"]
 mod tree_click;
 #[path = "panel_ctl/wheel_unit.rs"]
@@ -61,7 +64,8 @@ impl App {
     }
 
     pub(super) fn panel_plan(&self) -> PanelPlan {
-        plan(
+        let window_width = self.viewport_size.0 as f32 / self.scale;
+        let mut planned = plan(
             self.viewport_size.0 as f32 / self.scale,
             self.panels.sidebar_on,
             self.panels.right_shown(),
@@ -73,7 +77,11 @@ impl App {
                 },
                 |drag| drag.preview_width,
             ),
-        )
+        );
+        if planned.right > 0.0 {
+            planned.right = right_resize::right_width(self.panels.right_width, window_width);
+        }
+        planned
     }
 
     pub(super) fn sidebar_resize_at_pointer(&self) -> bool {
@@ -237,11 +245,16 @@ impl App {
             text: self.appearance.metrics.sidebar_title_size(),
             rail: self.panels.rail,
         };
+        self.panels.right_width = number(
+            self,
+            "ui.right_panel_width",
+            right_resize::RIGHT_DEFAULT_WIDTH,
+        );
         self.panels.pref = RightPref::parse(&setting(self, "ui.right_panel"));
-        self.panels.mode = if self.panels.pref == RightPref::Files {
-            RightMode::Files
-        } else {
-            RightMode::Changes
+        self.panels.mode = match self.panels.pref {
+            RightPref::Files => RightMode::Files,
+            RightPref::Activity => RightMode::Activity,
+            _ => RightMode::Changes,
         };
         if self.panels.tree_depth != old_depth || self.panels.rail != old_rail {
             self.refresh_navigator();
@@ -565,6 +578,11 @@ impl App {
         let p = &mut self.panels;
         p.selected = p.selected.min(p.changes.files.len().saturating_sub(1));
         p.first = keep_visible(p.first, p.selected, rows, p.changes.files.len());
+        p.act_sel = p
+            .act_sel
+            .min((p.act_agents.len() + p.activity.background.len()).saturating_sub(1));
+        let items = p.act_items();
+        p.act_first = act_keep_visible(&items, p.act_first, p.act_sel, layout.list[3]);
         let f = &mut p.files;
         f.selected = f.selected.min(f.row_count().saturating_sub(1));
         f.first = keep_visible(f.first, f.selected, rows, f.row_count());
@@ -618,6 +636,7 @@ impl App {
             "sidebar" => !self.panels.sidebar_on,
             "changes" => !(right && self.panels.mode == RightMode::Changes),
             "files" => !(right && self.panels.mode == RightMode::Files),
+            "activity" => !(right && self.panels.mode == RightMode::Activity),
             _ => !right,
         };
         // Asking for the right panel while it only shows by itself pins its changes view.
@@ -637,7 +656,9 @@ impl App {
         self.read_panel_settings();
         self.panels.focus = match (on, which) {
             (true, "sidebar") if take_focus => Some(PanelFocus::Sidebar),
-            (true, "changes" | "files" | "right") if take_focus => Some(PanelFocus::Right),
+            (true, "changes" | "files" | "activity" | "right") if take_focus => {
+                Some(PanelFocus::Right)
+            }
             _ => None,
         };
         self.panels.files.origin.clear();
@@ -980,7 +1001,7 @@ impl App {
 
     /// A press inside a panel. True when the panel took it.
     pub(super) fn panel_click_at_pointer(&mut self) -> bool {
-        if !matches!(self.overlay, Overlay::None | Overlay::Work) {
+        if self.overlay != Overlay::None {
             return false;
         }
         let point = self.logical_pointer();
@@ -1026,6 +1047,15 @@ impl App {
             match right_hit(&layout, point) {
                 Some(RightHit::Tab(RightMode::Changes)) => self.set_panel("changes", true, true),
                 Some(RightHit::Tab(RightMode::Files)) => self.set_panel("files", true, true),
+                Some(RightHit::Tab(RightMode::Activity)) => self.set_panel("activity", true, true),
+                Some(RightHit::Activity) => {
+                    let items = self.panels.act_items();
+                    let first = self.panels.act_first;
+                    if let Some(row) = act_hit(&items, first, layout.list, point) {
+                        self.panels.act_sel = row;
+                        self.open_selected_activity();
+                    }
+                }
                 Some(RightHit::Close) => self.set_panel("right", false, false),
                 Some(RightHit::Row(row)) => self.click_row(row),
                 _ => {}
@@ -1039,6 +1069,18 @@ impl App {
             self.force_dirty = true;
         }
         false
+    }
+
+    /// Takes the person to the pane of the selected Activity row.
+    fn open_selected_activity(&mut self) {
+        let place = self
+            .panels
+            .act_rows()
+            .get(self.panels.act_sel)
+            .and_then(|row| row.place.clone());
+        if let Some(place) = place {
+            self.goto_place(&place);
+        }
     }
 
     /// A click on a list row selects it; a second click on the selected row opens it.
@@ -1056,6 +1098,7 @@ impl App {
                     self.panels.diff_first = 0;
                 }
             }
+            RightMode::Activity => {}
             RightMode::Files => {
                 let index = self.panels.files.first + row;
                 if index >= self.panels.files.row_count() {
@@ -1096,6 +1139,9 @@ impl App {
                     super::panels::diff_lines(&self.panels.changes.diff, &f.path).len()
                 });
                 self.panels.diff_first = step(self.panels.diff_first, lines, layout.diff_rows());
+            } else if self.panels.mode == RightMode::Activity {
+                let items = self.panels.act_items();
+                self.panels.act_first = step(self.panels.act_first, items.len(), 1);
             } else if self.panels.mode == RightMode::Changes {
                 self.panels.first = step(
                     self.panels.first,
@@ -1143,6 +1189,7 @@ impl App {
             PanelFocus::Right => match self.panels.mode {
                 RightMode::Changes => (self.panels.changes.files.len(), 4),
                 RightMode::Files => (self.panels.files.row_count(), 8),
+                RightMode::Activity => (self.panels.list_len(), 4),
             },
         };
         let mut used = true;
@@ -1228,6 +1275,7 @@ impl App {
                 PanelFocus::Right => match self.panels.mode {
                     RightMode::Changes => self.open_selected_diff(),
                     RightMode::Files => self.open_selected_entry(),
+                    RightMode::Activity => self.open_selected_activity(),
                 },
             },
             NamedKey::Backspace | NamedKey::ArrowLeft
@@ -1270,6 +1318,7 @@ impl App {
                 (_, RightMode::Files) => {
                     self.panels.files.selected = move_to(self.panels.files.selected)
                 }
+                (_, RightMode::Activity) => self.panels.act_sel = move_to(self.panels.act_sel),
             }
         }
         if focus == PanelFocus::Sidebar

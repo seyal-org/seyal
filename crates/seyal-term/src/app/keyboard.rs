@@ -509,7 +509,7 @@ impl App {
             self.find_key(&key, base);
             return;
         }
-        if matches!(self.overlay, Overlay::None | Overlay::Work)
+        if self.overlay == Overlay::None
             && !self.copy_mode
             && !self.window_mode
             && self.pending_paste.is_none()
@@ -679,36 +679,6 @@ impl App {
                     }
                 }
             }
-        }
-        if self.overlay == Overlay::Work {
-            match key {
-                WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
-                WinitKey::Named(NamedKey::ArrowDown) => {
-                    self.selected = (self.selected + 1).min(self.work_rows.len().saturating_sub(1))
-                }
-                WinitKey::Named(NamedKey::ArrowUp) => {
-                    self.selected = self.selected.saturating_sub(1)
-                }
-                WinitKey::Named(NamedKey::ArrowLeft) => {
-                    self.work_page = (self.work_page + 2) % 3;
-                    self.selected = 0;
-                    self.refresh_work_page();
-                }
-                WinitKey::Named(NamedKey::ArrowRight) => {
-                    self.work_page = (self.work_page + 1) % 3;
-                    self.selected = 0;
-                    self.refresh_work_page();
-                }
-                WinitKey::Named(NamedKey::Enter) if self.work_page == 1 => {
-                    self.work_page = 2;
-                    self.selected = 0;
-                    self.refresh_work_page();
-                }
-                _ => {}
-            }
-            self.force_dirty = true;
-            self.sync();
-            return;
         }
         if self.overlay == Overlay::Search {
             match key {
@@ -1074,12 +1044,7 @@ impl App {
                     "b" => self.action("pane.balance", json!({"tab":self.tab})),
                     "r" => self.action("pane.rotate_split", json!({"pane":self.focused})),
                     "p" => self.action("pane.reopen", json!({})),
-                    "0" => {
-                        self.work_page = 0;
-                        self.selected = 0;
-                        self.refresh_work_page();
-                        self.set_overlay(Overlay::Work);
-                    }
+                    "0" => self.toggle_panel("activity"),
                     "/" => {
                         self.query.clear();
                         self.search_results.clear();

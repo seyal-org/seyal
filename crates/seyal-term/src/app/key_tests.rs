@@ -171,29 +171,6 @@ fn the_palette_leader_opens_the_overlays_and_escape_dismisses_each() {
 }
 
 #[test]
-fn the_work_overlay_pages_with_the_arrow_keys_and_escape_closes_it() {
-    let sock = serve_for_window_tests(Runtime::new());
-    let mut app = window_on(&sock);
-    app.set_overlay(Overlay::Work);
-    app.work_page = 0;
-    press_named(&mut app, NamedKey::ArrowRight);
-    assert_eq!(app.work_page, 1);
-    press_named(&mut app, NamedKey::ArrowLeft);
-    assert_eq!(app.work_page, 0);
-    // Left from the first page wraps to the last of the three.
-    press_named(&mut app, NamedKey::ArrowLeft);
-    assert_eq!(app.work_page, 2);
-    press_named(&mut app, NamedKey::ArrowRight);
-    press_named(&mut app, NamedKey::ArrowRight);
-    assert_eq!(app.work_page, 1);
-    // Enter on page 1 drills into page 2.
-    press_named(&mut app, NamedKey::Enter);
-    assert_eq!(app.work_page, 2);
-    press_named(&mut app, NamedKey::Escape);
-    assert_dismissed(&app);
-}
-
-#[test]
 fn the_search_overlay_collects_a_query_and_backspace_edits_it() {
     let sock = serve_for_window_tests(Runtime::new());
     let mut app = window_on(&sock);
@@ -463,4 +440,16 @@ fn typing_in_the_workspace_dropdown_filters_and_offers_create() {
     assert_eq!(app.workspace_row_count(), 1, "only the Create row is left");
     app.handle_key(&input(WinitKey::Named(NamedKey::Backspace), None));
     assert_eq!(app.query, "m");
+}
+
+#[test]
+fn the_activity_chord_opens_the_activity_segment_of_the_right_panel() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (1280, 760);
+    app.cell = (8.0, 16.0);
+    app.settings();
+    press_chord(&mut app, keys::Command::Activity);
+    assert!(app.overlay == Overlay::None);
+    assert_eq!(app.panels.mode, super::panels::RightMode::Activity);
+    assert!(app.panels.right_shown());
 }

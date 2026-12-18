@@ -66,7 +66,14 @@ fn the_right_panel_follows_its_preference_then_agents_and_changes() {
     assert!(!right_visible(RightPref::Hidden, true, true));
     assert!(right_visible(RightPref::Files, false, false));
     assert_eq!(RightPref::parse("changes"), RightPref::Changes);
-    assert_eq!(RightPref::parse("whatever"), RightPref::Auto);
+    assert_eq!(RightPref::parse("auto"), RightPref::Auto);
+    assert_eq!(RightPref::parse("activity"), RightPref::Activity);
+    assert_eq!(RightPref::parse("whatever"), RightPref::Hidden);
+    assert_eq!(
+        PanelsState::new().pref,
+        RightPref::Hidden,
+        "closed until opened"
+    );
 }
 
 #[test]
@@ -92,9 +99,6 @@ fn diff_lines_pick_one_file_and_classify_lines() {
     assert_eq!(
         kinds,
         [
-            DiffKind::Meta,
-            DiffKind::Meta,
-            DiffKind::Meta,
             DiffKind::Hunk,
             DiffKind::Del,
             DiffKind::Add,
@@ -112,7 +116,7 @@ fn diff_text_is_made_printable_and_bounded() {
     let diff = format!("diff --git a/x b/x\n@@ -0 +1 @@\n+bad\u{7}\u{1b}]0;t\u{7}\n{long}\n");
     let lines = diff_lines(&diff, "x");
     assert!(lines.iter().all(|(_, t)| !t.chars().any(char::is_control)));
-    assert_eq!(lines[3].1.chars().count(), MAX_LINE_CHARS);
+    assert_eq!(lines[2].1.chars().count(), MAX_LINE_CHARS);
 }
 
 #[test]
@@ -351,7 +355,7 @@ fn a_scrolled_list_keeps_its_tab_row_pinned_and_every_row_reachable() {
 #[test]
 fn right_panel_regions_do_not_overlap_and_hit_test() {
     let rect = [700.0, 52.0, 320.0, 560.0];
-    for mode in [RightMode::Changes, RightMode::Files] {
+    for mode in [RightMode::Changes, RightMode::Files, RightMode::Activity] {
         let l = right_layout(rect, mode, 40);
         assert!(l.list[1] + l.list[3] <= rect[1] + rect[3]);
         if mode == RightMode::Changes {
@@ -371,9 +375,222 @@ fn right_panel_regions_do_not_overlap_and_hit_test() {
         );
         assert_eq!(
             right_hit(&l, [l.list[0] + 2.0, l.list[1] + LIST_ROW * 1.5]),
-            Some(RightHit::Row(1))
+            Some(if mode == RightMode::Activity {
+                RightHit::Activity
+            } else {
+                RightHit::Row(1)
+            })
         );
     }
+}
+
+fn texts_of(scene: &UiScene) -> Vec<String> {
+    scene.texts().iter().map(|t| t.text.clone()).collect()
+}
+
+fn has(texts: &[String], want: &str) -> bool {
+    texts.iter().any(|t| t == want)
+}
+
+fn colors(dark: bool) -> ChromeColors {
+    crate::app::appearance::Appearance::default().colors(dark, false)
+}
+
+#[test]
+fn the_header_has_three_equal_segments_a_close_button_and_a_hairline() {
+    let rect = [700.0, 52.0, 308.0, 560.0];
+    let l = right_layout(rect, RightMode::Files, 0);
+    let widths: Vec<f32> = l.tabs.iter().map(|(r, _)| r[2]).collect();
+    assert!(
+        widths.iter().all(|w| (w - widths[0]).abs() < 0.01),
+        "{widths:?}"
+    );
+    for (r, _) in &l.tabs {
+        assert!(r[0] >= l.seg[0] && r[0] + r[2] <= l.seg[0] + l.seg[2] + 0.01);
+    }
+    assert!(
+        l.seg[0] + l.seg[2] < l.close[0],
+        "the close button has its own room"
+    );
+    assert_eq!(l.close[2], 26.0);
+    assert_eq!(l.rule[1], rect[1] + 44.0);
+    let modes: Vec<_> = l.tabs.iter().map(|(_, m)| *m).collect();
+    assert_eq!(
+        modes,
+        [RightMode::Changes, RightMode::Files, RightMode::Activity]
+    );
+    for dark in [false, true] {
+        let mut state = PanelsState::new();
+        state.mode = RightMode::Activity;
+        let mut scene = UiScene::default();
+        draw_right(&mut scene, rect, &state, [0.0, 0.0], colors(dark));
+        let texts = texts_of(&scene);
+        for want in ["Changes", "Files", "Activity"] {
+            assert!(has(&texts, want), "{want} missing from {texts:?}");
+        }
+    }
+}
+
+fn changes_state() -> PanelsState {
+    let mut state = PanelsState::new();
+    state.changes = parse_changes(
+        "/r/seyal",
+        &json!({"files":[{"path":"src/app/pane_header.rs","status":"M"},
+            {"path":"tokens.rs","status":"A"}],
+            "diff":"diff --git a/src/app/pane_header.rs b/src/app/pane_header.rs\nindex 1..2 100644\n--- a/src/app/pane_header.rs\n+++ b/src/app/pane_header.rs\n@@ -1,2 +1,2 @@\n-old\n+new\n same\n"}),
+    );
+    state
+}
+
+#[test]
+fn changes_show_file_tiles_and_a_diff_without_git_headers() {
+    let rect = [700.0, 52.0, 308.0, 560.0];
+    for dark in [false, true] {
+        let mut scene = UiScene::default();
+        draw_right(&mut scene, rect, &changes_state(), [0.0, 0.0], colors(dark));
+        let texts = texts_of(&scene);
+        for want in [
+            "M",
+            "A",
+            "pane_header.rs",
+            "src/app",
+            "@@ -1,2 +1,2 @@",
+            "-old",
+            "+new",
+        ] {
+            assert!(has(&texts, want), "{want} missing from {texts:?}");
+        }
+        assert!(
+            has(&texts, "\u{23ce} open in pane"),
+            "the open hint is a key cap"
+        );
+        for banned in ["diff --git", "index ", "---", "+++"] {
+            assert!(
+                !texts.iter().any(|t| t.starts_with(banned)),
+                "{banned} shown in {texts:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn each_empty_state_names_what_is_missing() {
+    let rect = [700.0, 52.0, 308.0, 560.0];
+    let draw = |state: &PanelsState| {
+        let mut scene = UiScene::default();
+        draw_right(&mut scene, rect, state, [0.0, 0.0], colors(false));
+        texts_of(&scene)
+    };
+    let mut state = PanelsState::new();
+    assert!(has(&draw(&state), "No repository"));
+    state.changes.repo = "/r".into();
+    assert!(has(&draw(&state), "No changes"));
+    state.mode = RightMode::Files;
+    assert!(has(&draw(&state), "No folder"));
+    state.mode = RightMode::Activity;
+    assert!(has(&draw(&state), "No agent activity"));
+}
+
+#[test]
+fn activity_lists_the_agents_of_the_old_column_grouped_by_state() {
+    let agents = json!([
+        {"agent":"a-blocked","state":"blocked","source":"observed","state_secs":125,"pane":"p1"},
+        {"agent":"a-work","state":"working","source":"claimed","reported_message":"compiling","age_secs":7200},
+        {"agent":"a-done","state":"done","source":"other","message":"all green","host":"box1","age_secs":200000},
+        {"agent":"a-idle","state":"idle"}
+    ]);
+    let rows = act_agents(&agents);
+    let names: Vec<_> = rows.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["a-blocked", "a-work", "a-done"],
+        "blocked, working, done; idle is not listed"
+    );
+    assert_eq!(rows[0].sub, "Waiting for input");
+    assert_eq!(rows[1].sub, "compiling");
+    assert_eq!(rows[2].sub, "box1 · Done · all green");
+    assert_eq!(rows[2].age.as_deref(), Some("2d"));
+    assert_eq!(rows[0].place.as_ref().map(|p| p.pane.as_str()), Some("p1"));
+    // A claim marked stale does not supply its message.
+    let stale = json!([{"agent":"s","state":"working","source":"claimed",
+        "reported_message":"old news","report":{"stale":true}}]);
+    assert_eq!(act_agents(&stale)[0].sub, "Working");
+    for (secs, want) in [
+        (0, "now"),
+        (59, "now"),
+        (60, "1m"),
+        (3599, "59m"),
+        (3600, "1h"),
+        (86399, "23h"),
+        (86400, "1d"),
+    ] {
+        assert_eq!(super::right::activity_age(secs), want);
+    }
+}
+
+#[test]
+fn activity_draws_agent_and_background_rows_under_captions() {
+    let rect = [700.0, 52.0, 308.0, 560.0];
+    let mut state = PanelsState::new();
+    state.mode = RightMode::Activity;
+    state.act_agents = act_agents(&json!([
+        {"agent":"release","state":"blocked","wait":{"kind":"approval"}},
+        {"agent":"docs","state":"done","message":"review ready","age_secs":180}
+    ]));
+    state.activity = parse_activity(&json!({"activity":{"agents":[],"background":[
+        {"label":"cargo test","agent":"dev","secs":540}]}}));
+    for dark in [false, true] {
+        let mut scene = UiScene::default();
+        draw_right(&mut scene, rect, &state, [0.0, 0.0], colors(dark));
+        let texts = texts_of(&scene);
+        for want in [
+            "Agents",
+            "Background",
+            "release",
+            "Approval",
+            "docs",
+            "3m",
+            "Done · review ready",
+            "cargo test",
+            "Running",
+            "dev · 9m",
+        ] {
+            assert!(has(&texts, want), "{want} missing from {texts:?}");
+        }
+    }
+    assert_eq!(state.list_len(), 3);
+}
+
+#[test]
+fn the_activity_list_scrolls_in_whole_items_and_keeps_the_selection_in_view() {
+    let items = act_items_for(20, 5);
+    assert!(matches!(items[0], right::ActItem::Caption("Agents")));
+    let height = 200.0;
+    let window = right::act_window(&items, 0, height);
+    assert!(window.len() < items.len());
+    let (_, y, last) = *window.last().unwrap();
+    assert!(
+        y + if matches!(last, right::ActItem::Row(_)) {
+            ACT_ROW
+        } else {
+            24.0
+        } <= height
+    );
+    let first = act_keep_visible(&items, 0, 12, height);
+    assert!(
+        right::act_window(&items, first, height)
+            .iter()
+            .any(|(_, _, it)| *it == right::ActItem::Row(12))
+    );
+    assert_eq!(
+        act_keep_visible(&items, first, 0, height),
+        0,
+        "back to the top shows the caption"
+    );
+}
+
+fn act_items_for(agents: usize, background: usize) -> Vec<right::ActItem> {
+    right::act_items(agents, background)
 }
 
 #[test]

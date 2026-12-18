@@ -9,7 +9,8 @@ The owner approved the [design system](design-system.md) as the target for deskt
 3. **Workspace colour** is shown as the workspace orb and tint in the dropdown and title bar. It no longer appears as the tab stripe.
 4. **Focus** is the accent ring (line plus soft halo) instead of the brighter neutral outline and the inner neutral line. It is drawn around the card when a tab has more than one pane, glides to the newly focused card (spring, 300 ms) and snaps when motion is off. Status colours on pane edges are unchanged. *Shipped.*
 5. **Process icons** are on by default (`ui.show_process_icon = true`), drawn as tiles from a user-extendable manifest.
-6. **New settings:** `ui.tabs`, a `rail` value for `ui.sidebar`, and `ui.tab_hover_delay_ms`, alongside the existing motion and shortcut-hint settings.
+6. **Right panel** is one card (radius 14, card elevation, 10 pt from the panes) with a full-width Changes / Files / Activity segment, a close button and a hairline. Activity lists agents and background work and replaces the older activity column and its overlay (⌘⌥0 opens it). The panel is closed until opened (`ui.right_panel = hidden`; `auto` stays a choice) and its width is `ui.right_panel_width`, set by dragging its left edge. *Shipped (PR 7).*
+7. **New settings:** `ui.tabs`, a `rail` value for `ui.sidebar`, and `ui.tab_hover_delay_ms`, alongside the existing motion and shortcut-hint settings.
 
 Porcelain and Graphite become the default light and dark finishes. The four palettes below remain selectable.
 

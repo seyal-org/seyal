@@ -37,7 +37,7 @@ impl App {
         ))
     }
     pub(super) fn header_control_at(&self, pointer: Point) -> Option<(&str, Rect, PaneControl)> {
-        if !matches!(self.overlay, Overlay::None | Overlay::Work) {
+        if self.overlay != Overlay::None {
             return None;
         }
         let (view, pane, point) = self.pane_at(pointer)?;
@@ -71,7 +71,7 @@ impl App {
             || self.overlay == Overlay::WorkspaceMenu;
     }
     pub(super) fn divider_at_pointer(&self) -> Option<DividerHit> {
-        if !matches!(self.overlay, Overlay::None | Overlay::Work) {
+        if self.overlay != Overlay::None {
             return None;
         }
         let pointer = self.logical_pointer();
@@ -472,10 +472,13 @@ impl App {
                 return;
             }
         }
-        if self.begin_sidebar_drag() || self.activate_toolbar_at_pointer() {
+        if self.begin_sidebar_drag()
+            || self.begin_right_drag()
+            || self.activate_toolbar_at_pointer()
+        {
             return;
         }
-        if !matches!(self.overlay, Overlay::None | Overlay::Work) {
+        if self.overlay != Overlay::None {
             return;
         }
         let point = self.logical_pointer();
@@ -568,6 +571,10 @@ impl App {
             self.update_sidebar_drag();
             return;
         }
+        if self.right_drag.is_some() {
+            self.update_right_drag();
+            return;
+        }
         if self.tab_drag.is_some() {
             self.update_tab_drag();
         } else if self.resize_drag.is_some() {
@@ -577,7 +584,7 @@ impl App {
         } else if self.hover_link.is_some() || self.link_modifier_held() {
             self.update_hover_link();
         } else if let Some(window) = &self.window {
-            let axis = if self.sidebar_resize_at_pointer() {
+            let axis = if self.sidebar_resize_at_pointer() || self.right_resize_at_pointer() {
                 Some(DividerAxis::Vertical)
             } else {
                 self.divider_at_pointer().map(|hit| hit.axis)
@@ -820,6 +827,10 @@ impl App {
         }
         if self.sidebar_drag.is_some() {
             self.end_sidebar_drag(true);
+            return;
+        }
+        if self.right_drag.is_some() {
+            self.end_right_drag(true);
             return;
         }
         if self.tab_drag.is_some() {

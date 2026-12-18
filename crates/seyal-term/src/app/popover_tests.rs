@@ -53,10 +53,8 @@ fn actions(names: &[&str]) -> Vec<Value> {
 fn nothing_is_drawn_without_an_overlay_or_a_window() {
     let mut app = bare_app();
     assert!(drawn(&app, 900.0, 600.0).is_empty());
-    for overlay in [Overlay::Work, Overlay::Find] {
-        app.overlay = overlay;
-        assert!(drawn(&app, 900.0, 600.0).is_empty());
-    }
+    app.overlay = Overlay::Find;
+    assert!(drawn(&app, 900.0, 600.0).is_empty());
     app.overlay = Overlay::Palette;
     assert!(drawn(&app, 0.0, 600.0).is_empty());
     assert!(drawn(&app, 900.0, 0.0).is_empty());
@@ -386,66 +384,6 @@ fn the_legacy_lists_show_their_rows_and_empty_states() {
     ));
     app.hint_results = vec![json!({"kind":"url","text":"https://example.com"})];
     assert!(has(&drawn(&app, 900.0, 600.0), "[url] https://example.com"));
-}
-
-#[test]
-fn the_activity_sidebar_groups_agents_by_state_with_evidence() {
-    let app = bare_app();
-    let mut scene = UiScene::default();
-    draw_activity_sidebar(&app, &mut scene, [0.0, 0.0, 0.0, 0.0], &json!([]));
-    assert!(scene.texts().is_empty());
-
-    draw_activity_sidebar(&app, &mut scene, [0.0, 0.0, 260.0, 700.0], &json!([]));
-    let texts: Vec<String> = scene.texts().iter().map(|t| t.text.clone()).collect();
-    assert!(has(&texts, "Activity") && has(&texts, "No agent activity"));
-
-    let agents = json!([
-        {"agent":"a-blocked","state":"blocked","source":"observed","state_secs":125},
-        {"agent":"a-work","state":"working","source":"claimed","reported_message":"compiling","age_secs":7200},
-        {"agent":"a-done","state":"done","source":"other","message":"all green","host":"box1","age_secs":200000}
-    ]);
-    let mut scene = UiScene::default();
-    draw_activity_sidebar(&app, &mut scene, [0.0, 0.0, 260.0, 700.0], &agents);
-    let texts: Vec<String> = scene.texts().iter().map(|t| t.text.clone()).collect();
-    for want in [
-        "Blocked",
-        "Working",
-        "Done",
-        "a-blocked",
-        "a-work",
-        "a-done",
-        "Observed",
-        "Claimed",
-        "other",
-        "2m",
-        "2h",
-        "2d",
-        "Waiting for input",
-        "compiling",
-        "all green",
-        "box1",
-    ] {
-        assert!(has(&texts, want), "{want} missing from {texts:?}");
-    }
-    assert!(!has(&texts, "No agent activity"));
-    // A claim marked stale does not supply its message.
-    let stale = json!([{"agent":"s","state":"working","source":"claimed",
-        "reported_message":"old news","report":{"stale":true}}]);
-    let mut scene = UiScene::default();
-    draw_activity_sidebar(&app, &mut scene, [0.0, 0.0, 260.0, 700.0], &stale);
-    let texts: Vec<String> = scene.texts().iter().map(|t| t.text.clone()).collect();
-    assert!(!has(&texts, "old news") && has(&texts, "Working"));
-}
-
-#[test]
-fn activity_ages_round_down_to_the_largest_unit() {
-    assert_eq!(activity_age(0), "now");
-    assert_eq!(activity_age(59), "now");
-    assert_eq!(activity_age(60), "1m");
-    assert_eq!(activity_age(3599), "59m");
-    assert_eq!(activity_age(3600), "1h");
-    assert_eq!(activity_age(86399), "23h");
-    assert_eq!(activity_age(86400), "1d");
 }
 
 #[test]

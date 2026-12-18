@@ -618,63 +618,6 @@ impl App {
         }
         self.force_dirty = true;
     }
-    pub(super) fn refresh_work_page(&mut self) {
-        self.work_rows.clear();
-        match self.work_page {
-            0 => {
-                self.work_title = "Background activity · inbox reports and managed jobs".into();
-                let inbox = self.call("inbox.list", json!({"include_hidden":false, "limit": 30}));
-                for item in inbox["items"].as_array().into_iter().flatten().take(30) {
-                    self.work_rows.push(work_inbox_line(item));
-                }
-                let jobs = self.call("job.list", json!({}));
-                for job in jobs.as_array().into_iter().flatten().take(30) {
-                    self.work_rows.push(work_job_line(job));
-                }
-                if self.work_rows.is_empty() {
-                    self.work_rows
-                        .push("No recent inbox items or managed jobs".into());
-                }
-            }
-            1 | 2 => {
-                let path = std::env::current_dir()
-                    .ok()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                let changes = self.call("changes.get", json!({"path":path}));
-                if changes["error"].is_string() || changes["error"].is_object() {
-                    self.work_title = "Changes unavailable".into();
-                    self.work_rows.push(
-                        changes["error"]["message"]
-                            .as_str()
-                            .or(changes["error"].as_str())
-                            .unwrap_or("No repository changes available")
-                            .to_owned(),
-                    );
-                } else if self.work_page == 1 {
-                    self.work_title = format!(
-                        "Changes · observed against {}",
-                        changes["baseline"].as_str().unwrap_or("HEAD")
-                    );
-                    for file in changes["files"].as_array().into_iter().flatten().take(50) {
-                        self.work_rows.push(work_change_line(file));
-                    }
-                    if self.work_rows.is_empty() {
-                        self.work_rows.push("No observed file changes".into());
-                    }
-                } else {
-                    self.work_title = "Review · observed diff (no decision recorded)".into();
-                    let diff = changes["diff"].as_str().unwrap_or("");
-                    self.work_rows = diff.lines().take(80).map(str::to_owned).collect();
-                    if self.work_rows.is_empty() {
-                        self.work_rows.push("No diff to review".into());
-                    }
-                }
-            }
-            _ => {}
-        }
-        self.selected = self.selected.min(self.work_rows.len().saturating_sub(1));
-    }
     pub(super) fn refresh_search_results(&mut self) {
         if self.query.trim().is_empty() {
             self.search_results.clear();
@@ -713,31 +656,6 @@ impl App {
 
 pub(super) fn hint_can_open(item: &Value) -> bool {
     item["kind"] == "url" && item["text"].as_str().is_some_and(super::links::is_web)
-}
-pub(super) fn work_inbox_line(item: &Value) -> String {
-    format!(
-        "Inbox {} · {} [{}]",
-        item["group"].as_str().unwrap_or("unknown"),
-        item["title"].as_str().unwrap_or(""),
-        item["kind"].as_str().unwrap_or("item")
-    )
-}
-pub(super) fn work_job_line(job: &Value) -> String {
-    format!(
-        "Managed job {} · {} · exit {}",
-        job["state"].as_str().unwrap_or("unknown"),
-        job["job"].as_str().unwrap_or(""),
-        job["exit"]
-            .as_i64()
-            .map_or("unknown".into(), |n| n.to_string())
-    )
-}
-pub(super) fn work_change_line(file: &Value) -> String {
-    format!(
-        "{} {}",
-        file[1].as_str().unwrap_or("?"),
-        file[0].as_str().unwrap_or("")
-    )
 }
 pub(super) fn multifocus_copy_sessions(
     layout: &Value,

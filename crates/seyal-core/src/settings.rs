@@ -121,9 +121,15 @@ pub const DEFS: &[Def] = &[
     },
     Def {
         key: "ui.right_panel",
-        kind: Kind::Choice(&["auto", "changes", "files", "hidden"]),
-        default: || json!("auto"),
-        description: "The panel on the right: the focused pane's changed files and diff, or its folder; auto shows it while the pane has an agent or its repository has changes",
+        kind: Kind::Choice(&["auto", "changes", "files", "activity", "hidden"]),
+        default: || json!("hidden"),
+        description: "The panel on the right: the focused pane's changed files and diff, its folder, or the agents and background work; hidden until opened, and auto shows it while the pane has an agent or its repository has changes",
+    },
+    Def {
+        key: "ui.right_panel_width",
+        kind: Kind::Int(240, 640),
+        default: || json!(310),
+        description: "Right panel width in points; drag its left edge to change it, double-click the edge to return to this default",
     },
     Def {
         key: "ui.sidebar_width",

@@ -232,10 +232,11 @@ const META: &[Meta] = &[
     m("ui.sidebar", "interface", "Sidebar", "Sidebar", "Show the tab sidebar in full, as a narrow rail, or hide it."),
     m("ui.tabs", "interface", "Sidebar", "Tab placement", "Where the active workspace's tabs are listed. They are in the title bar whenever the sidebar is hidden or does not fit.").o(TAB_PLACEMENT).c(Control::Segmented),
     m("ui.sidebar_mode", "interface", "Sidebar", "Sidebar depth", "Whether the sidebar lists the active tab's panes under it.").o(SIDEBAR_MODE).c(Control::Tiles),
+    m("ui.right_panel_width", "interface", "Sidebar", "Right panel width", "Width of the right panel.").u("points"),
     m("ui.sidebar_width", "interface", "Sidebar", "Sidebar width", "Width of the expanded sidebar.").u("cells"),
     m("ui.sidebar_padding", "interface", "Sidebar", "Sidebar padding", "Space at the sides of the sidebar rows.").u("pt"),
     m("ui.sidebar_spacing", "interface", "Sidebar", "Sidebar row spacing", "Space between sidebar rows.").u("pt"),
-    m("ui.right_panel", "interface", "Sidebar", "Right panel", "Changed files and diff, or the folder, for the focused pane. Auto shows it while the pane has an agent or its repository has changes."),
+    m("ui.right_panel", "interface", "Sidebar", "Right panel", "Changed files and diff, the folder, or agent and background activity. Closed until you open it; Auto shows it while the pane has an agent or its repository has changes."),
     // interface: Pane header
     m("ui.show_pane_header", "interface", "Pane header", "Show pane headers", "Show each pane's header and its controls."),
     m("ui.pane_header", "interface", "Pane header", "Pane header detail", "How much each pane header shows.").c(Control::Tiles),
