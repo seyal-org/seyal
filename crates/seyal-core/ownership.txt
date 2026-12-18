@@ -42,6 +42,7 @@ termnav.rs terminal
 system_theme.rs terminal
 system_theme terminal
 screen_sync.rs terminal
+pty_input.rs terminal
 # workspace: layout, panes, sessions table, settings, themes, keys
 workspace workspace
 layout workspace
