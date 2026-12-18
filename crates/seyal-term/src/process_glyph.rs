@@ -28,8 +28,9 @@ const HEX: [Stroke; 6] = [
 
 /// The glyph names the manifest can use.
 #[cfg(test)]
-pub(crate) const GLYPHS: [&str; 11] = [
+pub(crate) const GLYPHS: [&str; 14] = [
     "shell", "git", "build", "agent", "test", "logs", "folder", "bench", "node", "remote", "vm",
+    "bell", "alert", "command",
 ];
 
 fn strokes(name: &str) -> Vec<Stroke> {
@@ -94,6 +95,29 @@ fn strokes(name: &str) -> Vec<Stroke> {
             Line(5.0, 7.5, 6.5, 8.7),
             Line(6.5, 8.7, 5.0, 10.0),
             Line(8.0, 10.0, 11.0, 10.0),
+        ],
+        "bell" => vec![
+            Line(3.5, 11.5, 12.5, 11.5),
+            Line(4.8, 11.5, 5.2, 6.8),
+            Line(11.2, 11.5, 10.8, 6.8),
+            Line(5.2, 6.8, 6.5, 4.0),
+            Line(6.5, 4.0, 9.5, 4.0),
+            Line(9.5, 4.0, 10.8, 6.8),
+            Line(7.0, 13.5, 9.0, 13.5),
+        ],
+        "alert" => vec![
+            Line(8.0, 3.0, 13.5, 13.0),
+            Line(13.5, 13.0, 2.5, 13.0),
+            Line(2.5, 13.0, 8.0, 3.0),
+            Line(8.0, 6.8, 8.0, 9.6),
+            Line(8.0, 11.2, 8.0, 11.4),
+        ],
+        "command" => vec![
+            Rect(5.5, 5.5, 5.0, 5.0, 0.5),
+            Ring(4.2, 4.2, 1.8),
+            Ring(11.8, 4.2, 1.8),
+            Ring(4.2, 11.8, 1.8),
+            Ring(11.8, 11.8, 1.8),
         ],
         "vm" => vec![
             Rect(2.5, 3.0, 11.0, 7.5, 1.6),

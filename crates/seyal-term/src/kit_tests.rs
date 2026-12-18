@@ -1,0 +1,630 @@
+use super::*;
+use crate::app::appearance::Appearance;
+
+fn colors(dark: bool) -> ChromeColors {
+    Appearance::default().colors(dark, false)
+}
+
+fn contains(outer: UiRect, inner: UiRect) -> bool {
+    inner[0] >= outer[0] - 0.01
+        && inner[1] >= outer[1] - 0.01
+        && inner[0] + inner[2] <= outer[0] + outer[2] + 0.01
+        && inner[1] + inner[3] <= outer[1] + outer[3] + 0.01
+}
+
+#[test]
+fn a_cap_on_the_lens_is_a_faint_veil_with_white_text() {
+    for dark in [false, true] {
+        let colors = colors(dark);
+        let mut scene = UiScene::default();
+        let row = [0.0, 0.0, 300.0, 34.0];
+        let spec = RowSpec::new("Open");
+        menu_row(&mut scene, row, &spec, RowState::Selected, colors);
+        let lens = scene.shapes()[0].clone();
+        assert_eq!(lens.fill[..3], colors.accent[..3]);
+        let width = keycap(
+            &mut scene,
+            200.0,
+            17.0,
+            "\u{21e7}\u{2318}P",
+            CapSurface::OnLens,
+            colors,
+        );
+        assert!(width >= CAP_HEIGHT);
+        let cap = scene.shapes().last().copied().unwrap().clone();
+        assert!(cap.fill[3] < 80, "{:?}", cap.fill);
+        assert_eq!(scene.texts().last().unwrap().color, tokens::ON_LENS);
+        assert_eq!(cap.rect[3], CAP_HEIGHT);
+    }
+}
+
+#[test]
+fn a_plain_cap_uses_the_tray_fill_and_secondary_text() {
+    let colors = colors(false);
+    let mut scene = UiScene::default();
+    keycap(&mut scene, 0.0, 10.0, "esc", CapSurface::Plain, colors);
+    assert_eq!(scene.shapes()[0].fill, tokens::tray(false));
+    assert_eq!(scene.texts()[0].color, tokens::text_secondary(false));
+}
+
+#[test]
+fn hint_text_on_the_lens_is_muted_white_and_otherwise_tertiary() {
+    let colors = colors(false);
+    let mut scene = UiScene::default();
+    hint_text(
+        &mut scene,
+        [0.0, 0.0, 60.0, 34.0],
+        "\u{2318}1",
+        true,
+        colors,
+    );
+    hint_text(
+        &mut scene,
+        [0.0, 0.0, 60.0, 34.0],
+        "\u{2318}1",
+        false,
+        colors,
+    );
+    let texts = scene.texts();
+    assert_eq!(texts[0].color, tokens::ON_LENS_MUTED);
+    assert_eq!(texts[1].color, tokens::text_tertiary(false));
+    assert!(texts[0].align_right && scene.shapes().is_empty());
+}
+
+#[test]
+fn a_row_on_the_lens_draws_its_content_in_lens_ink_and_a_destructive_lens_is_danger() {
+    let colors = colors(false);
+    let mut scene = UiScene::default();
+    let mut spec = RowSpec::new("Delete");
+    spec.subtitle = Some("forever");
+    spec.hint = Some("\u{232b}");
+    spec.destructive = true;
+    let ink = menu_row(
+        &mut scene,
+        [0.0, 0.0, 300.0, 34.0],
+        &spec,
+        RowState::Selected,
+        colors,
+    );
+    assert_eq!(scene.shapes()[0].fill[..3], colors.danger[..3]);
+    assert_eq!(ink.title, tokens::ON_LENS);
+    let texts = scene.texts();
+    assert_eq!(texts[0].color, tokens::ON_LENS_MUTED, "hint");
+    assert_eq!(texts[1].color, tokens::ON_LENS, "title");
+    assert_eq!(texts[2].color, tokens::ON_LENS_MUTED, "subtitle");
+    let mut plain = UiScene::default();
+    menu_row(
+        &mut plain,
+        [0.0, 0.0, 300.0, 34.0],
+        &spec,
+        RowState::Normal,
+        colors,
+    );
+    assert!(plain.shapes().is_empty(), "no hover wash and no lens");
+    let mut off = UiScene::default();
+    let ink = menu_row(
+        &mut off,
+        [0.0, 0.0, 300.0, 34.0],
+        &spec,
+        RowState::Disabled,
+        colors,
+    );
+    assert_eq!(ink.title, tokens::text_tertiary(false));
+}
+
+#[test]
+fn a_two_line_row_carries_a_tile_a_detail_line_and_a_check_column() {
+    let colors = colors(false);
+    let mut scene = UiScene::default();
+    let mut spec = RowSpec::new("build");
+    spec.detail = Some("~/code/seyal \u{b7} cargo");
+    spec.leading = Leading::Tile(TileKind::Process(Some("cargo")));
+    menu_row(
+        &mut scene,
+        [0.0, 0.0, 340.0, ROW_TWO_LINE],
+        &spec,
+        RowState::Normal,
+        colors,
+    );
+    assert_eq!(scene.shapes()[0].rect[2], 24.0, "a 24 pt tile on two lines");
+    assert_eq!(scene.texts().len(), 2);
+    let mut checked = UiScene::default();
+    let mut spec = RowSpec::new("one");
+    spec.leading = Leading::Check(true);
+    menu_row(
+        &mut checked,
+        [0.0, 0.0, 300.0, 34.0],
+        &spec,
+        RowState::Normal,
+        colors,
+    );
+    assert_eq!(checked.shapes().len(), 2, "the check is two strokes");
+}
+
+#[test]
+fn a_rule_is_a_one_point_line_inset_ten() {
+    let colors = colors(true);
+    let mut scene = UiScene::default();
+    let used = menu_rule(&mut scene, 6.0, 100.0, 200.0, colors);
+    assert_eq!(used, RULE_HEIGHT);
+    let line = scene.shapes()[0];
+    assert_eq!(
+        (line.rect[0], line.rect[1], line.rect[2], line.rect[3]),
+        (16.0, 106.0, 180.0, 1.0)
+    );
+    assert_eq!(line.fill, tokens::line(true));
+}
+
+#[test]
+fn the_popover_surface_is_opaque_ringed_and_floating() {
+    for dark in [false, true] {
+        let colors = colors(dark);
+        let mut scene = UiScene::default();
+        popover_surface(&mut scene, [0.0, 0.0, 200.0, 100.0], Radius::Dialog, colors);
+        let s = scene.shapes()[0];
+        assert_eq!(s.fill[3], 255);
+        assert_eq!(s.radii, [18.0; 4]);
+        assert_eq!(s.border_width, Some(0.5));
+        assert_eq!(s.shadows, tokens::elevation(Elevation::Floating, dark));
+        assert_eq!(Radius::Popover.points(), 16.0);
+        assert_eq!(Radius::HoverCard.points(), 14.0);
+    }
+}
+
+#[test]
+fn a_primary_button_is_a_gradient_with_a_highlight_and_a_destructive_one_uses_danger() {
+    let colors = colors(false);
+    let rect = [10.0, 10.0, 90.0, BUTTON_HEIGHT];
+    let mut scene = UiScene::default();
+    pill_button(
+        &mut scene,
+        rect,
+        "Jump",
+        ButtonKind::Primary,
+        ButtonState::default(),
+        Some("\u{2318}J"),
+        colors,
+    );
+    let primary = scene.shapes()[0];
+    assert_eq!(
+        primary.fill_end.map(|c| c[..3].to_vec()),
+        Some(colors.accent[..3].to_vec())
+    );
+    assert!(primary.highlight[3] > 0 && primary.shadows[0].color[3] > 0);
+    assert_ne!(primary.fill, primary.fill_end.unwrap());
+    let cap = scene.shapes()[1];
+    assert_eq!(cap.fill, tokens::ON_ACCENT_CAP, "an OnPrimary cap");
+    let mut scene = UiScene::default();
+    pill_button(
+        &mut scene,
+        rect,
+        "Quit",
+        ButtonKind::Destructive,
+        ButtonState::default(),
+        None,
+        colors,
+    );
+    let danger = scene.shapes()[0];
+    assert_eq!(
+        danger.fill_end.map(|c| c[..3].to_vec()),
+        Some(colors.danger[..3].to_vec())
+    );
+    assert_eq!(danger.shadows[0].color[3], 0, "no glow");
+    let mut scene = UiScene::default();
+    pill_button(
+        &mut scene,
+        rect,
+        "Cancel",
+        ButtonKind::Secondary,
+        ButtonState::default(),
+        None,
+        colors,
+    );
+    assert_eq!(scene.shapes()[0].fill, tokens::tray(false));
+    assert_eq!(scene.texts()[0].color, colors.text);
+    let mut scene = UiScene::default();
+    pill_button(
+        &mut scene,
+        rect,
+        "Change",
+        ButtonKind::Plain,
+        ButtonState::default(),
+        None,
+        colors,
+    );
+    assert!(scene.shapes().is_empty());
+    assert_eq!(scene.texts()[0].color, colors.accent);
+}
+
+#[test]
+fn the_focus_ring_sits_outside_the_button_in_the_accent() {
+    let colors = colors(false);
+    let rect = [10.0, 10.0, 90.0, BUTTON_HEIGHT];
+    let mut scene = UiScene::default();
+    let state = ButtonState {
+        focused: true,
+        ..ButtonState::default()
+    };
+    pill_button(
+        &mut scene,
+        rect,
+        "OK",
+        ButtonKind::Secondary,
+        state,
+        None,
+        colors,
+    );
+    let ring = scene.shapes().last().copied().unwrap();
+    assert_eq!(ring.border, colors.accent);
+    assert_eq!(ring.border_width, Some(2.0));
+    assert_eq!(ring.rect, [6.0, 6.0, 98.0, 38.0]);
+    assert!(contains(ring.rect, rect) && !contains(rect, ring.rect));
+    assert_eq!(ring.fill[3], 0);
+}
+
+#[test]
+fn a_pressed_button_shrinks_by_two_percent_and_a_hot_one_gets_a_wash() {
+    let colors = colors(false);
+    let rect = [0.0, 0.0, 100.0, 30.0];
+    let mut scene = UiScene::default();
+    let state = ButtonState {
+        pressed: true,
+        ..ButtonState::default()
+    };
+    let drawn = pill_button(
+        &mut scene,
+        rect,
+        "OK",
+        ButtonKind::Primary,
+        state,
+        None,
+        colors,
+    );
+    assert!((drawn[2] - 98.0).abs() < 0.01 && (drawn[3] - 29.4).abs() < 0.01);
+    let mut hot = UiScene::default();
+    let state = ButtonState {
+        hot: true,
+        ..ButtonState::default()
+    };
+    pill_button(
+        &mut hot,
+        rect,
+        "OK",
+        ButtonKind::Primary,
+        state,
+        None,
+        colors,
+    );
+    assert_eq!(hot.shapes()[1].fill, [255, 255, 255, 15]);
+}
+
+#[test]
+fn segmented_returns_equal_rects_inside_the_tray_with_the_selected_one_raised() {
+    let colors = colors(false);
+    let tray = [10.0, 10.0, 300.0, 32.0];
+    let mut scene = UiScene::default();
+    let items = segmented(
+        &mut scene,
+        tray,
+        &["Changes", "Files", "Activity"],
+        1,
+        Fill::Equal,
+        SegSize::Standard,
+        colors,
+    );
+    assert_eq!(items.len(), 3);
+    for item in &items {
+        assert!(contains(tray, *item));
+        assert!((item[2] - items[0][2]).abs() < 0.01);
+    }
+    assert!((items[0][2] - 98.667).abs() < 0.01);
+    let shapes = scene.shapes();
+    assert_eq!(shapes[0].fill, tokens::tray(false));
+    assert_eq!(shapes.len(), 2, "tray and one raised item");
+    assert_eq!(shapes[1].rect, items[1]);
+    assert_eq!(shapes[1].radii, [7.0; 4]);
+    let texts = scene.texts();
+    assert!(texts[1].medium && texts[1].color == colors.text);
+    assert_eq!(texts[0].color, tokens::text_secondary(false));
+    let mut wide = UiScene::default();
+    let items = segmented(
+        &mut wide,
+        tray,
+        &["Tabs", "Panes"],
+        0,
+        Fill::Content,
+        SegSize::Sidebar,
+        colors,
+    );
+    assert!(items[1][0] >= items[0][0] + items[0][2] + 2.0);
+}
+
+#[test]
+fn scroll_affordance_is_silent_without_overflow_and_fades_only_where_rows_hide() {
+    let colors = colors(false);
+    let view = [0.0, 0.0, 300.0, 200.0];
+    let surface = [255, 255, 255, 255];
+    let mut scene = UiScene::default();
+    scroll_affordance(&mut scene, view, 0, 5, 5, surface, colors);
+    assert!(scene.shapes().is_empty(), "no thumb when everything fits");
+    let mut top = UiScene::default();
+    scroll_affordance(&mut top, view, 0, 5, 20, surface, colors);
+    let shapes = top.shapes();
+    assert_eq!(shapes.len(), 2, "a bottom fade and a thumb");
+    assert_eq!(
+        shapes[0].rect[1],
+        200.0 - FADE_HEIGHT,
+        "the fade is at the bottom"
+    );
+    assert_eq!(shapes[1].rect[2], THUMB_WIDTH);
+    assert_eq!(shapes[1].rect[1], 0.0, "the thumb rests at the top");
+    let mut middle = UiScene::default();
+    scroll_affordance(&mut middle, view, 5, 5, 20, surface, colors);
+    let shapes = middle.shapes();
+    assert_eq!(shapes.len(), 3);
+    assert_eq!(shapes[0].rect[1], 0.0);
+    assert_eq!(shapes[0].fill[3], 255);
+    assert_eq!(shapes[0].fill_end.unwrap()[3], 0);
+    let mut end = UiScene::default();
+    scroll_affordance(&mut end, view, 15, 5, 20, surface, colors);
+    let shapes = end.shapes();
+    assert_eq!(shapes.len(), 2, "a top fade and a thumb");
+    let thumb = shapes[1];
+    assert!(thumb.rect[3] >= 24.0 && (thumb.rect[1] + thumb.rect[3] - 200.0).abs() < 0.01);
+    assert_eq!(thumb.fill[3], 90);
+}
+
+#[test]
+fn windows_move_by_whole_rows_and_keep_the_selection_in_view() {
+    assert_eq!(scroll_window(20, 0, 8), Window { first: 0, count: 8 });
+    assert_eq!(scroll_window(20, 10, 8), Window { first: 3, count: 8 });
+    assert_eq!(scroll_window(3, 2, 8), Window { first: 0, count: 3 });
+    assert_eq!(wheel_window(0, 20, 8, 1), 1);
+    assert_eq!(wheel_window(0, 20, 8, -1), 0);
+    assert_eq!(wheel_window(11, 20, 8, 5), 12);
+    assert_eq!(keep_in_view(3, 3, 20, 8), 3);
+    assert_eq!(keep_in_view(3, 2, 20, 8), 2);
+    assert_eq!(keep_in_view(3, 11, 20, 8), 4);
+    assert_eq!(keep_in_view(0, 5, 3, 8), 0);
+}
+
+#[test]
+fn chords_format_the_same_everywhere() {
+    assert_eq!(format_chord("cmd+shift+p", true), "\u{21e7}\u{2318}P");
+    assert_eq!(format_chord("Cmd+Shift+T", true), "\u{21e7}\u{2318}T");
+    assert_eq!(format_chord("cmd+j", true), "\u{2318}J");
+    assert_eq!(format_chord("ctrl+shift+p", false), "Ctrl+Shift+P");
+    assert_eq!(format_chord("ctrl+b c", false), "Ctrl+B C");
+    assert_eq!(
+        join_labels(&["\u{2318}".into(), "\u{21e7}".into(), "D".into()], true),
+        "\u{21e7}\u{2318}D"
+    );
+    assert_eq!(
+        join_labels(
+            &["Ctrl".into(), "K".into(), "then".into(), "C".into()],
+            false
+        ),
+        "Ctrl+K C"
+    );
+    assert!(!format_chord("cmd+shift+t", false).contains("Cmd"));
+}
+
+#[test]
+fn group_headers_place_the_count_after_the_title_and_the_hint_at_the_end() {
+    let colors = colors(false);
+    let mut scene = UiScene::default();
+    let used = section_header(
+        &mut scene,
+        [0.0, 0.0, 380.0, 40.0],
+        "Needs you",
+        Some(3),
+        Some("\u{2318}J next"),
+        HeaderStyle::Group,
+        colors,
+    );
+    assert_eq!(used, GROUP_HEIGHT);
+    let texts = scene.texts();
+    assert_eq!(texts.len(), 3);
+    assert!(texts[0].weight && texts[0].color == tokens::text_secondary(false));
+    assert!(texts[1].medium && texts[1].rect[0] > texts[0].rect[0] + text_width("Needs you", 11.5));
+    assert!(texts[2].align_right && texts[2].rect[0] + texts[2].rect[2] <= 370.01);
+    let mut caption = UiScene::default();
+    let used = section_header(
+        &mut caption,
+        [0.0, 0.0, 300.0, 40.0],
+        "Not in the title bar",
+        None,
+        None,
+        HeaderStyle::Caption(None),
+        colors,
+    );
+    assert_eq!(used, CAPTION_HEIGHT);
+    assert_eq!(caption.texts()[0].size, 11.0);
+}
+
+#[test]
+fn an_empty_state_is_centred_with_a_tile_a_title_and_an_optional_button() {
+    let colors = colors(false);
+    let rect = [0.0, 0.0, 380.0, 220.0];
+    let mut scene = UiScene::default();
+    let button = empty_state(
+        &mut scene,
+        rect,
+        TileKind::Notice,
+        "You're all caught up",
+        "Nothing needs you right now.",
+        Some(("Open settings", ButtonKind::Secondary)),
+        colors,
+    );
+    let button = button.expect("a button");
+    assert!(contains(rect, button));
+    assert!((button[0] + button[2] * 0.5 - 190.0).abs() < 0.01);
+    assert_eq!(scene.shapes()[0].rect[2], EMPTY_TILE);
+    assert!(
+        scene
+            .texts()
+            .iter()
+            .any(|t| t.text == "You're all caught up" && t.align_center)
+    );
+    let mut bare = UiScene::default();
+    assert!(empty_state(&mut bare, rect, TileKind::Notice, "None", "", None, colors).is_none());
+}
+
+fn spec<'a>(kind: ToastKind, body: &'a str) -> ToastSpec<'a> {
+    ToastSpec {
+        kind,
+        program: "claude",
+        title: "Agent needs you",
+        body,
+        has_details: false,
+        jump_chord: Some("\u{2318}J"),
+    }
+}
+
+#[test]
+fn toast_bodies_read_workspace_tab_then_message() {
+    assert_eq!(
+        toast_body("seyal", "build", "approve an edit"),
+        "seyal \u{203a} build \u{b7} approve an edit"
+    );
+    assert_eq!(toast_body("", "build", "done"), "build \u{b7} done");
+    assert_eq!(toast_body("seyal", "", ""), "seyal");
+    assert_eq!(toast_body("", "", "hello"), "hello");
+}
+
+#[test]
+fn toasts_stack_bottom_right_newest_lowest_and_clear_of_a_strip() {
+    let ws = [200.0, 40.0, 900.0, 600.0];
+    let specs = [
+        spec(ToastKind::Info, "one"),
+        spec(
+            ToastKind::Attention,
+            "two lines of text that is long enough to wrap around the toast width for sure",
+        ),
+    ];
+    let layout = toast_layout(ws, 0.0, &specs);
+    assert_eq!(layout.len(), 2);
+    for l in &layout {
+        assert_eq!(l.rect[2], TOAST_WIDTH);
+        assert!((l.rect[0] + l.rect[2] - (ws[0] + ws[2] - TOAST_EDGE)).abs() < 0.01);
+        assert!(contains(ws, l.rect));
+    }
+    assert!(
+        (layout[1].rect[1] + layout[1].rect[3] - (ws[1] + ws[3] - TOAST_EDGE)).abs() < 0.01,
+        "newest lowest"
+    );
+    assert!(
+        layout[0].rect[1] + layout[0].rect[3] <= layout[1].rect[1],
+        "no overlap"
+    );
+    assert!(layout[1].body.len() > 1);
+    let strip = [ws[0], ws[1] + ws[3] - 60.0, ws[2], 60.0];
+    let raised = toast_layout(ws, 60.0, &specs[1..]);
+    assert!(
+        raised[0].rect[1] + raised[0].rect[3] <= strip[1],
+        "above the strip"
+    );
+    let jump = layout[1].first;
+    assert!(
+        jump[2] > button_width("Jump", None, false),
+        "room for the chord"
+    );
+    assert_eq!(layout[1].second.map(|r| r[3]), Some(BUTTON_HEIGHT));
+    assert!(layout[0].second.is_none(), "no details, no second button");
+}
+
+#[test]
+fn a_toast_draws_a_surface_a_tile_and_its_buttons() {
+    let colors = colors(false);
+    let ws = [0.0, 0.0, 800.0, 600.0];
+    let spec = spec(
+        ToastKind::Attention,
+        "seyal \u{203a} build \u{b7} approve an edit",
+    );
+    let layout = toast_layout(ws, 0.0, &[spec]);
+    let mut scene = UiScene::default();
+    toast(&mut scene, &spec, &layout[0], ToastHot::default(), colors);
+    assert_eq!(scene.shapes()[0].rect, layout[0].rect);
+    assert_eq!(scene.shapes()[0].radii, [16.0; 4]);
+    let texts: Vec<&str> = scene.texts().iter().map(|t| t.text.as_str()).collect();
+    assert!(
+        texts.contains(&"Jump") && texts.contains(&"Later") && texts.contains(&"Agent needs you")
+    );
+    assert!(texts.iter().any(|t| t.contains('\u{203a}')));
+}
+
+#[test]
+fn a_tooltip_stays_inside_its_bounds() {
+    let mut scene = UiScene::default();
+    let bounds = [0.0, 0.0, 400.0, 300.0];
+    let rect = tooltip(
+        &mut scene,
+        [380.0, 290.0],
+        "Toggle sidebar",
+        Some("\u{2318}\\"),
+        bounds,
+    );
+    assert!(contains(bounds, rect));
+    assert_eq!(scene.shapes()[0].fill, [30, 31, 36, 240]);
+    assert_eq!(scene.texts()[1].color[3], 153);
+}
+
+#[test]
+fn kit_surfaces_read_their_colours_from_the_chrome_colours() {
+    // A custom accent shows up in the lens, the primary button and the focus ring alike.
+    let mut colors = colors(false);
+    colors.accent = [200, 30, 120, 255];
+    let mut scene = UiScene::default();
+    menu_row(
+        &mut scene,
+        [0.0, 0.0, 200.0, 34.0],
+        &RowSpec::new("x"),
+        RowState::Selected,
+        colors,
+    );
+    pill_button(
+        &mut scene,
+        [0.0, 50.0, 80.0, 30.0],
+        "x",
+        ButtonKind::Primary,
+        ButtonState {
+            focused: true,
+            ..Default::default()
+        },
+        None,
+        colors,
+    );
+    for s in scene.shapes() {
+        if s.fill_end.is_some() || s.border_width == Some(2.0) {
+            let c = if s.border_width == Some(2.0) {
+                s.border
+            } else {
+                s.fill_end.unwrap()
+            };
+            assert_eq!(c[..3], [200, 30, 120]);
+        }
+    }
+}
+
+#[test]
+fn wrapped_lines_fit_keep_non_ascii_separators_and_end_in_an_ellipsis_when_cut() {
+    let rows = wrap_lines(
+        "seyal \u{203a} build \u{b7} approve an edit to a file",
+        120.0,
+        12.0,
+        4,
+    );
+    assert!(rows.len() > 1);
+    assert!(rows.join(" ").contains('\u{203a}'));
+    let cut = wrap_lines(&"word ".repeat(60), 120.0, 12.0, 2);
+    assert_eq!(cut.len(), 2);
+    assert!(cut[1].ends_with('\u{2026}'));
+    assert!(wrap_lines("", 120.0, 12.0, 2).is_empty());
+    let long = wrap_lines(&"x".repeat(80), 100.0, 12.0, 4);
+    assert!(long.len() > 1);
+    assert!(
+        wrap_lines("a\u{202e}b", 100.0, 12.0, 2)[0]
+            .chars()
+            .all(|c| c != '\u{202e}')
+    );
+}

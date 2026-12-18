@@ -70,6 +70,10 @@ mod key_tests;
 mod keyboard;
 #[path = "keys.rs"]
 mod keys;
+// The shared component kit has no callers until the surfaces adopt it.
+#[allow(dead_code)]
+#[path = "kit.rs"]
+mod kit;
 #[path = "app/launch.rs"]
 mod launch;
 #[path = "app/layout_boot.rs"]

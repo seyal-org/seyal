@@ -115,6 +115,82 @@ pub(crate) fn tray(dark: bool) -> UiColor {
     }
 }
 
+/// The modal scrim: a light veil on light finishes, a darker one on dark ones. Fades in over 200 ms.
+pub(crate) fn scrim(dark: bool) -> UiColor {
+    if dark {
+        [0, 0, 0, 82]
+    } else {
+        [10, 12, 20, 36]
+    }
+}
+
+/// The 1 pt separator and hairline colour (menu rules, section dividers).
+pub(crate) fn line(dark: bool) -> UiColor {
+    if dark {
+        [255, 255, 255, 18]
+    } else {
+        [0, 0, 0, 18]
+    }
+}
+
+// Used by the surfaces that adopt the kit.
+#[allow(dead_code)]
+/// The fill of a text field sitting on a floating surface.
+pub(crate) fn field(dark: bool) -> UiColor {
+    if dark {
+        [255, 255, 255, 18]
+    } else {
+        [0, 0, 0, 13]
+    }
+}
+
+/// The opaque fill of a floating surface (menus, popovers, dialogs, toasts).
+pub(crate) fn popover_fill(dark: bool) -> UiColor {
+    if dark {
+        [0x26, 0x27, 0x2c, 255]
+    } else {
+        [255, 255, 255, 255]
+    }
+}
+
+/// The 0.5 pt ring around a floating surface.
+pub(crate) fn popover_ring(dark: bool) -> UiColor {
+    if dark {
+        [255, 255, 255, 26]
+    } else {
+        [0, 0, 0, 26]
+    }
+}
+
+/// Secondary text (the design's t2): subtitles, inactive labels, keycap text.
+pub(crate) fn text_secondary(dark: bool) -> UiColor {
+    if dark {
+        [0x9a, 0x9b, 0xa3, 255]
+    } else {
+        [0x6e, 0x6e, 0x76, 255]
+    }
+}
+
+/// Tertiary text (the design's t3): hints, counts, placeholders.
+pub(crate) fn text_tertiary(dark: bool) -> UiColor {
+    if dark {
+        [0x5f, 0x60, 0x68, 255]
+    } else {
+        [0xa6, 0xa6, 0xae, 255]
+    }
+}
+
+/// A keycap or small chip drawn on the accent (menu lens, primary button): a white veil.
+pub(crate) const ON_ACCENT_CAP: UiColor = [255, 255, 255, 51];
+
+/// Corner radii in logical points.
+pub(crate) const RADIUS_POPOVER: f32 = 16.0;
+pub(crate) const RADIUS_DIALOG: f32 = 18.0;
+pub(crate) const RADIUS_HOVER_CARD: f32 = 14.0;
+pub(crate) const RADIUS_MENU_ROW: f32 = 10.0;
+pub(crate) const RADIUS_BUTTON: f32 = 9.0;
+pub(crate) const RADIUS_KEYCAP: f32 = 5.0;
+
 /// True when a fill reads as dark, for surfaces drawn without the finish at hand.
 pub(crate) fn is_dark(fill: UiColor) -> bool {
     u16::from(fill[0]) + u16::from(fill[1]) + u16::from(fill[2]) <= 400

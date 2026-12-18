@@ -4,6 +4,8 @@
 #   glyph    shell git build agent test logs folder bench node remote vm
 #   colour   #RRGGBB, the hue of the tile
 #   program  the bare executable name, lower case (no directory, no login dash, no extension)
+# A line starting with @ sets the tile of a kind that is not a program: `@kind glyph colour`.
+#   kind     notice problem action host file-m file-a file-d (file-* tiles ignore the glyph)
 # An entry in the `ui.process_icons` setting (same form, entries separated by `;`) comes first and
 # wins over this list. A program in no entry gets the shell glyph on a neutral tile.
 shell   #4a9d6b  sh bash zsh fish dash ksh tcsh csh nu nushell elvish xonsh pwsh powershell login
@@ -17,3 +19,13 @@ agent   #8b5cf6  claude codex gemini opencode amp pi droid copilot
 node    #5b9a3c  node npm npx yarn pnpm bun deno
 remote  #64748b  ssh mosh telnet sftp scp
 vm      #64748b  docker podman qemu vagrant multipass
+
+# Tiles for things that are not programs.
+@notice   bell    #7c8496
+@problem  alert   #d9453b
+@action   command #7c8496
+@host     remote  #64748b
+# File status tiles (Modified, Added, Deleted); renamed and copied use the accent.
+@file-m   shell   #d39a2b
+@file-a   shell   #2fa14a
+@file-d   shell   #d9453b
