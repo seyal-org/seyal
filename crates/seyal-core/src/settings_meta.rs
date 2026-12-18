@@ -209,6 +209,8 @@ const META: &[Meta] = &[
     m("ui.workspace_name_adjectives", "workspaces", "Workspace name words (first)", "Words to start a generated workspace name, such as sunlit. Separate them with commas; leave empty for the built-in list."),
     m("ui.workspace_name_nouns", "workspaces", "Workspace name words (second)", "Words to end a generated workspace name, such as canyon. Separate them with commas; leave empty for the built-in list."),
     m("ui.pane_radius", "workspaces", "Pane corner radius", "Roundness of pane corners.").u("pt"),
+    m("ui.tab_min_width", "workspaces", "Narrowest tab", "Tabs shrink to this width before the rest go into the all-tabs list.").u("pt"),
+    m("ui.tab_compact_after", "workspaces", "Compact tabs after", "With more tabs than this, tabs use a compact width so more stay visible."),
     m("ui.window_inset", "workspaces", "Window margin", "Margin around the panes so rounded window corners do not clip them. 0 turns it off.").u("pt"),
     m("mux.last_tab_behavior", "workspaces", "When the last tab closes", "Keep an empty workspace, or end its session.").o(&[("keep_empty", "Keep it empty"), ("close_session", "Close the session")]),
     m("mux.undo_close_secs", "workspaces", "Undo close for", "How long a closed pane's session is kept so you can reopen it.").u("s"),

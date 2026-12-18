@@ -798,6 +798,9 @@ pub(super) enum SidebarMenuAction {
     RevealDirectory,
     RenameTab,
     RenamePane,
+    /// A workspace in the title-bar list, by its position among the workspaces.
+    SwitchWorkspace(u16),
+    NewWorkspace,
 }
 
 impl SidebarMenuAction {
@@ -811,6 +814,8 @@ impl SidebarMenuAction {
             Self::RevealDirectory => "Show in File Manager",
             Self::RenameTab => "Rename Tab…",
             Self::RenamePane => "Rename Pane…",
+            Self::SwitchWorkspace(_) => "",
+            Self::NewWorkspace => "New Workspace",
         }
     }
 }
@@ -819,6 +824,8 @@ pub(super) struct SidebarMenu {
     pub target: super::accessibility::NavigationTarget,
     pub anchor: Point,
     pub actions: Vec<SidebarMenuAction>,
+    /// Row text for actions that name something (a workspace); empty for the fixed ones.
+    pub labels: Vec<String>,
 }
 
 pub(super) fn workspace_menu_layout(
@@ -834,7 +841,9 @@ pub(super) fn workspace_menu_layout(
         .map(|action| {
             if matches!(
                 action,
-                SidebarMenuAction::CloseWorkspace | SidebarMenuAction::CopyWorkspaceId
+                SidebarMenuAction::CloseWorkspace
+                    | SidebarMenuAction::CopyWorkspaceId
+                    | SidebarMenuAction::NewWorkspace
             ) {
                 top += 8.0;
             }

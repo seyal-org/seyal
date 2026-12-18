@@ -335,6 +335,41 @@ pub(in crate::app) fn draw_sidebar(
             false,
         );
     }
+    // The selection slides under every row's text, so it is drawn before any of it.
+    for &(row_rect, index) in &layout.rows {
+        let Some(entry) = state.navigator.get(index) else {
+            continue;
+        };
+        let indent = match entry {
+            NavigatorRow::Workspace(_) => 0.0,
+            NavigatorRow::Tab(_) => SIDEBAR_DEPTH_INSET,
+            NavigatorRow::Pane(_) => 2.0 * SIDEBAR_DEPTH_INSET,
+        };
+        let r = [
+            row_rect[0] + indent,
+            row_rect[1],
+            row_rect[2] - indent,
+            row_rect[3],
+        ];
+        match entry {
+            NavigatorRow::Workspace(workspace) if workspace.active => {
+                workspace_card(
+                    scene,
+                    slide(Surface::WorkspaceSelection, &workspace.id, r),
+                    colors,
+                );
+            }
+            // With panes listed, the focused pane carries the selection; the tab only does
+            // while it is collapsed.
+            NavigatorRow::Tab(tab) if tab.active && !tab.expanded => {
+                child_chip(scene, slide(Surface::TabRowSelection, &tab.id, r), colors);
+            }
+            NavigatorRow::Pane(pane) if pane.focused => {
+                child_chip(scene, slide(Surface::PaneRowSelection, &pane.id, r), colors);
+            }
+            _ => {}
+        }
+    }
     for &(row_rect, index) in &layout.rows {
         let Some(entry) = state.navigator.get(index) else {
             continue;
@@ -351,10 +386,6 @@ pub(in crate::app) fn draw_sidebar(
         let mid = y + h * 0.5;
         match entry {
             NavigatorRow::Workspace(workspace) => {
-                if workspace.active {
-                    let id = workspace.id.as_str();
-                    workspace_card(scene, slide(Surface::WorkspaceSelection, id, r), colors);
-                }
                 highlight(
                     scene,
                     r,
@@ -369,10 +400,6 @@ pub(in crate::app) fn draw_sidebar(
             NavigatorRow::Tab(tab) => {
                 // With panes listed, the focused pane carries the selection; the tab only does
                 // while it is collapsed.
-                if tab.active && !tab.expanded {
-                    let id = tab.id.as_str();
-                    child_chip(scene, slide(Surface::TabRowSelection, id, r), colors);
-                }
                 highlight(scene, r, false, keyed, pointer, colors, colors.surface);
                 if state.tree_depth == TreeDepth::Panes && tab.pane_count > 0 {
                     disclosure(
@@ -410,10 +437,6 @@ pub(in crate::app) fn draw_sidebar(
                 }
             }
             NavigatorRow::Pane(pane) => {
-                if pane.focused {
-                    let id = pane.id.as_str();
-                    child_chip(scene, slide(Surface::PaneRowSelection, id, r), colors);
-                }
                 highlight(scene, r, false, keyed, pointer, colors, colors.surface);
                 if pane.focused {
                     shape(
@@ -694,7 +717,9 @@ pub(in crate::app) fn draw_workspace_menu(
     for (index, (rect, action)) in rows.into_iter().zip(&menu.actions).enumerate() {
         if matches!(
             action,
-            SidebarMenuAction::CloseWorkspace | SidebarMenuAction::CopyWorkspaceId
+            SidebarMenuAction::CloseWorkspace
+                | SidebarMenuAction::CopyWorkspaceId
+                | SidebarMenuAction::NewWorkspace
         ) {
             shape(
                 scene,
@@ -711,7 +736,10 @@ pub(in crate::app) fn draw_workspace_menu(
         label(
             scene,
             [x + 8.0, y, w - 16.0, h],
-            action.label(),
+            menu.labels
+                .get(index)
+                .filter(|text| !text.is_empty())
+                .map_or(action.label(), String::as_str),
             12.0,
             if *action == SidebarMenuAction::CloseWorkspace {
                 colors.danger

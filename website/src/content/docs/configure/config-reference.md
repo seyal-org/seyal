@@ -71,6 +71,10 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.border_width` | `1` | Thickness of pane and sidebar borders. |
 | `ui.corner_radius` | `5` | Roundness of selections and controls. |
 | `ui.pane_radius` | `10` | Roundness of pane corners. |
+| `ui.workspace_name_adjectives` | `""` | Words to start a generated workspace name, such as sunlit. Separate them with commas; leave empty for the built-in list. |
+| `ui.workspace_name_nouns` | `""` | Words to end a generated workspace name, such as canyon. Separate them with commas; leave empty for the built-in list. |
+| `ui.tab_min_width` | `92` | Tabs shrink to this width before the rest go into the all-tabs list. |
+| `ui.tab_compact_after` | `9` | With more tabs than this, tabs use a compact width so more stay visible. |
 | `ui.window_inset` | `5` | Margin around the panes so rounded window corners do not clip them. 0 turns it off. (Not in release 2026.12.16) |
 | `mux.last_tab_behavior` | `"keep_empty"` | Keep an empty workspace, or end its session. |
 | `mux.undo_close_secs` | `10` | How long a closed pane's session is kept so you can reopen it. |

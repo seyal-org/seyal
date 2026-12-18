@@ -300,6 +300,18 @@ pub const DEFS: &[Def] = &[
         description: "Pane corner radius in logical points",
     },
     Def {
+        key: "ui.tab_min_width",
+        kind: Kind::Int(40, 240),
+        default: || json!(92),
+        description: "Narrowest a tab may get before the rest move into the all-tabs list, in logical points",
+    },
+    Def {
+        key: "ui.tab_compact_after",
+        kind: Kind::Int(2, 64),
+        default: || json!(9),
+        description: "Number of tabs above which tabs shrink to a compact width",
+    },
+    Def {
         key: "ui.workspace_name_adjectives",
         kind: Kind::Text,
         default: || json!(""),

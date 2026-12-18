@@ -99,6 +99,10 @@ version = 1
 # corner_radius = 5
 # Pane corner radius in logical points (whole number 0 to 16)
 # pane_radius = 10
+# Narrowest a tab may get before the rest move into the all-tabs list, in logical points (whole number 40 to 240)
+# tab_min_width = 92
+# Number of tabs above which tabs shrink to a compact width (whole number 2 to 64)
+# tab_compact_after = 9
 # First words for generated workspace names, comma-separated; empty uses the built-in list (text)
 # workspace_name_adjectives = ""
 # Second words for generated workspace names, comma-separated; empty uses the built-in list (text)

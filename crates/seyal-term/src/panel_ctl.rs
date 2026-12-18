@@ -781,9 +781,37 @@ impl App {
         self.panels.workspace_menu = Some(SidebarMenu {
             target,
             anchor,
+            labels: vec![String::new(); actions.len()],
             actions,
         });
         self.selected = 0;
+        self.set_overlay(Overlay::WorkspaceMenu);
+    }
+
+    /// The title-bar workspace list: every workspace to switch to, then a way to make one.
+    pub(super) fn show_workspace_switcher(&mut self, anchor: super::Point) {
+        use super::panels::{NavigatorRow, SidebarMenu, SidebarMenuAction};
+        let mut actions = Vec::new();
+        let mut labels = Vec::new();
+        let mut active = 0;
+        for row in &self.panels.navigator {
+            if let NavigatorRow::Workspace(workspace) = row {
+                if workspace.active {
+                    active = actions.len();
+                }
+                labels.push(workspace.name.clone());
+                actions.push(SidebarMenuAction::SwitchWorkspace(actions.len() as u16));
+            }
+        }
+        actions.push(SidebarMenuAction::NewWorkspace);
+        labels.push(String::new());
+        self.panels.workspace_menu = Some(SidebarMenu {
+            target: NavigationTarget::Workspace(self.workspace.clone()),
+            anchor,
+            actions,
+            labels,
+        });
+        self.selected = active;
         self.set_overlay(Overlay::WorkspaceMenu);
     }
 
@@ -889,6 +917,21 @@ impl App {
                         }
                     }
                 }
+                (SwitchWorkspace(index), _) => {
+                    let id = self
+                        .panels
+                        .navigator
+                        .iter()
+                        .filter_map(|row| match row {
+                            super::panels::NavigatorRow::Workspace(w) => Some(w.id.clone()),
+                            _ => None,
+                        })
+                        .nth(usize::from(*index));
+                    if let Some(id) = id {
+                        self.action("workspace.activate", json!({"workspace": id}));
+                    }
+                }
+                (NewWorkspace, _) => self.new_workspace(),
                 (RenameTab, NavigationTarget::Tab(id)) => self.rename_tab_at(&id),
                 (RenamePane, NavigationTarget::Pane(id)) => self.rename_pane_at(&id),
                 _ => {}

@@ -746,12 +746,25 @@ fn many_tabs_keep_a_minimum_width_and_overflow_into_a_list() {
     let toolbar = Toolbar::new(&app, 900.0);
     let slots = toolbar.tab_slots();
     assert!(slots.len() < 40 && !slots.is_empty());
-    assert!(slots.iter().all(|(r, _)| r[2] >= tabstrip::TAB_MIN_WIDTH));
+    // Past `ui.tab_compact_after` tabs the minimum is the compact width (65% of the setting).
+    let compact = app.appearance.metrics.tab_min_width * 0.65;
+    assert!(slots.iter().all(|(r, _)| r[2] >= compact));
     let last = slots[slots.len() - 1].0;
     assert!(matches!(
         toolbar.hit([last[0] + last[2] + 15.0, last[1] + last[3] / 2.0]),
         Some(Tool::Sessions)
     ));
+}
+
+#[test]
+fn a_few_tabs_keep_the_full_minimum_width() {
+    let app = app_with_tabs(8);
+    let slots = Toolbar::new(&app, 900.0).tab_slots();
+    assert!(
+        slots
+            .iter()
+            .all(|(r, _)| r[2] >= app.appearance.metrics.tab_min_width)
+    );
 }
 
 #[test]

@@ -191,7 +191,8 @@ impl App {
             self.tween_from(
                 tween::Surface::ContentFade,
                 &format!("{}/{}", self.workspace, self.tab),
-                [0.0; 4],
+                // Not from zero: a card that blanks and refills reads as a flicker.
+                [0.45, 0.0, 0.0, 0.0],
                 [1.0, 0.0, 0.0, 0.0],
                 tween::FADE,
             )[0],

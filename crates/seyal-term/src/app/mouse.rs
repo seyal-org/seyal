@@ -175,7 +175,14 @@ impl App {
                     Overlay::Sessions
                 });
             }
-            Tool::Workspace => self.open_palette_for("workspace.activate"),
+            Tool::Workspace if self.overlay == Overlay::WorkspaceMenu => {
+                self.panels.workspace_menu = None;
+                self.set_overlay(Overlay::None);
+            }
+            Tool::Workspace => {
+                let [x, y, _, h] = toolbar.rect_of(&Tool::Workspace).unwrap_or_default();
+                self.show_workspace_switcher([x, y + h + 4.0]);
+            }
             Tool::Sidebar => self.toggle_panel("sidebar"),
             Tool::Panel => self.toggle_panel("right"),
             Tool::Attention if self.overlay == Overlay::Bell => self.set_overlay(Overlay::None),

@@ -105,6 +105,8 @@ pub(super) struct Metrics {
     pub border: f32,
     pub radius: f32,
     pub pane_radius: f32,
+    pub tab_min_width: f32,
+    pub tab_compact_after: usize,
 }
 
 impl Metrics {
@@ -123,6 +125,8 @@ impl Default for Metrics {
             border: 1.0,
             radius: 5.0,
             pane_radius: 10.0,
+            tab_min_width: 92.0,
+            tab_compact_after: 9,
         }
     }
 }
@@ -233,6 +237,11 @@ impl Appearance {
                 border: number("ui.border_width", defaults.metrics.border),
                 radius: number("ui.corner_radius", defaults.metrics.radius),
                 pane_radius: number("ui.pane_radius", defaults.metrics.pane_radius),
+                tab_min_width: number("ui.tab_min_width", defaults.metrics.tab_min_width),
+                tab_compact_after: number(
+                    "ui.tab_compact_after",
+                    defaults.metrics.tab_compact_after as f32,
+                ) as usize,
             },
             header: match text("ui.pane_header") {
                 Some("compact") => HeaderDensity::Compact,

@@ -236,6 +236,8 @@ table or from the website's settings reference, or when a default differs.
 | `ui.border_width` | `1` | config file | Pane and navigator border width in logical points |
 | `ui.corner_radius` | `5` | config file | Selection and control corner radius in logical points |
 | `ui.pane_radius` | `10` | config file | Pane corner radius in logical points |
+| `ui.tab_min_width` | `92` | config file | Narrowest a tab may get, in logical points, before the rest move into the all-tabs list (tabs shrink to 65% of this once there are more than `ui.tab_compact_after`) |
+| `ui.tab_compact_after` | `9` | config file | Tab count above which tabs use the compact width |
 | `ui.window_inset` | `5` | config file | Margin between the pane grid and the window's side edges in logical points, so rounded window corners do not clip a pane on macOS (0 turns it off; full screen has none) |
 | `mux.last_tab_behavior` | `"keep_empty"` | app data | Behavior when the last tab closes |
 | `mux.undo_close_secs` | `10` | app data | Seconds to retain closed pane sessions for undo |

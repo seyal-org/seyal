@@ -6,7 +6,7 @@ use super::{
         HEADER_HEIGHT, PANE_CONTROL_COUNT, PANE_CONTROL_SIZE, Point, Rect, TITLE_HEIGHT, contains,
         pane_control_columns,
     },
-    tabstrip::{CLOSE_SIZE, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_WIDTH, tab_title},
+    tabstrip::{CLOSE_SIZE, TAB_GAP, TAB_MAX_WIDTH, tab_title},
     tween,
 };
 use seyal_protocol::screen::Rgb;
@@ -310,7 +310,14 @@ impl Toolbar {
         let button = NEW_TAB_WIDTH + TAB_GAP;
         let tabs = active_workspace_tabs(&app.last_layout);
         let available = (tab_end - tab_start - button).max(0.0);
-        let fit = |span: f32| ((span + TAB_GAP) / (TAB_MIN_WIDTH + TAB_GAP)) as usize;
+        // Many tabs shrink to a compact width (a third narrower) so more stay on screen.
+        let metrics = app.appearance.metrics;
+        let min_width = if tabs.len() > metrics.tab_compact_after {
+            (metrics.tab_min_width * 0.65).max(44.0)
+        } else {
+            metrics.tab_min_width
+        };
+        let fit = |span: f32| ((span + TAB_GAP) / (min_width + TAB_GAP)) as usize;
         let overflow = tabs.len() > fit(available);
         let span = if overflow {
             available - button
@@ -324,7 +331,7 @@ impl Toolbar {
             tabs.len()
         };
         let mut x = tab_start;
-        if count > 0 && span >= TAB_MIN_WIDTH && tab_height >= CONTROL_HEIGHT {
+        if count > 0 && span >= min_width && tab_height >= CONTROL_HEIGHT {
             let active = tabs
                 .iter()
                 .position(|tab| tab["id"] == app.tab)
@@ -333,7 +340,7 @@ impl Toolbar {
             let usable = span - TAB_GAP * extra_tabs;
             let equal = (usable / count as f32).min(TAB_MAX_WIDTH);
             // The active tab always carries its close button. Give its title the spare width.
-            let active_width = equal.max(128.0).min(usable - TAB_MIN_WIDTH * extra_tabs);
+            let active_width = equal.max(128.0).min(usable - min_width * extra_tabs);
             let inactive_width = ((usable - active_width) / extra_tabs.max(1.0)).min(TAB_MAX_WIDTH);
             let first = active.saturating_add(1).saturating_sub(count);
             for (index, tab) in tabs.iter().enumerate().skip(first).take(count) {
@@ -385,6 +392,12 @@ impl Toolbar {
             .iter()
             .filter_map(|(rect, _, tab)| Some((*rect, tab["id"].as_str()?.to_owned())))
             .collect()
+    }
+
+    pub(crate) fn rect_of(&self, wanted: &Tool) -> Option<Rect> {
+        self.controls
+            .iter()
+            .find_map(|(rect, tool)| (tool == wanted).then_some(*rect))
     }
 
     pub(crate) fn hit(&self, pointer: Point) -> Option<&Tool> {
@@ -548,91 +561,99 @@ impl Toolbar {
                 NONE,
             );
         }
-        for (rect, index, tab) in &self.tabs {
-            let [x, y, w, h] = *rect;
-            let active = tab["id"] == app.tab;
-            let hot = contains(*rect, pointer);
-            let status = tab["id"]
-                .as_str()
-                .and_then(|id| app.panels.tab_status(id))
-                .filter(|_| app.appearance.show_status);
-            let title = tab_title(tab, *index);
-            let drop = app
-                .drop_preview
-                .as_ref()
-                .is_some_and(|(target, edge)| tab["id"] == *target && edge == "tab");
-            // The selected tab's pill and stripe slide from the previously selected tab.
-            let selected = active.then(|| {
-                app.tween(
-                    tween::Surface::TabSelection,
-                    tab["id"].as_str().unwrap_or_default(),
-                    *rect,
-                    tween::SELECTION,
-                )
-            });
-            if hot || drop || active {
-                shape(
-                    scene,
-                    pill(selected.unwrap_or(*rect)),
-                    PILL_RADIUS,
-                    if active || drop {
-                        colors.surface
+        // Every fill first, then every title: a sliding pill must never cover a title.
+        for pass in 0..2 {
+            for (rect, index, tab) in &self.tabs {
+                let [x, y, w, h] = *rect;
+                let active = tab["id"] == app.tab;
+                let hot = contains(*rect, pointer);
+                let status = tab["id"]
+                    .as_str()
+                    .and_then(|id| app.panels.tab_status(id))
+                    .filter(|_| app.appearance.show_status);
+                let title = tab_title(tab, *index);
+                let drop = app
+                    .drop_preview
+                    .as_ref()
+                    .is_some_and(|(target, edge)| tab["id"] == *target && edge == "tab");
+                if pass == 0 {
+                    // The selected tab's pill and stripe slide from the previously selected tab.
+                    let selected = active.then(|| {
+                        app.tween(
+                            tween::Surface::TabSelection,
+                            tab["id"].as_str().unwrap_or_default(),
+                            *rect,
+                            tween::SELECTION,
+                        )
+                    });
+                    if hot || drop || active {
+                        shape(
+                            scene,
+                            pill(selected.unwrap_or(*rect)),
+                            PILL_RADIUS,
+                            if active || drop {
+                                colors.surface
+                            } else {
+                                tween::mix_color(colors.bar, colors.text, 0.06)
+                            },
+                            if drop {
+                                colors.accent
+                            } else if active {
+                                colors.border
+                            } else {
+                                NONE
+                            },
+                        );
+                    }
+                    // Settled, the selected tab has only its full stripe; while sliding, the tab it
+                    // left or is reaching shows the dimmed one underneath.
+                    if selected != Some(*rect) {
+                        let (stripe, stripe_color) =
+                            tab_stripe(pill(*rect), false, workspace_color, colors);
+                        shape(scene, stripe, 1.0, stripe_color, NONE);
+                    }
+                    if let Some(slid) = selected {
+                        let (stripe, stripe_color) =
+                            tab_stripe(pill(slid), true, workspace_color, colors);
+                        shape(scene, stripe, 1.0, stripe_color, NONE);
+                    }
+                    if let Some(status) = status {
+                        shape(
+                            scene,
+                            [x + 11.0, y + h * 0.5 - 3.5, 7.0, 7.0],
+                            3.5,
+                            // Background work is a hollow ring: it does not need the person.
+                            if matches!(status, Status::Background(_)) {
+                                NONE
+                            } else {
+                                colors.status_color(status)
+                            },
+                            if matches!(status, Status::Background(_)) {
+                                colors.status_color(status)
+                            } else {
+                                NONE
+                            },
+                        );
+                    }
+                }
+                if pass == 1 {
+                    // Plain text, with the status dot only when the tab has a verified status.
+                    let label_inset = if status.is_some() { 26.0 } else { 12.0 };
+                    let reserve = if active || hot {
+                        CLOSE_SIZE + 10.0
                     } else {
-                        tween::mix_color(colors.bar, colors.text, 0.06)
-                    },
-                    if drop {
-                        colors.accent
-                    } else if active {
-                        colors.border
-                    } else {
-                        NONE
-                    },
-                );
+                        8.0
+                    };
+                    name_label(
+                        scene,
+                        [x + label_inset, y, (w - label_inset - reserve).max(0.0), h],
+                        &title,
+                        colors.metrics.text_size,
+                        colors.text,
+                        active,
+                    );
+                }
             }
-            // Settled, the selected tab has only its full stripe; while sliding, the tab it
-            // left or is reaching shows the dimmed one underneath.
-            if selected != Some(*rect) {
-                let (stripe, stripe_color) =
-                    tab_stripe(pill(*rect), false, workspace_color, colors);
-                shape(scene, stripe, 1.0, stripe_color, NONE);
-            }
-            if let Some(slid) = selected {
-                let (stripe, stripe_color) = tab_stripe(pill(slid), true, workspace_color, colors);
-                shape(scene, stripe, 1.0, stripe_color, NONE);
-            }
-            if let Some(status) = status {
-                shape(
-                    scene,
-                    [x + 11.0, y + h * 0.5 - 3.5, 7.0, 7.0],
-                    3.5,
-                    // Background work is a hollow ring: it does not need the person.
-                    if matches!(status, Status::Background(_)) {
-                        NONE
-                    } else {
-                        colors.status_color(status)
-                    },
-                    if matches!(status, Status::Background(_)) {
-                        colors.status_color(status)
-                    } else {
-                        NONE
-                    },
-                );
-            }
-            // Plain text, with the status dot only when the tab has a verified status.
-            let label_inset = if status.is_some() { 26.0 } else { 12.0 };
-            let reserve = if active || hot {
-                CLOSE_SIZE + 10.0
-            } else {
-                8.0
-            };
-            name_label(
-                scene,
-                [x + label_inset, y, (w - label_inset - reserve).max(0.0), h],
-                &title,
-                colors.metrics.text_size,
-                colors.text,
-                active,
-            );
         }
         for &(rect, ref tool) in &self.controls {
             if matches!(tool, Tool::TabClose(_)) {

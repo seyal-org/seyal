@@ -1054,3 +1054,36 @@ fn a_split_and_a_close_animate_while_the_grid_uses_the_final_rects() {
     assert_eq!(app.closing_panes.len(), 1);
     assert_eq!(view(&app, &left).rect, [0.0, 0.0, 1.0, 1.0]);
 }
+
+#[test]
+fn the_title_bar_workspace_list_opens_stays_open_and_switches() {
+    let mut app = window();
+    app.call("workspace.create", json!({"focus": false}));
+    app.refresh_layout();
+    app.refresh_navigator();
+    let first = app.workspace.clone();
+    let width = app.geometry().viewport[2];
+    let rect = Toolbar::new(&app, width)
+        .rect_of(&Tool::Workspace)
+        .expect("the switcher is shown");
+    click_at(&mut app, [rect[0] + 20.0, rect[1] + 10.0]);
+    assert!(app.overlay == Overlay::WorkspaceMenu, "the list stays open");
+    // The second row is the other workspace.
+    let menu = app.panels.workspace_menu.as_ref().expect("a menu");
+    assert_eq!(
+        menu.actions.len(),
+        3,
+        "two workspaces and a new-workspace row"
+    );
+    let (_, rows) = panels::workspace_menu_layout(
+        menu.anchor,
+        width,
+        app.geometry().viewport[3],
+        &menu.actions,
+    );
+    let second = rows[1];
+    click_at(&mut app, [second[0] + 10.0, second[1] + 10.0]);
+    assert!(app.overlay == Overlay::None);
+    app.refresh_layout();
+    assert_ne!(app.workspace, first, "the other workspace is active");
+}
