@@ -574,13 +574,10 @@ fn handle_inner(
                 }
                 // Garbage, truncation, oversize or no budget: say so once (id 0: no request could
                 // be read), then close. The body was never read, so the stream cannot go on.
-                let code = e
-                    .code()
-                    .map_or_else(|| "invalid_params".to_string(), |c| c.as_str().to_string());
                 let until = std::time::Instant::now() + frame_timeout();
                 let _ = write_frame(
                     &mut Deadline { conn, until },
-                    &failure(0, &code, format!("bad frame: {e}")),
+                    &Response::failure(0, e.refusal()),
                 );
                 return Ok(());
             }
