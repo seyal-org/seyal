@@ -75,6 +75,9 @@ impl App {
             || self.toast_fading(Instant::now())
             || self.focus_ring_moving(Instant::now())
             || self.sidebar_lens_moving(Instant::now())
+            || self
+                .ws_slide
+                .is_some_and(|(at, _)| at.elapsed() < motion::SWAP)
             || self.settings_animating()
     }
     /// True while a tab's cards are entering after a tab or workspace switch.
@@ -521,6 +524,7 @@ impl App {
                 s.rows[index / cols][index % cols].text = ch.to_string();
             }
         }
+        self.panels.slide_spans = Default::default();
         let toolbar = Toolbar::new(self, logical_width);
         toolbar.draw(&mut chrome, self, logical_width, colors);
         if self.overlay == Overlay::None {
@@ -656,6 +660,16 @@ impl App {
             motion_ok && !dragging,
         );
         let widths_moving = self.panel_widths_moving(now);
+        for (full, layout) in self
+            .panel_full
+            .iter_mut()
+            .zip([geometry.left_panel, geometry.right_panel])
+        {
+            if let Some(rect) = layout {
+                *full = rect[2];
+            }
+        }
+        let panel_full = self.panel_full;
         if let Some(rect) = left {
             let lens = &mut self.sidebar_lens;
             // While the width eases the rows move every frame: the lens follows them exactly.
@@ -678,11 +692,11 @@ impl App {
             );
             // Changing between the full list and the rail fades the new content in over the
             // sidebar's surface (the first command), while the width eases.
-            if self.sidebar_rail != Some(self.panels.rail) {
+            if self.sidebar_rail != Some(self.panels.rail_shown()) {
                 if self.sidebar_rail.is_some() && motion_ok {
                     self.sidebar_mode_at = Some(now);
                 }
-                self.sidebar_rail = Some(self.panels.rail);
+                self.sidebar_rail = Some(self.panels.rail_shown());
             }
             if let Some(at) = self.sidebar_mode_at {
                 let t =
@@ -698,14 +712,17 @@ impl App {
                 &mut chrome,
                 host,
                 &self.host_chip(),
-                self.panels.rail,
+                self.panels.rail_shown(),
                 self.overlay == Overlay::Connections
                     || (self.overlay == Overlay::None && super::scene::contains(host, pointer)),
                 colors,
             );
+            fade_with_width(&mut chrome, start, rect, panel_full[0]);
         }
         if let Some(rect) = right {
+            let start = chrome.len();
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
+            fade_with_width(&mut chrome, start, rect, panel_full[1]);
         }
         agent_ui::draw_cards(
             &mut chrome,
@@ -814,6 +831,7 @@ impl App {
                 &cell_transforms,
             );
             self.glide_lenses(&mut chrome, Instant::now());
+            self.slide_workspace_tabs(&mut chrome, Instant::now());
             let viewport = [
                 self.viewport_size.0 as f32 / self.scale,
                 self.viewport_size.1 as f32 / self.scale,
@@ -1365,6 +1383,46 @@ impl App {
         Some(rect)
     }
 
+    /// A workspace switch: the tab capsules and sidebar rows of the old workspace slide and fade
+    /// out as the new ones slide and fade in, over `motion::SWAP` on the same ease. Scene
+    /// commands only, so the GPU interpolates; it ends on its own and a frame is asked for only
+    /// while it runs.
+    fn slide_workspace_tabs(&mut self, scene: &mut UiScene, now: Instant) {
+        const TRAVEL: f32 = 28.0;
+        let spans = [0, 1].map(|i| self.panels.slide_spans[i].get());
+        let running = self
+            .ws_slide
+            .filter(|(at, _)| now.saturating_duration_since(*at) < motion::SWAP)
+            .filter(|_| self.motion_allowed());
+        let Some((at, direction)) = running else {
+            self.ws_slide = None;
+            // At rest: keep what is drawn for the next switch to slide out.
+            for (ghost, (start, end)) in self.ws_ghost.iter_mut().zip(spans) {
+                *ghost = scene.fragment(start, end);
+            }
+            return;
+        };
+        let p = motion::swap_progress(at, now);
+        // Later spans first, so an insert never moves the span still to do.
+        let mut order = [0, 1];
+        order.sort_by_key(|&i| std::cmp::Reverse(spans[i].0));
+        for i in order {
+            let (start, end) = spans[i];
+            if end > start {
+                scene.fade_range(start, end, p);
+                scene.shift_range(start, end, direction * TRAVEL * (1.0 - p));
+            }
+            // The old tabs leave the other way: a copy faded and shifted in place.
+            let ghost = self.ws_ghost[i].clone();
+            let n = ghost.len();
+            if n > 0 {
+                scene.insert_fragment(end, ghost);
+                scene.fade_range(end, end + n, 1.0 - p);
+                scene.shift_range(end, end + n, -direction * TRAVEL * p);
+            }
+        }
+    }
+
     fn panel_widths_moving(&self, now: Instant) -> bool {
         [&self.left_panel_tween, &self.right_panel_tween]
             .into_iter()
@@ -1382,6 +1440,9 @@ impl App {
             anchor(at);
         }
         if let Some(at) = &mut self.tab_swap {
+            anchor(at);
+        }
+        if let Some((at, _)) = &mut self.ws_slide {
             anchor(at);
         }
         if let Some((at, _)) = &mut self.born {
@@ -1549,4 +1610,15 @@ pub(super) fn resize_terminal(
     }
     // A different window owns the terminal. Only window focus can explicitly take it over.
     reply.is_ok() || reply.is_err_and(|error| error.code == "resize_denied")
+}
+
+/// A side panel's content while its width eases: cut to the animated rect and faded with it, so
+/// nothing of a closing panel hangs in the window and an opening one arrives with its edge.
+fn fade_with_width(scene: &mut UiScene, start: usize, rect: [f32; 4], full: f32) {
+    if full <= 0.0 || rect[2] >= full - 0.5 {
+        return;
+    }
+    scene.clip_from(start, rect);
+    let t = ((rect[2] / full - 0.15) / 0.85).clamp(0.0, 1.0);
+    scene.fade_from(start, t * t * (3.0 - 2.0 * t));
 }

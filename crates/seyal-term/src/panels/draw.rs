@@ -288,8 +288,8 @@ fn draw_rail_item(
 fn lens_target(state: &PanelsState, rows: &[(Rect, usize)]) -> Option<Rect> {
     rows.iter()
         .find_map(|&(r, index)| match state.navigator.get(index)? {
-            NavigatorRow::Tab(tab) if tab.active && !state.rail && !tab.expanded => Some(r),
-            NavigatorRow::Pane(pane) if pane.focused && !state.rail => {
+            NavigatorRow::Tab(tab) if tab.active && !state.rail_shown() && !tab.expanded => Some(r),
+            NavigatorRow::Pane(pane) if pane.focused && !state.rail_shown() => {
                 let [x, y, w, h] = r;
                 Some([x + SIDEBAR_CHILD_INSET, y, w - SIDEBAR_CHILD_INSET, h])
             }
@@ -319,7 +319,7 @@ pub(in crate::app) fn draw_sidebar_with(
         .iter()
         .filter(|row| matches!(row, NavigatorRow::Tab(_)))
         .count();
-    if !state.rail && !state.tabs_titlebar {
+    if !state.rail_shown() && !state.tabs_titlebar {
         // One segment in the sidebar tray ("Targets" joins it when that is approved).
         let [hx, hy, _, hh] = layout.header;
         let count = tabs.to_string();
@@ -376,7 +376,7 @@ pub(in crate::app) fn draw_sidebar_with(
         );
     }
     let count = state.navigator_len();
-    if count == 0 && !state.rail && !state.tabs_titlebar {
+    if count == 0 && !state.rail_shown() && !state.tabs_titlebar {
         label(
             scene,
             layout.label,
@@ -393,13 +393,14 @@ pub(in crate::app) fn draw_sidebar_with(
     {
         lens(scene, at, colors);
     }
+    let rows_start = scene.len();
     for &(row_rect, index) in &layout.rows {
         let Some(entry) = state.navigator.get(index) else {
             continue;
         };
         let keyed = state.focus == Some(PanelFocus::Sidebar) && state.sidebar_sel == index;
         match entry {
-            NavigatorRow::Tab(tab) if state.rail => {
+            NavigatorRow::Tab(tab) if state.rail_shown() => {
                 draw_rail_item(scene, row_rect, tab, keyed, pointer, colors, appearance);
             }
             NavigatorRow::Tab(tab) => {
@@ -423,6 +424,7 @@ pub(in crate::app) fn draw_sidebar_with(
             }
         }
     }
+    state.slide_spans[1].set((rows_start, scene.len()));
     if layout.scroll_area[2] > 0.0 && layout.scroll_area[3] > 0.0 {
         // The list scrolls: fades where rows hide and a thumb (K8), over the sidebar's own fill.
         let shown = layout

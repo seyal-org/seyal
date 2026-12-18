@@ -49,13 +49,59 @@ fn the_rail_stacks_one_item_per_tab_and_ends_with_a_centred_add_button() {
     );
 }
 
+fn ask(sidebar: bool, right: bool, right_first: bool) -> PanelAsk {
+    PanelAsk {
+        sidebar,
+        rail: false,
+        sidebar_width: 255.0,
+        right,
+        right_width: 310.0,
+        right_min: 240.0,
+        right_first,
+    }
+}
+
 #[test]
-fn narrow_windows_have_no_sidebar_and_wide_ones_both_panels() {
-    assert_eq!(plan(600.0, true, true, 174.0), PanelPlan::default());
-    let p = plan(1200.0, true, true, 174.0);
-    assert!(p.left == 174.0 && p.right >= 280.0);
-    assert_eq!(plan(1200.0, false, false, 174.0), PanelPlan::default());
-    assert_eq!(plan(800.0, true, true, 174.0).right, 0.0);
+fn wide_windows_show_both_panels_at_their_wanted_widths() {
+    let p = plan(1200.0, ask(true, true, false));
+    assert_eq!((p.left, p.right, p.rail), (255.0, 310.0, false));
+    assert_eq!(plan(1200.0, ask(false, false, false)), PanelPlan::default());
+}
+
+#[test]
+fn an_asked_for_panel_is_never_dropped_for_a_narrow_window() {
+    // Sidebar alone at the owner's width.
+    let p = plan(595.0, ask(true, false, false));
+    assert!(p.left > 0.0 && 595.0 - p.left >= MIN_TERMINAL, "{p:?}");
+    // Right alone.
+    let p = plan(595.0, ask(false, true, true));
+    assert!(p.right > 0.0 && 595.0 - p.right >= MIN_TERMINAL, "{p:?}");
+    for width in [400.0, 450.0, 600.0, 900.0] {
+        for (s, r) in [(true, false), (false, true)] {
+            let p = plan(width, ask(s, r, r));
+            assert!(p.left > 0.0 || !s, "{width} {p:?}");
+            assert!(p.right > 0.0 || !r, "{width} {p:?}");
+        }
+    }
+}
+
+#[test]
+fn a_squeeze_shrinks_then_rails_then_the_last_asked_panel_wins() {
+    // Shrink: both fit at their minimums.
+    let p = plan(900.0, ask(true, true, false));
+    assert!(
+        !p.rail && p.left >= SIDEBAR_MIN_WIDTH && p.right >= 240.0,
+        "{p:?}"
+    );
+    assert!(p.left + p.right <= 900.0 - MIN_TERMINAL + 0.01);
+    // Rail: the full sidebar falls back to the rail beside the right panel.
+    let p = plan(660.0, ask(true, true, false));
+    assert!(p.rail && p.left == RAIL_WIDTH && p.right >= 240.0, "{p:?}");
+    // Still short: the panel asked for last wins and the other yields.
+    let p = plan(595.0, ask(true, true, true));
+    assert!(p.left == 0.0 && p.right > 0.0, "{p:?}");
+    let p = plan(595.0, ask(true, true, false));
+    assert!(p.right == 0.0 && p.left > 0.0, "{p:?}");
 }
 
 #[test]

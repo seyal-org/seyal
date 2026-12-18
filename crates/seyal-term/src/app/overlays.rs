@@ -222,7 +222,7 @@ impl App {
             accessibility::NavigationTarget::Tab(id) => {
                 let sidebar = geometry
                     .left_panel
-                    .filter(|_| !self.panels.tabs_titlebar && !self.panels.rail);
+                    .filter(|_| !self.panels.tabs_titlebar && !self.panels.rail_shown());
                 if let Some(rect) = sidebar {
                     let index = self
                         .panels
@@ -255,7 +255,7 @@ impl App {
             accessibility::NavigationTarget::Pane(_) => {
                 let rect = geometry
                     .left_panel
-                    .filter(|_| !self.panels.tabs_titlebar && !self.panels.rail)?;
+                    .filter(|_| !self.panels.tabs_titlebar && !self.panels.rail_shown())?;
                 let index = self
                     .panels
                     .navigator

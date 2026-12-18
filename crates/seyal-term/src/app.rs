@@ -661,6 +661,8 @@ struct App {
     needs_since: std::cell::RefCell<HashMap<String, (Instant, bool)>>,
     /// The drawn rects of the sidebar and the right panel while their widths ease.
     left_panel_tween: Option<motion::RectTween>,
+    /// The widths the side panels last had when fully open, to fade their content while they ease.
+    panel_full: [f32; 2],
     /// The sidebar's last drawn mode (full list or rail) and when it last changed, for the
     /// content fade.
     sidebar_rail: Option<bool>,
@@ -687,6 +689,11 @@ struct App {
     param_index: usize,
     param_values: serde_json::Map<String, Value>,
     last_layout: Value,
+    /// A workspace switch under way: when it began and which way the tabs travel (+1 when the
+    /// new workspace comes after the old one).
+    ws_slide: Option<(Instant, f32)>,
+    /// The tab capsules and sidebar rows as drawn last, kept to slide out on a switch.
+    ws_ghost: [gpu::Fragment; 2],
     copy_mode: bool,
     pending_paste: Option<(String, String)>,
     bell_until: Option<Instant>,
@@ -942,6 +949,7 @@ impl App {
             toast_was_animating: false,
             needs_since: std::cell::RefCell::new(HashMap::new()),
             left_panel_tween: None,
+            panel_full: [0.0; 2],
             sidebar_rail: None,
             sidebar_mode_at: None,
             tray_at: None,
@@ -960,6 +968,8 @@ impl App {
             param_index: 0,
             param_values: serde_json::Map::new(),
             last_layout: Value::Null,
+            ws_slide: None,
+            ws_ghost: Default::default(),
             copy_mode: false,
             pending_paste: None,
             bell_until: None,
@@ -1117,7 +1127,18 @@ impl App {
         }
         let ti = w["active_tab"].as_u64().unwrap_or(0) as usize;
         let t = &tabs[ti.min(tabs.len() - 1)];
-        self.workspace = w["id"].as_str().unwrap_or("").to_owned();
+        let previous_workspace = std::mem::replace(
+            &mut self.workspace,
+            w["id"].as_str().unwrap_or("").to_owned(),
+        );
+        if !previous_workspace.is_empty() && previous_workspace != self.workspace {
+            let old_index = workspaces
+                .iter()
+                .position(|ws| ws["id"] == previous_workspace.as_str());
+            // Tabs travel the way the workspaces are ordered; a closed workspace slides left.
+            let direction = old_index.map_or(1.0, |old| if old > wi { -1.0 } else { 1.0 });
+            self.ws_slide = self.motion_allowed().then(|| (Instant::now(), direction));
+        }
         let previous_tab =
             std::mem::replace(&mut self.tab, t["id"].as_str().unwrap_or("").to_owned());
         self.focused = t["focus"].as_str().unwrap_or("").to_owned();

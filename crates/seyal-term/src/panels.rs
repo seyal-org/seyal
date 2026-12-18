@@ -12,7 +12,6 @@ use super::{
 };
 use serde_json::{Value, json};
 
-/// Windows narrower than this have no sidebar; narrower than `RIGHT_MIN_WINDOW`, no right panel.
 #[path = "panels/draw.rs"]
 mod draw;
 #[path = "panels/navigator.rs"]
@@ -48,8 +47,6 @@ pub(in crate::app) use self::bell::{
 pub(in crate::app) use self::bell::{Group, Tile};
 pub(super) use self::draw::{draw_sidebar_with, draw_workspace_menu};
 pub(super) use self::right::draw_right;
-pub(super) const SIDEBAR_MIN_WINDOW: f32 = 700.0;
-pub(super) const RIGHT_MIN_WINDOW: f32 = 980.0;
 const NONE: UiColor = [0; 4];
 
 /// How far nested pane rows sit in from their tab row.
@@ -93,25 +90,115 @@ pub(super) enum RightMode {
     Activity,
 }
 
-/// Widths the panels take from the window (0 = not shown).
+/// Widths the panels take from the window (0 = not shown). `rail` is true when the sidebar is
+/// the compact rail only because the window is too narrow for the full one.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct PanelPlan {
     pub left: f32,
     pub right: f32,
+    pub rail: bool,
 }
 
-pub(super) fn plan(window_width: f32, sidebar: bool, right: bool, sidebar_width: f32) -> PanelPlan {
-    PanelPlan {
-        left: if sidebar && window_width >= SIDEBAR_MIN_WINDOW {
-            sidebar_width.min(window_width * 0.45)
-        } else {
-            0.0
-        },
-        right: if right && window_width >= RIGHT_MIN_WINDOW {
-            (window_width * 0.30).clamp(280.0, 360.0)
-        } else {
-            0.0
-        },
+/// What the person wants shown, and which panel they asked for last.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PanelAsk {
+    pub sidebar: bool,
+    /// The sidebar is the rail by setting.
+    pub rail: bool,
+    pub sidebar_width: f32,
+    pub right: bool,
+    pub right_width: f32,
+    pub right_min: f32,
+    /// The right panel was the last one asked for; it wins a squeeze.
+    pub right_first: bool,
+}
+
+/// The least room the terminal keeps, in points.
+pub(super) const MIN_TERMINAL: f32 = 320.0;
+/// The narrowest full sidebar (below it the sidebar is the rail).
+pub(super) const SIDEBAR_MIN_WIDTH: f32 = 150.0;
+
+/// Lays the panels out in a window. The settings are wanted widths, never rewritten: the layout
+/// shrinks the panels toward their minimums first, then turns the full sidebar into the rail,
+/// then lets the panel asked for last keep its room and the other one yield. An asked-for panel
+/// is never dropped for a fixed window width.
+pub(super) fn plan(window_width: f32, ask: PanelAsk) -> PanelPlan {
+    let room = (window_width - MIN_TERMINAL).max(0.0);
+    let left_want = if !ask.sidebar {
+        0.0
+    } else if ask.rail {
+        RAIL_WIDTH
+    } else {
+        ask.sidebar_width.min(window_width * 0.45)
+    };
+    let left_min = if ask.rail {
+        RAIL_WIDTH
+    } else {
+        SIDEBAR_MIN_WIDTH.min(left_want)
+    };
+    let right_want = if ask.right { ask.right_width } else { 0.0 };
+    let right_min = ask.right_min.min(right_want);
+    let shrunk = |left_want: f32, left_min: f32| {
+        if left_want + right_want <= room {
+            return Some((left_want, right_want));
+        }
+        if left_min + right_min > room {
+            return None;
+        }
+        // The sidebar gives first, then the right panel.
+        let left = (room - right_want).clamp(left_min, left_want);
+        let right = (room - left).clamp(right_min, right_want);
+        Some((left, right))
+    };
+    if let Some((left, right)) = shrunk(left_want, left_min) {
+        return PanelPlan {
+            left,
+            right,
+            rail: false,
+        };
+    }
+    if ask.sidebar
+        && !ask.rail
+        && let Some((left, right)) = shrunk(RAIL_WIDTH, RAIL_WIDTH)
+    {
+        return PanelPlan {
+            left,
+            right,
+            rail: true,
+        };
+    }
+    // Still short: the panel asked for last keeps its room, the other one yields.
+    if ask.right && (ask.right_first || !ask.sidebar) {
+        let right = right_want.min(room.max(right_min.min(window_width * 0.6)));
+        return PanelPlan {
+            left: 0.0,
+            right,
+            rail: false,
+        };
+    }
+    if !ask.sidebar {
+        return PanelPlan::default();
+    }
+    if left_want <= room || ask.rail {
+        return PanelPlan {
+            left: left_want,
+            right: 0.0,
+            rail: false,
+        };
+    }
+    let full = left_want.min(room);
+    if full >= left_min && !ask.rail {
+        PanelPlan {
+            left: full,
+            right: 0.0,
+            rail: false,
+        }
+    } else {
+        PanelPlan {
+            left: RAIL_WIDTH,
+            right: 0.0,
+            rail: true,
+        }
     }
 }
 
@@ -843,6 +930,13 @@ pub(super) struct PanelsState {
     pub sidebar_on: bool,
     /// `ui.sidebar` is `collapsed`: the narrow rail of tab tiles.
     pub rail: bool,
+    /// The window is too narrow for the full sidebar, so the rail is shown (the setting is kept).
+    pub rail_fit: std::cell::Cell<bool>,
+    /// Where the title-bar tab capsules and the sidebar's rows were drawn in the scene last
+    /// frame (`start..end`), so a workspace switch can slide them.
+    pub slide_spans: [std::cell::Cell<(usize, usize)>; 2],
+    /// The right panel was the last panel the person asked for; it wins a squeeze.
+    pub right_first: bool,
     /// `ui.tabs` is `titlebar`.
     pub tabs_titlebar: bool,
     /// The agents and processes section is folded to its header.
@@ -911,6 +1005,9 @@ impl PanelsState {
         Self {
             sidebar_on: true,
             rail: false,
+            rail_fit: std::cell::Cell::new(false),
+            slide_spans: Default::default(),
+            right_first: false,
             tabs_titlebar: false,
             agents_collapsed: false,
             agents_height: AGENTS_DEFAULT,
@@ -1076,11 +1173,11 @@ impl PanelsState {
     /// under it. With the tabs in the title bar the section is the whole sidebar.
     pub(crate) fn sidebar_view(&self, rect: Rect) -> SidebarLayout {
         let metrics = SidebarMetrics {
-            rail: self.rail,
+            rail: self.rail_shown(),
             ..self.sidebar_metrics
         };
         // The host chip is the footer: the rest of the sidebar is the tab list and the section.
-        let (rect, host) = sidebar_layout::split_footer(rect, self.rail);
+        let (rect, host) = sidebar_layout::split_footer(rect, self.rail_shown());
         let (tabs, section) = self.agents_split(rect);
         let titlebar = self.tabs_titlebar;
         let mut layout = sidebar_layout_with(
@@ -1115,6 +1212,11 @@ impl PanelsState {
             RightMode::Files => self.files.row_count(),
             RightMode::Activity => self.act_agents.len() + self.activity.background.len(),
         }
+    }
+
+    /// The rail is what is drawn: by setting, or because the window is too narrow.
+    pub(crate) fn rail_shown(&self) -> bool {
+        self.rail || self.rail_fit.get()
     }
 
     pub(crate) fn right_shown(&self) -> bool {

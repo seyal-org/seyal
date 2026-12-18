@@ -166,6 +166,16 @@ pub(crate) enum Anchor {
     Center,
 }
 
+/// Commands taken out of a scene to be drawn again.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Fragment(Vec<Command>);
+
+impl Fragment {
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub(crate) struct UiScene {
     commands: Vec<Command>,
@@ -192,8 +202,14 @@ impl UiScene {
     /// Scale the opacity of the commands from `start` on by `alpha` (0 to 1): content that
     /// fades in over a surface already drawn. Layer and transform are untouched.
     pub(crate) fn fade_from(&mut self, start: usize, alpha: f32) {
+        self.fade_range(start, usize::MAX, alpha);
+    }
+
+    /// [`UiScene::fade_from`] for the commands `start..end` only.
+    pub(crate) fn fade_range(&mut self, start: usize, end: usize, alpha: f32) {
         let fade = |color: &mut UiColor| color[3] = (f32::from(color[3]) * alpha).round() as u8;
-        for command in self.commands.iter_mut().skip(start) {
+        let take = end.saturating_sub(start);
+        for command in self.commands.iter_mut().skip(start).take(take) {
             match &mut command.primitive {
                 Primitive::Shape(shape) => {
                     fade(&mut shape.fill);
@@ -210,6 +226,49 @@ impl UiScene {
                     }
                 }
                 Primitive::Text(text) => fade(&mut text.color),
+            }
+        }
+    }
+
+    /// A copy of the commands `start..end`, to draw again later (a fading ghost).
+    pub(crate) fn fragment(&self, start: usize, end: usize) -> Fragment {
+        Fragment(
+            self.commands
+                .iter()
+                .skip(start)
+                .take(end.saturating_sub(start))
+                .cloned()
+                .collect(),
+        )
+    }
+
+    /// Puts a fragment's commands in at `at`, after the commands before it.
+    pub(crate) fn insert_fragment(&mut self, at: usize, fragment: Fragment) {
+        let at = at.min(self.commands.len());
+        self.commands.splice(at..at, fragment.0);
+    }
+
+    /// Cut the commands from `start` on to `area`: text keeps only the part of its glyphs inside
+    /// it, and a shape reaching past it is narrowed to it. For a panel whose width is easing,
+    /// whose content must never show outside it.
+    pub(crate) fn clip_from(&mut self, start: usize, area: UiRect) {
+        let right = area[0] + area[2];
+        for command in self.commands.iter_mut().skip(start) {
+            match &mut command.primitive {
+                Primitive::Shape(shape) => {
+                    shape.rect[2] = shape.rect[2].min(right - shape.rect[0]).max(0.0);
+                    if shape.rect[0] < area[0] {
+                        shape.rect[2] = (shape.rect[2] - (area[0] - shape.rect[0])).max(0.0);
+                        shape.rect[0] = area[0];
+                    }
+                }
+                Primitive::Text(text) => {
+                    let mut clip = text.clip.unwrap_or(text.rect);
+                    let x2 = (clip[0] + clip[2]).min(right);
+                    clip[0] = clip[0].max(area[0]);
+                    clip[2] = (x2 - clip[0]).max(0.0);
+                    text.clip = Some(clip);
+                }
             }
         }
     }
@@ -258,7 +317,13 @@ impl UiScene {
 
     /// Move every command from `start` on by `dx` points to the right.
     pub(crate) fn transform_from_x(&mut self, start: usize, dx: f32) {
-        for command in self.commands.iter_mut().skip(start) {
+        self.shift_range(start, usize::MAX, dx);
+    }
+
+    /// [`UiScene::transform_from_x`] for the commands `start..end` only.
+    pub(crate) fn shift_range(&mut self, start: usize, end: usize, dx: f32) {
+        let take = end.saturating_sub(start);
+        for command in self.commands.iter_mut().skip(start).take(take) {
             match &mut command.primitive {
                 Primitive::Shape(shape) => {
                     shape.rect[0] += dx;

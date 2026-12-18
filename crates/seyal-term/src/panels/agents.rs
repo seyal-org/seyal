@@ -111,7 +111,7 @@ impl PanelsState {
         let [x, y, w, h] = rect;
         let section = if self.tabs_titlebar {
             h
-        } else if self.rail {
+        } else if self.rail_shown() {
             let rows = self.listed_agents().len().clamp(1, RAIL_MAX_ROWS);
             (rows as f32 * RAIL_ROW + 14.0).min(h * 0.5)
         } else if self.agents_collapsed {
@@ -132,10 +132,10 @@ impl PanelsState {
         let mut layout = AgentsLayout {
             section,
             entries: entries.len(),
-            rail: self.rail,
+            rail: self.rail_shown(),
             ..Default::default()
         };
-        if self.rail {
+        if self.rail_shown() {
             let agents = self.listed_agents();
             if agents.is_empty() {
                 layout.empty = Some([x + (w - 32.0) * 0.5, y + 10.0, 32.0, 32.0]);

@@ -225,7 +225,7 @@ impl App {
         }
         let tab = geometry
             .left_panel
-            .filter(|rect| contains(*rect, point) && !self.panels.rail)
+            .filter(|rect| contains(*rect, point) && !self.panels.rail_shown())
             .and_then(|rect| {
                 let layout = self.panels.sidebar_view(rect);
                 let (_, index) = layout.rows.iter().find(|(row, _)| contains(*row, point))?;
@@ -343,30 +343,40 @@ impl App {
     ) -> Vec<([f32; 2], String)> {
         let mut out = Vec::new();
         let tab_chord = |id: &str| self.command_chord(Command::TabAt(self.tab_ordinal(id)?));
-        // Sidebar tab rows and rail items.
+        // Sidebar tab rows put the badge at the row's right edge, centred vertically; the rail's
+        // items carry it at their top right corner like the title-bar controls.
         if let Some(rect) = geometry.left_panel {
             let layout = self.panels.sidebar_view(rect);
-            for &([x, y, w, h], index) in &layout.rows {
+            let rail = self.panels.rail_shown();
+            for &(row, index) in &layout.rows {
                 let Some(panels::NavigatorRow::Tab(tab)) = self.panels.navigator.get(index) else {
                     continue;
                 };
                 let Some(chord) = tab_chord(&tab.id) else {
                     continue;
                 };
-                // The top right corner: the status chip sits in the middle of the row.
-                let width = (kit::text_width(&chord, 10.5) + 12.0).max(kit::HINT_BADGE_HEIGHT);
-                let _ = h;
-                let center = [x + w - 6.0 - width * 0.5, y + 7.0];
-                out.push((center, chord));
+                if rail {
+                    out.push((
+                        corner_badge(row, 6.0, 6.0, &chord, geometry.viewport),
+                        chord,
+                    ));
+                } else {
+                    let w = badge_width(&chord);
+                    let center = [row[0] + row[2] - 8.0 - w * 0.5, row[1] + row[3] * 0.5];
+                    out.push((center, chord));
+                }
             }
         }
-        // Title-bar tabs.
+        // Title-bar tabs and controls: one rule, the badge hangs off the top right corner and
+        // never covers the glyph.
         for (rect, id) in toolbar.tab_slots() {
             if let Some(chord) = tab_chord(&id) {
-                out.push(([rect[0] + rect[2] * 0.5, rect[1] + 2.0], chord));
+                out.push((
+                    corner_badge(rect, 6.0, HINT_RISE, &chord, geometry.viewport),
+                    chord,
+                ));
             }
         }
-        // Buttons.
         for (tool, command) in [
             (Tool::Sidebar, Command::CompactSidebar),
             (Tool::Panel, Command::ToggleChanges),
@@ -376,14 +386,20 @@ impl App {
             if let (Some(rect), Some(chord)) =
                 (toolbar_rect(toolbar, &tool), self.command_chord(command))
             {
-                out.push(([rect[0] + rect[2] * 0.5, rect[1] + rect[3] - 2.0], chord));
+                out.push((
+                    corner_badge(rect, 6.0, HINT_RISE, &chord, geometry.viewport),
+                    chord,
+                ));
             }
         }
-        // The workspace button: the workspace's quick slot.
+        // The workspace button: the workspace's quick slot, as the design places it.
         if let (Some(rect), Some(slot)) = (toolbar.workspace_button(), self.active_quick_slot())
             && let Some(chord) = self.command_chord(Command::WorkspaceSlot(slot))
         {
-            out.push(([rect[0] + rect[2] - 14.0, rect[1] + rect[3] - 2.0], chord));
+            out.push((
+                corner_badge(rect, 14.0, HINT_RISE, &chord, geometry.viewport),
+                chord,
+            ));
         }
         spread_apart(out, geometry.viewport)
     }
@@ -395,6 +411,25 @@ impl App {
         let slot = model["workspaces"].get(active)?["quick_slot"].as_u64()?;
         u8::try_from(slot).ok().filter(|n| (1..=9).contains(n))
     }
+}
+
+/// How far a badge rises above the top edge of a title-bar control.
+const HINT_RISE: f32 = 9.0;
+
+fn badge_width(chord: &str) -> f32 {
+    (kit::text_width(chord, 10.5) + 12.0).max(kit::HINT_BADGE_HEIGHT)
+}
+
+/// The centre of a badge whose top right corner hangs `out` points right of and `rise` above the
+/// top right corner of `rect`, kept inside the window.
+fn corner_badge(rect: [f32; 4], out: f32, rise: f32, chord: &str, bounds: [f32; 4]) -> [f32; 2] {
+    let w = badge_width(chord);
+    let h = kit::HINT_BADGE_HEIGHT;
+    let x = (rect[0] + rect[2] + out - w)
+        .min(bounds[0] + bounds[2] - w - 2.0)
+        .max(bounds[0] + 2.0);
+    let y = (rect[1] - rise).max(bounds[1] + 2.0);
+    [x + w * 0.5, y + h * 0.5]
 }
 
 /// Badges that would touch move left until they clear each other (the buttons at the right edge

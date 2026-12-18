@@ -1012,7 +1012,7 @@ impl App {
             let host = layout.host;
             if host[2] > 0.0 {
                 // The rail is narrow: the popover opens beside it.
-                let x = if self.panels.rail {
+                let x = if self.panels.rail_shown() {
                     rect[0] + rect[2] + 6.0
                 } else {
                     host[0]

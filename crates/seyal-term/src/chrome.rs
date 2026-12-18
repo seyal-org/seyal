@@ -614,6 +614,7 @@ impl Toolbar {
         if let Some(tray) = self.tray {
             shape(scene, tray, 15.0, super::tokens::tray(colors.dark), NONE);
         }
+        let tabs_start = scene.len();
         for (rect, index, tab) in &self.tabs {
             let [x, y, w, h] = *rect;
             let active = tab["id"] == app.tab;
@@ -710,6 +711,7 @@ impl Toolbar {
                 );
             }
         }
+        app.panels.slide_spans[0].set((tabs_start, scene.len()));
         // `tin`: the tab tray drops in on the spring, rising from 6 pt above, when the tabs
         // move to the title bar.
         if let (Some(tray), Some(at)) = (self.tray, app.tray_at)

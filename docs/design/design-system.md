@@ -115,7 +115,7 @@ Each component lists its states: default, hover, selected, keyboard focus, disab
   - Add Host…, which runs the existing `host.add`.
   - Open SSH Pane Here….
 - **Menus, palette, dialogs, sheets:** tier 3 cards with the accent menu lens on the selected or hovered row, keyboard hints right-aligned, destructive confirmations as alert dialogs with Cancel focused, and Settings as a sheet (⌘,).
-- **Hold-⌘ hints:** holding ⌘ for `ui.shortcut_hints_delay_ms` shows key badges on actionable chrome. Any other input cancels them.
+- **Hold-⌘ hints:** holding ⌘ for `ui.shortcut_hints_delay_ms` shows key badges on actionable chrome. Any other input cancels them. Placement: a title-bar control or tab carries its badge at its top right corner (rising above the glyph, never over it; the workspace button 14 pt out), a sidebar row at its right edge, vertically centred, a rail tile at its top right corner; badges stay inside the window and never overlap.
 
 ## 6. Motion
 
@@ -127,7 +127,7 @@ Each component lists its states: default, hover, selected, keyboard focus, disab
 | `slow` | 450 ms | ease-out | toast progress, first-run reveals |
 | `swap` | 260 ms | ease-out | incoming cards after a tab or workspace switch (rise 5 pt plus fade) |
 
-The sidebar selection lens glides between rows (`mid`, spring), and the sidebar and right panel widths ease over `mid` while the panes beside them snap to the final layout (the panels are drawn at the eased width). Also built: selection lenses for title-bar tabs, segments and menu, palette and dropdown rows glide (`mid` spring; the menu lens 150 ms); popovers scale from 95% about their top-left while they fade; the undo toast slides 14 pt in over 500 ms and 8 pt out over 200 ms on Dismiss; the workspace chevron turns over as the dropdown opens; a new pane grows from 97% and fades in over 420 ms (`born`); the sidebar content fades in over `fast` when it changes between the list and the rail; a needs-you ring pulses three times, never continuously. Not built: hover-revealed header controls, press scale, `tin`, `tipin`, inbox slide-out, the exit scale of `popout`.
+The sidebar selection lens glides between rows (`mid`, spring), and the sidebar and right panel widths ease over `mid` while the panes beside them snap to the final layout (the panels are drawn at the eased width). Also built: selection lenses for title-bar tabs, segments and menu, palette and dropdown rows glide (`mid` spring; the menu lens 150 ms); popovers scale from 95% about their top-left while they fade; the undo toast slides 14 pt in over 500 ms and 8 pt out over 200 ms on Dismiss; the workspace chevron turns over as the dropdown opens; a workspace switch slides the old tabs out and the new ones in over `swap` (260 ms); side panels cut their content to the easing width and fade with it; a new pane grows from 97% and fades in over 420 ms (`born`); the sidebar content fades in over `fast` when it changes between the list and the rail; a needs-you ring pulses three times, never continuously. Not built: hover-revealed header controls, press scale, `tin`, `tipin`, inbox slide-out, the exit scale of `popout`.
 
 Snapshot scripts accept `{"advance_ms": N}`: the next capture shows every running animation N ms after it started, deterministically.
 
@@ -148,7 +148,7 @@ Rules:
 
 - With `ui.tabs = titlebar` and the sidebar hidden, tabs are title-bar capsules. ⌘\ cycles expanded → rail → hidden.
 - Workspaces live in the title-bar dropdown, and the sidebar lists the active workspace's tabs.
-- Narrow windows: below 700 pt the sidebar becomes the rail, and below 980 pt the right panel overlays instead of pushing.
+- Narrow windows: the terminal keeps 320 pt. Panels shrink to their minimums, then the full sidebar becomes the rail, then the panel asked for last wins and the other steps aside (settings are kept).
 - Existing shortcuts are unchanged: ⌘T, ⌘W, ⌘1–9, ⌥⌘1–9, ⌘D, ⇧⌘D, ⇧⌘P, ⌘J, ⌘,.
 
 ## 8. Surface map

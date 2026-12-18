@@ -52,7 +52,7 @@ window side; both have tests).
   **Sidebar: Tabs Only** or **Sidebar: Tabs and Panes**, and **Tabs: In the Sidebar** or **Tabs: In the
   Title Bar** (`ui.tabs`). With the tabs in the title bar they are capsules in a tray after the
   workspace button; the active one is raised. The tabs are in the title bar too whenever the sidebar is
-  hidden or the window is narrower than 700 px. Either way the pane grid starts right under the title bar.
+  hidden or has given way to the right panel in a narrow window. Either way the pane grid starts right under the title bar.
 - **Agents and processes.** A section pinned to the bottom of the sidebar, always shown while the sidebar
   is: every agent with its state chip (needs you, working, done, failed), its tab and folder, and a Show
   action on hover; the running background processes are listed under the agents. Drag the divider above
@@ -101,7 +101,14 @@ window side; both have tests).
   missing: no repository, no changes, no folder, no agent activity.
 - **Auto-show.** `ui.right_panel = auto` shows the right panel while the focused pane has an
   agent or its repository has changes.
-- **Narrow windows** have no sidebar (under 700 px) and no right panel (under 980 px).
+- **Narrow windows** never ignore a request. The terminal keeps at least 320 pt. When both panels do not
+  fit, they shrink toward their minimums first (the sidebar to 150 pt, the right panel to 240 pt); then the
+  full sidebar becomes the compact rail; then the panel you asked for last keeps its room and the other one
+  steps aside (its setting is kept, and it returns when there is room or the other closes). Only the layout
+  adapts; `ui.sidebar`, `ui.sidebar_width` and `ui.right_panel` are never rewritten.
+- **Workspace switch.** The old workspace's tabs (title-bar capsules or sidebar rows) slide and fade out and
+  the new ones slide in, toward the side the workspace sits on, over 260 ms; instant when animations are
+  off or reduced motion is on.
 - **Keyboard.** A panel takes the keyboard only when you opened it with its key or clicked in it. Up/Down
   select, Enter acts, PageUp/PageDown scroll the diff, Tab moves between the panels, Esc gives the
   keyboard back to the terminal. Rows have accessible names ("Modified src/main.rs", "Panes: seyal, branch

@@ -280,10 +280,12 @@ mod tests {
             PanelPlan {
                 left: 0.0,
                 right: 300.0,
+                rail: false,
             },
             PanelPlan {
                 left: 200.0,
                 right: 0.0,
+                rail: false,
             },
         ];
         for plan in panels {

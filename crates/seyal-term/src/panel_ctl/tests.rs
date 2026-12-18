@@ -642,3 +642,33 @@ fn the_agents_section_keeps_its_fold_and_height_in_settings() {
     app.read_panel_settings();
     assert_eq!(app.panels.agents_height, 300.0);
 }
+
+#[test]
+fn a_panel_asked_for_in_a_narrow_window_opens_and_the_other_gives_way() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    app.viewport_size = (595, 700);
+    app.scale = 1.0;
+    app.setup_layout();
+    app.set_panel("sidebar", true, false);
+    assert!(app.panel_plan().left > 0.0, "the sidebar opens at 595 pt");
+    app.set_panel("files", true, false);
+    let plan = app.panel_plan();
+    assert!(
+        plan.right > 0.0 && plan.left == 0.0,
+        "the last asked wins: {plan:?}"
+    );
+    assert!(app.panels.sidebar_on, "the setting is kept");
+    // Asking for the sidebar again brings it back and the right panel yields.
+    app.toggle_panel("sidebar");
+    let plan = app.panel_plan();
+    assert!(plan.left > 0.0 && plan.right == 0.0, "{plan:?}");
+    assert!(app.panels.right_shown(), "the right panel setting is kept");
+    // Wider windows keep both.
+    app.viewport_size = (1200, 700);
+    let plan = app.panel_plan();
+    assert!(
+        plan.left > 0.0 && plan.right > 0.0 && !plan.rail,
+        "{plan:?}"
+    );
+}

@@ -7,10 +7,10 @@ use super::{
     App, Overlay, UserEvent,
     accessibility::NavigationTarget,
     panels::{
-        NavigatorRow, PanelFocus, PanelPlan, Place, RAIL_SNAP, RAIL_WIDTH, RightHit, RightMode,
-        RightPref, SidebarHit, TreeDepth, act_hit, act_keep_visible, goto_actions, join_path,
-        keep_visible, navigator_rows, pane_rows, parent_of, parse_activity, parse_changes,
-        parse_entries, plan, right_hit, right_layout, sidebar_hit,
+        NavigatorRow, PanelAsk, PanelFocus, PanelPlan, Place, RAIL_SNAP, RAIL_WIDTH, RightHit,
+        RightMode, RightPref, SidebarHit, TreeDepth, act_hit, act_keep_visible, goto_actions,
+        join_path, keep_visible, navigator_rows, pane_rows, parent_of, parse_activity,
+        parse_changes, parse_entries, plan, right_hit, right_layout, sidebar_hit,
     },
     scene::contains,
 };
@@ -65,22 +65,27 @@ impl App {
 
     pub(super) fn panel_plan(&self) -> PanelPlan {
         let window_width = self.viewport_size.0 as f32 / self.scale;
-        let mut planned = plan(
-            self.viewport_size.0 as f32 / self.scale,
-            self.panels.sidebar_on,
-            self.panels.right_shown(),
-            self.sidebar_drag.as_ref().map_or(
-                if self.panels.rail {
-                    RAIL_WIDTH
-                } else {
-                    self.panels.sidebar_width
-                },
-                |drag| drag.preview_width,
-            ),
+        let planned = plan(
+            window_width,
+            PanelAsk {
+                sidebar: self.panels.sidebar_on,
+                // Dragging the rail out previews the full sidebar at the dragged width.
+                rail: self.panels.rail
+                    && self
+                        .sidebar_drag
+                        .as_ref()
+                        .is_none_or(|drag| drag.preview_width <= RAIL_WIDTH),
+                sidebar_width: self
+                    .sidebar_drag
+                    .as_ref()
+                    .map_or(self.panels.sidebar_width, |drag| drag.preview_width),
+                right: self.panels.right_shown(),
+                right_width: right_resize::right_width(self.panels.right_width, window_width),
+                right_min: right_resize::RIGHT_MIN_WIDTH,
+                right_first: self.panels.right_first,
+            },
         );
-        if planned.right > 0.0 {
-            planned.right = right_resize::right_width(self.panels.right_width, window_width);
-        }
+        self.panels.rail_fit.set(planned.rail);
         planned
     }
 
@@ -238,7 +243,12 @@ impl App {
         self.panels.tabs_titlebar = titlebar;
         // Tabs in the title bar replace the sidebar's tab list; the sidebar stays for the agents
         // and processes it always lists.
+        let was_sidebar = self.panels.sidebar_on;
         self.panels.sidebar_on = sidebar != "hidden";
+        // Whichever panel was asked for last wins a squeeze, however it was asked for.
+        if self.panels.sidebar_on && !was_sidebar {
+            self.panels.right_first = false;
+        }
         let old_rail = self.panels.rail;
         self.panels.rail = sidebar == "collapsed";
         let old_depth = self.panels.tree_depth;
@@ -269,7 +279,11 @@ impl App {
             "ui.right_panel_width",
             right_resize::RIGHT_DEFAULT_WIDTH,
         );
+        let was_pref = self.panels.pref;
         self.panels.pref = RightPref::parse(&setting(self, "ui.right_panel"));
+        if self.panels.pref != was_pref && self.panels.pref != RightPref::Hidden {
+            self.panels.right_first = true;
+        }
         self.panels.mode = match self.panels.pref {
             RightPref::Files => RightMode::Files,
             RightPref::Activity => RightMode::Activity,
@@ -283,7 +297,11 @@ impl App {
 
     /// The grid has to be laid out again when the room the panels take changes.
     fn panels_resized(&mut self, before: PanelPlan) -> bool {
-        let changed = before != self.panel_plan();
+        let after = self.panel_plan();
+        let changed = before != after;
+        if before.rail != after.rail {
+            self.refresh_navigator();
+        }
         if changed {
             self.cell_offsets.clear();
             self.pane_sizes.clear();
@@ -475,7 +493,7 @@ impl App {
     /// Projects the current layout using the pane metadata already available to the window.
     pub(super) fn refresh_navigator(&mut self) {
         // The rail lists tabs only.
-        let depth = if self.panels.rail {
+        let depth = if self.panels.rail_shown() {
             TreeDepth::Tabs
         } else {
             self.panels.tree_depth
@@ -712,9 +730,12 @@ impl App {
 
     /// Shows or hides a panel through `panel.toggle`; opening one by command gives it the keyboard.
     pub(super) fn toggle_panel(&mut self, which: &str) {
-        let right = self.panels.right_shown();
+        let plan = self.panel_plan();
+        // A panel that is on but gave way to the other one is brought back, not closed.
+        let right = self.panels.right_shown() && plan.right > 0.0;
+        let sidebar = self.panels.sidebar_on && plan.left > 0.0;
         let on = match which {
-            "sidebar" => !self.panels.sidebar_on,
+            "sidebar" => !sidebar,
             "changes" => !(right && self.panels.mode == RightMode::Changes),
             "files" => !(right && self.panels.mode == RightMode::Files),
             "activity" => !(right && self.panels.mode == RightMode::Activity),
@@ -730,6 +751,9 @@ impl App {
     }
 
     pub(super) fn set_panel(&mut self, which: &str, on: bool, take_focus: bool) {
+        if on {
+            self.panels.right_first = which != "sidebar" && which != "compact";
+        }
         if let Err(e) = self.rt.call("panel.toggle", json!({"panel":which,"on":on})) {
             self.fail(&e.code, &e.message);
             return;
@@ -1290,7 +1314,7 @@ impl App {
                         .panels
                         .navigator
                         .get(i)
-                        .filter(|_| !self.panels.rail)
+                        .filter(|_| !self.panels.rail_shown())
                         .map(NavigatorRow::target);
                     if let Some(target) = rename
                         && self.double_clicked_name(&target)
@@ -1303,7 +1327,7 @@ impl App {
                     let tree = self.panels.tree_depth;
                     match self.panels.navigator.get(i) {
                         Some(NavigatorRow::Tab(_))
-                            if tree == TreeDepth::Panes && !self.panels.rail =>
+                            if tree == TreeDepth::Panes && !self.panels.rail_shown() =>
                         {
                             self.click_tab_row(i);
                         }
