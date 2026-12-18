@@ -1,8 +1,9 @@
 //! Drawing of the inline pane-close strip and the undo toast (see `pane_close.rs`).
 
-use super::{CLEAR, Colors, shape, text};
+use super::{CLEAR, Colors, button, shape, text};
+use crate::app::kit::{ButtonKind, focus_ring};
 use crate::app::App;
-use crate::app::gpu::{UiColor, UiRect, UiScene, UiText};
+use crate::app::gpu::{UiColor, UiScene};
 use crate::app::pane_close::{Focus, ToastLayout};
 use crate::app::scene::Geometry;
 use std::time::Instant;
@@ -16,11 +17,7 @@ fn amber(colors: &Colors) -> (UiColor, UiColor) {
 }
 
 fn danger(colors: &Colors) -> UiColor {
-    if colors.surface[0] > 200 {
-        [196, 43, 58, 255]
-    } else {
-        [236, 108, 118, 255]
-    }
+    colors.chrome.danger
 }
 
 fn fade(color: UiColor, alpha: f32) -> UiColor {
@@ -86,39 +83,27 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: 
         for line in &l.request {
             text(scene, line.rect, &line.text, accent, 13.0, true);
         }
-        // Keep: the default, outlined (the focus ring marks it); Close: outlined red.
-        shape(scene, l.keep, CLEAR, colors.border, 8.0, 0.0);
-        button_label(
-            scene,
-            l.keep,
-            l.button_inset,
-            &l.keep_label,
-            colors.primary,
-            l.button_font,
-        );
-        shape(scene, l.close, CLEAR, red, 8.0, 0.0);
-        button_label(
-            scene,
-            l.close,
-            l.button_inset,
-            &l.close_label,
-            red,
-            l.button_font,
-        );
-        let ring = match strip.focus {
-            Focus::Keep => Some(l.keep),
-            Focus::Close => Some(l.close),
-            Focus::Link => l.link,
-        };
-        if let Some(r) = ring {
-            shape(
-                scene,
-                [r[0] - 3.0, r[1] - 3.0, r[2] + 6.0, r[3] + 6.0],
-                CLEAR,
-                colors.blue,
-                11.0,
-                0.0,
-            );
+        // Keep is the default (the accent ring marks it); Close is the red button.
+        for (rect, label, kind, focused) in [
+            (
+                l.keep,
+                &l.keep_label,
+                ButtonKind::Secondary,
+                strip.focus == Focus::Keep,
+            ),
+            (
+                l.close,
+                &l.close_label,
+                ButtonKind::Destructive,
+                strip.focus == Focus::Close,
+            ),
+        ] {
+            button(scene, rect, label, kind, focused, false, colors);
+        }
+        if strip.focus == Focus::Link
+            && let Some(r) = l.link
+        {
+            focus_ring(scene, r, colors.chrome);
         }
         if let Some(link) = l.link {
             text(
@@ -228,29 +213,4 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: 
             false,
         );
     }
-}
-
-/// A button's label: left-aligned inside its inset, or centred (whole, never cut) when the
-/// button is only a glyph.
-fn button_label(
-    scene: &mut UiScene,
-    rect: UiRect,
-    inset: f32,
-    label: &str,
-    color: UiColor,
-    size: f32,
-) {
-    let centred = inset == 0.0;
-    super::paint_text(
-        scene,
-        UiText {
-            rect: [rect[0] + inset, rect[1], rect[2] - inset, rect[3]],
-            text: label.to_owned(),
-            color,
-            size,
-            weight: true,
-            align_center: centred,
-            ..Default::default()
-        },
-    );
 }

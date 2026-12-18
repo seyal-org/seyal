@@ -1294,7 +1294,7 @@ pub(super) fn banner(scene: &mut UiScene, workspace: Rect, colors: ChromeColors,
     let w = (workspace[2] - 16.0).min(470.0);
     let x = workspace[0] + (workspace[2] - w) * 0.5;
     let y = workspace[1] + workspace[3] - 42.0;
-    shape(scene, [x, y, w, 30.0], 8.0, colors.surface, colors.border);
+    super::kit::popover_surface(scene, [x, y, w, 30.0], super::kit::Radius::HoverCard, colors);
     label(
         scene,
         [x + 12.0, y, w - 24.0, 30.0],

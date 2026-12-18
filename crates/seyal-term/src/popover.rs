@@ -2,6 +2,7 @@
 mod card;
 
 use super::confirm::Layout as ConfirmLayout;
+use super::appearance::ChromeColors;
 use super::gpu::{UiColor, UiRect, UiScene, UiShape, UiText};
 use super::{App, Overlay};
 use serde_json::Value;
@@ -29,11 +30,13 @@ const PAD: f32 = 14.0;
 const CLEAR: UiColor = [0; 4];
 
 struct Colors {
+    chrome: ChromeColors,
     surface: UiColor,
     border: UiColor,
     inset: UiColor,
     primary: UiColor,
     muted: UiColor,
+    /// The accent: focus rings, primary buttons, selection marks (never a fixed blue).
     blue: UiColor,
     on_blue: UiColor,
     on_blue_muted: UiColor,
@@ -43,39 +46,37 @@ struct Colors {
     accent: UiColor,
 }
 
+/// `over` blended `amount` of the way toward `tint`, opaque.
+fn blend(over: UiColor, tint: UiColor, amount: f32) -> UiColor {
+    let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * amount).round() as u8;
+    [
+        mix(over[0], tint[0]),
+        mix(over[1], tint[1]),
+        mix(over[2], tint[2]),
+        255,
+    ]
+}
+
 impl Colors {
+    /// Every colour derives from the finish's tokens, so a dialog follows Porcelain, Graphite
+    /// and the other finishes (and the user's accent) instead of carrying its own blues.
     fn for_app(app: &App) -> Self {
         let chrome = app.chrome_colors();
-        if !chrome.dark {
-            Self {
-                surface: chrome.surface,
-                border: chrome.border,
-                inset: chrome.canvas,
-                primary: chrome.text,
-                muted: chrome.muted,
-                blue: [29, 94, 195, 255],
-                on_blue: [255; 4],
-                on_blue_muted: [226, 239, 255, 255],
-                blue_tint: [224, 236, 255, 255],
-                blue_text: [29, 82, 167, 255],
-                backdrop: [20, 30, 48, 70],
-                accent: chrome.accent,
-            }
-        } else {
-            Self {
-                surface: chrome.surface,
-                border: chrome.border,
-                inset: chrome.canvas,
-                primary: chrome.text,
-                muted: chrome.muted,
-                blue: [125, 177, 250, 255],
-                on_blue: [18, 31, 50, 255],
-                on_blue_muted: [31, 49, 75, 255],
-                blue_tint: [40, 59, 89, 255],
-                blue_text: [166, 201, 255, 255],
-                backdrop: [7, 10, 16, 112],
-                accent: chrome.accent,
-            }
+        let fill = super::tokens::popover_fill(chrome.dark);
+        Self {
+            chrome,
+            surface: fill,
+            border: super::tokens::popover_ring(chrome.dark),
+            inset: super::tokens::field(chrome.dark),
+            primary: chrome.text,
+            muted: super::tokens::text_secondary(chrome.dark),
+            blue: chrome.accent,
+            on_blue: super::tokens::ON_LENS,
+            on_blue_muted: super::tokens::ON_LENS_MUTED,
+            blue_tint: blend(fill, chrome.accent, 0.14),
+            blue_text: chrome.accent,
+            backdrop: super::tokens::scrim(chrome.dark),
+            accent: chrome.accent,
         }
     }
 }
@@ -108,8 +109,45 @@ impl Panel {
     }
 
     fn draw(self, scene: &mut UiScene, colors: &Colors) {
-        shape(scene, self.rect, colors.surface, colors.border, 15.0, 22.0);
+        dialog_surface(scene, self.rect, colors);
     }
+}
+
+/// A dialog's surface: the kit's floating surface at the dialog radius (18).
+fn dialog_surface(scene: &mut UiScene, rect: UiRect, colors: &Colors) {
+    super::kit::popover_surface(scene, rect, super::kit::Radius::Dialog, colors.chrome);
+}
+
+/// A dialog button on the kit: primary, destructive or secondary, with the accent focus ring
+/// when `focused`. The label is drawn by the kit.
+fn button(
+    scene: &mut UiScene,
+    rect: UiRect,
+    label: &str,
+    kind: super::kit::ButtonKind,
+    focused: bool,
+    disabled: bool,
+    colors: &Colors,
+) {
+    // A button that cannot be pressed yet never wears the primary fill.
+    let kind = if disabled {
+        super::kit::ButtonKind::Secondary
+    } else {
+        kind
+    };
+    super::kit::pill_button(
+        scene,
+        rect,
+        label,
+        kind,
+        super::kit::ButtonState {
+            focused,
+            disabled,
+            ..Default::default()
+        },
+        None,
+        colors.chrome,
+    );
 }
 
 fn inset([x, y, w, h]: UiRect, dx: f32, dy: f32) -> UiRect {
@@ -452,37 +490,19 @@ fn draw_workspace_rename(app: &App, scene: &mut UiScene, width: f32, height: f32
         .zip(["Cancel", action])
         .enumerate()
     {
-        let primary = index == 1 && enabled;
-        let fill = if primary { colors.blue } else { colors.inset };
-        let ink = if primary {
-            colors.on_blue
-        } else if index == 1 {
-            colors.muted
-        } else {
-            colors.primary
-        };
-        shape(
+        let primary = index == 1;
+        button(
             scene,
             rect,
-            fill,
-            if primary { fill } else { colors.border },
-            7.0,
-            0.0,
-        );
-        if app.selected == index + 1 {
-            shape(scene, inset(rect, -2.0, -2.0), CLEAR, colors.blue, 9.0, 0.0);
-        }
-        paint_text(
-            scene,
-            UiText {
-                rect: inset(rect, 4.0, 0.0),
-                text: title.into(),
-                color: ink,
-                size: 13.0,
-                weight: true,
-                align_center: true,
-                ..Default::default()
+            title,
+            if primary {
+                super::kit::ButtonKind::Primary
+            } else {
+                super::kit::ButtonKind::Secondary
             },
+            app.selected == index + 1,
+            primary && !enabled,
+            colors,
         );
     }
 }
@@ -542,7 +562,7 @@ fn draw_attention(app: &App, scene: &mut UiScene, width: f32, height: f32, color
 }
 
 /// The confirmation card: question, what it is about, what will end, and two buttons. The action
-/// button is red; the focused button has a blue outline.
+/// button is red; the focused button has the accent ring.
 fn draw_confirm(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
     let Some(card) = &app.confirm else {
         return;
@@ -620,29 +640,24 @@ fn draw_confirm(app: &App, scene: &mut UiScene, width: f32, height: f32, colors:
             false,
         );
     }
-    let light = colors.surface[0] > 200;
-    let (danger, on_danger) = if light {
-        ([196, 43, 58, 255], [255; 4])
-    } else {
-        ([236, 108, 118, 255], [38, 14, 18, 255])
-    };
-    for (index, rect, label, fill, ink) in [
-        (0, layout.cancel, "Cancel", colors.inset, colors.primary),
-        (1, layout.accept, card.label.as_str(), danger, on_danger),
-    ] {
-        let border = if card.focus == index {
-            colors.blue
-        } else if index == 0 {
-            colors.border
-        } else {
-            fill
-        };
-        shape(scene, rect, fill, border, 7.0, 0.0);
-        if card.focus == index {
-            shape(scene, inset(rect, -2.0, -2.0), CLEAR, colors.blue, 9.0, 0.0);
-        }
-        text(scene, inset(rect, GUTTER, 0.0), label, ink, 13.0, true);
-    }
+    button(
+        scene,
+        layout.cancel,
+        "Cancel",
+        super::kit::ButtonKind::Secondary,
+        card.focus == 0,
+        false,
+        colors,
+    );
+    button(
+        scene,
+        layout.accept,
+        card.label.as_str(),
+        super::kit::ButtonKind::Destructive,
+        card.focus == 1,
+        false,
+        colors,
+    );
 }
 
 fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {

@@ -777,3 +777,81 @@ fn the_workspace_dropdown_is_a_kit_popover_with_icons_and_hover_selection() {
     ));
     assert_eq!(app.selected, 1);
 }
+
+/// Every shape fill, border and shadow tint of a scene, as RGB.
+fn scene_colors(scene: &UiScene) -> Vec<[u8; 3]> {
+    scene
+        .shapes()
+        .iter()
+        .flat_map(|s| {
+            [s.fill, s.border]
+                .into_iter()
+                .chain(s.shadows.iter().map(|sh| sh.color))
+        })
+        .map(|c| [c[0], c[1], c[2]])
+        .collect()
+}
+
+#[test]
+fn dialogs_and_cards_carry_no_fixed_blue_and_sit_on_a_radius_18_surface() {
+    const OLD_BLUES: [[u8; 3]; 2] = [[29, 94, 195], [125, 177, 250]];
+    for dark in [false, true] {
+        let (mut app, tabs) = app_with_real_tabs(2);
+        app.os_dark = dark;
+        let mut scenes = vec![];
+        app.confirm_action("tab.close", "tab", &tabs[0]);
+        let mut scene = UiScene::default();
+        draw_overlay(&app, &mut scene, 900.0, 600.0);
+        scenes.push(("confirm", scene));
+        app.confirm = None;
+        app.overlay = Overlay::Attention;
+        app.pending_requests = vec![json!({"id":"r1","kind":"pick","title":"Choose one",
+            "detail":"which branch","options":["m","d"],
+            "items":[{"id":"m","label":"main"},{"id":"d","label":"dev"}]})];
+        let mut scene = UiScene::default();
+        draw_overlay(&app, &mut scene, 900.0, 600.0);
+        scenes.push(("request", scene));
+        app.overlay = Overlay::Palette;
+        app.pending_requests.clear();
+        app.pending_action = Some("pane.split".into());
+        let mut scene = UiScene::default();
+        draw_overlay(&app, &mut scene, 900.0, 600.0);
+        scenes.push(("parameters", scene));
+        for (name, scene) in &scenes {
+            for color in scene_colors(scene) {
+                assert!(
+                    !OLD_BLUES.contains(&color),
+                    "{name} (dark {dark}) draws a fixed blue {color:?}"
+                );
+            }
+            assert!(
+                scene
+                    .shapes()
+                    .iter()
+                    .any(|s| (s.radii[0] - 18.0).abs() < 0.01 && s.rect[2] > 200.0),
+                "{name} (dark {dark}) has no radius 18 surface"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_confirm_dialog_rings_cancel_first_in_the_accent() {
+    let (mut app, tabs) = app_with_real_tabs(2);
+    app.confirm_action("tab.close", "tab", &tabs[0]);
+    assert_eq!(app.confirm.as_ref().expect("card").focus, 0);
+    let mut scene = UiScene::default();
+    draw_overlay(&app, &mut scene, 900.0, 600.0);
+    let accent = app.chrome_colors().accent;
+    let layout = app.confirm_layout().expect("layout");
+    let ring = |rect: [f32; 4]| {
+        scene.shapes().iter().any(|s| {
+            s.border == accent
+                && s.border_width == Some(2.0)
+                && (s.rect[0] - (rect[0] - 4.0)).abs() < 0.5
+                && (s.rect[1] - (rect[1] - 4.0)).abs() < 0.5
+        })
+    };
+    assert!(ring(layout.cancel), "Cancel wears the accent focus ring");
+    assert!(!ring(layout.accept), "the destructive button does not");
+}
