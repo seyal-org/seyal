@@ -408,7 +408,98 @@ fn control_for(d: &Def, m: Option<&Meta>) -> Control {
     }
 }
 
+/// Choices of a list that depends on this machine, as `(value, label)`. The first entry is the
+/// empty value (the default behaviour); the setting's own default is kept in the list so a
+/// person can always go back to it.
+fn discovered(d: &Def, source: &str) -> Vec<(String, String)> {
+    let (none, found): (&str, Vec<(String, String)>) = match source {
+        "shells" => (
+            "Login shell",
+            shell_choices(&std::fs::read_to_string("/etc/shells").unwrap_or_default()),
+        ),
+        "sounds" => ("None", sound_choices(&sound_dirs())),
+        "browsers" => (
+            "Automatic",
+            seyal_browser::discover::installed_here()
+                .into_iter()
+                .map(|p| (p.display().to_string(), program_label(&p)))
+                .collect(),
+        ),
+        _ => return Vec::new(),
+    };
+    let mut list = vec![(String::new(), none.to_owned())];
+    let default = (d.default)().as_str().unwrap_or("").to_owned();
+    if !default.is_empty() && !found.iter().any(|(v, _)| *v == default) {
+        list.push((default.clone(), format!("{} (default)", derived_label(&default))));
+    }
+    list.extend(found);
+    list
+}
+
+/// The login shells `/etc/shells` lists: absolute paths, one per line, `#` for comments.
+fn shell_choices(text: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('/') && !out.iter().any(|(v, _)| v == line) {
+            let label = line.rsplit('/').next().unwrap_or(line).to_owned();
+            out.push((line.to_owned(), label));
+        }
+    }
+    out
+}
+
+/// A program's name as a person knows it: the application bundle's name, else the file name.
+fn program_label(path: &std::path::Path) -> String {
+    let bundle = path
+        .ancestors()
+        .find(|a| a.extension().is_some_and(|e| e == "app"))
+        .and_then(|a| a.file_stem())
+        .and_then(|s| s.to_str());
+    bundle
+        .or_else(|| path.file_name().and_then(|s| s.to_str()))
+        .unwrap_or("Browser")
+        .to_owned()
+}
+
+/// Where the system and the person keep notification sounds (a documented default per platform).
+fn sound_dirs() -> Vec<std::path::PathBuf> {
+    let mut dirs = vec![
+        std::path::PathBuf::from("/System/Library/Sounds"),
+        std::path::PathBuf::from("/usr/share/sounds/freedesktop/stereo"),
+    ];
+    if let Some(home) = std::env::var_os("HOME") {
+        dirs.insert(1, std::path::Path::new(&home).join("Library/Sounds"));
+    }
+    dirs
+}
+
+/// Sound files in `dirs`, by name without extension, each once, in name order.
+fn sound_choices(dirs: &[std::path::PathBuf]) -> Vec<(String, String)> {
+    let mut names: Vec<String> = Vec::new();
+    for dir in dirs {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let sound = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                matches!(e.to_ascii_lowercase().as_str(), "aiff" | "aif" | "wav" | "caf" | "ogg" | "oga" | "mp3")
+            });
+            if let (true, Some(stem)) = (sound, path.file_stem().and_then(|s| s.to_str()))
+                && !names.iter().any(|n| n == stem)
+            {
+                names.push(stem.to_owned());
+            }
+        }
+    }
+    names.sort_by_key(|n| n.to_lowercase());
+    names.into_iter().map(|n| (n.clone(), derived_label(&n))).collect()
+}
+
 fn options_for(d: &Def, m: Option<&Meta>) -> Vec<Value> {
+    if let Some(m) = m.filter(|m| !m.source.is_empty()) {
+        return discovered(d, m.source)
+            .into_iter()
+            .map(|(v, l)| json!({"value": v, "label": l}))
+            .collect();
+    }
     let given = m.map(|m| m.options).unwrap_or(&[]);
     if !given.is_empty() {
         return given
@@ -712,6 +803,38 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn discovered_lists_come_from_the_machine_and_keep_the_default() {
+        let shells = shell_choices("# comment\n/bin/zsh\n  /bin/bash \n/bin/zsh\nnologin\n");
+        assert_eq!(
+            shells,
+            [("/bin/zsh".into(), "zsh".into()), ("/bin/bash".into(), "bash".into())]
+        );
+        let dir = std::env::temp_dir().join(format!("seyal-sounds-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["Pop.aiff", "glass.wav", "notes.txt"] {
+            std::fs::write(dir.join(f), b"").unwrap();
+        }
+        let sounds = sound_choices(std::slice::from_ref(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            sounds,
+            [("glass".into(), "Glass".into()), ("Pop".into(), "Pop".into())]
+        );
+        assert_eq!(
+            program_label(std::path::Path::new(
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+            )),
+            "Google Chrome"
+        );
+        assert_eq!(program_label(std::path::Path::new("/usr/bin/chromium")), "chromium");
+        // The list starts with the empty value and holds the setting's default.
+        let d = DEFS.iter().find(|d| d.key == "notify.sound_done").unwrap();
+        let list = discovered(d, "sounds");
+        assert_eq!(list[0].0, "");
+        assert!(list.iter().any(|(v, _)| v == "chime"));
     }
 
     #[test]
