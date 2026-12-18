@@ -132,18 +132,33 @@ state events the window already receives; there is no timer) and lives in the wi
 once the window has closed. Agent, workspace and notice text passes `text_safe` before it reaches the menu.
 The bell in the title bar opens the inbox (Cmd+Shift+B, Ctrl+Shift+B elsewhere, or Notifications > Show
 Notifications). It has three groups: Needs you (requests with Review and Reject, agents waiting with Show, problems
-with Clear), Working (agents at work and background processes) and Done (agents that finished or failed). The
-bell's count is the size of Needs you. Up and Down walk the entries, Left, Right and Tab the buttons of the one
+with Clear), Working (agents at work and background processes) and Done (agents that finished a turn, finished or
+failed). The Needs you head hints the jump key. A list longer than the window scrolls by whole entries (wheel, or the
+keys), and an empty inbox says "You're all caught up". The bell's count is the size of Needs you. Up and Down walk the entries, Left, Right and Tab the buttons of the one
 selected, Enter presses the focused button and Esc closes it. Review opens the request's card, where all of the
 request is shown and Allow is answered; Reject answers no at once. The sidebar has no Agents section: the tab list
 owns the column, and what the section listed is in the inbox.
-`ui.toasts` controls pop-up notices: `important` (default) pops up only errors, questions that need a
-person and agents that begin to wait (a toast with the place, the message, Jump and Later; Jump is the Jump to
-Agent That Needs You command, Later closes it, and it closes by itself once the agent no longer waits),
-`all` also shows short confirmations that fade after a few seconds, and `off` shows no pop-up, takes no
-focus and makes no sound, keeping every notice in the inbox with a count. Errors, questions and waiting agents
-stay until dismissed and are announced to assistive technology. With toasts off, approvals and
-questions show as the needs-you mark and in the inbox, and open only when asked for. The inbox's popover
+`ui.toasts` controls pop-up notices. `important` (default) pops up errors, questions that need a person, agents
+that begin to wait and agents that fail; short feedback for something you just did (the key that finds nothing
+waiting, a copy, a font size) shows briefly, repeats merge into one with a count, and none of it is kept in the inbox
+or counted on the bell. `all` also shows a toast when an agent finishes a turn or exits (it fades after about ten
+seconds). `off` shows no pop-up, takes no focus and makes no sound, keeping every item in the inbox with a count.
+An agent toast reads `workspace > tab` then the message, and has **Jump**, which goes to that toast's own agent
+(its tab and workspace come to the front), and **Later**, which closes it; a waiting toast also closes by itself
+once the agent no longer waits. Errors, questions and waiting agents stay until dismissed and are announced to
+assistive technology. Toasts stack above the pane-close strip and below dialogs. With toasts off, approvals and
+questions show as the needs-you mark and in the inbox, and open only when asked for.
+Agent news takes one path. Core decides who is told (`notify.channel`, `notify.subagents`, muted agents, the tab a
+window reports it is showing, repeats) and raises an alert; with `notify.channel = "in_app"` the window shows a
+toast for it, and with `"system"` the service sends the system notification after `notify.delay_ms` (dropped if you
+looked at the agent meanwhile) with the done or request sound. News is: an agent needs you (inbox group Needs you),
+fails or exits (Done), or finishes a turn (Done; the agent is only idle, its state does not change). A turn
+counts as finished when an agent that was working reports idle (for example from its Stop hook), or when observed
+work lasted at least three seconds. The jump key (Cmd+J, Ctrl+Shift+J elsewhere) goes to the next agent that
+waits or the next pane with a pending request; its Info feedback when nothing waits is transient.
+Agent hooks run `seyalctl` (`$SEYAL_CLI`): the macOS bundle ships it beside the app, and `hooks.install` warns
+when no `seyalctl` can be found, because the hooks would then report nothing.
+The inbox's popover
 animates only when motion is allowed (reduced motion, the animations setting and the system settings all
 turn it off) and nothing runs once it has settled.
 Use `ui.text_size`, `ui.sidebar_width`, `ui.sidebar_padding`, `ui.sidebar_spacing`, `ui.pane_padding`,
@@ -283,13 +298,13 @@ table or from the website's settings reference, or when a default differs.
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `notify.channel` | `"in_app"` | app data | Where alerts for finished or waiting agents show: in the app, as a system notice, in the outer terminal, or not at all |
+| `notify.channel` | `"in_app"` | app data | Where alerts for finished or waiting agents show: in the app (a toast), as a system notice sent by the service, in the outer terminal, or not at all |
 | `notify.position` | `"top_right"` | app data | Corner where in-app alerts appear |
 | `notify.delay_ms` | `0` | app data | How long a client waits before showing an alert (it drops it if seen meanwhile) |
 | `notify.sound_done` | `"chime"` | app data | Sound name for a finished agent (empty: silent) |
 | `notify.sound_request` | `"ping"` | app data | Sound name for an agent waiting for a decision (empty: silent) |
 | `notify.subagents` | `"suppress"` | app data | Whether sub-agents raise their own alerts |
-| `ui.toasts` | `"important"` | config file | Pop-up notices: important shows only errors and questions that need a person, all also shows short confirmations, off shows none and keeps everything in the notification centre with a count |
+| `ui.toasts` | `"important"` | config file | Pop-up notices: important shows errors, agents that need you or fail, and brief feedback for what you just did; all also shows agents that finish; off shows none and keeps every item in the notification centre with a count |
 | `term.bell` | `"visual"` | config file | How a bell is announced; none suppresses session.bell events |
 
 ### Privacy & recording

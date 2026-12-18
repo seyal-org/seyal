@@ -9,7 +9,7 @@ Run your coding agent in a Seyal pane to keep its conversation beside your edito
 
 1. Open your project directory in a pane and start the installed agent as you normally would.
 2. Press **Cmd+D** to split right. Use the new pane for tests or logs while the agent works.
-3. Look in the pane header or the tab list for an agent status. Open the bell's inbox and choose Show on an entry to jump to that pane, or press **Cmd+J** to cycle through blocked agents.
+3. Look in the pane header or the tab list for an agent status. Open the bell's inbox and choose Show on an entry to jump to that pane, or press **Cmd+J** to go to the next agent that is blocked. A finished turn is announced when the agent reports it through its hooks (`seyalctl` ships with the app and runs them) or after a few seconds of observed work.
 
 For agents you launch regularly, search the command palette for agent actions. The installed agent's own sign-in and permissions still apply.
 
