@@ -231,6 +231,17 @@ pub fn input_too_large(method: &str, params: &serde_json::Value) -> Option<usize
     (n > INPUT_MESSAGE_BYTES).then_some(n)
 }
 
+/// The error for a user-input message of `n` bytes over [`INPUT_MESSAGE_BYTES`], the same at
+/// every boundary.
+pub fn input_refusal(method: &str, n: usize) -> crate::ErrorBody {
+    crate::ErrorBody::new(
+        "too_large",
+        format!(
+            "{method} text is {n} bytes; one message is at most {INPUT_MESSAGE_BYTES} (send larger input with bulk.transfer)"
+        ),
+    )
+}
+
 /// `text` cut into consecutive pieces of at most [`INPUT_MESSAGE_BYTES`], on character
 /// boundaries: typing is a stream, so sending the pieces in order is the same as one send.
 pub fn split_input(text: &str) -> Vec<&str> {

@@ -4,9 +4,9 @@ use std::{os::unix::net::UnixStream, path::Path};
 
 use serde_json::Value;
 use seyal_protocol::{
-    ErrorBody, Frame, FrameError, Request,
-    limits::{CONTROL_FRAME_BYTES, input_too_large, reply_class},
-    read_frame_max, write_frame_max,
+    ErrorBody, Frame, FrameError, Request, Unsent,
+    limits::{CONTROL_FRAME_BYTES, reply_class},
+    read_frame_max, screen_request, write_frame_max,
 };
 
 use crate::{Calls, ClientError, socket};
@@ -128,15 +128,12 @@ impl Calls for Client {
                 "connection closed after a frame the contract forbids".into(),
             ));
         }
-        // The sender enforces the receiver's limits: nothing over a limit is sent.
-        if let Some(n) = input_too_large(method, &params) {
-            return Ok(Err(ErrorBody::new(
-                "too_large",
-                format!(
-                    "{method} text is {n} bytes; one message is at most {} (send larger input with bulk.transfer)",
-                    seyal_protocol::limits::INPUT_MESSAGE_BYTES
-                ),
-            )));
+        // The sender enforces the receiver's limits: nothing over a limit is sent, and the
+        // in-process adapter refuses the same requests the same way (`screen_request`).
+        match screen_request(method, &params) {
+            Ok(()) => {}
+            Err(Unsent::TooLarge(e)) => return Err(ClientError::Frame(e)),
+            Err(Unsent::Refused(e)) => return Ok(Err(e)),
         }
         let deadline = match self.fixed_timeout {
             Some(t) => t,

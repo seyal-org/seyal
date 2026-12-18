@@ -27,7 +27,8 @@ pub mod version;
 pub use error::{ErrorBody, ErrorCode};
 pub use events::{Applied, Cursor, CursorError, Event, EventPoll, GapReason, Resync};
 pub use frame::{
-    Frame, FrameError, MAX_FRAME, MAX_FRAME_BYTES, Request, Response, encode_frame, read_frame,
-    read_frame_gated, read_frame_max, read_frame_typed, write_frame, write_frame_max,
+    Frame, FrameError, MAX_FRAME, MAX_FRAME_BYTES, Request, Response, Unsent, check_request,
+    encode_frame, read_frame, read_frame_gated, read_frame_max, read_frame_typed, screen_request,
+    write_frame, write_frame_max,
 };
 pub use version::{Hello, HelloReply, NegotiationError, Offer, VERSION};

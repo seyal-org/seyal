@@ -6,12 +6,12 @@ Every serialized boundary has a named byte budget in [`crates/seyal-protocol/src
 
 | Name | Value | Applies to | Enforced by |
 |---|---|---|---|
-| `CONTROL_FRAME_BYTES` | 64 KiB | every request; every reply not listed below | server reads requests under it (header check, before the body); client sends under it; both reply sides |
+| `CONTROL_FRAME_BYTES` | 64 KiB | every request; every reply not listed below | server reads requests under it (header check, before the body); client sends under it and the embedded adapter refuses the same requests (`screen_request`); both reply sides |
 | `METADATA_FRAME_BYTES` | 512 KiB | replies of `events.poll`, `actions.list`, `api.schema`, `capability.list`, `help`, `layout.get`, `session.list`, every `*.list` and `*.search`, and a few reviewed others (`task.board`, `config.print`, `keys.export`, `skill.get`, ...) | server on send, client on receive |
 | `SCREEN_FRAME_BYTES` | 4 MiB | replies of `screen.sync`, `screen.image`, `session.screen` and the content readers (`session.read`, `agent.read`, `pane.capture`, `files.preview`, `job.output`, `attachment.get`, `remote.read_file`, `changes.get`, `checkpoint.diff`, `compat.read`, `history.get`, `thread.get`, `handoff.snapshot`, `review.summary`, `ship.preview`, `agent.mail_read`) | same; also the contract ceiling `MAX_FRAME_BYTES` (was 64 MiB) |
-| `INPUT_MESSAGE_BYTES` | 16 KiB | `text` of `session.send_text`, `session.type_text`, `session.paste` | client before sending; `Runtime::call` after authorization (socket and embedded alike) |
+| `INPUT_MESSAGE_BYTES` | 16 KiB | `text` of `session.send_text`, `session.type_text`, `session.paste` | client and embedded adapter before sending (`screen_request`); `Runtime::call` after authorization (socket and embedded alike) |
 | `EVENT_BATCH_BYTES`, `MAX_EVENTS_PER_POLL`, `EVENT_DATA_BYTES` | 256 KiB, 128, 64 KiB | one `events.poll` batch; one event's `data` (a bigger one is stored as `{truncated, bytes}`) | `bound_batch`, `Runtime::emit` |
-| `MAX_JSON_DEPTH` | 64 | every frame, checked on bytes before parsing | frame reader |
+| `MAX_JSON_DEPTH` | 64 | every frame, checked on bytes before parsing | frame reader; `screen_request` before a typed client or the embedded adapter sends |
 | `BULK_CHUNK_BYTES`, paste total | 32 KiB, 1 MiB | `bulk.transfer` chunk (base64 in a control frame); a paste transfer | `crates/seyal-core/src/bulk.rs` |
 | `IMAGE_CHUNK_BYTES`, `MAX_IMAGE_BYTES` | 1 MiB of pixels, 32 MiB | `screen.image` chunk; one whole image | service, `fetch_image` |
 | agent `wait` | `detail` 120 bytes; 8 background types of 32 bytes; count 10000; hook stdin 64 KiB | `agent.report`, `pane.report`, `seyalctl agent hook` | `agent::WaitIn::into_wait`, `read_hook_stdin` |

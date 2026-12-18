@@ -1,0 +1,21 @@
+{
+  "comment": "Requests that a socket peer cannot deliver or that the service must refuse, run through the typed client at both boundaries (the embedded adapter and the daemon socket); each must give the same typed outcome at both. `params` is literal, or built: `params_nest` puts `null` wrapped in that many arrays under the key `x` (the frame then nests params_nest + 2 deep: the envelope, the params object, the arrays); `params_text_bytes` puts a string of that many bytes under `text_key`; both are added to the literal `params` (default `{}`). Checks run in one order at both boundaries (`seyal_protocol::screen_request`): one input message, then the frame size, then nesting. `refused`: the request is not sent (ClientError::Frame with this code; the frame limit is CONTROL_FRAME_BYTES). `error`: the service answers with this stable code; `message_contains` must appear in its message at both boundaries.",
+  "cases": [
+    {"name": "params_an_array", "method": "core.info", "params": [], "error": "invalid_params"},
+    {"name": "params_a_number", "method": "session.list", "params": 5, "error": "invalid_params"},
+    {"name": "params_a_bool_to_hello", "method": "core.hello", "params": true, "error": "invalid_params"},
+    {"name": "params_a_string_to_events_poll", "method": "events.poll", "params": "after", "error": "invalid_params"},
+    {"name": "unknown_method_with_array_params", "method": "no.such.method", "params": [1], "error": "unknown_method"},
+    {"name": "required_param_null", "method": "session.rename", "params": {"session": null, "name": "a"}, "error": "invalid_params"},
+    {"name": "nesting_at_the_frame_limit_reaches_the_action", "method": "core.info", "params_nest": 62, "error": "invalid_params", "message_contains": "no parameter"},
+    {"name": "nesting_over_the_frame_limit", "method": "core.info", "params_nest": 63, "error": "invalid_params", "message_contains": "nesting deeper than 64"},
+    {"name": "nesting_over_the_limit_for_an_unknown_method", "method": "no.such.method", "params_nest": 200, "error": "invalid_params", "message_contains": "nesting deeper than 64"},
+    {"name": "request_just_under_the_control_frame", "method": "session.rename", "params": {"session": "s404"}, "params_text_bytes": 64000, "text_key": "name", "error": "not_found"},
+    {"name": "request_over_the_control_frame", "method": "session.rename", "params": {"session": "s404"}, "params_text_bytes": 65536, "text_key": "name", "refused": "too_large"},
+    {"name": "request_over_the_control_frame_for_an_unknown_method", "method": "no.such.method", "params": {}, "params_text_bytes": 70000, "text_key": "blob", "refused": "too_large"},
+    {"name": "input_over_one_message_but_within_the_frame", "method": "session.paste", "params": {"session": "s1"}, "params_text_bytes": 20000, "text_key": "text", "error": "too_large", "message_contains": "bulk.transfer"},
+    {"name": "input_over_the_control_frame_is_an_input_refusal", "method": "session.paste", "params": {"session": "s1"}, "params_text_bytes": 70000, "text_key": "text", "error": "too_large", "message_contains": "bulk.transfer"},
+    {"name": "input_over_one_message_and_too_deep_is_an_input_refusal", "method": "session.send_text", "params": {"session": "s1"}, "params_nest": 63, "params_text_bytes": 20000, "text_key": "text", "error": "too_large", "message_contains": "bulk.transfer"},
+    {"name": "input_at_one_message_and_too_deep_is_a_depth_refusal", "method": "session.send_text", "params": {"session": "s1"}, "params_nest": 63, "params_text_bytes": 16384, "text_key": "text", "error": "invalid_params", "message_contains": "nesting deeper than 64"}
+  ]
+}

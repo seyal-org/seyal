@@ -213,13 +213,7 @@ impl Runtime {
             crate::limits::global()
                 .inputs_too_large
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            return Err(err(
-                "too_large",
-                format!(
-                    "{method} text is {n} bytes; one message is at most {} (send larger input with bulk.transfer)",
-                    seyal_protocol::limits::INPUT_MESSAGE_BYTES
-                ),
-            ));
+            return Err(seyal_protocol::limits::input_refusal(method, n));
         }
         // An error names what was asked for; it never repeats a configured secret (F09).
         self.call_admitted(method, p).map_err(|mut e| {
