@@ -6,8 +6,8 @@
 use super::agent_ui::{Dot, Wait, WaitKind, state_text};
 use super::appearance::Status;
 use super::{
-    chrome::{ChromeColors, label, name_label, shape},
-    gpu::{UiColor, UiScene},
+    chrome::{ChromeColors, label, shape},
+    gpu::{UiColor, UiScene, UiText},
     scene::{Point, Rect, contains},
 };
 use serde_json::{Value, json};
@@ -19,12 +19,10 @@ mod draw;
 mod navigator;
 #[path = "panels/sidebar_layout.rs"]
 mod sidebar_layout;
-pub(super) use navigator::{NavigatorRow, TreeDepth, WorkspaceRow, navigator_rows};
+pub(super) use navigator::{NavigatorRow, TreeDepth, navigator_rows};
 #[cfg(test)]
 use sidebar_layout::sidebar_layout;
-pub(super) use sidebar_layout::{
-    ACT_LINE, ROW_ICON_X, SidebarHit, SidebarMetrics, sidebar_hit, workspace_row_layout,
-};
+pub(super) use sidebar_layout::{ACT_LINE, SidebarHit, SidebarMetrics, sidebar_hit};
 use sidebar_layout::{SidebarLayout, sidebar_layout_with};
 #[path = "panels/bell.rs"]
 mod bell;
@@ -43,10 +41,13 @@ pub(super) const SIDEBAR_MIN_WINDOW: f32 = 700.0;
 pub(super) const RIGHT_MIN_WINDOW: f32 = 980.0;
 const NONE: UiColor = [0; 4];
 
-const SIDEBAR_DEPTH_INSET: f32 = 8.0;
-const SIDEBAR_CHEVRON: f32 = 10.0;
-const SIDEBAR_FOOTER: f32 = 21.0;
-pub(super) const TAB_DISCLOSURE_END: f32 = 21.0 + SIDEBAR_DEPTH_INSET;
+/// How far nested pane rows sit in from their tab row.
+const SIDEBAR_CHILD_INSET: f32 = 14.0;
+/// A click this close to a tab row's left edge folds or opens its panes.
+pub(super) const TAB_DISCLOSURE_END: f32 = 20.0;
+/// The rail's width, and the width below which dragging the sidebar snaps to it.
+pub(super) const RAIL_WIDTH: f32 = 80.0;
+pub(super) const RAIL_SNAP: f32 = 150.0;
 pub(crate) const LIST_ROW: f32 = 22.0;
 pub(crate) const DIFF_LINE: f32 = 15.0;
 const MAX_DIFF_LINES: usize = 4000;
@@ -998,6 +999,10 @@ impl FilesView {
 
 pub(super) struct PanelsState {
     pub sidebar_on: bool,
+    /// `ui.sidebar` is `collapsed`: the narrow rail of tab tiles.
+    pub rail: bool,
+    /// `ui.tabs` is `titlebar`.
+    pub tabs_titlebar: bool,
     pub tree_depth: TreeDepth,
     pub sidebar_width: f32,
     pub sidebar_metrics: SidebarMetrics,
@@ -1008,6 +1013,10 @@ pub(super) struct PanelsState {
     pub rows: Vec<PaneRow>,
     pane_indices: std::collections::HashMap<String, usize>,
     tab_statuses: std::collections::HashMap<String, Status>,
+    /// The foreground program of each tab's focused pane, for the tab tiles.
+    tab_processes: std::collections::HashMap<String, String>,
+    /// Workspace names by id, for naming where an agent runs.
+    pub workspace_names: std::collections::HashMap<String, String>,
     pub navigator: Vec<NavigatorRow>,
     pub activity: Activity,
     pub agents_open: bool,
@@ -1046,8 +1055,10 @@ impl PanelsState {
     pub(crate) fn new() -> Self {
         Self {
             sidebar_on: true,
+            rail: false,
+            tabs_titlebar: false,
             tree_depth: TreeDepth::Panes,
-            sidebar_width: 199.0,
+            sidebar_width: 255.0,
             sidebar_metrics: SidebarMetrics::default(),
             tab_disclosure: Default::default(),
             workspace_menu: None,
@@ -1056,6 +1067,8 @@ impl PanelsState {
             rows: Vec::new(),
             pane_indices: Default::default(),
             tab_statuses: Default::default(),
+            tab_processes: Default::default(),
+            workspace_names: Default::default(),
             navigator: Vec::new(),
             activity: Activity::default(),
             agents_open: true,
@@ -1103,8 +1116,14 @@ impl PanelsState {
     pub(super) fn replace_pane_rows(&mut self, rows: Vec<PaneRow>) {
         self.pane_indices.clear();
         self.tab_statuses.clear();
+        self.tab_processes.clear();
         for (index, row) in rows.iter().enumerate() {
             self.pane_indices.insert(row.pane.clone(), index);
+            if let Some(process) = &row.process
+                && (row.focused || !self.tab_processes.contains_key(&row.tab))
+            {
+                self.tab_processes.insert(row.tab.clone(), process.clone());
+            }
             if let Some(status) = row.agent_status() {
                 let current = self.tab_statuses.entry(row.tab.clone()).or_insert(status);
                 if current.priority() <= status.priority() {
@@ -1125,11 +1144,14 @@ impl PanelsState {
         self.tab_statuses.get(tab).copied()
     }
 
+    pub(super) fn tab_process(&self, tab: &str) -> Option<&str> {
+        self.tab_processes.get(tab).map(String::as_str)
+    }
+
     pub(super) fn navigator_focus(&self) -> usize {
         self.navigator
             .iter()
             .rposition(|row| match row {
-                NavigatorRow::Workspace(workspace) => workspace.active,
                 NavigatorRow::Tab(tab) => tab.active,
                 NavigatorRow::Pane(pane) => pane.focused,
             })
@@ -1148,33 +1170,14 @@ impl PanelsState {
         }
     }
 
-    pub(super) fn workspace_detail(&self, workspace: &WorkspaceRow) -> Option<String> {
-        let pane = workspace
-            .focused_pane
-            .as_deref()
-            .and_then(|id| self.pane_metadata(id));
-        let directory = pane
-            .and_then(|row| row.cwd.as_deref())
-            .or(workspace.directory.as_deref())?;
-        let directory = if super::tabstrip::is_home_path(directory) {
-            "Home".into()
-        } else {
-            shorten_path(&super::display_cwd(directory), 48)
-        };
-        Some(match pane.and_then(|row| row.branch.as_deref()) {
-            Some(branch) => format!("{directory} · {branch}"),
-            None => directory,
-        })
-    }
-
-    /// The workspace row that owns navigator row `index`, when that row is not itself one.
-    fn owning_workspace(&self, index: usize) -> Option<usize> {
-        if matches!(self.navigator.get(index)?, NavigatorRow::Workspace(_)) {
+    /// The tab row that owns navigator row `index`, when that row is a nested pane.
+    fn owning_tab(&self, index: usize) -> Option<usize> {
+        if !matches!(self.navigator.get(index)?, NavigatorRow::Pane(_)) {
             return None;
         }
         self.navigator[..index]
             .iter()
-            .rposition(|row| matches!(row, NavigatorRow::Workspace(_)))
+            .rposition(|row| matches!(row, NavigatorRow::Tab(_)))
     }
 
     /// The sidebar layout and the activity lines that fit in it.
@@ -1188,26 +1191,20 @@ impl PanelsState {
         &self,
         rect: Rect,
     ) -> (SidebarLayout, Vec<ActLine>, [usize; 2]) {
-        let [x, y, width, height] = rect;
-        let height = if self.tree_depth == TreeDepth::Workspaces {
-            (height - SIDEBAR_FOOTER).max(0.0)
-        } else {
-            height
-        };
         let (agents, bg) = (self.agents_open, self.bg_open);
         let hide_background = self.activity.background.is_empty();
         let show_activity = !self.activity.agents.is_empty() || !hide_background;
         let metrics = SidebarMetrics {
-            overview: self.tree_depth == TreeDepth::Workspaces,
+            rail: self.rail,
             ..self.sidebar_metrics
         };
         let layout = sidebar_layout_with(
-            [x, y, width, height],
+            rect,
             self.navigator_len(),
             self.sidebar_first,
             show_activity,
             metrics,
-            &|index| self.owning_workspace(index),
+            &|index| self.owning_tab(index),
         );
         let fit = (layout.activity[3] / ACT_LINE).floor() as usize;
         if fit == 0 {

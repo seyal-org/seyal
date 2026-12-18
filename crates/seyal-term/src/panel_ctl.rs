@@ -7,9 +7,9 @@ use super::{
     App, Overlay, UserEvent,
     accessibility::NavigationTarget,
     panels::{
-        ACT_LINE, ActClick, ActLine, NavigatorRow, PanelFocus, PanelPlan, Place, RightHit,
-        RightMode, RightPref, SidebarHit, TreeDepth, accessible_activity, activity_hit,
-        goto_actions, join_path, keep_visible, navigator_rows, pane_rows, parent_of,
+        ACT_LINE, ActClick, ActLine, NavigatorRow, PanelFocus, PanelPlan, Place, RAIL_SNAP,
+        RAIL_WIDTH, RightHit, RightMode, RightPref, SidebarHit, TreeDepth, accessible_activity,
+        activity_hit, goto_actions, join_path, keep_visible, navigator_rows, pane_rows, parent_of,
         parse_activity, parse_changes, parse_entries, plan, right_hit, right_layout, section_of,
         sidebar_hit,
     },
@@ -30,12 +30,18 @@ const REFRESH_IDLE: Duration = Duration::from_secs(60);
 const SIDEBAR_CELL_WIDTH: f32 = 174.0 / 28.0;
 const SIDEBAR_MIN_CELLS: f32 = 12.0;
 const SIDEBAR_MAX_CELLS: f32 = 80.0;
+/// The width a double click on the edge returns to (about 256 pt).
+const SIDEBAR_DEFAULT_CELLS: f32 = 41.0;
 const SIDEBAR_RESIZE_TARGET: f32 = 4.0;
 
 pub(super) struct SidebarDrag {
     origin: f32,
     start_width: f32,
     preview_width: f32,
+    /// The drag started on the rail.
+    from_rail: bool,
+    /// The pointer left where it pressed: this was a drag, not a click.
+    moved: bool,
 }
 
 fn sidebar_width(cells: f32) -> f32 {
@@ -60,9 +66,14 @@ impl App {
             self.viewport_size.0 as f32 / self.scale,
             self.panels.sidebar_on,
             self.panels.right_shown(),
-            self.sidebar_drag
-                .as_ref()
-                .map_or(self.panels.sidebar_width, |drag| drag.preview_width),
+            self.sidebar_drag.as_ref().map_or(
+                if self.panels.rail {
+                    RAIL_WIDTH
+                } else {
+                    self.panels.sidebar_width
+                },
+                |drag| drag.preview_width,
+            ),
         )
     }
 
@@ -84,16 +95,65 @@ impl App {
         if !self.sidebar_resize_at_pointer() {
             return false;
         }
+        let now = Instant::now();
+        if self
+            .last_sidebar_edge_click
+            .take()
+            .is_some_and(|at| now.saturating_duration_since(at) <= Duration::from_millis(450))
+        {
+            self.reset_sidebar_width();
+            return true;
+        }
+        self.last_sidebar_edge_click = Some(now);
         let width = self.panel_plan().left;
         self.sidebar_drag = Some(SidebarDrag {
             origin: self.logical_pointer()[0],
             start_width: width,
             preview_width: width,
+            from_rail: self.panels.rail,
+            moved: false,
         });
         if let Some(window) = &self.window {
             window.set_cursor(winit::window::CursorIcon::ColResize);
         }
         true
+    }
+
+    /// Double click on the edge: the default width, expanding the rail if that is what is shown.
+    fn reset_sidebar_width(&mut self) {
+        let before = self.panel_plan();
+        if self.panels.rail {
+            self.set_sidebar_state("expanded");
+        }
+        self.save_sidebar_cells(SIDEBAR_DEFAULT_CELLS as u32);
+        self.panels_resized(before);
+        self.sync();
+    }
+
+    fn set_sidebar_state(&mut self, value: &str) {
+        let params = appearance_setting_params(
+            "ui.sidebar",
+            json!(value),
+            self.saves_portable_preferences("settings.set"),
+        );
+        match self.rt.call("settings.set", params) {
+            Ok(_) => {
+                self.read_panel_settings();
+            }
+            Err(error) => self.toast(error.message),
+        }
+    }
+
+    fn save_sidebar_cells(&mut self, cells: u32) {
+        let params = appearance_setting_params(
+            "ui.sidebar_width",
+            json!(cells),
+            self.saves_portable_preferences("settings.set"),
+        );
+        match self.rt.call("settings.set", params) {
+            Ok(_) => self.panels.sidebar_width = sidebar_width(cells as f32),
+            Err(error) => self.toast(error.message),
+        }
     }
 
     pub(super) fn update_sidebar_drag(&mut self) {
@@ -102,10 +162,15 @@ impl App {
         let Some(drag) = &mut self.sidebar_drag else {
             return;
         };
-        drag.preview_width = (drag.start_width + pointer - drag.origin).clamp(
-            sidebar_width(SIDEBAR_MIN_CELLS),
-            sidebar_width(SIDEBAR_MAX_CELLS),
-        );
+        drag.moved |= pointer != drag.origin;
+        let wanted = (drag.start_width + pointer - drag.origin)
+            .clamp(RAIL_WIDTH, sidebar_width(SIDEBAR_MAX_CELLS));
+        // Below the snap width the sidebar shows what it will become: the rail.
+        drag.preview_width = if wanted < RAIL_SNAP {
+            RAIL_WIDTH
+        } else {
+            wanted
+        };
         if self.panels_resized(before) {
             self.sync();
         }
@@ -116,18 +181,24 @@ impl App {
         let Some(drag) = self.sidebar_drag.take() else {
             return;
         };
-        if save && before.left > 0.0 && before.left != drag.start_width {
-            let cells = (before.left / SIDEBAR_CELL_WIDTH)
-                .round()
-                .clamp(SIDEBAR_MIN_CELLS, SIDEBAR_MAX_CELLS) as u32;
-            let params = appearance_setting_params(
-                "ui.sidebar_width",
-                json!(cells),
-                self.saves_portable_preferences("settings.set"),
-            );
-            match self.rt.call("settings.set", params) {
-                Ok(_) => self.panels.sidebar_width = sidebar_width(cells as f32),
-                Err(error) => self.toast(error.message),
+        if drag.moved {
+            // A drag is not the first click of a double click.
+            self.last_sidebar_edge_click = None;
+        }
+        let to_rail = before.left <= RAIL_WIDTH;
+        if save && before.left > 0.0 {
+            if to_rail && !drag.from_rail {
+                self.set_sidebar_state("collapsed");
+            } else if !to_rail {
+                let cells = (before.left / SIDEBAR_CELL_WIDTH)
+                    .round()
+                    .clamp(SIDEBAR_MIN_CELLS, SIDEBAR_MAX_CELLS) as u32;
+                if drag.from_rail {
+                    self.set_sidebar_state("expanded");
+                }
+                if before.left != drag.start_width {
+                    self.save_sidebar_cells(cells);
+                }
             }
         }
         if let Some(window) = &self.window {
@@ -146,7 +217,11 @@ impl App {
                 .unwrap_or("")
                 .to_owned()
         };
-        self.panels.sidebar_on = setting(self, "ui.sidebar") != "hidden";
+        let sidebar = setting(self, "ui.sidebar");
+        self.panels.sidebar_on = sidebar != "hidden";
+        let old_rail = self.panels.rail;
+        self.panels.rail = sidebar == "collapsed";
+        self.panels.tabs_titlebar = setting(self, "ui.tabs") == "titlebar";
         let old_depth = self.panels.tree_depth;
         self.panels.tree_depth = TreeDepth::parse(&setting(self, "ui.sidebar_mode"));
         let number = |app: &Self, key: &str, default: f32| {
@@ -154,13 +229,13 @@ impl App {
                 .as_f64()
                 .map_or(default, |n| n as f32)
         };
-        let cells = number(self, "ui.sidebar_width", 32.0);
+        let cells = number(self, "ui.sidebar_width", SIDEBAR_DEFAULT_CELLS);
         self.panels.sidebar_width = sidebar_width(cells);
         self.panels.sidebar_metrics = super::panels::SidebarMetrics {
             padding: number(self, "ui.sidebar_padding", 7.0),
             spacing: number(self, "ui.sidebar_spacing", 7.0),
             text: self.appearance.metrics.sidebar_title_size(),
-            overview: false,
+            rail: self.panels.rail,
         };
         self.panels.pref = RightPref::parse(&setting(self, "ui.right_panel"));
         self.panels.mode = if self.panels.pref == RightPref::Files {
@@ -168,7 +243,7 @@ impl App {
         } else {
             RightMode::Changes
         };
-        if self.panels.tree_depth != old_depth {
+        if self.panels.tree_depth != old_depth || self.panels.rail != old_rail {
             self.refresh_navigator();
         }
         self.panels_resized(before)
@@ -288,12 +363,29 @@ impl App {
 
     /// Projects the current layout using the pane metadata already available to the window.
     pub(super) fn refresh_navigator(&mut self) {
+        // The rail lists tabs only.
+        let depth = if self.panels.rail {
+            TreeDepth::Tabs
+        } else {
+            self.panels.tree_depth
+        };
         let navigator = navigator_rows(
             &self.last_layout,
             &self.panels.rows,
-            self.panels.tree_depth,
+            depth,
             &mut self.panels.tab_disclosure,
         );
+        self.panels.workspace_names = self.last_layout["model"]["workspaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|workspace| {
+                Some((
+                    workspace["id"].as_str()?.to_owned(),
+                    super::panels::plain(workspace["name"].as_str()?, 120),
+                ))
+            })
+            .collect();
         let changed = navigator != self.panels.navigator;
         let mut following_focus = false;
         if changed {
@@ -335,16 +427,6 @@ impl App {
                 visible,
                 self.panels.navigator_len(),
             );
-            if following_focus && self.panels.focus != Some(PanelFocus::Sidebar) {
-                let selected = self.panels.sidebar_sel;
-                if let Some(workspace) = self.panels.navigator[..=selected]
-                    .iter()
-                    .rposition(|row| matches!(row, NavigatorRow::Workspace(_)))
-                    && selected - workspace < visible
-                {
-                    self.panels.sidebar_first = self.panels.sidebar_first.min(workspace);
-                }
-            }
         }
     }
 
@@ -565,13 +647,6 @@ impl App {
 
     pub(super) fn activate_sidebar_row(&mut self, index: usize) {
         match self.panels.navigator.get(index) {
-            Some(NavigatorRow::Workspace(w)) => {
-                if let Some(tab) = w.active_tab.clone() {
-                    self.focus_tab(tab, None);
-                } else {
-                    self.action("workspace.activate", json!({"workspace":w.id}));
-                }
-            }
             Some(NavigatorRow::Tab(tab)) => {
                 self.focus_tab(tab.id.clone(), None);
             }
@@ -715,11 +790,21 @@ impl App {
     }
 
     pub(super) fn open_workspace_row_menu(&mut self) {
+        let anchor = self.logical_pointer();
+        let geometry = self.geometry();
+        if self.overlay == Overlay::Workspaces {
+            // A workspace row of the title-bar dropdown has the workspace menu.
+            let dropdown =
+                super::workspaces::Dropdown::new(self, geometry.viewport[2], geometry.viewport[3]);
+            if let Some(super::workspaces::Target::Workspace(id)) = dropdown.hit(anchor) {
+                self.show_sidebar_menu(NavigationTarget::Workspace(id), anchor);
+                self.sync();
+            }
+            return;
+        }
         if !matches!(self.overlay, Overlay::None | Overlay::WorkspaceMenu) {
             return;
         }
-        let anchor = self.logical_pointer();
-        let geometry = self.geometry();
         let target = geometry
             .left_panel
             .and_then(|rect| {
@@ -787,8 +872,19 @@ impl App {
         self.set_overlay(Overlay::WorkspaceMenu);
     }
 
+    /// Opens the menu of `target` from the keyboard or a screen reader. A workspace's menu hangs
+    /// below the title-bar workspace button; a tab's or pane's below its sidebar row.
     pub(super) fn sidebar_menu_for_target(&mut self, target: NavigationTarget) {
         if self.overlay != Overlay::None {
+            return;
+        }
+        if matches!(target, NavigationTarget::Workspace(_)) {
+            let width = self.geometry().viewport[2];
+            let Some(button) = super::chrome::Toolbar::new(self, width).workspace_button() else {
+                return;
+            };
+            self.show_sidebar_menu(target, [button[0] + 15.0, button[1] + button[3]]);
+            self.sync();
             return;
         }
         let Some(index) = self
@@ -922,26 +1018,9 @@ impl App {
                     let offset = row.map_or(f32::INFINITY, |row| point[0] - row[0]);
                     let tree = self.panels.tree_depth;
                     match self.panels.navigator.get(i) {
-                        Some(NavigatorRow::Workspace(workspace))
-                            if tree != TreeDepth::Workspaces =>
+                        Some(NavigatorRow::Tab(tab))
+                            if tree == TreeDepth::Panes && !self.panels.rail =>
                         {
-                            let on_chevron = row.is_some_and(|row| {
-                                let chevron = super::panels::workspace_row_layout(
-                                    row,
-                                    workspace.tab_count,
-                                    self.panels.sidebar_metrics.text,
-                                    workspace.tab_count > 0,
-                                )
-                                .disclosure;
-                                chevron[2] >= 10.0 && contains(chevron, point)
-                            });
-                            if on_chevron {
-                                self.toggle_workspace_disclosure(i);
-                            } else {
-                                self.click_workspace_row(i);
-                            }
-                        }
-                        Some(NavigatorRow::Tab(tab)) if tree == TreeDepth::Panes => {
                             if tab.pane_count > 0 && offset < super::panels::TAB_DISCLOSURE_END {
                                 self.toggle_tab_disclosure(i);
                             } else {
@@ -951,7 +1030,7 @@ impl App {
                         _ => self.activate_sidebar_row(i),
                     }
                 }
-                Some(SidebarHit::NewWorkspace) => self.new_workspace(),
+                Some(SidebarHit::NewTab) => self.new_tab(),
                 _ => self.panels.focus = Some(PanelFocus::Sidebar),
             }
             self.force_dirty = true;
@@ -1171,12 +1250,6 @@ impl App {
                 let index = self.panels.sidebar_sel;
                 let expand = *named == NamedKey::ArrowRight;
                 match self.panels.navigator.get(index) {
-                    Some(NavigatorRow::Workspace(w))
-                        if self.panels.tree_depth != TreeDepth::Workspaces
-                            && w.expanded != expand =>
-                    {
-                        self.toggle_workspace_disclosure(index);
-                    }
                     Some(NavigatorRow::Tab(tab))
                         if tab.expanded != expand && self.panels.tree_depth == TreeDepth::Panes =>
                     {
@@ -1184,14 +1257,11 @@ impl App {
                     }
                     Some(NavigatorRow::Pane(_) | NavigatorRow::Tab(_)) if !expand => {
                         let pane = matches!(self.panels.navigator[index], NavigatorRow::Pane(_));
-                        if let Some(parent) =
-                            self.panels.navigator[..index].iter().rposition(|row| {
-                                if pane {
-                                    matches!(row, NavigatorRow::Tab(_))
-                                } else {
-                                    matches!(row, NavigatorRow::Workspace(_))
-                                }
-                            })
+                        // Left from a pane goes to its tab; a tab has nothing above it.
+                        if pane
+                            && let Some(parent) = self.panels.navigator[..index]
+                                .iter()
+                                .rposition(|row| matches!(row, NavigatorRow::Tab(_)))
                         {
                             self.panels.sidebar_sel = parent;
                         }

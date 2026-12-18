@@ -691,13 +691,16 @@ pub(super) fn app_with_tabs(count: usize) -> App {
         .collect();
     app.last_layout = json!({"model":{"active_workspace":0,"workspaces":[{"id":"w1","name":"Work","tabs":tabs}],"panes":[]}});
     app.tab = "t0".into();
+    // Most tests drive the tabs in the title bar; the sidebar placement says so explicitly.
+    app.panels.tabs_titlebar = true;
     app
 }
 
 #[test]
-fn the_top_bar_is_slim_and_the_tab_strip_sits_above_the_panes() {
+fn the_top_bar_is_slim_and_the_grid_starts_right_under_it() {
     const { assert!(scene::TITLE_HEIGHT <= 36.0) };
-    let app = app_with_tabs(2);
+    let mut app = app_with_tabs(2);
+    app.panels.tabs_titlebar = false;
     let toolbar = Toolbar::new(&app, 1200.0);
     // Controls live in the bar: nothing opens a workspace list from it.
     assert!(
@@ -705,14 +708,15 @@ fn the_top_bar_is_slim_and_the_tab_strip_sits_above_the_panes() {
         "the workspace dropdown is gone"
     );
     let geometry = app.geometry();
-    let [x, y, w, h] = geometry.tab_strip();
-    assert_eq!(y, scene::TABS_TOP);
-    assert_eq!(y + h, geometry.workspace[1]);
+    // No row of tabs under the title bar: the grid starts right below it.
+    assert_eq!(geometry.workspace[1], scene::TITLE_HEIGHT);
     assert_eq!(geometry.left_panel.unwrap()[1], scene::TITLE_HEIGHT);
-    for (rect, _) in toolbar.tab_slots() {
-        assert_eq!(rect[1], y);
-        assert_eq!(rect[3], h);
-        assert!(rect[0] >= x && rect[0] + rect[2] <= x + w);
+    // With the tabs in the sidebar the bar has none; in the title bar they are capsules in it.
+    assert!(toolbar.tab_slots().is_empty());
+    let titlebar = app_with_tabs(2);
+    assert_eq!(Toolbar::new(&titlebar, 1200.0).tab_slots().len(), 2);
+    for (rect, _) in Toolbar::new(&titlebar, 1200.0).tab_slots() {
+        assert!(rect[1] >= 0.0 && rect[1] + rect[3] <= scene::TITLE_HEIGHT);
     }
 }
 
@@ -844,7 +848,7 @@ fn new_workspaces_get_available_default_names_and_start_with_a_terminal() {
 }
 
 #[test]
-fn sidebar_expands_independent_workspaces_and_reveals_a_pane_directly() {
+fn sidebar_lists_the_active_workspaces_tabs_and_reveals_a_pane_directly() {
     let (mut app, tabs) = app_with_real_tabs(2);
     app.viewport_size = (1200, 720);
     let first = app.workspace.clone();
@@ -857,24 +861,38 @@ fn sidebar_expands_independent_workspaces_and_reveals_a_pane_directly() {
         json!({"workspace":second, "argv":["/bin/sh","-i"]}),
     );
     app.action("workspace.activate", json!({"workspace":second}));
-    let other_pane = app.focused.clone();
+    assert_eq!(
+        app.panels.navigator_len(),
+        2,
+        "one tab and its pane: the other workspace's tabs are not listed"
+    );
+    app.action("workspace.activate", json!({"workspace":first}));
+    let tab_rows = |app: &App| -> Vec<usize> {
+        (0..app.panels.navigator_len())
+            .filter(|i| matches!(app.panels.navigator[*i], panels::NavigatorRow::Tab(_)))
+            .collect()
+    };
+    assert_eq!(tab_rows(&app).len(), 2);
+    assert_eq!(
+        app.panels.navigator_len(),
+        3,
+        "two tabs, and the panes of the active one only"
+    );
+    let inactive_tab = tabs.iter().find(|t| **t != app.tab).unwrap().clone();
+    let inactive_row = (0..app.panels.navigator_len())
+        .find(|i| matches!(&app.panels.navigator[*i], panels::NavigatorRow::Tab(t) if t.id == inactive_tab))
+        .unwrap();
 
     app.panels.focus = Some(panels::PanelFocus::Sidebar);
     assert!(app.panel_key(&WinitKey::Named(NamedKey::Home)));
-    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowRight)));
-    assert_eq!(app.workspace, second);
-    assert_eq!(app.focused, other_pane);
-    assert_eq!(
-        app.panels.navigator_len(),
-        6,
-        "both workspaces are open while only the active tab is expanded"
-    );
     assert_eq!(app.panels.sidebar_sel, 0);
-    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
-    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
+    for _ in 0..inactive_row {
+        assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
+    }
     assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowRight)));
+    assert_eq!(app.panels.navigator_len(), 4, "its pane is listed now");
     assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
-    let pane = app.last_layout["model"]["workspaces"][0]["tabs"][1]["root"]["pane"].clone();
+    let pane = pane_of_tab(&app, &inactive_tab).unwrap();
     app.action("pane.title", json!({"pane":pane,"title":"Build log"}));
     assert!(matches!(
         &app.panels.navigator[app.panels.sidebar_sel],
@@ -888,20 +906,22 @@ fn sidebar_expands_independent_workspaces_and_reveals_a_pane_directly() {
         .0
         .rows
         .iter()
-        .find(|(_, i)| *i == 3)
+        .find(|(_, i)| *i == inactive_row)
         .unwrap()
         .0;
-    app.pointer = (f64::from(target[0] + 4.0), f64::from(target[1] + 4.0));
+    app.pointer = (f64::from(target[0] + 60.0), f64::from(target[1] + 4.0));
     assert!(app.panel_click_at_pointer());
     assert_eq!(app.workspace, first);
-    assert_eq!(app.tab, tabs[1]);
-    assert_eq!(Some(app.focused.clone()), pane_of_tab(&app, &tabs[1]));
+    assert_eq!(app.tab, inactive_tab);
+    assert_eq!(Some(app.focused.clone()), pane_of_tab(&app, &inactive_tab));
 
+    // The header's + opens a new tab in the same workspace.
     let add = app.panels.activity_view(rect).0.add;
     app.pointer = (f64::from(add[0] + 4.0), f64::from(add[1] + 4.0));
     assert!(app.panel_click_at_pointer());
-    assert_eq!(app.active_workspace_name(), "Workspace");
-    assert!(app.pending_action.is_none());
+    app.refresh_layout();
+    assert_eq!(app.workspace, first);
+    assert_eq!(active_workspace_tabs(&app.last_layout).len(), 3);
 }
 
 #[test]
@@ -916,12 +936,14 @@ fn workspace_context_menu_targets_an_inactive_workspace_with_the_same_name() {
         .to_owned();
     app.refresh_layout();
 
+    // The workspace menu is on the rows of the title-bar dropdown.
     let open = |app: &mut App| {
-        let rect = app.geometry().left_panel.unwrap();
-        let (layout, _) = app.panels.activity_view(rect);
-        let (row, _) = layout.rows.iter().find(|(_, index)| {
-            matches!(&app.panels.navigator[*index], panels::NavigatorRow::Workspace(w) if w.id == inactive)
-        }).unwrap();
+        app.toggle_workspaces();
+        assert!(app.overlay == Overlay::Workspaces);
+        let [_, _, w, h] = app.geometry().viewport;
+        let dropdown = workspaces::Dropdown::new(app, w, h);
+        let target = workspaces::Target::Workspace(inactive.clone());
+        let (row, _, _) = dropdown.rows.iter().find(|(_, t, _)| *t == target).unwrap();
         app.pointer = (f64::from(row[0] + 2.0), f64::from(row[1] + 2.0));
         app.open_workspace_row_menu();
         assert!(app.overlay == Overlay::WorkspaceMenu);

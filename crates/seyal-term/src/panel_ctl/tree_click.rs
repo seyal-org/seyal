@@ -7,18 +7,6 @@ use super::*;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 impl App {
-    pub(super) fn toggle_workspace_disclosure(&mut self, index: usize) {
-        if let Some(NavigatorRow::Workspace(workspace)) = self.panels.navigator.get(index) {
-            let (id, collapse) = (workspace.id.clone(), workspace.expanded);
-            self.panels.sidebar_sel = index;
-            self.panels.focus = Some(PanelFocus::Sidebar);
-            self.action(
-                "workspace.collapse",
-                json!({"workspace":id,"collapsed":collapse}),
-            );
-        }
-    }
-
     pub(super) fn toggle_tab_disclosure(&mut self, index: usize) {
         if let Some(NavigatorRow::Tab(tab)) = self.panels.navigator.get(index) {
             let expand = !tab.expanded;
@@ -56,31 +44,8 @@ impl App {
         repeat
     }
 
-    /// A click on the body of a workspace row selects it and opens it; clicking the workspace that
-    /// is already selected folds it or opens it again.
-    pub(super) fn click_workspace_row(&mut self, index: usize) {
-        let Some(NavigatorRow::Workspace(workspace)) = self.panels.navigator.get(index) else {
-            return;
-        };
-        let (id, was_active, expanded) =
-            (workspace.id.clone(), workspace.active, workspace.expanded);
-        let repeat = self.repeated_row_click(&id);
-        self.activate_sidebar_row(index);
-        // A row click hands the keyboard to the terminal pane it selects, expanded or not.
-        self.panels.focus = None;
-        if repeat {
-            return;
-        }
-        let collapse = if was_active { expanded } else { false };
-        if was_active || !expanded {
-            self.action(
-                "workspace.collapse",
-                json!({"workspace":id,"collapsed":collapse}),
-            );
-        }
-    }
-
-    /// The same for a tab row that has panes beneath it.
+    /// A click on the body of a tab row selects it and opens it; clicking the tab that is
+    /// already selected folds its panes or opens them again.
     pub(super) fn click_tab_row(&mut self, index: usize) {
         let Some(NavigatorRow::Tab(tab)) = self.panels.navigator.get(index) else {
             return;

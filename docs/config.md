@@ -47,7 +47,7 @@ version = 1
 
 [ui]
 appearance = "system"
-sidebar_mode = "workspaces"
+sidebar_mode = "tabs"
 sidebar_spacing = 7
 pane_header = "minimal"
 show_pane_header = true
@@ -113,7 +113,7 @@ See [workspace navigation](panels.md) for labels, status colours and rename shor
 Use **Show Pane Headers** or **Hide Pane Headers** to set `ui.show_pane_header`.
 Use `ui.show_pane_cwd`, `ui.show_process`,
 `ui.show_pane_status` and `ui.show_process_icon` for directory, foreground executable, agent status,
-and process icon visibility.
+and the process tile.
 The command palette has **Pane Signals: Quiet**, **Full** and **Classic**. `ui.pane_signals` is `quiet`
 (default), `full` or `classic`. Quiet marks a pane that needs you or failed with a state-coloured edge and
 header tint, and a static top line while an agent works. Classic shows only the header status. Full adds a
@@ -220,16 +220,17 @@ table or from the website's settings reference, or when a default differs.
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `ui.sidebar` | `"expanded"` | config file | The workspaces and agents sidebar: hidden, icons only, or full rows |
-| `ui.sidebar_mode` | `"panes"` | config file | Workspace navigator depth: workspaces only, workspaces and tabs, or workspaces, tabs and panes |
-| `ui.sidebar_width` | `32` | config file | Sidebar width in cells when expanded |
-| `ui.sidebar_padding` | `7` | config file | Horizontal workspace navigator padding in logical points |
-| `ui.sidebar_spacing` | `7` | config file | Space between workspace navigator rows in logical points |
+| `ui.sidebar` | `"expanded"` | config file | The tab sidebar: hidden, a narrow rail of tab tiles (`collapsed`, about 80 pt), or full rows (`expanded`). Dragging the expanded sidebar narrower than about 150 pt switches it to the rail; dragging the rail out switches it back |
+| `ui.tabs` | `"sidebar"` | config file | Where the active workspace's tabs are listed: in the sidebar, or as capsules in a tray in the title bar (`titlebar`). They are in the title bar whenever the sidebar is hidden or the window is too narrow for it. No row of tabs sits under the title bar in either case |
+| `ui.sidebar_mode` | `"panes"` | config file | Whether the sidebar lists the active tab's panes nested under it (`panes`) or only the tabs (`tabs`; `workspaces` is the older name for the same). Workspaces are in the title-bar dropdown, not the sidebar |
+| `ui.sidebar_width` | `41` | config file | Sidebar width in cells when expanded (about 256 pt). Double-click the sidebar's edge to return to this width |
+| `ui.sidebar_padding` | `7` | config file | Horizontal sidebar padding in logical points |
+| `ui.sidebar_spacing` | `7` | config file | Space between sidebar tab rows in logical points |
 | `ui.right_panel` | `"auto"` | config file | The panel on the right: the focused pane's changed files and diff, or its folder; auto shows it while the pane has an agent or its repository has changes |
 | `ui.show_pane_header` | `true` | config file | Show the pane header and its controls |
 | `ui.show_pane_cwd` | `true` | config file | Show the working directory in pane details |
 | `ui.show_process` | `true` | config file | Show the active process name |
-| `ui.show_process_icon` | `false` | config file | Show a process icon beside process metadata |
+| `ui.show_process_icon` | `true` | config file | Show a process tile on sidebar rows, the rail and title-bar tabs: a rounded square in a colour and one or two letters taken from the foreground program's name (the same name always gets the same colour; nothing is looked up in a list of tools). A pane with no known program gets a neutral terminal tile. Off shows the neutral tile everywhere |
 | `ui.show_pane_status` | `true` | config file | Show verified pane status |
 | `ui.pane_padding` | `10` | config file | Padding between pane edges and terminal text in logical points |
 | `ui.pane_gap` | `2` | config file | Spacing between split panes in logical points |

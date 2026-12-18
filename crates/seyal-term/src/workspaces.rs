@@ -590,9 +590,16 @@ mod tests {
         );
         app.toggle_workspaces();
         let closing = matches!(app.popover_transition, Some((_, false)));
-        assert!(app.overlay == Overlay::None || closing, "closes, fading out");
+        assert!(
+            app.overlay == Overlay::None || closing,
+            "closes, fading out"
+        );
         app.toggle_workspaces();
-        assert_eq!(app.overlay, Overlay::Workspaces, "a click while fading reopens");
+        assert_eq!(
+            app.overlay,
+            Overlay::Workspaces,
+            "a click while fading reopens"
+        );
         assert!(!matches!(app.popover_transition, Some((_, false))));
     }
 

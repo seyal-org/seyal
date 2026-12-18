@@ -1,6 +1,5 @@
 use super::request_layout::{Control, ControlKind, Target};
 use super::*;
-use crate::app::appearance::Status;
 use accesskit::Toggled;
 
 pub(super) struct AccessiblePane {
@@ -47,7 +46,7 @@ pub(super) const A11Y_RENAME_CANCEL: NodeId = NodeId(13);
 pub(super) const A11Y_RENAME_ACCEPT: NodeId = NodeId(14);
 /// Node ids of the Settings sheet's controls.
 pub(super) const A11Y_SETTINGS_FIRST: u64 = 0x7300_0000;
-pub(super) const A11Y_NEW_WORKSPACE: NodeId = NodeId(A11Y_NAVIGATION + 1);
+pub(super) const A11Y_NEW_TAB: NodeId = NodeId(A11Y_NAVIGATION + 1);
 const A11Y_NAVIGATION_LIMIT: u64 = 1 << 32;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -910,51 +909,27 @@ impl AccessibilityIds {
         appearance: Appearance,
     ) -> panels::AccessiblePanel {
         let mut previous = std::mem::take(&mut self.navigation);
-        let mut rows = vec![(A11Y_NEW_WORKSPACE.0, "New workspace".into(), false)];
+        let mut rows = vec![(A11Y_NEW_TAB.0, "New tab".into(), false)];
         for row in &state.navigator {
             let (target, text, active) = match row {
-                panels::NavigatorRow::Workspace(w) => {
-                    let overview = state.tree_depth == panels::TreeDepth::Workspaces;
-                    let mut name = format!("Workspace {}", w.name);
-                    if !overview {
-                        name.push_str(if w.expanded {
-                            ", expanded"
-                        } else {
-                            ", collapsed"
-                        });
-                    }
-                    if appearance.show_cwd
-                        && let Some(detail) = state.workspace_detail(w)
-                    {
-                        name.push_str(&format!(", {detail}"));
-                    }
-                    if appearance.show_status
-                        && let Some(status) = w.status
-                    {
-                        name.push_str(&format!(", {}", status.label()));
-                    }
-                    // The row's dots carry these states by colour alone; say them in words too.
-                    if appearance.show_status && !overview && !w.states.is_empty() {
-                        let words = w.states.iter().map(|s| match s {
-                            Status::Failed => "failed",
-                            Status::Working => "working",
-                            _ => "needs you",
-                        });
-                        name.push_str(&format!(", {}", words.collect::<Vec<_>>().join(", ")));
-                    }
-                    (NavigationTarget::Workspace(w.id.clone()), name, w.active)
-                }
                 panels::NavigatorRow::Tab(tab) => {
                     let state = if tab.expanded {
                         "expanded"
                     } else {
                         "collapsed"
                     };
-                    (
-                        row.target(),
-                        format!("Tab {}, {state}, {} panes", tab.title, tab.pane_count),
-                        tab.active,
-                    )
+                    let mut name = format!("Tab {}, {state}, {} panes", tab.title, tab.pane_count);
+                    if appearance.show_process
+                        && let Some(process) = &tab.process
+                    {
+                        name.push_str(&format!(", {process}"));
+                    }
+                    if appearance.show_status
+                        && let Some(status) = tab.status
+                    {
+                        name.push_str(&format!(", {}", status.label()));
+                    }
+                    (row.target(), name, tab.active)
                 }
                 panels::NavigatorRow::Pane(pane) => {
                     let title = pane.label(appearance.show_cwd);

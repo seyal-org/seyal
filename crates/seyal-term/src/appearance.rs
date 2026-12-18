@@ -167,7 +167,7 @@ impl Default for Appearance {
             show_header: true,
             show_cwd: true,
             show_process: true,
-            show_process_icon: false,
+            show_process_icon: true,
             show_status: true,
             signals: PaneSignals::Quiet,
         }
@@ -268,7 +268,7 @@ impl Appearance {
         self.metrics.text_size + 3.0
     }
 
-    pub(super) fn colors(self, os_dark: bool, high_contrast: bool) -> ChromeColors {
+    pub(super) fn colors(self, os_dark: bool, _high_contrast: bool) -> ChromeColors {
         let dark = match self.mode {
             Mode::System => os_dark,
             Mode::Light => false,
@@ -298,18 +298,8 @@ impl Appearance {
             sidebar_text: palette.sidebar_text,
             sidebar_muted: palette.sidebar_muted,
             selection,
-            workspace_selection: if self.accent.is_some() {
-                tint(palette.sidebar, accent, if dark { 20 } else { 10 })
-            } else {
-                palette.workspace_selection
-            },
             accent,
             danger: self.statuses[3],
-            focus: if high_contrast || self.accent.is_some() {
-                accent
-            } else {
-                palette.focus
-            },
             pane_header: palette.pane_header,
             workspaces: self.workspaces,
             statuses: self.statuses,
@@ -331,10 +321,8 @@ pub(super) struct ChromeColors {
     pub sidebar_text: UiColor,
     pub sidebar_muted: UiColor,
     pub selection: UiColor,
-    pub workspace_selection: UiColor,
     pub accent: UiColor,
     pub danger: UiColor,
-    pub focus: UiColor,
     pub pane_header: UiColor,
     workspaces: [UiColor; 4],
     statuses: [UiColor; 5],
@@ -395,14 +383,6 @@ impl ChromeColors {
         }
     }
 
-    pub(super) fn workspace_border(self, workspace: UiColor, focused: bool) -> UiColor {
-        if focused {
-            workspace
-        } else {
-            tint(self.border, workspace, if self.dark { 39 } else { 26 })
-        }
-    }
-
     pub(super) fn status_color(self, status: Status) -> UiColor {
         self.statuses[match status {
             Status::Working => 0,
@@ -438,9 +418,7 @@ struct Palette {
     sidebar_text: UiColor,
     sidebar_muted: UiColor,
     selection: UiColor,
-    workspace_selection: UiColor,
     accent: UiColor,
-    focus: UiColor,
     pane_header: UiColor,
 }
 
@@ -456,9 +434,7 @@ const LIGHT: Palette = Palette {
     sidebar_text: color(0x1c1c1f),
     sidebar_muted: color(0x5e5e66),
     selection: color(0xffffff),
-    workspace_selection: color(0xffffff),
     accent: color(0x2f6bff),
-    focus: color(0x2f6bff),
     pane_header: color(0xffffff),
 };
 
@@ -474,9 +450,7 @@ const GRAPHITE: Palette = Palette {
     sidebar_text: color(0xececf0),
     sidebar_muted: color(0x9a9ba3),
     selection: color(0x303136),
-    workspace_selection: color(0x303136),
     accent: color(0x4b82ff),
-    focus: color(0x4b82ff),
     pane_header: color(0x1d1e22),
 };
 
@@ -491,9 +465,7 @@ const SAND: Palette = Palette {
     sidebar_text: color(0x4f463c),
     sidebar_muted: color(0x716454),
     selection: color(0xe7dac5),
-    workspace_selection: color(0xebe1d1),
     accent: color(0xa85923),
-    focus: color(0xa85923),
     pane_header: color(0xfffcf6),
 };
 
@@ -508,9 +480,7 @@ const AURORA: Palette = Palette {
     sidebar_text: color(0xd9e4ee),
     sidebar_muted: color(0xa4b5c7),
     selection: color(0x2c474c),
-    workspace_selection: color(0x294046),
     accent: color(0x68d1bf),
-    focus: color(0x68d1bf),
     pane_header: color(0x192535),
 };
 
@@ -670,7 +640,6 @@ mod tests {
         assert_eq!(colors.surface, color(0xfffcf6));
         assert_eq!(colors.accent, color(0xab1234));
         assert_ne!(colors.selection, SAND.selection);
-        assert_ne!(colors.workspace_selection, SAND.workspace_selection);
         assert_eq!(colors.sidebar_text, SAND.sidebar_text);
         assert_eq!(colors.sidebar_muted, SAND.sidebar_muted);
         assert_eq!(colors.workspace_color(5), color(0x223344));

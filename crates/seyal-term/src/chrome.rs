@@ -96,9 +96,6 @@ pub(super) const LOCAL_HOST: &str = if cfg!(target_os = "macos") {
 pub(super) enum Icon {
     Sidebar,
     Terminal,
-    TabLayout,
-    FolderClosed,
-    FolderOpen,
     ChevronRight,
     ChevronDown,
     Attention,
@@ -154,21 +151,6 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
         Icon::ChevronDown => {
             diagonal(scene, -4.0, -2.0, 0.0, 2.0);
             diagonal(scene, 0.0, 2.0, 4.0, -2.0);
-        }
-        Icon::TabLayout => {
-            bar(scene, [-6.0, -5.0, 12.0, 3.2]);
-            bar(scene, [-6.0, -0.7, 5.5, 5.7]);
-            bar(scene, [0.5, -0.7, 5.5, 5.7]);
-        }
-        Icon::FolderClosed => {
-            shape(scene, [x - 7.5, y - 6.0, 6.5, 4.0], 1.4, color, NONE);
-            shape(scene, [x - 7.5, y - 4.0, 15.0, 10.5], 2.0, color, NONE);
-        }
-        Icon::FolderOpen => {
-            let mut back = color;
-            back[3] = (u16::from(back[3]) * 45 / 100) as u8;
-            shape(scene, [x - 7.5, y - 6.0, 12.5, 11.5], 2.0, back, NONE);
-            shape(scene, [x - 5.0, y - 2.0, 13.0, 8.5], 2.0, color, NONE);
         }
         Icon::Terminal => {
             frame(scene, 14.0, 12.0);
@@ -244,11 +226,26 @@ pub(super) enum Tool {
 
 const CONTROL_Y: f32 = 5.0;
 const CONTROL_HEIGHT: f32 = 26.0;
-const NEW_TAB_WIDTH: f32 = 26.0;
+const NEW_TAB_WIDTH: f32 = 24.0;
 
 pub(super) struct Toolbar {
     controls: Vec<(Rect, Tool)>,
     tabs: Vec<(Rect, usize, Value)>,
+    /// The rounded tray behind the title-bar tab capsules, when tabs are in the title bar.
+    tray: Option<Rect>,
+}
+
+/// The tray and the capsules in it (`docs/design/design-system.md` §3, §5).
+const TRAY_Y: f32 = 4.0;
+const TRAY_HEIGHT: f32 = 26.0;
+const TRAY_PAD: f32 = 2.0;
+const CAPSULE_Y: f32 = TRAY_Y + TRAY_PAD;
+const CAPSULE_HEIGHT: f32 = TRAY_HEIGHT - 2.0 * TRAY_PAD;
+
+/// Tabs are in the title bar when `ui.tabs` says so, and whenever there is no sidebar to hold
+/// them: it is hidden or the window is too narrow for it.
+pub(super) fn tabs_in_titlebar(app: &App) -> bool {
+    app.panels.tabs_titlebar || app.geometry().left_panel.is_none()
 }
 
 impl Toolbar {
@@ -274,7 +271,40 @@ impl Toolbar {
                 tools_left -= 2.0;
             }
         }
-        if tools_left - 82.0 >= width * 0.5 + PALETTE_MIN_TEXT_WIDTH * 0.5 + 8.0 {
+        if !tabs_in_titlebar(app) {
+            // Tabs are in the sidebar: the jump field stays centred in the bar.
+            if tools_left - 82.0 >= width * 0.5 + PALETTE_MIN_TEXT_WIDTH * 0.5 + 8.0 {
+                tools_left -= 82.0;
+                controls.push((
+                    [tools_left, CONTROL_Y, 82.0, CONTROL_HEIGHT],
+                    Tool::Connections,
+                ));
+                tools_left -= 2.0;
+            }
+            let jump_width = PALETTE_WIDTH
+                .min((tools_left - width * 0.5 - 6.0) * 2.0)
+                .min((width * 0.5 - title_x - 58.0) * 2.0);
+            if jump_width >= PALETTE_MIN_TEXT_WIDTH {
+                controls.push((
+                    [(width - jump_width) * 0.5, 6.0, jump_width, 22.0],
+                    Tool::Palette,
+                ));
+            } else if tools_left - 28.0 >= title_x + 48.0 {
+                controls.push((
+                    [tools_left - 28.0, CONTROL_Y, 28.0, CONTROL_HEIGHT],
+                    Tool::Palette,
+                ));
+            }
+            return Self {
+                controls,
+                tabs: slots,
+                tray: None,
+            };
+        }
+        // Tabs are in the title bar, in a tray after the workspace button; the jump field and the
+        // tools stay at the right.
+        let tab_start = workspace[0] + workspace[2] + 8.0;
+        if tools_left - 82.0 - PALETTE_WIDTH - 12.0 >= tab_start + 240.0 {
             tools_left -= 82.0;
             controls.push((
                 [tools_left, CONTROL_Y, 82.0, CONTROL_HEIGHT],
@@ -282,26 +312,24 @@ impl Toolbar {
             ));
             tools_left -= 2.0;
         }
-        let jump_width = PALETTE_WIDTH
-            .min((tools_left - width * 0.5 - 6.0) * 2.0)
-            .min((width * 0.5 - title_x - 58.0) * 2.0);
-        if jump_width >= PALETTE_MIN_TEXT_WIDTH {
-            controls.push((
-                [(width - jump_width) * 0.5, 6.0, jump_width, 22.0],
-                Tool::Palette,
-            ));
-        } else if tools_left - 28.0 >= title_x + 48.0 {
+        let tab_end = if tools_left - PALETTE_WIDTH - 10.0 >= tab_start + 200.0 {
+            let x = tools_left - PALETTE_WIDTH;
+            controls.push(([x, 6.0, PALETTE_WIDTH, 22.0], Tool::Palette));
+            x - 10.0
+        } else if tools_left - 28.0 >= tab_start + 120.0 {
             controls.push((
                 [tools_left - 28.0, CONTROL_Y, 28.0, CONTROL_HEIGHT],
                 Tool::Palette,
             ));
-        }
-        let [tab_start, tab_y, tab_width, tab_height] = app.geometry().tab_strip();
-        let tab_end = (tab_start + tab_width).min(width);
-        let tab_control_y = tab_y + (tab_height - CONTROL_HEIGHT).max(0.0) * 0.5;
-        let button = NEW_TAB_WIDTH + TAB_GAP;
+            tools_left - 28.0 - 8.0
+        } else {
+            tools_left - 6.0
+        };
         let tabs = active_workspace_tabs(&app.last_layout);
-        let available = (tab_end - tab_start - button).max(0.0);
+        let inner_start = tab_start + TRAY_PAD;
+        let inner_end = (tab_end - TRAY_PAD).min(width);
+        let button = NEW_TAB_WIDTH + TAB_GAP;
+        let available = (inner_end - inner_start - button).max(0.0);
         let fit = |span: f32| ((span + TAB_GAP) / (TAB_MIN_WIDTH + TAB_GAP)) as usize;
         let overflow = tabs.len() > fit(available);
         let span = if overflow {
@@ -315,8 +343,8 @@ impl Toolbar {
         } else {
             tabs.len()
         };
-        let mut x = tab_start;
-        if count > 0 && span >= TAB_MIN_WIDTH && tab_height >= CONTROL_HEIGHT {
+        let mut x = inner_start;
+        if count > 0 && span >= TAB_MIN_WIDTH {
             let active = tabs
                 .iter()
                 .position(|tab| tab["id"] == app.tab)
@@ -334,13 +362,13 @@ impl Toolbar {
                 } else {
                     inactive_width
                 };
-                let bounds = [x, tab_y, each, tab_height];
+                let bounds = [x, CAPSULE_Y, each, CAPSULE_HEIGHT];
                 if let Some(id) = tab["id"].as_str() {
                     // The close button shows on the active tab and the one under the pointer.
                     if tab["id"] == app.tab || contains(bounds, pointer) {
                         let close = [
-                            x + each - CLOSE_SIZE - 6.0,
-                            tab_y + (tab_height - CLOSE_SIZE) * 0.5,
+                            x + each - CLOSE_SIZE - 3.0,
+                            CAPSULE_Y + (CAPSULE_HEIGHT - CLOSE_SIZE) * 0.5,
                             CLOSE_SIZE,
                             CLOSE_SIZE,
                         ];
@@ -352,22 +380,30 @@ impl Toolbar {
                 x += each + TAB_GAP;
             }
         }
-        if overflow && x + NEW_TAB_WIDTH <= tab_end && tab_height >= CONTROL_HEIGHT {
+        if overflow && x + NEW_TAB_WIDTH <= inner_end {
             controls.push((
-                [x, tab_control_y, NEW_TAB_WIDTH, CONTROL_HEIGHT],
+                [x, CAPSULE_Y, NEW_TAB_WIDTH, CAPSULE_HEIGHT],
                 Tool::Sessions,
             ));
             x += button;
         }
-        if x + NEW_TAB_WIDTH <= tab_end && tab_height >= CONTROL_HEIGHT {
-            controls.push((
-                [x, tab_control_y, NEW_TAB_WIDTH, CONTROL_HEIGHT],
-                Tool::NewTab,
-            ));
+        if x + NEW_TAB_WIDTH <= inner_end {
+            controls.push(([x, CAPSULE_Y, NEW_TAB_WIDTH, CAPSULE_HEIGHT], Tool::NewTab));
+            x += button;
         }
+        // The tray hugs what it holds; with nothing laid out there is none.
+        let tray = (x > inner_start).then(|| {
+            [
+                tab_start,
+                TRAY_Y,
+                (x - TAB_GAP + TRAY_PAD - tab_start).max(0.0),
+                TRAY_HEIGHT,
+            ]
+        });
         Self {
             controls,
             tabs: slots,
+            tray,
         }
     }
 
@@ -401,7 +437,6 @@ impl Toolbar {
             colors.bar,
             NONE,
         );
-        shape(scene, geometry.tab_strip_fill(), 0.0, colors.bar, NONE);
         draw_bottom_margin(scene, geometry.status_line(), colors);
         if app.snapshot_mode {
             for (index, fill) in [[255, 95, 87, 255], [254, 188, 46, 255], [40, 200, 64, 255]]
@@ -514,13 +549,21 @@ impl Toolbar {
             };
             button(scene, rect, kind, hot || selected, colors);
         }
-        let workspace_color = app.active_workspace_color(colors);
+        if let Some(tray) = self.tray {
+            shape(
+                scene,
+                tray,
+                tray[3] * 0.5,
+                super::tokens::tray(colors.dark),
+                NONE,
+            );
+        }
         for (rect, index, tab) in &self.tabs {
             let [x, y, w, h] = *rect;
             let active = tab["id"] == app.tab;
             let hot = contains(*rect, pointer);
-            let status = tab["id"]
-                .as_str()
+            let tab_id = tab["id"].as_str();
+            let status = tab_id
                 .and_then(|id| app.panels.tab_status(id))
                 .filter(|_| app.appearance.show_status);
             let title = tab_title(tab, *index);
@@ -528,50 +571,49 @@ impl Toolbar {
                 .drop_preview
                 .as_ref()
                 .is_some_and(|(target, edge)| tab["id"] == *target && edge == "tab");
-            if active || hot || drop {
+            let surface = if active {
+                super::tokens::raised(colors.dark).0
+            } else {
+                colors.bar
+            };
+            if active {
+                scene.shape(super::tokens::raised_shape(*rect, h * 0.5, colors.dark));
+            } else if hot || drop {
                 shape(
                     scene,
                     *rect,
-                    0.0,
-                    colors.surface,
-                    if drop { colors.accent } else { NONE },
+                    h * 0.5,
+                    super::tokens::hover(colors.dark),
+                    NONE,
                 );
             }
-            let (stripe, stripe_color) = tab_stripe(*rect, active, workspace_color, colors);
-            shape(scene, stripe, 0.0, stripe_color, NONE);
-            if let Some(status) = status {
-                shape(
-                    scene,
-                    [x + 11.0, y + h * 0.5 - 3.5, 7.0, 7.0],
-                    3.5,
-                    // Background work is a hollow ring: it does not need the person.
-                    if matches!(status, Status::Background(_)) {
-                        NONE
-                    } else {
-                        colors.status_color(status)
-                    },
-                    if matches!(status, Status::Background(_)) {
-                        colors.status_color(status)
-                    } else {
-                        NONE
-                    },
-                );
+            if drop {
+                shape(scene, *rect, h * 0.5, NONE, colors.accent);
             }
-            // Plain text, with the status dot only when the tab has a verified status.
-            let label_inset = if status.is_some() { 26.0 } else { 12.0 };
-            let reserve = if active || hot {
-                CLOSE_SIZE + 10.0
-            } else {
-                8.0
-            };
-            name_label(
+            // The tile carries the program and, as its corner dot, the verified status.
+            let tile = 16.0;
+            super::process_tile::draw(
                 scene,
-                [x + label_inset, y, (w - label_inset - reserve).max(0.0), h],
-                &title,
-                colors.metrics.text_size,
-                colors.text,
-                active,
+                [x + 6.0, y + (h - tile) * 0.5],
+                tile,
+                tab_id
+                    .and_then(|id| app.panels.tab_process(id))
+                    .filter(|_| app.appearance.show_process_icon),
+                status,
+                surface,
+                colors,
             );
+            let label_inset = 6.0 + tile + 6.0;
+            let reserve = if active || hot { CLOSE_SIZE + 6.0 } else { 8.0 };
+            scene.text(UiText {
+                rect: [x + label_inset, y, (w - label_inset - reserve).max(0.0), h],
+                text: title,
+                size: colors.metrics.text_size,
+                color: if active { colors.text } else { colors.muted },
+                medium: true,
+                ellipsize_middle: true,
+                ..UiText::default()
+            });
         }
         for &(rect, ref tool) in &self.controls {
             if matches!(tool, Tool::TabClose(_)) {
@@ -588,21 +630,6 @@ impl Toolbar {
             }
         }
     }
-}
-
-/// The stripe along the top of a tab (see `stripe_thickness`), in the workspace colour: full strength on the
-/// active tab and the same colour dimmed on the others.
-fn tab_stripe(
-    tab: Rect,
-    active: bool,
-    workspace: UiColor,
-    colors: ChromeColors,
-) -> (Rect, UiColor) {
-    let [x, y, w, h] = tab;
-    (
-        [x, y, w, stripe_thickness(colors).min(h)],
-        colors.workspace_border(workspace, active),
-    )
 }
 
 /// Fills the margin under the pane grid with the chrome colour. The window has no status row:
@@ -990,11 +1017,6 @@ pub(super) fn header(
     );
 }
 
-/// The tab stripe is two border widths (2 pt at the default width of 1), so it follows
-/// `ui.border_width` but never gets thinner than 2 pt.
-fn stripe_thickness(colors: ChromeColors) -> f32 {
-    (colors.metrics.border * 2.0).max(2.0)
-}
 pub(super) const STATUS_RING: f32 = 13.0;
 
 /// The glyph a status shows inside its ring, so state is never colour alone. A working agent
@@ -1307,9 +1329,9 @@ mod tests {
 
     #[test]
     fn header_density_changes_content_height_without_moving_the_controls() {
-        // 457 pt leaves an even grid height under the 6 pt bottom margin, so a half-height pane
-        // lands on a whole point.
-        let geometry = Geometry::new((733, 457), 1.0, (8.0, 16.0), false);
+        // 460 pt leaves an even grid height under the title bar and the 6 pt bottom margin, so a
+        // half-height pane lands on a whole point.
+        let geometry = Geometry::new((733, 460), 1.0, (8.0, 16.0), false);
         let mut appearance = super::super::appearance::Appearance::default();
         let mut buttons = None;
         let mut header_heights = Vec::new();

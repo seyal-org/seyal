@@ -22,6 +22,14 @@ Use the disclosure arrows to expand or collapse a branch. In the panes view, the
 
 Right-click a workspace, tab, or pane to rename it. The default shortcuts for the focused items are **Ctrl+Shift+F4** for the workspace, **Ctrl+Shift+F3** for the tab, and **Ctrl+Shift+F2** for the pane. Right-click a workspace and choose **Change Color…**. Enter a hex color such as `#439288` to set the swatch, tab accent, and pane outline. Clear the color field and apply it to restore the default.
 
+## Place the tabs (Not in release 2026.12.16)
+
+**Not in release 2026.12.16.** The development branch changes where tabs live. The sidebar lists the tabs of the active workspace under a **Tabs** header. Each row has a coloured tile with the initials of the program running in the tab, the tab name, `folder · program`, and the agent state in words when Seyal has verified one. The tab you are in is raised, and its panes are nested under it. Click **+** in the header for a new tab. Workspaces are in the dropdown at the left of the title bar; right-click a workspace there to rename, recolour, or close it.
+
+Choose **Tabs: In the Title Bar** in the action palette to put the tabs in the title bar as a row of capsules instead (setting `ui.tabs`). The tabs are there too when the sidebar is hidden or the window is narrower than 700 px. Drag a capsule to reorder tabs. In every placement the panes start right under the title bar.
+
+Drag the sidebar's right edge to resize it. Narrower than about 150 pt it becomes a rail of tiles with a short label under each; drag the rail's edge out to bring the full sidebar back, or double-click the edge to return to the default width. The tile colour comes from the program's name, so the same program always has the same colour. A pane with no known program has a grey terminal tile. Set `ui.show_process_icon` to `false` to make every tile grey.
+
 ## Adjust pane headers
 
 Search the action palette for **Pane Headers** and choose **Pane Headers: Single Line**, **Pane Headers: Two Lines**, or **Pane Headers: Three Lines**. Single Line is the default. Use **Show Pane Headers** and **Hide Pane Headers** to toggle their visibility. The `ui.pane_gap` setting sets the distance between split panes. See [configuration](/configure/configuration/#back-up-and-share-preferences) for saving and sharing these preferences.

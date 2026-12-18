@@ -79,6 +79,15 @@ pub(crate) fn hover(dark: bool) -> UiColor {
     }
 }
 
+/// The tray that holds title-bar tab capsules: a little stronger than a hover wash.
+pub(crate) fn tray(dark: bool) -> UiColor {
+    if dark {
+        [255, 255, 255, 15]
+    } else {
+        [0, 0, 0, 14]
+    }
+}
+
 /// True when a fill reads as dark, for surfaces drawn without the finish at hand.
 pub(crate) fn is_dark(fill: UiColor) -> bool {
     u16::from(fill[0]) + u16::from(fill[1]) + u16::from(fill[2]) <= 400

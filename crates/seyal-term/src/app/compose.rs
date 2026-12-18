@@ -356,7 +356,7 @@ impl App {
             let [r, g, b, _] = colors.accent;
             chrome::shape(
                 &mut chrome,
-                geometry.tab_strip(),
+                [0.0, 0.0, geometry.viewport[2], super::scene::TITLE_HEIGHT],
                 0.0,
                 [r, g, b, 40],
                 colors.accent,

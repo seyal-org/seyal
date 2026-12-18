@@ -51,20 +51,22 @@ fn highlight(
     }
 }
 
-/// The soft card behind the selected workspace: a tinted fill with a faint accent edge.
-fn workspace_card(scene: &mut UiScene, rect: Rect, colors: ChromeColors) {
+/// The raised lens behind the active tab, the full height of its row.
+fn lens(scene: &mut UiScene, rect: Rect, colors: ChromeColors) {
     use crate::app::tokens;
     scene.shape(tokens::raised_shape(rect, tokens::RADIUS_LENS, colors.dark));
 }
 
-/// The filled chip behind the selected tab or pane, a little shorter than its row slot.
-fn child_chip(scene: &mut UiScene, [x, y, w, h]: Rect, colors: ChromeColors) {
+/// The quiet wash behind the focused pane under the active tab.
+fn child_wash(scene: &mut UiScene, [x, y, w, h]: Rect, colors: ChromeColors) {
     use crate::app::tokens;
-    scene.shape(tokens::raised_shape(
-        [x, y + 2.0, w, h - 4.0],
-        tokens::RADIUS_LENS - 2.0,
-        colors.dark,
-    ));
+    shape(
+        scene,
+        [x, y, w, h],
+        tokens::RADIUS_LENS - 3.0,
+        tokens::hover(colors.dark),
+        NONE,
+    );
 }
 
 fn disclosure(scene: &mut UiScene, x: f32, y: f32, expanded: bool, color: UiColor) {
@@ -74,154 +76,6 @@ fn disclosure(scene: &mut UiScene, x: f32, y: f32, expanded: bool, color: UiColo
         Icon::ChevronRight
     };
     icon(scene, [x, y], kind, color);
-}
-
-pub(super) fn draw_workspace(
-    scene: &mut UiScene,
-    rect: Rect,
-    workspace: &navigator::WorkspaceRow,
-    state: &PanelsState,
-    appearance: &crate::app::appearance::Appearance,
-    colors: ChromeColors,
-) {
-    let [x, y, w, h] = rect;
-    let overview = state.tree_depth == TreeDepth::Workspaces;
-    let title_size = colors.metrics.sidebar_title_size();
-    let title_height = if overview { title_size + 9.0 } else { h };
-    let mid = y + title_height * 0.5;
-    let swatch = workspace
-        .color
-        .unwrap_or_else(|| colors.workspace_color(workspace.index));
-    icon(
-        scene,
-        [x + ROW_ICON_X, mid],
-        if workspace.expanded {
-            Icon::FolderOpen
-        } else {
-            Icon::FolderClosed
-        },
-        swatch,
-    );
-    let layout = workspace_row_layout(
-        [x, y, w, title_height],
-        workspace.tab_count,
-        title_size,
-        !overview && workspace.tab_count > 0,
-    );
-    if layout.disclosure[2] >= 10.0 {
-        disclosure(
-            scene,
-            layout.disclosure[0] + layout.disclosure[2] * 0.5,
-            mid,
-            workspace.expanded,
-            colors.sidebar_muted,
-        );
-    }
-    // One dot per distinct state among the panes, ending where the disclosure or count begins. The
-    // overview rows say the state in words instead.
-    let dot_pitch = 10.0;
-    let dots = if overview || !appearance.show_status {
-        &[][..]
-    } else {
-        &workspace.states[..]
-    };
-    let dots_right = if layout.count[2] > 0.0 {
-        layout.count[0]
-    } else {
-        x + w - 7.0
-    } - 5.0;
-    let mut title = layout.title;
-    let room = (title[2] - 24.0).max(0.0);
-    let shown = dots.len().min((room / dot_pitch) as usize);
-    for (i, status) in dots.iter().take(shown).enumerate() {
-        status_dot(
-            scene,
-            dots_right - 3.5 - (shown - 1 - i) as f32 * dot_pitch,
-            mid,
-            *status,
-            colors,
-        );
-    }
-    title[2] = (title[2] - shown as f32 * dot_pitch).max(0.0);
-    name_label(
-        scene,
-        title,
-        &workspace.name,
-        title_size,
-        colors.sidebar_text,
-        true,
-    );
-    label(
-        scene,
-        layout.count,
-        &workspace.tab_count.to_string(),
-        colors.metrics.text_size - 1.0,
-        colors.sidebar_muted,
-        false,
-    );
-    if !overview {
-        return;
-    }
-    let subtitle_height = colors.metrics.text_size + 1.0;
-    let mut subtitle = [
-        layout.title[0],
-        y + title_height - 1.0,
-        x + w - layout.title[0] - 8.0,
-        subtitle_height,
-    ];
-    if appearance.show_cwd
-        && let Some(detail) = state.workspace_detail(workspace)
-    {
-        label(
-            scene,
-            subtitle,
-            &detail,
-            colors.metrics.text_size - 1.0,
-            colors.sidebar_muted,
-            false,
-        );
-        subtitle[1] += subtitle_height;
-    }
-    if appearance.show_status
-        && let Some(status) = workspace.status
-    {
-        status_dot(
-            scene,
-            subtitle[0] + 3.5,
-            subtitle[1] + subtitle[3] * 0.5,
-            status,
-            colors,
-        );
-        subtitle[0] += 12.0;
-        subtitle[2] -= 12.0;
-        label(
-            scene,
-            subtitle,
-            &status.label(),
-            colors.metrics.text_size - 1.0,
-            colors.sidebar_text,
-            false,
-        );
-    }
-}
-
-fn trailing_count(
-    scene: &mut UiScene,
-    [x, y, w, h]: Rect,
-    text: &str,
-    colors: ChromeColors,
-    inset: f32,
-) {
-    let size = colors.metrics.text_size - 2.0;
-    let width = text.chars().count() as f32 * size * 0.6;
-    label(
-        scene,
-        [x + w - inset - width, y, width, h],
-        text,
-        size,
-        colors.sidebar_muted,
-        false,
-    );
 }
 
 /// Where an agent runs, as "workspace · folder". Parts that repeat each other are shown once.
@@ -255,6 +109,267 @@ fn status_dot(scene: &mut UiScene, x: f32, y: f32, status: Status, colors: Chrom
     );
 }
 
+/// The tile for a tab or pane: the program's tile, or the neutral one when
+/// `ui.show_process_icon` is off.
+#[allow(clippy::too_many_arguments)]
+fn tile(
+    scene: &mut UiScene,
+    origin: [f32; 2],
+    size: f32,
+    process: Option<&str>,
+    status: Option<Status>,
+    surface: UiColor,
+    colors: ChromeColors,
+    appearance: &super::super::appearance::Appearance,
+) {
+    crate::app::process_tile::draw(
+        scene,
+        origin,
+        size,
+        process.filter(|_| appearance.show_process_icon),
+        status.filter(|_| appearance.show_status),
+        surface,
+        colors,
+    );
+}
+
+/// The status chip on a tab row: a tinted pill with the dot and the word. Returns its width, or
+/// 0 when it was not drawn for lack of room.
+fn status_pill(
+    scene: &mut UiScene,
+    [x, y, w, h]: Rect,
+    status: Status,
+    colors: ChromeColors,
+) -> f32 {
+    let word = status.label();
+    let size = colors.metrics.text_size - 1.5;
+    let width = (word.chars().count() as f32 * size * 0.56 + 24.0).min(112.0);
+    if width > w {
+        return 0.0;
+    }
+    let rect = [x + w - width, y + (h - 18.0) * 0.5, width, 18.0];
+    let mut tint = colors.status_color(status);
+    tint[3] = 30;
+    shape(scene, rect, 9.0, tint, NONE);
+    status_dot(scene, rect[0] + 10.0, rect[1] + 9.0, status, colors);
+    label(
+        scene,
+        [rect[0] + 18.0, rect[1], width - 22.0, 18.0],
+        &word,
+        size,
+        colors.sidebar_text,
+        true,
+    );
+    width
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_tab_row(
+    scene: &mut UiScene,
+    r: Rect,
+    tab: &navigator::TabRow,
+    keyed: bool,
+    state: &PanelsState,
+    pointer: Point,
+    colors: ChromeColors,
+    appearance: &super::super::appearance::Appearance,
+) {
+    let [x, y, w, h] = r;
+    let mid = y + h * 0.5;
+    let text_size = colors.metrics.text_size;
+    if tab.active {
+        lens(scene, r, colors);
+    }
+    highlight(scene, r, false, keyed, pointer, colors, colors.surface);
+    let chevron = state.tree_depth == TreeDepth::Panes && tab.pane_count > 0;
+    if chevron {
+        disclosure(scene, x + 10.0, mid, tab.expanded, colors.sidebar_muted);
+    }
+    let tile_size = 24.0_f32.min(h - 8.0);
+    let tile_x = x + if chevron { 20.0 } else { 9.0 };
+    let surface = if tab.active {
+        crate::app::tokens::raised(colors.dark).0
+    } else {
+        colors.sidebar
+    };
+    tile(
+        scene,
+        [tile_x, mid - tile_size * 0.5],
+        tile_size,
+        tab.process.as_deref(),
+        tab.status,
+        surface,
+        colors,
+        appearance,
+    );
+    let text_x = tile_x + tile_size + 9.0;
+    let mut right = x + w - 8.0;
+    if let Some(status) = tab.status.filter(|_| appearance.show_status) {
+        // The word needs room beside a readable title; the tile's dot carries the state alone
+        // on a narrow sidebar.
+        let room = right - text_x - 64.0;
+        let used = status_pill(
+            scene,
+            [right - room.max(0.0), y, room.max(0.0), h],
+            status,
+            colors,
+        );
+        if used > 0.0 {
+            right -= used + 6.0;
+        }
+    }
+    let text_w = (right - text_x).max(0.0);
+    let cwd = tab.directory.as_deref().filter(|_| appearance.show_cwd);
+    let process = tab
+        .process
+        .as_deref()
+        .filter(|process| appearance.show_process && !tab.title.eq_ignore_ascii_case(process));
+    let subtitle = match (cwd, process) {
+        (Some(cwd), Some(process)) => Some(format!("{cwd} \u{b7} {process}")),
+        (Some(text), None) | (None, Some(text)) => Some(text.to_owned()),
+        (None, None) => None,
+    };
+    let (title_rect, subtitle_rect) = match subtitle {
+        Some(_) => (
+            [text_x, y + 3.0, text_w, h * 0.5],
+            [text_x, mid, text_w, h * 0.5 - 3.0],
+        ),
+        None => ([text_x, y, text_w, h], [0.0; 4]),
+    };
+    scene.text(UiText {
+        rect: title_rect,
+        text: tab.title.clone(),
+        color: colors.sidebar_text,
+        size: text_size + 1.0,
+        medium: true,
+        ellipsize_middle: true,
+        ..UiText::default()
+    });
+    if let Some(subtitle) = subtitle {
+        label(
+            scene,
+            subtitle_rect,
+            &subtitle,
+            text_size - 1.0,
+            colors.sidebar_muted,
+            false,
+        );
+    }
+}
+
+fn draw_pane_row(
+    scene: &mut UiScene,
+    r: Rect,
+    pane: &navigator::TerminalRow,
+    keyed: bool,
+    pointer: Point,
+    colors: ChromeColors,
+    appearance: &super::super::appearance::Appearance,
+) {
+    let [x, y, w, h] = r;
+    let mid = y + h * 0.5;
+    let text_size = colors.metrics.text_size;
+    if pane.focused {
+        child_wash(scene, r, colors);
+    }
+    highlight(scene, r, false, keyed, pointer, colors, colors.surface);
+    let tile_size = 18.0_f32.min(h - 6.0);
+    tile(
+        scene,
+        [x + 7.0, mid - tile_size * 0.5],
+        tile_size,
+        pane.process.as_deref(),
+        pane.status,
+        colors.sidebar,
+        colors,
+        appearance,
+    );
+    let title = pane.label(appearance.show_cwd);
+    // Status in words when there is one, else the program.
+    let info = match pane.status.filter(|_| appearance.show_status) {
+        Some(status) => Some((status.label(), true)),
+        None => pane
+            .process
+            .as_deref()
+            .filter(|process| appearance.show_process && !title.eq_ignore_ascii_case(process))
+            .map(|process| (process.to_owned(), false)),
+    };
+    let text_x = x + 7.0 + tile_size + 8.0;
+    let info_w = info.as_ref().map_or(0.0, |(text, _)| {
+        (text.chars().count() as f32 * (text_size - 1.0) * 0.56 + 6.0).min((x + w - text_x) * 0.45)
+    });
+    label(
+        scene,
+        [text_x, y, (x + w - text_x - info_w - 10.0).max(0.0), h],
+        title,
+        text_size,
+        if pane.focused {
+            colors.sidebar_text
+        } else {
+            colors.sidebar_muted
+        },
+        pane.focused,
+    );
+    if let Some((text, status)) = info {
+        label(
+            scene,
+            [x + w - info_w - 8.0, y, info_w, h],
+            &text,
+            text_size - 1.0,
+            if status {
+                colors.sidebar_text
+            } else {
+                colors.sidebar_muted
+            },
+            false,
+        );
+    }
+}
+
+fn draw_rail_item(
+    scene: &mut UiScene,
+    r: Rect,
+    tab: &navigator::TabRow,
+    keyed: bool,
+    pointer: Point,
+    colors: ChromeColors,
+    appearance: &super::super::appearance::Appearance,
+) {
+    let [x, y, w, h] = r;
+    if tab.active {
+        lens(scene, r, colors);
+    }
+    highlight(scene, r, false, keyed, pointer, colors, colors.surface);
+    let surface = if tab.active {
+        crate::app::tokens::raised(colors.dark).0
+    } else {
+        colors.sidebar
+    };
+    tile(
+        scene,
+        [x + (w - 32.0) * 0.5, y + 7.0],
+        32.0,
+        tab.process.as_deref(),
+        tab.status,
+        surface,
+        colors,
+        appearance,
+    );
+    scene.text(UiText {
+        rect: [x + 2.0, y + 7.0 + 32.0 + 4.0, w - 4.0, h - 7.0 - 32.0 - 6.0],
+        text: tab.title.clone(),
+        color: if tab.active {
+            colors.sidebar_text
+        } else {
+            colors.sidebar_muted
+        },
+        size: 10.0,
+        medium: tab.active,
+        align_center: true,
+        ..UiText::default()
+    });
+}
+
 pub(in crate::app) fn draw_sidebar(
     scene: &mut UiScene,
     rect: Rect,
@@ -274,34 +389,32 @@ pub(in crate::app) fn draw_sidebar(
         colors.border,
         NONE,
     );
-    if state.tree_depth == TreeDepth::Workspaces && h > SIDEBAR_FOOTER * 2.0 {
-        let top = y + h - SIDEBAR_FOOTER;
-        shape(
+    let (layout, lines) = state.activity_view(rect);
+    let [hx, hy, hw, hh] = layout.header;
+    let tabs = state
+        .navigator
+        .iter()
+        .filter(|row| matches!(row, NavigatorRow::Tab(_)))
+        .count();
+    if !state.rail {
+        let size = colors.metrics.sidebar_title_size() + 1.0;
+        label(
             scene,
-            [x + 12.0, top + SIDEBAR_FOOTER * 0.5 - 3.5, 7.0, 7.0],
-            3.5,
-            NONE,
-            colors.sidebar_muted,
+            [hx + 5.0, hy, hw - 5.0, hh],
+            "Tabs",
+            size,
+            colors.sidebar_text,
+            true,
         );
         label(
             scene,
-            [x + 24.0, top, w - 31.0, SIDEBAR_FOOTER],
-            "Local machine",
-            text_size - 2.0,
+            [hx + 5.0 + 4.0 * size * 0.62 + 6.0, hy, 36.0, hh],
+            &tabs.to_string(),
+            text_size,
             colors.sidebar_muted,
             false,
         );
     }
-    let (layout, lines) = state.activity_view(rect);
-    let [hx, hy, hw, hh] = layout.header;
-    label(
-        scene,
-        [hx + 5.0, hy, hw - 5.0, hh],
-        "Workspaces",
-        colors.metrics.sidebar_title_size() + 1.0,
-        colors.sidebar_text,
-        true,
-    );
     if contains(layout.add, pointer) {
         shape(
             scene,
@@ -319,11 +432,11 @@ pub(in crate::app) fn draw_sidebar(
         colors.sidebar_text,
     );
     let count = state.navigator_len();
-    if count == 0 {
+    if count == 0 && !state.rail {
         label(
             scene,
             layout.label,
-            "No workspaces yet",
+            "No tabs yet",
             text_size - 1.0,
             colors.sidebar_muted,
             false,
@@ -334,134 +447,27 @@ pub(in crate::app) fn draw_sidebar(
             continue;
         };
         let keyed = state.focus == Some(PanelFocus::Sidebar) && state.sidebar_sel == index;
-        let indent = match entry {
-            NavigatorRow::Workspace(_) => 0.0,
-            NavigatorRow::Tab(_) => SIDEBAR_DEPTH_INSET,
-            NavigatorRow::Pane(_) => 2.0 * SIDEBAR_DEPTH_INSET,
-        };
-        let [x, y, w, h] = row_rect;
-        let (x, w) = (x + indent, w - indent);
-        let r = [x, y, w, h];
-        let mid = y + h * 0.5;
         match entry {
-            NavigatorRow::Workspace(workspace) => {
-                if workspace.active {
-                    workspace_card(scene, r, colors);
-                }
-                highlight(
+            NavigatorRow::Tab(tab) if state.rail => {
+                draw_rail_item(scene, row_rect, tab, keyed, pointer, colors, appearance);
+            }
+            NavigatorRow::Tab(tab) => {
+                draw_tab_row(
+                    scene, row_rect, tab, keyed, state, pointer, colors, appearance,
+                );
+            }
+            NavigatorRow::Pane(pane) => {
+                let [x, y, w, h] = row_rect;
+                let inset = 20.0 + SIDEBAR_CHILD_INSET - 6.0;
+                draw_pane_row(
                     scene,
-                    r,
-                    false,
+                    [x + inset, y, w - inset, h],
+                    pane,
                     keyed,
                     pointer,
                     colors,
-                    colors.workspace_selection,
+                    appearance,
                 );
-                draw_workspace(scene, r, workspace, state, appearance, colors);
-            }
-            NavigatorRow::Tab(tab) => {
-                // With panes listed, the focused pane carries the selection; the tab only does
-                // while it is collapsed.
-                if tab.active && !tab.expanded {
-                    child_chip(scene, r, colors);
-                }
-                highlight(scene, r, false, keyed, pointer, colors, colors.surface);
-                if state.tree_depth == TreeDepth::Panes && tab.pane_count > 0 {
-                    disclosure(
-                        scene,
-                        x + SIDEBAR_CHEVRON,
-                        mid,
-                        tab.expanded,
-                        colors.sidebar_muted,
-                    );
-                }
-                icon(
-                    scene,
-                    [x + 27.0, mid],
-                    Icon::TabLayout,
-                    colors.sidebar_muted,
-                );
-                let status = tab.status.filter(|_| appearance.show_status);
-                let inset = if status.is_some() { 17.0 } else { 7.0 };
-                let count = tab.pane_count.to_string();
-                name_label(
-                    scene,
-                    [x + 36.0, y, w - 49.0 - inset, h],
-                    &tab.title,
-                    text_size + 1.0,
-                    if tab.active {
-                        colors.sidebar_text
-                    } else {
-                        colors.sidebar_muted
-                    },
-                    tab.active,
-                );
-                trailing_count(scene, r, &count, colors, inset);
-                if let Some(status) = status {
-                    status_dot(scene, x + w - 7.0, mid, status, colors);
-                }
-            }
-            NavigatorRow::Pane(pane) => {
-                if pane.focused {
-                    child_chip(scene, r, colors);
-                }
-                highlight(scene, r, false, keyed, pointer, colors, colors.surface);
-                if pane.focused {
-                    shape(
-                        scene,
-                        [x + 1.0, y + 6.0, 2.0, h - 12.0],
-                        1.0,
-                        pane.workspace_color
-                            .unwrap_or_else(|| colors.workspace_color(pane.workspace_index)),
-                        NONE,
-                    );
-                }
-                icon(scene, [x + 12.0, mid], Icon::Terminal, colors.sidebar_muted);
-                let status = pane.status.filter(|_| appearance.show_status);
-                let title = pane.label(appearance.show_cwd);
-                let process = pane.process.as_deref().filter(|process| {
-                    appearance.show_process && !title.eq_ignore_ascii_case(process)
-                });
-                let info = match (process, status) {
-                    (Some(process), Some(status)) => {
-                        Some(format!("{process} · {}", status.label()))
-                    }
-                    (Some(process), None) => Some(process.to_owned()),
-                    (None, Some(status)) => Some(status.label().to_owned()),
-                    (None, None) => None,
-                };
-                let inset = 25.0;
-                let text_width = w - inset - 16.0;
-                let title_rect = if info.is_some() {
-                    [x + inset, y + 1.0, text_width, h * 0.5]
-                } else {
-                    [x + inset, y, text_width, h]
-                };
-                label(
-                    scene,
-                    title_rect,
-                    title,
-                    text_size,
-                    if pane.focused {
-                        colors.sidebar_text
-                    } else {
-                        colors.sidebar_muted
-                    },
-                    pane.focused,
-                );
-                if let Some(info) = info {
-                    label(
-                        scene,
-                        [x + inset, mid, text_width, h * 0.5 - 1.0],
-                        &info,
-                        text_size - 1.0,
-                        colors.sidebar_muted,
-                        false,
-                    );
-                }
-                if let Some(status) = status {
-                    status_dot(scene, x + w - 7.0, mid, status, colors);
-                }
             }
         }
     }
@@ -556,12 +562,10 @@ pub(in crate::app) fn draw_sidebar(
                 let ring = crate::app::chrome::STATUS_RING;
                 draw_dot(scene, [x + ind - 2.0, y + 3.0, ring, ring], *dot, colors);
                 let workspace = place.as_ref().and_then(|place| {
-                    state.navigator.iter().find_map(|row| match row {
-                        NavigatorRow::Workspace(w) if w.id == place.workspace => {
-                            Some(w.name.as_str())
-                        }
-                        _ => None,
-                    })
+                    state
+                        .workspace_names
+                        .get(&place.workspace)
+                        .map(String::as_str)
                 });
                 let directory = place
                     .as_ref()

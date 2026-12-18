@@ -136,6 +136,8 @@ mod param_cache;
 mod paste_card;
 #[path = "popover.rs"]
 mod popover;
+#[path = "process_tile.rs"]
+mod process_tile;
 #[path = "quit.rs"]
 mod quit;
 #[path = "app/quit_flow.rs"]
@@ -446,6 +448,8 @@ struct App {
     sidebar_drag: Option<panel_ctl::SidebarDrag>,
     resize_preview: Option<(DividerAxis, f32)>,
     last_divider_click: Option<(String, Instant)>,
+    /// When the sidebar edge was last pressed, for the double-click that resets its width.
+    last_sidebar_edge_click: Option<Instant>,
     drop_preview: Option<(String, String)>,
     last_mouse_click: Option<(String, u16, u16, Instant, u8)>,
     /// A plain single click that may move the shell's text cursor when released in place.
@@ -719,6 +723,7 @@ impl App {
             sidebar_drag: None,
             resize_preview: None,
             last_divider_click: None,
+            last_sidebar_edge_click: None,
             drop_preview: None,
             last_mouse_click: None,
             click_to_move: None,
@@ -1366,20 +1371,6 @@ impl App {
 
 fn should_notify_agent_transition(previous: Option<&str>, next: &str, focused: bool) -> bool {
     !focused && previous != Some(next) && matches!(next, "blocked" | "done" | "failed")
-}
-
-impl App {
-    fn active_workspace_color(&self, colors: chrome::ChromeColors) -> gpu::UiColor {
-        active_workspace(&self.last_layout)
-            .and_then(|workspace| workspace["color"].as_str())
-            .and_then(appearance::hex_color)
-            .or_else(|| {
-                self.last_layout["model"]["active_workspace"]
-                    .as_u64()
-                    .map(|index| colors.workspace_color(index as usize))
-            })
-            .unwrap_or(colors.focus)
-    }
 }
 
 fn display_cwd(path: &str) -> String {

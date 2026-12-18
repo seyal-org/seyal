@@ -6,21 +6,14 @@ pub(super) fn appearance_palette_entries(
     portable_themes: bool,
 ) -> impl Iterator<Item = Value> {
     [
+        ("Sidebar: Tabs Only", "ui.sidebar_mode", json!("tabs")),
         (
-            "Sidebar: Workspaces Only",
-            "ui.sidebar_mode",
-            json!("workspaces"),
-        ),
-        (
-            "Sidebar: Workspaces and Tabs",
-            "ui.sidebar_mode",
-            json!("tabs"),
-        ),
-        (
-            "Sidebar: Workspaces, Tabs and Panes",
+            "Sidebar: Tabs and Panes",
             "ui.sidebar_mode",
             json!("panes"),
         ),
+        ("Tabs: In the Sidebar", "ui.tabs", json!("sidebar")),
+        ("Tabs: In the Title Bar", "ui.tabs", json!("titlebar")),
         ("Appearance: System", "ui.appearance", json!("system")),
         ("Appearance: Light", "ui.appearance", json!("light")),
         ("Appearance: Dark", "ui.appearance", json!("dark")),

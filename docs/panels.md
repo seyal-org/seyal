@@ -7,21 +7,30 @@ window side; both have tests).
 
 | What | Core action | Default key (macOS / Linux) |
 |---|---|---|
-| Sidebar: expand or collapse a workspace and reveal its panes. Click **+** to open a new workspace and terminal immediately. | `layout.get`, `panel.state`, `workspace.create`, `workspace.collapse`, `pane.reveal` | ⌘\ / Ctrl+Shift+\ |
+| Sidebar: the active workspace's tabs, with the active tab's panes nested under it. Click **+** in its header to open a new tab. | `layout.get`, `panel.state`, `tab.create`, `tab.activate`, `workspace.collapse`, `pane.reveal` | ⌘\ / Ctrl+Shift+\ |
 | Right panel, Changes: status letters (A M D R), the selected file's diff (bounded, printable text only, added/removed lines tinted); Enter or a second click opens the diff in a **new pane** that pages it (`q` closes it) | `changes.get`, `diff.view` | ⌘⇧G / Ctrl+Shift+G |
 | Right panel, Files: the pane's folder; Enter opens a folder or **types the file's quoted name** into the terminal (never runs it); Backspace/← goes up | `files.list`, `session.insert_path` | ⌘⇧O / Ctrl+Shift+O |
 | Show or hide any of them | `panel.toggle {panel: sidebar\|right\|changes\|files, on?}` (settings `ui.sidebar`, `ui.right_panel`) | the keys above; the top-bar buttons; × in the panel |
 | Bell: agents that need input or finished, across every workspace, with a count; click or Enter jumps there | `agent.list`, `agent.focus` | ⌘J jumps to the next blocked agent (`attention.jump`) |
 | Palette also lists your tabs and agents | `tab.activate`, `agent.focus` | ⌘⇧P / Ctrl+Shift+P |
 
-- **Workspace tree.** `ui.sidebar_mode` selects workspaces, tabs, or panes. By default the active
-  workspace and its active tab expand. The chevron leads every row that has children (workspace rows outside workspaces-only mode, and tab rows in panes mode), before its icon. The dots on a workspace row are also named in its accessibility label.
-  Click anywhere on a workspace row, or on a tab row in panes mode, to select it and open its
-  branch; click the selected row again to fold it, and again to open it. The chevron toggles the
-  branch without changing the selection. Click a pane row to focus that pane. With sidebar focus, use Left and
-  Right to fold and unfold branches, and Left on a pane to select its tab.
+- **Sidebar.** It lists the tabs of the active workspace under a **Tabs** header with their count; the
+  workspaces themselves are in the title-bar dropdown (right-click a workspace there to rename it, change
+  its colour, close it, copy its ID or reveal its folder). Each tab row has a process tile, the tab name,
+  `folder · program` and, for a verified agent state, a chip with the state in words. The active tab is
+  the raised lens and its panes are nested below it as small rows (`ui.sidebar_mode = panes`; `tabs`
+  lists only tabs). The tile is a rounded square in a colour and one or two letters derived from the
+  foreground program's name, so there is no list of known tools; a pane with no known program has a
+  neutral terminal tile, and `ui.show_process_icon = false` makes every tile neutral. The status dot sits
+  on the tile's corner.
+  Click a tab row to select it and open its panes; click the selected tab again to fold them. The
+  chevron toggles the panes without changing the selection. Click a pane row to focus that pane. With
+  sidebar focus, use Left and Right to fold and unfold, and Left on a pane to select its tab.
   A fresh session starts in **Workspace**. New workspaces use the first available default name,
-  such as **Workspace 2**. Right-click a workspace to rename or close it, copy its ID, reveal its configured local folder, or choose **Change Color…**. Enter a hex colour such as `#0f887b` and choose **Apply**. Clear the field and apply to restore the palette colour. Seyal saves the override and uses it on the workspace folder icon and the active tab stripe (pane edges never carry it). Right-click a tab or pane to rename it. The default shortcuts are
+  such as **Workspace 2**. Right-click a tab or pane in the sidebar (or a tab in the title bar) to
+  rename it. In the workspace dropdown, right-click a workspace for its menu. **Change Color…** takes a
+  hex colour such as `#0f887b` (**Apply**); clear the field and apply to restore the palette colour. Seyal
+  saves the override and uses it on the workspace orb (pane edges never carry it). The default shortcuts are
   Ctrl+Shift+F2 for a pane, Ctrl+Shift+F3 for a tab and Ctrl+Shift+F4 for a workspace. Closing uses
   the existing confirmation with the affected workspace and shell count.
   Closing a tab's last pane closes the tab (one confirmation shown as the pane's inline strip when a program is running, which `confirm.pane` turns off; an idle pane closes at once). The window passes
@@ -32,13 +41,19 @@ window side; both have tests).
   may not pass it (denied); without it an empty tab stays. A workspace closed this
   way cannot be reopened: the toast says so and `pane.reopen` does not bring it back. Closing the
   last pane anywhere closes the window. `tab.close` keeps following `mux.last_tab_behavior`.
-- **Sidebar depth.** Press Cmd+Shift+P on macOS or Ctrl+Shift+P on Linux and search for
-  **Sidebar: Workspaces Only**, **Sidebar: Workspaces and Tabs**, or **Sidebar: Workspaces, Tabs and Panes**.
-  Workspaces-only rows show the directory, branch and verified agent status where available.
-  Drag the sidebar's right edge to resize it.
+- **Sidebar depth and placement.** Press Cmd+Shift+P on macOS or Ctrl+Shift+P on Linux and search for
+  **Sidebar: Tabs Only** or **Sidebar: Tabs and Panes**, and **Tabs: In the Sidebar** or **Tabs: In the
+  Title Bar** (`ui.tabs`). With the tabs in the title bar they are capsules in a tray after the
+  workspace button; the active one is raised. The tabs are in the title bar too whenever the sidebar is
+  hidden or the window is narrower than 700 px. Either way the pane grid starts right under the title bar.
+- **Rail and width.** `ui.sidebar = collapsed` is a rail about 80 pt wide: one process tile per tab with a
+  short label under it, the status dot on the tile and the active tab on the lens. Click selects a tab;
+  right-click renames it. Drag the sidebar's right edge to resize it; narrower than about 150 pt it
+  snaps to the rail, and dragging the rail's edge out past that expands it. Double-click the edge to return
+  to the default width (`ui.sidebar_width`, 41 cells, about 256 pt).
 - **Tab labels.** Automatic names use **Terminal 1**, **Terminal 2**, and so on in workspace order.
-  Custom names persist across restarts. Directory details belong to panes. Drag the upper tab
-  strip to reorder tabs.
+  Custom names persist across restarts. Directory details belong to panes. Drag a tab capsule in the
+  title bar to reorder tabs.
 - **Pane labels.** The first line shows the pane's name or path. The second line shows the
   foreground executable, such as `zsh` or `node`. Hover over a pane row for the full directory.
   When an agent reports a state, the pane's status text and dot reflect it. Amber means the
@@ -49,7 +64,7 @@ window side; both have tests).
   narrow spaces. Background work does not count as needing you and does not tint or glow the
   pane. A status line such as "since 14:05" shows the time in UTC. The row's `process_status`
   is `approval` for an agent-reported approval, `awaiting_input` for other blocked reports, `failed` for a failed agent (a cross, accessibility
-  label "Failed", in the pane header, tab, workspace marks and the Agents list; it is not counted as
+  label "Failed", in the pane header, tab and the Agents list; it is not counted as
   needing you and does not tint the pane as a request, but keeps the Quiet and Full failed edge),
   and `idle` when the agent is idle, with or without background work (the row's agent `wait` says
   which; see [agent waiting](agent-waiting.md)). Unknown states have no dot. The runtime still

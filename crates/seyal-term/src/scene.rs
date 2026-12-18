@@ -4,11 +4,10 @@ pub(super) type Rect = [f32; 4];
 pub(super) type Point = [f32; 2];
 
 pub(super) const TITLE_HEIGHT: f32 = 34.0;
-const TAB_STRIP_HEIGHT: f32 = 31.0;
 /// Empty margin under the pane grid; the window shows no status row.
 const BOTTOM_MARGIN: f32 = 6.0;
-pub(super) const TABS_TOP: f32 = TITLE_HEIGHT;
-pub(super) const GRID_TOP: f32 = TABS_TOP + TAB_STRIP_HEIGHT;
+/// The pane grid starts right under the title bar: tabs live in the sidebar or in the title bar.
+pub(super) const GRID_TOP: f32 = TITLE_HEIGHT;
 pub(super) const HEADER_HEIGHT: f32 = 29.0;
 pub(super) const PANE_CONTROL_SIZE: f32 = 24.0;
 pub(super) const PANE_CONTROL_COUNT: usize = 4;
@@ -119,33 +118,18 @@ impl Geometry {
         self
     }
 
-    pub(super) fn tab_strip(self) -> Rect {
-        let top = TABS_TOP.min(self.viewport[3]);
-        [
-            self.workspace[0],
-            top,
-            self.workspace[2],
-            (self.workspace[1] - top).max(0.0),
-        ]
-    }
-
-    /// The tab bar's background: the full width between the panels (to the window edge where no
-    /// panel is), while the tab slots stay inside `tab_strip`.
-    pub(super) fn tab_strip_fill(self) -> Rect {
-        let [x, y, w, h] = self.tab_strip();
+    /// The chrome-coloured margin under the pane grid, across the width between the panels (to
+    /// the window edge where no panel is).
+    pub(super) fn status_line(self) -> Rect {
+        let top = self.workspace[1] + self.workspace[3];
+        let [x, _, w, _] = self.workspace;
         let left = if self.left_panel.is_some() { x } else { 0.0 };
         let right = if self.sidebar.is_some() || self.right_panel.is_some() {
             x + w
         } else {
             self.viewport[2]
         };
-        [left, y, (right - left).max(0.0), h]
-    }
-
-    pub(super) fn status_line(self) -> Rect {
-        let top = self.workspace[1] + self.workspace[3];
-        let [x, _, w, _] = self.tab_strip_fill();
-        [x, top, w, self.viewport[3] - top]
+        [left, top, (right - left).max(0.0), self.viewport[3] - top]
     }
 
     pub(crate) fn pane(self, rect: Rect) -> PaneGeometry {
@@ -327,16 +311,12 @@ mod tests {
             // A zoomed (full-grid) pane's card is the workspace itself, and so are its PTY cells.
             let pane = geometry.pane([0.0, 0.0, 1.0, 1.0]);
             assert_eq!(pane.card, geometry.workspace);
-            // The bar behind the tabs and the bottom margin reach the window edge beside the
-            // inset grid; the tab slots do not.
-            let fill = geometry.tab_strip_fill();
-            let slots = geometry.tab_strip();
+            // The bottom margin reaches the window edge beside the inset grid.
+            let margin = geometry.status_line();
             if plan.left == 0.0 {
-                assert_eq!(fill[0], 0.0);
-                assert_eq!(slots[0], inset);
+                assert_eq!(margin[0], 0.0);
             }
-            assert!(fill[0] <= slots[0] && fill[0] + fill[2] >= slots[0] + slots[2]);
-            assert_eq!(geometry.status_line()[0], fill[0]);
+            assert!(margin[0] <= x && margin[0] + margin[2] >= x + w);
         }
         // No inset (off, full screen or another platform): flush as before.
         let flush = Geometry::new(size, 2.0, cell, false)
@@ -344,7 +324,6 @@ mod tests {
             .with_panels(PanelPlan::default());
         assert_eq!(flush.workspace[0], 0.0);
         assert_eq!(flush.workspace[2], width);
-        assert_eq!(flush.tab_strip_fill(), flush.tab_strip());
         // Hit testing and the pane share one rectangle.
         let geometry = Geometry::new(size, 2.0, cell, false)
             .with_window_inset(inset)

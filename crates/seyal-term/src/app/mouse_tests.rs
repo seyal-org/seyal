@@ -44,7 +44,10 @@ fn click_at(app: &mut App, point: Point) {
 
 fn window() -> App {
     let sock = serve_for_window_tests(Runtime::new());
-    window_on(&sock)
+    let mut app = window_on(&sock);
+    // These tests click tabs in the bar, so they put the tabs there.
+    app.panels.tabs_titlebar = true;
+    app
 }
 
 /// Splits the focused pane to the right and returns (left, right) pane ids.
@@ -100,14 +103,12 @@ fn left_share(app: &App) -> f32 {
         .rect[2]
 }
 
-/// The bottom of the title bar and the tab strip under it, where the toolbar controls live.
-fn bar_bottom(app: &App) -> f32 {
-    let strip = app.geometry().tab_strip();
-    (strip[1] + strip[3]).max(TITLE_HEIGHT)
+/// The bottom of the title bar, where the toolbar controls live.
+fn bar_bottom(_app: &App) -> f32 {
+    TITLE_HEIGHT
 }
 
-/// The centre of the first toolbar control matching `want`, found by probing the title bar and
-/// the tab strip below it.
+/// The centre of the first toolbar control matching `want`, found by probing the title bar.
 fn tool_point(app: &App, want: impl Fn(&Tool) -> bool) -> Point {
     let width = app.geometry().viewport[2];
     let toolbar = Toolbar::new(app, width);
@@ -126,12 +127,12 @@ fn tool_point(app: &App, want: impl Fn(&Tool) -> bool) -> Point {
     panic!("no matching toolbar control");
 }
 
-/// A point on the tab strip that no control covers (the empty part of the bar).
+/// A point on the title bar that no control covers (the empty part of the bar).
 fn empty_bar_point(app: &App) -> Point {
     let width = app.geometry().viewport[2];
     let toolbar = Toolbar::new(app, width);
-    let strip = app.geometry().tab_strip();
-    let y = strip[1] + strip[3] * 0.5;
+    let strip = [0.0, 0.0, width, TITLE_HEIGHT];
+    let y = TITLE_HEIGHT * 0.5;
     let mut x = width - 2.0;
     while x > 0.0 {
         if contains(strip, [x, y]) && toolbar.hit([x, y]).is_none() {

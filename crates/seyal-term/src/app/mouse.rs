@@ -57,8 +57,7 @@ impl App {
             self.workspace_menu_hover();
         }
         let geometry = self.geometry();
-        let strip = geometry.tab_strip();
-        let over_toolbar = |point: Point| point[1] < TITLE_HEIGHT || contains(strip, point);
+        let over_toolbar = |point: Point| point[1] < TITLE_HEIGHT;
         let toolbar_changed = if over_toolbar(old) || over_toolbar(new) {
             let toolbar = Toolbar::new(self, geometry.viewport[2]);
             toolbar.hit(old) != toolbar.hit(new)
@@ -318,7 +317,7 @@ impl App {
             return;
         }
         let geometry = self.geometry();
-        self.drop_preview = if point[1] < TITLE_HEIGHT || contains(geometry.tab_strip(), point) {
+        self.drop_preview = if point[1] < TITLE_HEIGHT {
             match Toolbar::new(self, geometry.viewport[2]).hit(point) {
                 Some(Tool::Tab(tab)) => Some((tab.clone(), "tab".into())),
                 // The empty part of the title bar and the new-tab button.

@@ -105,7 +105,13 @@ pub const DEFS: &[Def] = &[
         key: "ui.sidebar",
         kind: Kind::Choice(&["hidden", "collapsed", "expanded"]),
         default: || json!("expanded"),
-        description: "The workspaces and agents sidebar: hidden, icons only, or full rows",
+        description: "The tab sidebar: hidden, a narrow rail of tab tiles, or full rows",
+    },
+    Def {
+        key: "ui.tabs",
+        kind: Kind::Choice(&["sidebar", "titlebar"]),
+        default: || json!("sidebar"),
+        description: "Where the active workspace's tabs are listed: in the sidebar, or as tabs in the title bar. They are in the title bar whenever the sidebar is hidden or does not fit",
     },
     Def {
         key: "ui.right_panel",
@@ -116,26 +122,26 @@ pub const DEFS: &[Def] = &[
     Def {
         key: "ui.sidebar_width",
         kind: Kind::Int(12, 80),
-        default: || json!(32),
-        description: "Sidebar width in cells when expanded",
+        default: || json!(41),
+        description: "Sidebar width in cells when expanded; dragging it narrower than the rail threshold switches to the rail",
     },
     Def {
         key: "ui.sidebar_mode",
         kind: Kind::Choice(&["workspaces", "tabs", "panes"]),
         default: || json!("panes"),
-        description: "Workspace navigator depth: workspaces only, workspaces and tabs, or workspaces, tabs and panes",
+        description: "Whether the sidebar lists the active tab's panes under it (panes), or only the tabs (tabs or workspaces)",
     },
     Def {
         key: "ui.sidebar_padding",
         kind: Kind::Int(0, 24),
         default: || json!(7),
-        description: "Horizontal workspace navigator padding in logical points",
+        description: "Horizontal sidebar padding in logical points",
     },
     Def {
         key: "ui.sidebar_spacing",
         kind: Kind::Int(0, 20),
         default: || json!(7),
-        description: "Space between workspace navigator rows in logical points",
+        description: "Space between sidebar rows in logical points",
     },
     Def {
         key: "ui.text_size",
@@ -236,8 +242,8 @@ pub const DEFS: &[Def] = &[
     Def {
         key: "ui.show_process_icon",
         kind: Kind::Bool,
-        default: || json!(false),
-        description: "Show a process icon beside process metadata",
+        default: || json!(true),
+        description: "Show a process tile (a coloured monogram of the foreground program) on sidebar rows and the rail",
     },
     Def {
         key: "ui.show_pane_status",

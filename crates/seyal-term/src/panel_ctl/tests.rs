@@ -238,13 +238,9 @@ fn appearance_commands_filter_and_apply_their_typed_settings() {
 
     let live_presets = appearance_palette_entries(true, true).collect::<Vec<_>>();
     for (label, key, value) in [
-        ("Sidebar: Workspaces Only", "ui.sidebar_mode", "workspaces"),
-        ("Sidebar: Workspaces and Tabs", "ui.sidebar_mode", "tabs"),
-        (
-            "Sidebar: Workspaces, Tabs and Panes",
-            "ui.sidebar_mode",
-            "panes",
-        ),
+        ("Sidebar: Tabs Only", "ui.sidebar_mode", "tabs"),
+        ("Sidebar: Tabs and Panes", "ui.sidebar_mode", "panes"),
+        ("Tabs: In the Title Bar", "ui.tabs", "titlebar"),
         ("Appearance: Dark", "ui.appearance", "dark"),
         ("Palette: Aurora", "ui.dark_palette", "aurora"),
         ("Terminal Theme: Light", "term.theme", "light"),
@@ -273,10 +269,10 @@ fn a_palette_preset_runs_when_its_visible_row_is_clicked() {
     app.setup_layout();
     app.set_overlay(Overlay::Palette);
     app.reset_palette_items();
-    app.query = "Sidebar: Workspaces Only".into();
+    app.query = "Sidebar: Tabs Only".into();
     app.refilter_now();
     app.filtered
-        .retain(|entry| entry["name"] == "Sidebar: Workspaces Only");
+        .retain(|entry| entry["name"] == "Sidebar: Tabs Only");
     app.popover_transition = None;
     // The first row is wherever the palette puts it: find it by looking.
     let y = (0..720)
@@ -290,7 +286,7 @@ fn a_palette_preset_runs_when_its_visible_row_is_clicked() {
     app.left_press();
     assert_eq!(
         app.call("settings.get", json!({"key":"ui.sidebar_mode"}))["value"],
-        "workspaces"
+        "tabs"
     );
     assert!(app.overlay == Overlay::None);
 }
@@ -304,7 +300,7 @@ fn sidebar_edge_drag_previews_width_and_saves_on_release() {
     let initial = app.panel_plan().left;
     let setting =
         |app: &App| app.call("settings.get", json!({"key":"ui.sidebar_width"}))["value"].clone();
-    assert_eq!(setting(&app), 32);
+    assert_eq!(setting(&app), 41);
     app.cursor_moved(winit::dpi::PhysicalPosition::new(
         f64::from(initial - 1.0),
         160.0,
@@ -317,19 +313,103 @@ fn sidebar_edge_drag_previews_width_and_saves_on_release() {
         160.0,
     ));
     assert_eq!(app.panel_plan().left, initial + 50.0);
-    assert_eq!(setting(&app), 32);
+    assert_eq!(setting(&app), 41);
 
     app.left_release();
-    assert_eq!(setting(&app), 40);
-    assert_eq!(app.panel_plan().left, sidebar_width(40.0));
+    assert_eq!(setting(&app), 49);
+    assert_eq!(app.panel_plan().left, sidebar_width(49.0));
 
     app.cursor_moved(winit::dpi::PhysicalPosition::new(
-        f64::from(sidebar_width(40.0)),
+        f64::from(sidebar_width(49.0)),
         160.0,
     ));
     app.left_press();
     app.cursor_moved(winit::dpi::PhysicalPosition::new(350.0, 160.0));
     app.end_sidebar_drag(false);
-    assert_eq!(setting(&app), 40);
-    assert_eq!(app.panel_plan().left, sidebar_width(40.0));
+    assert_eq!(setting(&app), 49);
+    assert_eq!(app.panel_plan().left, sidebar_width(49.0));
+}
+
+fn drag_sidebar_edge(app: &mut App, from: f32, to: f32) {
+    app.cursor_moved(winit::dpi::PhysicalPosition::new(
+        f64::from(from - 1.0),
+        160.0,
+    ));
+    app.left_press();
+    assert!(
+        app.sidebar_drag.is_some(),
+        "the edge at {from} -> {to} is draggable: {:?} {:?} rail {} pointer {:?}",
+        app.panel_plan(),
+        app.geometry().left_panel,
+        app.panels.rail,
+        app.logical_pointer()
+    );
+    app.cursor_moved(winit::dpi::PhysicalPosition::new(f64::from(to), 160.0));
+}
+
+#[test]
+fn dragging_the_sidebar_narrower_than_the_snap_width_makes_it_the_rail_and_back() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    app.viewport_size = (1200, 720);
+    app.setup_layout();
+    let sidebar =
+        |app: &App| app.call("settings.get", json!({"key":"ui.sidebar"}))["value"].clone();
+    let initial = app.panel_plan().left;
+    assert_eq!(sidebar(&app), "expanded");
+    assert!(!app.panels.rail);
+
+    // Past the snap width the preview is already the rail, and release keeps it.
+    drag_sidebar_edge(&mut app, initial, 120.0);
+    assert_eq!(app.panel_plan().left, RAIL_WIDTH);
+    app.left_release();
+    assert_eq!(sidebar(&app), "collapsed");
+    assert!(app.panels.rail);
+    assert_eq!(app.panel_plan().left, RAIL_WIDTH);
+    assert_eq!(
+        app.call("settings.get", json!({"key":"ui.sidebar_width"}))["value"],
+        41,
+        "the expanded width is remembered"
+    );
+
+    // Short of the snap width the rail stays.
+    drag_sidebar_edge(&mut app, RAIL_WIDTH, 140.0);
+    assert_eq!(app.panel_plan().left, RAIL_WIDTH);
+    app.left_release();
+    assert_eq!(sidebar(&app), "collapsed");
+
+    // Dragging the rail's edge out past the snap width expands it to that width.
+    drag_sidebar_edge(&mut app, RAIL_WIDTH, 300.0);
+    assert!(app.panel_plan().left > 200.0);
+    app.left_release();
+    assert_eq!(sidebar(&app), "expanded");
+    assert!(!app.panels.rail);
+    assert_eq!(
+        app.call("settings.get", json!({"key":"ui.sidebar_width"}))["value"],
+        48
+    );
+}
+
+#[test]
+fn a_double_click_on_the_sidebar_edge_resets_its_width() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    app.viewport_size = (1200, 720);
+    app.setup_layout();
+    app.call("settings.set", json!({"key":"ui.sidebar_width","value":60}));
+    app.read_panel_settings();
+    let wide = app.panel_plan().left;
+    assert_eq!(wide, sidebar_width(60.0));
+    let edge = winit::dpi::PhysicalPosition::new(f64::from(wide - 1.0), 160.0);
+    app.cursor_moved(edge);
+    app.left_press();
+    app.left_release();
+    assert_eq!(app.panel_plan().left, wide, "one click changes nothing");
+    app.left_press();
+    app.left_release();
+    assert_eq!(app.panel_plan().left, sidebar_width(41.0));
+    assert_eq!(
+        app.call("settings.get", json!({"key":"ui.sidebar_width"}))["value"],
+        41
+    );
 }

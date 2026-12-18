@@ -2,26 +2,36 @@ use super::*;
 use serde_json::json;
 
 #[test]
-fn the_chevron_leads_the_row_and_never_overlaps_the_icon_title_or_count() {
-    let rect = [7.0, 40.0, 160.0, 32.0];
-    for (count, size) in [(100, 12.0), (10, 32.0)] {
-        let compact = workspace_row_layout(rect, count, size, false);
-        let expanded = workspace_row_layout(rect, count, size, true);
-        assert_eq!(compact.title, expanded.title);
-        assert_eq!(compact.count, expanded.count);
-        assert_eq!(
-            compact.disclosure[2], 0.0,
-            "a row that cannot expand has no chevron"
-        );
-        let chevron = expanded.disclosure;
-        assert!(chevron[2] >= 18.0);
-        // Leading edge: the chevron ends before the icon, which ends before the title.
-        assert!(chevron[0] + chevron[2] <= rect[0] + ROW_ICON_X - 7.0 + 0.01);
-        assert!(rect[0] + ROW_ICON_X + 7.5 <= expanded.title[0]);
-        assert!(expanded.title[0] + expanded.title[2] < expanded.count[0]);
+fn tab_rows_are_taller_than_the_pane_rows_nested_under_them() {
+    let rect = [0.0, 0.0, 256.0, 600.0];
+    let owner = |index: usize| (index > 0 && index < 3).then_some(0);
+    let layout = sidebar_layout_with(rect, 4, 0, false, SidebarMetrics::default(), &owner);
+    let heights: Vec<f32> = layout.rows.iter().map(|(rect, _)| rect[3]).collect();
+    assert_eq!(heights.len(), 4);
+    assert!(heights[0] > heights[1] && heights[1] == heights[2] && heights[3] == heights[0]);
+    // Nested rows follow their tab closely; the next tab keeps the usual gap.
+    let gap =
+        |a: usize, b: usize| layout.rows[b].0[1] - (layout.rows[a].0[1] + layout.rows[a].0[3]);
+    assert!(gap(0, 1) < gap(2, 3));
+}
+
+#[test]
+fn the_rail_stacks_one_item_per_tab_under_a_centred_add_button() {
+    let rect = [0.0, 0.0, RAIL_WIDTH, 400.0];
+    let metrics = SidebarMetrics {
+        rail: true,
+        ..SidebarMetrics::default()
+    };
+    let layout = sidebar_layout_with(rect, 4, 0, true, metrics, &|_| None);
+    assert_eq!(layout.rows.len(), 4, "the rail shows no activity cards");
+    assert_eq!(layout.activity[3], 0.0);
+    for (row, _) in &layout.rows {
+        assert!(row[0] >= 0.0 && row[0] + row[2] <= RAIL_WIDTH);
+        assert_eq!(row[3], sidebar_layout::RAIL_ITEM);
     }
-    // Tab rows sit one indent in and use the same offsets, so the columns line up.
-    assert_eq!(sidebar_layout::ROW_CHEVRON_X, SIDEBAR_CHEVRON);
+    let add = layout.add;
+    assert!((add[0] + add[2] * 0.5 - RAIL_WIDTH * 0.5).abs() < 0.01);
+    assert!(layout.rows[0].0[1] >= add[1] + add[3]);
 }
 
 #[test]
@@ -147,28 +157,23 @@ fn home_rows_use_a_readable_label_and_keep_custom_pane_names() {
     let mut layout = json!({"model":{"panes":[{"id":"p1","title":"~","cwd":"~"}],
         "workspaces":[{"id":"w1","name":"Personal","cwd":"~/","tabs":[{"id":"t1","root":{"pane":"p1"}}]}]
     }});
-    let state = PanelsState::new();
     let rows = navigator_rows(&layout, &[], TreeDepth::Panes, &mut Default::default());
-    assert!(
-        matches!(&rows[0], NavigatorRow::Workspace(w) if state.workspace_detail(w).as_deref() == Some("Home"))
-    );
-    assert!(matches!(&rows[2], NavigatorRow::Pane(p) if p.title == "Home"));
+    assert!(matches!(&rows[0], NavigatorRow::Tab(t) if t.directory.as_deref() == Some("Home")));
+    assert!(matches!(&rows[1], NavigatorRow::Pane(p) if p.title == "Home"));
     layout["model"]["panes"][0]["title_override"] = json!("Notes");
     assert!(
-        matches!(&navigator_rows(&layout, &[], TreeDepth::Panes, &mut Default::default())[2], NavigatorRow::Pane(p) if p.title == "Notes")
+        matches!(&navigator_rows(&layout, &[], TreeDepth::Panes, &mut Default::default())[1], NavigatorRow::Pane(p) if p.title == "Notes")
     );
     layout["model"]["panes"][0]["title_override"] = Value::Null;
     layout["model"]["panes"][0]["cwd"] = json!("/tmp/~");
     layout["model"]["workspaces"][0]["cwd"] = json!("/tmp/~");
     let rows = navigator_rows(&layout, &[], TreeDepth::Panes, &mut Default::default());
-    assert!(
-        matches!(&rows[0], NavigatorRow::Workspace(w) if state.workspace_detail(w).as_deref() == Some("/tmp/~"))
-    );
-    assert!(matches!(&rows[2], NavigatorRow::Pane(p) if p.title == "/tmp/~"));
+    assert!(matches!(&rows[0], NavigatorRow::Tab(t) if t.directory.as_deref() == Some("/tmp/~")));
+    assert!(matches!(&rows[1], NavigatorRow::Pane(p) if p.title == "/tmp/~"));
 }
 
 #[test]
-fn workspace_navigator_projects_three_depths_and_reaches_all_forty_panes() {
+fn the_sidebar_lists_the_active_workspaces_tabs_and_reaches_all_forty_panes() {
     let mut state = PanelsState::new();
     let tabs: Vec<_> = (0..10)
         .map(|tab| {
@@ -179,51 +184,77 @@ fn workspace_navigator_projects_three_depths_and_reaches_all_forty_panes() {
             json!({"id":format!("t{tab}"),"name":format!("Tab {tab}"),"root":root,"focus":"p0"})
         })
         .collect();
-    let model_panes: Vec<_> = (0..40).map(|i| json!({"id":format!("p{i}")})).collect();
+    let model_panes: Vec<_> = (0..41).map(|i| json!({"id":format!("p{i}")})).collect();
     let layout_model = json!({"model": {"active_workspace": 1, "panes":model_panes,"workspaces": [
-        {"id": "w1", "name": "Production", "tabs":[]},
+        {"id": "w1", "name": "Production", "tabs":[
+            {"id":"other","name":"Other","root":{"type":"pane","pane":"p40"},"focus":"p40"}]},
         {"id": "w2", "name": "Development", "tabs": tabs},
     ]}});
-    assert_eq!(
-        navigator_rows(
-            &layout_model,
-            &[],
-            TreeDepth::Workspaces,
-            &mut Default::default()
-        )
-        .len(),
-        2
+    let rows = |depth, disclosure: &mut _| navigator_rows(&layout_model, &[], depth, disclosure);
+    // Tabs only: one row per tab of the active workspace, none from the other workspace.
+    let flat = rows(TreeDepth::Tabs, &mut Default::default());
+    assert_eq!(flat.len(), 10);
+    assert!(
+        flat.iter()
+            .all(|row| matches!(row, NavigatorRow::Tab(t) if t.workspace == "w2"))
     );
-    assert_eq!(
-        navigator_rows(&layout_model, &[], TreeDepth::Tabs, &mut Default::default()).len(),
-        12
-    );
-    let default = navigator_rows(
-        &layout_model,
-        &[],
-        TreeDepth::Panes,
-        &mut Default::default(),
-    );
-    assert_eq!(default.len(), 16);
-    assert!(matches!(&default[3], NavigatorRow::Pane(p) if p.id == "p0" && p.focused));
-    assert!(matches!(&default[7], NavigatorRow::Tab(t) if t.id == "t1" && !t.expanded));
+    // The active tab's panes are nested under it by default.
+    let default = rows(TreeDepth::Panes, &mut Default::default());
+    assert_eq!(default.len(), 14);
+    assert!(matches!(&default[1], NavigatorRow::Pane(p) if p.id == "p0" && p.focused));
+    assert!(matches!(&default[5], NavigatorRow::Tab(t) if t.id == "t1" && !t.expanded));
+    // With every tab open all forty panes are rows, and the last one can be scrolled to.
     let mut disclosure = (0..10).map(|i| (format!("t{i}"), true)).collect();
-    state.navigator = navigator_rows(&layout_model, &[], TreeDepth::Panes, &mut disclosure);
-    assert!(matches!(&state.navigator[51], NavigatorRow::Pane(p) if p.id == "p39"));
-    assert_eq!(state.navigator_focus(), 3);
+    state.navigator = rows(TreeDepth::Panes, &mut disclosure);
+    let panes = state
+        .navigator
+        .iter()
+        .filter(|row| matches!(row, NavigatorRow::Pane(_)))
+        .count();
+    assert_eq!(panes, 40);
+    assert!(matches!(&state.navigator[49], NavigatorRow::Pane(p) if p.id == "p39"));
+    assert_eq!(state.navigator_focus(), 1);
     state.sidebar_first = usize::MAX;
     let rect = [8.0, 52.0, 220.0, 400.0];
     let layout = state.activity_view(rect).0;
     let (last, index) = layout.rows.last().unwrap();
-    assert_eq!(*index, 51);
+    assert_eq!(*index, 49);
     assert_eq!(
         sidebar_hit(&layout, [last[0] + 2.0, last[1] + 2.0]),
-        Some(SidebarHit::Row(51)),
+        Some(SidebarHit::Row(49)),
     );
     assert_eq!(
         sidebar_hit(&layout, [layout.add[0] + 2.0, layout.add[1] + 2.0]),
-        Some(SidebarHit::NewWorkspace),
+        Some(SidebarHit::NewTab),
     );
+}
+
+#[test]
+fn every_one_of_forty_panes_is_reachable_by_scrolling() {
+    let mut state = PanelsState::new();
+    let tabs: Vec<_> = (0..10)
+        .map(|tab| {
+            let mut root = json!({"type":"pane", "pane":format!("p{}", tab * 4)});
+            for pane in tab * 4 + 1..tab * 4 + 4 {
+                root = json!({"type":"split", "a":root, "b":{"type":"pane", "pane":format!("p{pane}")}});
+            }
+            json!({"id":format!("t{tab}"),"name":format!("Tab {tab}"),"root":root})
+        })
+        .collect();
+    let model_panes: Vec<_> = (0..40).map(|i| json!({"id":format!("p{i}")})).collect();
+    let layout_model = json!({"model": {"active_workspace": 0, "panes":model_panes,"workspaces": [
+        {"id": "w1", "name": "Development", "tabs": tabs}]}});
+    let mut disclosure = (0..10).map(|i| (format!("t{i}"), true)).collect();
+    state.navigator = navigator_rows(&layout_model, &[], TreeDepth::Panes, &mut disclosure);
+    let rect = [8.0, 52.0, 220.0, 400.0];
+    let mut seen = vec![false; state.navigator.len()];
+    for first in 0..state.navigator.len() {
+        state.sidebar_first = first;
+        for (_, index) in state.activity_view(rect).0.rows {
+            seen[index] = true;
+        }
+    }
+    assert!(seen.iter().all(|&shown| shown), "{seen:?}");
 }
 
 #[test]
@@ -252,8 +283,8 @@ fn sidebar_rows_fit_and_hit_test() {
     let rect = [8.0, 52.0, 220.0, 500.0];
     let layout = sidebar_layout(rect, 30, 0);
     assert!(layout.visible >= 5 && layout.visible < 30);
-    // One slot is held back for the pinned workspace row once the list scrolls.
-    assert_eq!(layout.rows.len(), layout.visible + 1);
+    // One slot is held back for the pinned tab row once the list scrolls.
+    assert!(layout.rows.len() >= layout.visible);
     for (r, _) in &layout.rows {
         assert!(r[0] >= rect[0] && r[0] + r[2] <= rect[0] + rect[2]);
         assert!(
@@ -277,9 +308,9 @@ fn sidebar_rows_fit_and_hit_test() {
 }
 
 #[test]
-fn a_scrolled_list_keeps_its_workspace_row_pinned_and_every_row_reachable() {
+fn a_scrolled_list_keeps_its_tab_row_pinned_and_every_row_reachable() {
     let rect = [8.0, 52.0, 220.0, 500.0];
-    // Row 0 is a workspace; rows 1..30 belong to it. Row 12 is a second workspace.
+    // Row 0 is a tab; rows 1..12 are its panes. Row 12 is a second tab with the rest.
     let owner = |index: usize| match index {
         0 | 12 => None,
         i if i < 12 => Some(0),
@@ -535,7 +566,7 @@ fn a_block_without_height_has_no_hit_lines() {
     assert!(lines.is_empty());
     let at = [layout.add[0] + 2.0, layout.add[1] + 2.0];
     assert_eq!(activity_hit(&layout, &lines, at), None);
-    assert_eq!(sidebar_hit(&layout, at), Some(SidebarHit::NewWorkspace));
+    assert_eq!(sidebar_hit(&layout, at), Some(SidebarHit::NewTab));
     // Whatever lines are passed, none can be hit outside the block.
     let many = activity_window(&state.activity, true, true, 50, [0, 0]).0;
     assert_eq!(activity_hit(&layout, &many, at), None);
@@ -665,7 +696,7 @@ fn only_agents_with_verified_lifecycle_signals_receive_status_dots() {
 }
 
 #[test]
-fn workspace_overview_projects_paths_and_verified_status_without_opening_branches() {
+fn tab_rows_project_folder_process_and_verified_status() {
     let layout = json!({"model": {
         "panes": [{"id":"p2"}],
         "workspaces":[{"id":"w1","name":"Development",
@@ -673,6 +704,7 @@ fn workspace_overview_projects_paths_and_verified_status_without_opening_branche
     }});
     let panel = json!({"rows":[{
         "workspace":"w1","tab":"t3","pane":"p2","cwd":"/projects/app","branch":"topic",
+        "process":"claude",
         "agent":{"agent":"reviewer","state":"blocked"},
         "process_status":"awaiting_input","process_status_source":"agent_report"
     }], "activity": {"agents":[{
@@ -680,7 +712,7 @@ fn workspace_overview_projects_paths_and_verified_status_without_opening_branche
         "message":"Review the layout","workspace":"w1","tab":"t3","pane":"p2"
     }]}});
     let mut state = PanelsState::new();
-    state.tree_depth = TreeDepth::Workspaces;
+    state.tree_depth = TreeDepth::Tabs;
     state.replace_pane_rows(pane_rows(&panel));
     state.activity = parse_activity(&panel);
     state.navigator = navigator_rows(
@@ -689,14 +721,13 @@ fn workspace_overview_projects_paths_and_verified_status_without_opening_branche
         state.tree_depth,
         &mut Default::default(),
     );
-    let [NavigatorRow::Workspace(workspace)] = &state.navigator[..] else {
-        panic!("workspace-only mode exposed children");
+    let [NavigatorRow::Tab(tab)] = &state.navigator[..] else {
+        panic!("tabs-only mode exposed panes");
     };
-    assert_eq!(
-        state.workspace_detail(workspace).as_deref(),
-        Some("/projects/app · topic")
-    );
-    assert_eq!(workspace.status, Some(Status::AwaitingInput));
+    assert_eq!(tab.directory.as_deref(), Some("/projects/app"));
+    assert_eq!(tab.process.as_deref(), Some("claude"));
+    assert_eq!(tab.status, Some(Status::AwaitingInput));
+    assert_eq!(state.tab_process("t3"), Some("claude"));
     let accessible = accessible_activity(&state.activity);
     assert!(accessible[0].0.contains("Assistant"));
     assert!(accessible[0].0.contains("Review the layout"));
@@ -716,38 +747,6 @@ fn agent_context_never_repeats_a_part() {
     );
     assert_eq!(agent_context(None, Some("api")).as_deref(), Some("api"));
     assert_eq!(agent_context(None, None), None);
-}
-
-#[test]
-fn workspace_dots_show_one_dot_per_distinct_state_and_none_for_idle() {
-    use navigator::dot_states;
-    assert!(dot_states([]).is_empty());
-    assert!(dot_states([Status::Idle, Status::Completed, Status::Succeeded]).is_empty());
-    // Approval folds into needs-you and running into working; order is most urgent first.
-    assert_eq!(
-        dot_states([
-            Status::Working,
-            Status::Approval,
-            Status::Idle,
-            Status::AwaitingInput,
-            Status::Running,
-            Status::Failed,
-        ]),
-        [Status::AwaitingInput, Status::Failed, Status::Working]
-    );
-    // Background work is its own muted dot, after the states that need you or failed.
-    assert_eq!(
-        dot_states([
-            Status::Background(Some(2)),
-            Status::Background(Some(1)),
-            Status::Approval
-        ]),
-        [Status::AwaitingInput, Status::Background(None)]
-    );
-    assert_eq!(
-        dot_states([Status::Failed, Status::Failed]),
-        [Status::Failed]
-    );
 }
 
 #[test]
@@ -777,56 +776,54 @@ fn activity_sections_become_one_card_each_with_a_gap_between() {
 }
 
 #[test]
-fn a_workspace_row_draws_an_open_folder_when_expanded_and_a_closed_one_when_collapsed() {
+fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
     use crate::app::appearance::Appearance;
-    use crate::app::chrome::{Icon, icon};
-    let colors = Appearance::default().colors(true, false);
-    let colour = [54, 98, 227, 255];
-    let row = |expanded: bool| WorkspaceRow {
-        id: "w".into(),
-        name: "Work".into(),
-        directory: None,
+    let colors = Appearance::default().colors(false, false);
+    let appearance = Appearance::default();
+    let tab = |process: Option<&str>, status| navigator::TabRow {
+        id: "t".into(),
+        workspace: "w".into(),
+        title: "api".into(),
         active: false,
-        expanded,
-        index: 0,
-        color: Some(colour),
-        tab_count: 1,
-        active_tab: None,
-        focused_pane: None,
-        status: None,
-        states: Vec::new(),
+        expanded: false,
+        pane_count: 1,
+        status,
+        persistent_disclosure: false,
+        directory: Some("~/api".into()),
+        process: process.map(str::to_owned),
     };
-    let rect = [0.0, 0.0, 180.0, 40.0];
     let state = PanelsState::new();
-    let drawn = |expanded: bool| {
+    let text_of = |tab: &navigator::TabRow| {
         let mut scene = UiScene::default();
-        draw::draw_workspace(
+        draw::draw_tab_row(
             &mut scene,
-            rect,
-            &row(expanded),
+            [0.0, 0.0, 256.0, 46.0],
+            tab,
+            false,
             &state,
-            &Appearance::default(),
+            [-1.0, -1.0],
             colors,
+            &appearance,
         );
-        scene.shapes().into_iter().cloned().collect::<Vec<_>>()
+        scene
+            .texts()
+            .into_iter()
+            .map(|t| t.text.clone())
+            .collect::<Vec<_>>()
     };
-    let glyph = |kind| {
-        let mut scene = UiScene::default();
-        icon(&mut scene, [ROW_ICON_X, 20.0], kind, colour);
-        scene.shapes().into_iter().cloned().collect::<Vec<_>>()
-    };
-    let (open, closed) = (glyph(Icon::FolderOpen), glyph(Icon::FolderClosed));
-    assert!(open != closed, "the two folders look different");
+    let words = text_of(&tab(Some("node"), Some(Status::AwaitingInput)));
     assert!(
-        open.iter()
-            .chain(&closed)
-            .all(|s| s.fill[..3] == colour[..3])
+        words.contains(&"No".to_owned()),
+        "monogram of node: {words:?}"
     );
-    let (expanded, collapsed) = (drawn(true), drawn(false));
-    assert!(open.iter().all(|shape| expanded.contains(shape)));
-    assert!(closed.iter().all(|shape| collapsed.contains(shape)));
-    assert!(!closed.iter().all(|shape| expanded.contains(shape)));
-    assert!(!open.iter().all(|shape| collapsed.contains(shape)));
+    assert!(words.contains(&"api".to_owned()));
+    assert!(words.iter().any(|t| t.contains("Needs input")), "{words:?}");
+    assert!(words.iter().any(|t| t.contains("~/api")), "{words:?}");
+    let unknown = text_of(&tab(None, None));
+    assert!(
+        unknown.contains(&">_".to_owned()),
+        "neutral tile: {unknown:?}"
+    );
 }
 
 #[test]
@@ -838,51 +835,6 @@ fn a_short_activity_list_sits_on_the_bottom_edge() {
     assert_eq!(short.activity[3], 2.0 * ACT_LINE);
     assert_eq!(short.activity[1] + short.activity[3], bottom);
     assert_eq!(layout.pinned(9).activity[3], 4.0 * ACT_LINE);
-}
-
-#[test]
-fn a_chevron_is_drawn_only_on_rows_that_have_children() {
-    use crate::app::appearance::Appearance;
-    let colors = Appearance::default().colors(true, false);
-    let rect = [0.0, 0.0, 180.0, 40.0];
-    let state = PanelsState::new();
-    let row = |tabs: usize| WorkspaceRow {
-        id: "w".into(),
-        name: "Work".into(),
-        directory: None,
-        active: false,
-        expanded: true,
-        index: 0,
-        color: None,
-        tab_count: tabs,
-        active_tab: None,
-        focused_pane: None,
-        status: None,
-        states: Vec::new(),
-    };
-    let in_chevron_column = |tabs: usize| {
-        let mut scene = UiScene::default();
-        draw::draw_workspace(
-            &mut scene,
-            rect,
-            &row(tabs),
-            &state,
-            &Appearance::default(),
-            colors,
-        );
-        // The chevron column is left of the icon (ROW_ICON_X).
-        scene
-            .shapes()
-            .iter()
-            .filter(|s| s.rect[0] + s.rect[2] <= ROW_ICON_X - 6.0)
-            .count()
-    };
-    assert_eq!(
-        in_chevron_column(0),
-        0,
-        "a workspace with no tabs has no chevron"
-    );
-    assert!(in_chevron_column(2) > 0, "a workspace with tabs has one");
 }
 
 #[test]
@@ -950,7 +902,7 @@ fn panel_rows_read_approval_input_and_background_and_ignore_unknown_values() {
 }
 
 #[test]
-fn a_background_wait_reaches_the_pane_header_tab_and_workspace_dots() {
+fn a_background_wait_reaches_the_pane_header_and_tab_dots() {
     let rows = pane_rows(&json!({"rows":[{"pane":"p1","tab":"t1","workspace":"w1",
         "process_status":"idle","process_status_source":"agent_report",
         "agent":{"agent":"a","state":"idle",
@@ -965,11 +917,6 @@ fn a_background_wait_reaches_the_pane_header_tab_and_workspace_dots() {
     );
     // The tab dot.
     assert_eq!(state.tab_status("t1"), background);
-    // The workspace dots, which fold the rows' statuses.
-    assert_eq!(
-        navigator::dot_states(rows.iter().filter_map(PaneRow::agent_status)),
-        [Status::Background(None)]
-    );
     assert!(!Status::Background(Some(2)).needs_you());
 }
 

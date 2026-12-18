@@ -35,17 +35,19 @@ version = 1
 # drop_preview_delay_ms = 150
 
 [ui]
-# The workspaces and agents sidebar: hidden, icons only, or full rows (one of hidden, collapsed, expanded)
+# The tab sidebar: hidden, a narrow rail of tab tiles, or full rows (one of hidden, collapsed, expanded)
 # sidebar = "expanded"
+# Where the active workspace's tabs are listed: in the sidebar, or as tabs in the title bar. They are in the title bar whenever the sidebar is hidden or does not fit (one of sidebar, titlebar)
+# tabs = "sidebar"
 # The panel on the right: the focused pane's changed files and diff, or its folder; auto shows it while the pane has an agent or its repository has changes (one of auto, changes, files, hidden)
 # right_panel = "auto"
-# Sidebar width in cells when expanded (whole number 12 to 80)
-# sidebar_width = 32
-# Workspace navigator depth: workspaces only, workspaces and tabs, or workspaces, tabs and panes (one of workspaces, tabs, panes)
+# Sidebar width in cells when expanded; dragging it narrower than the rail threshold switches to the rail (whole number 12 to 80)
+# sidebar_width = 41
+# Whether the sidebar lists the active tab's panes under it (panes), or only the tabs (tabs or workspaces) (one of workspaces, tabs, panes)
 # sidebar_mode = "panes"
-# Horizontal workspace navigator padding in logical points (whole number 0 to 24)
+# Horizontal sidebar padding in logical points (whole number 0 to 24)
 # sidebar_padding = 7
-# Space between workspace navigator rows in logical points (whole number 0 to 20)
+# Space between sidebar rows in logical points (whole number 0 to 20)
 # sidebar_spacing = 7
 # Text size of interface text (sidebar, tabs, popovers) in points (whole number 8 to 32)
 # text_size = 12
@@ -77,8 +79,8 @@ version = 1
 # show_pane_cwd = true
 # Show the active process name (true or false)
 # show_process = true
-# Show a process icon beside process metadata (true or false)
-# show_process_icon = false
+# Show a process tile (a coloured monogram of the foreground program) on sidebar rows and the rail (true or false)
+# show_process_icon = true
 # Show verified pane status (true or false)
 # show_pane_status = true
 # Pane state signals: classic shows only the header status, quiet also marks panes that need you or failed, full adds a ring and motion while the window is visible and focused (one of classic, quiet, full)

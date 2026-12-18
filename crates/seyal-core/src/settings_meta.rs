@@ -153,10 +153,11 @@ const CHANNEL: &[(&str, &str)] = &[
     ("off", "Off"),
 ];
 const SIDEBAR_MODE: &[(&str, &str)] = &[
-    ("workspaces", "Workspaces"),
-    ("tabs", "Tabs"),
-    ("panes", "Panes"),
+    ("workspaces", "Tabs only (older name)"),
+    ("tabs", "Tabs only"),
+    ("panes", "Tabs and panes"),
 ];
+const TAB_PLACEMENT: &[(&str, &str)] = &[("sidebar", "Sidebar"), ("titlebar", "Title bar")];
 
 /// Settings with presentation. Order within a section is table order.
 const META: &[Meta] = &[
@@ -191,8 +192,9 @@ const META: &[Meta] = &[
     m("terminal.image_paste", "terminal", "Paste images", "How an image on the clipboard is pasted into a pane.").c(Control::Select),
     m("shell.program", "terminal", "Shell", "Program to start in new panes. Empty uses your login shell."),
     // Workspaces & tabs
-    m("ui.sidebar", "workspaces", "Sidebar", "Show the workspace sidebar in full, as icons, or hide it."),
-    m("ui.sidebar_mode", "workspaces", "Sidebar depth", "What the sidebar lists under each workspace.").o(SIDEBAR_MODE),
+    m("ui.sidebar", "workspaces", "Sidebar", "Show the tab sidebar in full, as a narrow rail, or hide it."),
+    m("ui.tabs", "workspaces", "Tab placement", "Where the active workspace's tabs are listed. They are in the title bar whenever the sidebar is hidden or does not fit.").o(TAB_PLACEMENT),
+    m("ui.sidebar_mode", "workspaces", "Sidebar depth", "Whether the sidebar lists the active tab's panes under it.").o(SIDEBAR_MODE),
     m("ui.sidebar_width", "workspaces", "Sidebar width", "Width of the expanded sidebar.").u("cells"),
     m("ui.sidebar_padding", "workspaces", "Sidebar padding", "Space at the sides of the sidebar rows.").u("pt"),
     m("ui.sidebar_spacing", "workspaces", "Sidebar row spacing", "Space between sidebar rows.").u("pt"),
@@ -200,7 +202,7 @@ const META: &[Meta] = &[
     m("ui.show_pane_header", "workspaces", "Show pane headers", "Show each pane's header and its controls."),
     m("ui.show_pane_cwd", "workspaces", "Show folder in pane details", "Show the working directory in pane details."),
     m("ui.show_process", "workspaces", "Show running program", "Show the name of the program running in a pane."),
-    m("ui.show_process_icon", "workspaces", "Show program icon", "Show an icon beside the program name."),
+    m("ui.show_process_icon", "workspaces", "Show program icon", "Show a coloured tile with the program's initials on sidebar rows."),
     m("ui.show_pane_status", "workspaces", "Show agent status", "Show verified agent status in pane headers."),
     m("ui.pane_padding", "workspaces", "Pane padding", "Space between a pane's edge and its text.").u("pt"),
     m("ui.pane_gap", "workspaces", "Pane gap", "Space between split panes.").u("pt"),

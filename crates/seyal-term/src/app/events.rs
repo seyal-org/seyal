@@ -285,10 +285,10 @@ impl ApplicationHandler<UserEvent> for App {
                         && request.action == Action::Click
                         && matches!(self.overlay, Overlay::None | Overlay::Work) =>
                 {
-                    if request.target_node == accessibility::A11Y_NEW_WORKSPACE
+                    if request.target_node == accessibility::A11Y_NEW_TAB
                         && self.geometry().left_panel.is_some()
                     {
-                        self.new_workspace();
+                        self.new_tab();
                         self.sync();
                     } else if let Some(target) = self
                         .accessibility_ids
