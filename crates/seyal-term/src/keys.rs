@@ -83,105 +83,130 @@ pub(crate) fn base_char(c: char) -> char {
     }
 }
 
-/// The command a chord runs by default. `mac` selects the macOS table (Command is the leader);
-/// elsewhere Ctrl+Shift is.
-pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
+/// One default binding: the exact modifiers and key, and the command they run.
+pub(crate) type Binding = (Mods, Key, Command);
+
+const fn mods(ctrl: bool, alt: bool, shift: bool, logo: bool) -> Mods {
+    Mods {
+        ctrl,
+        alt,
+        shift,
+        logo,
+    }
+}
+
+/// Every default binding of a platform, in one place: [`command`] reads this table and nothing
+/// else, so anything that needs to list or label the default keys (the shortcut hints, the menu)
+/// reads the same data. `mac` selects the macOS table (Command is the leader); elsewhere
+/// Ctrl+Shift is. A chord a person binds in the `[keys]` config is looked up before this table.
+pub(crate) fn defaults(mac: bool) -> &'static [Binding] {
+    static TABLES: [std::sync::OnceLock<Vec<Binding>>; 2] =
+        [std::sync::OnceLock::new(), std::sync::OnceLock::new()];
+    TABLES[usize::from(mac)].get_or_init(|| default_bindings(mac))
+}
+
+fn default_bindings(mac: bool) -> Vec<Binding> {
     use Command::*;
+    use Key::Char;
+    let (plain, shift) = (
+        mods(false, false, false, false),
+        mods(false, false, true, false),
+    );
     // Function keys and shift-scrolling are the same everywhere.
-    if key == Key::F11 && !mods.ctrl && !mods.alt && !mods.logo {
-        return Some(ToggleFullscreen);
-    }
-    if mods.shift && !mods.ctrl && !mods.alt && !mods.logo {
-        return match key {
-            Key::PageUp => Some(ScrollPages(-1)),
-            Key::PageDown => Some(ScrollPages(1)),
-            Key::Home => Some(ScrollTop),
-            Key::End => Some(ScrollBottom),
-            _ => None,
-        };
-    }
-    let digit = |c: char| c.to_digit(10).filter(|d| *d >= 1).map(|d| d as u8);
+    let mut t: Vec<Binding> = vec![
+        (plain, Key::F11, ToggleFullscreen),
+        (shift, Key::F11, ToggleFullscreen),
+        (shift, Key::PageUp, ScrollPages(-1)),
+        (shift, Key::PageDown, ScrollPages(1)),
+        (shift, Key::Home, ScrollTop),
+        (shift, Key::End, ScrollBottom),
+    ];
+    let digits = || (1..=9u8).map(|d| (d, char::from(b'0' + d)));
     if mac {
-        if mods.ctrl && mods.logo && !mods.alt && !mods.shift && key == Key::Char('f') {
-            return Some(ToggleFullscreen);
-        }
-        if !mods.logo || mods.ctrl {
-            return None;
-        }
-        return match (mods.alt, mods.shift, key) {
-            (false, false, Key::Char('t')) => Some(NewTab),
-            (false, true, Key::Char('t')) => Some(ReopenClosed),
-            (false, true, Key::Char('n')) => Some(NewWorkspace),
-            (false, false, Key::Char(c @ '1'..='9')) => digit(c).map(TabAt),
-            (false, true, Key::Char(']')) => Some(NextTab),
-            (false, true, Key::Char('[')) => Some(PreviousTab),
-            (false, false, Key::Char(']')) => Some(NextPane),
-            (false, false, Key::Char('[')) => Some(PreviousPane),
-            (false, false, Key::Char('d')) => Some(SplitRight),
-            (false, true, Key::Char('d')) => Some(SplitDown),
-            (false, false, Key::Char('w')) => Some(ClosePane),
-            (false, false, Key::Char('j')) => Some(JumpToAttention),
-            (false, false, Key::Char('\\')) => Some(ToggleSidebar),
-            (false, true, Key::Char('g')) => Some(ToggleChanges),
-            (false, true, Key::Char('o')) => Some(ToggleFiles),
-            (false, _, Key::Char('=')) => Some(FontLarger),
-            (false, false, Key::Char('-')) => Some(FontSmaller),
-            (false, false, Key::Char('0')) => Some(FontReset),
-            (false, false, Key::Char('f')) => Some(Find),
-            (false, false, Key::Up) => Some(ScrollLines(-1)),
-            (false, false, Key::Down) => Some(ScrollLines(1)),
-            (true, false, Key::Up) => Some(PreviousPrompt),
-            (true, false, Key::Down) => Some(NextPrompt),
-            (true, false, Key::Char('i')) => Some(ToggleBroadcast),
-            (true, false, Key::Char('0')) => Some(Activity),
-            (true, false, Key::Char(c @ '1'..='9')) => digit(c).map(WorkspaceSlot),
-            _ => None,
-        };
+        let (cmd, cmd_shift) = (
+            mods(false, false, false, true),
+            mods(false, false, true, true),
+        );
+        let cmd_alt = mods(false, true, false, true);
+        t.push((mods(true, false, false, true), Char('f'), ToggleFullscreen));
+        t.extend([
+            (cmd, Char('t'), NewTab),
+            (cmd_shift, Char('t'), ReopenClosed),
+            (cmd_shift, Char('n'), NewWorkspace),
+            (cmd_shift, Char(']'), NextTab),
+            (cmd_shift, Char('['), PreviousTab),
+            (cmd, Char(']'), NextPane),
+            (cmd, Char('['), PreviousPane),
+            (cmd, Char('d'), SplitRight),
+            (cmd_shift, Char('d'), SplitDown),
+            (cmd, Char('w'), ClosePane),
+            (cmd, Char('j'), JumpToAttention),
+            (cmd, Char('\\'), ToggleSidebar),
+            (cmd_shift, Char('g'), ToggleChanges),
+            (cmd_shift, Char('o'), ToggleFiles),
+            (cmd, Char('='), FontLarger),
+            (cmd_shift, Char('='), FontLarger),
+            (cmd, Char('-'), FontSmaller),
+            (cmd, Char('0'), FontReset),
+            (cmd, Char('f'), Find),
+            (cmd, Key::Up, ScrollLines(-1)),
+            (cmd, Key::Down, ScrollLines(1)),
+            (cmd_alt, Key::Up, PreviousPrompt),
+            (cmd_alt, Key::Down, NextPrompt),
+            (cmd_alt, Char('i'), ToggleBroadcast),
+            (cmd_alt, Char('0'), Activity),
+        ]);
+        t.extend(digits().map(|(d, c)| (cmd, Char(c), TabAt(d))));
+        t.extend(digits().map(|(d, c)| (cmd_alt, Char(c), WorkspaceSlot(d))));
+        return t;
     }
     // Other platforms.
-    if mods.ctrl && !mods.alt && !mods.logo {
-        if !mods.shift {
-            return match key {
-                Key::PageDown => Some(NextTab),
-                Key::PageUp => Some(PreviousTab),
-                _ => None,
-            };
-        }
-        return match key {
-            Key::Char('t') => Some(NewTab),
-            Key::Char('z') => Some(ReopenClosed),
-            Key::Char('n') => Some(NewWorkspace),
-            Key::Char(c @ '1'..='9') => digit(c).map(TabAt),
-            Key::PageDown => Some(NextTab),
-            Key::PageUp => Some(PreviousTab),
-            Key::Char(']') => Some(NextPane),
-            Key::Char('[') => Some(PreviousPane),
-            Key::Char('d') => Some(SplitRight),
-            Key::Char('e') => Some(SplitDown),
-            Key::Char('w') => Some(ClosePane),
-            Key::Char('j') => Some(JumpToAttention),
-            Key::Char('\\') => Some(ToggleSidebar),
-            Key::Char('g') => Some(ToggleChanges),
-            Key::Char('o') => Some(ToggleFiles),
-            Key::Char('=') => Some(FontLarger),
-            Key::Char('-') => Some(FontSmaller),
-            Key::Char('0') => Some(FontReset),
-            Key::Char('f') => Some(Find),
-            Key::Up => Some(ScrollLines(-1)),
-            Key::Down => Some(ScrollLines(1)),
-            _ => None,
-        };
-    }
-    if mods.ctrl && mods.alt && !mods.logo {
-        return match (mods.shift, key) {
-            (true, Key::Up) => Some(PreviousPrompt),
-            (true, Key::Down) => Some(NextPrompt),
-            (false, Key::Char('0')) => Some(Activity),
-            (false, Key::Char(c @ '1'..='9')) => digit(c).map(WorkspaceSlot),
-            _ => None,
-        };
-    }
-    None
+    let (ctrl, lead) = (
+        mods(true, false, false, false),
+        mods(true, false, true, false),
+    );
+    let (ctrl_alt, ctrl_alt_shift) = (
+        mods(true, true, false, false),
+        mods(true, true, true, false),
+    );
+    t.extend([
+        (ctrl, Key::PageDown, NextTab),
+        (ctrl, Key::PageUp, PreviousTab),
+        (lead, Char('t'), NewTab),
+        (lead, Char('z'), ReopenClosed),
+        (lead, Char('n'), NewWorkspace),
+        (lead, Key::PageDown, NextTab),
+        (lead, Key::PageUp, PreviousTab),
+        (lead, Char(']'), NextPane),
+        (lead, Char('['), PreviousPane),
+        (lead, Char('d'), SplitRight),
+        (lead, Char('e'), SplitDown),
+        (lead, Char('w'), ClosePane),
+        (lead, Char('j'), JumpToAttention),
+        (lead, Char('\\'), ToggleSidebar),
+        (lead, Char('g'), ToggleChanges),
+        (lead, Char('o'), ToggleFiles),
+        (lead, Char('='), FontLarger),
+        (lead, Char('-'), FontSmaller),
+        (lead, Char('0'), FontReset),
+        (lead, Char('f'), Find),
+        (lead, Key::Up, ScrollLines(-1)),
+        (lead, Key::Down, ScrollLines(1)),
+        (ctrl_alt_shift, Key::Up, PreviousPrompt),
+        (ctrl_alt_shift, Key::Down, NextPrompt),
+        (ctrl_alt, Char('0'), Activity),
+    ]);
+    t.extend(digits().map(|(d, c)| (lead, Char(c), TabAt(d))));
+    t.extend(digits().map(|(d, c)| (ctrl_alt, Char(c), WorkspaceSlot(d))));
+    t
+}
+
+/// The command a chord runs by default (see [`defaults`]).
+pub(crate) fn command(mac: bool, m: Mods, key: Key) -> Option<Command> {
+    defaults(mac)
+        .iter()
+        .find(|(bound, k, _)| *bound == m && *k == key)
+        .map(|(_, _, command)| *command)
 }
 
 /// The registry action (and the one fixed parameter that tells variants apart) a default-key
@@ -457,5 +482,24 @@ mod tests {
             ["\u{2318}", "="]
         );
         assert!(labels(true, "pane.zoom_toggle", None).is_none());
+    }
+
+    #[test]
+    fn the_default_table_is_what_command_reads_and_has_no_duplicate_chord() {
+        for mac in [true, false] {
+            let table = defaults(mac);
+            for (i, (m, key, command_)) in table.iter().enumerate() {
+                assert_eq!(command(mac, *m, *key), Some(*command_));
+                assert!(
+                    table[..i].iter().all(|(m2, k2, _)| (m2, k2) != (m, key)),
+                    "{mac} {m:?} {key:?} is bound twice"
+                );
+            }
+            // The tab and workspace slots the shortcut hints list are all there.
+            for d in 1..=9 {
+                assert!(table.iter().any(|b| b.2 == Command::TabAt(d)));
+                assert!(table.iter().any(|b| b.2 == Command::WorkspaceSlot(d)));
+            }
+        }
     }
 }
