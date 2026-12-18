@@ -17,6 +17,12 @@ use serde_json::{Value, json};
 mod draw;
 #[path = "panels/navigator.rs"]
 mod navigator;
+#[path = "panels/right.rs"]
+mod right;
+pub(super) use right::{
+    ACT_ROW, ActRow, DIFF_LINE, LIST_ROW, RightHit, act_agents, act_hit, act_keep_visible,
+    right_hit, right_layout,
+};
 #[path = "panels/sidebar_layout.rs"]
 mod sidebar_layout;
 pub(super) use navigator::{NavigatorRow, TreeDepth, navigator_rows};
@@ -39,7 +45,8 @@ pub(in crate::app) use self::bell::{
     Act, BELL_MAX_ROWS, InboxEntry, InboxView, draw_inbox, draw_popups, entries as inbox_entries,
     inbox_layout,
 };
-pub(super) use self::draw::{draw_right, draw_sidebar, draw_workspace_menu};
+pub(super) use self::draw::{draw_sidebar, draw_workspace_menu};
+pub(super) use self::right::draw_right;
 pub(super) const SIDEBAR_MIN_WINDOW: f32 = 700.0;
 pub(super) const RIGHT_MIN_WINDOW: f32 = 980.0;
 const NONE: UiColor = [0; 4];
@@ -51,8 +58,6 @@ pub(super) const TAB_DISCLOSURE_END: f32 = 22.0;
 /// The rail's width, and the width below which dragging the sidebar snaps to it.
 pub(super) const RAIL_WIDTH: f32 = 80.0;
 pub(super) const RAIL_SNAP: f32 = 150.0;
-pub(crate) const LIST_ROW: f32 = 22.0;
-pub(crate) const DIFF_LINE: f32 = 15.0;
 const MAX_DIFF_LINES: usize = 4000;
 const MAX_LINE_CHARS: usize = 400;
 const MAX_ENTRIES: usize = 500;
@@ -65,6 +70,7 @@ pub(super) enum RightPref {
     Auto,
     Changes,
     Files,
+    Activity,
     Hidden,
 }
 
@@ -73,8 +79,10 @@ impl RightPref {
         match value {
             "changes" => Self::Changes,
             "files" => Self::Files,
+            "activity" => Self::Activity,
             "hidden" => Self::Hidden,
-            _ => Self::Auto,
+            "auto" => Self::Auto,
+            _ => Self::Hidden,
         }
     }
 }
@@ -83,6 +91,7 @@ impl RightPref {
 pub(super) enum RightMode {
     Changes,
     Files,
+    Activity,
 }
 
 /// Widths the panels take from the window (0 = not shown).
@@ -111,7 +120,7 @@ pub(super) fn plan(window_width: f32, sidebar: bool, right: bool, sidebar_width:
 pub(super) fn right_visible(pref: RightPref, has_agent: bool, has_changes: bool) -> bool {
     match pref {
         RightPref::Hidden => false,
-        RightPref::Changes | RightPref::Files => true,
+        RightPref::Changes | RightPref::Files | RightPref::Activity => true,
         RightPref::Auto => has_agent || has_changes,
     }
 }
@@ -476,7 +485,6 @@ pub(super) fn parse_changes(repo: &str, value: &Value) -> Changes {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DiffKind {
-    Meta,
     Add,
     Del,
     Hunk,
@@ -505,7 +513,8 @@ pub(super) fn diff_lines(diff: &str, file: &str) -> Vec<(DiffKind, String)> {
             in_hunk = true;
             DiffKind::Hunk
         } else if !in_hunk {
-            DiffKind::Meta
+            // The `diff --git`, `index`, `---` and `+++` lines say nothing the header does not.
+            continue;
         } else if line.starts_with('+') {
             DiffKind::Add
         } else if line.starts_with('-') {
@@ -672,84 +681,6 @@ pub(super) fn workspace_menu_layout(
     )
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct RightLayout {
-    pub tabs: [(Rect, RightMode); 2],
-    pub close: Rect,
-    pub title: Rect,
-    /// Where the rows of the list go (changed files, or directory entries).
-    pub list: Rect,
-    /// Where the diff of the selected file goes (empty in the files view).
-    pub body: Rect,
-}
-
-impl RightLayout {
-    pub(crate) fn list_rows(&self) -> usize {
-        (self.list[3] / LIST_ROW).floor().max(0.0) as usize
-    }
-
-    pub(crate) fn diff_rows(&self) -> usize {
-        ((self.body[3] - 24.0) / DIFF_LINE).floor().max(0.0) as usize
-    }
-}
-
-pub(super) fn right_layout(rect: Rect, mode: RightMode, wanted: usize) -> RightLayout {
-    let [x, y, w, h] = rect;
-    let pad = 8.0;
-    let inner = (w - 2.0 * pad).max(0.0);
-    let tab_w = 74.0_f32.min(inner * 0.4);
-    let tabs = [
-        ([x + pad, y + 8.0, tab_w, 26.0], RightMode::Changes),
-        (
-            [x + pad + tab_w + 4.0, y + 8.0, tab_w, 26.0],
-            RightMode::Files,
-        ),
-    ];
-    let close = [x + w - pad - 24.0, y + 8.0, 24.0, 26.0];
-    let title = [x + pad, y + 40.0, inner, 20.0];
-    let area_top = y + 64.0;
-    let area_h = (h - 64.0 - 8.0).max(0.0);
-    let (list_h, body_h) = match mode {
-        RightMode::Files => (area_h, 0.0),
-        RightMode::Changes => {
-            let most = ((area_h * 0.38) / LIST_ROW).floor().max(2.0);
-            let rows = (wanted as f32).clamp(2.0, most);
-            let list = (rows * LIST_ROW).min(area_h);
-            (list, (area_h - list - 6.0).max(0.0))
-        }
-    };
-    RightLayout {
-        tabs,
-        close,
-        title,
-        list: [x + pad, area_top, inner, list_h],
-        body: [x + pad, area_top + list_h + 6.0, inner, body_h],
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RightHit {
-    Tab(RightMode),
-    Close,
-    /// Row `n` of the visible list (not yet offset by scrolling).
-    Row(usize),
-    Body,
-}
-
-pub(super) fn right_hit(layout: &RightLayout, point: Point) -> Option<RightHit> {
-    if let Some((_, mode)) = layout.tabs.iter().find(|(r, _)| contains(*r, point)) {
-        return Some(RightHit::Tab(*mode));
-    }
-    if contains(layout.close, point) {
-        return Some(RightHit::Close);
-    }
-    if contains(layout.list, point) {
-        let row = ((point[1] - layout.list[1]) / LIST_ROW) as usize;
-        return Some(RightHit::Row(row));
-    }
-    contains(layout.body, point).then_some(RightHit::Body)
-}
-
 // ------------------------------------------------------------------ state
 
 /// Which panel has the keyboard (only while the person put it there).
@@ -795,6 +726,8 @@ pub(super) struct PanelsState {
     pub tab_disclosure: std::collections::HashMap<String, bool>,
     pub workspace_menu: Option<SidebarMenu>,
     pub pref: RightPref,
+    /// The right panel's wanted width in points (`ui.right_panel_width`).
+    pub right_width: f32,
     pub mode: RightMode,
     pub rows: Vec<PaneRow>,
     pane_indices: std::collections::HashMap<String, usize>,
@@ -805,6 +738,11 @@ pub(super) struct PanelsState {
     pub workspace_names: std::collections::HashMap<String, String>,
     pub navigator: Vec<NavigatorRow>,
     pub activity: Activity,
+    /// The agents of `agent.list` as Activity rows (the right panel's Activity segment).
+    pub act_agents: Vec<ActRow>,
+    /// First item of the Activity list shown, and the selected row (agents, then background).
+    pub act_first: usize,
+    pub act_sel: usize,
     /// Live state of the agent on each pane (the activity list lags behind it).
     pub live: std::collections::HashMap<String, String>,
     /// Why the live agent on a pane waits, when Core said.
@@ -844,7 +782,8 @@ impl PanelsState {
             sidebar_metrics: SidebarMetrics::default(),
             tab_disclosure: Default::default(),
             workspace_menu: None,
-            pref: RightPref::Auto,
+            pref: RightPref::Hidden,
+            right_width: 310.0,
             mode: RightMode::Changes,
             rows: Vec::new(),
             pane_indices: Default::default(),
@@ -853,6 +792,9 @@ impl PanelsState {
             workspace_names: Default::default(),
             navigator: Vec::new(),
             activity: Activity::default(),
+            act_agents: Vec::new(),
+            act_first: 0,
+            act_sel: 0,
             live: Default::default(),
             live_wait: Default::default(),
             seen_pane: None,
@@ -976,6 +918,7 @@ impl PanelsState {
         match self.mode {
             RightMode::Changes => self.changes.files.len(),
             RightMode::Files => self.files.row_count(),
+            RightMode::Activity => self.act_agents.len() + self.activity.background.len(),
         }
     }
 
@@ -1072,6 +1015,25 @@ pub(super) fn accessible_panels(state: &PanelsState, right: bool) -> Vec<Accessi
                 }));
                 ("Files", rows)
             }
+            RightMode::Activity => (
+                "Activity",
+                state
+                    .act_rows()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, row)| {
+                        let status = row
+                            .chip
+                            .as_ref()
+                            .map_or(String::new(), |c| format!(", {}", c.0));
+                        (
+                            A11Y_RIGHT + 1 + i as u64,
+                            format!("{}{status}, {}", row.name, row.sub),
+                            i == state.act_sel,
+                        )
+                    })
+                    .collect(),
+            ),
         };
         out.push(AccessiblePanel {
             id: A11Y_RIGHT,

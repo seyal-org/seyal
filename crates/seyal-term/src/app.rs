@@ -217,10 +217,7 @@ use self::overlays::*;
 #[cfg(test)]
 use self::palette::palette_window;
 use self::palette::{action_matches, rank_actions};
-use self::popover::{
-    SessionTarget, draw_activity_sidebar, draw_overlay, filtered_session_tabs,
-    session_switcher_hits,
-};
+use self::popover::{SessionTarget, draw_overlay, filtered_session_tabs, session_switcher_hits};
 #[cfg(test)]
 use self::requests::approval_key_enabled;
 use self::requests::{answer_enabled, approval_answer, shown_at_after_refresh};
@@ -308,7 +305,6 @@ enum Overlay {
     Keymap,
     Search,
     Hints,
-    Work,
     Sessions,
     Find,
     /// The confirmation card for a destructive action (`App::confirm`).
@@ -465,6 +461,8 @@ struct App {
     pane_drag_moved: bool,
     resize_drag: Option<DividerDrag>,
     sidebar_drag: Option<panel_ctl::SidebarDrag>,
+    right_drag: Option<panel_ctl::RightDrag>,
+    last_right_edge_click: Option<Instant>,
     resize_preview: Option<(DividerAxis, f32)>,
     last_divider_click: Option<(String, Instant)>,
     /// When the sidebar edge was last pressed, for the double-click that resets its width.
@@ -612,9 +610,6 @@ struct App {
     pending_key_sequence: Option<(String, Instant)>,
     search_results: Vec<Value>,
     hint_results: Vec<Value>,
-    work_page: usize,
-    work_rows: Vec<String>,
-    work_title: String,
     selected: usize,
     result: Option<(String, Instant)>,
     animations: bool,
@@ -755,6 +750,8 @@ impl App {
             pane_drag_moved: false,
             resize_drag: None,
             sidebar_drag: None,
+            right_drag: None,
+            last_right_edge_click: None,
             resize_preview: None,
             last_divider_click: None,
             last_sidebar_edge_click: None,
@@ -866,9 +863,6 @@ impl App {
             pending_key_sequence: None,
             search_results: vec![],
             hint_results: vec![],
-            work_page: 0,
-            work_rows: vec![],
-            work_title: String::new(),
             selected: 0,
             result: None,
             animations: true,
@@ -1379,6 +1373,7 @@ impl App {
         self.panels.live.clear();
         self.panels.live_wait.clear();
         self.handovers = handovers;
+        self.panels.act_agents = panels::act_agents(&agents);
         self.agents = agents;
         for agent in self.agents.as_array().into_iter().flatten() {
             if let Some(pane) = agent["pane"].as_str() {
@@ -1425,15 +1420,10 @@ impl App {
     }
 
     fn geometry(&self) -> Geometry {
-        Geometry::new(
-            self.viewport_size,
-            self.scale,
-            self.cell,
-            self.overlay == Overlay::Work,
-        )
-        .with_appearance(self.appearance)
-        .with_window_inset(self.window_inset())
-        .with_panels(self.panel_plan())
+        Geometry::new(self.viewport_size, self.scale, self.cell)
+            .with_appearance(self.appearance)
+            .with_window_inset(self.window_inset())
+            .with_panels(self.panel_plan())
     }
 
     /// The grid's side margin: only where the system rounds the window, and not in full screen.

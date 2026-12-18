@@ -18,7 +18,7 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 | Jump to the agent that wants you | ⌘J | Ctrl+Shift+J |
 | Action palette | ⌘⇧P | Ctrl+Shift+P |
 | Toggle the pane sidebar | ⌘\ | Ctrl+Shift+\ |
-| Right panel: changed files and diff / folder | ⌘⇧G / ⌘⇧O | Ctrl+Shift+G / Ctrl+Shift+O |
+| Right panel: changed files and diff / folder / activity | ⌘⇧G / ⌘⇧O / ⌘⌥0 | Ctrl+Shift+G / Ctrl+Shift+O / Ctrl+Alt+0 |
 | Full screen | ⌃⌘F | F11 (F11 also on macOS) |
 | Font larger / smaller / reset | ⌘= / ⌘- / ⌘0 | Ctrl+Shift+= / - / 0 |
 | Copy / paste | ⌘C / ⌘V | Ctrl+Shift+C / V |
@@ -29,7 +29,7 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 | Reopen the last closed pane | ⌘⇧T (also ⌘P) | Ctrl+Shift+Z |
 | Broadcast typing to every pane of the tab | ⌘⌥I | palette: `tab.broadcast` |
 | Workspace quick slot 1–9 | ⌘⌥1–⌘⌥9 | Ctrl+Alt+1–9 |
-| Background activity, changes and review pages (the activity sidebar) | ⌘⌥0 | Ctrl+Alt+0 |
+| Right panel, Activity segment (agents and background work) | ⌘⌥0 | Ctrl+Alt+0 |
 | Line start / end (to the program) | ⌘← / ⌘→ | Home / End |
 | Delete to line start | ⌘⌫ | Ctrl+U (program's own) |
 | Word left / right | ⌥← / ⌥→ | Ctrl+← / Ctrl+→ |
@@ -110,7 +110,7 @@ workspace" (leader+`,`), so the window is not bound to it.
 - `term.focus_follows_pointer` optionally focuses the pane under the pointer; it is suspended during overlays and drag selection.
 - Pane leader + `/`: search pane titles, tabs, workspaces, sessions and agents; pane results show their tab/workspace and Enter restores the matching workspace/tab and focuses that pane.
 - Mouse selection uses one click for a cell, two for a word and three for a line; hold `Shift` while clicking to extend the current selection. With visible panes selected for multifocus, leader+`Y` enters copy mode for those panes; `Y` copies their selections in pane order.
-- Background activity (⌘⌥0 / Ctrl+Alt+0): open background activity, observed changes and review diff pages. Left/right switches pages; Enter opens the diff from the changes page. The review page reports observed diff content and does not record a decision.
+- Right panel, Activity (⌘⌥0 / Ctrl+Alt+0): the agents and background work, with a status chip and subtitle each. Up/Down select, Enter or a click jumps to the pane, Esc gives the keyboard back; the same key closes it.
 - Agent-backed panes show the agent name, state and state source in the pane header. New blocked/done transitions use a system notification only while the window is unfocused; focused windows do not receive system notifications.
 - Every pane header has Split Right, Split Down, Zoom Pane or Restore Pane, and Close Pane. Hover over a button for its shortcut. Double-click the header to toggle zoom and return the pane to its previous tile.
 - Drag a tiled pane by its top border: the center target preview swaps panes; edge previews retile the existing pane beside the target without restarting either session.

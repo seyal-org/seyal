@@ -31,9 +31,9 @@ pub(crate) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "panel.toggle",
-        description: "Show or hide a panel of the window: the pane sidebar, the right panel, or its changes or files view (on omitted flips it)",
+        description: "Show or hide a panel of the window: the pane sidebar, the right panel, or its changes, files or activity view (on omitted flips it)",
         scope: "control",
-        params: "{panel:sidebar|right|changes|files, on?}",
+        params: "{panel:sidebar|right|changes|files|activity, on?}",
     },
     ActionSpec {
         name: "diff.view",
@@ -374,10 +374,11 @@ impl Runtime {
             "right" => ("ui.right_panel", None, "auto"),
             "changes" => ("ui.right_panel", Some("changes"), "changes"),
             "files" => ("ui.right_panel", Some("files"), "files"),
+            "activity" => ("ui.right_panel", Some("activity"), "activity"),
             _ => {
                 return Err(err(
                     "invalid_params",
-                    "panel must be sidebar, right, changes or files",
+                    "panel must be sidebar, right, changes, files or activity",
                 ));
             }
         };

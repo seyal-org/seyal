@@ -295,7 +295,7 @@ impl ApplicationHandler<UserEvent> for App {
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
-                        && matches!(self.overlay, Overlay::None | Overlay::Work) =>
+                        && self.overlay == Overlay::None =>
                 {
                     if request.target_node == accessibility::A11Y_NEW_TAB
                         && self.geometry().left_panel.is_some()
@@ -585,7 +585,8 @@ impl ApplicationHandler<UserEvent> for App {
             WindowEvent::CursorLeft { .. }
                 if self.pane_drag.is_none()
                     && self.resize_drag.is_none()
-                    && self.sidebar_drag.is_none() =>
+                    && self.sidebar_drag.is_none()
+                    && self.right_drag.is_none() =>
             {
                 self.move_pointer((-1.0, -1.0));
             }
@@ -624,6 +625,7 @@ impl ApplicationHandler<UserEvent> for App {
                     self.take_over_sizing();
                 } else {
                     self.end_sidebar_drag(false);
+                    self.end_right_drag(false);
                 }
                 self.publish_window_state();
                 self.cursor_visible = true;

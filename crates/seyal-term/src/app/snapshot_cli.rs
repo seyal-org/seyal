@@ -539,8 +539,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.refresh_layout();
                 app.force_dirty = true;
             } else if key.eq_ignore_ascii_case("Activity") {
-                app.refresh_work_page();
-                app.set_overlay(Overlay::Work);
+                app.set_panel("activity", true, false);
             } else if key == "CloseWindow" {
                 app.request_quit(quit::Verb::Close);
             } else if key.eq_ignore_ascii_case("Cmd+Q") {

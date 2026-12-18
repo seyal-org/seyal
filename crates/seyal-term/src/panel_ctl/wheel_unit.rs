@@ -2,7 +2,7 @@
 
 use super::super::{
     App,
-    panels::{DIFF_LINE, LIST_ROW, right_layout},
+    panels::{ACT_ROW, DIFF_LINE, LIST_ROW, RightMode, right_layout},
     scene::contains,
 };
 
@@ -36,6 +36,8 @@ impl App {
             let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
             return if contains(layout.body, point) {
                 DIFF_LINE
+            } else if layout.mode == RightMode::Activity {
+                ACT_ROW
             } else {
                 LIST_ROW
             };

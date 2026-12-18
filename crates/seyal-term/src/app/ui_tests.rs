@@ -26,22 +26,6 @@ fn agent_notifications_only_fire_for_new_blocked_or_done_states_when_unfocused()
 }
 
 #[test]
-fn work_popover_labels_managed_jobs_and_observed_changes() {
-    assert_eq!(
-        work_inbox_line(&json!({"group":"blocked","kind":"agent","title":"review"})),
-        "Inbox blocked · review [agent]"
-    );
-    assert_eq!(
-        work_job_line(&json!({"job":"j1","state":"failed","exit":2})),
-        "Managed job failed · j1 · exit 2"
-    );
-    assert_eq!(
-        work_change_line(&json!(["src/main.rs", "M"])),
-        "M src/main.rs"
-    );
-}
-
-#[test]
 fn multifocus_copy_targets_only_selected_visible_panes() {
     let views = vec![
         PaneView {
@@ -339,7 +323,6 @@ fn logical_hit_testing_matches_padded_card_at_two_scales() {
             ((1080.0 * scale) as u32, (675.0 * scale) as u32),
             scale,
             cell,
-            false,
         );
         let pane = geometry.pane(rect);
         let header_y = scene::GRID_TOP + 16.0;
@@ -364,7 +347,7 @@ fn logical_hit_testing_matches_padded_card_at_two_scales() {
 
 #[test]
 fn divider_hit_testing_detects_vertical_and_horizontal_seams() {
-    let geometry = Geometry::new((1080, 675), 1.0, (8.0, 18.0), false);
+    let geometry = Geometry::new((1080, 675), 1.0, (8.0, 18.0));
     let mut views = vec![
         PaneView {
             pane: "one".into(),
@@ -1045,9 +1028,9 @@ fn pane_context_menu_renames_the_clicked_pane_without_switching_workspaces() {
         matches!(&app.panels.navigator[*index], panels::NavigatorRow::Pane(p) if p.id == target)
     }).unwrap();
     app.pointer = (f64::from(rect[0] + 4.0), f64::from(rect[1] + 4.0));
-    app.set_overlay(Overlay::Work);
+    app.set_overlay(Overlay::Keymap);
     app.open_workspace_row_menu();
-    assert!(app.overlay == Overlay::Work);
+    assert!(app.overlay == Overlay::Keymap);
     app.animations = false;
     app.set_overlay(Overlay::None);
     app.open_workspace_row_menu();
@@ -1387,35 +1370,6 @@ fn dismissed_requests_do_not_hide_the_pages_behind_them() {
         .eligible_request()
         .expect("a request behind the dismissed page");
     assert!(!first_page.contains(&next["id"].as_str().unwrap().to_string()));
-}
-
-/// The work overlay asks for the 30 inbox rows it shows; with a full store the unpaged call would
-/// be `too_large` and the overlay would claim there is nothing.
-#[test]
-fn the_work_overlay_shows_its_rows_with_a_full_task_store() {
-    let rt = Runtime::new();
-    for i in 0..4096 {
-        let t = rt
-            .call(
-                "task.create",
-                json!({"title": format!("t{i}"), "prompt": "p".repeat(200)}),
-            )
-            .unwrap();
-        rt.call(
-            "task.block",
-            json!({"id": t["id"], "reason": "waiting", "actor": "me"}),
-        )
-        .unwrap();
-    }
-    let mut app = App::with_runtime(None, rt);
-    app.work_page = 0;
-    app.refresh_work_page();
-    let inbox = app
-        .work_rows
-        .iter()
-        .filter(|r| !r.contains("No recent inbox"))
-        .count();
-    assert_eq!(inbox, 30, "{:?}", app.work_rows);
 }
 
 /// The local backend answers like the socket: an oversized reply is the typed `too_large` (the

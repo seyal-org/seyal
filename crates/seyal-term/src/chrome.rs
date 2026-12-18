@@ -863,7 +863,7 @@ pub(super) fn controls_visible(app: &App, view: &PaneView, card: Rect) -> bool {
         return true;
     }
     let pane = app.geometry().pane(view.rect);
-    matches!(app.overlay, Overlay::None | Overlay::Work)
+    app.overlay == Overlay::None
         && contains(card, app.pane_pointer(view, &pane, app.logical_pointer()))
 }
 
@@ -980,7 +980,7 @@ pub(super) fn header(
         if !show_controls {
             continue;
         }
-        if matches!(app.overlay, Overlay::None | Overlay::Work) && contains(rect, pointer) {
+        if app.overlay == Overlay::None && contains(rect, pointer) {
             shape(
                 scene,
                 rect,
@@ -1394,7 +1394,7 @@ mod tests {
     #[test]
     fn header_controls_fit_normal_and_narrow_tiles_at_full_size() {
         for width in [480, 112, 88, 66, 44] {
-            let geometry = Geometry::new((width, 400), 1.0, (8.0, 16.0), false);
+            let geometry = Geometry::new((width, 400), 1.0, (8.0, 16.0));
             let [x, y, w, h] = geometry.pane([0.0, 0.0, 1.0, 1.0]).header;
             let buttons = header_buttons([x, y, w, h]).collect::<Vec<_>>();
             assert_eq!(buttons.len(), 4);
@@ -1414,7 +1414,7 @@ mod tests {
     fn header_density_changes_content_height_without_moving_the_controls() {
         // 460 pt leaves an even grid height under the title bar and the 6 pt bottom margin, so a
         // half-height pane lands on a whole point.
-        let geometry = Geometry::new((733, 460), 1.0, (8.0, 16.0), false);
+        let geometry = Geometry::new((733, 460), 1.0, (8.0, 16.0));
         let mut appearance = super::super::appearance::Appearance::default();
         let mut buttons = None;
         let mut header_heights = Vec::new();

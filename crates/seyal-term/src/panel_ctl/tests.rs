@@ -61,6 +61,12 @@ fn app_in(dir: &std::path::Path) -> App {
 fn panels_shrink_the_grid_show_changes_and_browse_without_running_anything() {
     let dir = repo("grid");
     let mut app = app_in(&dir);
+    // The panel is closed by default; this walk-through is about `auto`.
+    app.call(
+        "settings.set",
+        json!({"key":"ui.right_panel","value":"auto"}),
+    );
+    app.read_panel_settings();
     let row = app
         .panels
         .focused_row()

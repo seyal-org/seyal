@@ -294,7 +294,7 @@ fn the_find_bar_shows_a_search_and_its_status() {
 }
 
 #[test]
-fn the_work_overlay_and_the_bell_compose_without_losing_the_terminal() {
+fn the_activity_panel_and_the_bell_compose_without_losing_the_terminal() {
     let sock = serve_for_window_tests(Runtime::new());
     let mut app = window_on(&sock);
     let session = app.views[0].session.clone();
@@ -305,18 +305,19 @@ fn the_work_overlay_and_the_bell_compose_without_losing_the_terminal() {
         )
         .unwrap();
     render_until(&mut app, "still-42");
-    app.set_overlay(Overlay::Work);
-    app.work_page = 0;
-    app.refresh_work_page();
+    app.set_panel("activity", true, false);
     framed(&mut app);
-    assert!(app.overlay == Overlay::Work);
+    assert!(app.overlay == Overlay::None);
     let work = chrome_text(&app);
-    assert!(!work.is_empty(), "the work overlay drew no text");
+    assert!(!work.is_empty(), "the activity panel drew no text");
     app.open_bell();
     framed(&mut app);
     assert!(app.overlay == Overlay::Bell);
     let bell = chrome_text(&app);
-    assert_ne!(work, bell, "the bell drew the same text as the work page");
+    assert_ne!(
+        work, bell,
+        "the bell drew the same text as the activity panel"
+    );
     app.overlay = Overlay::None;
     app.popover_transition = None;
     render_until(&mut app, "still-42");

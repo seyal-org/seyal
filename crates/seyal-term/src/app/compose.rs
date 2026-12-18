@@ -445,9 +445,6 @@ impl App {
                 find.case_sensitive,
             );
         }
-        if let Some(sidebar) = geometry.sidebar {
-            draw_activity_sidebar(self, &mut chrome, sidebar, &self.agents);
-        }
         let pointer = self.logical_pointer();
         if let Some(rect) = geometry.left_panel {
             panels::draw_sidebar(
@@ -497,7 +494,7 @@ impl App {
         }
         popover::draw_pane_close(self, &mut chrome, &geometry);
         panels::draw_popups(&mut chrome, &self.popup_layout(), colors);
-        if !matches!(self.overlay, Overlay::None | Overlay::Work) {
+        if self.overlay != Overlay::None {
             s.cursor = None;
             draw_overlay(self, &mut chrome, logical_width, logical_height);
         } else if self.pane_drag.is_none()

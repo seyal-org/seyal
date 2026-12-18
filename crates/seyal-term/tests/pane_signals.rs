@@ -102,6 +102,8 @@ fn agents(signals: &str) -> Vec<Value> {
     vec![
         json!({"action":"settings.set","params":{"key":"ui.pane_signals","value":signals}}),
         json!({"action":"settings.set","params":{"key":"ui.appearance","value":"dark"}}),
+        // The fixture's geometry is the one with the right panel shown (it was the default).
+        json!({"action":"settings.set","params":{"key":"ui.right_panel","value":"auto"}}),
         start("deploy", "printf 'ask\\n'; sleep 60", false),
         report("deploy", "blocked"),
         start("editor", "printf 'edit\\n'; sleep 60", true),

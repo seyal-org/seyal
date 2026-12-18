@@ -62,7 +62,8 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.sidebar_width` | `41` | Width of the expanded sidebar. **Not in release 2026.12.16**: the default is 41 here and 32 in the release. |
 | `ui.sidebar_padding` | `14` | Space at the sides of the sidebar rows. |
 | `ui.sidebar_spacing` | `2` | Space between sidebar rows. |
-| `ui.right_panel` | `"auto"` | Changed files and diff, or the folder, for the focused pane. Auto shows it while the pane has an agent or its repository has changes. |
+| `ui.right_panel` | `"hidden"` | Changed files and diff, the folder, or agent and background activity, for the focused pane. Closed until you open it; Auto shows it while the pane has an agent or its repository has changes. **Not in release 2026.12.16**: the default there is `auto` and there is no Activity view. |
+| `ui.right_panel_width` | `310` | Width of the right panel in points. Drag its left edge to change it. **Not in release 2026.12.16.** |
 | `ui.show_pane_header` | `true` | Show each pane's header and its controls. |
 | `ui.show_pane_cwd` | `true` | Show the working directory in pane details. |
 | `ui.show_process` | `true` | Show the name of the program running in a pane. |

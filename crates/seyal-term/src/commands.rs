@@ -281,12 +281,7 @@ impl App {
             Command::ToggleSidebar => self.toggle_panel("sidebar"),
             Command::ToggleChanges => self.toggle_panel("changes"),
             Command::ToggleFiles => self.toggle_panel("files"),
-            Command::Activity => {
-                self.work_page = 0;
-                self.selected = 0;
-                self.refresh_work_page();
-                self.set_overlay(Overlay::Work);
-            }
+            Command::Activity => self.toggle_panel("activity"),
             Command::ToggleFullscreen => {
                 if let Some(window) = &self.window {
                     let next = window

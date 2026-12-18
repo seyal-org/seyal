@@ -41,8 +41,10 @@ version = 1
 # sidebar = "expanded"
 # Where the active workspace's tabs are listed: in the sidebar, or as tabs in the title bar. They are in the title bar whenever the sidebar is hidden or does not fit (one of sidebar, titlebar)
 # tabs = "sidebar"
-# The panel on the right: the focused pane's changed files and diff, or its folder; auto shows it while the pane has an agent or its repository has changes (one of auto, changes, files, hidden)
-# right_panel = "auto"
+# The panel on the right: the focused pane's changed files and diff, its folder, or the agents and background work; hidden until opened, and auto shows it while the pane has an agent or its repository has changes (one of auto, changes, files, activity, hidden)
+# right_panel = "hidden"
+# Right panel width in points; drag its left edge to change it, double-click the edge to return to this default (whole number 240 to 640)
+# right_panel_width = 310
 # Sidebar width in cells when expanded; dragging it narrower than the rail threshold switches to the rail (whole number 12 to 80)
 # sidebar_width = 41
 # Whether the sidebar lists the active tab's panes under it (panes), or only the tabs (tabs or workspaces) (one of workspaces, tabs, panes)

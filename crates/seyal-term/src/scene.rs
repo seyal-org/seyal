@@ -28,6 +28,8 @@ pub(super) fn pane_control_columns(width: f32) -> usize {
     }
 }
 const PANEL_GAP: f32 = 8.0;
+/// The space between the pane cards and the right panel card.
+const RIGHT_PANEL_GAP: f32 = 10.0;
 
 pub(super) fn contains([x, y, w, h]: Rect, [px, py]: Point) -> bool {
     px >= x && px < x + w && py >= y && py < y + h
@@ -37,7 +39,6 @@ pub(super) fn contains([x, y, w, h]: Rect, [px, py]: Point) -> bool {
 pub(super) struct Geometry {
     pub viewport: Rect,
     pub workspace: Rect,
-    pub sidebar: Option<Rect>,
     /// The sidebar on the left and the changes/files panel on the right.
     pub left_panel: Option<Rect>,
     pub right_panel: Option<Rect>,
@@ -58,26 +59,15 @@ pub(super) struct PaneGeometry {
 }
 
 impl Geometry {
-    pub(crate) fn new(size: (u32, u32), scale: f32, cell: (f32, f32), activity: bool) -> Self {
+    pub(crate) fn new(size: (u32, u32), scale: f32, cell: (f32, f32)) -> Self {
         let width = size.0 as f32 / scale;
         let height = size.1 as f32 / scale;
         let viewport = [0.0, 0.0, width, height];
-        let area_height = (height - TITLE_HEIGHT).max(0.0);
         let grid_top = GRID_TOP.min(height);
         let grid_height = (height - BOTTOM_MARGIN - grid_top).max(0.0);
-        let sidebar = activity.then(|| {
-            let w = if width >= 300.0 {
-                (width * 0.30).clamp(150.0, 266.0)
-            } else {
-                (width - 2.0 * PANEL_GAP).max(0.0)
-            };
-            [width - w - PANEL_GAP, TITLE_HEIGHT, w, area_height]
-        });
-        let workspace_right = sidebar.map_or(width, |r| r[0]);
         Self {
             viewport,
-            workspace: [0.0, grid_top, workspace_right.max(0.0), grid_height],
-            sidebar,
+            workspace: [0.0, grid_top, width.max(0.0), grid_height],
             left_panel: None,
             right_panel: None,
             scale,
@@ -99,22 +89,24 @@ impl Geometry {
         self
     }
 
-    /// Gives the panels their width and shrinks the pane grid to what is left. The activity
-    /// sidebar, when open, takes the right side instead of the right panel.
+    /// Gives the panels their width and shrinks the pane grid to what is left. The right panel is
+    /// a card [`RIGHT_PANEL_GAP`] points from the panes (their own half gap included).
     pub(crate) fn with_panels(mut self, plan: PanelPlan) -> Self {
         let [_, top, _, height] = self.workspace;
         let width = self.viewport[2];
         let inset = self.window_inset;
         let mut left = inset;
-        let mut right = self.sidebar.map_or(width - inset, |r| r[0]);
+        let mut right = width - inset;
         if plan.left > 0.0 {
             let sidebar_top = TITLE_HEIGHT.min(self.viewport[3]);
             self.left_panel = Some([0.0, sidebar_top, plan.left, self.viewport[3] - sidebar_top]);
             left = plan.left;
         }
-        if plan.right > 0.0 && self.sidebar.is_none() {
-            right = width - plan.right - PANEL_GAP;
-            self.right_panel = Some([right, top, plan.right, height]);
+        if plan.right > 0.0 {
+            let panel_x = width - plan.right - PANEL_GAP;
+            let half_gap = self.appearance.metrics.pane_gap * 0.5;
+            right = panel_x - (RIGHT_PANEL_GAP - half_gap).max(0.0);
+            self.right_panel = Some([panel_x, top, plan.right, height]);
         }
         self.workspace = [left, top, (right - left).max(0.0), height];
         self
@@ -126,7 +118,7 @@ impl Geometry {
         let top = self.workspace[1] + self.workspace[3];
         let [x, _, w, _] = self.workspace;
         let left = if self.left_panel.is_some() { x } else { 0.0 };
-        let right = if self.sidebar.is_some() || self.right_panel.is_some() {
+        let right = if self.right_panel.is_some() {
             x + w
         } else {
             self.viewport[2]
@@ -294,23 +286,17 @@ mod tests {
                 right: 0.0,
             },
         ];
-        for (activity, plan) in [false, true]
-            .into_iter()
-            .flat_map(|a| panels.map(|p| (a, p)))
-        {
-            let geometry = Geometry::new(size, 2.0, cell, activity)
+        for plan in panels {
+            let geometry = Geometry::new(size, 2.0, cell)
                 .with_window_inset(inset)
                 .with_panels(plan);
             let [x, y, w, h] = geometry.workspace;
             let from_bottom = height - (y + h);
             assert!(from_bottom >= BOTTOM_MARGIN - 0.01);
-            let sides = [
-                (plan.left == 0.0, x),
-                (plan.right == 0.0 && !activity, width - (x + w)),
-            ];
+            let sides = [(plan.left == 0.0, x), (plan.right == 0.0, width - (x + w))];
             for (flush, edge) in sides {
                 if flush {
-                    assert!((edge - inset).abs() < 0.01, "{plan:?} {activity}: {edge}");
+                    assert!((edge - inset).abs() < 0.01, "{plan:?}: {edge}");
                     assert!(edge >= curve(from_bottom), "corner of the card is clipped");
                 }
             }
@@ -330,13 +316,13 @@ mod tests {
             assert!(margin[0] <= x && margin[0] + margin[2] >= x + w);
         }
         // No inset (off, full screen or another platform): flush as before.
-        let flush = Geometry::new(size, 2.0, cell, false)
+        let flush = Geometry::new(size, 2.0, cell)
             .with_window_inset(0.0)
             .with_panels(PanelPlan::default());
         assert_eq!(flush.workspace[0], 0.0);
         assert_eq!(flush.workspace[2], width);
         // Hit testing and the pane share one rectangle.
-        let geometry = Geometry::new(size, 2.0, cell, false)
+        let geometry = Geometry::new(size, 2.0, cell)
             .with_window_inset(inset)
             .with_panels(PanelPlan::default());
         let [x, y, w, h] = geometry.workspace;
@@ -348,7 +334,7 @@ mod tests {
     #[test]
     fn the_terminal_is_inset_18_at_the_sides_and_14_at_the_bottom_under_a_42_point_header() {
         // One-point cells at scale 1, so the content rectangle is exact.
-        let geometry = Geometry::new((1000, 800), 1.0, (1.0, 1.0), false);
+        let geometry = Geometry::new((1000, 800), 1.0, (1.0, 1.0));
         let pane = geometry.pane([0.0, 0.0, 1.0, 1.0]);
         let [cx, cy, cw, ch] = pane.card;
         assert_eq!(pane.header[3], 42.0);
@@ -366,7 +352,7 @@ mod tests {
     #[test]
     fn span_rect_is_the_inverse_of_terminal_cell() {
         for scale in [1.0, 2.0] {
-            let geometry = Geometry::new((1600, 1000), scale, (8.0 * scale, 16.0 * scale), false);
+            let geometry = Geometry::new((1600, 1000), scale, (8.0 * scale, 16.0 * scale));
             let pane = geometry.pane([0.0, 0.0, 1.0, 1.0]);
             let rect = geometry.span_rect(&pane, 5, 3, 4);
             let inside = [rect[0] + 1.0, rect[1] + 1.0];
