@@ -353,7 +353,8 @@ pub(super) fn menu_row(
     }
     let mut right = x + w - 12.0;
     if let Some(hint) = spec.hint {
-        let hint_w = text_width(hint, 12.0).min(w * 0.4);
+        // The width is an estimate and the key glyphs come from another face: leave slack.
+        let hint_w = (text_width(hint, 12.0) + 10.0).min(w * 0.4);
         hint_text(
             scene,
             [right - hint_w, y, hint_w, h],
@@ -368,7 +369,17 @@ pub(super) fn menu_row(
     let title_rect = if two_line {
         [left, y + 5.0, avail, 20.0]
     } else {
-        [left, y, title_w.max(1.0).min(avail), h]
+        // The width is an estimate: a title with nothing after it gets the room there is.
+        [
+            left,
+            y,
+            if spec.subtitle.is_some() {
+                title_w.max(1.0).min(avail)
+            } else {
+                avail
+            },
+            h,
+        ]
     };
     label(
         scene,
