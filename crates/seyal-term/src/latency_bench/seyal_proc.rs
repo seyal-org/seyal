@@ -78,8 +78,8 @@ pub(crate) fn sha256_file(path: &Path) -> std::io::Result<String> {
 
 /// The output-load program. Each line is a per-line digit (column 0), the line counter, then 100
 /// characters of a 36-letter cycle of distinct characters that starts one place later on every
-/// line: so on consecutive lines every column holds a different character, and as the text
-/// scrolls every column of the pane changes in every row. 100 characters fill any pane the window
+/// line: so on consecutive lines each of the 100 filler columns holds a different character, and
+/// as the text scrolls the leading digit and those 100 columns change on every line. 100 characters fill any pane the window
 /// offers (a longer line only wraps). Started by argv with an absolute path, from the base
 /// system: no shell, no interpolation, no other dependency.
 pub(crate) const FLOOD_PROGRAM: &str = "/usr/bin/awk";
@@ -100,14 +100,14 @@ pub(crate) fn pane_new_params() -> Value {
 /// The `parameters.output_load` record of a result.
 pub(crate) fn output_load_record(
     typing_size: (u64, u64),
-    flood_bounds: &crate::diff::Rect,
+    flood_block: &crate::diff::Rect,
     typing_area: &crate::diff::Rect,
 ) -> Value {
     let rect = |r: &crate::diff::Rect| serde_json::json!({"x": r.x, "y": r.y, "w": r.w, "h": r.h});
     serde_json::json!({
         "enabled": true, "program": FLOOD_PROGRAM, "args": [FLOOD_SCRIPT], "panes": 1,
         "typing_pane_cols": typing_size.0, "typing_pane_rows": typing_size.1,
-        "flood_changed_px": rect(flood_bounds), "typing_area_px": rect(typing_area),
+        "flood_block_px": rect(flood_block), "typing_area_px": rect(typing_area),
     })
 }
 

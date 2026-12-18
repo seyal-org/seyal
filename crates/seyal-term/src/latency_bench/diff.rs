@@ -99,6 +99,8 @@ pub(crate) fn typing_area(
     })
 }
 
+const MOVING_LOOK_NOTE: &str = "look at the window before the probe";
+
 /// A column counts as part of the moving output only when at least this percent of the window's
 /// height changed in it (an animated indicator or badge touches only a few pixels per column)...
 const DENSE_MIN_PCT_OF_HEIGHT: usize = 8;
@@ -118,6 +120,9 @@ pub(crate) struct Movement {
     pub(crate) columns: Vec<usize>,
     /// The bounding box of every changed pixel (the outermost one: sensitive to a single badge).
     pub(crate) hull: Option<Rect>,
+    /// Every pixel that changed in at least one pair (`width * height`, row by row; one frame's
+    /// worth, so bounded by the window size).
+    moved: Vec<bool>,
 }
 
 /// What changed between consecutive frames of `frames` (all the same size). `None` with fewer
@@ -170,6 +175,7 @@ pub(crate) fn movement(frames: &[Frame], threshold: u16) -> Option<Movement> {
         height,
         columns,
         hull,
+        moved: seen,
     })
 }
 
@@ -199,6 +205,47 @@ impl Movement {
             edge = x;
         }
         Some(edge)
+    }
+
+    /// How many pixels moved during the look inside `rect` (clipped to the frame), and the box
+    /// around them.
+    pub(crate) fn moved_in(&self, rect: &Rect) -> (usize, Option<Rect>) {
+        let (mut count, mut x0, mut y0, mut x1, mut y1) = (0, usize::MAX, usize::MAX, 0, 0);
+        for y in rect.y..(rect.y + rect.h).min(self.height) {
+            for x in rect.x..(rect.x + rect.w).min(self.width) {
+                if self.moved[y * self.width + x] {
+                    count += 1;
+                    (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+                }
+            }
+        }
+        let bounds = (count > 0).then(|| Rect {
+            x: x0,
+            y: y0,
+            w: x1 - x0 + 1,
+            h: y1 - y0 + 1,
+        });
+        (count, bounds)
+    }
+
+    /// The reason to refuse a learned glyph region (margin included) that holds any pixel that
+    /// moved during the look (something animated there would bias the trials), numbers only; `None`
+    /// when it is quiet.
+    pub(crate) fn region_unquiet(&self, region: &Rect) -> Option<String> {
+        match self.moved_in(region) {
+            (0, _) => None,
+            (count, bounds) => Some(format!(
+                "{count} pixel(s) moved during the {MOVING_LOOK_NOTE} inside the glyph region {}x{} at {},{} (they span {}); an animation there would bias the trials",
+                region.w,
+                region.h,
+                region.x,
+                region.y,
+                bounds.map_or("none".to_string(), |b| format!(
+                    "{}x{} at {},{}",
+                    b.w, b.h, b.x, b.y
+                ))
+            )),
+        }
     }
 
     /// Changed columns left of `x`, with how many there are and the highest per-column count:
@@ -955,5 +1002,104 @@ mod tests {
             },
         ];
         assert!(movement(&mixed, 48).is_none());
+    }
+
+    #[test]
+    fn an_indicator_pixel_inside_the_glyph_region_refuses_the_run() {
+        // Something animates at x 40..44, y 50..54 (every other frame) next to the flood.
+        let dot = |n: usize, x: usize, y: usize| {
+            n.is_multiple_of(2) && (40..44).contains(&x) && (50..54).contains(&y)
+        };
+        let m = movement_of(&series(|n, x, y| flood(n, x, y) || dot(n, x, y)));
+        assert_eq!(
+            m.dense_edge(),
+            Some(120),
+            "the indicator is too sparse to be the flood"
+        );
+        // A region on top of it is refused, with the count and where.
+        let on_it = Rect {
+            x: 30,
+            y: 40,
+            w: 20,
+            h: 20,
+        };
+        let why = m.region_unquiet(&on_it).expect("refused");
+        assert!(
+            why.contains("16 pixel(s)") && why.contains("4x4 at 40,50"),
+            "{why}"
+        );
+        // A region elsewhere in the typing area is accepted, and so is one that only touches
+        // the neighbourhood without covering a moving pixel.
+        assert!(
+            m.region_unquiet(&Rect {
+                x: 60,
+                y: 40,
+                w: 20,
+                h: 20
+            })
+            .is_none()
+        );
+        assert!(
+            m.region_unquiet(&Rect {
+                x: 44,
+                y: 54,
+                w: 10,
+                h: 10
+            })
+            .is_none()
+        );
+        // The flood's own pixels are not in the typing region, but the check would see them.
+        assert!(
+            m.region_unquiet(&Rect {
+                x: 110,
+                y: 0,
+                w: 20,
+                h: 20
+            })
+            .is_some()
+        );
+        assert_eq!(
+            m.moved_in(&Rect {
+                x: 0,
+                y: 0,
+                w: 5,
+                h: 5
+            }),
+            (0, None)
+        );
+    }
+
+    #[test]
+    fn the_busiest_column_bar_and_the_block_gap_decide_the_edge() {
+        // The block is columns 100..104 changing on every row; a second set of four columns at
+        // `x0` changes on the top `rows` rows only.
+        let with = |x0: usize, rows: usize| {
+            move |n: usize, x: usize, y: usize| {
+                n.is_multiple_of(2)
+                    && ((100..104).contains(&x) || ((x0..x0 + 4).contains(&x) && y < rows))
+            }
+        };
+        // 40% of the busiest column, close by (within width/8 = 25 px): part of the block.
+        assert_eq!(movement_of(&series(with(90, 40))).dense_edge(), Some(90));
+        // 20% is under the 30% bar: not part of it, however close.
+        assert_eq!(movement_of(&series(with(90, 20))).dense_edge(), Some(100));
+        // 40% but 40 px away (more than width/8): a different block.
+        assert_eq!(movement_of(&series(with(56, 40))).dense_edge(), Some(100));
+        // Exactly width/8 (25) apart stays one block; 26 does not.
+        let gap = |g: usize| {
+            move |n: usize, x: usize, _y: usize| n.is_multiple_of(2) && (x == 100 || x == 100 - g)
+        };
+        assert_eq!(movement_of(&series(gap(25))).dense_edge(), Some(75));
+        assert_eq!(movement_of(&series(gap(26))).dense_edge(), Some(100));
+    }
+
+    #[test]
+    fn a_dense_block_far_right_of_the_flood_gives_a_region_too_wide_for_three_cells() {
+        // A glyph box learned from the typing area's left edge up to the flood is far wider
+        // than three cells of a 40-column pane.
+        let area_w = 104;
+        assert!(!glyph_width_ok(100, area_w, 40, 3, 8));
+        assert!(glyph_width_ok(22, area_w, 40, 3, 8));
+        assert!(!glyph_width_ok(23, area_w, 40, 3, 8));
     }
 }

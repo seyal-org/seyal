@@ -36,6 +36,9 @@ const MAX_UNRESTORED: usize = 3;
 const MAX_CAPTURE_ERRORS: usize = 5;
 /// How long the output-load pane gets to show advancing output (at the start and at the end).
 const FLOOD_CONFIRM: Duration = Duration::from_secs(5);
+/// The dense block, the typing area, the typing pane's size, the diagnostic text and what moved.
+type OutputLoad = (Rect, Rect, (u64, u64), String, diff::Movement);
+
 /// How long the window is watched (at least `trial::MOVING_FRAMES` frames) to see where the output load moves pixels.
 const FLOOD_LOOK: Duration = Duration::from_millis(600);
 /// Pixels kept clear between the typing area and the output-load pane's moving pixels.
@@ -353,7 +356,7 @@ fn measure(
                     ))
                 })?;
             let size = bench.session_size(&session)?;
-            Some((moving, area, size, details))
+            Some((moving, area, size, details, movement))
         }
         None => None,
     };
@@ -364,13 +367,13 @@ fn measure(
         &mut |d| sleep(d),
         &SETTINGS,
         REGION_MARGIN,
-        output_load.as_ref().map(|(_, area, _, _)| area),
+        output_load.as_ref().map(|(_, area, ..)| area),
     )
     .map_err(|e| match &output_load {
-        Some((_, _, _, details)) => io::Error::other(format!("{e}; {details}")),
+        Some((_, _, _, details, _)) => io::Error::other(format!("{e}; {details}")),
         None => e,
     })?;
-    if let Some((_, area, (cols, _), details)) = &output_load
+    if let Some((_, area, (cols, _), details, _)) = &output_load
         && !diff::glyph_width_ok(region.w, area.w, *cols, MAX_GLYPH_CELLS, REGION_MARGIN)
     {
         return Err(io::Error::other(format!(
@@ -386,6 +389,13 @@ fn measure(
             area.x,
             area.y
         )));
+    }
+    // The second line of defence for the area: nothing that moved during the look may sit inside
+    // the region the trials will watch (the region already includes its margin).
+    if let Some((_, _, _, details, movement)) = &output_load
+        && let Some(why) = movement.region_unquiet(&region)
+    {
+        return Err(io::Error::other(format!("{why}; {details}")));
     }
 
     let gaps = plan::schedule(args.trials, args.seed)
@@ -509,7 +519,7 @@ fn parameters(
     sha256: &str,
     info: &capture::WindowInfo,
     region: Rect,
-    output_load: Option<&(Rect, Rect, (u64, u64), String)>,
+    output_load: Option<&OutputLoad>,
 ) -> Value {
     json!({
         "seyal_sha256": sha256, "seyal_commit": args.seyal_commit,
@@ -522,7 +532,7 @@ fn parameters(
         "capture": "ScreenCaptureKit desktopIndependentWindow, one stream per trial, BGRA",
         "cursor_blink": false,
         "output_load": match output_load {
-            Some((moving, area, size, _)) => seyal_proc::output_load_record(*size, moving, area),
+            Some((moving, area, size, ..)) => seyal_proc::output_load_record(*size, moving, area),
             None => json!({"enabled": false}),
         },
     })

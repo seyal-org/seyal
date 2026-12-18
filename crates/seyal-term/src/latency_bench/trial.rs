@@ -194,7 +194,7 @@ pub(crate) fn moving_bounds(
         }
         let views: Vec<_> = frames.iter().map(|f| f.view()).collect();
         diff::movement(&views, s.pixel_threshold).ok_or_else(|| {
-            io::Error::other("the captured frames differ in size; the window changed size")
+            io::Error::other("the captured frames cannot be compared (they differ in size, or a frame is unusable); the window may have changed size")
         })
     })();
     let stopped = capture.stop();
