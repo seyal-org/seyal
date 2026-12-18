@@ -125,6 +125,9 @@ Each component lists its states: default, hover, selected, keyboard focus, disab
 | `mid` | 300 ms | spring (slight overshoot) | lens slide, sidebar ↔ rail, panel open |
 | `pop` | 240 ms | spring | menu and popover entry (scale from 0.96 plus fade) |
 | `slow` | 450 ms | ease-out | toast progress, first-run reveals |
+| `swap` | 260 ms | ease-out | incoming cards after a tab or workspace switch (rise 5 pt plus fade) |
+
+The sidebar selection lens glides between rows (`mid`, spring), and the sidebar and right panel widths ease over `mid` while the panes beside them snap to the final layout (the panels are drawn at the eased width). Content cross-fade, hover-revealed controls, chevron rotation, press scale, `born`, `drop` and the attention pulse are not built yet.
 
 Rules:
 - Layout snaps immediately; the PTY resize uses the final rect. Only the lens and the ring interpolate toward the new rect, on their own layer, so text never animates.
