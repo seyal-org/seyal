@@ -601,7 +601,10 @@ impl Toolbar {
                 colors.bar
             };
             if active {
-                scene.shape(super::tokens::raised_shape(*rect, 11.0, colors.dark));
+                scene.shape(super::gpu::UiShape {
+                    lens: super::gpu::LensKind::Tabs,
+                    ..super::tokens::raised_shape(*rect, 11.0, colors.dark)
+                });
             } else if hot || drop {
                 shape(scene, *rect, 11.0, super::tokens::hover(colors.dark), NONE);
             }

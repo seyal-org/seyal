@@ -1,7 +1,7 @@
 //! Design tokens shared by every chrome surface (`docs/design/design-system.md` §2–§3): the
 //! elevation tiers and the raised fill. Colours per finish live in `appearance`.
 
-use super::gpu::{UiColor, UiShadow, UiShape};
+use super::gpu::{LensKind, UiColor, UiShadow, UiShape};
 
 /// How far a surface sits above the window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,6 +78,7 @@ pub(crate) const ON_LENS_MUTED: UiColor = [255, 255, 255, 217];
 /// inset top highlight and a soft accent glow. Rows on it use [`ON_LENS`] and [`ON_LENS_MUTED`].
 pub(crate) fn menu_lens_shape(rect: super::gpu::UiRect, radius: f32, accent: UiColor) -> UiShape {
     UiShape {
+        lens: LensKind::Menu,
         rect,
         fill: [accent[0], accent[1], accent[2], 255],
         highlight: [255, 255, 255, 77],

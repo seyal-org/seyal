@@ -57,6 +57,8 @@ pub(crate) const FAST: Duration = Duration::from_millis(160);
 pub(crate) const MID: Duration = Duration::from_millis(300);
 pub(crate) const POP: Duration = Duration::from_millis(240);
 /// The tab and workspace swap: the incoming cards rise and fade in (the design's `swap`).
+/// The menu, palette and dropdown lens follows the pointer in 150 ms (the design's `mlens`).
+pub(crate) const MENU_LENS: Duration = Duration::from_millis(150);
 pub(crate) const SWAP: Duration = Duration::from_millis(260);
 
 /// Progress of the swap started at `started`, on the ease-out curve: 0 at the start (fully

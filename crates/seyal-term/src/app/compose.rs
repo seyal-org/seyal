@@ -506,7 +506,6 @@ impl App {
         if let Some(rect) = right {
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
         }
-        self.sidebar_lens_settled = !self.sidebar_lens_moving(now);
         agent_ui::draw_cards(
             &mut chrome,
             geometry.workspace,
@@ -605,6 +604,15 @@ impl App {
                 &self.cell_transforms,
                 &cell_transforms,
             );
+            self.glide_lenses(&mut chrome, Instant::now());
+            let viewport = [
+                self.viewport_size.0 as f32 / self.scale,
+                self.viewport_size.1 as f32 / self.scale,
+            ];
+            self.popover_origin = chrome
+                .popover_origin(viewport)
+                .map_or([0.0; 2], |[x, y]| [x * self.scale, y * self.scale]);
+            self.sidebar_lens_settled = !self.sidebar_lens_moving(Instant::now());
             if let Some(g) = &mut self.gpu {
                 g.painter.set_underlay(&underlay, self.scale);
                 g.painter.set_ui(&chrome, self.scale);
@@ -932,6 +940,7 @@ impl App {
         let (popover_progress, popover_opening) = self.popover_progress(now);
         let clock = self.signal_clock();
         let swap_fade = self.entering_tab();
+        let popover_origin = self.popover_origin;
         let mut clipped = false;
         if let (Some(w), Some(g), Some(s)) = (&self.window, &mut self.gpu, &self.screen) {
             match g.draw_animated(
@@ -944,6 +953,7 @@ impl App {
                     popover_progress,
                     popover_opening,
                     swap_fade,
+                    popover_origin,
                     clock,
                 },
                 &mut self.profiler,
@@ -1107,9 +1117,40 @@ impl App {
             .any(|t| t.deadline(now).is_some())
     }
 
-    /// True while a panel width or the sidebar's selection lens is still gliding.
+    /// Glide every selection lens (title-bar tab, segment, menu row) from where it was drawn
+    /// last frame to where this frame's layout puts it. A lens not drawn last frame appears at
+    /// rest, and without motion every lens is at its target.
+    fn glide_lenses(&mut self, scene: &mut UiScene, now: Instant) {
+        let motion_ok = self.motion_allowed();
+        let mut previous = std::mem::take(&mut self.lens_glides);
+        let mut seen = HashMap::new();
+        let mut counts: HashMap<LensKind, usize> = HashMap::new();
+        scene.map_lenses(|kind, rect| {
+            let n = counts.entry(kind).or_default();
+            let key = (kind, *n);
+            *n += 1;
+            let mut tween = previous
+                .remove(&key)
+                .unwrap_or_else(|| motion::RectTween::rest(rect, now));
+            // The tab and segment lenses spring (`mid`); the menu lens follows the pointer quickly.
+            let (duration, curve) = match kind {
+                LensKind::Menu => (motion::MENU_LENS, motion::Curve::EASE_OUT),
+                _ => (motion::MID, motion::Curve::SPRING),
+            };
+            tween.retarget(rect, now, duration, curve, motion_ok);
+            let at = tween.at(now);
+            seen.insert(key, tween);
+            at
+        });
+        self.lens_glides = seen;
+    }
+
+    /// True while a panel width or a selection lens is still gliding.
     pub(super) fn sidebar_lens_moving(&self, now: Instant) -> bool {
-        self.panel_widths_moving(now)
+        self.lens_glides
+            .values()
+            .any(|tween| tween.deadline(now).is_some())
+            || self.panel_widths_moving(now)
             || self
                 .sidebar_lens
                 .as_ref()

@@ -9,8 +9,24 @@ pub(crate) type UiColor = [u8; 4];
 /// Logical pixel coordinates in x, y, width, height order.
 pub(crate) type UiRect = [f32; 4];
 
+/// Which selection lens a shape is, so the app can glide it from where it was drawn last frame
+/// (`App::glide_lenses`); layout itself always snaps.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub(crate) enum LensKind {
+    #[default]
+    None,
+    /// The raised lens behind the active title-bar tab.
+    Tabs,
+    /// The raised lens behind the selected segment of a segmented control.
+    Segment,
+    /// The accent lens under the selected menu, palette or dropdown row.
+    Menu,
+}
+
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct UiShape {
+    /// Set on a selection lens; see [`LensKind`].
+    pub lens: LensKind,
     pub rect: UiRect,
     pub fill: UiColor,
     pub border: UiColor,
@@ -159,6 +175,38 @@ impl Default for UiScene {
 }
 
 impl UiScene {
+    /// Replace the rect of every selection lens with what `f` returns for its kind and rect.
+    /// Only the rect changes, so the lens keeps its place in the draw order.
+    pub(crate) fn map_lenses(&mut self, mut f: impl FnMut(LensKind, UiRect) -> UiRect) {
+        for command in &mut self.commands {
+            if let Primitive::Shape(shape) = &mut command.primitive
+                && shape.lens != LensKind::None
+            {
+                shape.rect = f(shape.lens, shape.rect);
+            }
+        }
+    }
+
+    /// The top-left corner of the popover layer's surface, where it scales from while it opens
+    /// or closes: the union of its shapes, ignoring any that cover most of `viewport` (a scrim).
+    pub(crate) fn popover_origin(&self, viewport: [f32; 2]) -> Option<[f32; 2]> {
+        let mut origin: Option<[f32; 2]> = None;
+        for command in &self.commands {
+            let Primitive::Shape(shape) = &command.primitive else {
+                continue;
+            };
+            if command.layer != UiLayer::Popover
+                || shape.rect[2] > viewport[0] * 0.9
+                || shape.rect[3] > viewport[1] * 0.9
+            {
+                continue;
+            }
+            let [x, y] = [shape.rect[0], shape.rect[1]];
+            origin = Some(origin.map_or([x, y], |o| [o[0].min(x), o[1].min(y)]));
+        }
+        origin
+    }
+
     pub(crate) fn shape(&mut self, shape: UiShape) {
         self.push(Primitive::Shape(shape));
     }
@@ -945,7 +993,7 @@ impl UiRenderer {
 }
 
 const SHADER: &str = r#"
-struct View { size: vec4<f32>, timeline: vec4<f32> };
+struct View { size: vec4<f32>, timeline: vec4<f32>, popover: vec4<f32> };
 @group(0) @binding(0) var<uniform> view: View;
 @group(1) @binding(0) var coverage_atlas: texture_2d<f32>;
 @group(1) @binding(1) var color_atlas: texture_2d<f32>;
@@ -994,6 +1042,9 @@ struct Out {
     let overlay_opacity = select(1.0 - view.timeline.y, view.timeline.y, view.timeline.z > 0.5);
     if i.layer == 2u {
         pixel.y -= i.style.z * (1.0 - overlay_opacity);
+        // popin: the surface grows from its top-left corner from 0.95 to full size.
+        let grow = mix(0.95, 1.0, overlay_opacity);
+        pixel = view.popover.xy + (pixel - view.popover.xy) * grow;
     }
     var o: Out;
     o.position = vec4<f32>(pixel / view.size.xy * vec2<f32>(2, -2) + vec2<f32>(-1, 1), 0, 1);

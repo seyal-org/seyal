@@ -241,7 +241,7 @@ use accesskit::{
 #[cfg(feature = "embedded")]
 use gpu::create_headless;
 use gpu::{
-    FrameAnimation, FrameTexture, GpuPainter, ImageDraw, Motion, POPOVER_TRAVEL, UiScene, WindowGpu,
+    FrameAnimation, FrameTexture, GpuPainter, ImageDraw, LensKind, Motion, POPOVER_TRAVEL, UiScene, WindowGpu,
 };
 use input::key_press;
 use serde_json::{Value, json};
@@ -644,6 +644,10 @@ struct App {
     sidebar_lens_settled: bool,
     /// The drawn rects of the sidebar and the right panel while their widths ease.
     left_panel_tween: Option<motion::RectTween>,
+    /// Selection lenses (title-bar tab, segment, menu row) gliding to their rows.
+    lens_glides: HashMap<(LensKind, usize), motion::RectTween>,
+    /// Where the popover layer scales from, in device pixels.
+    popover_origin: [f32; 2],
     right_panel_tween: Option<motion::RectTween>,
     /// The last frame drew the ring at rest; when not, one more frame is due once it settles.
     focus_ring_settled: bool,
@@ -905,6 +909,8 @@ impl App {
             sidebar_lens: None,
             sidebar_lens_settled: true,
             left_panel_tween: None,
+            lens_glides: HashMap::new(),
+            popover_origin: [0.0; 2],
             right_panel_tween: None,
             popover_transition: None,
             cell_transforms: Vec::new(),

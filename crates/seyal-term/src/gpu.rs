@@ -43,7 +43,7 @@ pub(super) const POPOVER_TRAVEL: f32 = 10.0;
 pub(crate) use images_gpu::{ImageDraw, ImageKey};
 use images_gpu::{ImagePainter, TEXTURE_CACHE_BYTES};
 use ui_gpu::UiRenderer;
-pub(crate) use ui_gpu::{Motion, Radial, UiColor, UiRect, UiScene, UiShadow, UiShape, UiText};
+pub(crate) use ui_gpu::{LensKind, Motion, Radial, UiColor, UiRect, UiScene, UiShadow, UiShape, UiText};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -61,6 +61,8 @@ struct CellInstance {
 struct ViewUniform {
     size: [f32; 4],
     timeline: [f32; 4],
+    /// The popover surface's top-left in device pixels (its scale origin); `.zw` unused.
+    popover: [f32; 4],
 }
 
 pub(crate) struct GpuPainter {
@@ -106,6 +108,8 @@ pub(super) struct FrameAnimation {
     pub popover_opening: bool,
     /// Content that moves with the pane transform fades in with `pane_progress` (tab swap).
     pub swap_fade: bool,
+    /// Where the popover layer scales from, in device pixels.
+    pub popover_origin: [f32; 2],
     /// Seconds on the looping frame clock that drives signal motion (zero when none runs).
     pub clock: f32,
 }
@@ -221,6 +225,7 @@ impl GpuPainter {
             contents: bytemuck::bytes_of(&ViewUniform {
                 size: [1.0, 1.0, 0.0, 0.0],
                 timeline: [1.0, 1.0, 1.0, 0.0],
+                popover: [0.0; 4],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -523,6 +528,7 @@ impl GpuPainter {
             bytemuck::bytes_of(&ViewUniform {
                 size: [self.viewport.0, self.viewport.1, 0.0, 0.0],
                 timeline: [1.0, 1.0, 1.0, 0.0],
+                popover: [0.0; 4],
             }),
         );
         self.resize_storage(rows);
@@ -844,6 +850,7 @@ impl GpuPainter {
                 popover_progress: 1.0,
                 popover_opening: true,
                 swap_fade: false,
+                popover_origin: [0.0; 2],
                 clock: 0.0,
             },
         )
@@ -877,6 +884,7 @@ impl GpuPainter {
                     if animation.popover_opening { 1.0 } else { 0.0 },
                     animation.clock,
                 ],
+                popover: [animation.popover_origin[0], animation.popover_origin[1], 0.0, 0.0],
             }),
         );
         if !self.ui.prepare(
