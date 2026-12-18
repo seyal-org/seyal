@@ -354,7 +354,8 @@ impl App {
                     continue;
                 };
                 // The top right corner: the status chip sits in the middle of the row.
-                let width = (kit::text_width(&chord, 10.5) + 12.0).max(kit::HINT_BADGE_HEIGHT);
+                let width = (kit::text_width_w(&chord, 10.5, kit::Weight::Semibold) + 12.0)
+                    .max(kit::HINT_BADGE_HEIGHT);
                 let _ = h;
                 let center = [x + w - 6.0 - width * 0.5, y + 7.0];
                 out.push((center, chord));
@@ -403,7 +404,8 @@ fn spread_apart(badges: Vec<([f32; 2], String)>, bounds: [f32; 4]) -> Vec<([f32;
     let mut placed: Vec<[f32; 4]> = Vec::new();
     let mut out = Vec::new();
     for (center, chord) in badges {
-        let w = (kit::text_width(&chord, 10.5) + 12.0).max(kit::HINT_BADGE_HEIGHT);
+        let w = (kit::text_width_w(&chord, 10.5, kit::Weight::Semibold) + 12.0)
+            .max(kit::HINT_BADGE_HEIGHT);
         let h = kit::HINT_BADGE_HEIGHT;
         let mut x = (center[0] - w * 0.5)
             .min(bounds[0] + bounds[2] - w)

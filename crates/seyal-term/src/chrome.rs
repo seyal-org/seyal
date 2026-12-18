@@ -308,7 +308,7 @@ fn path_width(path: &str) -> f32 {
 /// A capsule's width: padding, tile, name and, on the active one, its folder and the close
 /// button. The name part is clamped to 72–200 pt; the folder is added on top (up to 120).
 fn capsule_width(title: &str, path: Option<String>, active: bool) -> f32 {
-    let name = super::kit::text_width(title, 13.0);
+    let name = super::kit::text_width_w(title, 13.0, super::kit::Weight::Medium);
     let lead = CAPSULE_PAD_LEFT + CAPSULE_TILE + CAPSULE_GAP + name;
     if !active {
         // The close button appears on hover in room kept for it, so the name never shortens.
@@ -1142,11 +1142,16 @@ pub(super) fn header(
     let title_share = if location.is_some() { 1.0 } else { 0.6 };
     let title_room =
         ((right - title_x) - chip_room - if location.is_some() { 8.0 } else { 0.0 }).max(0.0);
-    // The name is measured with the face's own advances; the path starts 10 points after it.
-    let measured: f32 = title
-        .chars()
-        .map(|c| super::approval::char_px(c, HEADER_TITLE_SIZE))
-        .sum();
+    // The name is measured in the weight it is drawn in; the path starts 10 points after it.
+    let measured = super::kit::text_width_w(
+        title,
+        HEADER_TITLE_SIZE,
+        if focused {
+            super::kit::Weight::Semibold
+        } else {
+            super::kit::Weight::Medium
+        },
+    );
     let title_width = (measured + 2.0).min(title_room * title_share);
     scene.text(UiText {
         rect: [title_x, y, title_width.max(0.0), first_line],

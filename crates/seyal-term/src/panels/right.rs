@@ -1005,7 +1005,7 @@ fn chip(
     colors: ChromeColors,
 ) -> f32 {
     let (wash, ink) = chip_colors(tone, colors);
-    let width = 7.0 + 6.0 + 5.0 + kit::text_width(label, 10.5) + 7.0;
+    let width = 7.0 + 6.0 + 5.0 + kit::text_width_w(label, 10.5, kit::Weight::Semibold) + 7.0;
     let rect = [right - width, mid_y - 9.0, width, 18.0];
     scene.shape(UiShape {
         rect,

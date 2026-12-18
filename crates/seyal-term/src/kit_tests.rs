@@ -662,3 +662,74 @@ fn a_button_held_down_draws_at_96_percent_about_its_centre() {
     assert!((held[2] - rest[2] * 0.96).abs() < 0.01 && (held[3] - rest[3] * 0.96).abs() < 0.01);
     assert!((held[0] + held[2] * 0.5 - (rest[0] + rest[2] * 0.5)).abs() < 0.01);
 }
+
+/// A name in ample room is never cut, whichever face is measured and however often it is drawn:
+/// the capsule, the workspace button and a menu row size their text from the shaped width.
+#[test]
+fn short_names_in_ample_room_are_drawn_whole() {
+    if !crate::app::gpu::text_measure::install_system_ui_for_tests() {
+        return;
+    }
+    use crate::app::gpu::text_measure::{self, W};
+    for (name, weight, kit_weight) in [
+        ("Workspace", W::Semibold, Weight::Semibold),
+        ("Home", W::Medium, Weight::Medium),
+        ("Split Pane", W::Medium, Weight::Medium),
+    ] {
+        for size in [11.5_f32, 12.0, 13.0] {
+            let drawn = text_measure::width(name, size, weight).unwrap();
+            let laid = text_width_w(name, size, kit_weight);
+            assert!(
+                laid >= drawn && laid <= drawn + 1.0,
+                "{name} at {size}: laid out {laid}, drawn {drawn}"
+            );
+        }
+    }
+    // Truncation only when the text really exceeds its room.
+    assert_eq!(
+        fit_end("Workspace", 13.0, Weight::Semibold, 300.0),
+        "Workspace"
+    );
+    let tight = fit_end("a-very-long-workspace-name", 13.0, Weight::Semibold, 60.0);
+    assert!(tight.ends_with('\u{2026}'));
+    assert!(text_width_w(&tight, 13.0, Weight::Semibold) <= 60.0);
+}
+
+/// The description after a menu title starts a constant gap after the title's drawn width, row to
+/// row (the gap does not vary with the letters of the title).
+#[test]
+fn the_subtitle_gap_after_a_menu_title_is_constant() {
+    if !crate::app::gpu::text_measure::install_system_ui_for_tests() {
+        return;
+    }
+    let chrome = colors(true);
+    let mut gaps = Vec::new();
+    for title in ["Split Pane", "Find in Terminal", "New Tab", "Il", "WWWW"] {
+        let mut scene = UiScene::default();
+        let spec = RowSpec {
+            subtitle: Some("Open a new"),
+            ..RowSpec::new(title)
+        };
+        menu_row(
+            &mut scene,
+            [0.0, 0.0, 600.0, 36.0],
+            &spec,
+            RowState::Normal,
+            chrome,
+        );
+        let texts = scene.texts();
+        let title_text = texts.iter().find(|t| t.text == title).unwrap();
+        let sub = texts.iter().find(|t| t.text == "Open a new").unwrap();
+        let drawn = crate::app::gpu::text_measure::width(
+            title,
+            title_text.size,
+            crate::app::gpu::text_measure::W::Medium,
+        )
+        .unwrap();
+        gaps.push(sub.rect[0] - (title_text.rect[0] + drawn));
+    }
+    let (min, max) = gaps
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(a, b), g| (a.min(*g), b.max(*g)));
+    assert!(max - min < 0.01, "gaps vary: {gaps:?}");
+}

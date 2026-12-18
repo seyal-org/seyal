@@ -300,7 +300,9 @@ fn chip(
     colors: ChromeColors,
 ) -> f32 {
     let size = 10.5;
-    let width = (crate::app::kit::text_width(word, size) + 26.0).min(w);
+    let width = (crate::app::kit::text_width_w(word, size, crate::app::kit::Weight::Semibold)
+        + 26.0)
+        .min(w);
     if width < 40.0 {
         return 0.0;
     }
@@ -390,7 +392,7 @@ pub(in crate::app) fn draw_agents(
         );
     }
     let title = "Agents & processes";
-    let title_w = crate::app::kit::text_width(title, 11.5);
+    let title_w = crate::app::kit::text_width_w(title, 11.5, crate::app::kit::Weight::Semibold);
     label(
         scene,
         [hx + 14.0, hy + 8.0, title_w + 4.0, 18.0],
