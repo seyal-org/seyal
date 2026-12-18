@@ -56,6 +56,37 @@ fn is_root(dir: &Path) -> bool {
     dir.is_absolute() && plain(dir, true) && plain(&dir.join(MARKER), false)
 }
 
+/// Puts a stub `ssh` first on PATH once for the calling test binary (the tests are hermetic:
+/// nothing real is contacted). The stub records that it started (`<dir>/ssh-started`), then
+/// sleeps far longer than any test. Returns its directory.
+pub fn stub_ssh() -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    let dir = root().join("stubbin");
+    ONCE.call_once(|| {
+        std::fs::create_dir_all(&dir).unwrap();
+        let sh = dir.join("ssh");
+        std::fs::write(
+            &sh,
+            format!(
+                "#!/bin/sh\ntouch '{}'\nexec sleep 60\n",
+                dir.join("ssh-started").display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!(
+            "{}:{}",
+            dir.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        // SAFETY: runs once, before any test thread of this binary reads PATH for ssh; the
+        // process environment is only read afterwards.
+        unsafe { std::env::set_var("PATH", path) };
+    });
+    dir
+}
+
 /// A process-unique counter value for naming directories and sockets (clock-derived names
 /// collide when parallel tests start within one clock tick).
 pub fn unique_id() -> u64 {

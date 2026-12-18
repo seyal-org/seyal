@@ -3,10 +3,9 @@
 mod common;
 
 use std::{
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::{
-        Arc, Once,
+        Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
@@ -53,35 +52,6 @@ fn session(r: &Arc<Runtime>, script: &str) -> String {
         .to_string()
 }
 
-/// Puts a stub `ssh` first on PATH once for this binary (the tests are hermetic: nothing real is
-/// contacted). It records that it started, then sleeps far longer than any test.
-fn stub_ssh() -> PathBuf {
-    static ONCE: Once = Once::new();
-    let dir = common::root().join("stubbin");
-    ONCE.call_once(|| {
-        std::fs::create_dir_all(&dir).unwrap();
-        let sh = dir.join("ssh");
-        std::fs::write(
-            &sh,
-            format!(
-                "#!/bin/sh\ntouch '{}'\nexec sleep 60\n",
-                dir.join("ssh-started").display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let path = format!(
-            "{}:{}",
-            dir.display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
-        // SAFETY: runs once, before any test thread of this binary reads PATH for ssh; the
-        // process environment is only read afterwards.
-        unsafe { std::env::set_var("PATH", path) };
-    });
-    dir
-}
-
 fn wait_for_file(p: &Path) {
     let end = Instant::now() + Duration::from_secs(30);
     while !p.exists() {
@@ -114,7 +84,7 @@ fn slow_plugin(r: &Arc<Runtime>, d: &Path) -> PathBuf {
 #[test]
 fn shutdown_stops_every_kind_of_work_within_the_bound_and_twice_is_safe() {
     let _lane = script_lane();
-    let bin = stub_ssh();
+    let bin = common::stub_ssh();
     let (r, d) = rt_dir("all");
     let layout = d.join("layout.json");
 
@@ -502,7 +472,7 @@ fn shutdown_alone_cancels_a_plugin_operation() {
 
 #[test]
 fn shutdown_alone_cancels_a_remote_request() {
-    let bin = stub_ssh();
+    let bin = common::stub_ssh();
     let (r, d) = rt_dir("alone-remote");
     let r2 = r.clone();
     let remote = thread::spawn(move || {

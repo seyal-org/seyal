@@ -10,9 +10,8 @@
 mod common;
 
 use std::{
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    sync::{Arc, Once, mpsc},
+    sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -33,34 +32,6 @@ fn wait_for_file(p: &Path) {
         assert!(Instant::now() < end, "{} never appeared", p.display());
         thread::sleep(Duration::from_millis(5));
     }
-}
-
-/// Puts a stub `ssh` first on PATH once for this binary: it records that it started, then sleeps.
-fn stub_ssh() -> PathBuf {
-    static ONCE: Once = Once::new();
-    let dir = common::root().join("stubbin");
-    ONCE.call_once(|| {
-        std::fs::create_dir_all(&dir).unwrap();
-        let sh = dir.join("ssh");
-        std::fs::write(
-            &sh,
-            format!(
-                "#!/bin/sh\ntouch '{}'\nexec sleep 60\n",
-                dir.join("ssh-started").display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let path = format!(
-            "{}:{}",
-            dir.display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
-        // SAFETY: runs once, before any thread of this binary starts an ssh process; the process
-        // environment is only read afterwards.
-        unsafe { std::env::set_var("PATH", path) };
-    });
-    dir
 }
 
 /// A plugin whose action writes a marker and then sleeps; returns its state directory.
@@ -101,7 +72,7 @@ fn prompt(r: &Arc<Runtime>, method: &'static str, params: Value) -> Value {
 
 #[test]
 fn slow_outside_operations_hold_no_runtime_lock() {
-    let bin = stub_ssh();
+    let bin = common::stub_ssh();
     let d = common::unique_dir("outside-waits");
     let r = Runtime::with_state(Some(d.join("layout.json")));
     let base = lockrank::violations();
