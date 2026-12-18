@@ -76,12 +76,14 @@ pub(crate) fn sha256_file(path: &Path) -> std::io::Result<String> {
         .collect())
 }
 
-/// The output-load program: every line starts with a digit that changes on every line (column 0),
-/// then a counter, so every visible row differs from the one above it and each row changes as the
-/// text scrolls; the window must redraw them all. Started by argv with an
-/// absolute path, from the base system: no shell, no interpolation, no other dependency.
+/// The output-load program. Each line is a per-line digit (column 0), the line counter, then 100
+/// characters of a 36-letter cycle of distinct characters that starts one place later on every
+/// line: so on consecutive lines every column holds a different character, and as the text
+/// scrolls every column of the pane changes in every row. 100 characters fill any pane the window
+/// offers (a longer line only wraps). Started by argv with an absolute path, from the base
+/// system: no shell, no interpolation, no other dependency.
 pub(crate) const FLOOD_PROGRAM: &str = "/usr/bin/awk";
-pub(crate) const FLOOD_SCRIPT: &str = "BEGIN{for(;;){++i;print i%10, \"line\", i, \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}}";
+pub(crate) const FLOOD_SCRIPT: &str = "BEGIN{p=\"abcdefghijklmnopqrstuvwxyz0123456789\";s=p p p p;for(;;){++i;print i%10 i substr(s,i%36+1,100)}}";
 const FLOOD_ARGV: [&str; 2] = [FLOOD_PROGRAM, FLOOD_SCRIPT];
 
 /// The pane streaming output while keys are timed.
@@ -634,11 +636,37 @@ mod tests {
     }
 
     #[test]
+    fn consecutive_flood_lines_differ_in_every_filler_column() {
+        // The same arithmetic as the script: a 36-character cycle of distinct characters, read from
+        // a start that advances by one per line.
+        let cycle: Vec<char> = "abcdefghijklmnopqrstuvwxyz0123456789".chars().collect();
+        assert_eq!(cycle.len(), 36);
+        assert!(
+            cycle
+                .iter()
+                .enumerate()
+                .all(|(i, c)| !cycle[..i].contains(c))
+        );
+        let line = |i: usize| -> Vec<char> { (0..100).map(|k| cycle[(i % 36 + k) % 36]).collect() };
+        for i in 1..200 {
+            assert!(
+                line(i).iter().zip(line(i + 1)).all(|(a, b)| *a != b),
+                "line {i}"
+            );
+        }
+    }
+
+    #[test]
     fn the_flood_script_changes_every_row_and_never_ends() {
         assert!(FLOOD_SCRIPT.contains("for(;;)") && FLOOD_SCRIPT.contains("++i"));
         assert!(!FLOOD_SCRIPT.contains("system") && !FLOOD_SCRIPT.contains('|'));
         // Column 0 changes on every line: the first thing printed is a per-line digit.
-        assert!(FLOOD_SCRIPT.contains("print i%10,"));
+        assert!(FLOOD_SCRIPT.contains("print i%10 i "));
+        // The filler is rotated by one place per line (36 distinct characters, so every column
+        // differs from the previous line) and long enough for the rotation: 144 >= 36 + 100.
+        assert!(
+            FLOOD_SCRIPT.contains("substr(s,i%36+1,100)") && FLOOD_SCRIPT.contains("s=p p p p")
+        );
     }
 
     #[test]

@@ -105,7 +105,7 @@ const DENSE_MIN_PCT_OF_HEIGHT: usize = 8;
 /// ... and at least this percent of the busiest column's count (the load pane's text columns).
 const DENSE_MIN_PCT_OF_MAX: usize = 30;
 /// Dense columns closer together than this fraction of the window width (1/N) are one block: the
-/// text of a line has static gaps (spaces, repeated words) between the columns that change.
+/// glyph shapes leave some columns unchanged between the ones that change.
 const BLOCK_GAP_DIVISOR: usize = 8;
 
 /// Which pixels changed across a series of frames, kept as a per-column count so a dense moving
@@ -829,6 +829,27 @@ mod tests {
                 h: FH
             })
         );
+    }
+
+    #[test]
+    fn a_pane_whose_every_column_changes_is_dense_from_its_first_column() {
+        let all = |n: usize, x: usize, _y: usize| x >= 100 && n.is_multiple_of(2);
+        let m = movement_of(&series(all));
+        assert_eq!(m.dense_edge(), Some(100));
+        assert_eq!(m.columns[100], FH);
+        assert_eq!(m.columns[199], FH);
+        assert_eq!(
+            area_of(&m),
+            Some(Rect {
+                x: 0,
+                y: 0,
+                w: 84,
+                h: FH
+            })
+        );
+        // An indicator on top of it still leaves the edge where it was.
+        let both = movement_of(&series(|n, x, y| all(n, x, y) || indicator(n, x, y)));
+        assert_eq!(both.dense_edge(), Some(100));
     }
 
     #[test]
