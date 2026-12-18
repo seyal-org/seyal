@@ -299,7 +299,7 @@ impl Session {
                     }
                 })?;
 
-        let mut writer = spawned.writer;
+        let mut writer = crate::pty_input::spawn_input_writer(spawned.writer)?;
         let state = shared.clone();
         // The engine is not `Send`: it is created, used and dropped on its own thread.
         let (ready_tx, ready) = mpsc::channel::<Result<(), String>>();
@@ -1228,6 +1228,34 @@ mod tests {
         released.store(true, Ordering::SeqCst);
         assert!(s.click_move_within(1, 1, Duration::from_secs(30)).is_ok());
         assert!(s.hyperlink_at_within(1, 1, Duration::from_secs(30)).is_ok());
+    }
+
+    /// F04/#58: unread child input (raw mode, no echo) once stalled the engine thread and hung
+    /// `drop`. The session lives on a worker so a regression fails on the timeouts, not a hang.
+    #[cfg(unix)]
+    #[test]
+    fn child_that_never_reads_input_does_not_stall_the_engine_or_the_drop() {
+        let argv = [
+            "/bin/sh".to_string(),
+            "-c".into(),
+            "stty raw -echo; echo ready; exec sleep 60".into(),
+        ];
+        let s = Session::spawn(&argv, 80, 24, || {}).unwrap();
+        assert!(wait_for(&s, "ready"));
+        let (tx, rx) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            for _ in 0..(crate::pty_input::INPUT_QUEUE * 4) {
+                s.write_raw(vec![b'x'; 16 * 1024]);
+            }
+            let answered = s.hyperlink_at_within(1, 1, Duration::from_secs(10)).is_ok()
+                && s.resize(100, 30).is_ok();
+            let _ = tx.send(answered);
+            drop(s);
+            let _ = tx.send(true);
+        });
+        let wait = |secs| rx.recv_timeout(Duration::from_secs(secs));
+        assert_eq!(wait(120), Ok(true), "the engine stopped answering");
+        assert_eq!(wait(60), Ok(true), "dropping the session hung");
     }
 
     /// The same with a child that keeps writing: the engine queue is full, so queuing the request

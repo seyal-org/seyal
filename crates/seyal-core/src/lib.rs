@@ -86,6 +86,7 @@ runtime_modules! {
     pub mod private;
     pub mod profiles;
     pub mod pty;
+    mod pty_input;
     pub mod redact;
     pub mod remote;
     pub mod requests;
