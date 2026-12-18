@@ -4,8 +4,7 @@
 plans, usage and structured approvals; let a person take it over in its real TUI.
 
 ## Verified facts (Dec 2026)
-- ACP schema (`@agentclientprotocol/sdk` 2.15.0, Apache-2.0): stable v1 and v2 plus unstable
-  extensions. v1 stable methods: `initialize`, `authenticate`, `session/new|prompt|cancel|load|
+- ACP schema (`@agentclientprotocol/sdk` 2.15.0, Apache-2.0): v1 latest, v2 preview, plus extensions; pin the official v1 schema/revision and verify advertised capabilities. v1 stable methods: `initialize`, `authenticate`, `session/new|prompt|cancel|load|
   resume|close|list|set_mode|set_config_option|set_title`, agent→client `session/request_permission`,
   `session/update`, optional client `fs/*`, `terminal/*`. v1 stable updates include
   `agent_message_chunk`, `agent_thought_chunk`, `tool_call`, `tool_call_update`, `plan_update`,
@@ -25,10 +24,10 @@ spawn(profile.drivers.acp.command, cwd, env + SEYAL_RUN/SEYAL_CLI/pane-less toke
               clientInfo: {name: "seyal", version}}
 → auth_required? → Core request to a person (methods listed; browser opens only by person action)
 → session/new {cwd, mcpServers: [seyal MCP if the profile opts in], _meta per profile (mode)}
-   or session/resume {sessionId} when resuming a stored run
+   or session/resume {sessionId,cwd,mcpServers} if advertised; session/load if supported (deduplicate replay)
 → session/prompt (one turn at a time; queued tasks wait) … updates … response {stopReason}
 → session/cancel on agent.task_cancel / run cancel
-→ session/close + process end on run close; SIGTERM, then SIGKILL after 5 s
+→ session/close if advertised + confirmed process end on run close; SIGTERM, then SIGKILL after 5 s
 ```
 Turn boundaries are exact: prompt request = `turn_start`, prompt response = `turn_end
 {stop_reason}`. Reply = concatenated `agent_message_chunk` text of that turn (bounded 64 KiB,
@@ -37,11 +36,11 @@ redacted); it is the top-precedence task result source.
 ## Update → AgentEvent mapping
 | ACP | AgentEvent | Projection |
 |---|---|---|
-| prompt sent / response | `turn_start` / `turn_end{stop_reason, reply}` | state working / idle, turns |
+| prompt sent / response | `turn_start` / `turn_end{stop_reason, reply}` | state working / settled (reason-specific, not necessarily task success), turns |
 | `tool_call`, `tool_call_update` | `tool{id, kind, title, status, locations}` | current activity, tool counts, files touched |
 | `plan_update` (`plan`) | `plan{entries}` | plan progress |
 | `usage_update` | `usage{…as reported}` | usage/cost (never estimated) |
-| `subagent_update` | `subagent{id, status}` | subagent rows |
+| `subagent_update` | `subagent{parent_session, child_session, state, capabilities}` | subagent rows |
 | `current_mode_update` | `mode{id}` | mode |
 | `session/request_permission` | `permission_request{tool, options}` | blocked + inbox item |
 | `agent_thought_chunk` | not stored by default (`runs.thought_text = none`) | — |
@@ -61,7 +60,7 @@ the timeline at most every 250 ms. stderr to a 256 KiB redacted ring (`run.diagn
 ids are per run; pending requests fail with the run. No async runtime.
 
 ## Takeover (AGT-067)
-`run.takeover {run, placement}`: only between turns; `session/close`, end the process, then start
+`run.takeover {run, placement}`: only between turns; `session/close` if supported, end and confirm termination of the owning process, then start
 `drivers.acp.takeover` with `{session}` in a pane as a `pty` continuation of the same run (driver
 change recorded). Offered only when the kind's fixture proves the session resumes in the TUI.
 
@@ -73,3 +72,6 @@ error, resume after service restart, takeover handoff, unknown update kinds coun
 validate every message the stand-in and Seyal emit against the vendored official schema (with its
 license notice). Live: `bob acp`, `gemini --acp` when installed and signed in; blocker recorded
 otherwise.
+
+## Capability and negative cases
+ADR-0008 is controlling. `session/load` replays history; `session/resume` does not; both require their advertised flags. Do not claim universal fork or auto-switch drivers after an uncertain effect. Advertise subagents only after implementing child/session attribution and restricted operations; a native child has no independent prompt/close/delete, cancel only while advertised. Parent reply excludes child messages; unknown/missing child evidence and out-of-order child announcements fail safely. On cancel respond cancelled to pending permissions, accept correlated late updates until the terminal response, distinguish requested and confirmed outcomes. Test absent optional capabilities, invalid/stale session IDs, replay without duplicate effects/usage, denied/expired requests, missing close, failed takeover, disconnect during turn, and untrusted rendered text/URIs. ACP is not sandboxing. Use only scoped approved launch environment, no broad root token or credential inheritance. Native fork stays an optional harness-specific feasibility item in #77/#90.
