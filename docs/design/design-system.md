@@ -206,3 +206,7 @@ Diagonal icon strokes (chevrons, close, the search handle) are single round-capp
 ## Title-bar tab overflow
 
 When the tabs in the title bar do not fit, the wheel or trackpad over the tray (either axis) scrolls the strip by whole tabs, 36 pt of travel per tab, never past either end. The strip follows the active tab again as soon as another tab becomes active. The sidebar's own scroll offset is kept when tab placement changes.
+
+## Tab switch
+
+Switching tabs makes the new tab's cards rise 5 pt into place over `motion::FAST` (the mockup's `swap`: 5 pt up with a fade over 260 ms). It uses the pane transform the GPU interpolates, asks for frames only while it runs, and is instant under reduced motion. The fade is not drawn: the cell and card layers have no opacity channel yet.

@@ -385,3 +385,40 @@ fn without_motion_the_focus_ring_snaps_and_one_pane_has_none() {
     framed(&mut app);
     assert!(app.focus_ring.is_none());
 }
+
+#[test]
+fn a_tab_switch_rises_into_place_then_stops_drawing_and_is_instant_without_motion() {
+    let (mut app, tabs) = app_with_real_tabs(2);
+    app.viewport_size = (800, 480);
+    app.cell = (8.0, 16.0);
+    (app.animations, app.reduced_motion) = (true, false);
+    (app.os_reduced_motion, app.os_high_contrast) = (false, false);
+    app.call("tab.activate", json!({"tab": tabs[0]}));
+    app.refresh_layout();
+    app.transition = None;
+    app.tab_swap = None;
+    assert!(!app.active_transition(), "idle draws nothing");
+
+    app.call("tab.activate", json!({"tab": tabs[1]}));
+    app.refresh_layout();
+    assert!(app.active_transition(), "a switch asks for frames");
+    let view = app.views[0].clone();
+    let pane = app.geometry().pane(view.rect);
+    let rising = app.pane_transform(&view, &pane);
+    // Offset down by the rise (in physical pixels), unscaled, and at rest at progress 1.
+    assert!(rising[1] > 0.0 && rising[2] == 1.0 && rising[3] == 1.0, "{rising:?}");
+    assert_eq!(app.pane_progress(Instant::now() + motion::FAST), 1.0);
+    // Settled: the transition ends and the cards are where they are.
+    app.transition = Some((Instant::now() - motion::FAST * 3, HashMap::new()));
+    assert!(!app.active_transition());
+
+    // Reduced motion: switching tabs is instant.
+    app.reduced_motion = true;
+    app.call("tab.activate", json!({"tab": tabs[0]}));
+    app.refresh_layout();
+    assert!(app.transition.is_none() && app.tab_swap.is_none());
+    assert!(!app.active_transition());
+    let view = app.views[0].clone();
+    let pane = app.geometry().pane(view.rect);
+    assert_eq!(app.pane_transform(&view, &pane), [0.0, 0.0, 1.0, 1.0, 1.0]);
+}

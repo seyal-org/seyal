@@ -1,11 +1,14 @@
 use super::*;
 
+/// How far below its place a tab's cards start when the tab is switched to, in points.
+const TAB_SWAP_RISE: f32 = 5.0;
+
 impl App {
     pub(super) fn active_transition(&self) -> bool {
         let pane = self
             .transition
             .as_ref()
-            .is_some_and(|(t, _)| t.elapsed() < Duration::from_millis(150));
+            .is_some_and(|(t, _)| t.elapsed() < motion::FAST);
         let popover = self
             .popover_transition
             .as_ref()
@@ -16,7 +19,7 @@ impl App {
     }
     pub(super) fn pane_progress(&self, now: Instant) -> f32 {
         self.transition.as_ref().map_or(1.0, |(started, _)| {
-            animation_progress(*started, now, Duration::from_millis(150))
+            animation_progress(*started, now, motion::FAST)
         })
     }
     pub(super) fn popover_progress(&self, now: Instant) -> (f32, bool) {
@@ -29,13 +32,28 @@ impl App {
             })
     }
     pub(super) fn pane_transform(&self, view: &PaneView, pane: &PaneGeometry) -> [f32; 5] {
+        let entering_tab = self.tab_swap.is_some()
+            && self.transition.as_ref().map(|(started, _)| *started) == self.tab_swap;
         self.transition
             .as_ref()
             .and_then(|(_, old)| old.get(&view.pane))
-            .map_or([0.0, 0.0, 1.0, 1.0, 1.0], |&old| {
-                let from = self.geometry().pane(old).card;
-                rect_transform(pane.card, from, self.scale, self.scale)
-            })
+            .map_or_else(
+                || {
+                    if entering_tab {
+                        // A tab just switched to: its cards rise into place from a few points
+                        // below, on the pane transform the GPU interpolates.
+                        let mut from = pane.card;
+                        from[1] += TAB_SWAP_RISE;
+                        rect_transform(pane.card, from, self.scale, self.scale)
+                    } else {
+                        [0.0, 0.0, 1.0, 1.0, 1.0]
+                    }
+                },
+                |&old| {
+                    let from = self.geometry().pane(old).card;
+                    rect_transform(pane.card, from, self.scale, self.scale)
+                },
+            )
     }
     pub(super) fn resize(&mut self, s: winit::dpi::PhysicalSize<u32>, scale: f32) {
         if s.width == 0 || s.height == 0 {
