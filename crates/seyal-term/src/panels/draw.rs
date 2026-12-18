@@ -324,11 +324,12 @@ pub(in crate::app) fn draw_sidebar_with(
         let [hx, hy, _, hh] = layout.header;
         let count = tabs.to_string();
         let title_size = 12.0;
-        let seg_w = crate::app::kit::text_width("Tabs", title_size)
-            + 6.0
-            + crate::app::kit::text_width(&count, title_size - 0.5)
-            + 24.0
-            + 6.0;
+        let seg_w =
+            crate::app::kit::text_width_w("Tabs", title_size, crate::app::kit::Weight::Semibold)
+                + 6.0
+                + crate::app::kit::text_width(&count, title_size - 0.5)
+                + 24.0
+                + 6.0;
         let items = crate::app::kit::segmented(
             scene,
             [hx, hy, seg_w, hh],
@@ -338,7 +339,11 @@ pub(in crate::app) fn draw_sidebar_with(
             colors,
         );
         if let Some(&[ix, iy, _, ih]) = items.first() {
-            let tabs_w = crate::app::kit::text_width("Tabs", title_size) + 2.0;
+            let tabs_w = crate::app::kit::text_width_w(
+                "Tabs",
+                title_size,
+                crate::app::kit::Weight::Semibold,
+            ) + 2.0;
             label(
                 scene,
                 [ix + 12.0, iy, tabs_w, ih],

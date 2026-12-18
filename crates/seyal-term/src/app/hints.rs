@@ -417,7 +417,7 @@ impl App {
 const HINT_RISE: f32 = 9.0;
 
 fn badge_width(chord: &str) -> f32 {
-    (kit::text_width(chord, 10.5) + 12.0).max(kit::HINT_BADGE_HEIGHT)
+    (kit::text_width_w(chord, 10.5, kit::Weight::Semibold) + 12.0).max(kit::HINT_BADGE_HEIGHT)
 }
 
 /// The centre of a badge whose top right corner hangs `out` points right of and `rise` above the
@@ -438,7 +438,8 @@ fn spread_apart(badges: Vec<([f32; 2], String)>, bounds: [f32; 4]) -> Vec<([f32;
     let mut placed: Vec<[f32; 4]> = Vec::new();
     let mut out = Vec::new();
     for (center, chord) in badges {
-        let w = (kit::text_width(&chord, 10.5) + 12.0).max(kit::HINT_BADGE_HEIGHT);
+        let w = (kit::text_width_w(&chord, 10.5, kit::Weight::Semibold) + 12.0)
+            .max(kit::HINT_BADGE_HEIGHT);
         let h = kit::HINT_BADGE_HEIGHT;
         let mut x = (center[0] - w * 0.5)
             .min(bounds[0] + bounds[2] - w)

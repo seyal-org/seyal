@@ -96,7 +96,7 @@ pub(super) fn rows(app: &App, colors: ChromeColors) -> Vec<(Target, Option<Entry
     out
 }
 
-use super::kit::text_width;
+use super::kit::{Weight, text_width, text_width_w};
 
 const BUTTON_HEIGHT: f32 = 40.0;
 const ORB: f32 = 22.0;
@@ -113,7 +113,7 @@ pub(super) fn button_rect(app: &App, colors: ChromeColors, x: f32, max_width: f3
     let width = 8.0
         + ORB
         + 9.0
-        + text_width(name, NAME_SIZE).max(text_width(LOCAL_HOST, HOST_SIZE))
+        + text_width_w(name, NAME_SIZE, Weight::Semibold).max(text_width(LOCAL_HOST, HOST_SIZE))
         + if others > 0 { PIP + 8.0 } else { 0.0 }
         + 20.0;
     [

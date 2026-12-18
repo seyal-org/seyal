@@ -90,11 +90,20 @@ fn opsz_range(fonts: &FontSystem, family: &str) -> Option<(f32, f32)> {
 /// The name of the hidden copy of `family` at optical size `opsz`, made if missing.
 fn register(fonts: &mut FontSystem, family: &str, opsz: u32) -> String {
     let name = format!(".seyal-ui {family} opsz {opsz}");
-    let exists = fonts
+    // Copies already in the database (a font system built from another one's database inherits
+    // them, but not the axis values kept per font system) only need their axis set again.
+    let existing: Vec<fontdb::ID> = fonts
         .db()
         .faces()
-        .any(|face| face.families.iter().any(|(n, _)| *n == name));
-    if exists {
+        .filter(|face| face.families.iter().any(|(n, _)| *n == name))
+        .map(|face| face.id)
+        .collect();
+    if !existing.is_empty() {
+        for id in existing {
+            if fonts.face_variations(id).is_empty() {
+                fonts.set_face_variations(id, &[(OPSZ, opsz as f32)]);
+            }
+        }
         return name;
     }
     let sources: Vec<fontdb::FaceInfo> = fonts
@@ -165,5 +174,34 @@ mod tests {
         let mut fonts = system_fonts();
         let mut sizes = OpticalSizes::new("No Such Family");
         assert_eq!(sizes.resolve(&mut fonts, 13.0), (None, 0));
+    }
+
+    /// A font system built from another's database inherits the hidden copies but not their axis
+    /// values (kept per font system): resolving again must set them, or text is shaped in the
+    /// axis default (a different cut, about 8% narrower) and widths disagree with the drawn text.
+    #[test]
+    fn a_font_system_built_from_a_used_database_shapes_the_same() {
+        let mut fonts = system_fonts();
+        let Some(family) = super::super::ui_gpu::ui_family(fonts.db(), "System Font") else {
+            return;
+        };
+        let mut first = OpticalSizes::new(&family);
+        let (Some(name), _) = first.resolve(&mut fonts, 13.0) else {
+            return;
+        };
+        let mut copy = FontSystem::new_with_locale_and_db("en-US".to_owned(), fonts.db().clone());
+        let mut second = OpticalSizes::new(&family);
+        let (Some(again), _) = second.resolve(&mut copy, 13.0) else {
+            panic!("no copy");
+        };
+        assert_eq!(name, again);
+        let ids: Vec<_> = copy
+            .db()
+            .faces()
+            .filter(|f| f.families.iter().any(|(n, _)| **n == *again))
+            .map(|f| f.id)
+            .collect();
+        assert!(!ids.is_empty());
+        assert!(ids.iter().all(|id| !copy.face_variations(*id).is_empty()));
     }
 }

@@ -26,21 +26,44 @@ use super::tokens::{self, Elevation};
 /// True where shortcuts print as macOS glyphs.
 pub(super) const MAC: bool = cfg!(target_os = "macos");
 
-/// The width of `text` at `size` in the UI face, from the glyph advances the renderer measured in
-/// the face it loaded (`approval::glyph_px`, a per-glyph table, so a lookup per character and no
-/// shaping on the frame path). The table carries a margin for kerning, so a label sized from this
-/// is never cut by an ellipsis. Before the face is measured (and for glyphs outside printable
-/// ASCII) a proportional guess stands in.
+/// The width of `text` drawn at `size` in `weight`: the string shaped in the UI face exactly as the
+/// renderer shapes it (`gpu::text_measure`, cached per size, weight and text), so a layout built
+/// from it is the drawn width on every frame whatever was measured before. Only where no face is
+/// installed (no GPU, as in headless tests) a proportional estimate stands in.
+pub(super) fn text_width_w(text: &str, size: f32, weight: Weight) -> f32 {
+    super::gpu::text_measure::width(text, size, weight.measured())
+        .unwrap_or_else(|| super::gpu::text_measure::estimate(text, size))
+        + FIT_SLACK
+}
+
+/// Added to every measured width: the renderer cuts text that is wider than its room by any
+/// amount, and its room is scaled to device pixels, so a box exactly as wide as the text could
+/// lose to rounding. Constant, so gaps built from widths stay equal row to row.
+const FIT_SLACK: f32 = 0.5;
+
+/// `text` cut at its end with an ellipsis so it is no wider than `width` at `size` in `weight`,
+/// measured in the face it is drawn in; whole when it fits.
+pub(super) fn fit_end(text: &str, size: f32, weight: Weight, width: f32) -> String {
+    if text_width_w(text, size, weight) <= width {
+        return text.to_owned();
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let (mut lo, mut hi) = (0, chars.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let candidate: String = chars[..mid].iter().chain(&['\u{2026}']).collect();
+        if text_width_w(&candidate, size, weight) <= width {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    chars[..lo].iter().chain(&['\u{2026}']).collect()
+}
+
+/// The width of regular-weight `text` at `size`; see [`text_width_w`].
 pub(super) fn text_width(text: &str, size: f32) -> f32 {
-    text.chars()
-        .map(|c| {
-            super::approval::glyph_px(c, size).unwrap_or(match c {
-                '\u{00B7}' | '\u{2026}' | '\u{2022}' => size * 0.5,
-                _ if c.is_ascii() => size * 0.62,
-                _ => size,
-            })
-        })
-        .sum()
+    text_width_w(text, size, Weight::Regular)
 }
 
 /// Wraps `text` (cleaned of characters that reorder or hide text) into at most `max_lines` rows no
@@ -126,10 +149,21 @@ fn label(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Weight {
+pub(super) enum Weight {
     Regular,
     Medium,
     Semibold,
+}
+
+impl Weight {
+    fn measured(self) -> super::gpu::text_measure::W {
+        use super::gpu::text_measure::W;
+        match self {
+            Self::Regular => W::Regular,
+            Self::Medium => W::Medium,
+            Self::Semibold => W::Semibold,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -438,7 +472,7 @@ pub(super) fn menu_row(
     right -= 8.0;
     let avail = (right - left).max(0.0);
     // The estimate runs short for a medium face; labels carry an ellipsis, so lean generous.
-    let title_w = (text_width(spec.title, 13.0) + 6.0).min(avail);
+    let title_w = (text_width_w(spec.title, 13.0, Weight::Medium) + 6.0).min(avail);
     let title_rect = if two_line {
         [left, y + 5.0, avail, 20.0]
     } else {
@@ -686,7 +720,7 @@ pub(super) fn hint_badge(
     chord: &str,
     bounds: UiRect,
 ) -> UiRect {
-    let w = (text_width(chord, 10.5) + 12.0).max(HINT_BADGE_HEIGHT);
+    let w = (text_width_w(chord, 10.5, Weight::Semibold) + 12.0).max(HINT_BADGE_HEIGHT);
     let x = (center[0] - w * 0.5)
         .min(bounds[0] + bounds[2] - w)
         .max(bounds[0]);
@@ -818,7 +852,7 @@ pub(super) const BUTTON_HEIGHT_SMALL: f32 = 26.0;
 pub(super) fn button_width(label: &str, chord: Option<&str>, small: bool) -> f32 {
     let size = if small { 12.0 } else { 12.5 };
     let cap = chord.map_or(0.0, |c| 6.0 + keycap_width(c));
-    26.0 + text_width(label, size) + cap
+    26.0 + text_width_w(label, size, Weight::Medium) + cap
 }
 
 /// Draws a button filling `rect` (height [`BUTTON_HEIGHT`], or [`BUTTON_HEIGHT_SMALL`] in a row).
@@ -895,7 +929,7 @@ pub(super) fn pill_button(
         ink
     };
     let size = if small { 12.0 } else { 12.5 };
-    let text_w = text_width(text, size);
+    let text_w = text_width_w(text, size, Weight::Medium);
     let cap_w = chord.map_or(0.0, |c| 6.0 + keycap_width(c));
     let start = drawn[0] + (drawn[2] - (text_w + cap_w)).max(0.0) * 0.5;
     label(
@@ -1125,7 +1159,7 @@ pub(super) fn section_header(
     );
     match style {
         HeaderStyle::Group => {
-            let title_w = text_width(title, 11.5);
+            let title_w = text_width_w(title, 11.5, Weight::Semibold);
             label(
                 scene,
                 [x + 10.0, y + 8.0, title_w.min((w - 20.0).max(0.0)), 14.0],
@@ -1141,14 +1175,19 @@ pub(super) fn section_header(
                 after += 8.0;
                 label(
                     scene,
-                    [after, y + 8.0, text_width(&text, 11.5) + 4.0, 14.0],
+                    [
+                        after,
+                        y + 8.0,
+                        text_width_w(&text, 11.5, Weight::Medium) + 4.0,
+                        14.0,
+                    ],
                     &text,
                     11.5,
                     t3,
                     Weight::Medium,
                     Align::Left,
                 );
-                after += text_width(&text, 11.5) + 4.0;
+                after += text_width_w(&text, 11.5, Weight::Medium) + 4.0;
             }
             if let Some(trailing) = trailing {
                 let at = (after + 12.0).min(x + w - 10.0);

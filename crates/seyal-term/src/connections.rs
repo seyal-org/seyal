@@ -494,8 +494,8 @@ pub(super) fn draw_chip(
 pub(super) fn location_width(chip: &Chip) -> f32 {
     let word_w = chip
         .link
-        .map_or(0.0, |link| kit::text_width(link.word(), 11.0) * 1.1 + 8.0);
-    8.0 + 14.0 + kit::text_width(&chip.label, 11.0) * 1.1 + word_w + 8.0
+        .map_or(0.0, |link| kit::text_width(link.word(), 11.0) + 8.0);
+    8.0 + 14.0 + kit::text_width(&chip.label, 11.0) + word_w + 8.0
 }
 
 /// The pane header's location chip: the host's name and its state. Returns the width used.
@@ -507,9 +507,9 @@ pub(super) fn draw_location(
 ) -> f32 {
     let [x, y, w, h] = rect;
     let height = 20.0_f32.min(h);
-    let name_w = kit::text_width(&chip.label, 11.0) * 1.1;
+    let name_w = kit::text_width(&chip.label, 11.0);
     let word = chip.link.map(Link::word);
-    let word_w = word.map_or(0.0, |word| kit::text_width(word, 11.0) * 1.1 + 8.0);
+    let word_w = word.map_or(0.0, |word| kit::text_width(word, 11.0) + 8.0);
     let full = 8.0 + 14.0 + name_w + word_w + 8.0;
     // The state word goes first when the room is short; the name keeps what is left.
     let used = if full <= w {
@@ -767,17 +767,9 @@ fn chosen(item: &Item, keyboard: usize, pointer_over: Option<Action>) -> Option<
     })
 }
 
-/// Cuts `text` with an ellipsis so it fits `width` at `size` (the width is an estimate).
-fn fit(text: &str, size: f32, width: f32) -> String {
-    let per = size * 0.56 * 1.1;
-    let room = (width / per).floor().max(0.0) as usize;
-    let count = text.chars().count();
-    if count <= room {
-        text.to_owned()
-    } else {
-        let keep = room.saturating_sub(1);
-        format!("{}\u{2026}", text.chars().take(keep).collect::<String>())
-    }
+/// Cuts `text` with an ellipsis so it fits `width` at `size`, measured as drawn.
+fn fit(text: &str, size: f32, weight: kit::Weight, width: f32) -> String {
+    kit::fit_end(text, size, weight, width)
 }
 
 pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
@@ -938,7 +930,7 @@ fn action_words(actions: &[Action]) -> String {
 /// [`kit::menu_row`] gives its hint, shared out by the width of each word.
 fn action_slots(row: UiRect, actions: &[Action]) -> Vec<(UiRect, Action)> {
     let words = action_words(actions);
-    let span = (kit::text_width(&words, 12.0) * 1.15 + 10.0).min(row[2] * 0.4);
+    let span = (kit::text_width(&words, 12.0) + 10.0).min(row[2] * 0.4);
     let right = row[0] + row[2] - 12.0;
     let weights: Vec<f32> = actions
         .iter()
@@ -978,10 +970,16 @@ fn draw_row(
             .map(Action::label)
     };
     let text_left = rect[0] + 12.0 + 22.0;
-    let title = fit(&item.label, 13.0, rect[2] - (text_left - rect[0]) - 100.0);
+    let title = fit(
+        &item.label,
+        13.0,
+        kit::Weight::Medium,
+        rect[2] - (text_left - rect[0]) - 100.0,
+    );
     let detail = fit(
         &item.subtitle,
         11.0,
+        kit::Weight::Regular,
         rect[2] - (text_left - rect[0]) - 100.0,
     );
     kit::menu_row(

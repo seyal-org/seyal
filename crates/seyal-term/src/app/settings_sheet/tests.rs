@@ -1495,34 +1495,25 @@ fn tab_and_shift_tab_reach_every_control_of_every_page_wholly_in_view() {
     }
 }
 
-/// Real glyph widths of the system UI face, to check that text fits its box. `None` when the
-/// machine has no usable face (the check is then skipped and says so).
-fn glyph_table() -> Option<Vec<f32>> {
-    crate::app::gpu::measure_system_ui_glyphs()
-}
-
 /// No text on any page is wider than the box it is drawn in (a renderer cuts such text with an
-/// ellipsis), at a large and a small window.
+/// ellipsis), at a large and a small window. Widths are shaped in the system UI face, in each
+/// text's own weight.
 #[test]
 fn no_text_on_any_page_is_wider_than_its_box() {
-    // The system's face when there is one; otherwise the estimate the layout itself falls back
-    // to (so the check still runs on a machine with no fonts). Another test in the same process
-    // may already have recorded glyph widths for the layout to use; then the layout's own
-    // measure is the one to hold the boxes to.
-    let recorded = crate::app::approval::glyph_px('m', 13.0).is_some();
-    let table = glyph_table();
-    let width = |s: &str, size: f32| -> f32 {
-        if recorded {
-            return super::measure::tw(s, size);
-        }
-        s.chars()
-            .map(|c| match &table {
-                Some(table) if (' '..='~').contains(&c) => {
-                    table[(c as u32 - ' ' as u32) as usize] * size
-                }
-                _ => size * 0.6,
-            })
-            .sum()
+    use crate::app::gpu::text_measure::{self, W};
+    if !text_measure::install_system_ui_for_tests() {
+        eprintln!("no usable UI face on this machine: skipped");
+        return;
+    }
+    let width = |t: &crate::app::gpu::UiText| -> f32 {
+        let weight = if t.weight {
+            W::Semibold
+        } else if t.medium {
+            W::Medium
+        } else {
+            W::Regular
+        };
+        text_measure::width(&t.text, t.size, weight).unwrap_or(0.0)
     };
     for size in [(1300u32, 820u32), (900, 600)] {
         let mut app = open();
@@ -1539,7 +1530,7 @@ fn no_text_on_any_page_is_wider_than_its_box() {
                     let mut scene = UiScene::default();
                     app.draw_settings(&mut scene);
                     for t in scene.texts() {
-                        let wide = width(&t.text, t.size);
+                        let wide = width(t);
                         assert!(
                             wide <= t.rect[2] + 0.5,
                             "{label} at {size:?}: {:?} is {wide:.1} wide in a {:.1} box",
