@@ -29,6 +29,19 @@ pub(crate) struct UiShape {
     /// Time-driven modulation done on the GPU from the frame clock, so an idle scene costs no
     /// rebuild: a light sweeping along the shape, or a slow pulse of its alpha.
     pub motion: Motion,
+    /// A radial gradient (a lit sphere) in place of the fill, with an inset shade along the
+    /// bottom edge. Only for circles (radii of half the size).
+    pub radial: Option<Radial>,
+}
+
+/// A radial gradient: the centre as an offset from the shape's centre in diameters (negative
+/// is up and left), and four colour stops evaluated in the fragment shader at fixed radii of
+/// 0, 8, 26, 62 and 100 percent of the distance to the farthest corner (stops 0 and 1 share the
+/// first, flat, 8 percent).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Radial {
+    pub center: [f32; 2],
+    pub stops: [UiColor; 4],
 }
 
 /// A drop shadow in logical points: a Gaussian blur of the shape grown by `spread`, moved by
@@ -234,12 +247,28 @@ impl Instance {
                 scale,
             ],
             kind: match shape.motion {
+                _ if shape.radial.is_some() => 7,
                 Motion::None => 0,
                 Motion::Sweep => 4,
                 Motion::Pulse => 5,
             },
             ..Self::zeroed()
         }
+        .with_radial(shape.radial, scale)
+    }
+
+    /// A sphere's gradient stops ride in the fill, gradient end, highlight and border colours,
+    /// and its centre offset in the first two style values.
+    fn with_radial(mut self, radial: Option<Radial>, scale: f32) -> Self {
+        if let Some(radial) = radial {
+            let [a, b, c, d] = radial.stops.map(linear_color);
+            self.fill = a;
+            self.fill_end = b;
+            self.highlight = c;
+            self.border = d;
+            self.style = [radial.center[0], radial.center[1], 0.0, scale];
+        }
+        self
     }
 
     /// The drop shadow of a shape whose physical rect is `rect`, or `None` when it draws nothing.
@@ -908,6 +937,30 @@ fn rounded_distance(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32
         let sigma = max(i.style.y, fringe * 0.5);
         let alpha = i.fill.a * 0.5 * (1.0 - tanh(0.85 * d / sigma));
         return vec4<f32>(i.fill.rgb * alpha, alpha) * i.opacity;
+    }
+    if i.kind == 7u {
+        // A lit sphere: a CSS-style radial gradient reaching the farthest corner, then an inset
+        // shade hugging the bottom edge. Stops: fill, fill_end, highlight, border.
+        let d = rounded_distance(i.local, i.half_size, i.radii);
+        let fringe = max(0.001, max(pixel_step.x, pixel_step.y));
+        let coverage = clamp(0.5 - d / fringe, 0.0, 1.0);
+        let c = i.style * 2.0 * i.half_size;
+        let reach = length(abs(c) + i.half_size);
+        let t = clamp(length(i.local - c) / reach, 0.0, 1.0);
+        var col = i.fill.rgb;
+        if t > 0.62 {
+            col = mix(i.highlight.rgb, i.border.rgb, (t - 0.62) / 0.38);
+        } else if t > 0.26 {
+            col = mix(i.fill_end.rgb, i.highlight.rgb, (t - 0.26) / 0.36);
+        } else if t > 0.08 {
+            col = mix(i.fill.rgb, i.fill_end.rgb, (t - 0.08) / 0.18);
+        }
+        let inside = max(-d, 0.0);
+        let band = 2.0 * i.highlight_width;
+        let bottom = smoothstep(0.0, 1.0, i.local.y / i.half_size.y);
+        let shade = 0.2 * (1.0 - smoothstep(0.0, band, inside)) * bottom;
+        let alpha = coverage * i.opacity;
+        return vec4<f32>(col * (1.0 - shade) * alpha, alpha);
     }
     if i.kind == 0u || i.kind >= 4u {
         var motion = 1.0;

@@ -128,23 +128,26 @@ fn other_waiting(entries: &[Entry]) -> usize {
         .sum()
 }
 
-/// A workspace orb: a lit sphere in the workspace colour.
+/// A workspace orb: a lit sphere in the workspace colour. A radial gradient centred up and to
+/// the left (34%, 28% of the box) runs from a white specular spot through a lightened colour
+/// and the colour itself to a darkened rim, with a soft shade along the bottom edge.
 pub(super) fn orb(scene: &mut UiScene, [cx, cy]: [f32; 2], d: f32, color: UiColor) {
-    let lighter = mix(color, [255, 255, 255, 255], 0.45);
-    let darker = mix(color, [0, 0, 0, 255], 0.18);
+    let light = mix(color, [255, 255, 255, 255], 0.45);
+    let dark = mix(color, [0, 0, 0, 255], 0.30);
+    // The specular stop is 95% white over what lies beneath it.
+    let specular = mix(light, [255, 255, 255, 255], 0.95);
     scene.shape(UiShape {
         rect: [cx - d * 0.5, cy - d * 0.5, d, d],
-        fill: lighter,
-        fill_end: Some(darker),
-        highlight: [255, 255, 255, 110],
-        border: [0, 0, 0, 30],
-        border_width: Some(0.5),
         radii: [d * 0.5; 4],
+        radial: Some(super::gpu::Radial {
+            center: [0.34 - 0.5, 0.28 - 0.5],
+            stops: [specular, light, color, dark],
+        }),
         shadows: [
             super::gpu::UiShadow {
-                color: [color[0], color[1], color[2], 70],
-                offset: [0.0, 1.5],
-                blur: 2.0,
+                color: [0, 0, 0, 64],
+                offset: [0.0, 1.0],
+                blur: 1.0,
                 spread: 0.0,
             },
             Default::default(),

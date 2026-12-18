@@ -575,3 +575,62 @@ fn raised_shapes_draw_gradient_highlight_and_offset_shadow_on_gpu() {
     // A flat shape with no new fields draws exactly as before: no gradient across it.
     assert_eq!(pixel(75, 12), pixel(75, 38));
 }
+
+/// The workspace orb is a lit sphere: a specular spot up and to the left of centre, a dark rim.
+#[test]
+fn the_workspace_orb_is_a_radial_sphere_with_a_specular_spot_on_gpu() {
+    let (mut painter, _adapter, _hardware) = match pollster::block_on(create_headless()) {
+        Ok(gpu) => gpu,
+        Err(error) => {
+            crate::test_support::skipped(&format!("orb GPU test: {error}"));
+            return;
+        }
+    };
+    let size = (176, 176);
+    painter.resize(size.0, size.1, 1.0, 2, 1);
+    let mut underlay = UiScene::default();
+    underlay.shape(UiShape {
+        rect: [0.0, 0.0, 176.0, 176.0],
+        fill: [255, 255, 255, 255],
+        ..UiShape::default()
+    });
+    painter.set_underlay(&underlay, 1.0);
+    // One 88 px orb in a mid blue, drawn as the chrome draws it.
+    let d = 88.0_f32;
+    let mut ui = UiScene::default();
+    crate::app::workspaces::orb(&mut ui, [88.0, 88.0], d, [63, 106, 246, 255]);
+    painter.set_ui(&ui, 1.0);
+    let screen = Screen {
+        cols: 2,
+        rows: vec![vec![Cell::default(), Cell::default()]],
+        ..Screen::default()
+    };
+    let rgba = painter.render_rgba(size, &screen).unwrap();
+    let luma = |x: i32, y: i32| {
+        let i = ((y as u32 * size.0 + x as u32) * 4) as usize;
+        0.2126 * f32::from(rgba[i]) + 0.7152 * f32::from(rgba[i + 1]) + 0.0722 * f32::from(rgba[i + 2])
+    };
+    // Peak luminance within a few pixels of (-0.16 d, -0.22 d) from the centre, and the range
+    // across the disc.
+    let (cx, cy) = (88, 88);
+    let (sx, sy) = (cx + (-0.16 * d) as i32, cy + (-0.22 * d) as i32);
+    let mut peak = 0.0_f32;
+    for y in sy - 5..=sy + 5 {
+        for x in sx - 5..=sx + 5 {
+            peak = peak.max(luma(x, y));
+        }
+    }
+    let mut low = 255.0_f32;
+    let mut high = 0.0_f32;
+    for y in 0..176 {
+        for x in 0..176 {
+            let (dx, dy) = ((x - cx) as f32, (y - cy) as f32);
+            if (dx * dx + dy * dy).sqrt() < d * 0.5 - 2.0 {
+                low = low.min(luma(x, y));
+                high = high.max(luma(x, y));
+            }
+        }
+    }
+    assert!(peak >= 240.0, "specular peak {peak}");
+    assert!(high - low >= 130.0, "luminance range {}", high - low);
+}
