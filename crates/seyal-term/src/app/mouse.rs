@@ -49,6 +49,9 @@ impl App {
         let old = self.logical_pointer();
         self.pointer = position;
         let new = self.logical_pointer();
+        if old != new {
+            self.hints_pointer_moved();
+        }
         if old == new || self.overlay == Overlay::Settings {
             // The sheet decides itself whether a frame is needed (`settings_hover_moved`).
             return;

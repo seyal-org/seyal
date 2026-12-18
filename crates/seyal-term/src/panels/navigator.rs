@@ -163,7 +163,7 @@ pub(in crate::app) fn navigator_rows(
         out.push(NavigatorRow::Tab(TabRow {
             id: tab_id.to_owned(),
             workspace: id.to_owned(),
-            title: tabstrip::tab_title(tab, index),
+            title: tabstrip::tab_title_in(tab, index, lead.and_then(directory)),
             active: selected,
             expanded: tab_expanded,
             pane_count: ids.len(),

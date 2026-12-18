@@ -19,6 +19,7 @@ impl App {
         self.tile_context = Default::default();
         self.retile_panels();
         self.read_panel_settings();
+        self.read_hint_settings();
         let animations = self.call("settings.get", json!({"key":"term.animations"}))["value"]
             .as_bool()
             .unwrap_or(true);

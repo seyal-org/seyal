@@ -252,6 +252,14 @@ impl App {
             text: self.appearance.metrics.sidebar_title_size(),
             rail: self.panels.rail,
         };
+        if self.panels.agents_drag.is_none() {
+            self.panels.agents_height =
+                number(self, "ui.agents_height", super::panels::AGENTS_DEFAULT);
+            self.panels.agents_collapsed = self
+                .call("settings.get", json!({"key":"ui.agents_collapsed"}))["value"]
+                .as_bool()
+                .unwrap_or(false);
+        }
         self.panels.right_width = number(
             self,
             "ui.right_panel_width",
@@ -793,6 +801,7 @@ impl App {
         }
         self.panels.agents_collapsed = !self.panels.agents_collapsed;
         self.panels.agents_first = 0;
+        self.save_agents_setting("ui.agents_collapsed", json!(self.panels.agents_collapsed));
         self.force_dirty = true;
         self.sync();
     }
@@ -829,8 +838,21 @@ impl App {
         self.sync();
     }
 
+    /// Keeps the section's height or fold across restarts, as every sidebar size is kept.
+    fn save_agents_setting(&mut self, key: &str, value: Value) {
+        let params =
+            appearance_setting_params(key, value, self.saves_portable_preferences("settings.set"));
+        if let Err(error) = self.rt.call("settings.set", params) {
+            self.toast(error.message);
+        }
+    }
+
     pub(super) fn end_agents_drag(&mut self) {
         if self.panels.agents_drag.take().is_some() {
+            self.save_agents_setting(
+                "ui.agents_height",
+                json!(self.panels.agents_height.round().clamp(0.0, 4000.0) as u32),
+            );
             if let Some(window) = &self.window {
                 window.set_cursor(winit::window::CursorIcon::Default);
             }

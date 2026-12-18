@@ -272,7 +272,7 @@ impl App {
             if let Some(id) = tab["id"].as_str() {
                 ctx.tabs.push(Choice::new(
                     id,
-                    panels::plain(&tabstrip::tab_title(tab, i), 60),
+                    panels::plain(&super::tab_jump::title_of(self, tab, i), 60),
                 ));
             }
         }

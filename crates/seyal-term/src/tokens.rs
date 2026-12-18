@@ -201,6 +201,10 @@ pub(crate) const RADIUS_HOVER_CARD: f32 = 14.0;
 pub(crate) const RADIUS_MENU_ROW: f32 = 10.0;
 pub(crate) const RADIUS_BUTTON: f32 = 9.0;
 pub(crate) const RADIUS_KEYCAP: f32 = 5.0;
+pub(crate) const RADIUS_HINT_BADGE: f32 = 6.0;
+/// The hold-for-shortcuts badge: near-black at 90 %, white text, in both appearances.
+pub(crate) const HINT_BADGE_FILL: UiColor = [28, 28, 32, 230];
+pub(crate) const HINT_BADGE_INK: UiColor = [255, 255, 255, 255];
 
 /// True when a fill reads as dark, for surfaces drawn without the finish at hand.
 pub(crate) fn is_dark(fill: UiColor) -> bool {

@@ -53,6 +53,16 @@ version = 1
 # sidebar_padding = 14
 # Space between sidebar rows in logical points (whole number 0 to 20)
 # sidebar_spacing = 2
+# Height in points of the sidebar's Agents & processes section; drag its divider to change it. The window keeps it within what fits (whole number 0 to 4000)
+# agents_height = 224
+# Fold the sidebar's Agents & processes section to its header; click the header to fold or open it (true or false)
+# agents_collapsed = false
+# Hold the command key alone to show each tab, workspace and button's shortcut as a small badge; any other key, a click or leaving the window hides them (true or false)
+# shortcut_hints = true
+# How long the command key is held alone before shortcut hints show, in milliseconds (whole number 150 to 2000)
+# shortcut_hints_delay_ms = 450
+# How long the pointer rests on a tab before a card lists its panes, in milliseconds (whole number 150 to 2000)
+# tab_hover_delay_ms = 600
 # Text size of interface text (sidebar, tabs, popovers) in points (whole number 8 to 32)
 # text_size = 12
 # Application appearance independently of the terminal palette (one of system, light, dark)

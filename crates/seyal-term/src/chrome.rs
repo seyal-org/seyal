@@ -6,7 +6,7 @@ use super::{
         HEADER_HEIGHT, PANE_CONTROL_COUNT, PANE_CONTROL_SIZE, Point, Rect, TITLE_HEIGHT, contains,
         pane_control_columns,
     },
-    tabstrip::{CLOSE_SIZE, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_WIDTH, tab_title},
+    tabstrip::{CLOSE_SIZE, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_WIDTH},
 };
 use seyal_protocol::screen::Rgb;
 
@@ -372,7 +372,7 @@ impl Toolbar {
             .enumerate()
             .map(|(index, tab)| {
                 capsule_width(
-                    &tab_title(tab, index),
+                    &super::tab_jump::title_of(app, tab, index),
                     (index == active).then(|| tab_path(app, tab)).flatten(),
                     index == active,
                 )
@@ -473,6 +473,13 @@ impl Toolbar {
         self.controls
             .iter()
             .find_map(|(rect, tool)| matches!(tool, Tool::Sessions).then_some(*rect))
+    }
+
+    /// The rect of a button (not a tab).
+    pub(crate) fn control_rect(&self, wanted: &Tool) -> Option<Rect> {
+        self.controls
+            .iter()
+            .find_map(|(rect, tool)| (tool == wanted).then_some(*rect))
     }
 
     /// The workspace button's rect.
@@ -590,7 +597,7 @@ impl Toolbar {
             let status = tab_id
                 .and_then(|id| app.panels.tab_status(id))
                 .filter(|_| app.appearance.show_status);
-            let title = tab_title(tab, *index);
+            let title = super::tab_jump::title_of(app, tab, *index);
             let drop = app
                 .drop_preview
                 .as_ref()

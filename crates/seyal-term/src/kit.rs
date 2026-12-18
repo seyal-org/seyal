@@ -651,6 +651,53 @@ pub(super) fn keycap(
     width
 }
 
+/// A hold-for-shortcuts badge: a small dark pill with the chord in white, centred on `center` and
+/// kept inside `bounds`. The same dark pill in light and dark, as it floats over any surface.
+/// Returns the rect drawn.
+pub(super) fn hint_badge(
+    scene: &mut UiScene,
+    center: [f32; 2],
+    chord: &str,
+    bounds: UiRect,
+) -> UiRect {
+    let w = (text_width(chord, 10.5) + 12.0).max(HINT_BADGE_HEIGHT);
+    let x = (center[0] - w * 0.5)
+        .min(bounds[0] + bounds[2] - w)
+        .max(bounds[0]);
+    let y = (center[1] - HINT_BADGE_HEIGHT * 0.5)
+        .min(bounds[1] + bounds[3] - HINT_BADGE_HEIGHT)
+        .max(bounds[1]);
+    let rect = [x, y, w, HINT_BADGE_HEIGHT];
+    scene.shape(UiShape {
+        rect,
+        fill: tokens::HINT_BADGE_FILL,
+        border_width: Some(0.0),
+        radii: [tokens::RADIUS_HINT_BADGE; 4],
+        shadows: [
+            UiShadow {
+                color: [0, 0, 0, 64],
+                offset: [0.0, 2.0],
+                blur: 3.0,
+                spread: 0.0,
+            },
+            UiShadow::default(),
+        ],
+        ..UiShape::default()
+    });
+    label(
+        scene,
+        rect,
+        chord,
+        10.5,
+        tokens::HINT_BADGE_INK,
+        Weight::Semibold,
+        Align::Center,
+    );
+    rect
+}
+
+pub(super) const HINT_BADGE_HEIGHT: f32 = 17.0;
+
 /// A hint with no cap: plain 12 pt text, right-aligned in `rect`; tertiary, or muted white on the
 /// lens.
 pub(super) fn hint_text(

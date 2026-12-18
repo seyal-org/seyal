@@ -569,6 +569,18 @@ impl Model {
         Ok(())
     }
 
+    /// Gives the workspace the lowest quick slot (1 to 9) nobody holds. An explicit slot, or no
+    /// free slot, leaves it as it is.
+    pub fn assign_free_slot(&mut self, workspace: &str) -> R<Option<u8>> {
+        let taken: Vec<u8> = self.workspaces.iter().filter_map(|w| w.quick_slot).collect();
+        let ws = self.ws_mut(workspace)?;
+        if ws.quick_slot.is_some() {
+            return Ok(ws.quick_slot);
+        }
+        ws.quick_slot = (1..=9).find(|n| !taken.contains(n));
+        Ok(ws.quick_slot)
+    }
+
     /// A workspace for the slot, made (and named `slot N`) if none is assigned. True if made.
     pub fn slot_workspace_or_create(&mut self, slot: u8) -> R<(String, bool)> {
         match self.activate_slot(slot) {

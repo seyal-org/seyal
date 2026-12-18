@@ -61,6 +61,10 @@ mod form_build;
 mod gpu;
 #[path = "health_banner.rs"]
 mod health_banner;
+#[path = "app/hints.rs"]
+mod hints;
+#[path = "app/hover_card.rs"]
+mod hover_card;
 #[path = "input.rs"]
 mod input;
 #[cfg(test)]
@@ -473,6 +477,7 @@ struct App {
     last_name_click: Option<(Instant, accessibility::NavigationTarget)>,
     resize_preview: Option<(DividerAxis, f32)>,
     last_divider_click: Option<(String, Instant)>,
+    hints: hints::Hints,
     /// When the sidebar edge was last pressed, for the double-click that resets its width.
     last_sidebar_edge_click: Option<Instant>,
     drop_preview: Option<(String, String)>,
@@ -773,6 +778,7 @@ impl App {
             last_name_click: None,
             resize_preview: None,
             last_divider_click: None,
+            hints: hints::Hints::default(),
             last_sidebar_edge_click: None,
             drop_preview: None,
             last_mouse_click: None,
