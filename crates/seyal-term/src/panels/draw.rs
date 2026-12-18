@@ -427,6 +427,21 @@ pub(in crate::app) fn draw_sidebar_with(
             }
         }
     }
+    if layout.scroll_area[2] > 0.0 && layout.scroll_area[3] > 0.0 {
+        // The list scrolls: fades where rows hide and a thumb (K8), over the sidebar's own fill.
+        let shown = layout.rows.iter().filter(|(_, i)| *i >= layout.first).count();
+        let mut fill = colors.sidebar;
+        fill[3] = 255;
+        crate::app::kit::scroll_affordance(
+            scene,
+            layout.scroll_area,
+            layout.first,
+            shown,
+            layout.total,
+            fill,
+            colors,
+        );
+    }
     draw_agents(scene, &layout.agents, state, pointer, colors, appearance);
 }
 

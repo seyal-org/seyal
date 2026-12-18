@@ -527,12 +527,8 @@ impl App {
             && let Some(rect) = self.geometry().left_panel
         {
             let visible = self.panels.sidebar_view(rect).visible;
-            self.panels.sidebar_first = keep_visible(
-                self.panels.sidebar_first,
-                self.panels.sidebar_sel,
-                visible,
-                self.panels.navigator_len(),
-            );
+            self.panels
+                .keep_sidebar_visible(self.panels.sidebar_sel, visible);
         }
     }
 
@@ -1604,12 +1600,8 @@ impl App {
             let visible = self.panels.sidebar_view(rect).visible;
             let nav_len = self.panels.navigator_len();
             if self.panels.sidebar_sel < nav_len {
-                self.panels.sidebar_first = keep_visible(
-                    self.panels.sidebar_first,
-                    self.panels.sidebar_sel,
-                    visible,
-                    nav_len,
-                );
+                self.panels
+                    .keep_sidebar_visible(self.panels.sidebar_sel, visible);
             }
         }
         self.clamp_panel_scroll();

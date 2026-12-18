@@ -314,6 +314,23 @@ fn sidebar_rows_fit_and_hit_test() {
 }
 
 #[test]
+fn a_long_list_scrolls_with_a_cue_over_the_rows_and_a_short_one_does_not() {
+    let rect = [8.0, 52.0, 220.0, 500.0];
+    let owner = |_: usize| None;
+    let long = sidebar_layout_with(rect, 16, 0, SidebarMetrics::default(), &owner);
+    let [_, top, _, height] = long.scroll_area;
+    assert!(height > 0.0, "a list that overflows shows its cue");
+    assert_eq!((long.first, long.total), (0, 16));
+    // The cue's area ends where the last whole row ends: no gap of unused room above the next
+    // section beyond one row.
+    let last = long.rows.last().unwrap().0;
+    assert!((top + height - (last[1] + last[3])).abs() < 0.5);
+    assert!(rect[1] + rect[3] - (last[1] + last[3]) < 46.0 + 8.0 + 6.0 + 1.0);
+    let short = sidebar_layout_with(rect, 3, 0, SidebarMetrics::default(), &owner);
+    assert_eq!(short.scroll_area[2], 0.0, "nothing scrolls, no cue");
+}
+
+#[test]
 fn a_scrolled_list_keeps_its_tab_row_pinned_and_every_row_reachable() {
     let rect = [8.0, 52.0, 220.0, 500.0];
     // Row 0 is a tab; rows 1..12 are its panes. Row 12 is a second tab with the rest.

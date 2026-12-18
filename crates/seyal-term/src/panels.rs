@@ -1028,6 +1028,23 @@ impl PanelsState {
         }
     }
 
+    /// Scrolls the tab list, if it must, so row `selected` shows. A pane row that has to scroll
+    /// into view from above brings its tab row with it when both fit, so the tab's panes are
+    /// never shown without their tab.
+    pub(super) fn keep_sidebar_visible(&mut self, selected: usize, visible: usize) {
+        let len = self.navigator_len();
+        let mut first = keep_visible(self.sidebar_first, selected, visible, len);
+        if first > 0
+            && selected >= first
+            && let Some(owner) = self.owning_tab(selected)
+            && owner < first
+            && selected < owner + visible
+        {
+            first = owner;
+        }
+        self.sidebar_first = first;
+    }
+
     /// The tab row that owns navigator row `index`, when that row is a nested pane.
     fn owning_tab(&self, index: usize) -> Option<usize> {
         if !matches!(self.navigator.get(index)?, NavigatorRow::Pane(_)) {
