@@ -472,7 +472,7 @@ fn draw_rail_agent(
         scene,
         at,
         size,
-        Some(&agent.title.to_lowercase()),
+        Some(&agent_tile(state, agent)),
         PanelsState::agent_status(agent),
         colors.sidebar,
         colors,
@@ -511,7 +511,7 @@ fn draw_row(
                 agent.title.clone(),
                 state.agent_detail(agent),
                 chip_word(agent),
-                Some(agent.title.to_lowercase()),
+                Some(agent_tile(state, agent)),
             )
         }
         Item::Process(index) => {
@@ -581,4 +581,15 @@ fn draw_row(
         size: 11.0,
         ..UiText::default()
     });
+}
+
+/// The tile an agent row shows: its pane's tile, as the sidebar row and inbox resolve it,
+/// else its name.
+fn agent_tile(state: &PanelsState, agent: &AgentNode) -> String {
+    agent
+        .place
+        .as_ref()
+        .and_then(|place| state.pane_tile(&place.pane))
+        .map(str::to_owned)
+        .unwrap_or_else(|| agent.title.to_lowercase())
 }
