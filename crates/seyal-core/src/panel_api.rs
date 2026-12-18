@@ -339,6 +339,19 @@ impl Runtime {
                         .filter(|name| !name.trim().is_empty())
                 {
                     row["process"] = json!(name);
+                    // Only a program that is not the shell can be a launcher.
+                    if foreground.zip(child).is_some_and(|(g, c)| i64::from(g) != i64::from(c))
+                        && let (Some(group), Some(rows)) = (foreground, table)
+                    {
+                        let argv = process::foreground_argv(
+                            rows,
+                            group,
+                            members.get().and_then(|m| m.get(&group)).copied(),
+                        );
+                        if argv.len() > 1 {
+                            row["process_argv"] = json!(argv);
+                        }
+                    }
                 }
                 let approval = !approvals.is_empty() && approvals.contains(&(pane, sid.to_owned()));
                 if let Some((status, source)) =

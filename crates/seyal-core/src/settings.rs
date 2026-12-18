@@ -252,10 +252,16 @@ pub const DEFS: &[Def] = &[
         description: "Show a process tile (a coloured monogram of the foreground program) on sidebar rows and the rail",
     },
     Def {
+        key: "ui.process_icons_context",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Let a shell at its prompt take its tile from the folder it is in (a Cargo.toml, package.json, .git and so on) instead of the plain shell tile; the marker files are the manifest's @marker lines",
+    },
+    Def {
         key: "ui.process_icons",
         kind: Kind::Text,
         default: || json!(""),
-        description: "Extra process-tile entries, separated by semicolons: a glyph (shell, git, build, agent, test, logs, folder, bench, node, remote or vm), a #RRGGBB colour and the program names it stands for, for example \"git #ef6a3a jj; test #2fa36b mytests\". They come before the shipped list; a program in no entry gets the shell glyph",
+        description: "Extra process-tile entries, separated by semicolons: a glyph (see docs/config.md for the list), a #RRGGBB colour and the program names it stands for, for example \"git #ef6a3a jj; test #2fa36b mytests\". @marker FILE glyph lines choose the tile of a shell by the files in its folder, and @launcher NAME [WORD...] lines name programs that run another (sudo, uv run). They come before the shipped list; a program in no entry gets a run glyph in a hue taken from its name",
     },
     Def {
         key: "ui.show_pane_status",

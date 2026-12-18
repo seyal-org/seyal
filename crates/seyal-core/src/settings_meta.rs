@@ -242,6 +242,7 @@ const META: &[Meta] = &[
     m("ui.show_pane_cwd", "interface", "Pane header", "Show folder in pane details", "Show the working directory in pane details."),
     m("ui.show_process", "interface", "Pane header", "Show running program", "Show the name of the program running in a pane."),
     m("ui.show_process_icon", "interface", "Pane header", "Show program icon", "Show a coloured tile with a glyph for the program on sidebar rows, the rail and pane headers."),
+    m("ui.process_icons_context", "interface", "Pane header", "Icon follows the folder", "Give a shell at its prompt the tile of the project it is in (Rust, Node, Python, git and so on), found from marker files in the folder or the ones above it."),
     m("ui.show_pane_status", "interface", "Pane header", "Show agent status", "Show verified agent status in pane headers."),
     m("ui.pane_signals", "interface", "Pane header", "Pane signals", "How a pane shows that an agent needs you or failed. Classic: header status only. Quiet: also marks the pane. Full: adds a ring and motion while the window is focused.").o(SIGNALS),
     // interface: Panes

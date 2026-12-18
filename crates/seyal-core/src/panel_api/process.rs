@@ -24,6 +24,34 @@ pub(super) fn foreground_members(table: impl Iterator<Item = (i32, i32)>) -> Has
     members
 }
 
+/// Most words of a foreground command line a client is given.
+const ARGV_WORDS: usize = 8;
+/// Most characters kept of each word.
+const ARGV_WORD_CHARS: usize = 64;
+
+/// The first words of the foreground group leader's command line, so a client can see what a
+/// launcher (`uv run`, `sudo`, `npx`) runs. The line is untrusted: credentials are masked, every
+/// word is printable and bounded, and the list is short. It is for resolving a program only;
+/// clients must not display it.
+pub(super) fn foreground_argv(
+    table: &[crate::activity::Row],
+    group: i32,
+    fallback: Option<i32>,
+) -> Vec<String> {
+    let row = table
+        .iter()
+        .find(|row| row.pid == group)
+        .or_else(|| fallback.and_then(|pid| table.iter().find(|row| row.pid == pid)));
+    let Some(row) = row else {
+        return Vec::new();
+    };
+    crate::activity::redact(&row.args)
+        .split_whitespace()
+        .take(ARGV_WORDS)
+        .map(|word| crate::activity::plain(word, ARGV_WORD_CHARS))
+        .collect()
+}
+
 pub(super) fn foreground_name(
     group: i32,
     fallback: impl FnOnce() -> Option<i32>,
@@ -92,6 +120,31 @@ pub(super) fn status(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_foreground_argv_is_short_masked_and_printable() {
+        let row = |pid, args: &str| crate::activity::Row {
+            pid,
+            ppid: 1,
+            pgid: pid,
+            stat: "S+".into(),
+            args: args.into(),
+            secs: 0,
+        };
+        let long = "x".repeat(500);
+        let table = [
+            row(10, "uv run --token hunter2 pytest a b c d e f g h i j"),
+            row(11, &format!("tool {long}")),
+            row(12, "other"),
+        ];
+        let argv = foreground_argv(&table, 10, None);
+        assert_eq!(argv.len(), ARGV_WORDS);
+        assert_eq!(&argv[..5], ["uv", "run", "--token", "***", "pytest"]);
+        let long_argv = foreground_argv(&table, 11, None);
+        assert_eq!(long_argv[1].chars().count(), ARGV_WORD_CHARS);
+        assert_eq!(foreground_argv(&table, 99, Some(12)), ["other"]);
+        assert!(foreground_argv(&table, 99, None).is_empty());
+    }
 
     #[test]
     fn a_report_decides_the_status_unless_it_is_stale() {
