@@ -36,6 +36,12 @@ pub struct Client {
 }
 
 impl Client {
+    /// True once a reply broke the contract and the stream can no longer be used. A request refused
+    /// before it was sent leaves the stream in step, so this stays false for it.
+    pub fn is_broken(&self) -> bool {
+        self.broken
+    }
+
     pub fn connect(path: &Path) -> Result<Client, ClientError> {
         Ok(Client {
             conn: socket::connect_verified(path).map_err(ClientError::Connect)?,
