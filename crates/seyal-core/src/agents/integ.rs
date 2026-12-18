@@ -113,9 +113,6 @@ pub fn handles(m: &str) -> bool {
 
 const MARK: &str = "# seyal-report";
 const MAX_THREAD: usize = 500;
-const KINDS: &[&str] = &[
-    "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot",
-];
 const CAPS: &[(&str, &str)] = &[
     ("prompt", "agent.prompt"),
     (
@@ -446,13 +443,22 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     match m {
         "integration.inventory" => {
             let versions = p["versions"] == true;
-            let items: Vec<Value> = KINDS
+            let active = rt.x_inner(|i| i.manifest.active.clone());
+            let mut kinds: Vec<(&String, &crate::agents::manifest::KindManifest)> = active
+                .manifest
+                .kinds
                 .iter()
-                .map(|k| {
-                    let exe = crate::agent::command_for(k).and_then(|c| find_on_path(c[0]));
+                .filter(|(_, k)| !k.command.is_empty())
+                .collect();
+            kinds.sort_by_key(|(n, k)| (if k.order == 0 { u32::MAX } else { k.order }, (*n).clone()));
+            let items: Vec<Value> = kinds
+                .into_iter()
+                .map(|(k, km)| {
+                    let k = k.as_str();
+                    let exe = find_on_path(&km.command[0]);
                     let version = exe.as_ref().filter(|_| versions).and_then(|e| run_bounded(&[e, "--version"], None, Duration::from_secs(3), 4096)).map(|r| clip(r.out.lines().next().unwrap_or("").trim(), 100));
                     json!({"kind": k, "installed": exe.is_some(), "path": exe, "version": version, "version_source": version.as_ref().map(|_| "observed: --version output"),
-                        "resume": crate::agent::resume_command(k, "x").is_some(), "hook_snippet": snippet(k).is_some(),
+                        "resume": !km.resume.is_empty(), "hook_snippet": snippet(k).is_some(),
                         "qualified": false, "structured_state": "only through the report channel if the harness is configured to send it (claimed)"})
                 })
                 .collect();

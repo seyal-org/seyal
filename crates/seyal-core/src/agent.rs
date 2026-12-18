@@ -194,46 +194,6 @@ impl WaitIn {
     }
 }
 
-/// Kinds with a known launch command. Anything else needs an explicit argv.
-pub fn command_for(kind: &str) -> Option<&'static [&'static str]> {
-    Some(match kind {
-        "claude" => &["claude"],
-        "codex" => &["codex"],
-        "gemini" => &["gemini"],
-        "opencode" => &["opencode"],
-        "amp" => &["amp"],
-        "pi" => &["pi"],
-        "droid" => &["droid"],
-        "copilot" => &["copilot"],
-        _ => return None,
-    })
-}
-
-/// Launch argv that resumes a provider conversation, for kinds with a known resume form.
-/// Anything else cannot be resumed safely, so the caller must start fresh (never guess).
-pub fn resume_command(kind: &str, id: &str) -> Option<Vec<String>> {
-    let id_ok = !id.is_empty()
-        && !id.starts_with('-')
-        && id.len() <= 128
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-    if !id_ok {
-        return None;
-    }
-    let v = |a: &[&str]| {
-        a.iter()
-            .map(|s| s.to_string())
-            .chain([id.to_string()])
-            .collect::<Vec<_>>()
-    };
-    Some(match kind {
-        "claude" => v(&["claude", "--resume"]),
-        "codex" => v(&["codex", "resume"]),
-        _ => return None,
-    })
-}
-
 /// What the screen shows. Conservative: `Unknown` when nothing recognisable is present.
 pub fn observe(screen_text: &str) -> State {
     let tail: String = screen_text
@@ -913,27 +873,5 @@ mod tests {
         );
         // Unlike a failure, a plain idle report still ends at the ttl.
         assert!(!report(State::Idle, None, ago(600)).is_fresh(now, lim));
-    }
-}
-
-#[cfg(test)]
-mod resume_tests {
-    use super::*;
-
-    #[test]
-    fn resume_is_only_for_known_kinds_and_safe_ids() {
-        assert_eq!(
-            resume_command("claude", "abc-123").unwrap(),
-            vec!["claude", "--resume", "abc-123"]
-        );
-        assert_eq!(resume_command("codex", "x").unwrap()[1], "resume");
-        assert!(resume_command("pi", "x").is_none());
-        assert!(
-            resume_command("claude", "--evil").is_none(),
-            "an id can never be an option"
-        );
-        assert!(
-            resume_command("claude", "a b").is_none() && resume_command("claude", "").is_none()
-        );
     }
 }

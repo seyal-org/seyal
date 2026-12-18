@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::{Attempt, Fan, HUMAN_GRACE, Mail, Queued, now_ms, req_str, sanitize};
 use crate::{
-    agent::{command_for, valid_name},
+    agent::valid_name,
     runtime::{CallResult, Runtime, err},
     vcs,
 };
@@ -497,12 +497,20 @@ impl Runtime {
                 argv = Some(a);
                 options = o;
             }
-            if argv.is_none() && command_for(kind).is_none() {
+            // Resolve now so a missing program or unknown kind fails before any worktree exists.
+            let resolved = self
+                .launch_for(kind, argv.as_deref(), None)
+                .map_err(|e| err(&e.code, format!("attempt {i}: {}", e.message)))?;
+            if !crate::platform::on_path(&resolved.argv[0]) {
                 return Err(err(
-                    "invalid_params",
-                    format!("attempt {i}: unknown kind {kind}; give argv"),
+                    "not_installed",
+                    format!(
+                        "attempt {i}: {} is not an executable file or on PATH; nothing was started",
+                        crate::agents::sanitize(&resolved.argv[0], 100, false)
+                    ),
                 ));
             }
+            argv = Some(resolved.argv);
             attempts.push((i, kind.to_string(), argv, options));
         }
         let mut made = vec![];
@@ -690,11 +698,13 @@ impl Runtime {
                     })
             })
             .ok_or("no attempt")?;
-        let inner: Vec<String> = argv.unwrap_or_else(|| {
-            command_for(&kind)
-                .map(|c| c.iter().map(|s| s.to_string()).collect())
-                .unwrap_or_default()
-        });
+        let inner: Vec<String> = match argv {
+            Some(v) => v,
+            None => self
+                .launch_for(&kind, None, None)
+                .map_err(|e| format!("{}: {}", e.code, e.message))?
+                .argv,
+        };
         // Each attempt runs inside its own worktree.
         let mut wrapped: Vec<String> = vec![
             "sh".into(),

@@ -423,7 +423,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 str_arg(&p, "kind")?,
                 str_arg(&p, "id")?,
             );
-            let Some(argv) = crate::agent::resume_command(kind, id) else {
+            let Some(argv) = rt.resume_argv_for(kind, id) else {
                 return Err(err(
                     "unsupported",
                     format!(

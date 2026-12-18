@@ -15,6 +15,7 @@ use super::{now_ms, sha_hex};
 const MAX_KINDS: usize = 64;
 const MAX_RULES: usize = 64;
 const MAX_STR: usize = 256;
+const MAX_ARGV: usize = 16;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Rule {
@@ -65,6 +66,16 @@ pub struct KindManifest {
     pub queue: bool,
     #[serde(default)]
     pub command: Vec<String>,
+    /// Launch argv prefix that resumes a provider conversation; the conversation id is appended
+    /// as the last argument. Empty means this kind has no verified resume form (never guessed).
+    #[serde(default)]
+    pub resume: Vec<String>,
+    /// Keep this kind out of `agent.presets` (it only has a launch command, no preset options).
+    #[serde(default)]
+    pub hide_presets: bool,
+    /// Position in listings such as `integration.inventory`; 0 sorts last, ties by name.
+    #[serde(default)]
+    pub order: u32,
     #[serde(default)]
     pub models: Vec<String>,
     #[serde(default)]
@@ -205,6 +216,8 @@ impl Manifest {
                 &["Escape"],
             )],
             command: vec!["claude".into()],
+            resume: vec!["claude".into(), "--resume".into()],
+            order: 1,
             model_args: vec!["--model".into(), "{}".into()],
             permissions: vec![
                 perm("default", &[], false),
@@ -220,6 +233,8 @@ impl Manifest {
             identify: vec!["codex".into()],
             queue: true,
             command: vec!["codex".into()],
+            resume: vec!["codex".into(), "resume".into()],
+            order: 2,
             model_args: vec!["--model".into(), "{}".into()],
             effort_args: vec!["-c".into(), "model_reasoning_effort={}".into()],
             efforts: vec!["low".into(), "medium".into(), "high".into()],
@@ -232,6 +247,22 @@ impl Manifest {
             ..Default::default()
         };
         let mut kinds = HashMap::new();
+        // Launch-only kinds: a command and nothing more is claimed for them. No preset options,
+        // no resume form, until each is exercised.
+        for (i, k) in ["gemini", "opencode", "amp", "pi", "droid", "copilot"]
+            .into_iter()
+            .enumerate()
+        {
+            kinds.insert(
+                k.to_string(),
+                KindManifest {
+                    command: vec![k.into()],
+                    hide_presets: true,
+                    order: 3 + i as u32,
+                    ..Default::default()
+                },
+            );
+        }
         kinds.insert("generic".to_string(), generic);
         kinds.insert("claude".to_string(), claude);
         kinds.insert("codex".to_string(), codex);
@@ -285,8 +316,20 @@ impl Manifest {
             if m.rules.len() > MAX_RULES {
                 return Err(format!("{k}: too many rules"));
             }
-            for x in m.process_names.iter().chain(&m.identify).chain(&m.command) {
+            for x in m
+                .process_names
+                .iter()
+                .chain(&m.identify)
+                .chain(&m.command)
+                .chain(&m.resume)
+            {
                 s(x, "string")?;
+            }
+            if m.command.len() > MAX_ARGV || m.resume.len() > MAX_ARGV {
+                return Err(format!("{k}: command and resume take at most {MAX_ARGV} arguments"));
+            }
+            if m.resume.iter().any(|a| a.contains("{}")) {
+                return Err(format!("{k}: resume is a prefix; the id is appended, no {{}}"));
             }
             for rule in &m.rules {
                 s(&rule.id, "rule id")?;

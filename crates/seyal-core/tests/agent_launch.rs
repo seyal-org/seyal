@@ -1,0 +1,184 @@
+//! One launch/resume resolver (#388): every path that starts an agent resolves its program from
+//! the active manifest, and a request that cannot be resolved or run fails before anything is
+//! spawned. Kinds are data: a fictional kind is added with a manifest and no Rust change.
+mod common;
+
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+use seyal_core::runtime::Runtime;
+
+const GONE: &str = "seyal-test-no-such-program-zeta";
+
+fn rt() -> Arc<Runtime> {
+    Runtime::new()
+}
+fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
+    r.call(m, p)
+        .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
+}
+fn code(r: &Arc<Runtime>, m: &str, p: Value) -> String {
+    r.call(m, p).expect_err(m).code
+}
+fn load_zeta(r: &Arc<Runtime>) {
+    let m = json!({"version": 1, "kinds": {"zeta": {
+        "command": [GONE],
+        "resume": [GONE, "--continue"],
+        "models": ["m1"], "model_args": ["--model", "{}"],
+    }}});
+    ok(r, "agent.manifest_load", json!({"json": m.to_string()}));
+}
+fn no_agents(r: &Arc<Runtime>) {
+    let list = ok(r, "agent.list", json!({}));
+    assert_eq!(
+        list.as_array().map(Vec::len),
+        Some(0),
+        "nothing was started: {list}"
+    );
+}
+
+#[test]
+fn a_kind_declared_only_in_data_resolves_and_fails_before_spawning() {
+    let r = rt();
+    load_zeta(&r);
+    // Default launch, resume and preset all resolve to the declared program, find it missing,
+    // and start nothing.
+    for p in [
+        json!({"name": "z1", "kind": "zeta"}),
+        json!({"name": "z2", "kind": "zeta", "resume": "abc-123"}),
+        json!({"name": "z3", "kind": "zeta", "argv": [GONE, "--x"]}),
+    ] {
+        assert_eq!(code(&r, "agent.start", p.clone()), "not_installed", "{p}");
+    }
+    assert_eq!(
+        code(
+            &r,
+            "agent.start_preset",
+            json!({"name": "z4", "kind": "zeta", "model": "m1"})
+        ),
+        "not_installed"
+    );
+    no_agents(&r);
+}
+
+#[test]
+fn resume_is_never_guessed_or_combined_with_an_explicit_argv() {
+    let r = rt();
+    load_zeta(&r);
+    for (p, want) in [
+        // Hostile or malformed ids are not accepted as one argument.
+        (
+            json!({"name": "a", "kind": "zeta", "resume": "--evil"}),
+            "unsupported",
+        ),
+        (
+            json!({"name": "a", "kind": "zeta", "resume": "a b"}),
+            "unsupported",
+        ),
+        // A built-in without a resume form never gets one invented.
+        (
+            json!({"name": "a", "kind": "pi", "resume": "abc"}),
+            "unsupported",
+        ),
+        (
+            json!({"name": "a", "kind": "no-such-kind", "resume": "abc"}),
+            "unsupported",
+        ),
+        // Asking for both would silently drop one of them.
+        (
+            json!({"name": "a", "kind": "zeta", "resume": "abc", "argv": ["true"]}),
+            "invalid_params",
+        ),
+        // An unknown kind without an argv is a usage error, as before.
+        (
+            json!({"name": "a", "kind": "no-such-kind"}),
+            "invalid_params",
+        ),
+    ] {
+        assert_eq!(code(&r, "agent.start", p.clone()), want, "{p}");
+    }
+    no_agents(&r);
+}
+
+#[test]
+fn built_in_launch_commands_and_resume_forms_are_data_with_the_recorded_values() {
+    let r = rt();
+    let inv = ok(&r, "integration.inventory", json!({}));
+    let kinds: Vec<&str> = inv["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| h["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot"
+        ]
+    );
+    let resume: Vec<(&str, bool)> = inv["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| (h["kind"].as_str().unwrap(), h["resume"].as_bool().unwrap()))
+        .collect();
+    assert_eq!(
+        resume
+            .iter()
+            .filter(|(_, r)| *r)
+            .map(|(k, _)| *k)
+            .collect::<Vec<_>>(),
+        ["claude", "codex"]
+    );
+    // Launch-only kinds do not become preset kinds.
+    let presets = ok(&r, "agent.presets", json!({"verify": false}));
+    let names: Vec<&str> = presets
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| k["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["claude", "codex"]);
+}
+
+#[test]
+fn a_user_kind_with_a_command_is_listed_and_offered_as_a_preset() {
+    let r = rt();
+    load_zeta(&r);
+    let inv = ok(&r, "integration.inventory", json!({}));
+    let zeta = inv["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["kind"] == "zeta")
+        .expect("zeta is in the inventory");
+    assert_eq!(zeta["resume"], true);
+    assert_eq!(zeta["installed"], false);
+    let presets = ok(&r, "agent.presets", json!({"verify": false}));
+    assert!(
+        presets
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|k| k["kind"] == "zeta")
+    );
+}
+
+#[test]
+fn an_invalid_resume_declaration_is_rejected_and_the_active_manifest_is_kept() {
+    let r = rt();
+    let before = ok(&r, "agent.manifest", json!({}))["sha256"].clone();
+    for bad in [
+        json!({"zeta": {"resume": ["x", "{}"]}}),
+        json!({"zeta": {"resume": (0..40).map(|i| i.to_string()).collect::<Vec<_>>()}}),
+        json!({"zeta": {"resume": ["bad\u{7}"]}}),
+    ] {
+        let m = json!({"version": 1, "kinds": bad});
+        assert_eq!(
+            code(&r, "agent.manifest_load", json!({"json": m.to_string()})),
+            "invalid_manifest",
+            "{m}"
+        );
+    }
+    assert_eq!(ok(&r, "agent.manifest", json!({}))["sha256"], before);
+}

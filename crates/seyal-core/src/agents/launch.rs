@@ -1,0 +1,200 @@
+//! The one place that turns "kind + optional argv / resume id" into the program to spawn.
+//!
+//! Every path that starts or restarts an agent (direct start, preset, fan-out, restore,
+//! inventory) resolves through here, against the active manifest. A kind is data: its launch
+//! command and optional resume prefix live in the manifest, never in a code branch. Nothing is
+//! guessed: a kind without a resume form cannot be resumed, and an unknown kind needs an explicit
+//! argv. The caller checks that the program exists before anything is started.
+
+use super::manifest::Loaded;
+use crate::proto::ErrorBody;
+use crate::runtime::err;
+
+const MAX_ARGS: usize = 64;
+const MAX_ARG_BYTES: usize = 4096;
+
+/// How the argv was chosen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// The caller gave the argv; the kind only labels it.
+    Explicit,
+    /// The kind's declared launch command.
+    Kind,
+    /// The kind's declared resume prefix plus the conversation id.
+    Resume,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resolved {
+    pub argv: Vec<String>,
+    pub origin: Origin,
+}
+
+/// A conversation id is passed as one argument and must never read as an option.
+pub fn resume_id_ok(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with('-')
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Argv bounds shared by every launch path.
+pub fn check_argv(argv: &[String]) -> Result<(), ErrorBody> {
+    if argv.is_empty() {
+        return Err(err("invalid_params", "argv is empty"));
+    }
+    if argv.len() > MAX_ARGS || argv.iter().any(|a| a.len() > MAX_ARG_BYTES || a.contains('\0')) {
+        return Err(err(
+            "invalid_params",
+            "argv: at most 64 arguments of 4096 bytes, no NUL",
+        ));
+    }
+    Ok(())
+}
+
+impl Loaded {
+    /// The kind's declared launch command, if it has one.
+    pub fn launch_command(&self, kind: &str) -> Option<&[String]> {
+        self.kind(kind)
+            .map(|k| k.command.as_slice())
+            .filter(|c| !c.is_empty())
+    }
+
+    /// The argv that resumes conversation `id` for `kind`, if the kind declares a resume form
+    /// and the id is acceptable.
+    pub fn resume_argv(&self, kind: &str, id: &str) -> Option<Vec<String>> {
+        let prefix = self.kind(kind).map(|k| &k.resume).filter(|r| !r.is_empty())?;
+        resume_id_ok(id).then(|| prefix.iter().cloned().chain([id.to_string()]).collect())
+    }
+
+    /// Chooses the program for a start. A resume request never combines with an explicit argv
+    /// (that would silently drop one of them) and never falls back to a fresh start.
+    pub fn resolve_launch(
+        &self,
+        kind: &str,
+        argv: Option<&[String]>,
+        resume: Option<&str>,
+    ) -> Result<Resolved, ErrorBody> {
+        let explicit = argv.filter(|v| !v.is_empty());
+        let resolved = match (resume, explicit) {
+            (Some(_), Some(_)) => {
+                return Err(err(
+                    "invalid_params",
+                    "give either argv or resume, not both",
+                ));
+            }
+            (Some(id), None) => Resolved {
+                argv: self.resume_argv(kind, id).ok_or_else(|| {
+                    err(
+                        "unsupported",
+                        "cannot resume this kind or id; start fresh",
+                    )
+                })?,
+                origin: Origin::Resume,
+            },
+            (None, Some(v)) => Resolved {
+                argv: v.to_vec(),
+                origin: Origin::Explicit,
+            },
+            (None, None) => Resolved {
+                argv: self
+                    .launch_command(kind)
+                    .ok_or_else(|| err("invalid_params", format!("unknown kind {kind}; give argv")))?
+                    .to_vec(),
+                origin: Origin::Kind,
+            },
+        };
+        check_argv(&resolved.argv)?;
+        Ok(resolved)
+    }
+}
+
+impl crate::runtime::Runtime {
+    /// The resume argv for `kind`/`id` from the active manifest, if the kind declares one.
+    pub(crate) fn resume_argv_for(&self, kind: &str, id: &str) -> Option<Vec<String>> {
+        self.x_inner(|i| i.manifest.active.clone())
+            .resume_argv(kind, id)
+    }
+
+    /// Resolves a launch against the active manifest (see [`Loaded::resolve_launch`]).
+    pub(crate) fn launch_for(
+        &self,
+        kind: &str,
+        argv: Option<&[String]>,
+        resume: Option<&str>,
+    ) -> Result<Resolved, ErrorBody> {
+        let active = self.x_inner(|i| i.manifest.active.clone());
+        active.resolve_launch(kind, argv, resume)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::manifest::Manifest;
+
+    fn loaded() -> Loaded {
+        let m = Manifest::builtin();
+        Loaded {
+            manifest: m,
+            source: "test".into(),
+            sha256: String::new(),
+            loaded_ms: 0,
+        }
+    }
+
+    fn s(a: &[&str]) -> Vec<String> {
+        a.iter().map(|x| x.to_string()).collect()
+    }
+
+    #[test]
+    fn built_in_resume_forms_match_the_recorded_ones() {
+        let l = loaded();
+        assert_eq!(l.resume_argv("claude", "abc-123").unwrap(), s(&["claude", "--resume", "abc-123"]));
+        assert_eq!(l.resume_argv("codex", "x").unwrap()[1], "resume");
+        assert!(l.resume_argv("pi", "x").is_none());
+        assert!(l.resume_argv("claude", "--evil").is_none());
+        assert!(l.resume_argv("claude", "a b").is_none() && l.resume_argv("claude", "").is_none());
+    }
+
+    #[test]
+    fn every_built_in_launch_command_is_its_own_name() {
+        let l = loaded();
+        for k in ["claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot"] {
+            assert_eq!(l.launch_command(k).unwrap(), s(&[k]).as_slice(), "{k}");
+        }
+        assert!(l.launch_command("generic").is_none());
+        assert!(l.launch_command("nope").is_none());
+    }
+
+    #[test]
+    fn resolution_is_explicit_about_what_it_chose() {
+        let l = loaded();
+        let r = l.resolve_launch("claude", None, None).unwrap();
+        assert_eq!((r.argv, r.origin), (s(&["claude"]), Origin::Kind));
+        let own = s(&["./my-agent", "--x"]);
+        let r = l.resolve_launch("zeta", Some(&own), None).unwrap();
+        assert_eq!((r.argv, r.origin), (own.clone(), Origin::Explicit));
+        let r = l.resolve_launch("codex", None, Some("id1")).unwrap();
+        assert_eq!((r.argv, r.origin), (s(&["codex", "resume", "id1"]), Origin::Resume));
+    }
+
+    #[test]
+    fn nothing_is_guessed() {
+        let l = loaded();
+        assert_eq!(l.resolve_launch("zeta", None, None).unwrap_err().code, "invalid_params");
+        assert_eq!(l.resolve_launch("pi", None, Some("x")).unwrap_err().code, "unsupported");
+        assert_eq!(l.resolve_launch("claude", None, Some("--evil")).unwrap_err().code, "unsupported");
+        let own = s(&["x"]);
+        assert_eq!(
+            l.resolve_launch("claude", Some(&own), Some("id")).unwrap_err().code,
+            "invalid_params"
+        );
+        let nul = s(&["a\0b"]);
+        assert!(l.resolve_launch("zeta", Some(&nul), None).is_err());
+        let many: Vec<String> = (0..65).map(|i| i.to_string()).collect();
+        assert!(l.resolve_launch("zeta", Some(&many), None).is_err());
+    }
+}
