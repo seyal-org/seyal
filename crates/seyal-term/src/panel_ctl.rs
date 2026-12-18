@@ -403,6 +403,7 @@ impl App {
             let tile = row.process.as_deref().map(|process| {
                 let program = super::process_tile::program_name(process);
                 let program = manifest.resolve_launcher(&program, &row.argv.0);
+                let program = manifest.resolve_subcommand(&program, &row.argv.0);
                 let cwd = row.cwd.as_deref().filter(|cwd| cwd.starts_with('/'));
                 match cwd {
                     Some(cwd) if context && manifest.is_shell(&program) => {

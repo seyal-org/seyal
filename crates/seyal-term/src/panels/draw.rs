@@ -69,7 +69,7 @@ pub(super) fn tab_subtitle(
     let process = tab
         .process
         .as_deref()
-        .map(crate::app::process_tile::program_name)
+        .map(|process| crate::app::process_tile::shown_program(process, tab.tile.as_deref()))
         .filter(|process| {
             appearance.show_process
                 && !process.is_empty()
@@ -210,7 +210,7 @@ fn draw_pane_row(
         .process
         .as_deref()
         .filter(|process| appearance.show_process && !title.eq_ignore_ascii_case(process))
-        .map(crate::app::process_tile::program_name);
+        .map(|process| crate::app::process_tile::shown_program(process, pane.tile.as_deref()));
     let text_x = x + 8.0 + tile_size + 9.0;
     let info_w = info.as_ref().map_or(0.0, |text| {
         (text.chars().count() as f32 * (text_size - 1.0) * 0.56 + 6.0).min((x + w - text_x) * 0.45)
