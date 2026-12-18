@@ -701,7 +701,13 @@ mod tests {
             match d.kind {
                 Kind::Choice(c) if !e.options.is_empty() => {
                     let given: Vec<&str> = e.options.iter().map(|o| o.0).collect();
-                    assert_eq!(given, c.to_vec(), "{} option values", e.key);
+                    // `ui.sidebar_mode` still accepts its older name `workspaces` but does not offer it.
+                    let accepted: Vec<&str> = c
+                        .iter()
+                        .copied()
+                        .filter(|v| !(e.key == "ui.sidebar_mode" && *v == "workspaces"))
+                        .collect();
+                    assert_eq!(given, accepted, "{} option values", e.key);
                 }
                 Kind::Int(lo, hi) => {
                     for (v, _) in e.options {
