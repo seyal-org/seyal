@@ -1230,10 +1230,8 @@ mod tests {
         assert!(s.hyperlink_at_within(1, 1, Duration::from_secs(30)).is_ok());
     }
 
-    /// F04/#58: a child that never reads its input (raw mode, no echo) fills the kernel input
-    /// buffer. Writing it on the engine thread once stalled the session (every engine request
-    /// timed out) and hung `drop`; the writes now run on their own thread, so the engine keeps
-    /// answering and the session ends while the child is still holding unread input.
+    /// F04/#58: unread child input (raw mode, no echo) once stalled the engine thread and hung
+    /// `drop`. The session lives on a worker so a regression fails on the timeouts, not a hang.
     #[cfg(unix)]
     #[test]
     fn child_that_never_reads_input_does_not_stall_the_engine_or_the_drop() {
@@ -1244,19 +1242,20 @@ mod tests {
         ];
         let s = Session::spawn(&argv, 80, 24, || {}).unwrap();
         assert!(wait_for(&s, "ready"));
-        // Far more than the kernel buffer and `crate::pty_input::INPUT_QUEUE` hold: the excess is dropped.
-        for _ in 0..(crate::pty_input::INPUT_QUEUE * 4) {
-            s.write_raw(vec![b'x'; 16 * 1024]);
-        }
-        assert!(s.hyperlink_at_within(1, 1, Duration::from_secs(10)).is_ok());
-        assert!(s.resize(100, 30).is_ok());
         let (tx, rx) = std::sync::mpsc::channel();
         thread::spawn(move || {
+            for _ in 0..(crate::pty_input::INPUT_QUEUE * 4) {
+                s.write_raw(vec![b'x'; 16 * 1024]);
+            }
+            let answered = s.hyperlink_at_within(1, 1, Duration::from_secs(10)).is_ok()
+                && s.resize(100, 30).is_ok();
+            let _ = tx.send(answered);
             drop(s);
-            let _ = tx.send(());
+            let _ = tx.send(true);
         });
-        rx.recv_timeout(Duration::from_secs(60))
-            .expect("dropping a session whose child holds unread input hung");
+        let wait = |secs| rx.recv_timeout(Duration::from_secs(secs));
+        assert_eq!(wait(120), Ok(true), "the engine stopped answering");
+        assert_eq!(wait(60), Ok(true), "dropping the session hung");
     }
 
     /// The same with a child that keeps writing: the engine queue is full, so queuing the request
