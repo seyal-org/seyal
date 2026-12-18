@@ -131,7 +131,7 @@ version = 1
 # detect_interval_ms = 1000
 
 [activity]
-# Program names (comma-separated or JSON array) the sidebar's background list leaves out, e.g. helper processes an agent starts (text)
+# Program names (comma-separated or JSON array) the inbox's Working group leaves out of background work, e.g. helper processes an agent starts (text)
 # ignore = ""
 # Most agents and most background items activity.state reports (whole number 1 to 1000)
 # max_items = 100

@@ -72,3 +72,7 @@ Use the runtime's existing shell integration, OSC and agent signals where availa
 - Capture Light and Graphite, a single pane and a multi-split layout, all three tree modes, and all three header densities. Exercise collapsed and expanded branches and a 10-tab, 40-pane workload with reachable navigation and controls.
 - Exercise simultaneous real agent, Node, Python, file-watcher, build, SSH and ordinary shell sessions. Verify process transitions, independent rename and restart persistence, live theme switches, and unchanged split, zoom, close, keyboard and scrolling behavior.
 - Run the regression and hardware rendering measurements with the exact tested revision. Report skips, missing evidence and material visual differences for maintainer approval.
+
+## Shipped: attention (bell inbox)
+
+The bell opens the inbox (Needs you, Working, Done); the sidebar Agents section is gone. Approvals are reviewed on the full request card, then allowed there; the inbox rejects inline. See `design-system.md` for the component rules.

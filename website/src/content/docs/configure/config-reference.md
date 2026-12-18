@@ -155,7 +155,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `term.theme_dark` | `"dark"` | The theme used when the appearance is dark and the theme follows it. A built-in or saved theme name. |
 | `agents.wrappers` | `""` | Programs, such as a launcher script, that start an agent for you, so Seyal still recognises it. Added to the built-in list. Separate them with commas. |
 | `agent.hook_post_tool` | `false` | Adds a small step after every tool call an agent makes, so an approval you answered clears at once. Each tool call starts one extra process. After changing it, run seyal --ctl hook install claude --yes (or codex --yes) again. (Not in release 2026.12.16) |
-| `activity.ignore` | `""` | Programs the sidebar's background list skips, such as helpers an agent starts. Separate them with commas. |
+| `activity.ignore` | `""` | Programs the inbox's Working group skips, such as helpers an agent starts. Separate them with commas. |
 | `activity.show_args` | `false` | Show a background program's whole command line, with passwords masked, instead of only its name. |
 | `browser.executable` | `""` | The Chromium-based browser agents drive: a program name or a full path. Empty finds one for you. |
 | `browser.headed` | `false` | Open agent browsers as visible windows. Off runs them without a window. |

@@ -44,6 +44,7 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 - Find: type to search (the view jumps to the first match and marks it), Enter / Shift+Enter next / previous, Alt+C toggles case, Esc closes. The bar shows the match position (`3/12`) and `Aa` highlights when case matters.
 - Broadcast marks every pane of the shown tab with a BROADCAST badge; typed text and IME input go to all of them. Paste still goes to the focused pane (use `pane.broadcast_text`).
 - ⌘J / Ctrl+Shift+J cycles through blocked agents; a toast says so when none is waiting.
+- ⌘⇧B / Ctrl+Shift+B opens or closes the bell's inbox (Needs you, Working, Done). Up/Down walk the entries, Left/Right/Tab the buttons of the selected one, Enter presses the focused button (Review, Reject, Answer, Show or Clear), Esc closes. Review opens the request card; Allow is only ever answered on the card that shows the whole request.
 - Reopen restores the last closed pane in its place with a new shell in the same directory.
 - Because they are now defaults above, these older leader keys moved: Linux zoom-pane (Ctrl+Shift+Z) is the header double-click or palette; Linux terminate-pane (Ctrl+Shift+E) is the palette; `Leader+=` / `+` resize actions, `Leader+0` and `Leader+1–9` slots moved as shown. Focus down is the arrow key (`Leader+J` is the jump).
 

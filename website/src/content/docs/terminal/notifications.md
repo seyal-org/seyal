@@ -5,7 +5,13 @@ description: Find blocked agents, finished work, and recent changes.
 
 ## Check the bell
 
-Click the bell to open the notification centre. It lists agents that need input or have finished across your workspaces. Select an entry to open its pane. Press **Cmd+J** to cycle through blocked agents. If nothing is waiting, Seyal shows a notice.
+Click the bell, or press **Cmd+Shift+B** (**Ctrl+Shift+B** on Linux and Windows), to open the inbox. The number on the bell is how many entries need you. The inbox has three groups:
+
+- **Needs you** lists requests, agents waiting for input and problems. A request has **Review**, which opens the full request where you can allow it, and **Reject**, which answers no at once. An agent has **Show**.
+- **Working** lists agents at work and background processes.
+- **Done** lists agents that finished or failed.
+
+Use the arrow keys to move between entries and between the buttons of one, **Enter** to press a button and **Esc** to close. Press **Cmd+J** to cycle through blocked agents. If nothing is waiting, Seyal shows a notice. When an agent begins to wait, a toast names its workspace and tab and offers **Jump** and **Later**.
 
 ![Seyal 2026.12.16 activity view with one agent blocked, one working, and one finished](/images/release-2026-12-16/agent-activity.png)
 
@@ -23,7 +29,7 @@ Press **Cmd+Shift+A** to open pending requests. A card hangs below the toolbar a
 
 - **Allow once** (or **Allow schedule**) and **Don't allow** answer it. **Don't allow** is selected first. With keyboard focus on the card, press **Y** to allow (only while **Allow** is available) or **N** to deny.
 - Seyal withholds **Allow** when it has no safety review for the request, rates it as unrated, could only show part of the details, or you have not yet scrolled to the end of a long card. You can still choose **Open pane** or **Don't allow**.
-- **Esc** or **Not now** sets a request aside without answering. It stays in the notification centre, so you can come back to it.
+- **Esc** or **Not now** sets a request aside without answering. It stays in the inbox, so you can come back to it.
 - A question can ask you to pick one option, tick several, or type text. Seyal tells you when a choice or a text does not fit what was asked.
 
 An action approval covers the specific action and parameters presented to you.
@@ -32,9 +38,9 @@ An action approval covers the specific action and parameters presented to you.
 
 **Not in release 2026.12.16.**
 
-Errors stay on screen until you dismiss them. Press **Cmd+Shift+Backspace** (**Ctrl+Shift+Backspace** on Linux and Windows) to dismiss the newest one, or click **Dismiss**. Choose **Details** for the technical reason. Everything stays listed in the notification centre afterwards.
+Errors stay on screen until you dismiss them. Press **Cmd+Shift+Backspace** (**Ctrl+Shift+Backspace** on Linux and Windows) to dismiss the newest one, or click **Dismiss**. Choose **Details** for the technical reason. Problems stay listed in the inbox afterwards.
 
-Set `ui.toasts` to choose what interrupts you: `important` (default) shows only errors and requests that need you, `all` also shows short confirmations that fade, and `off` shows no pop-ups, no sound and no system notifications, and does not open requests by itself. Requests still wait in the notification centre with a count.
+Set `ui.toasts` to choose what interrupts you: `important` (default) shows only errors and requests that need you, `all` also shows short confirmations that fade, and `off` shows no pop-ups, no sound and no system notifications, and does not open requests by itself. Requests still wait in the inbox with a count.
 
 A paste that could run commands (several lines or control characters) asks first. **Cancel** is selected; press **Y** or choose **Paste** to send it. Opening anything else cancels the paste.
 

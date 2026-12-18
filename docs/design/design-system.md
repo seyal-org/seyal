@@ -105,9 +105,10 @@ Each component lists its states: default, hover, selected, keyboard focus, disab
 - **Pane card:** header with tile, name, location chip, status chip and the existing four controls (split right, split down, zoom, close). The controls show on hover and focus. The focused pane has the accent ring (1.5 pt line plus a soft 5 pt halo). A pane that needs you or failed takes the status colour on its edge. A production target adds a 3 pt red leading edge and a "production" chip (§9).
 - **Chips:** `Needs input`, `Approval`, `Running`, `Failed` (text plus dot, never colour alone). Location chips: host, or Kubernetes context · namespace.
 - **Bell and inbox:** a title-bar bell with a count of items that need you.
-  - The inbox popover has three groups: **Needs you** (inline Approve / Reject / Show, Y for approve), **Working**, and **Done / Failed** (with age).
-  - ⌘J jumps to the next waiting agent; ⇧⌘A opens approvals.
-- **Toast:** bottom-right, tier 3. A toast that needs you is sticky with Jump ⌘J and Later; information toasts time out. Toast duration, position and kinds are settings.
+  - The inbox popover has three groups: **Needs you** (Review / Reject / Show), **Working**, and **Done** (with age). The sidebar has no Agents section; the inbox replaces it, and the bell count equals the Needs-you entries.
+  - An approval is allowed only on the full request card (the 500 ms rule), so the inbox button is **Review**, which opens that card; **Reject** answers no inline.
+  - ⌘J jumps to the next waiting agent; ⇧⌘A opens approvals; ⌘⇧B opens the inbox.
+- **Toast:** bottom-right, tier 3. A toast that needs you is sticky, with a glyph tile, title, `workspace › tab · message`, Jump ⌘J and Later; information toasts time out. Toast duration, position and kinds are settings.
 - **Right panel:** one panel with a segmented control for Changes ⇧⌘G, Files ⇧⌘O and Activity ⌘⌥0, and a close button. It is resizable.
 - **Connections:** a host chip in the sidebar footer opens a popover.
   - Live and saved hosts, each with Focus (open) or Open Pane (saved).

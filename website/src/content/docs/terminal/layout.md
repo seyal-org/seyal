@@ -18,7 +18,7 @@ Open the action palette with **Cmd+Shift+P** on macOS or **Ctrl+Shift+P** on Lin
 | **Sidebar: Workspaces and Tabs** | Expand a workspace to see its tab names. |
 | **Sidebar: Workspaces, Tabs and Panes** | Expand a tab to see each pane's name or directory and its foreground process when available. This is the default view. |
 
-Use the disclosure arrows to expand or collapse a branch. In the panes view, the sidebar scrolls to and highlights the focused pane when its branch is expanded. To adjust the width, drag the sidebar’s right edge. Hover over a pane whose path is truncated to read the full directory. Agent summaries can show recent reported activity or working context when available.
+Use the disclosure arrows to expand or collapse a branch. In the panes view, the sidebar scrolls to and highlights the focused pane when its branch is expanded. To adjust the width, drag the sidebar’s right edge. Hover over a pane whose path is truncated to read the full directory. Agent status shows as a chip and dot on the tab row; agents and background work are listed in the bell's inbox, not under the tabs.
 
 Right-click a workspace, tab, or pane to rename it. The default shortcuts for the focused items are **Ctrl+Shift+F4** for the workspace, **Ctrl+Shift+F3** for the tab, and **Ctrl+Shift+F2** for the pane. Right-click a workspace and choose **Change Color…**. Enter a hex color such as `#439288` to set the swatch, tab accent, and pane outline. Clear the color field and apply it to restore the default.
 

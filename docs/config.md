@@ -130,11 +130,22 @@ count, the agents with their workspace and state, the newest notices and the not
 Mac Awake, New Workspace, Open Seyal, Settings and Quit. It is redrawn only when its content changes (from the
 state events the window already receives; there is no timer) and lives in the window's process, so it is gone
 once the window has closed. Agent, workspace and notice text passes `text_safe` before it reaches the menu.
-`ui.toasts` controls pop-up notices: `important` (default) pops up only errors and questions that need a
-person, `all` also shows short confirmations that fade after a few seconds, and `off` shows no pop-up, takes no
-focus and makes no sound, keeping every notice in the notification centre with a count. Errors and questions
+The bell in the title bar opens the inbox (Cmd+Shift+B, Ctrl+Shift+B elsewhere, or Notifications > Show
+Notifications). It has three groups: Needs you (requests with Review and Reject, agents waiting with Show, problems
+with Clear), Working (agents at work and background processes) and Done (agents that finished or failed). The
+bell's count is the size of Needs you. Up and Down walk the entries, Left, Right and Tab the buttons of the one
+selected, Enter presses the focused button and Esc closes it. Review opens the request's card, where all of the
+request is shown and Allow is answered; Reject answers no at once. The sidebar has no Agents section: the tab list
+owns the column, and what the section listed is in the inbox.
+`ui.toasts` controls pop-up notices: `important` (default) pops up only errors, questions that need a
+person and agents that begin to wait (a toast with the place, the message, Jump and Later; Jump is the Jump to
+Agent That Needs You command, Later closes it, and it closes by itself once the agent no longer waits),
+`all` also shows short confirmations that fade after a few seconds, and `off` shows no pop-up, takes no
+focus and makes no sound, keeping every notice in the inbox with a count. Errors, questions and waiting agents
 stay until dismissed and are announced to assistive technology. With toasts off, approvals and
-questions show as the needs-you mark and in the notification centre, and open only when asked for.
+questions show as the needs-you mark and in the inbox, and open only when asked for. The inbox's popover
+animates only when motion is allowed (reduced motion, the animations setting and the system settings all
+turn it off) and nothing runs once it has settled.
 Use `ui.text_size`, `ui.sidebar_width`, `ui.sidebar_padding`, `ui.sidebar_spacing`, `ui.pane_padding`,
 `ui.pane_gap`, `ui.window_inset` (macOS: side margin so the rounded window corners do not clip a pane; 0 turns it off, full screen has none), `ui.border_width`, `ui.corner_radius` and `ui.pane_radius` to adjust the interface.
 Use `term.font_size` to size the terminal text. A program can suppress its own ANSI colours when
@@ -320,7 +331,7 @@ table or from the website's settings reference, or when a default differs.
 | `term.theme_dark` | `"dark"` | config file | Theme (built-in or saved name) for a dark appearance in auto mode |
 | `agents.wrappers` | `""` | app data | Wrapper process names (comma-separated or JSON array) to merge with manifest defaults for automatic agent detection |
 | `agent.hook_post_tool` | `false` | app data | Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it) |
-| `activity.ignore` | `""` | app data | Program names (comma-separated or JSON array) the sidebar's background list leaves out, e.g. helper processes an agent starts |
+| `activity.ignore` | `""` | app data | Program names (comma-separated or JSON array) the inbox's Working group leaves out of background work, e.g. helper processes an agent starts |
 | `activity.show_args` | `false` | app data | Show a background process's full command line (credentials masked) instead of only its program name |
 | `browser.executable` | `""` | app data | Browser the agent browser runs: a program name on PATH or a full path to any Chromium-family browser. Empty finds one (see docs/config.md) |
 | `browser.headed` | `false` | app data | Open agent browsers as visible windows by default (browser.open headed:true does it for one) |
