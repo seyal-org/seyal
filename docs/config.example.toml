@@ -35,7 +35,7 @@ version = 1
 # drop_preview_delay_ms = 150
 
 [ui]
-# The interface font: system (the platform interface face), or a comma-separated list of family names, the first installed one used
+# The interface font: `system` (the platform interface face), or a comma-separated list of family names, the first installed one used (text)
 # font = "system"
 # The tab sidebar: hidden, a narrow rail of tab tiles, or full rows (one of hidden, collapsed, expanded)
 # sidebar = "expanded"
