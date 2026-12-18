@@ -514,7 +514,7 @@ pub(super) fn draw_interface_preview(out: &mut Out, sheet: &SettingsSheet, rect:
     out.shape(rect, c.surface, [0; 4], 16.0, 8.0);
     out.text(
         [rect[0] + 16.0, rect[1] + 8.0, 200.0, 18.0],
-        "LIVE PREVIEW",
+        "Live preview",
         c.muted,
         10.5,
         true,

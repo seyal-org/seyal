@@ -127,7 +127,7 @@ fn control_size(
             false,
         ),
         Ctl::Font => (
-            (tw(&sheet.font_label(), 13.0) + 60.0).clamp(200.0, 280.0),
+            (tw(&sheet.font_label_for(&s.key), 13.0) + 60.0).clamp(200.0, 280.0),
             CTL_H,
             false,
         ),
@@ -407,7 +407,7 @@ pub(super) fn draw_control(
         Ctl::Tiles => draw_tiles(out, s, r, active),
         Ctl::Select | Ctl::Font => {
             let shown = if s.ctl == Ctl::Font {
-                sheet.font_label()
+                sheet.font_label_for(&s.key)
             } else {
                 s.display_value()
             };
@@ -596,27 +596,7 @@ pub(super) fn draw_control(
 
 /// `ctrl+shift+b` as a person writes it.
 pub(super) fn pretty_chord(chord: &str) -> String {
-    chord
-        .split(' ')
-        .map(|step| {
-            step.split('+')
-                .map(|p| match p {
-                    "ctrl" => "Ctrl".to_owned(),
-                    "alt" => "Alt".to_owned(),
-                    "shift" => "Shift".to_owned(),
-                    "cmd" | "super" => "Cmd".to_owned(),
-                    other => {
-                        let mut c = other.chars();
-                        c.next()
-                            .map(|f| f.to_uppercase().chain(c).collect())
-                            .unwrap_or_default()
-                    }
-                })
-                .collect::<Vec<String>>()
-                .join("+")
-        })
-        .collect::<Vec<String>>()
-        .join(" ")
+    crate::app::kit::format_chord(chord, crate::app::kit::MAC)
 }
 
 pub(super) fn grey_button(

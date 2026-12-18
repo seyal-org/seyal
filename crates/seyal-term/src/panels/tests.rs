@@ -1300,8 +1300,8 @@ fn the_inbox_groups_needs_you_then_working_then_done_and_failed() {
         ]
     );
     assert_eq!(entries[0].title, "ask \u{b7} api");
-    assert!(entries[0].detail.starts_with("Needs input: edit x"));
-    assert_eq!(entries[0].detail, "Needs input: edit x");
+    // The design's captions: the bare message for a question, "Finished: ..." and "Failed: ...".
+    assert_eq!(entries[0].detail, "edit x");
     assert_eq!(entries[0].evidence, "observed", "not part of the subtitle");
     assert_eq!(entries[1].acts, [Act::Review, Act::Reject, Act::Show]);
     assert_eq!(entries[2].acts, [Act::Clear]);
@@ -1368,6 +1368,7 @@ fn drawn_inbox(entries: &[InboxEntry], selected: usize, act: usize, first: usize
         &mut scene,
         (1180.0, 740.0),
         &InboxView {
+            keyed: true,
             entries,
             selected,
             act,
@@ -1399,7 +1400,7 @@ fn error_notices_get_the_problem_tile_and_the_needs_you_head_hints_the_jump_key(
     assert!(
         words
             .iter()
-            .any(|w| w.ends_with(" next") && w.contains('J')),
+            .any(|w| w.ends_with(" jumps") && w.contains('J')),
         "{words:?}"
     );
 }

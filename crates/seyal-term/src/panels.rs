@@ -722,6 +722,8 @@ pub(super) struct SidebarMenu {
 pub(super) struct MenuLayout {
     pub frame: Rect,
     pub caption: Option<Rect>,
+    /// The "Change Color" caption above the swatch row.
+    pub color_caption: Option<Rect>,
     /// One rect per action. The orbs of the colour row are small and share one row.
     pub items: Vec<Rect>,
     /// The tops of the rules (each [`kit::RULE_HEIGHT`] tall).
@@ -750,6 +752,7 @@ pub(super) fn workspace_menu_layout(
     let mut offsets: Vec<f32> = Vec::new();
     let mut previous: Option<SidebarMenuAction> = None;
     let mut row_top = top;
+    let mut color_caption_top = None;
     for &action in &menu.actions {
         let same_row = matches!(
             (previous, action),
@@ -762,6 +765,10 @@ pub(super) fn workspace_menu_layout(
             if previous.is_some_and(|p| p.group() != action.group()) {
                 rules.push(top);
                 top += kit::RULE_HEIGHT;
+            }
+            if action == SidebarMenuAction::Color(0) {
+                color_caption_top = Some(top);
+                top += kit::CAPTION_HEIGHT;
             }
             row_top = top;
             top += kit::ROW_MENU;
@@ -792,6 +799,8 @@ pub(super) fn workspace_menu_layout(
             .caption
             .as_ref()
             .map(|_| [x + pad, y + caption_top, w - 2.0 * pad, kit::CAPTION_HEIGHT]),
+        color_caption: color_caption_top
+            .map(|top| [x + pad, y + top, w - 2.0 * pad, kit::CAPTION_HEIGHT]),
         items,
         rules: rules.into_iter().map(|r| y + r).collect(),
     }
@@ -991,6 +1000,14 @@ impl PanelsState {
     pub(super) fn pane_tile(&self, pane: &str) -> Option<&str> {
         let row = self.pane_metadata(pane)?;
         row.tile.as_deref().or(row.process.as_deref())
+    }
+
+    /// The name of workspace `id`, when it is known and not empty.
+    pub(super) fn workspace_name(&self, id: &str) -> Option<&str> {
+        self.workspace_names
+            .get(id)
+            .map(String::as_str)
+            .filter(|name| !name.is_empty())
     }
 
     pub(super) fn tab_status(&self, tab: &str) -> Option<Status> {

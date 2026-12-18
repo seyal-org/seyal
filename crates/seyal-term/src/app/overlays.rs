@@ -1,5 +1,8 @@
 use super::*;
 
+/// The width of the inline rename field in the sidebar (the design's 120 pt).
+const RENAME_FIELD_WIDTH: f32 = 120.0;
+
 impl App {
     pub(super) fn set_overlay(&mut self, next: Overlay) {
         if next == self.overlay {
@@ -229,11 +232,13 @@ impl App {
                     let layout = self.panels.sidebar_view(rect);
                     let (row, _) = layout.rows.iter().find(|(_, i)| *i == index)?;
                     let text_x = row[0] + 10.0 + 22.0 + 10.0 - 6.0;
+                    // The design's 120 pt field over the title line only: the subtitle and the
+                    // status chip stay where they are.
                     return Some([
                         text_x,
-                        row[1] + 4.0,
-                        (row[0] + row[2] - 8.0 - text_x).max(80.0),
-                        24.0,
+                        row[1] + 5.0,
+                        RENAME_FIELD_WIDTH.min((row[0] + row[2] - 8.0 - text_x).max(80.0)),
+                        22.0,
                     ]);
                 }
                 let (rect, _) = Toolbar::new(self, width)
@@ -262,7 +267,7 @@ impl App {
                 Some([
                     text_x,
                     row[1] + 3.0,
-                    (row[0] + row[2] - 8.0 - text_x).max(80.0),
+                    RENAME_FIELD_WIDTH.min((row[0] + row[2] - 8.0 - text_x).max(80.0)),
                     row[3] - 6.0,
                 ])
             }

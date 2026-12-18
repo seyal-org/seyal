@@ -31,7 +31,7 @@ fn run_in(dir: PathBuf, tag: &str, steps: Vec<Value>) -> Option<PathBuf> {
     let out = Command::new(env!("CARGO_BIN_EXE_seyal-term"))
         .args(["--snapshot"])
         .arg(dir.join("final.png"))
-        .args(["--size", "900x560", "--scale", "1", "--script"])
+        .args(["--size", "1200x720", "--scale", "1", "--script"])
         .arg(dir.join("steps.json"))
         .env("HOME", &dir)
         .env("SEYAL_STATE_DIR", dir.join("state"))

@@ -112,12 +112,14 @@ impl App {
             closes_workspace: only_pane_in_tab && tabs == 1 && !other_workspaces.is_empty(),
             other_workspaces,
             cwd: this["cwd"].as_str().map(display_cwd),
-            reopen_key: if cfg!(target_os = "macos") {
-                "Cmd+Shift+T"
-            } else {
-                "Ctrl+Shift+Z"
-            }
-            .to_owned(),
+            reopen_key: super::kit::format_chord(
+                if super::kit::MAC {
+                    "cmd+shift+t"
+                } else {
+                    "ctrl+shift+z"
+                },
+                super::kit::MAC,
+            ),
             ..Facts::default()
         };
         facts.undo_secs = self.call("settings.get", json!({"key":"mux.undo_close_secs"}))["value"]

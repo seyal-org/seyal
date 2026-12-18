@@ -13,7 +13,7 @@ Click the bell, or press **Cmd+Shift+B** (**Ctrl+Shift+B** on Linux and Windows)
 
 A long list scrolls by whole entries, and an empty inbox says "You're all caught up".
 
-Use the arrow keys to move between entries and between the buttons of one, **Enter** to press a button and **Esc** to close. Press **Cmd+J** to go to the next agent that is blocked, or the next pane with a pending request; it switches to that tab. If nothing is waiting, Seyal shows a brief notice that is not kept in the inbox. When an agent begins to wait or fails, a toast names its workspace and tab and offers **Jump**, which goes to that toast's own agent, and **Later**.
+Nothing is highlighted when the inbox opens. Entries read as the message itself (for an approval, `Approve: ...`), `Finished: ...` or `Failed: ...`. Use the arrow keys to move between entries and between the buttons of one, **Enter** to press a button and **Esc** to close. Press **Cmd+J** to go to the next agent that is blocked, or the next pane with a pending request; it switches to that tab. If nothing is waiting, Seyal shows a brief notice that is not kept in the inbox. When an agent begins to wait or fails, a toast names its workspace and tab and offers **Jump**, which goes to that toast's own agent, and **Later**.
 
 ![Seyal 2026.12.16 activity view with one agent blocked, one working, and one finished](/images/release-2026-12-16/agent-activity.png)
 

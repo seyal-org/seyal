@@ -327,17 +327,37 @@ impl SettingsSheet {
         self.model.sections().iter().position(|s| s.label == label)
     }
 
+    /// The terminal font as the preview and the font row show it.
     pub(super) fn font_label(&self) -> String {
-        match self.model.get("term.font_family").map(|s| &s.value) {
-            Some(Value::String(f)) if f != "monospace" && f != "auto" && !f.is_empty() => f.clone(),
-            _ => "System monospace".to_owned(),
+        self.font_label_for("term.font_family")
+    }
+
+    /// The font chosen by `key` (the terminal's or the interface's): its family, or the label of
+    /// that setting's default (the system monospace face, the system interface face).
+    pub(super) fn font_label_for(&self, key: &str) -> String {
+        let default = if key == "ui.font" {
+            "System"
+        } else {
+            "System monospace"
+        };
+        match self.model.get(key).map(|s| &s.value) {
+            Some(Value::String(f))
+                if !["monospace", "auto", "system"].contains(&f.as_str()) && !f.is_empty() =>
+            {
+                f.clone()
+            }
+            _ => default.to_owned(),
         }
     }
 
     /// The values a select or font list offers, with their labels.
     pub(super) fn select_options(&self, s: &Setting) -> Vec<(Value, String)> {
         if s.ctl == Ctl::Font {
-            let mut list = vec![(json!("monospace"), "System monospace".to_owned())];
+            let mut list = if s.key == "ui.font" {
+                vec![(json!("system"), "System".to_owned())]
+            } else {
+                vec![(json!("monospace"), "System monospace".to_owned())]
+            };
             list.extend(self.fonts().into_iter().map(|f| (json!(f), f.clone())));
             return list;
         }

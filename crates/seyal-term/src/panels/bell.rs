@@ -249,10 +249,21 @@ fn entry(
                 .as_str()
                 .map(|m| plain(m, 120))
                 .filter(|m| !m.is_empty());
+            // The design's captions: "Approve: ..." for an approval, the bare message for a
+            // question or work in progress, "Finished: ..." and "Failed: ...".
             let detail = match (state, Wait::parse(&row["wait"])) {
-                ("blocked", Some(wait)) => match message {
-                    Some(m) => format!("{}: {m}", wait.headline()),
-                    None => wait.headline(),
+                ("blocked", Some(wait)) => match (message, wait.kind) {
+                    (Some(m), WaitKind::Approval) => format!("Approve: {m}"),
+                    (Some(m), _) => m,
+                    (None, _) => wait.headline(),
+                },
+                ("blocked" | "working", None) => {
+                    message.unwrap_or_else(|| state_text(state).to_owned())
+                }
+                ("working", Some(_)) => message.unwrap_or_else(|| state_text(state).to_owned()),
+                ("done", _) => match message {
+                    Some(m) => format!("Finished: {m}"),
+                    None => state_text(state).to_owned(),
                 },
                 _ => match message {
                     Some(m) => format!("{}: {m}", state_text(state)),
@@ -441,6 +452,8 @@ pub(in crate::app) fn inbox_layout(
 }
 
 pub(in crate::app) struct InboxView<'a> {
+    /// A key has moved the pick since the inbox opened.
+    pub keyed: bool,
     pub entries: &'a [InboxEntry],
     pub selected: usize,
     /// The focused button of the selected entry.
@@ -453,7 +466,7 @@ pub(in crate::app) struct InboxView<'a> {
 /// The hint on the Needs-you head: the key that goes to the next one waiting.
 fn needs_you_hint() -> String {
     format!(
-        "{} next",
+        "{} jumps",
         kit::format_chord(if kit::MAC { "cmd+j" } else { "ctrl+shift+j" }, kit::MAC)
     )
 }
@@ -503,7 +516,8 @@ pub(in crate::app) fn draw_inbox(
     for row in &layout.rows {
         let e = &view.entries[row.entry];
         let r = row.rect;
-        let picked = row.entry == view.selected;
+        // The pick (wash and focus ring) shows once a key moved it, not on open.
+        let picked = view.keyed && row.entry == view.selected;
         if e.group == Group::NeedsYou {
             shape(
                 scene,

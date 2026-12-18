@@ -325,7 +325,7 @@ fn the_attention_popover_shows_each_kind_of_request() {
     app.selected = 1;
     let texts = drawn(&app, 900.0, 600.0);
     for want in [
-        "CHOOSE ONE",
+        "Choose one",
         "Choose one",
         "which branch",
         "main",
@@ -348,7 +348,7 @@ fn the_attention_popover_shows_each_kind_of_request() {
         "detail":"first line\nsecond line","review":review})];
     let texts = drawn(&app, 900.0, 600.0);
     for want in [
-        "APPROVAL NEEDED",
+        "Approval needed",
         "Close a pane?",
         "builder",
         "first line",

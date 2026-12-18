@@ -192,11 +192,14 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, geometry: &Geometry, colors: 
         }
         if let Some(u) = layout.undo {
             shape(scene, u, fade(colors.blue, a), CLEAR, 8.0, 0.0);
-            let key = if cfg!(target_os = "macos") {
-                "\u{2318}\u{21e7}T"
-            } else {
-                "Ctrl+Shift+Z"
-            };
+            let key = crate::app::kit::format_chord(
+                if crate::app::kit::MAC {
+                    "cmd+shift+t"
+                } else {
+                    "ctrl+shift+z"
+                },
+                crate::app::kit::MAC,
+            );
             text(
                 scene,
                 [u[0] + 12.0, u[1], u[2] - 12.0, u[3]],

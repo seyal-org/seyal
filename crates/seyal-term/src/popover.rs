@@ -779,7 +779,12 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
             scene.start_overlay();
             scene.start_popover();
             let colors = app.chrome_colors();
-            super::panels::draw_workspace_menu(scene, menu, width, height, app.selected, colors);
+            let lit = if app.menu_lens {
+                app.selected
+            } else {
+                usize::MAX
+            };
+            super::panels::draw_workspace_menu(scene, menu, width, height, lit, colors);
         }
         return;
     }
@@ -799,6 +804,7 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
             (width, height),
             &super::panels::InboxView {
                 entries: &entries,
+                keyed: app.menu_lens,
                 selected: app.selected,
                 act: app.inbox_act,
                 pointer: app.logical_pointer(),

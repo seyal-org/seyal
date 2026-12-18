@@ -15,14 +15,15 @@ const PAD: f32 = 12.0;
 const TILE: f32 = 20.0;
 const HEAD: f32 = 22.0;
 const SUB: f32 = 15.0;
-const ROW: f32 = 38.0;
+const ROW: f32 = 26.0;
 /// More panes than this are summed up in one last line.
 const MAX_ROWS: usize = 6;
 const MORE: f32 = 20.0;
 
 pub(super) struct PaneLine {
     pub name: String,
-    pub path: Option<String>,
+    /// The program in the pane, shown at the right of the line.
+    pub process: Option<String>,
     pub tile: Option<String>,
     pub status: Option<Status>,
 }
@@ -61,7 +62,11 @@ impl Card {
                     .unwrap_or_else(|| "Terminal".to_owned());
                 PaneLine {
                     name: panels::plain(&name, 80),
-                    path: cwd.map(|c| panels::plain(&tabstrip::tilde_path(c), 200)),
+                    process: meta
+                        .and_then(|row| row.process.as_deref())
+                        .map(process_tile::program_name)
+                        .filter(|p| !p.is_empty())
+                        .map(|p| panels::plain(&p, 40)),
                     tile: meta.and_then(|row| row.tile.clone().or_else(|| row.process.clone())),
                     status: meta.and_then(panels::PaneRow::agent_status),
                 }
@@ -99,6 +104,15 @@ impl Card {
             WIDTH,
             PAD + HEAD + SUB + 10.0 + self.shown() as f32 * ROW + more + PAD - 4.0,
         ]
+    }
+}
+
+/// The state a line names after its program, in the design's lower-case words; none for a quiet
+/// pane.
+fn state_word(status: Status) -> Option<String> {
+    match status {
+        Status::Idle | Status::Completed | Status::Succeeded | Status::Background(_) => None,
+        other => Some(other.label().to_lowercase()),
     }
 }
 
@@ -162,9 +176,7 @@ pub(super) fn draw(
         first
             .and_then(|p| p.tile.as_deref())
             .filter(|_| appearance.show_process_icon),
-        first
-            .and_then(|p| p.status)
-            .filter(|_| appearance.show_status),
+        None,
         surface,
         colors,
     );
@@ -206,47 +218,48 @@ pub(super) fn draw(
             pane.tile
                 .as_deref()
                 .filter(|_| appearance.show_process_icon),
-            pane.status.filter(|_| appearance.show_status),
+            None,
             surface,
             colors,
         );
         let text_x = x + PAD + TILE + 6.0;
-        let status = pane
+        // One line: the name, then the program with its state ("cargo test · running").
+        let state = pane
             .status
             .filter(|_| appearance.show_status)
-            .map(|s| s.label());
-        let status_w = status
+            .and_then(state_word);
+        let right = match (&pane.process, state) {
+            (Some(process), Some(state)) if appearance.show_process => {
+                Some(format!("{process} \u{b7} {state}"))
+            }
+            (Some(process), None) if appearance.show_process => Some(process.clone()),
+            (_, Some(state)) => Some(state),
+            _ => None,
+        };
+        let right_w = right
             .as_deref()
-            .map_or(0.0, |s| kit::text_width(s, 11.0) + 6.0);
+            .map_or(0.0, |s| kit::text_width(s, 11.0) + 6.0)
+            .min((x + w - PAD - text_x) * 0.55);
         chrome::label(
             scene,
             [
                 text_x,
                 row_y,
-                (x + w - PAD - text_x - status_w).max(0.0),
-                18.0,
+                (x + w - PAD - text_x - right_w - 6.0).max(0.0),
+                ROW - 4.0,
             ],
             &pane.name,
             12.0,
             colors.text,
             false,
         );
-        if let Some(status) = status {
+        if let Some(right) = right {
             scene.text(UiText {
-                rect: [x + w - PAD - status_w, row_y, status_w, 18.0],
-                text: status,
+                rect: [x + w - PAD - right_w, row_y, right_w, ROW - 4.0],
+                text: right,
                 color: tokens::text_tertiary(dark),
                 size: 11.0,
                 align_right: true,
-                ..UiText::default()
-            });
-        }
-        if let Some(path) = pane.path.as_deref().filter(|_| appearance.show_cwd) {
-            scene.text(UiText {
-                rect: [text_x, row_y + 17.0, x + w - PAD - text_x, 15.0],
-                text: path.to_owned(),
-                color: tokens::text_tertiary(dark),
-                size: 11.0,
                 ellipsize_middle: true,
                 ..UiText::default()
             });

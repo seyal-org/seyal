@@ -38,7 +38,7 @@ Measurements below are from the attachment pixels. Convert the window compositio
 | Role | Light | Graphite | Sand | Aurora |
 | --- | --- | --- | --- | --- |
 | Chrome and sidebar | `#eff2f7` | `#242a33` | `#efeae1` | `#1e2b3a` |
-| Pane background | `#ffffff` | `#191c22` | `#fffcf6` | `#131c27` |
+| Pane background | `#ffffff` | `#1d1e22` | `#fffcf6` | `#131c27` |
 | Primary text | `#364153` | `#dee4ee` | `#4f463c` | `#d9e4ee` |
 | Border and split | `#e1e2e5` | `#373a41` | `#e5e1da` | `#313a45` |
 | Selection | `#dee7f8` | `#38455d` | `#e7dac5` | `#2c474c` |

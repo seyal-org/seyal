@@ -299,11 +299,11 @@ impl Theme {
         let c = |hex: u32| Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8);
         Theme {
             foreground: c(0xdee4ee),
-            background: c(0x191c22),
+            background: c(0x1d1e22),
             cursor: c(0xc9c4ff),
             accent: c(0x8f86ff),
             ansi: [
-                c(0x7a82a6),
+                c(0x7d85a9),
                 c(0xff7b8e),
                 c(0x6fd49a),
                 c(0xffb454),
