@@ -392,12 +392,19 @@ impl App {
                 ));
             }
         }
-        // The workspace button: the workspace's quick slot, as the design places it.
+        // The workspace button: the workspace's quick slot. Its name runs to the button's right
+        // edge, so the badge starts just past that edge instead of hanging over the name.
         if let (Some(rect), Some(slot)) = (toolbar.workspace_button(), self.active_quick_slot())
             && let Some(chord) = self.command_chord(Command::WorkspaceSlot(slot))
         {
             out.push((
-                corner_badge(rect, 14.0, HINT_RISE, &chord, geometry.viewport),
+                corner_badge(
+                    rect,
+                    badge_width(&chord) + 2.0,
+                    HINT_RISE,
+                    &chord,
+                    geometry.viewport,
+                ),
                 chord,
             ));
         }
@@ -531,6 +538,22 @@ mod tests {
             app.command_chord(Command::NewTab).as_deref(),
             Some(kit::format_chord("cmd+shift+y", kit::MAC).as_str())
         );
+    }
+
+    #[test]
+    fn the_workspace_badge_starts_past_the_button_so_it_never_covers_the_name() {
+        let rect = [130.0, 8.0, 120.0, 34.0];
+        let chord = "\u{2325}\u{2318}1";
+        let bounds = [0.0, 0.0, 610.0, 600.0];
+        let w = badge_width(chord);
+        let [cx, _] = corner_badge(rect, w + 2.0, HINT_RISE, chord, bounds);
+        assert!(
+            cx - w * 0.5 >= rect[0] + rect[2],
+            "left edge clears the button"
+        );
+        // Still clamped inside a window the button sits against the edge of.
+        let [cx, _] = corner_badge(rect, w + 2.0, HINT_RISE, chord, [0.0, 0.0, 260.0, 600.0]);
+        assert!(cx + w * 0.5 <= 258.0);
     }
 
     #[test]

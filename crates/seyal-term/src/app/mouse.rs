@@ -202,6 +202,14 @@ impl App {
                 return true;
             }
         }
+        if self.overlay == Overlay::None
+            && let Some(button) = self.empty_workspace_button()
+            && contains(button, point)
+        {
+            self.new_tab();
+            self.sync();
+            return true;
+        }
         let toolbar = Toolbar::new(self, width);
         let Some(tool) = toolbar.hit(point) else {
             return false;
