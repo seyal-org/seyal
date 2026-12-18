@@ -769,6 +769,10 @@ impl App {
             self.sync();
             return;
         }
+        if self.overlay == Overlay::Connections {
+            self.connections_key(&key, input.text.as_deref());
+            return;
+        }
         if self.overlay == Overlay::Workspaces {
             let count = self.workspace_row_count();
             match key {
@@ -1268,7 +1272,10 @@ impl App {
             }
             self.force_dirty = true;
             self.sync();
-        } else if matches!(self.overlay, Overlay::Sessions | Overlay::Workspaces) {
+        } else if matches!(
+            self.overlay,
+            Overlay::Sessions | Overlay::Workspaces | Overlay::Connections
+        ) {
             self.query.push_str(&t);
             self.selected = 0;
             self.overflow_first = 0;

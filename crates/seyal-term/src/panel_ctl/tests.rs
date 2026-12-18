@@ -461,9 +461,11 @@ fn tabs_in_the_title_bar_keep_the_sidebar_for_agents_and_processes() {
     let rect = app.geometry().left_panel.expect("a sidebar");
     let layout = app.panels.sidebar_view(rect);
     assert_eq!(
-        layout.agents.section, rect,
-        "the section is the whole sidebar"
+        layout.agents.section,
+        [rect[0], rect[1], rect[2], rect[3] - 44.0],
+        "the section is the whole sidebar above the host chip"
     );
+    assert!(layout.host[2] > 0.0, "the chip shows in this mode too");
     // Hidden still hides it.
     app.call("settings.set", json!({"key":"ui.sidebar","value":"hidden"}));
     app.read_panel_settings();

@@ -84,6 +84,8 @@ mod links;
 mod macos_menu;
 // Platform-neutral on purpose: another platform's menu bar can render the same model. Only the
 // macOS renderer (`macos_menu.rs`) uses it today.
+#[path = "connections.rs"]
+mod connections;
 #[cfg(target_os = "macos")]
 #[path = "macos_status.rs"]
 mod macos_status;
@@ -324,6 +326,8 @@ enum Overlay {
     Settings,
     /// The title-bar workspace dropdown (`workspaces`).
     Workspaces,
+    /// The Connections popover from the sidebar footer (`connections`).
+    Connections,
 }
 const DEFAULT_WORKSPACE_NAME: &str = "Workspace";
 
@@ -517,6 +521,8 @@ struct App {
     tab_strip_wheel: f32,
     /// The first row the tab-overflow dropdown shows (the list scrolls by whole rows).
     overflow_first: usize,
+    /// Saved hosts, what is connecting, and the Connections list position.
+    conn: connections::State,
     /// Wheel travel over the overflow list not yet worth a whole row.
     overflow_wheel: f32,
     /// When the last tab switch started its rise-into-place (see `pane_transform`).
@@ -803,6 +809,7 @@ impl App {
             tab_strip_scroll: None,
             tab_strip_wheel: 0.0,
             overflow_first: 0,
+            conn: connections::State::default(),
             overflow_wheel: 0.0,
             tab_swap: None,
             font_fallback: String::new(),
@@ -965,6 +972,7 @@ impl App {
         self.warm_param_cache();
         let result = self.take_bootstrap();
         self.apply_bootstrap(result);
+        self.refresh_hosts();
     }
     fn apply_bootstrap(&mut self, result: layout_boot::Bootstrap) {
         match result {
@@ -1150,6 +1158,12 @@ impl App {
                     .as_array()
                     .cloned()
                     .unwrap_or_default();
+            }
+            if e["kind"]
+                .as_str()
+                .is_some_and(|kind| kind.starts_with("host."))
+            {
+                self.refresh_hosts();
             }
             if e["kind"] == "alert.new" {
                 self.on_alert(&e["data"]);

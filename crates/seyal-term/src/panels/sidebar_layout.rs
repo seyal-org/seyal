@@ -49,6 +49,27 @@ pub(in crate::app) struct SidebarLayout {
     pub visible: usize,
     /// The pinned agents and processes section under the tab list.
     pub agents: super::AgentsLayout,
+    /// The host chip (the tile on the rail) under the section; empty when the sidebar is too short.
+    pub host: Rect,
+}
+
+/// The footer's height: the chip with its room (the tile's on the rail).
+const FOOTER: f32 = 44.0;
+const RAIL_FOOTER: f32 = 56.0;
+
+/// Splits the footer off the bottom of the sidebar: the rest, and the chip's rect.
+pub(in crate::app) fn split_footer(rect: Rect, rail: bool) -> (Rect, Rect) {
+    let [x, y, w, h] = rect;
+    let foot = if rail { RAIL_FOOTER } else { FOOTER };
+    if h < foot * 3.0 || w < 40.0 {
+        return (rect, [0.0; 4]);
+    }
+    let chip = if rail {
+        [x, y + h - foot, w, foot]
+    } else {
+        [x + 8.0, y + h - foot + 8.0, w - 16.0, foot - 16.0]
+    };
+    ([x, y, w, h - foot], chip)
 }
 
 #[cfg(test)]
@@ -200,6 +221,7 @@ pub(in crate::app) fn sidebar_layout_with(
         rows,
         visible,
         agents: Default::default(),
+        host: [0.0; 4],
     }
 }
 
@@ -213,10 +235,15 @@ pub(in crate::app) enum SidebarHit {
     AgentsHeader,
     /// The strip between the tabs and the section that resizes it.
     AgentsDivider,
+    /// The host chip in the footer: opens Connections.
+    Host,
 }
 
 pub(in crate::app) fn sidebar_hit(layout: &SidebarLayout, point: Point) -> Option<SidebarHit> {
     let agents = &layout.agents;
+    if layout.host[2] > 0.0 && contains(layout.host, point) {
+        return Some(SidebarHit::Host);
+    }
     if contains(agents.divider, point) {
         return Some(SidebarHit::AgentsDivider);
     }

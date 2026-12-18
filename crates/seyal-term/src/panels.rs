@@ -172,6 +172,8 @@ pub(super) struct PaneRow {
     pub status_source: Option<String>,
     /// Why the agent waits, when Core said (approval, input or background work).
     pub wait: Option<Wait>,
+    /// The ssh destination the pane's session runs on, when Core says it is not this machine.
+    pub host: Option<String>,
 }
 
 impl PaneRow {
@@ -297,6 +299,7 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 },
                 status_source: opt(&row["process_status_source"], 32),
                 wait,
+                host: opt(&row["host"], 255),
             })
         })
         .collect()
@@ -1037,6 +1040,8 @@ impl PanelsState {
             rail: self.rail,
             ..self.sidebar_metrics
         };
+        // The host chip is the footer: the rest of the sidebar is the tab list and the section.
+        let (rect, host) = sidebar_layout::split_footer(rect, self.rail);
         let (tabs, section) = self.agents_split(rect);
         let titlebar = self.tabs_titlebar;
         let mut layout = sidebar_layout_with(
@@ -1052,6 +1057,7 @@ impl PanelsState {
             layout.header = [0.0; 4];
         }
         layout.agents = self.agents_layout(section);
+        layout.host = host;
         layout
     }
 

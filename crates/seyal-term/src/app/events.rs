@@ -227,6 +227,10 @@ impl ApplicationHandler<UserEvent> for App {
                 {
                     self.finish_workspace_rename(request.target_node == A11Y_RENAME_ACCEPT);
                 }
+                accesskit_winit::WindowEvent::ActionRequested(request)
+                    if request.target_tree == TreeId::ROOT
+                        && request.action == Action::Click
+                        && self.accessible_connections_click(request.target_node) => {}
                 // Pop-up rows first, by their own id range, whatever else is open.
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
@@ -488,6 +492,9 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 if name == "pane.reopen" && value.get("error").is_none() {
                     self.undo_toast = None;
+                }
+                if name.starts_with("host.") {
+                    self.hosts_answered(&name, &value);
                 }
                 self.note_action_result(&name, &value);
                 if name.starts_with("pane.")

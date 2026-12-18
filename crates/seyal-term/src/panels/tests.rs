@@ -645,6 +645,7 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
             status: None,
             status_source: None,
             wait: None,
+            host: None,
         })
         .collect();
     state
@@ -675,7 +676,11 @@ fn the_agents_section_is_pinned_under_the_tabs_and_the_tab_list_keeps_the_rest()
     state.agents_height = 420.0;
     let layout = state.sidebar_view(rect);
     let [_, sy, _, sh] = layout.agents.section;
-    assert_eq!(sy + sh, 600.0, "pinned to the bottom");
+    assert_eq!(
+        sy + sh,
+        600.0 - 44.0,
+        "pinned to the bottom, above the host footer"
+    );
     assert!(layout.rows.iter().all(|(row, _)| row[1] + row[3] <= sy));
     assert_eq!(
         layout.agents.rows.len(),
@@ -741,7 +746,9 @@ fn with_the_tabs_in_the_title_bar_the_sidebar_is_only_the_agents_section_at_full
     let mut state = busy(2, 1);
     state.tabs_titlebar = true;
     let layout = state.sidebar_view(rect);
-    assert_eq!(layout.agents.section, rect);
+    // The whole sidebar above the host chip's footer.
+    assert_eq!(layout.agents.section, [0.0, 0.0, 240.0, 556.0]);
+    assert_eq!(layout.host, [8.0, 564.0, 224.0, 28.0]);
     assert!(layout.rows.is_empty());
     let words = words_of(&drawn_sidebar(&state, rect, [-1.0, -1.0]));
     assert!(
