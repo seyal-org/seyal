@@ -383,13 +383,6 @@ fn palette_filters_action_name_and_description_case_insensitively() {
 }
 
 #[test]
-fn palette_selection_scrolls_into_visible_window() {
-    assert_eq!(palette_window(20, 0, 5), (0, 5));
-    assert_eq!(palette_window(20, 10, 5), (6, 5));
-    assert_eq!(palette_window(3, 10, 5), (0, 3));
-}
-
-#[test]
 fn animation_timeline_is_eased_and_bounded() {
     let start = Instant::now();
     assert_eq!(

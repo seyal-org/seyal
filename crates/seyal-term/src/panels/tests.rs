@@ -654,13 +654,14 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
 fn drawn_sidebar(state: &PanelsState, rect: Rect, pointer: Point) -> UiScene {
     let colors = super::super::appearance::Appearance::default().colors(false, false);
     let mut scene = UiScene::default();
-    draw_sidebar(
+    draw_sidebar_with(
         &mut scene,
         rect,
         state,
         pointer,
         colors,
         &super::super::appearance::Appearance::default(),
+        None,
     );
     scene
 }
@@ -926,7 +927,7 @@ fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
     };
     let text_of = |tab: &navigator::TabRow| {
         let mut scene = UiScene::default();
-        draw::draw_tab_row(
+        draw::draw_tab_row_with(
             &mut scene,
             [0.0, 0.0, 256.0, 46.0],
             tab,
@@ -934,6 +935,7 @@ fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
             [-1.0, -1.0],
             colors,
             &appearance,
+            true,
         );
         scene
             .texts()
@@ -979,7 +981,7 @@ fn the_tab_subtitle_is_the_tilde_path_elided_from_the_start_then_the_program() {
         Some("~/code/a/very/deep/path/seyal \u{b7} cargo")
     );
     let mut scene = UiScene::default();
-    draw::draw_tab_row(
+    draw::draw_tab_row_with(
         &mut scene,
         [0.0, 0.0, 180.0, 46.0],
         &tab,
@@ -987,6 +989,7 @@ fn the_tab_subtitle_is_the_tilde_path_elided_from_the_start_then_the_program() {
         [-1.0, -1.0],
         colors,
         &appearance,
+        true,
     );
     let subtitle = scene
         .texts()
@@ -1003,7 +1006,7 @@ fn drawn_tab(tab: &navigator::TabRow, width: f32) -> UiScene {
     let colors = Appearance::default().colors(false, false);
     let appearance = Appearance::default();
     let mut scene = UiScene::default();
-    draw::draw_tab_row(
+    draw::draw_tab_row_with(
         &mut scene,
         [0.0, 0.0, width, 46.0],
         tab,
@@ -1011,6 +1014,7 @@ fn drawn_tab(tab: &navigator::TabRow, width: f32) -> UiScene {
         [-1.0, -1.0],
         colors,
         &appearance,
+        true,
     );
     scene
 }
@@ -1547,7 +1551,7 @@ fn a_tab_row_shows_the_resolved_tile_and_never_a_command_line() {
     };
     let draw_with = |tab: &navigator::TabRow| {
         let mut scene = UiScene::default();
-        draw::draw_tab_row(
+        draw::draw_tab_row_with(
             &mut scene,
             [0.0, 0.0, 260.0, 44.0],
             tab,
@@ -1555,6 +1559,7 @@ fn a_tab_row_shows_the_resolved_tile_and_never_a_command_line() {
             [0.0, 0.0],
             colors,
             &appearance,
+            true,
         );
         scene
     };

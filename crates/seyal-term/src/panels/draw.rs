@@ -83,23 +83,9 @@ pub(super) fn tab_subtitle(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-#[cfg(test)]
-pub(super) fn draw_tab_row(
-    scene: &mut UiScene,
-    r: Rect,
-    tab: &navigator::TabRow,
-    keyed: bool,
-    pointer: Point,
-    colors: ChromeColors,
-    appearance: &super::super::appearance::Appearance,
-) {
-    draw_tab_row_with(scene, r, tab, keyed, pointer, colors, appearance, true);
-}
-
 /// `own_lens` is false when the caller draws one gliding lens under every row.
 #[allow(clippy::too_many_arguments)]
-fn draw_tab_row_with(
+pub(super) fn draw_tab_row_with(
     scene: &mut UiScene,
     r: Rect,
     tab: &navigator::TabRow,
@@ -302,18 +288,6 @@ fn draw_rail_item(
     });
 }
 
-#[cfg(test)]
-pub(in crate::app) fn draw_sidebar(
-    scene: &mut UiScene,
-    rect: Rect,
-    state: &PanelsState,
-    pointer: Point,
-    colors: ChromeColors,
-    appearance: &super::super::appearance::Appearance,
-) {
-    draw_sidebar_with(scene, rect, state, pointer, colors, appearance, None);
-}
-
 /// The selection lens's target in the sidebar: the active tab row, or the focused pane row.
 fn lens_target(state: &PanelsState, rows: &[(Rect, usize)]) -> Option<Rect> {
     rows.iter()
@@ -364,7 +338,6 @@ pub(in crate::app) fn draw_sidebar_with(
             [hx, hy, seg_w, hh],
             &[""],
             0,
-            crate::app::kit::Fill::Equal,
             crate::app::kit::SegSize::Sidebar,
             colors,
         );

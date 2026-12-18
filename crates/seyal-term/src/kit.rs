@@ -10,11 +10,11 @@
 //!   never overflows.
 //! - Nothing here animates or asks for frames. Motion belongs to the caller and honours
 //!   `motion_allowed()`; an idle kit surface draws zero frames.
-//! - Lists are windowed in whole rows (no shape clip exists); see [`scroll_window`].
+//! - Lists are windowed in whole rows (no shape clip exists); see [`wheel_window`].
 //!
 //! Kit items: K1 [`popover_surface`], K2 [`menu_row`] and [`menu_rule`], K3 [`glyph_tile`], K4
 //! [`keycap`] and [`hint_text`] with [`format_chord`], K5 [`pill_button`], K6 [`segmented`], K7
-//! [`section_header`], K8 [`scroll_window`] and [`scroll_affordance`], K9 [`empty_state`], K10
+//! [`section_header`], K8 [`wheel_window`] and [`scroll_affordance`], K9 [`empty_state`], K10
 //! [`toast_layout`] and [`toast`], K11 [`tooltip`].
 
 use super::appearance::{ChromeColors, Status};
@@ -193,12 +193,6 @@ pub(super) fn popover_surface(
     });
 }
 
-/// The veil behind a modal surface (dialogs, the palette, the sheet; never dropdowns or toasts).
-/// The caller fades it in over 200 ms.
-pub(super) fn scrim(scene: &mut UiScene, window: UiRect, colors: ChromeColors) {
-    fill_shape(scene, window, 0.0, tokens::scrim(colors.dark));
-}
-
 // ---------------------------------------------------------------------------------------------
 // K2 menu rows
 // ---------------------------------------------------------------------------------------------
@@ -218,8 +212,6 @@ pub(super) enum Leading<'a> {
     Glyph(super::menu_glyphs::Glyph),
     /// A glyph tile: 22 pt, or 24 pt on a two-line row.
     Tile(TileKind<'a>),
-    /// A 14 pt column that holds a check mark when `true`.
-    Check(bool),
     /// A check column, then a 16 pt workspace orb in the colour.
     Orb {
         color: UiColor,
@@ -343,12 +335,6 @@ pub(super) fn menu_row(
         }
         Leading::Glyph(glyph) => {
             super::menu_glyphs::draw(scene, [left + 7.0, mid], glyph, ink.icon);
-            left += 14.0 + 10.0;
-        }
-        Leading::Check(on) => {
-            if on {
-                check_mark(scene, [left + 7.0, mid], ink.icon);
-            }
             left += 14.0 + 10.0;
         }
         Leading::Orb { color, checked } => {
@@ -606,8 +592,6 @@ pub(super) fn glyph_tile(
 pub(super) enum CapSurface {
     /// A plain surface: a faint tray fill, secondary text.
     Plain,
-    /// The accent menu lens: a white veil, white text.
-    OnLens,
     /// A primary or destructive button.
     OnPrimary,
 }
@@ -636,7 +620,7 @@ pub(super) fn keycap(
             tokens::tray(colors.dark),
             tokens::text_secondary(colors.dark),
         ),
-        CapSurface::OnLens | CapSurface::OnPrimary => (tokens::ON_ACCENT_CAP, tokens::ON_LENS),
+        CapSurface::OnPrimary => (tokens::ON_ACCENT_CAP, tokens::ON_LENS),
     };
     fill_shape(scene, rect, tokens::RADIUS_KEYCAP, fill);
     label(
@@ -945,15 +929,6 @@ pub(super) fn row_focus_ring(scene: &mut UiScene, rect: UiRect, colors: ChromeCo
 // K6 segmented control
 // ---------------------------------------------------------------------------------------------
 
-/// How segments share the tray.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Fill {
-    /// Equal widths across the tray (the right panel).
-    Equal,
-    /// Each as wide as its label plus padding 4 10, from the left.
-    Content,
-}
-
 /// The tray metrics: the standard control, or the sidebar's larger one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SegSize {
@@ -970,7 +945,6 @@ pub(super) fn segmented(
     rect: UiRect,
     labels: &[&str],
     selected: usize,
-    fill: Fill,
     size: SegSize,
     colors: ChromeColors,
 ) -> Vec<UiRect> {
@@ -989,10 +963,7 @@ pub(super) fn segmented(
     let mut x = inner[0];
     let mut items = Vec::with_capacity(labels.len());
     for (i, text) in labels.iter().enumerate() {
-        let w = match fill {
-            Fill::Equal => (inner[2] - gap * (n - 1.0)) / n,
-            Fill::Content => text_width(text, 12.0) + 20.0,
-        };
+        let w = (inner[2] - gap * (n - 1.0)) / n;
         let item = [x, inner[1], w, inner[3]];
         x += w + gap;
         let on = i == selected;
@@ -1115,20 +1086,6 @@ pub(super) fn section_header(
 // ---------------------------------------------------------------------------------------------
 // K8 scrolling lists
 // ---------------------------------------------------------------------------------------------
-
-/// The rows of a list that are shown: `count` whole rows from `first`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Window {
-    pub first: usize,
-    pub count: usize,
-}
-
-/// The window that keeps `selected` in view with room for `capacity` rows: from the top while it
-/// fits, otherwise ending at the selected row.
-pub(super) fn scroll_window(total: usize, selected: usize, capacity: usize) -> Window {
-    let (first, count) = super::palette::palette_window(total, selected, capacity);
-    Window { first, count }
-}
 
 /// `first` moved by `rows` whole rows (positive scrolls down), kept within the list.
 pub(super) fn wheel_window(first: usize, total: usize, capacity: usize, rows: isize) -> usize {

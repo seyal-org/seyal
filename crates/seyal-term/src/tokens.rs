@@ -145,8 +145,6 @@ pub(crate) fn line(dark: bool) -> UiColor {
     }
 }
 
-// Used by the surfaces that adopt the kit.
-#[allow(dead_code)]
 /// The fill of a text field sitting on a floating surface.
 pub(crate) fn field(dark: bool) -> UiColor {
     if dark {

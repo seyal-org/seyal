@@ -34,8 +34,6 @@ fn mix(a: UiColor, b: UiColor, t: f32) -> UiColor {
 /// What a tile stands for. Process tiles come from the process-icon manifest by program name; the
 /// other kinds take their glyph and hue from the manifest's `@kind` lines, so users can override
 /// them. See `kit` (K3).
-// Kinds beyond processes have no callers until the surfaces adopt the kit.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TileKind<'a> {
     /// A program (`None` or empty: the neutral shell tile).

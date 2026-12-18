@@ -84,14 +84,6 @@ pub(super) fn rank_actions(actions: &mut [Value], query: &str) {
     actions.sort_by_key(|action| action_rank(action, query, &query_words));
 }
 
-pub(super) fn palette_window(len: usize, selected: usize, capacity: usize) -> (usize, usize) {
-    let visible = len.min(capacity);
-    let first = selected
-        .saturating_sub(visible.saturating_sub(1))
-        .min(len.saturating_sub(visible));
-    (first, visible)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

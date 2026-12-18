@@ -510,7 +510,6 @@ pub(in crate::app) fn draw_right(
         layout.seg,
         &SEGMENTS.map(|(label, _)| label),
         selected,
-        kit::Fill::Equal,
         kit::SegSize::Standard,
         colors,
     );

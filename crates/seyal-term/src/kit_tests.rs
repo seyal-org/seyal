@@ -27,7 +27,7 @@ fn a_cap_on_the_lens_is_a_faint_veil_with_white_text() {
             200.0,
             17.0,
             "\u{21e7}\u{2318}P",
-            CapSurface::OnLens,
+            CapSurface::OnPrimary,
             colors,
         );
         assert!(width >= CAP_HEIGHT);
@@ -128,17 +128,6 @@ fn a_two_line_row_carries_a_tile_a_detail_line_and_a_check_column() {
     );
     assert_eq!(scene.shapes()[0].rect[2], 24.0, "a 24 pt tile on two lines");
     assert_eq!(scene.texts().len(), 2);
-    let mut checked = UiScene::default();
-    let mut spec = RowSpec::new("one");
-    spec.leading = Leading::Check(true);
-    menu_row(
-        &mut checked,
-        [0.0, 0.0, 300.0, 34.0],
-        &spec,
-        RowState::Normal,
-        colors,
-    );
-    assert_eq!(checked.shapes().len(), 2, "the check is two strokes");
 }
 
 #[test]
@@ -308,7 +297,6 @@ fn segmented_returns_equal_rects_inside_the_tray_with_the_selected_one_raised() 
         tray,
         &["Changes", "Files", "Activity"],
         1,
-        Fill::Equal,
         SegSize::Standard,
         colors,
     );
@@ -326,17 +314,6 @@ fn segmented_returns_equal_rects_inside_the_tray_with_the_selected_one_raised() 
     let texts = scene.texts();
     assert!(texts[1].medium && texts[1].color == colors.text);
     assert_eq!(texts[0].color, tokens::text_secondary(false));
-    let mut wide = UiScene::default();
-    let items = segmented(
-        &mut wide,
-        tray,
-        &["Tabs", "Panes"],
-        0,
-        Fill::Content,
-        SegSize::Sidebar,
-        colors,
-    );
-    assert!(items[1][0] >= items[0][0] + items[0][2] + 2.0);
 }
 
 #[test]
@@ -376,9 +353,6 @@ fn scroll_affordance_is_silent_without_overflow_and_fades_only_where_rows_hide()
 
 #[test]
 fn windows_move_by_whole_rows_and_keep_the_selection_in_view() {
-    assert_eq!(scroll_window(20, 0, 8), Window { first: 0, count: 8 });
-    assert_eq!(scroll_window(20, 10, 8), Window { first: 3, count: 8 });
-    assert_eq!(scroll_window(3, 2, 8), Window { first: 0, count: 3 });
     assert_eq!(wheel_window(0, 20, 8, 1), 1);
     assert_eq!(wheel_window(0, 20, 8, -1), 0);
     assert_eq!(wheel_window(11, 20, 8, 5), 12);
