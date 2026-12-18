@@ -734,6 +734,8 @@ pub(super) struct PanelsState {
     tab_statuses: std::collections::HashMap<String, Status>,
     /// The tile token of each tab's focused pane, for the tab tiles.
     tab_processes: std::collections::HashMap<String, String>,
+    /// The program each tab's focused pane runs, for subtitles and search.
+    tab_programs: std::collections::HashMap<String, String>,
     /// Workspace names by id, for naming where an agent runs.
     pub workspace_names: std::collections::HashMap<String, String>,
     pub navigator: Vec<NavigatorRow>,
@@ -789,6 +791,7 @@ impl PanelsState {
             pane_indices: Default::default(),
             tab_statuses: Default::default(),
             tab_processes: Default::default(),
+            tab_programs: Default::default(),
             workspace_names: Default::default(),
             navigator: Vec::new(),
             activity: Activity::default(),
@@ -826,12 +829,18 @@ impl PanelsState {
         self.pane_indices.clear();
         self.tab_statuses.clear();
         self.tab_processes.clear();
+        self.tab_programs.clear();
         for (index, row) in rows.iter().enumerate() {
             self.pane_indices.insert(row.pane.clone(), index);
             if let Some(tile) = row.tile.as_ref().or(row.process.as_ref())
                 && (row.focused || !self.tab_processes.contains_key(&row.tab))
             {
                 self.tab_processes.insert(row.tab.clone(), tile.clone());
+            }
+            if let Some(process) = row.process.as_ref()
+                && (row.focused || !self.tab_programs.contains_key(&row.tab))
+            {
+                self.tab_programs.insert(row.tab.clone(), process.clone());
             }
             if let Some(status) = row.agent_status() {
                 let current = self.tab_statuses.entry(row.tab.clone()).or_insert(status);
@@ -855,6 +864,11 @@ impl PanelsState {
 
     pub(super) fn tab_tile(&self, tab: &str) -> Option<&str> {
         self.tab_processes.get(tab).map(String::as_str)
+    }
+
+    /// The program the tab's focused pane is running, as Core names it (not the resolved tile).
+    pub(super) fn tab_process(&self, tab: &str) -> Option<&str> {
+        self.tab_programs.get(tab).map(String::as_str)
     }
 
     pub(super) fn navigator_focus(&self) -> usize {

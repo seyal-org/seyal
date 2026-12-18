@@ -1,7 +1,6 @@
 #[path = "popover_card.rs"]
 mod card;
 
-use super::chrome::LOCAL_HOST;
 use super::confirm::Layout as ConfirmLayout;
 use super::gpu::{UiColor, UiRect, UiScene, UiShape, UiText};
 use super::{App, Overlay};

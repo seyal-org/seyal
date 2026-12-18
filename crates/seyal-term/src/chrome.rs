@@ -631,7 +631,7 @@ impl Toolbar {
                     CAPSULE_PAD_RIGHT
                 };
             let path = if active { tab_path(app, tab) } else { None };
-            let path_w = path.as_deref().map_or(0.0, |path| path_width(path));
+            let path_w = path.as_deref().map_or(0.0, path_width);
             let name_end = if path_w > 0.0 {
                 (text_end - path_w - CAPSULE_GAP).max(title_x)
             } else {
