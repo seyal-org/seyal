@@ -965,7 +965,7 @@ pub(super) fn build_with(
                     if *action == ConfigAction::ResetAll && !anything && base {
                         out.disabled_button(r, button, Target::Config(*action));
                     } else {
-                        grey_button(&mut out, r, button, Target::Config(*action), title, base);
+                        grey_button(&mut out, r, button, Target::Config(*action), button, base);
                     }
                 }
                 Item::Link {
@@ -1280,12 +1280,7 @@ fn draw_row(
     out.parts.push((
         n,
         "title",
-        [
-            tx,
-            y + 11.0,
-            text_w,
-            22.0 + (layout.title.len() as f32 - 1.0) * 20.0,
-        ],
+        [tx, y + 11.0, text_w, layout.title.len() as f32 * 20.0],
     ));
     for (i, line) in layout.help.iter().enumerate() {
         out.text(
@@ -1381,40 +1376,43 @@ fn draw_row(
             base,
         );
     }
-    let row_hover = out.hovered([x, y, w, h]) && base;
-    let copy_focus = out.focus == Target::CopyToml(first.key.clone());
-    let show_copy = row_hover || copy_focus;
-    if show_copy {
-        // Two overlapped squares.
-        let ink = readable(c.muted, c.surface, c.text);
-        out.shape(
-            [copy[0] + 6.0, copy[1] + 4.0, 10.0, 11.0],
-            [0; 4],
-            ink,
-            2.5,
-            0.0,
+    // A config-file-only row already has its own "Copy TOML" button.
+    if !first.file_only {
+        let row_hover = out.hovered([x, y, w, h]) && base;
+        let copy_focus = out.focus == Target::CopyToml(first.key.clone());
+        let show_copy = row_hover || copy_focus;
+        if show_copy {
+            // Two overlapped squares.
+            let ink = readable(c.muted, c.surface, c.text);
+            out.shape(
+                [copy[0] + 6.0, copy[1] + 4.0, 10.0, 11.0],
+                [0; 4],
+                ink,
+                2.5,
+                0.0,
+            );
+            out.shape(
+                [copy[0] + 9.0, copy[1] + 8.0, 10.0, 11.0],
+                c.surface,
+                ink,
+                2.5,
+                0.0,
+            );
+        }
+        out.hit(
+            copy,
+            Target::CopyToml(first.key.clone()),
+            &format!("Copy {} as TOML", row.title),
+            HitKind::Button,
+            &first.toml(),
+            None,
+            base,
         );
-        out.shape(
-            [copy[0] + 9.0, copy[1] + 8.0, 10.0, 11.0],
-            c.surface,
-            ink,
-            2.5,
-            0.0,
-        );
+        if out.hovered(copy) && base {
+            out.tip = Some((copy, first.toml()));
+        }
+        let _ = env;
     }
-    out.hit(
-        copy,
-        Target::CopyToml(first.key.clone()),
-        &format!("Copy {} as TOML", row.title),
-        HitKind::Button,
-        &first.toml(),
-        None,
-        base,
-    );
-    if out.hovered(copy) && base {
-        out.tip = Some((copy, first.toml()));
-    }
-    let _ = env;
     // The consequence of turning a consent setting on.
     if !first.consequence.is_empty() && first.ctl == Ctl::Toggle && first.value == false {
         let lines = super::rows::consequence_lines(&first.consequence, w);
