@@ -814,6 +814,12 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
         super::workspaces::draw(app, scene, width, height);
         return;
     }
+    if app.overlay == Overlay::Connections {
+        // Hangs from the footer chip: no backdrop.
+        scene.start_popover();
+        super::connections::draw(app, scene, width, height);
+        return;
+    }
     if app.overlay == Overlay::Sessions {
         // The tab overflow hangs from its "⋯" button, like the workspace dropdown: no backdrop.
         scene.start_popover();

@@ -282,6 +282,7 @@ impl App {
                 Err(e) => self.fail(&e.code, &e.message),
             },
             Command::ToggleInbox => self.show_notifications(),
+            Command::ToggleConnections => self.toggle_connections(),
             Command::CompactSidebar => self.compact_sidebar(),
             Command::ToggleSidebar => self.toggle_panel("sidebar"),
             Command::ToggleChanges => self.toggle_panel("changes"),

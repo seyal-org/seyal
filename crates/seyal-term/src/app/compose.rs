@@ -268,14 +268,30 @@ impl App {
                 zoomed: self.zoomed(&view.pane),
                 title: title.to_owned(),
                 tab: active_tab_title.clone(),
-                process_description: metadata.and_then(|row| {
-                    row.process_description(
-                        self.appearance.show_process,
-                        self.appearance.show_status,
-                    )
-                }),
+                process_description: {
+                    let process = metadata.and_then(|row| {
+                        row.process_description(
+                            self.appearance.show_process,
+                            self.appearance.show_status,
+                        )
+                    });
+                    match self.pane_location(metadata) {
+                        Some(place) => {
+                            let at = match place.link {
+                                Some(link) => format!("Runs on {}, {}", place.label, link.word()),
+                                None => format!("Runs on {}", place.label),
+                            };
+                            Some(match process {
+                                Some(process) => format!("{process}. {at}"),
+                                None => at,
+                            })
+                        }
+                        None => process,
+                    }
+                },
             });
             let cwd = cwd.map(display_cwd).filter(|path| path != title);
+            let location = self.pane_location(metadata);
             chrome::header(
                 &mut underlay,
                 self,
@@ -287,6 +303,7 @@ impl App {
                     process,
                     tile,
                     status,
+                    location: location.as_ref(),
                 },
                 colors,
             );
@@ -555,6 +572,16 @@ impl App {
                     chrome.fade_from(start + 1, motion::Curve::EASE_OUT.at(t));
                 }
             }
+            let host = self.panels.sidebar_view(rect).host;
+            super::connections::draw_chip(
+                &mut chrome,
+                host,
+                &self.host_chip(),
+                self.panels.rail,
+                self.overlay == Overlay::Connections
+                    || (self.overlay == Overlay::None && super::scene::contains(host, pointer)),
+                colors,
+            );
         }
         if let Some(rect) = right {
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
@@ -836,6 +863,15 @@ impl App {
         }
         if self.overlay == Overlay::Bell {
             panel_nodes.push(self.accessible_inbox());
+        }
+        if self.overlay == Overlay::Connections {
+            panel_nodes.push(self.accessible_connections());
+        }
+        if geometry
+            .left_panel
+            .is_some_and(|rect| self.panels.sidebar_view(rect).host[2] > 0.0)
+        {
+            panel_nodes.push(self.accessible_host_chip());
         }
         if geometry.left_panel.is_some() {
             panel_nodes.insert(0, ids.navigation_panel(&self.panels, self.appearance));

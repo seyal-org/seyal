@@ -146,6 +146,18 @@ impl App {
         }
         let point = self.logical_pointer();
         let [_, _, width, height] = self.geometry().viewport;
+        if self.overlay == Overlay::Connections {
+            let chip = self
+                .geometry()
+                .left_panel
+                .map(|rect| self.panels.sidebar_view(rect).host);
+            if chip.is_some_and(|host| host[2] > 0.0 && contains(host, point)) {
+                self.toggle_connections();
+                self.sync();
+                return true;
+            }
+            return self.connections_click();
+        }
         if self.overlay == Overlay::Workspaces {
             let dropdown = super::workspaces::Dropdown::new(self, width, height);
             if let Some(target) = dropdown.hit(point) {
@@ -753,7 +765,10 @@ impl App {
             return;
         }
         let point = self.logical_pointer();
-        if self.scroll_title_tabs(delta) || self.scroll_overflow(delta) {
+        if self.scroll_title_tabs(delta)
+            || self.scroll_overflow(delta)
+            || self.connections_wheel(delta)
+        {
             return;
         }
         let geometry = self.geometry();
@@ -834,6 +849,9 @@ impl App {
         let picked = match self.overlay {
             Overlay::Sessions => super::popover::overflow::row_at(self, width, height, point),
             Overlay::Workspaces => super::workspaces::row_at(self, width, height, point),
+            Overlay::Connections => {
+                super::connections::Popover::new(self, width, height).row_at(point)
+            }
             Overlay::Palette if self.form.is_none() && self.pending_action.is_none() => {
                 match super::popover::palette_hit(self, width, height, point) {
                     Some(super::popover::PaletteHit::Row(index)) => Some(index),

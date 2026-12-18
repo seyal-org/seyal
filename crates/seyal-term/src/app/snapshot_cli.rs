@@ -401,6 +401,13 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.sync();
                 continue;
             }
+            if app.overlay == Overlay::Connections {
+                app.query.push_str(step["text"].as_str().unwrap_or(""));
+                app.selected = 0;
+                app.force_dirty = true;
+                app.sync();
+                continue;
+            }
             if app.overlay == Overlay::Palette {
                 let typed = step["text"].as_str().unwrap_or("");
                 if app.form.is_some() {
@@ -501,6 +508,12 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 }
             }
             if let Some(named) = named
+                && app.overlay == Overlay::Connections
+            {
+                app.connections_key(&WinitKey::Named(named), None);
+                continue;
+            }
+            if let Some(named) = named
                 && app.overlay == Overlay::Bell
             {
                 app.bell_key(&WinitKey::Named(named));
@@ -532,6 +545,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.open_bell();
             } else if key.eq_ignore_ascii_case("Workspaces") {
                 app.toggle_workspaces();
+            } else if key.eq_ignore_ascii_case("Connections") {
+                app.toggle_connections();
             } else if key.eq_ignore_ascii_case("Cmd+Shift+P")
                 || key.eq_ignore_ascii_case("Ctrl+Shift+P")
             {
@@ -690,6 +705,11 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             if action == "request.create" {
                 app.replace_pending(|a| a.refresh_pending());
             }
+        } else if let Some(destination) = step["open_host_pane"].as_str() {
+            // The Open Pane path of the Connections popover, for a fixture host.
+            app.open_host_pane(destination);
+            app.refresh_layout();
+            app.refresh_hosts();
         } else if let Some(path) = step["snapshot"].as_str() {
             app.refresh_agent_status();
             // A window looks again every few seconds; a capture looks right now.

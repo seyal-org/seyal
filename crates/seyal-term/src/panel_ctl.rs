@@ -345,6 +345,7 @@ impl App {
         }
         self.refresh_navigator();
         self.panels.refreshed = Some(Instant::now());
+        self.probe_focused_host();
         self.mark_focused_seen();
         let focus = self.panels.focused_row().cloned();
         let repo = focus
@@ -1302,6 +1303,7 @@ impl App {
                 Some(SidebarHit::Agent(item)) => self.activate_agent_item(item),
                 Some(SidebarHit::AgentsHeader) => self.toggle_agents_section(),
                 Some(SidebarHit::AgentsDivider) => {}
+                Some(SidebarHit::Host) => self.toggle_connections(),
                 _ => self.panels.focus = Some(PanelFocus::Sidebar),
             }
             self.force_dirty = true;

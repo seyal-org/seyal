@@ -41,6 +41,8 @@ pub(crate) enum Command {
     JumpToAttention,
     /// The bell's inbox: open it, or close it.
     ToggleInbox,
+    /// The Connections popover of the sidebar footer.
+    ToggleConnections,
     /// Full sidebar and compact rail, one after the other (the sidebar stays on screen).
     CompactSidebar,
     /// Shows or hides the sidebar.
@@ -127,6 +129,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (false, false, Key::Char('w')) => Some(ClosePane),
             (false, false, Key::Char('j')) => Some(JumpToAttention),
             (false, true, Key::Char('b')) => Some(ToggleInbox),
+            (false, true, Key::Char('k')) => Some(ToggleConnections),
             (false, false, Key::Char('\\')) => Some(CompactSidebar),
             (true, false, Key::Char('\\')) => Some(ToggleSidebar),
             (false, true, Key::Char('g')) => Some(ToggleChanges),
@@ -168,6 +171,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             Key::Char('w') => Some(ClosePane),
             Key::Char('j') => Some(JumpToAttention),
             Key::Char('b') => Some(ToggleInbox),
+            Key::Char('k') => Some(ToggleConnections),
             Key::Char('\\') => Some(CompactSidebar),
             Key::Char('g') => Some(ToggleChanges),
             Key::Char('o') => Some(ToggleFiles),
@@ -402,6 +406,7 @@ mod tests {
         assert_eq!(mac(CMD, c('w')), Some(ClosePane));
         assert_eq!(mac(CMD, c('j')), Some(JumpToAttention));
         assert_eq!(mac(CMD_SHIFT, c('b')), Some(ToggleInbox));
+        assert_eq!(mac(CMD_SHIFT, c('k')), Some(ToggleConnections));
         assert_eq!(mac(CMD, c('\\')), Some(CompactSidebar));
         assert_eq!(mac(CMD_ALT, c('\\')), Some(ToggleSidebar));
         assert_eq!(mac(CMD_SHIFT, c('g')), Some(ToggleChanges));
@@ -436,6 +441,7 @@ mod tests {
         assert_eq!(other(CTRL_SHIFT, c('w')), Some(ClosePane));
         assert_eq!(other(CTRL_SHIFT, c('j')), Some(JumpToAttention));
         assert_eq!(other(CTRL_SHIFT, c('b')), Some(ToggleInbox));
+        assert_eq!(other(CTRL_SHIFT, c('k')), Some(ToggleConnections));
         assert_eq!(other(CTRL_SHIFT, c('z')), Some(ReopenClosed));
         assert_eq!(other(CTRL_SHIFT, c('f')), Some(Find));
         assert_eq!(other(CTRL_SHIFT, c('g')), Some(ToggleChanges));

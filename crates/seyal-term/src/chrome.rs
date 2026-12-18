@@ -926,6 +926,8 @@ pub(super) struct HeaderText<'a> {
     /// What the tile stands for when that is not `process` (see `PaneRow::tile`).
     pub tile: Option<&'a str>,
     pub status: Option<Status>,
+    /// Where the pane runs, when that is not this machine.
+    pub location: Option<&'a super::connections::Chip>,
 }
 
 /// Whether a pane's header controls are drawn: on the focused pane and on the one under the
@@ -1007,6 +1009,7 @@ pub(super) fn header(
         process,
         tile,
         status,
+        location,
     } = text;
     let [x, y, w, h] = bounds;
     if w < PANE_CONTROL_SIZE || h < 14.0 {
@@ -1100,12 +1103,20 @@ pub(super) fn header(
     let status = status
         .filter(|_| appearance.show_status)
         .filter(|status| *status != Status::Idle || process.is_some());
+    // A location chip keeps its room (the name, and the state when it fits) before the title
+    // takes its share.
+    let chip_room = location.map_or(0.0, |place| {
+        super::connections::location_width(place).min((right - title_x).max(0.0) * 0.72)
+    });
+    let title_share = if location.is_some() { 1.0 } else { 0.6 };
+    let title_room =
+        ((right - title_x) - chip_room - if location.is_some() { 8.0 } else { 0.0 }).max(0.0);
     // The name is measured with the face's own advances; the path starts 10 points after it.
     let measured: f32 = title
         .chars()
         .map(|c| super::approval::char_px(c, HEADER_TITLE_SIZE))
         .sum();
-    let title_width = (measured + 2.0).min((right - title_x).max(0.0) * 0.6);
+    let title_width = (measured + 2.0).min(title_room * title_share);
     scene.text(UiText {
         rect: [title_x, y, title_width.max(0.0), first_line],
         text: title.to_owned(),
@@ -1121,6 +1132,15 @@ pub(super) fn header(
         ..UiText::default()
     });
     let mut cursor = title_x + title_width + 10.0;
+    if let Some(place) = location {
+        // The host's name and state, right after the title; the controls' room stays free.
+        let room = (right - cursor).max(0.0);
+        let used =
+            super::connections::draw_location(scene, [cursor, y, room, first_line], place, colors);
+        if used > 0.0 {
+            cursor += used + 8.0;
+        }
+    }
     if appearance.header == HeaderDensity::Minimal {
         // The muted tilde path (its start elided so the folder stays visible), then the chip.
         let cwd = cwd.filter(|_| appearance.show_cwd);
