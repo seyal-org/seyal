@@ -47,8 +47,7 @@ pub(crate) use images_gpu::{ImageDraw, ImageKey};
 use images_gpu::{ImagePainter, TEXTURE_CACHE_BYTES};
 use ui_gpu::UiRenderer;
 pub(crate) use ui_gpu::{
-    Anchor,
-    LensKind, Motion, Radial, UiColor, UiRect, UiScene, UiShadow, UiShape, UiText,
+    Anchor, LensKind, Motion, Radial, UiColor, UiRect, UiScene, UiShadow, UiShape, UiText,
 };
 
 #[repr(C)]

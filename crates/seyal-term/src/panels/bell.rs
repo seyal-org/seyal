@@ -499,7 +499,15 @@ pub(in crate::app) fn draw_inbox(
     }
     for row in &layout.rows {
         let e = &view.entries[row.entry];
-        draw_inbox_row(scene, e, row.rect, &row.acts, row.entry == view.selected, view, colors);
+        draw_inbox_row(
+            scene,
+            e,
+            row.rect,
+            &row.acts,
+            row.entry == view.selected,
+            view,
+            colors,
+        );
     }
     // A row that was just cleared slides 10 pt right and fades out over 200 ms.
     if let Some((e, rect, progress)) = &view.leaving {

@@ -646,7 +646,12 @@ fn draw_confirm(app: &App, scene: &mut UiScene, width: f32, height: f32, colors:
 fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
     use super::kit::{self, HeaderStyle, RowSpec, RowState};
     let (title, keys, items, top) = match app.overlay {
-        Overlay::Keymap => ("Keymap", &[("\u{2191}\u{2193}", "inspect")][..], &app.key_bindings, 30.0),
+        Overlay::Keymap => (
+            "Keymap",
+            &[("\u{2191}\u{2193}", "inspect")][..],
+            &app.key_bindings,
+            30.0,
+        ),
         Overlay::Search => (
             "Search Panes",
             &[("\u{2191}\u{2193}", "select"), ("\u{21b5}", "focus")][..],
@@ -655,7 +660,11 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
         ),
         Overlay::Hints => (
             "Hints",
-            &[("\u{2191}\u{2193}", "select"), ("\u{21b5}", "copy"), ("O", "open URL")][..],
+            &[
+                ("\u{2191}\u{2193}", "select"),
+                ("\u{21b5}", "copy"),
+                ("O", "open URL"),
+            ][..],
             &app.hint_results,
             30.0,
         ),
@@ -720,14 +729,21 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
                 format!(
                     "{}  \u{b7}  {}",
                     field(item, "chord", ""),
-                    if item["default"] == true { "default" } else { "custom" }
+                    if item["default"] == true {
+                        "default"
+                    } else {
+                        "custom"
+                    }
                 ),
             ),
             Overlay::Search => (
                 super::search_preview(item, false).trim_start().to_owned(),
                 String::new(),
             ),
-            _ => (field(item, "text", "").to_owned(), field(item, "kind", "hint").to_owned()),
+            _ => (
+                field(item, "text", "").to_owned(),
+                field(item, "kind", "hint").to_owned(),
+            ),
         };
         kit::menu_row(
             scene,
@@ -736,7 +752,11 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
                 hint: Some(hint.as_str()).filter(|h| !h.is_empty()),
                 ..RowSpec::new(&super::text_safe::clean(&title))
             },
-            if selected { RowState::Selected } else { RowState::Normal },
+            if selected {
+                RowState::Selected
+            } else {
+                RowState::Normal
+            },
             colors.chrome,
         );
     }
@@ -762,10 +782,23 @@ fn footer_keys(scene: &mut UiScene, rect: UiRect, keys: &[(&str, &str)], colors:
     let mid = rect[1] + rect[3] * 0.5;
     let mut x = rect[0] + 2.0;
     for (cap, label) in keys {
-        x += super::kit::keycap(scene, x, mid, cap, super::kit::CapSurface::Plain, colors.chrome)
-            + 6.0;
+        x += super::kit::keycap(
+            scene,
+            x,
+            mid,
+            cap,
+            super::kit::CapSurface::Plain,
+            colors.chrome,
+        ) + 6.0;
         let w = super::kit::text_width(label, 12.0) + 10.0;
-        text(scene, [x, rect[1], w, rect[3]], *label, colors.muted, 12.0, false);
+        text(
+            scene,
+            [x, rect[1], w, rect[3]],
+            *label,
+            colors.muted,
+            12.0,
+            false,
+        );
         x += w + 12.0;
     }
 }

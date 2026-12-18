@@ -177,14 +177,21 @@ fn open_ssh_pane_here_asks_for_a_host_and_opens_the_session_beside_the_focused_p
     app.settle_palette();
     let form = app.form.as_ref().expect("the remote.session form");
     assert_eq!(form.action, "remote.session");
-    assert!(form.fields.iter().any(|f| f.key == "host"), "it asks for the host");
+    assert!(
+        form.fields.iter().any(|f| f.key == "host"),
+        "it asks for the host"
+    );
     for ch in "example.invalid".chars() {
         app.form_key(&WinitKey::Character(ch.to_string().into()));
     }
     app.form_key(&WinitKey::Named(NamedKey::Enter));
     assert!(app.form.is_none(), "the form was submitted");
     app.refresh_layout();
-    assert_eq!(app.views.len(), before + 1, "a pane now holds the ssh session");
+    assert_eq!(
+        app.views.len(),
+        before + 1,
+        "a pane now holds the ssh session"
+    );
     let hosts = app.call("panel.state", json!({}));
     assert!(
         hosts.to_string().contains("example.invalid"),

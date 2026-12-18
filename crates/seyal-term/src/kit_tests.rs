@@ -655,7 +655,10 @@ fn a_button_held_down_draws_at_96_percent_about_its_centre() {
     set_press(Some([-50.0, -50.0]));
     let elsewhere = draw();
     set_press(None);
-    assert_eq!(rest, elsewhere, "a press outside the button changes nothing");
+    assert_eq!(
+        rest, elsewhere,
+        "a press outside the button changes nothing"
+    );
     assert!((held[2] - rest[2] * 0.96).abs() < 0.01 && (held[3] - rest[3] * 0.96).abs() < 0.01);
     assert!((held[0] + held[2] * 0.5 - (rest[0] + rest[2] * 0.5)).abs() < 0.01);
 }

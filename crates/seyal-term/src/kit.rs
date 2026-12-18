@@ -976,7 +976,10 @@ pub(super) fn set_press(point: Option<[f32; 2]>) {
 fn press_inside(rect: UiRect) -> bool {
     PRESS.lock().is_ok_and(|held| {
         held.is_some_and(|p| {
-            p[0] >= rect[0] && p[0] < rect[0] + rect[2] && p[1] >= rect[1] && p[1] < rect[1] + rect[3]
+            p[0] >= rect[0]
+                && p[0] < rect[0] + rect[2]
+                && p[1] >= rect[1]
+                && p[1] < rect[1] + rect[3]
         })
     })
 }

@@ -15,18 +15,24 @@ impl App {
         }
         let mut map = self.header_reveal.borrow_mut();
         let now = Instant::now();
-        let entry = map.entry(pane.to_owned()).or_insert((wanted, now - motion::CONTROLS));
+        let entry = map
+            .entry(pane.to_owned())
+            .or_insert((wanted, now - motion::CONTROLS));
         if entry.0 != wanted {
             // Resume from where the other direction had got to, not from a jump.
             let was = Self::reveal_at(*entry, now);
-            *entry = (wanted, now - motion::CONTROLS.mul_f32(if wanted { was } else { 1.0 - was }));
+            *entry = (
+                wanted,
+                now - motion::CONTROLS.mul_f32(if wanted { was } else { 1.0 - was }),
+            );
         }
         Self::reveal_at(*entry, now)
     }
 
     fn reveal_at((shown, since): (bool, Instant), now: Instant) -> f32 {
-        let t = (now.saturating_duration_since(since).as_secs_f32() / motion::CONTROLS.as_secs_f32())
-            .clamp(0.0, 1.0);
+        let t = (now.saturating_duration_since(since).as_secs_f32()
+            / motion::CONTROLS.as_secs_f32())
+        .clamp(0.0, 1.0);
         let eased = motion::Curve::EASE_OUT.at(t);
         if shown { eased } else { 1.0 - eased }
     }

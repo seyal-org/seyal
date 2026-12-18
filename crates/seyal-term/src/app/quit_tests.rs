@@ -495,7 +495,12 @@ fn rendered_dialogs_carry_no_retired_hardcoded_colours() {
     app.request_quit(quit::Verb::Close);
     assert!(app.overlay == Overlay::Quit);
     let mut overlays = vec![Overlay::Quit];
-    overlays.extend([Overlay::Palette, Overlay::Keymap, Overlay::Search, Overlay::Hints]);
+    overlays.extend([
+        Overlay::Palette,
+        Overlay::Keymap,
+        Overlay::Search,
+        Overlay::Hints,
+    ]);
     for dark in [false, true] {
         for overlay in &overlays {
             if *overlay != Overlay::Quit {
@@ -511,7 +516,11 @@ fn rendered_dialogs_carry_no_retired_hardcoded_colours() {
                 }
             }
             for text in scene.texts() {
-                assert!(!is_retired(text.color), "{overlay:?} dark={dark}: text {:?}", text.text);
+                assert!(
+                    !is_retired(text.color),
+                    "{overlay:?} dark={dark}: text {:?}",
+                    text.text
+                );
             }
         }
     }

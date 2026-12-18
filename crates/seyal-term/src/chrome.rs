@@ -709,7 +709,8 @@ impl Toolbar {
         {
             let age = at.elapsed();
             if age < super::motion::TRAY {
-                let t = super::motion::Curve::SPRING.at(age.as_secs_f32() / super::motion::TRAY.as_secs_f32());
+                let t = super::motion::Curve::SPRING
+                    .at(age.as_secs_f32() / super::motion::TRAY.as_secs_f32());
                 scene.fade_from(tray_start, t.clamp(0.0, 1.0));
                 scene.transform_from(tray_start, [tray[0], tray[1]], -6.0 * (1.0 - t), 1.0);
             }
