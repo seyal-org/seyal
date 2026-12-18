@@ -46,8 +46,10 @@ impl OpticalSizes {
         else {
             return (None, 0);
         };
+        #[allow(clippy::manual_clamp)] // clamp panics on a font whose axis range is min > max
         let opsz = if point_size.is_finite() {
-            point_size.clamp(min, max).round()
+            // A font's axis range is untrusted data: never clamp with min > max (that panics).
+            point_size.min(max).max(min).round()
         } else {
             min
         } as u32;

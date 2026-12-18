@@ -467,13 +467,29 @@ pub(super) fn draw_option_preview(out: &mut Out, key: &str, value: &Value, tile:
     }
 }
 
+/// Widest a tooltip grows before its text wraps.
+const TOOLTIP_MAX: f32 = 360.0;
+
+/// `x` moved so a box `w` wide stays 8 pt inside `panel`; pinned to the left margin when the panel
+/// is narrower than the box (a plain clamp would panic there).
+#[allow(clippy::manual_clamp)] // clamp panics when the panel is narrower than the box
+fn inside(x: f32, panel: UiRect, w: f32) -> f32 {
+    let lo = panel[0] + 8.0;
+    x.min(panel[0] + panel[2] - w - 8.0).max(lo)
+}
+
 /// A short tooltip beside `rect`, kept inside `panel`.
 pub(super) fn tooltip(out: &mut Out, rect: UiRect, text: &str, panel: UiRect) {
     let c = out.c;
-    let lines: Vec<&str> = text.lines().collect();
-    let w = lines.iter().map(|l| tw(l, 12.0)).fold(0.0, f32::max) + 20.0;
+    // Wrapped to fit the panel, so a long description never makes the box wider than the room.
+    let room = (panel[2] - 16.0).clamp(40.0, TOOLTIP_MAX);
+    let lines: Vec<String> = text
+        .lines()
+        .flat_map(|l| wrap(l, 12.0, room - 20.0, 12))
+        .collect();
+    let w = (lines.iter().map(|l| tw(l, 12.0)).fold(0.0, f32::max) + 20.0).min(room);
     let h = lines.len() as f32 * 17.0 + 14.0;
-    let x = (rect[0] + rect[2] - w).clamp(panel[0] + 8.0, panel[0] + panel[2] - w - 8.0);
+    let x = inside(rect[0] + rect[2] - w, panel, w);
     let y = (rect[1] + rect[3] + 6.0).min(panel[1] + panel[3] - h - 8.0);
     out.shape([x, y, w, h], c.text, [0; 4], 9.0, 10.0);
     for (i, l) in lines.iter().enumerate() {
@@ -790,8 +806,7 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
             } else {
                 below
             };
-            let left = (anchor[0] + anchor[2] - width)
-                .clamp(panel[0] + 8.0, panel[0] + panel[2] - width - 8.0);
+            let left = inside(anchor[0] + anchor[2] - width, panel, width);
             let box_ = [left, top, width, height];
             out.shape(box_, c.surface, c.border, 14.0, 22.0);
             if searchable {
@@ -1194,4 +1209,18 @@ pub(super) fn centered(panel: UiRect, w: f32, h: f32) -> UiRect {
         w,
         h,
     ]
+}
+
+#[cfg(test)]
+mod tooltip_tests {
+    use super::inside;
+
+    #[test]
+    fn a_box_wider_than_the_panel_is_pinned_left_instead_of_panicking() {
+        // A long description shown in a narrow window: the box is wider than the panel.
+        assert_eq!(inside(300.0, [0.0, 0.0, 200.0, 400.0], 312.0), 8.0);
+        assert_eq!(inside(50.0, [100.0, 0.0, 600.0, 400.0], 200.0), 108.0);
+        assert_eq!(inside(650.0, [100.0, 0.0, 600.0, 400.0], 200.0), 492.0);
+        assert_eq!(inside(300.0, [100.0, 0.0, 600.0, 400.0], 200.0), 300.0);
+    }
 }
