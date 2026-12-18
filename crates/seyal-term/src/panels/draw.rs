@@ -474,7 +474,11 @@ pub(in crate::app) fn draw_workspace_menu(
             );
         }
         if selected == index {
-            scene.shape(crate::app::tokens::menu_lens_shape(rect, 7.0, colors.accent));
+            scene.shape(crate::app::tokens::menu_lens_shape(
+                rect,
+                7.0,
+                colors.accent,
+            ));
         }
         let [x, y, w, h] = rect;
         label(

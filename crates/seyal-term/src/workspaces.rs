@@ -379,7 +379,11 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
                     scene.text(UiText {
                         rect: [x + 6.0, y, 16.0, h],
                         text: "✓".into(),
-                        color: if on_lens { tokens::ON_LENS } else { colors.accent },
+                        color: if on_lens {
+                            tokens::ON_LENS
+                        } else {
+                            colors.accent
+                        },
                         size: 13.0,
                         weight: true,
                         ..UiText::default()
@@ -417,7 +421,16 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
                 }
             }
             (Target::Create(name), _) => {
-                chrome::icon(scene, [x + 32.0, mid], Icon::Add, if on_lens { tokens::ON_LENS } else { colors.accent });
+                chrome::icon(
+                    scene,
+                    [x + 32.0, mid],
+                    Icon::Add,
+                    if on_lens {
+                        tokens::ON_LENS
+                    } else {
+                        colors.accent
+                    },
+                );
                 scene.text(UiText {
                     rect: [x + 48.0, y, w - 58.0, h],
                     text: format!("Create “{name}”"),

@@ -406,7 +406,10 @@ fn a_tab_switch_rises_into_place_then_stops_drawing_and_is_instant_without_motio
     let pane = app.geometry().pane(view.rect);
     let rising = app.pane_transform(&view, &pane);
     // Offset down by the rise (in physical pixels), unscaled, and at rest at progress 1.
-    assert!(rising[1] > 0.0 && rising[2] == 1.0 && rising[3] == 1.0, "{rising:?}");
+    assert!(
+        rising[1] > 0.0 && rising[2] == 1.0 && rising[3] == 1.0,
+        "{rising:?}"
+    );
     assert_eq!(app.pane_progress(Instant::now() + motion::FAST), 1.0);
     // Settled: the transition ends and the cards are where they are.
     app.transition = Some((Instant::now() - motion::FAST * 3, HashMap::new()));

@@ -1033,7 +1033,8 @@ impl App {
         let ti = w["active_tab"].as_u64().unwrap_or(0) as usize;
         let t = &tabs[ti.min(tabs.len() - 1)];
         self.workspace = w["id"].as_str().unwrap_or("").to_owned();
-        let previous_tab = std::mem::replace(&mut self.tab, t["id"].as_str().unwrap_or("").to_owned());
+        let previous_tab =
+            std::mem::replace(&mut self.tab, t["id"].as_str().unwrap_or("").to_owned());
         self.focused = t["focus"].as_str().unwrap_or("").to_owned();
         let mut vs = vec![];
         if let Some(rs) = l["rects"][&self.tab].as_array() {
@@ -1069,10 +1070,9 @@ impl App {
         if !same_panes {
             self.transition = None;
             // Switching to another tab: its cards rise into place (never under reduced motion).
-            self.tab_swap = (!previous_tab.is_empty()
-                && previous_tab != self.tab
-                && self.motion_allowed())
-            .then(Instant::now);
+            self.tab_swap =
+                (!previous_tab.is_empty() && previous_tab != self.tab && self.motion_allowed())
+                    .then(Instant::now);
             if self.tab_swap.is_some() {
                 self.transition = self.tab_swap.map(|started| (started, HashMap::new()));
             }

@@ -1041,7 +1041,9 @@ fn the_wheel_scrolls_overflowing_title_bar_tabs_and_a_tab_switch_follows_the_act
     }
     app.refresh_layout();
     let width = app.geometry().viewport[2];
-    let (first, count, total) = Toolbar::new(&app, width).tab_window().expect("tabs in the bar");
+    let (first, count, total) = Toolbar::new(&app, width)
+        .tab_window()
+        .expect("tabs in the bar");
     assert!(total > count, "the strip overflows: {count} of {total}");
     let tray = Toolbar::new(&app, width).tray().expect("tray");
     mv!(app, [tray[0] + tray[2] * 0.5, tray[1] + tray[3] * 0.5]);
@@ -1071,7 +1073,10 @@ fn the_wheel_scrolls_overflowing_title_bar_tabs_and_a_tab_switch_follows_the_act
     app.call("tab.activate", json!({"tab": ids[ids.len() - 2]}));
     app.refresh_layout();
     let (first, count, total) = Toolbar::new(&app, width).tab_window().unwrap();
-    assert!(first + count <= total && first + count >= total - 1, "{first}+{count} of {total}");
+    assert!(
+        first + count <= total && first + count >= total - 1,
+        "{first}+{count} of {total}"
+    );
 }
 
 #[test]

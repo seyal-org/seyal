@@ -608,7 +608,9 @@ fn the_workspace_orb_is_a_radial_sphere_with_a_specular_spot_on_gpu() {
     let rgba = painter.render_rgba(size, &screen).unwrap();
     let luma = |x: i32, y: i32| {
         let i = ((y as u32 * size.0 + x as u32) * 4) as usize;
-        0.2126 * f32::from(rgba[i]) + 0.7152 * f32::from(rgba[i + 1]) + 0.0722 * f32::from(rgba[i + 2])
+        0.2126 * f32::from(rgba[i])
+            + 0.7152 * f32::from(rgba[i + 1])
+            + 0.0722 * f32::from(rgba[i + 2])
     };
     // Peak luminance within a few pixels of (-0.16 d, -0.22 d) from the centre, and the range
     // across the disc.
@@ -637,7 +639,11 @@ fn the_workspace_orb_is_a_radial_sphere_with_a_specular_spot_on_gpu() {
 
 /// Renders one chrome icon in dark grey on white at `scale`, returning the grey levels of a
 /// 64 x 64 logical-point area (icon centred at the fractional point `centre`).
-fn icon_grays(kind: crate::app::chrome::Icon, scale: f32, centre: [f32; 2]) -> Option<(usize, Vec<u8>)> {
+fn icon_grays(
+    kind: crate::app::chrome::Icon,
+    scale: f32,
+    centre: [f32; 2],
+) -> Option<(usize, Vec<u8>)> {
     let (mut painter, _adapter, _hardware) = match pollster::block_on(create_headless()) {
         Ok(gpu) => gpu,
         Err(error) => {
@@ -694,9 +700,12 @@ fn the_close_stroke_has_a_steady_width_on_every_row_on_gpu() {
             assert!(widths.len() >= 2, "arm rows: {}", widths.len());
             let body = &widths[..];
             let mean = body.iter().sum::<f32>() / body.len() as f32;
-            let sd = (body.iter().map(|w| (w - mean).powi(2)).sum::<f32>() / body.len() as f32)
-                .sqrt();
-            assert!(sd <= 0.5, "scale {scale} centre {centre:?}: sd {sd:.2} of {body:?}");
+            let sd =
+                (body.iter().map(|w| (w - mean).powi(2)).sum::<f32>() / body.len() as f32).sqrt();
+            assert!(
+                sd <= 0.5,
+                "scale {scale} centre {centre:?}: sd {sd:.2} of {body:?}"
+            );
         }
     }
 }
@@ -705,8 +714,7 @@ fn the_close_stroke_has_a_steady_width_on_every_row_on_gpu() {
 #[test]
 fn the_plus_bars_land_on_device_pixels_on_gpu() {
     for scale in [1.0_f32, 2.0] {
-        let Some((side, gray)) =
-            icon_grays(crate::app::chrome::Icon::Add, scale, [32.37, 31.62])
+        let Some((side, gray)) = icon_grays(crate::app::chrome::Icon::Add, scale, [32.37, 31.62])
         else {
             return;
         };
@@ -714,6 +722,9 @@ fn the_plus_bars_land_on_device_pixels_on_gpu() {
         let y = (31.62 * scale) as usize - (3.0 * scale) as usize;
         let row: Vec<f32> = (0..side).map(|x| ink(gray[y * side + x])).collect();
         let partial = row.iter().filter(|v| **v > 0.08 && **v < 0.92).count();
-        assert!(partial <= 2, "scale {scale}: {partial} partial columns in {row:?}");
+        assert!(
+            partial <= 2,
+            "scale {scale}: {partial} partial columns in {row:?}"
+        );
     }
 }

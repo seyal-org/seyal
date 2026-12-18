@@ -232,7 +232,11 @@ fn key_caps(
 fn draw_row(scene: &mut UiScene, rect: UiRect, row: &Value, selected: bool, colors: &Colors) {
     let available = row["available"] != false;
     if selected {
-        scene.shape(crate::app::tokens::menu_lens_shape(rect, 9.0, colors.accent));
+        scene.shape(crate::app::tokens::menu_lens_shape(
+            rect,
+            9.0,
+            colors.accent,
+        ));
     }
     let caps: Vec<String> = row["chips"]
         .as_array()

@@ -827,7 +827,9 @@ impl UiRenderer {
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("pixel UI shader"),
-            source: wgpu::ShaderSource::Wgsl(format!("{}{SHADER}", super::shader::TEXT_COVERAGE_WGSL).into()),
+            source: wgpu::ShaderSource::Wgsl(
+                format!("{}{SHADER}", super::shader::TEXT_COVERAGE_WGSL).into(),
+            ),
         });
         let attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4,
