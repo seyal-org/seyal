@@ -10,6 +10,11 @@ impl App {
         }
         self.appearance =
             Appearance::from_settings(&self.call("settings.list", json!({"section":"ui"})));
+        process_manifest::install(
+            self.call("settings.get", json!({"key":"ui.process_icons"}))["value"]
+                .as_str()
+                .unwrap_or(""),
+        );
         self.read_panel_settings();
         let animations = self.call("settings.get", json!({"key":"term.animations"}))["value"]
             .as_bool()

@@ -134,13 +134,13 @@ pub const DEFS: &[Def] = &[
     Def {
         key: "ui.sidebar_padding",
         kind: Kind::Int(0, 24),
-        default: || json!(7),
+        default: || json!(14),
         description: "Horizontal sidebar padding in logical points",
     },
     Def {
         key: "ui.sidebar_spacing",
         kind: Kind::Int(0, 20),
-        default: || json!(7),
+        default: || json!(2),
         description: "Space between sidebar rows in logical points",
     },
     Def {
@@ -246,6 +246,12 @@ pub const DEFS: &[Def] = &[
         description: "Show a process tile (a coloured monogram of the foreground program) on sidebar rows and the rail",
     },
     Def {
+        key: "ui.process_icons",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Extra process-tile entries, separated by semicolons: a glyph (shell, git, build, agent, test, logs, folder, bench, node, remote or vm), a #RRGGBB colour and the program names it stands for, for example \"git #ef6a3a jj; test #2fa36b mytests\". They come before the shipped list; a program in no entry gets the shell glyph",
+    },
+    Def {
         key: "ui.show_pane_status",
         kind: Kind::Bool,
         default: || json!(true),
@@ -272,8 +278,8 @@ pub const DEFS: &[Def] = &[
     Def {
         key: "ui.pane_padding",
         kind: Kind::Int(0, 24),
-        default: || json!(10),
-        description: "Padding between pane edges and terminal text in logical points",
+        default: || json!(18),
+        description: "Padding between a pane's side edges and its terminal text in logical points; the bottom edge keeps 4 less, and under a header the text starts 4 below it",
     },
     Def {
         key: "ui.pane_gap",

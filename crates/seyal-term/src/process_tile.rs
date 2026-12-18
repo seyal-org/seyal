@@ -1,19 +1,11 @@
 //! Process tiles (`docs/design/design-system.md` §4): a rounded square that says what runs in a
-//! tab or pane. The colour and the monogram come from the foreground program's name alone, so
-//! there is no list of known programs to maintain or to be wrong on someone else's machine; a
-//! pane with no known program gets a neutral terminal tile. The status dot sits on the corner,
-//! ringed in the surface the tile is on.
+//! tab or pane. The glyph and the colour come from the process-icon manifest (`process_manifest`),
+//! which the user can extend; a program the manifest does not name, and every shell, gets the
+//! shell-prompt glyph. The status dot sits on the corner, ringed in the surface the tile is on.
 
 use super::appearance::Status;
 use super::chrome::{ChromeColors, shape};
-use super::gpu::{UiColor, UiScene, UiShape, UiText};
-
-/// Ten pleasant hues, deep enough for white lettering. A program name picks one by hash.
-const HUES: [u32; 10] = [
-    0x3b6fe0, 0x7c5ae0, 0xd6407f, 0xe0702a, 0x2f9e6e, 0x1e90b0, 0xd9453f, 0xc98a12, 0x5561d6,
-    0x1f9d93,
-];
-const NEUTRAL: u32 = 0x7b7d89;
+use super::gpu::{UiColor, UiScene, UiShape};
 
 /// The program's bare name: no directory, no login-shell dash, no extension, lower case.
 pub(crate) fn program_name(process: &str) -> String {
@@ -31,46 +23,6 @@ pub(crate) fn program_name(process: &str) -> String {
         }
     });
     base.to_lowercase()
-}
-
-/// The tile colour for a program name: stable across runs and machines.
-pub(crate) fn hue(process: &str) -> UiColor {
-    // FNV-1a, so the choice never depends on a per-run hash seed.
-    let mut hash: u32 = 0x811c_9dc5;
-    for byte in program_name(process).bytes() {
-        hash ^= u32::from(byte);
-        hash = hash.wrapping_mul(0x0100_0193);
-    }
-    rgb(HUES[(hash % HUES.len() as u32) as usize])
-}
-
-/// One or two letters standing for the program: the initials of its first two words, or its
-/// first two letters.
-pub(crate) fn monogram(process: &str) -> String {
-    let name = program_name(process);
-    let words: Vec<&str> = name
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .collect();
-    let mut letters = String::new();
-    match words.as_slice() {
-        [] => {}
-        [word] => {
-            let mut chars = word.chars();
-            letters.extend(chars.next().into_iter().flat_map(char::to_uppercase));
-            letters.extend(chars.next());
-        }
-        [first, second, ..] => {
-            for word in [first, second] {
-                letters.extend(word.chars().next().into_iter().flat_map(char::to_uppercase));
-            }
-        }
-    }
-    letters
-}
-
-fn rgb(value: u32) -> UiColor {
-    [(value >> 16) as u8, (value >> 8) as u8, value as u8, 255]
 }
 
 fn mix(a: UiColor, b: UiColor, t: f32) -> UiColor {
@@ -91,7 +43,8 @@ pub(crate) fn draw(
     colors: ChromeColors,
 ) {
     let process = process.map(str::trim).filter(|name| !name.is_empty());
-    let base = process.map_or_else(|| rgb(NEUTRAL), hue);
+    let icon = super::process_manifest::icon_for(&process.map(program_name).unwrap_or_default());
+    let base = icon.color;
     let radius = (size * 0.31).round();
     scene.shape(UiShape {
         rect: [x, y, size, size],
@@ -103,17 +56,13 @@ pub(crate) fn draw(
         radii: [radius; 4],
         ..UiShape::default()
     });
-    let glyph = process.map(monogram).filter(|letters| !letters.is_empty());
-    let text_size = (size * 0.40).max(7.5);
-    scene.text(UiText {
-        rect: [x, y, size, size],
-        text: glyph.unwrap_or_else(|| ">_".to_owned()),
-        color: [255; 4],
-        size: text_size,
-        weight: true,
-        align_center: true,
-        ..UiText::default()
-    });
+    super::process_glyph::draw(
+        scene,
+        [x + size * 0.5, y + size * 0.5],
+        (size * 0.56).max(8.0),
+        &icon.glyph,
+        [255; 4],
+    );
     if let Some(status) = status {
         status_corner(scene, [x + size, y + size], size, status, surface, colors);
     }
@@ -165,24 +114,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_name_decides_the_colour_and_the_letters_without_a_list_of_programs() {
-        assert_eq!(hue("zsh"), hue("/bin/zsh"));
-        assert_eq!(hue("-zsh"), hue("ZSH"));
-        assert_eq!(hue("tool.exe"), hue("tool"));
-        assert_eq!(monogram("node"), "No");
-        assert_eq!(monogram("/usr/bin/vim"), "Vi");
-        assert_eq!(monogram("my-tool"), "MT");
-        assert_eq!(monogram("x"), "X");
-        assert_eq!(monogram(""), "");
+    fn the_program_name_is_bare_and_lower_case() {
+        assert_eq!(program_name("/bin/zsh"), "zsh");
+        assert_eq!(program_name("-zsh"), "zsh");
+        assert_eq!(program_name("ZSH"), "zsh");
+        assert_eq!(program_name("tool.exe"), "tool");
+        assert_eq!(program_name(""), "");
     }
 
     #[test]
-    fn different_programs_spread_over_the_palette() {
-        let names = [
-            "zsh", "bash", "fish", "node", "python3", "vim", "nvim", "htop", "ssh", "cargo", "git",
-            "make", "docker", "kubectl", "less", "man",
-        ];
-        let distinct: std::collections::HashSet<_> = names.iter().map(|n| hue(n)).collect();
-        assert!(distinct.len() >= 5, "{} colours", distinct.len());
+    fn a_tile_shows_a_glyph_not_letters_and_shells_and_unknown_programs_get_the_prompt() {
+        let colors = crate::app::appearance::Appearance::default().colors(false, false);
+        let count = |process: Option<&str>| {
+            let mut scene = UiScene::default();
+            draw(&mut scene, [0.0; 2], 28.0, process, None, [255; 4], colors);
+            assert!(scene.texts().is_empty(), "{process:?} draws no letters");
+            scene.shapes().len()
+        };
+        assert_eq!(count(Some("bash")), count(None));
+        assert_eq!(count(Some("zsh")), count(Some("never-heard-of-it")));
+        assert_ne!(count(Some("git")), count(Some("zsh")));
     }
 }

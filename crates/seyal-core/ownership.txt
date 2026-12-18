@@ -57,6 +57,7 @@ keyactions.rs workspace
 running.rs workspace
 settings.rs workspace
 settings_meta.rs workspace
+workspace_names.rs workspace
 themes.rs workspace
 userconfig.rs workspace
 userconfig_edit.rs workspace

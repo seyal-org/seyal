@@ -139,6 +139,10 @@ mod param_cache;
 mod paste_card;
 #[path = "popover.rs"]
 mod popover;
+#[path = "process_glyph.rs"]
+mod process_glyph;
+#[path = "process_manifest.rs"]
+mod process_manifest;
 #[path = "process_tile.rs"]
 mod process_tile;
 #[path = "quit.rs"]

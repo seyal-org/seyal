@@ -1,0 +1,19 @@
+# Default process-icon manifest (docs/config.md, "Process icons").
+#
+# One entry per line: a glyph, a colour, then the programs it stands for.
+#   glyph    shell git build agent test logs folder bench node remote vm
+#   colour   #RRGGBB, the hue of the tile
+#   program  the bare executable name, lower case (no directory, no login dash, no extension)
+# An entry in the `ui.process_icons` setting (same form, entries separated by `;`) comes first and
+# wins over this list. A program in no entry gets the shell glyph on a neutral tile.
+shell   #4a9d6b  sh bash zsh fish dash ksh tcsh csh nu nushell elvish xonsh pwsh powershell login
+git     #ef6a3a  git lazygit tig gitui gh jj
+folder  #3b82f6  ls eza lsd tree yazi ranger nnn lf mc broot fd
+test    #2fa36b  pytest jest vitest nextest tox rspec mocha
+build   #c98636  cargo make cmake ninja gradle mvn bazel xcodebuild rustc gcc clang tsc webpack vite
+logs    #2a9bb8  tail less more bat journalctl multitail
+bench   #e0538f  hyperfine perf criterion wrk
+agent   #8b5cf6  claude codex gemini opencode amp pi droid copilot
+node    #5b9a3c  node npm npx yarn pnpm bun deno
+remote  #64748b  ssh mosh telnet sftp scp
+vm      #64748b  docker podman qemu vagrant multipass
