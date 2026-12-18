@@ -149,9 +149,16 @@ fn attention_jump_reaches_a_pane_with_a_pending_request_and_no_blocked_agent() {
         (jumped["jumped"].clone(), jumped["pane"].clone()),
         (json!(true), json!(b))
     );
-    // A pane in another tab is shown, not only focused.
+    // A pane in another workspace is shown, not only focused.
+    let ws = rt.call("workspace.create", json!({"name":"far"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     let other = rt
-        .call("tab.create", json!({"argv":["/bin/sh","-c","sleep 30"]}))
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 30"]}),
+        )
         .unwrap();
     let c = other["pane"].as_str().unwrap().to_owned();
     rt.call("pane.focus", json!({"pane": c})).unwrap();
@@ -164,10 +171,7 @@ fn attention_jump_reaches_a_pane_with_a_pending_request_and_no_blocked_agent() {
         .iter()
         .find(|t| t["active"] == true)
         .unwrap();
-    assert!(
-        active["panes"].as_array().unwrap().contains(&json!(b)),
-        "{tabs}"
-    );
+    assert_eq!(active["focus"], json!(b), "{tabs}");
     // Once answered nothing waits again.
     rt.call("request.cancel", json!({"id": id})).unwrap();
     rt.call("pane.focus", json!({"pane": a})).unwrap();

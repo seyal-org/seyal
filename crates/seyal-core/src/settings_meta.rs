@@ -337,7 +337,7 @@ const META: &[Meta] = &[
     m("browser.headed", "agents", "Agent browser", "Show the agent browser window", "Open agent browsers as visible windows. Off runs them without a window."),
     m("browser.max_instances", "agents", "Agent browser", "Most agent browsers at once", "How many agent browsers may be open together. Typical: 4."),
     // notifications: Toasts
-    m("ui.toasts", "notifications", "Toasts", "Pop-up notices", "Which pop-ups appear. Important only shows errors and questions that need you. All adds short confirmations. Off shows none, and everything stays in the notification centre.").o(&[("all", "All"), ("important", "Important only"), ("off", "Off")]),
+    m("ui.toasts", "notifications", "Toasts", "Pop-up notices", "Which pop-ups appear. Important shows errors, agents that need you or fail, and brief feedback for what you just did. All also shows agents that finish. Off shows none, and every item stays in the notification centre.").o(&[("all", "All"), ("important", "Important only"), ("off", "Off")]),
     m("notify.position", "notifications", "Toasts", "In-app alert corner", "Corner where in-app alerts appear.").o(&[("top_right", "Top right"), ("top_left", "Top left"), ("bottom_right", "Bottom right"), ("bottom_left", "Bottom left")]).c(Control::Tiles),
     // notifications: Alert routing
     m("notify.channel", "notifications", "Alert routing", "Where alerts appear", "For agents that finished or need you.").o(CHANNEL).c(Control::Select),

@@ -28,8 +28,7 @@ fn font_setting(app: &App) -> i64 {
 
 fn toast_text(app: &App) -> String {
     app.notices
-        .recent()
-        .next()
+        .latest()
         .map(|n| n.text.clone())
         .unwrap_or_default()
 }

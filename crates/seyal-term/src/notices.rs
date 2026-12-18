@@ -276,6 +276,12 @@ impl Notices {
     pub(super) fn recent(&self) -> impl Iterator<Item = &Notice> {
         self.items.iter().rev().filter(|n| n.level == Level::Error)
     }
+
+    /// The newest notice of any level, for tests that look at feedback.
+    #[cfg(test)]
+    pub(super) fn latest(&self) -> Option<&Notice> {
+        self.items.back()
+    }
 }
 
 /// A failed call as plain words plus technical detail. The words are Core's own message; the
