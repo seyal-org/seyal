@@ -634,3 +634,86 @@ fn the_workspace_orb_is_a_radial_sphere_with_a_specular_spot_on_gpu() {
     assert!(peak >= 240.0, "specular peak {peak}");
     assert!(high - low >= 130.0, "luminance range {}", high - low);
 }
+
+/// Renders one chrome icon in dark grey on white at `scale`, returning the grey levels of a
+/// 64 x 64 logical-point area (icon centred at the fractional point `centre`).
+fn icon_grays(kind: crate::app::chrome::Icon, scale: f32, centre: [f32; 2]) -> Option<(usize, Vec<u8>)> {
+    let (mut painter, _adapter, _hardware) = match pollster::block_on(create_headless()) {
+        Ok(gpu) => gpu,
+        Err(error) => {
+            crate::test_support::skipped(&format!("icon GPU test: {error}"));
+            return None;
+        }
+    };
+    let side = (64.0 * scale) as u32;
+    painter.resize(side, side, 1.0, 2, 1);
+    let mut underlay = UiScene::default();
+    underlay.shape(UiShape {
+        rect: [0.0, 0.0, 64.0, 64.0],
+        fill: [255, 255, 255, 255],
+        ..UiShape::default()
+    });
+    painter.set_underlay(&underlay, scale);
+    let mut ui = UiScene::default();
+    crate::app::chrome::icon(&mut ui, centre, kind, [40, 40, 40, 255]);
+    painter.set_ui(&ui, scale);
+    let screen = Screen {
+        cols: 2,
+        rows: vec![vec![Cell::default(), Cell::default()]],
+        ..Screen::default()
+    };
+    let rgba = painter.render_rgba((side, side), &screen).unwrap();
+    let gray = rgba.chunks(4).map(|p| p[0]).collect();
+    Some((side as usize, gray))
+}
+
+fn ink(v: u8) -> f32 {
+    ((255.0 - f32::from(v)) / (255.0 - 40.0)).clamp(0.0, 1.0)
+}
+
+/// A diagonal stroke (the close cross) is one instance: its width is the same on every row, at both scales and
+/// at fractional centres.
+#[test]
+fn the_close_stroke_has_a_steady_width_on_every_row_on_gpu() {
+    // Whole-scale cases only: at 1x the measured stretch is a single row.
+    for scale in [2.0_f32, 3.0] {
+        for centre in [[32.0, 32.0], [32.3, 31.7]] {
+            let Some((side, gray)) = icon_grays(crate::app::chrome::Icon::Close, scale, centre)
+            else {
+                return;
+            };
+            // The upper-left arm of the close cross, left of the centre line, from 1.4 to 3.0
+            // points above the centre: clear of the crossing and of the round end cap.
+            let cx = (centre[0] * scale) as usize;
+            let left = ((centre[0] - 7.0) * scale) as usize;
+            let top = ((centre[1] - 3.0) * scale).ceil() as usize;
+            let bottom = ((centre[1] - 1.4) * scale) as usize;
+            let widths: Vec<f32> = (top..bottom)
+                .map(|y| (left..cx).map(|x| ink(gray[y * side + x])).sum())
+                .collect();
+            assert!(widths.len() >= 2, "arm rows: {}", widths.len());
+            let body = &widths[..];
+            let mean = body.iter().sum::<f32>() / body.len() as f32;
+            let sd = (body.iter().map(|w| (w - mean).powi(2)).sum::<f32>() / body.len() as f32)
+                .sqrt();
+            assert!(sd <= 0.5, "scale {scale} centre {centre:?}: sd {sd:.2} of {body:?}");
+        }
+    }
+}
+
+/// The "+" bars sit on whole device pixels: at most one partially covered column per side.
+#[test]
+fn the_plus_bars_land_on_device_pixels_on_gpu() {
+    for scale in [1.0_f32, 2.0] {
+        let Some((side, gray)) =
+            icon_grays(crate::app::chrome::Icon::Add, scale, [32.37, 31.62])
+        else {
+            return;
+        };
+        // A row through the vertical bar, clear of the horizontal bar.
+        let y = (31.62 * scale) as usize - (3.0 * scale) as usize;
+        let row: Vec<f32> = (0..side).map(|x| ink(gray[y * side + x])).collect();
+        let partial = row.iter().filter(|v| **v > 0.08 && **v < 0.92).count();
+        assert!(partial <= 2, "scale {scale}: {partial} partial columns in {row:?}");
+    }
+}

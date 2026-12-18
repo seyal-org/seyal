@@ -111,10 +111,23 @@ pub(super) enum Icon {
 pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColor) {
     let [x, y] = center;
     let frame = |scene: &mut UiScene, w: f32, h: f32| {
-        shape(scene, [x - w / 2.0, y - h / 2.0, w, h], 2.5, NONE, color);
+        scene.shape(UiShape {
+            rect: [x - w / 2.0, y - h / 2.0, w, h],
+            border: color,
+            radii: [2.5; 4],
+            snap: true,
+            ..Default::default()
+        });
     };
+    // Bars sit on whole device pixels so a stroke is never split across a partial column.
     let bar = |scene: &mut UiScene, [dx, dy, w, h]: Rect| {
-        shape(scene, [x + dx, y + dy, w, h], 0.6, color, NONE);
+        scene.shape(UiShape {
+            rect: [x + dx, y + dy, w, h],
+            fill: color,
+            radii: [0.6; 4],
+            snap: true,
+            ..Default::default()
+        });
     };
     let dot = |scene: &mut UiScene, dx, dy, r| {
         shape(
@@ -125,12 +138,14 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
             NONE,
         );
     };
+    // One round-capped stroke, so the width is the same on every row of the diagonal.
     let diagonal = |scene: &mut UiScene, x0: f32, y0: f32, x1: f32, y1: f32| {
-        let steps = (x1 - x0).abs().max((y1 - y0).abs()).ceil() as usize;
-        for step in 0..=steps {
-            let t = step as f32 / steps.max(1) as f32;
-            dot(scene, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 0.85);
-        }
+        scene.shape(UiShape::stroke(
+            [x + x0, y + y0],
+            [x + x1, y + y1],
+            1.7,
+            color,
+        ));
     };
     match kind {
         Icon::Sidebar | Icon::PanelRight | Icon::SplitRight | Icon::SplitDown => {

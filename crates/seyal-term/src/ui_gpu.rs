@@ -32,6 +32,36 @@ pub(crate) struct UiShape {
     /// A radial gradient (a lit sphere) in place of the fill, with an inset shade along the
     /// bottom edge. Only for circles (radii of half the size).
     pub radial: Option<Radial>,
+    /// Round the rectangle's edges to whole device pixels, so a thin bar (an icon stroke) is
+    /// never split across a partly covered pixel column or row.
+    pub snap: bool,
+    /// A straight stroke with round caps, drawn as one instance (a diagonal icon stroke). The
+    /// rectangle must cover the segment grown by half its width and a pixel of fringe; use
+    /// [`UiShape::stroke`].
+    pub segment: Option<Segment>,
+}
+
+/// A stroke from `a` to `b` in logical points, `width` wide.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Segment {
+    pub a: [f32; 2],
+    pub b: [f32; 2],
+    pub width: f32,
+}
+
+impl UiShape {
+    /// A round-capped stroke from `a` to `b`, `width` points wide, in `color`.
+    pub(crate) fn stroke(a: [f32; 2], b: [f32; 2], width: f32, color: UiColor) -> Self {
+        let pad = width * 0.5 + 1.0;
+        let (x0, x1) = (a[0].min(b[0]) - pad, a[0].max(b[0]) + pad);
+        let (y0, y1) = (a[1].min(b[1]) - pad, a[1].max(b[1]) + pad);
+        Self {
+            rect: [x0, y0, x1 - x0, y1 - y0],
+            fill: color,
+            segment: Some(Segment { a, b, width }),
+            ..Self::default()
+        }
+    }
 }
 
 /// A radial gradient: the centre as an offset from the shape's centre in diameters (negative
@@ -248,6 +278,7 @@ impl Instance {
             ],
             kind: match shape.motion {
                 _ if shape.radial.is_some() => 7,
+                _ if shape.segment.is_some() => 8,
                 Motion::None => 0,
                 Motion::Sweep => 4,
                 Motion::Pulse => 5,
@@ -255,6 +286,24 @@ impl Instance {
             ..Self::zeroed()
         }
         .with_radial(shape.radial, scale)
+        .with_segment(shape.segment, scale)
+    }
+
+    /// A stroke's end points ride in the corner radii, relative to the rectangle's centre, and
+    /// its width in the first style value (all physical pixels).
+    fn with_segment(mut self, segment: Option<Segment>, scale: f32) -> Self {
+        if let Some(segment) = segment {
+            let cx = self.rect[0] + self.rect[2] * 0.5;
+            let cy = self.rect[1] + self.rect[3] * 0.5;
+            self.radii_or_uv = [
+                segment.a[0] * scale - cx,
+                segment.a[1] * scale - cy,
+                segment.b[0] * scale - cx,
+                segment.b[1] * scale - cy,
+            ];
+            self.style = [segment.width * scale, 0.0, 0.0, scale];
+        }
+        self
     }
 
     /// A sphere's gradient stops ride in the fill, gradient end, highlight and border colours,
@@ -327,6 +376,14 @@ impl Instance {
     }
 }
 
+/// `rect` with every edge rounded to a whole pixel and at least one pixel across.
+fn snap_to_pixels([x, y, w, h]: UiRect) -> UiRect {
+    let (x0, y0) = (x.round(), y.round());
+    let x1 = (x + w).round().max(x0 + 1.0);
+    let y1 = (y + h).round().max(y0 + 1.0);
+    [x0, y0, x1 - x0, y1 - y0]
+}
+
 fn intersect(a: UiRect, b: UiRect) -> Option<UiRect> {
     let x = a[0].max(b[0]);
     let y = a[1].max(b[1]);
@@ -382,7 +439,10 @@ impl SceneBuffer {
             let first = instances.len();
             match &command.primitive {
                 Primitive::Shape(shape) => {
-                    let rect = shape.rect.map(|v| v * scale);
+                    let mut rect = shape.rect.map(|v| v * scale);
+                    if shape.snap {
+                        rect = snap_to_pixels(rect);
+                    }
                     if valid_rect(rect) {
                         instances.extend(
                             shape
@@ -937,6 +997,20 @@ fn rounded_distance(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32
         let sigma = max(i.style.y, fringe * 0.5);
         let alpha = i.fill.a * 0.5 * (1.0 - tanh(0.85 * d / sigma));
         return vec4<f32>(i.fill.rgb * alpha, alpha) * i.opacity;
+    }
+    if i.kind == 8u {
+        // A round-capped stroke: coverage from the distance to the segment. A thin dark stroke
+        // blended in linear light looks too light, so it gets the text coverage lift.
+        let a = i.radii.xy;
+        let b = i.radii.zw;
+        let ba = b - a;
+        let h = clamp(dot(i.local - a, ba) / max(dot(ba, ba), 0.0001), 0.0, 1.0);
+        let d = length(i.local - a - ba * h) - i.style.x * 0.5;
+        let fringe = max(0.001, max(pixel_step.x, pixel_step.y));
+        let raw = clamp(0.5 - d / fringe, 0.0, 1.0);
+        let lum = dot(i.fill.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let alpha = i.fill.a * text_coverage(raw, lum) * i.opacity;
+        return vec4<f32>(i.fill.rgb * alpha, alpha);
     }
     if i.kind == 7u {
         // A lit sphere: a CSS-style radial gradient reaching the farthest corner, then an inset

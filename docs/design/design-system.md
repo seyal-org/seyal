@@ -198,3 +198,7 @@ For every change implementing this document:
 ## Orb gradient
 
 The workspace orb is drawn by a radial-gradient shape (`UiShape::radial`, shader kind 7): centre at 34 % / 28 % of the box, stops white specular 0-8 %, colour lightened 45 % at 26 %, the colour at 62 %, the colour darkened 30 % at 100 % (farthest corner), plus a 20 % inset shade along the bottom edge and a 0 1 1 drop shadow. Measured at 2x against the approved mockup: peak luminance 251 (mockup 254) at (-0.11 d, -0.20 d), luminance range 173 (171). `the_workspace_orb_is_a_radial_sphere_with_a_specular_spot_on_gpu` pins peak >= 240 and range >= 130.
+
+## Icon strokes
+
+Diagonal icon strokes (chevrons, close, the search handle) are single round-capped segment instances (`UiShape::stroke`, shader kind 8), not chains of dots, so a stroke is the same width on every row. Bars and frames set `UiShape::snap`, which rounds their edges to whole device pixels. Thin strokes get the same dark-colour coverage lift as text, since blending in linear light would otherwise lighten them.
