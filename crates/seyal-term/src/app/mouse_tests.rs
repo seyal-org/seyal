@@ -1031,3 +1031,58 @@ fn a_gesture_never_leaves_a_partial_row_for_the_next_one() {
     assert_eq!(wheel.accumulate(&terminal, none, line, MOVED, 20.0), 0);
     assert_eq!(wheel.accumulate(&terminal, none, line, MOVED, 20.0), 1);
 }
+
+#[test]
+fn the_wheel_scrolls_overflowing_title_bar_tabs_and_a_tab_switch_follows_the_active_one() {
+    let mut app = window();
+    let workspace = app.workspace.clone();
+    for _ in 0..16 {
+        app.call("tab.create", json!({"workspace": workspace}));
+    }
+    app.refresh_layout();
+    let width = app.geometry().viewport[2];
+    let (first, count, total) = Toolbar::new(&app, width).tab_window().expect("tabs in the bar");
+    assert!(total > count, "the strip overflows: {count} of {total}");
+    let tray = Toolbar::new(&app, width).tray().expect("tray");
+    mv!(app, [tray[0] + tray[2] * 0.5, tray[1] + tray[3] * 0.5]);
+    // The active tab is the newest, so the strip starts at its end; scrolling back shows earlier
+    // tabs, one per 36 points.
+    assert_eq!(first, total - count);
+    app.wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+        0.0,
+        f64::from(72.0 * app.scale),
+    )));
+    let (moved, ..) = Toolbar::new(&app, width).tab_window().unwrap();
+    assert_eq!(moved, first - 2, "two tabs back");
+    // Horizontal trackpad travel scrolls it too, forward.
+    app.wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
+        -f64::from(36.0 * app.scale),
+        0.0,
+    )));
+    let (again, ..) = Toolbar::new(&app, width).tab_window().unwrap();
+    assert_eq!(again, moved + 1);
+    // Scrolling never runs past either end.
+    for _ in 0..40 {
+        app.wheel(MouseScrollDelta::LineDelta(0.0, 1.0));
+    }
+    assert_eq!(Toolbar::new(&app, width).tab_window().unwrap().0, 0);
+    // Activating another tab brings the strip back to following the active tab.
+    let ids = tab_ids(&app);
+    app.call("tab.activate", json!({"tab": ids[ids.len() - 2]}));
+    app.refresh_layout();
+    let (first, count, total) = Toolbar::new(&app, width).tab_window().unwrap();
+    assert!(first + count <= total && first + count >= total - 1, "{first}+{count} of {total}");
+}
+
+#[test]
+fn the_sidebar_keeps_its_scroll_offset_when_tabs_move_to_the_title_bar_and_back() {
+    let mut app = window();
+    app.panels.sidebar_first = 3;
+    app.call("settings.set", json!({"key":"ui.tabs","value":"sidebar"}));
+    app.read_panel_settings();
+    app.call("settings.set", json!({"key":"ui.tabs","value":"titlebar"}));
+    app.read_panel_settings();
+    app.call("settings.set", json!({"key":"ui.tabs","value":"sidebar"}));
+    app.read_panel_settings();
+    assert_eq!(app.panels.sidebar_first, 3);
+}

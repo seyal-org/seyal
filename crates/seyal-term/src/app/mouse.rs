@@ -713,6 +713,9 @@ impl App {
             return;
         }
         let point = self.logical_pointer();
+        if self.scroll_title_tabs(delta) {
+            return;
+        }
         let geometry = self.geometry();
         if self.overlay == Overlay::Attention && self.card_contains(point) {
             self.wheel_remainder = WheelRemainder::default();
@@ -769,6 +772,47 @@ impl App {
 }
 
 impl App {
+    /// A wheel or trackpad scroll over the title-bar tabs moves the strip by whole tabs; true
+    /// when the pointer was over the strip (the scroll is not for anything else).
+    pub(super) fn scroll_title_tabs(&mut self, delta: MouseScrollDelta) -> bool {
+        if self.overlay != Overlay::None || !super::chrome::tabs_in_titlebar(self) {
+            return false;
+        }
+        let point = self.logical_pointer();
+        let width = self.geometry().viewport[2];
+        let toolbar = super::chrome::Toolbar::new(self, width);
+        if !toolbar.tray().is_some_and(|tray| contains(tray, point)) {
+            return false;
+        }
+        let Some((first, count, total)) = toolbar.tab_window() else {
+            return true;
+        };
+        // Either axis scrolls the strip: the larger one counts. Points of travel per tab.
+        const PER_TAB: f32 = 36.0;
+        let travel = match delta {
+            MouseScrollDelta::LineDelta(x, y) => -(if x.abs() > y.abs() { x } else { y }) * PER_TAB,
+            MouseScrollDelta::PixelDelta(p) => {
+                let (x, y) = (p.x as f32, p.y as f32);
+                -(if x.abs() > y.abs() { x } else { y }) / self.scale
+            }
+        };
+        if !travel.is_finite() || total <= count {
+            return true;
+        }
+        self.tab_strip_wheel += travel;
+        let steps = (self.tab_strip_wheel / PER_TAB).trunc();
+        if steps != 0.0 {
+            self.tab_strip_wheel -= steps * PER_TAB;
+            let to = (first as i64 + steps as i64).clamp(0, (total - count) as i64) as usize;
+            if to != first {
+                self.tab_strip_scroll = Some((to, self.tab.clone()));
+                self.force_dirty = true;
+                self.sync();
+            }
+        }
+        true
+    }
+
     pub(super) fn left_release(&mut self) {
         if self.sidebar_drag.is_some() {
             self.end_sidebar_drag(true);

@@ -262,6 +262,8 @@ pub(super) struct Toolbar {
     tabs: Vec<(Rect, usize, Value)>,
     /// The rounded tray behind the title-bar tab capsules, when tabs are in the title bar.
     tray: Option<Rect>,
+    /// `(first shown, count shown, total)` tabs.
+    window: Option<(usize, usize, usize)>,
 }
 
 /// The tray and the capsules in it (`docs/design/design-system.md` §3, §5).
@@ -316,6 +318,7 @@ impl Toolbar {
                 controls,
                 tabs: Vec::new(),
                 tray: None,
+                window: None,
             };
         }
         // Tabs are in the title bar, in a tray after the workspace button; the jump field and the
@@ -351,6 +354,7 @@ impl Toolbar {
             tabs.len()
         };
         let mut x = inner_start;
+        let mut window = None;
         if count > 0 && span >= TAB_MIN_WIDTH {
             let active = tabs
                 .iter()
@@ -362,7 +366,16 @@ impl Toolbar {
             // The active tab always carries its close button. Give its title the spare width.
             let active_width = equal.max(128.0).min(usable - TAB_MIN_WIDTH * extra_tabs);
             let inactive_width = ((usable - active_width) / extra_tabs.max(1.0)).min(TAB_MAX_WIDTH);
-            let first = active.saturating_add(1).saturating_sub(count);
+            let following = active.saturating_add(1).saturating_sub(count);
+            // A wheel scroll over the strip picks the first tab shown, until another tab becomes
+            // active (then the strip follows it again).
+            let first = match &app.tab_strip_scroll {
+                Some((first, tab)) if *tab == app.tab => {
+                    (*first).min(tabs.len().saturating_sub(count))
+                }
+                _ => following,
+            };
+            window = Some((first, count, tabs.len()));
             for (index, tab) in tabs.iter().enumerate().skip(first).take(count) {
                 let each = if tab["id"] == app.tab {
                     active_width
@@ -411,7 +424,18 @@ impl Toolbar {
             controls,
             tabs: slots,
             tray,
+            window,
         }
+    }
+
+    /// The tray's rectangle, when tabs are in the title bar.
+    pub(crate) fn tray(&self) -> Option<Rect> {
+        self.tray
+    }
+
+    /// `(first shown, count shown, total)` tabs when the title bar holds tabs.
+    pub(crate) fn tab_window(&self) -> Option<(usize, usize, usize)> {
+        self.window
     }
 
     /// The workspace button's rect.

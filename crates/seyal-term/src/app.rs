@@ -493,6 +493,10 @@ struct App {
     font_family: String,
     /// The `ui.font` setting: the interface face list, or `system`.
     ui_font: String,
+    /// The first title-bar tab a wheel scroll chose, with the tab that was active then.
+    tab_strip_scroll: Option<(usize, String)>,
+    /// Wheel travel over the title-bar tabs not yet worth a whole tab.
+    tab_strip_wheel: f32,
     font_fallback: String,
     font_italic: bool,
     font_ligatures: bool,
@@ -765,6 +769,8 @@ impl App {
             font_size: 14.0,
             font_family: "monospace".into(),
             ui_font: "system".into(),
+            tab_strip_scroll: None,
+            tab_strip_wheel: 0.0,
             font_fallback: String::new(),
             font_italic: false,
             font_ligatures: false,

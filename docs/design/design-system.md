@@ -202,3 +202,7 @@ The workspace orb is drawn by a radial-gradient shape (`UiShape::radial`, shader
 ## Icon strokes
 
 Diagonal icon strokes (chevrons, close, the search handle) are single round-capped segment instances (`UiShape::stroke`, shader kind 8), not chains of dots, so a stroke is the same width on every row. Bars and frames set `UiShape::snap`, which rounds their edges to whole device pixels. Thin strokes get the same dark-colour coverage lift as text, since blending in linear light would otherwise lighten them.
+
+## Title-bar tab overflow
+
+When the tabs in the title bar do not fit, the wheel or trackpad over the tray (either axis) scrolls the strip by whole tabs, 36 pt of travel per tab, never past either end. The strip follows the active tab again as soon as another tab becomes active. The sidebar's own scroll offset is kept when tab placement changes.
