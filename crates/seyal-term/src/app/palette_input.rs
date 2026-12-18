@@ -180,6 +180,8 @@ impl App {
         if !query.is_empty() {
             rows.extend(self.local_palette_rows(&query));
         }
+        // The row named by what was typed comes first; sections follow their best row.
+        rows.sort_by_key(|row| super::palette::title_rank(row, &query));
         let (mut rows, empty_state) =
             palette_rows::arrange(rows, &query, &self.palette_recent, self.palette_advanced);
         // Commands share one caption; Recent and Advanced keep theirs, and a tab keeps "Tabs".
@@ -462,6 +464,17 @@ impl App {
             && let Some(found) = Self::row_in_search(&fetched["search"], &name)
         {
             full["args"] = found["args"].clone();
+            // A row opened by id alone has no words of its own yet: take the registry's.
+            if full["title"].as_str().is_none_or(|t| t == name) {
+                for key in ["title", "description", "submit", "labels", "hints"] {
+                    full[key] = found[key].clone();
+                }
+                for key in ["form", "fields", "require", "preset"] {
+                    if full[key].is_null() {
+                        full[key] = found[key].clone();
+                    }
+                }
+            }
         }
         let row = &full;
         let mut form = form_build::generic(row, &ctx);

@@ -133,6 +133,10 @@ pub(crate) struct Fields {
     require: Vec<String>,
     preset: Option<serde_json::Map<String, Value>>,
     variants: Vec<Variant>,
+    submit: Option<String>,
+    consequence: Option<String>,
+    labels: Option<serde_json::Map<String, Value>>,
+    hints: Option<serde_json::Map<String, Value>>,
 }
 
 /// A second palette row for the same action with some parameters decided ("Split Pane Down").
@@ -164,6 +168,13 @@ pub struct Presentation {
     pub preset: Option<serde_json::Map<String, Value>>,
     /// Extra rows for the same action with other values decided.
     pub variants: Vec<Variant>,
+    /// The verb on the form's primary button ("Add Host"); absent: "Run". Shipped words only.
+    pub submit: Option<String>,
+    /// What confirming does, in a sentence for the confirmation card. Shipped words only.
+    pub consequence: Option<String>,
+    /// Form labels and placeholders by parameter name, where the generated ones read poorly.
+    pub labels: Option<serde_json::Map<String, Value>>,
+    pub hints: Option<serde_json::Map<String, Value>>,
     /// Position in the catalogue (unlisted actions sort after every listed one).
     pub order: usize,
     /// False when the action came from the generated fallback.
@@ -232,6 +243,10 @@ fn entries_of(table: &DeTable<'_>) -> Vec<(String, Fields)> {
             fields: names(get("fields")),
             require: names(get("require")),
             preset: get("preset").and_then(preset_of),
+            submit: get("submit").and_then(|v| text(v, 24)),
+            consequence: get("consequence").and_then(|v| text(v, 240)),
+            labels: get("labels").and_then(preset_of),
+            hints: get("hints").and_then(preset_of),
             variants: match get("variants") {
                 Some(DeValue::Array(a)) => a
                     .iter()
@@ -431,6 +446,10 @@ pub(crate) fn resolve(spec: &ActionSpec, user: &BTreeMap<String, Fields>) -> Pre
             .and_then(|f| f.preset.clone())
             .or_else(|| base.and_then(|f| f.preset.clone())),
         variants: layered(u.map(|f| &f.variants), base.map(|f| &f.variants)),
+        submit: base.and_then(|f| f.submit.clone()),
+        consequence: base.and_then(|f| f.consequence.clone()),
+        labels: base.and_then(|f| f.labels.clone()),
+        hints: base.and_then(|f| f.hints.clone()),
         order,
         listed: base.is_some(),
     };
@@ -456,6 +475,10 @@ pub fn for_plugin(name: &str, description: &str) -> Presentation {
         require: Vec::new(),
         preset: None,
         variants: Vec::new(),
+        submit: None,
+        consequence: None,
+        labels: None,
+        hints: None,
         order: usize::MAX,
         listed: false,
     }
@@ -552,6 +575,18 @@ impl Presentation {
         }
         if let Some(preset) = &self.preset {
             v["preset"] = json!(preset);
+        }
+        if let Some(submit) = &self.submit {
+            v["submit"] = json!(submit);
+        }
+        if let Some(labels) = &self.labels {
+            v["labels"] = json!(labels);
+        }
+        if let Some(hints) = &self.hints {
+            v["hints"] = json!(hints);
+        }
+        if let Some(consequence) = &self.consequence {
+            v["consequence"] = json!(consequence);
         }
         if !self.variants.is_empty() {
             v["variants"] = json!(

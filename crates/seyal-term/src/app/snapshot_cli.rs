@@ -296,6 +296,10 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
+        } else if let Some(action) = step["open_form"].as_str() {
+            // The form an action opens from a menu or the palette (the same path for both).
+            app.open_palette_for(action);
+            app.settle_palette();
         } else if let Some(open) = step["open_confirm"].as_object() {
             // The question an action asks, as the palette would reach it.
             let action = open.get("action").and_then(Value::as_str).unwrap_or("");

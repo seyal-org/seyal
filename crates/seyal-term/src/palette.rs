@@ -1,6 +1,41 @@
 use serde_json::Value;
 
+/// A typed query without what is only decoration: "..." is the ellipsis a title ends in, and
+/// trailing punctuation is dropped, so "settings..." means "settings".
+pub(super) fn normalize(text: &str) -> String {
+    text.to_lowercase()
+        .replace("...", "\u{2026}")
+        .trim_end_matches(|c: char| {
+            c.is_whitespace() || matches!(c, '\u{2026}' | '.' | ',' | ':' | ';' | '!' | '?')
+        })
+        .to_owned()
+}
+
+/// How well a row's title matches the query: 0 the whole title, 1 its start, 2 the start of one
+/// of its words, 3 anything else. Rows keep Core's order within a rank, so a destructive command
+/// whose title merely contains the word never outranks the plain command named by it.
+pub(super) fn title_rank(row: &Value, query: &str) -> u8 {
+    let query = normalize(query);
+    let title = normalize(row["title"].as_str().unwrap_or(""));
+    if query.is_empty() {
+        3
+    } else if title == query {
+        0
+    } else if title.starts_with(&query) {
+        1
+    } else if title
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| !w.is_empty() && w.starts_with(&query))
+    {
+        2
+    } else {
+        3
+    }
+}
+
 pub(super) fn action_matches(action: &Value, query: &str) -> bool {
+    let query = normalize(query);
+    let query = query.as_str();
     let text = format!(
         "{} {} {}",
         action["name"].as_str().unwrap_or(""),
@@ -10,7 +45,6 @@ pub(super) fn action_matches(action: &Value, query: &str) -> bool {
     .to_lowercase();
     let mut chars = text.chars();
     query
-        .to_lowercase()
         .chars()
         .all(|needle| chars.by_ref().any(|ch| ch == needle))
 }
@@ -88,6 +122,22 @@ pub(super) fn rank_actions(actions: &mut [Value], query: &str) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_plain_command_ranks_above_one_that_only_contains_the_word() {
+        let mut rows = [
+            json!({"title": "Reset Settings\u{2026}"}),
+            json!({"title": "Close Tab"}),
+            json!({"title": "Settings\u{2026}"}),
+        ];
+        rows.sort_by_key(|r| title_rank(r, "settings..."));
+        assert_eq!(rows[0]["title"], "Settings\u{2026}");
+        assert_eq!(rows[1]["title"], "Reset Settings\u{2026}");
+        assert!(action_matches(
+            &json!({"name": "Settings\u{2026}"}),
+            "settings..."
+        ));
+    }
 
     #[test]
     fn sidebar_presets_rank_first_without_typing_the_punctuation() {
