@@ -78,11 +78,11 @@ version = 1
 # Colour for verified agent activity (an RGB hex colour or empty text)
 # status_working = "#3662e3"
 # Colour for verified input or approval requests (an RGB hex colour or empty text)
-# status_waiting = "#cc7c2e"
+# status_waiting = "#e08a1e"
 # Colour for a running command or successful completion (an RGB hex colour or empty text)
-# status_running = "#4ca154"
+# status_running = "#2fa14a"
 # Colour for a verified failure (an RGB hex colour or empty text)
-# status_failed = "#ca3a31"
+# status_failed = "#d9453b"
 # Colour for verified idle state (an RGB hex colour or empty text)
 # status_idle = "#97a2b6"
 # Pane-header density (one of minimal, compact, detailed)

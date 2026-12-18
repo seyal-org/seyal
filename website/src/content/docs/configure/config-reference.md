@@ -24,9 +24,9 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.accent` | `""` | Highlight colour for selection and focus. Empty uses the palette's own accent. |
 | `ui.workspace_colors` | `"#3662e3,#439288,#ca3a31,#883ae1"` | Used on tab stripes, focus outlines and the sidebar only. Status colours never use these. |
 | `ui.status_working` | `"#3662e3"` | Colour for verified agent activity. |
-| `ui.status_waiting` | `"#cc7c2e"` | Colour for an agent waiting for input or approval. |
-| `ui.status_running` | `"#4ca154"` | Colour for a running command or a successful finish. |
-| `ui.status_failed` | `"#ca3a31"` | Colour for a verified failure. |
+| `ui.status_waiting` | `"#e08a1e"` | Colour for an agent waiting for input or approval. |
+| `ui.status_running` | `"#2fa14a"` | Colour for a running command or a successful finish. |
+| `ui.status_failed` | `"#d9453b"` | Colour for a verified failure. |
 | `ui.status_idle` | `"#97a2b6"` | Colour for a verified idle agent. |
 | `ui.text_size` | `12` | Size of sidebar, tabs and dialogs. Does not change terminal text. |
 | `term.font_family` | `"monospace"` | The font used inside every pane. Needs a monospaced font. |

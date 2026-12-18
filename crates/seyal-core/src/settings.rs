@@ -230,19 +230,19 @@ pub const DEFS: &[Def] = &[
     Def {
         key: "ui.status_waiting",
         kind: Kind::Color,
-        default: || json!("#cc7c2e"),
+        default: || json!("#e08a1e"),
         description: "Colour for verified input or approval requests",
     },
     Def {
         key: "ui.status_running",
         kind: Kind::Color,
-        default: || json!("#4ca154"),
+        default: || json!("#2fa14a"),
         description: "Colour for a running command or successful completion",
     },
     Def {
         key: "ui.status_failed",
         kind: Kind::Color,
-        default: || json!("#ca3a31"),
+        default: || json!("#d9453b"),
         description: "Colour for a verified failure",
     },
     Def {

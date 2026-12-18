@@ -303,7 +303,7 @@ fn status_colours_show_a_word_and_a_shape_not_only_a_colour() {
     app.settings_activate(Target::Chip(0));
     assert_eq!(value(&app, "ui.status_failed"), "#3662e3");
     app.settings_activate(Target::Reset("ui.status_working".into()));
-    assert_eq!(value(&app, "ui.status_failed"), "#ca3a31");
+    assert_eq!(value(&app, "ui.status_failed"), "#d9453b");
 }
 
 #[test]

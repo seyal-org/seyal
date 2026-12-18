@@ -216,9 +216,9 @@ table or from the website's settings reference, or when a default differs.
 | `ui.accent` | `""` | config file | Application accent override (#RRGGBB), or empty for the palette default |
 | `ui.workspace_colors` | `"#3662e3,#439288,#ca3a31,#883ae1"` | config file | Four workspace swatches in order, repeated across additional workspaces |
 | `ui.status_working` | `"#3662e3"` | config file | Colour for verified agent activity |
-| `ui.status_waiting` | `"#cc7c2e"` | config file | Colour for verified input or approval requests |
-| `ui.status_running` | `"#4ca154"` | config file | Colour for a running command or successful completion |
-| `ui.status_failed` | `"#ca3a31"` | config file | Colour for a verified failure |
+| `ui.status_waiting` | `"#e08a1e"` | config file | Colour for verified input or approval requests |
+| `ui.status_running` | `"#2fa14a"` | config file | Colour for a running command or successful completion |
+| `ui.status_failed` | `"#d9453b"` | config file | Colour for a verified failure |
 | `ui.status_idle` | `"#97a2b6"` | config file | Colour for verified idle state |
 | `ui.text_size` | `12` | config file | Text size of interface text (sidebar, tabs, popovers) in points |
 | `term.font_family` | `"monospace"` | config file | Font family for the terminal |
