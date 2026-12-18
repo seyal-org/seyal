@@ -593,15 +593,8 @@ impl Toolbar {
                     );
                 }
                 if pass == 1 {
-                    // The selected tab's pill and stripe slide from the previously selected tab.
-                    let selected = active.then(|| {
-                        app.tween(
-                            tween::Surface::TabSelection,
-                            tab["id"].as_str().unwrap_or_default(),
-                            *rect,
-                            tween::SELECTION,
-                        )
-                    });
+                    // Selecting is instant: the pill, its label and the layout change together.
+                    let selected = active.then_some(*rect);
                     if drop || active {
                         shape(
                             scene,

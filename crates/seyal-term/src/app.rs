@@ -594,7 +594,6 @@ struct App {
     /// Panes leaving in the running `transition`: old rect and the sliver they shrink to.
     closing_panes: Vec<(Rect, Rect)>,
     /// Where each side panel was last drawn open, so it can shrink away after it closes.
-    content_opacity: std::cell::Cell<f32>,
     /// Whether the last composed frame still had a tween in flight: the loop then draws one
     /// more frame once it ends, so the screen never rests part-way.
     tweens_in_flight: std::cell::Cell<bool>,
@@ -842,7 +841,6 @@ impl App {
             transition: None,
             popover_transition: None,
             closing_panes: Vec::new(),
-            content_opacity: std::cell::Cell::new(1.0),
             tweens_in_flight: std::cell::Cell::new(false),
             panel_memory: std::cell::Cell::new([None; 2]),
             tweens: std::cell::RefCell::default(),

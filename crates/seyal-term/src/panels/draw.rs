@@ -1,6 +1,5 @@
 use super::*;
 use crate::app::chrome::{Icon, icon};
-use crate::app::tween::Surface;
 
 pub(super) fn is_light(colors: ChromeColors) -> bool {
     !colors.dark
@@ -267,7 +266,6 @@ pub(in crate::app) fn draw_sidebar(
     pointer: Point,
     colors: ChromeColors,
     appearance: &super::super::appearance::Appearance,
-    slide: &dyn Fn(Surface, &str, Rect) -> Rect,
 ) {
     let [x, y, w, h] = rect;
     let text_size = colors.metrics.text_size;
@@ -335,7 +333,7 @@ pub(in crate::app) fn draw_sidebar(
             false,
         );
     }
-    // The selection slides under every row's text, so it is drawn before any of it.
+    // The selection sits under every row's text, so it is drawn before any of it.
     for &(row_rect, index) in &layout.rows {
         let Some(entry) = state.navigator.get(index) else {
             continue;
@@ -353,19 +351,15 @@ pub(in crate::app) fn draw_sidebar(
         ];
         match entry {
             NavigatorRow::Workspace(workspace) if workspace.active => {
-                workspace_card(
-                    scene,
-                    slide(Surface::WorkspaceSelection, &workspace.id, r),
-                    colors,
-                );
+                workspace_card(scene, r, colors);
             }
             // With panes listed, the focused pane carries the selection; the tab only does
             // while it is collapsed.
             NavigatorRow::Tab(tab) if tab.active && !tab.expanded => {
-                child_chip(scene, slide(Surface::TabRowSelection, &tab.id, r), colors);
+                child_chip(scene, r, colors);
             }
             NavigatorRow::Pane(pane) if pane.focused => {
-                child_chip(scene, slide(Surface::PaneRowSelection, &pane.id, r), colors);
+                child_chip(scene, r, colors);
             }
             _ => {}
         }

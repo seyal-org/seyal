@@ -13,25 +13,6 @@ impl App {
         let tweens = self.motion_allowed() && self.tweens.borrow().active(Instant::now());
         pane || popover || tweens || self.toast_fading(Instant::now())
     }
-    /// Like [`Self::tween`], but a new tag starts from `enter_from`.
-    pub(super) fn tween_from(
-        &self,
-        surface: tween::Surface,
-        tag: &str,
-        enter_from: tween::Value,
-        to: tween::Value,
-        duration: Duration,
-    ) -> tween::Value {
-        self.tweens.borrow_mut().drive_from(
-            surface,
-            tag,
-            Some(enter_from),
-            to,
-            duration,
-            Instant::now(),
-            self.motion_allowed(),
-        )
-    }
     /// The value to draw for a chrome surface now (see `tween.rs`): moves to a new `tag`'s
     /// target over `duration` when motion is allowed, else is the target at once.
     pub(super) fn tween(
@@ -186,17 +167,6 @@ impl App {
             return;
         }
         self.tweens.borrow_mut().begin_frame();
-        // A new tab or workspace fades its text in; the first frame of a window does not.
-        self.content_opacity.set(
-            self.tween_from(
-                tween::Surface::ContentFade,
-                &format!("{}/{}", self.workspace, self.tab),
-                // Not from zero: a card that blanks and refills reads as a flicker.
-                [0.45, 0.0, 0.0, 0.0],
-                [1.0, 0.0, 0.0, 0.0],
-                tween::FADE,
-            )[0],
-        );
         let mut images = Vec::new();
         let mut images_pending = false;
         let (width, height) = self.viewport_size;
@@ -554,7 +524,6 @@ impl App {
                 pointer,
                 colors,
                 &self.appearance,
-                &|surface, id, rect| self.tween(surface, id, rect, tween::SELECTION),
             );
         }
         self.tweens.borrow_mut().end_frame();
@@ -986,7 +955,7 @@ impl App {
                     popover_progress,
                     popover_opening,
                     clock,
-                    content_opacity: self.content_opacity.get(),
+                    content_opacity: 1.0,
                 },
                 &mut self.profiler,
             ) {

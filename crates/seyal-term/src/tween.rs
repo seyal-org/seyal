@@ -12,11 +12,6 @@ use std::time::{Duration, Instant};
 
 /// Border and outline colour change of a focused pane.
 pub(super) const FOCUS: Duration = Duration::from_millis(100);
-/// Tab-strip and sidebar selection slide.
-pub(super) const SELECTION: Duration = Duration::from_millis(120);
-
-/// Terminal text fading in after a tab or workspace switch.
-pub(super) const FADE: Duration = Duration::from_millis(120);
 /// Sidebar and right panel opening or closing.
 pub(super) const PANEL: Duration = Duration::from_millis(150);
 
@@ -27,16 +22,6 @@ pub(super) type Value = [f32; 4];
 pub(super) enum Surface {
     /// The edge colour of one pane.
     Focus(String),
-    /// The pill behind the selected tab.
-    TabSelection,
-    /// The card behind the selected workspace row.
-    WorkspaceSelection,
-    /// The chip behind the selected tab row.
-    TabRowSelection,
-    /// The chip behind the focused pane row.
-    PaneRowSelection,
-    /// Opacity of the terminal text after a tab or workspace switch.
-    ContentFade,
     /// Width of the sidebar and of the right panel while they open or close.
     LeftPanel,
     RightPanel,
@@ -172,14 +157,7 @@ mod tests {
     const D: Duration = Duration::from_millis(100);
 
     fn drive(t: &mut Tweens, tag: &str, to: f32, at: Instant, allowed: bool) -> f32 {
-        t.drive(
-            Surface::TabSelection,
-            tag,
-            [to, 0.0, 0.0, 0.0],
-            D,
-            at,
-            allowed,
-        )[0]
+        t.drive(Surface::LeftPanel, tag, [to, 0.0, 0.0, 0.0], D, at, allowed)[0]
     }
 
     #[test]
