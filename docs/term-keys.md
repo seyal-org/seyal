@@ -17,8 +17,9 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 | Close pane (idle: at once with undo; running: asks in the pane) | ⌘W | Ctrl+Shift+W |
 | Jump to the agent that wants you | ⌘J | Ctrl+Shift+J |
 | Action palette | ⌘⇧P | Ctrl+Shift+P |
-| Toggle the pane sidebar | ⌘\ | Ctrl+Shift+\ |
-| Right panel: changed files and diff / folder / activity | ⌘⇧G / ⌘⇧O / ⌘⌥0 | Ctrl+Shift+G / Ctrl+Shift+O / Ctrl+Alt+0 |
+| Sidebar: full or compact rail | ⌘\ | Ctrl+Shift+\ |
+| Show or hide the sidebar | ⌘⌥\ | Ctrl+Alt+\ |
+| Right panel: changed files and diff / folder | ⌘⇧G / ⌘⇧O | Ctrl+Shift+G / Ctrl+Shift+O |
 | Full screen | ⌃⌘F | F11 (F11 also on macOS) |
 | Font larger / smaller / reset | ⌘= / ⌘- / ⌘0 | Ctrl+Shift+= / - / 0 |
 | Copy / paste | ⌘C / ⌘V | Ctrl+Shift+C / V |

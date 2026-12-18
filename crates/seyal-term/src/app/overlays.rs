@@ -91,6 +91,7 @@ impl App {
             return;
         };
         self.ask_sidebar_name("workspace.rename", "name", json!({"workspace":id}), name);
+        self.inline_rename = Some(accessibility::NavigationTarget::Workspace(id.to_owned()));
     }
 
     pub(super) fn change_workspace_color(&mut self, id: &str) {
@@ -137,6 +138,7 @@ impl App {
             })
             .unwrap_or_else(|| "Terminal".into());
         self.ask_sidebar_name("pane.title", "title", json!({"pane":id}), title);
+        self.inline_rename = Some(accessibility::NavigationTarget::Pane(id.to_owned()));
     }
 
     pub(super) fn rename_tab_at(&mut self, id: &str) {
@@ -157,6 +159,7 @@ impl App {
         };
         let title = tabstrip::tab_title(tab, index);
         self.ask_sidebar_name("tab.rename", "name", json!({"tab":id}), title);
+        self.inline_rename = Some(accessibility::NavigationTarget::Tab(id.to_owned()));
     }
 
     pub(super) fn rename_focused(&mut self, action: &str, params: &Value) -> bool {
@@ -192,7 +195,104 @@ impl App {
         self.workspace_name_selected = true;
         self.workspace_name_caret = self.query.len();
         self.popover_transition = None;
+        self.inline_rename = None;
         self.force_dirty = true;
+    }
+
+    /// Where the name being edited is shown, when it is on screen: the field goes there instead
+    /// of in a dialog. A name that is not visible (the compact rail, a tab of another workspace)
+    /// is edited in the dialog.
+    pub(super) fn inline_rename_rect(&self) -> Option<Rect> {
+        let target = self.inline_rename.as_ref()?;
+        let geometry = self.geometry();
+        let width = geometry.viewport[2];
+        match target {
+            accessibility::NavigationTarget::Workspace(_) => {
+                let button = Toolbar::new(self, width).workspace_button()?;
+                Some([
+                    button[0],
+                    button[1] + 4.0,
+                    button[2].max(190.0),
+                    button[3] - 8.0,
+                ])
+            }
+            accessibility::NavigationTarget::Tab(id) => {
+                let sidebar = geometry
+                    .left_panel
+                    .filter(|_| !self.panels.tabs_titlebar && !self.panels.rail);
+                if let Some(rect) = sidebar {
+                    let index = self
+                        .panels
+                        .navigator
+                        .iter()
+                        .position(|row| row.target() == *target)?;
+                    let layout = self.panels.sidebar_view(rect);
+                    let (row, _) = layout.rows.iter().find(|(_, i)| *i == index)?;
+                    let text_x = row[0] + 10.0 + 22.0 + 10.0 - 6.0;
+                    return Some([
+                        text_x,
+                        row[1] + 4.0,
+                        (row[0] + row[2] - 8.0 - text_x).max(80.0),
+                        24.0,
+                    ]);
+                }
+                let (rect, _) = Toolbar::new(self, width)
+                    .tab_slots()
+                    .into_iter()
+                    .find(|(_, tab)| tab == id)?;
+                Some([
+                    rect[0] + 4.0,
+                    rect[1] + 4.0,
+                    (rect[2] - 8.0).max(90.0),
+                    rect[3] - 8.0,
+                ])
+            }
+            accessibility::NavigationTarget::Pane(_) => {
+                let rect = geometry
+                    .left_panel
+                    .filter(|_| !self.panels.tabs_titlebar && !self.panels.rail)?;
+                let index = self
+                    .panels
+                    .navigator
+                    .iter()
+                    .position(|row| row.target() == *target)?;
+                let layout = self.panels.sidebar_view(rect);
+                let (row, _) = layout.rows.iter().find(|(_, i)| *i == index)?;
+                let text_x = row[0] + 24.0 + 8.0 + 18.0 + 9.0 - 6.0;
+                Some([
+                    text_x,
+                    row[1] + 3.0,
+                    (row[0] + row[2] - 8.0 - text_x).max(80.0),
+                    row[3] - 6.0,
+                ])
+            }
+            _ => None,
+        }
+    }
+
+    /// True when a press on `target` follows another on it within a double click.
+    pub(super) fn double_clicked_name(&mut self, target: &accessibility::NavigationTarget) -> bool {
+        let now = Instant::now();
+        let repeat = self.last_name_click.as_ref().is_some_and(|(at, last)| {
+            last == target && now.duration_since(*at) < Duration::from_millis(400)
+        });
+        self.last_name_click = if repeat {
+            None
+        } else {
+            Some((now, target.clone()))
+        };
+        repeat
+    }
+
+    /// Starts editing the name of `target` where it is shown.
+    pub(super) fn start_inline_rename(&mut self, target: &accessibility::NavigationTarget) {
+        match target {
+            accessibility::NavigationTarget::Workspace(id) => self.rename_workspace_at(id),
+            accessibility::NavigationTarget::Tab(id) => self.rename_tab_at(id),
+            accessibility::NavigationTarget::Pane(id) => self.rename_pane_at(id),
+            _ => {}
+        }
+        self.sync();
     }
     pub(super) fn renaming_sidebar_item(&self) -> bool {
         self.overlay == Overlay::Palette
@@ -237,6 +337,20 @@ impl App {
     }
 
     pub(super) fn workspace_rename_click(&mut self) {
+        if let Some(field) = self.inline_rename_rect() {
+            // The field edits in place: a press inside moves the caret, a press anywhere else
+            // leaves it, which keeps the edit (or drops an empty one).
+            if contains(field, self.logical_pointer()) {
+                self.workspace_name_selected = false;
+                self.workspace_name_caret = self.query.len();
+                self.force_dirty = true;
+                self.sync();
+            } else {
+                let keep = self.sidebar_edit_can_apply();
+                self.finish_workspace_rename(keep);
+            }
+            return;
+        }
         let [_, _, w, h] = self.geometry().viewport;
         let layout = super::popover::WorkspaceRenameLayout::new(w, h);
         let point = self.logical_pointer();
@@ -268,6 +382,7 @@ impl App {
             self.set_overlay(Overlay::None);
         }
         self.workspace_name_selected = false;
+        self.inline_rename = None;
         self.overlay = Overlay::None;
         self.popover_transition = None;
         self.sync();
@@ -282,6 +397,11 @@ impl App {
             }
             WinitKey::Named(NamedKey::Space) if self.selected != 0 => {
                 return self.finish_workspace_rename(self.selected == 2);
+            }
+            // An inline field has no buttons to tab to: Tab keeps the name, like a click away.
+            WinitKey::Named(NamedKey::Tab) if self.inline_rename_rect().is_some() => {
+                let keep = self.sidebar_edit_can_apply();
+                return self.finish_workspace_rename(keep);
             }
             WinitKey::Named(NamedKey::Tab) => {
                 self.selected =

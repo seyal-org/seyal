@@ -90,6 +90,8 @@ mod macos_status;
 #[cfg(target_os = "macos")]
 #[path = "app/menu_actions.rs"]
 mod menu_actions;
+#[path = "menu_glyphs.rs"]
+mod menu_glyphs;
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[path = "menu_model.rs"]
 mod menu_model;
@@ -465,6 +467,10 @@ struct App {
     sidebar_drag: Option<panel_ctl::SidebarDrag>,
     right_drag: Option<panel_ctl::RightDrag>,
     last_right_edge_click: Option<Instant>,
+    /// The tab, pane or workspace whose name is being edited where it is shown.
+    inline_rename: Option<accessibility::NavigationTarget>,
+    /// The last click on a name that can be renamed, to tell a double click.
+    last_name_click: Option<(Instant, accessibility::NavigationTarget)>,
     resize_preview: Option<(DividerAxis, f32)>,
     last_divider_click: Option<(String, Instant)>,
     /// When the sidebar edge was last pressed, for the double-click that resets its width.
@@ -758,6 +764,8 @@ impl App {
             sidebar_drag: None,
             right_drag: None,
             last_right_edge_click: None,
+            inline_rename: None,
+            last_name_click: None,
             resize_preview: None,
             last_divider_click: None,
             last_sidebar_edge_click: None,

@@ -209,9 +209,10 @@ fn workspace_color_menu_updates_the_selected_workspace_and_resets_it() {
     for (input, expected) in [("#954d9c", Some("#954d9c")), ("", None)] {
         app.sidebar_menu_for_target(NavigationTarget::Workspace(other.clone()));
         let menu = app.panels.workspace_menu.as_ref().unwrap();
-        let color = menu.actions.iter().position(|action| {
-            *action == super::super::panels::SidebarMenuAction::ChangeWorkspaceColor
-        });
+        let color = menu
+            .actions
+            .iter()
+            .position(|action| *action == super::super::panels::SidebarMenuAction::CustomColor);
         app.finish_workspace_menu(color);
         assert!(app.editing_workspace_color());
         app.query = "#+12345".to_owned();
@@ -417,5 +418,201 @@ fn a_double_click_on_the_sidebar_edge_resets_its_width() {
     assert_eq!(
         app.call("settings.get", json!({"key":"ui.sidebar_width"}))["value"],
         41
+    );
+}
+
+fn sidebar_app() -> App {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    app.viewport_size = (1200, 720);
+    app.setup_layout();
+    app.refresh_layout();
+    app
+}
+
+fn setting(app: &App, key: &str) -> Value {
+    app.call("settings.get", json!({"key": key}))["value"].clone()
+}
+
+#[test]
+fn the_sidebar_command_switches_full_and_compact_and_never_hides_it() {
+    let mut app = sidebar_app();
+    assert_eq!(setting(&app, "ui.sidebar"), "expanded");
+    app.run_command(crate::app::keys::Command::CompactSidebar);
+    assert_eq!(setting(&app, "ui.sidebar"), "collapsed");
+    assert!(app.panels.rail && app.panels.sidebar_on);
+    app.run_command(crate::app::keys::Command::CompactSidebar);
+    assert_eq!(setting(&app, "ui.sidebar"), "expanded");
+    assert!(!app.panels.rail && app.panels.sidebar_on);
+    // Hidden comes back in full.
+    app.run_command(crate::app::keys::Command::ToggleSidebar);
+    assert!(!app.panels.sidebar_on);
+    app.run_command(crate::app::keys::Command::CompactSidebar);
+    assert!(app.panels.sidebar_on && !app.panels.rail);
+}
+
+#[test]
+fn tabs_in_the_title_bar_keep_the_sidebar_for_agents_and_processes() {
+    let mut app = sidebar_app();
+    app.call("settings.set", json!({"key":"ui.tabs","value":"titlebar"}));
+    app.read_panel_settings();
+    assert!(app.panels.tabs_titlebar);
+    assert!(app.panels.sidebar_on, "the sidebar stays");
+    let rect = app.geometry().left_panel.expect("a sidebar");
+    let layout = app.panels.sidebar_view(rect);
+    assert_eq!(
+        layout.agents.section, rect,
+        "the section is the whole sidebar"
+    );
+    // Hidden still hides it.
+    app.call("settings.set", json!({"key":"ui.sidebar","value":"hidden"}));
+    app.read_panel_settings();
+    assert!(app.geometry().left_panel.is_none());
+    // And the compact rail keeps the section too.
+    app.call(
+        "settings.set",
+        json!({"key":"ui.sidebar","value":"collapsed"}),
+    );
+    app.call("settings.set", json!({"key":"ui.tabs","value":"sidebar"}));
+    app.read_panel_settings();
+    let rect = app.geometry().left_panel.expect("the rail");
+    assert!(app.panels.sidebar_view(rect).agents.rail);
+}
+
+fn menu_actions(app: &App) -> Vec<crate::app::panels::SidebarMenuAction> {
+    app.panels.workspace_menu.as_ref().unwrap().actions.clone()
+}
+
+#[test]
+fn right_click_targets_have_their_own_menus() {
+    use crate::app::panels::SidebarMenuAction::*;
+    let mut app = sidebar_app();
+    // Empty sidebar space.
+    let rect = app.geometry().left_panel.unwrap();
+    let layout = app.panels.sidebar_view(rect);
+    let y = layout
+        .rows
+        .last()
+        .map_or(rect[1] + 200.0, |(r, _)| r[1] + r[3] + 30.0);
+    app.pointer = (f64::from(rect[0] + 100.0), f64::from(y));
+    app.open_workspace_row_menu();
+    assert_eq!(
+        menu_actions(&app),
+        [NewTab, CollapseToRail, MoveTabsToTitleBar]
+    );
+    app.finish_workspace_menu(Some(1));
+    assert!(app.panels.rail, "Collapse to Rail");
+    app.pointer = (40.0, 300.0);
+    app.open_workspace_row_menu();
+    assert_eq!(
+        menu_actions(&app),
+        [NewTab, ExpandSidebar, MoveTabsToTitleBar]
+    );
+    app.finish_workspace_menu(Some(1));
+    assert!(!app.panels.rail, "Expand Sidebar");
+    // Move Tabs to Title Bar, then the tray's own menu moves them back.
+    app.pointer = (f64::from(rect[0] + 100.0), f64::from(y));
+    app.open_workspace_row_menu();
+    app.finish_workspace_menu(Some(2));
+    assert!(app.panels.tabs_titlebar);
+    app.sync();
+    let width = app.geometry().viewport[2];
+    let tray = crate::app::chrome::Toolbar::new(&app, width)
+        .tray()
+        .expect("a tray");
+    app.pointer = (f64::from(tray[0] + tray[2] - 2.0), f64::from(tray[1] + 2.0));
+    app.open_workspace_row_menu();
+    assert_eq!(menu_actions(&app), [MoveTabsToSidebar]);
+    app.finish_workspace_menu(Some(0));
+    assert!(!app.panels.tabs_titlebar);
+    // The workspace button.
+    let button = crate::app::chrome::Toolbar::new(&app, width)
+        .workspace_button()
+        .unwrap();
+    app.pointer = (f64::from(button[0] + 3.0), f64::from(button[1] + 3.0));
+    app.open_workspace_row_menu();
+    assert_eq!(app.overlay, Overlay::WorkspaceMenu);
+    assert!(menu_actions(&app).contains(&RenameWorkspace));
+    app.finish_workspace_menu(None);
+}
+
+#[test]
+fn a_tab_menu_offers_to_move_the_tabs_and_the_workspace_menu_has_a_swatch_row() {
+    use crate::app::panels::SidebarMenuAction::*;
+    let mut app = sidebar_app();
+    let tab = app.tab.clone();
+    app.sidebar_menu_for_target(NavigationTarget::Tab(tab));
+    assert_eq!(menu_actions(&app), [RenameTab, MoveTabsToTitleBar]);
+    app.finish_workspace_menu(None);
+    let workspace = app.workspace.clone();
+    app.sidebar_menu_for_target(NavigationTarget::Workspace(workspace.clone()));
+    let menu = app.panels.workspace_menu.as_ref().unwrap();
+    assert!(menu.caption.is_some(), "the caption names the workspace");
+    let orb = menu.actions.iter().position(|a| *a == Color(3)).unwrap();
+    app.finish_workspace_menu(Some(orb));
+    app.refresh_layout();
+    let color = app.last_layout["model"]["workspaces"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|w| w["id"] == workspace)
+        .unwrap()["color"]
+        .clone();
+    let expected =
+        crate::app::panels::color_hex(crate::app::panels::swatch_color(3, app.chrome_colors()));
+    assert_eq!(color, expected);
+    // The workspace's own colour is the ringed orb the next time.
+    app.sidebar_menu_for_target(NavigationTarget::Workspace(workspace));
+    assert_eq!(
+        app.panels.workspace_menu.as_ref().unwrap().current_color,
+        Some(3)
+    );
+}
+
+#[test]
+fn a_double_click_renames_a_tab_in_place_from_the_mouse_and_the_keyboard() {
+    let mut app = sidebar_app();
+    let tab = app.tab.clone();
+    let rect = app.geometry().left_panel.unwrap();
+    let layout = app.panels.sidebar_view(rect);
+    let (row, _) = layout.rows[0];
+    app.pointer = (f64::from(row[0] + 90.0), f64::from(row[1] + 10.0));
+    app.last_name_click = None;
+    assert!(app.panel_click_at_pointer());
+    assert!(app.inline_rename.is_none());
+    assert!(app.panel_click_at_pointer());
+    assert_eq!(app.inline_rename, Some(NavigationTarget::Tab(tab.clone())));
+    assert!(app.renaming_sidebar_item());
+    let field = app
+        .inline_rename_rect()
+        .expect("the field is where the name is");
+    assert!(field[1] >= row[1] && field[1] + field[3] <= row[1] + row[3] + 1.0);
+    // Typing replaces the selected name; Enter keeps it.
+    app.workspace_rename_text("Deploy");
+    app.workspace_rename_key(&WinitKey::Named(NamedKey::Enter));
+    assert!(!app.renaming_sidebar_item() && app.inline_rename.is_none());
+    app.refresh_layout();
+    let name = app.last_layout["model"]["workspaces"][0]["tabs"][0]["name"].clone();
+    assert_eq!(name, "Deploy");
+    // Escape cancels.
+    app.rename_tab_at(&tab);
+    assert!(app.inline_rename_rect().is_some());
+    app.workspace_rename_text("Nope");
+    app.workspace_rename_key(&WinitKey::Named(NamedKey::Escape));
+    app.refresh_layout();
+    assert_eq!(
+        app.last_layout["model"]["workspaces"][0]["tabs"][0]["name"],
+        "Deploy"
+    );
+    // A click away keeps the edit; an empty one is dropped.
+    app.rename_tab_at(&tab);
+    app.workspace_rename_text("Logs");
+    app.pointer = (600.0, 400.0);
+    app.left_press();
+    assert!(!app.renaming_sidebar_item());
+    app.refresh_layout();
+    assert_eq!(
+        app.last_layout["model"]["workspaces"][0]["tabs"][0]["name"],
+        "Logs"
     );
 }

@@ -214,6 +214,8 @@ pub(super) enum Leading<'a> {
     None,
     /// A 14 pt chrome icon in the secondary text colour.
     Icon(Icon),
+    /// A 14 pt line glyph from the menu set (pen, folder, copy, trash, title bar).
+    Glyph(super::menu_glyphs::Glyph),
     /// A glyph tile: 22 pt, or 24 pt on a two-line row.
     Tile(TileKind<'a>),
     /// A 14 pt column that holds a check mark when `true`.
@@ -339,6 +341,10 @@ pub(super) fn menu_row(
             chrome::icon(scene, [left + 7.0, mid], icon, ink.icon);
             left += 14.0 + 10.0;
         }
+        Leading::Glyph(glyph) => {
+            super::menu_glyphs::draw(scene, [left + 7.0, mid], glyph, ink.icon);
+            left += 14.0 + 10.0;
+        }
         Leading::Check(on) => {
             if on {
                 check_mark(scene, [left + 7.0, mid], ink.icon);
@@ -373,7 +379,8 @@ pub(super) fn menu_row(
         right -= 14.0 + 8.0;
     }
     if let Some(hint) = spec.hint {
-        let hint_w = (text_width(hint, 12.0) * 1.15 + 6.0).min(w * 0.4);
+        // The width is an estimate and the key glyphs come from another face: leave slack.
+        let hint_w = (text_width(hint, 12.0) * 1.15 + 10.0).min(w * 0.4);
         hint_text(
             scene,
             [right - hint_w, y, hint_w, h],
@@ -407,7 +414,17 @@ pub(super) fn menu_row(
     let title_rect = if two_line {
         [left, y + 5.0, avail, 20.0]
     } else {
-        [left, y, title_w.max(1.0).min(avail), h]
+        // The width is an estimate: a title with nothing after it gets the room there is.
+        [
+            left,
+            y,
+            if spec.subtitle.is_some() {
+                title_w.max(1.0).min(avail)
+            } else {
+                avail
+            },
+            h,
+        ]
     };
     label(
         scene,

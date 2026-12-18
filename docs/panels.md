@@ -49,9 +49,25 @@ window side; both have tests).
   Title Bar** (`ui.tabs`). With the tabs in the title bar they are capsules in a tray after the
   workspace button; the active one is raised. The tabs are in the title bar too whenever the sidebar is
   hidden or the window is narrower than 700 px. Either way the pane grid starts right under the title bar.
+- **Agents and processes.** A section pinned to the bottom of the sidebar, always shown while the sidebar
+  is: every agent with its state chip (needs you, working, done, failed), its tab and folder, and a Show
+  action on hover; the running background processes are listed under the agents. Drag the divider above
+  it to resize, or click its header to fold it to the header; it never disappears. It reads the same
+  state as the bell's inbox. With `ui.tabs = titlebar` the sidebar stays and is only this section, at
+  full height. On the rail the agents are small status tiles below the tabs.
+- **Modes.** The sidebar is full, compact (the rail, `ui.sidebar = collapsed`) or hidden. Cmd+\ switches
+  full and compact (`panel.toggle {panel: compact}`); Cmd+Option+\ shows or hides it. The sidebar's
+  context menu has Collapse to Rail or Expand Sidebar. Settings calls the stored value `collapsed` Compact.
+- **Rename in place.** Double-click a tab, pane or workspace name to edit it where it is: Enter keeps the
+  name, Escape cancels, a click elsewhere keeps it. The dialog stays for names that are not on screen
+  (the rail). The Rename item of the context menu and the palette actions use the same field.
+- **Context menus.** Right-click a tab (rename, move tabs to the title bar or sidebar), a pane row, the
+  empty sidebar (New Tab, Collapse to Rail or Expand Sidebar, move tabs), the title-bar tab tray (move
+  tabs to the sidebar) or the workspace button or a workspace row (rename, Show in Finder, copy ID,
+  a row of colour swatches, Close Workspace in red).
 - **Rail and width.** `ui.sidebar = collapsed` is a rail about 80 pt wide: one process tile per tab with a
   short label under it, the status dot on the tile and the active tab on the lens. Click selects a tab;
-  right-click renames it. Drag the sidebar's right edge to resize it; narrower than about 150 pt it
+  right-click opens its menu. Drag the sidebar's right edge to resize it; narrower than about 150 pt it
   snaps to the rail, and dragging the rail's edge out past that expands it. Double-click the edge to return
   to the default width (`ui.sidebar_width`, 41 cells, about 256 pt).
 - **Tab labels.** Automatic names use **Terminal 1**, **Terminal 2**, and so on in workspace order.

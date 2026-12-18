@@ -650,20 +650,179 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
     state
 }
 
-#[test]
-fn the_sidebar_has_no_agents_section_so_the_pane_list_owns_the_column() {
-    let rect = [0.0, 0.0, 240.0, 600.0];
-    let state = busy(10, 10);
-    let plain = sidebar_layout(rect, state.rows.len(), 0).visible;
-    let drawn = state.sidebar_view(rect).visible;
-    assert_eq!(
-        drawn, plain,
-        "nothing sits under the list: it owns the column"
+fn drawn_sidebar(state: &PanelsState, rect: Rect, pointer: Point) -> UiScene {
+    let colors = super::super::appearance::Appearance::default().colors(false, false);
+    let mut scene = UiScene::default();
+    draw_sidebar(
+        &mut scene,
+        rect,
+        state,
+        pointer,
+        colors,
+        &super::super::appearance::Appearance::default(),
     );
-    // Selecting the last pane scrolls it into the drawn window.
-    let last = state.rows.len() - 1;
-    let first = keep_visible(0, last, drawn, state.rows.len());
-    assert!(first + drawn > last);
+    scene
+}
+
+fn words_of(scene: &UiScene) -> Vec<String> {
+    scene.texts().iter().map(|t| t.text.clone()).collect()
+}
+
+#[test]
+fn the_agents_section_is_pinned_under_the_tabs_and_the_tab_list_keeps_the_rest() {
+    let rect = [0.0, 0.0, 240.0, 600.0];
+    let mut state = busy(3, 2);
+    state.agents_height = 420.0;
+    let layout = state.sidebar_view(rect);
+    let [_, sy, _, sh] = layout.agents.section;
+    assert_eq!(sy + sh, 600.0, "pinned to the bottom");
+    assert!(layout.rows.iter().all(|(row, _)| row[1] + row[3] <= sy));
+    assert_eq!(
+        layout.agents.rows.len(),
+        5,
+        "three agents and two processes"
+    );
+    let captions: Vec<_> = layout.agents.captions.iter().map(|(_, c)| *c).collect();
+    assert_eq!(captions, ["Agents", "Processes"]);
+    let words = words_of(&drawn_sidebar(&state, rect, [-1.0, -1.0]));
+    for word in ["Agents & processes", "a0", "a2", "job0", "job1"] {
+        assert!(words.iter().any(|w| w == word), "{word} in {words:?}");
+    }
+}
+
+#[test]
+fn the_agents_section_folds_to_its_header_and_never_disappears() {
+    let rect = [0.0, 0.0, 240.0, 600.0];
+    let mut state = busy(3, 2);
+    let open = state.sidebar_view(rect).agents;
+    state.agents_collapsed = true;
+    let folded = state.sidebar_view(rect).agents;
+    assert!(folded.rows.is_empty());
+    assert!(
+        folded.section[3] >= super::agents::AGENTS_HEADER && folded.section[3] < open.section[3]
+    );
+    assert!(folded.header[3] > 0.0, "the header stays");
+    assert!(
+        words_of(&drawn_sidebar(&state, rect, [-1.0, -1.0]))
+            .contains(&"Agents & processes".to_owned())
+    );
+    // With nothing running it still says so.
+    let empty = PanelsState::new();
+    let words = words_of(&drawn_sidebar(&empty, rect, [-1.0, -1.0]));
+    assert!(words.iter().any(|w| w == "Agents & processes"));
+    assert!(
+        words
+            .iter()
+            .any(|w| w.starts_with("No agents or processes"))
+    );
+}
+
+#[test]
+fn the_divider_resizes_the_section_within_limits() {
+    let rect = [0.0, 0.0, 240.0, 600.0];
+    let mut state = busy(3, 2);
+    let before = state.sidebar_view(rect).agents.section[3];
+    state.agents_height = before + 80.0;
+    assert_eq!(state.sidebar_view(rect).agents.section[3], before + 80.0);
+    state.agents_height = 5000.0;
+    assert!(state.sidebar_view(rect).agents.section[3] <= 600.0 * 0.7 + 0.01);
+    state.agents_height = 0.0;
+    assert!(state.sidebar_view(rect).agents.section[3] >= super::agents::AGENTS_HEADER + 56.0);
+    let layout = state.sidebar_view(rect);
+    assert_eq!(
+        sidebar_hit(&layout, [120.0, layout.agents.section[1]]),
+        Some(SidebarHit::AgentsDivider)
+    );
+}
+
+#[test]
+fn with_the_tabs_in_the_title_bar_the_sidebar_is_only_the_agents_section_at_full_height() {
+    let rect = [0.0, 0.0, 240.0, 600.0];
+    let mut state = busy(2, 1);
+    state.tabs_titlebar = true;
+    let layout = state.sidebar_view(rect);
+    assert_eq!(layout.agents.section, rect);
+    assert!(layout.rows.is_empty());
+    let words = words_of(&drawn_sidebar(&state, rect, [-1.0, -1.0]));
+    assert!(
+        !words.iter().any(|w| w == "Tabs" || w == "No tabs yet"),
+        "{words:?}"
+    );
+    assert!(words.iter().any(|w| w == "a0"));
+    assert_eq!(
+        sidebar_hit(&layout, [10.0, 10.0]),
+        Some(SidebarHit::AgentsHeader)
+    );
+}
+
+#[test]
+fn on_the_rail_agents_are_small_tiles_below_the_tabs() {
+    let rect = [0.0, 0.0, 80.0, 600.0];
+    let mut state = busy(2, 1);
+    state.rail = true;
+    let layout = state.sidebar_view(rect);
+    assert_eq!(
+        layout.agents.rows.len(),
+        2,
+        "agents only; processes stay off the rail"
+    );
+    assert!(layout.agents.rows.iter().all(|(r, _)| r[2] <= 80.0 - 16.0));
+    assert!(layout.agents.captions.is_empty());
+    state.activity = Activity::default();
+    assert!(
+        state.sidebar_view(rect).agents.empty.is_some(),
+        "a placeholder tile stays"
+    );
+}
+
+#[test]
+fn clicking_an_agent_row_names_the_place_to_go_to() {
+    let rect = [0.0, 0.0, 240.0, 600.0];
+    let state = busy(1, 0);
+    let layout = state.sidebar_view(rect);
+    let (row, item) = layout.agents.rows[0];
+    assert_eq!(
+        sidebar_hit(&layout, [row[0] + 5.0, row[1] + 5.0]),
+        Some(SidebarHit::Agent(item))
+    );
+    assert_eq!(state.item_place(item).unwrap().pane, "p0");
+    assert!(
+        state
+            .item_description(item)
+            .unwrap()
+            .starts_with("Agent a0, Working")
+    );
+}
+
+#[test]
+fn the_hover_wash_matches_the_mockup_strength() {
+    let rect = [0.0, 0.0, 240.0, 600.0];
+    let mut state = PanelsState::new();
+    state.navigator = vec![NavigatorRow::Tab(plain_tab(1, None))];
+    let layout = state.sidebar_view(rect);
+    let (row, _) = layout.rows[0];
+    let hovered = drawn_sidebar(&state, rect, [row[0] + 4.0, row[1] + 4.0]);
+    assert!(
+        hovered
+            .shapes()
+            .iter()
+            .any(|s| s.fill == crate::app::tokens::row_hover(false) && s.rect == row),
+        "row hover wash"
+    );
+    assert!(crate::app::tokens::row_hover(false)[3] >= 2 * crate::app::tokens::hover(false)[3]);
+}
+
+#[test]
+fn the_sidebar_has_no_full_height_divider_line() {
+    let rect = [0.0, 0.0, 240.0, 600.0];
+    let scene = drawn_sidebar(&PanelsState::new(), rect, [-1.0, -1.0]);
+    assert!(
+        !scene
+            .shapes()
+            .iter()
+            .any(|s| s.rect[3] >= 599.0 && s.rect[2] <= 2.0),
+        "no hairline down the edge"
+    );
 }
 
 #[test]
@@ -758,7 +917,6 @@ fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
         process: process.map(str::to_owned),
         tile: None,
     };
-    let state = PanelsState::new();
     let text_of = |tab: &navigator::TabRow| {
         let mut scene = UiScene::default();
         draw::draw_tab_row(
@@ -766,7 +924,6 @@ fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
             [0.0, 0.0, 256.0, 46.0],
             tab,
             false,
-            &state,
             [-1.0, -1.0],
             colors,
             &appearance,
@@ -820,7 +977,6 @@ fn the_tab_subtitle_is_the_tilde_path_elided_from_the_start_then_the_program() {
         [0.0, 0.0, 180.0, 46.0],
         &tab,
         false,
-        &PanelsState::new(),
         [-1.0, -1.0],
         colors,
         &appearance,
@@ -830,51 +986,89 @@ fn the_tab_subtitle_is_the_tilde_path_elided_from_the_start_then_the_program() {
         .into_iter()
         .find(|t| t.text.contains("seyal"))
         .expect("a subtitle");
-    assert!(subtitle.ellipsize_start && !subtitle.ellipsize_middle);
+    // The path ends in an ellipsis, never starts in one, and stops short of the chip.
+    assert!(!subtitle.ellipsize_start && !subtitle.ellipsize_middle);
 }
 
-fn chevron_dots(tab: &navigator::TabRow, others: Vec<NavigatorRow>) -> usize {
+/// The row's shapes and texts, drawn at 256 pt wide.
+fn drawn_tab(tab: &navigator::TabRow, width: f32) -> UiScene {
     use crate::app::appearance::Appearance;
     let colors = Appearance::default().colors(false, false);
     let appearance = Appearance::default();
-    let mut state = PanelsState::new();
-    state.navigator = others;
     let mut scene = UiScene::default();
     draw::draw_tab_row(
         &mut scene,
-        [0.0, 0.0, 256.0, 46.0],
+        [0.0, 0.0, width, 46.0],
         tab,
         false,
-        &state,
         [-1.0, -1.0],
         colors,
         &appearance,
     );
-    // The disclosure chevron is two round-capped strokes at the row's leading edge.
     scene
-        .shapes()
-        .iter()
-        .filter(|s| s.segment.is_some() && s.rect[0] < 15.0)
-        .count()
 }
 
-#[test]
-fn only_a_tab_with_several_panes_has_a_disclosure_chevron() {
-    let tab = |panes| navigator::TabRow {
+fn plain_tab(panes: usize, status: Option<Status>) -> navigator::TabRow {
+    navigator::TabRow {
         id: "t".into(),
         workspace: "w".into(),
         title: "dev".into(),
         active: false,
         expanded: false,
         pane_count: panes,
-        status: None,
+        status,
         persistent_disclosure: false,
-        directory: None,
-        process: None,
+        directory: Some("~/api".into()),
+        process: Some("cargo".into()),
         tile: None,
-    };
-    assert_eq!(chevron_dots(&tab(1), vec![]), 0, "one pane: no chevron");
-    assert!(chevron_dots(&tab(2), vec![]) > 0, "two panes: a chevron");
+    }
+}
+
+#[test]
+fn a_tab_row_has_no_chevron_gutter_and_a_22_point_tile_at_the_same_x() {
+    for panes in [1, 3] {
+        let scene = drawn_tab(&plain_tab(panes, None), 256.0);
+        // No disclosure chevron: no round-capped strokes at the leading edge.
+        assert_eq!(
+            scene
+                .shapes()
+                .iter()
+                .filter(|s| s.segment.is_some() && s.rect[0] < 15.0)
+                .count(),
+            0
+        );
+        let shapes = scene.shapes();
+        let tile = shapes
+            .iter()
+            .find(|s| (s.rect[2] - 22.0).abs() < 0.01 && (s.rect[3] - 22.0).abs() < 0.01)
+            .expect("a 22 pt tile");
+        assert_eq!(
+            tile.rect[0], 10.0,
+            "tiles start at 10 whatever the pane count"
+        );
+    }
+}
+
+#[test]
+fn a_tab_shows_its_state_as_a_chip_or_a_tile_dot_never_both() {
+    // Shapes on the tile (the leading 34 pt): a state dot adds some.
+    let on_tile = |scene: &UiScene| scene.shapes().iter().filter(|s| s.rect[0] < 34.0).count();
+    let words = |scene: &UiScene| scene.texts().iter().filter(|t| t.text == "Working").count();
+    let wide = drawn_tab(&plain_tab(1, Some(Status::Working)), 256.0);
+    let wide_plain = drawn_tab(&plain_tab(1, None), 256.0);
+    let narrow = drawn_tab(&plain_tab(1, Some(Status::Working)), 112.0);
+    let narrow_plain = drawn_tab(&plain_tab(1, None), 112.0);
+    assert_eq!(words(&wide), 1, "a wide row shows the chip");
+    assert_eq!(
+        on_tile(&wide),
+        on_tile(&wide_plain),
+        "and the tile has no dot"
+    );
+    assert_eq!(words(&narrow), 0, "a narrow row has no chip");
+    assert!(
+        on_tile(&narrow) > on_tile(&narrow_plain),
+        "so the tile carries the dot"
+    );
 }
 
 #[test]
@@ -1157,32 +1351,6 @@ fn inbox_rows_and_buttons_sit_inside_the_popover_and_nothing_overflows_the_windo
 }
 
 #[test]
-fn the_sidebar_draws_no_agents_section() {
-    // Agents and background work are in the inbox: the column under the tabs is empty.
-    let mut state = busy(3, 3);
-    state.navigator = vec![];
-    let colors = super::super::appearance::Appearance::default().colors(false, false);
-    let mut scene = super::super::gpu::UiScene::default();
-    draw_sidebar(
-        &mut scene,
-        [0.0, 0.0, 240.0, 600.0],
-        &state,
-        [0.0, 0.0],
-        colors,
-        &super::super::appearance::Appearance::default(),
-    );
-    let words: Vec<String> = scene.texts().iter().map(|t| t.text.clone()).collect();
-    assert!(
-        !words.iter().any(|w| w == "Agents" || w == "Background"),
-        "{words:?}"
-    );
-    assert!(
-        !words.iter().any(|w| w == "a0" || w == "job0"),
-        "agents and jobs are not listed under the tabs: {words:?}"
-    );
-}
-
-#[test]
 fn the_pane_header_the_tab_row_and_the_rail_card_agree_on_one_state() {
     let layout = json!({"model": {
         "panes": [{"id":"p2"}],
@@ -1255,7 +1423,6 @@ fn a_tab_row_shows_the_resolved_tile_and_never_a_command_line() {
             [0.0, 0.0, 260.0, 44.0],
             tab,
             false,
-            &PanelsState::new(),
             [0.0, 0.0],
             colors,
             &appearance,

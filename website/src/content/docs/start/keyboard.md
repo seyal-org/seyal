@@ -10,7 +10,8 @@ description: "Find the default shortcuts and inspect your effective bindings."
 | Split right / down | Cmd+D / Cmd+Shift+D |
 | Search terminal scrollback | Cmd+F |
 | Open the action palette | Cmd+Shift+P |
-| Toggle the workspace sidebar | Cmd+Backslash |
+| Switch the sidebar between full and compact | Cmd+Backslash |
+| Show or hide the sidebar | Cmd+Option+Backslash |
 | Rename the pane / tab / workspace | Ctrl+Shift+F2 / Ctrl+Shift+F3 / Ctrl+Shift+F4 |
 | Show changes / files | Cmd+Shift+G / Cmd+Shift+O |
 | Jump to a blocked agent | Cmd+J |
