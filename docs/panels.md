@@ -29,6 +29,9 @@ window side; both have tests).
   Click a tab row to select it and, if it has several panes, open them; click the selected tab again to
   fold them. The chevron toggles the panes without changing the selection. Click a pane row to focus that pane. With
   sidebar focus, use Left and Right to fold and unfold, and Left on a pane to select its tab.
+  A list longer than the room scrolls with the wheel (by whole rows), fills the space down to Agents &
+  processes and shows a scroll cue (a fade and a thin thumb) at the edge that has more; a pane row
+  scrolled into view brings its tab row with it, so panes never appear without their tab.
   A fresh session starts in **Workspace**. A new workspace made without a name, from the dropdown, ⇧⌘N or
   `workspace.create`, gets a generated name such as **quiet-harbor** (word lists in
   `workspace.name_adjectives` and `workspace.name_nouns`); **Create** in the dropdown keeps the name you typed. Right-click a tab or pane in the sidebar (or a tab in the title bar) to
