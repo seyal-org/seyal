@@ -466,17 +466,31 @@ impl App {
             );
         }
         let pointer = self.logical_pointer();
-        if let Some(rect) = geometry.left_panel {
-            let (now, motion_ok) = (Instant::now(), self.motion_allowed());
-            let (lens, settled) = (&mut self.sidebar_lens, &mut self.sidebar_lens_settled);
+        // The panels' widths ease (300 ms) while the layout beside them has already snapped:
+        // the sidebar and the right panel are drawn at the animated width, never the panes.
+        let (now, motion_ok) = (Instant::now(), self.motion_allowed());
+        let dragging = self.sidebar_drag.is_some() || self.right_drag.is_some();
+        let left = Self::glide_panel(
+            &mut self.left_panel_tween,
+            geometry.left_panel,
+            now,
+            motion_ok && !dragging,
+        );
+        let right = Self::glide_panel(
+            &mut self.right_panel_tween,
+            geometry.right_panel,
+            now,
+            motion_ok && !dragging,
+        );
+        let widths_moving = self.panel_widths_moving(now);
+        if let Some(rect) = left {
+            let lens = &mut self.sidebar_lens;
+            // While the width eases the rows move every frame: the lens follows them exactly.
+            let lens_motion = motion_ok && !widths_moving;
             let mut glide = |target: Option<[f32; 4]>| {
-                let Some(target) = target else {
-                    *settled = true;
-                    return None;
-                };
+                let target = target?;
                 let tween = lens.get_or_insert_with(|| motion::RectTween::rest(target, now));
-                tween.retarget(target, now, motion::MID, motion::Curve::SPRING, motion_ok);
-                *settled = tween.is_done(now);
+                tween.retarget(target, now, motion::MID, motion::Curve::SPRING, lens_motion);
                 Some(tween.at(now))
             };
             panels::draw_sidebar_with(
@@ -489,9 +503,10 @@ impl App {
                 Some(&mut glide),
             );
         }
-        if let Some(rect) = geometry.right_panel {
+        if let Some(rect) = right {
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
         }
+        self.sidebar_lens_settled = !self.sidebar_lens_moving(now);
         agent_ui::draw_cards(
             &mut chrome,
             geometry.workspace,
@@ -1050,11 +1065,49 @@ impl App {
         });
     }
 
-    /// True while the sidebar's selection lens is still gliding to its row.
+    /// The rect a side panel is drawn at: its layout rect, eased from the previous one over
+    /// `motion::MID` (a panel that appears grows from, and one that goes shrinks to, zero
+    /// width). `None` once it has shrunk away.
+    pub(super) fn glide_panel(
+        tween: &mut Option<motion::RectTween>,
+        layout: Option<[f32; 4]>,
+        now: Instant,
+        motion_ok: bool,
+    ) -> Option<[f32; 4]> {
+        let target = match (layout, tween.as_ref()) {
+            (Some(rect), _) => rect,
+            (None, Some(t)) => {
+                let [x, y, _, h] = t.target();
+                [x, y, 0.0, h]
+            }
+            (None, None) => return None,
+        };
+        let t = tween.get_or_insert_with(|| motion::RectTween::rest(target, now));
+        // Only a change of width eases; a window resize moves the edges at once.
+        let same_width = (t.target()[2] - target[2]).abs() < 0.5 && t.target()[0] == target[0];
+        t.retarget(target, now, motion::MID, motion::Curve::EASE_OUT, motion_ok && !same_width);
+        let rect = t.at(now);
+        if layout.is_none() && rect[2] < 0.5 {
+            *tween = None;
+            return None;
+        }
+        Some(rect)
+    }
+
+    fn panel_widths_moving(&self, now: Instant) -> bool {
+        [&self.left_panel_tween, &self.right_panel_tween]
+            .into_iter()
+            .flatten()
+            .any(|t| t.deadline(now).is_some())
+    }
+
+    /// True while a panel width or the sidebar's selection lens is still gliding.
     pub(super) fn sidebar_lens_moving(&self, now: Instant) -> bool {
-        self.sidebar_lens
-            .as_ref()
-            .is_some_and(|lens| lens.deadline(now).is_some())
+        self.panel_widths_moving(now)
+            || self
+                .sidebar_lens
+                .as_ref()
+                .is_some_and(|lens| lens.deadline(now).is_some())
     }
 
     /// True while the focus ring is still gliding: the frame loop keeps drawing until it rests.

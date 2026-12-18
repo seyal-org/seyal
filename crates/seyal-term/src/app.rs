@@ -642,6 +642,9 @@ struct App {
     /// The sidebar's selection lens, gliding between rows (`motion::MID`, spring).
     sidebar_lens: Option<motion::RectTween>,
     sidebar_lens_settled: bool,
+    /// The drawn rects of the sidebar and the right panel while their widths ease.
+    left_panel_tween: Option<motion::RectTween>,
+    right_panel_tween: Option<motion::RectTween>,
     /// The last frame drew the ring at rest; when not, one more frame is due once it settles.
     focus_ring_settled: bool,
     cell_transforms: Vec<[f32; 5]>,
@@ -901,6 +904,8 @@ impl App {
             focus_ring_settled: true,
             sidebar_lens: None,
             sidebar_lens_settled: true,
+            left_panel_tween: None,
+            right_panel_tween: None,
             popover_transition: None,
             cell_transforms: Vec::new(),
             cell_offsets: Vec::new(),
