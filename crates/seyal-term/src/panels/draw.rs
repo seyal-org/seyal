@@ -316,14 +316,15 @@ pub(in crate::app) fn draw_sidebar(
 
 /// The selection lens's target in the sidebar: the active tab row, or the focused pane row.
 fn lens_target(state: &PanelsState, rows: &[(Rect, usize)]) -> Option<Rect> {
-    rows.iter().find_map(|&(r, index)| match state.navigator.get(index)? {
-        NavigatorRow::Tab(tab) if tab.active && !state.rail && !tab.expanded => Some(r),
-        NavigatorRow::Pane(pane) if pane.focused && !state.rail => {
-            let [x, y, w, h] = r;
-            Some([x + SIDEBAR_CHILD_INSET, y, w - SIDEBAR_CHILD_INSET, h])
-        }
-        _ => None,
-    })
+    rows.iter()
+        .find_map(|&(r, index)| match state.navigator.get(index)? {
+            NavigatorRow::Tab(tab) if tab.active && !state.rail && !tab.expanded => Some(r),
+            NavigatorRow::Pane(pane) if pane.focused && !state.rail => {
+                let [x, y, w, h] = r;
+                Some([x + SIDEBAR_CHILD_INSET, y, w - SIDEBAR_CHILD_INSET, h])
+            }
+            _ => None,
+        })
 }
 
 /// A hook that receives the selection lens's target rect (`None` when nothing is selected) and

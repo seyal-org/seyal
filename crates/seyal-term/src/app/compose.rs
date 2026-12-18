@@ -1085,7 +1085,13 @@ impl App {
         let t = tween.get_or_insert_with(|| motion::RectTween::rest(target, now));
         // Only a change of width eases; a window resize moves the edges at once.
         let same_width = (t.target()[2] - target[2]).abs() < 0.5 && t.target()[0] == target[0];
-        t.retarget(target, now, motion::MID, motion::Curve::EASE_OUT, motion_ok && !same_width);
+        t.retarget(
+            target,
+            now,
+            motion::MID,
+            motion::Curve::EASE_OUT,
+            motion_ok && !same_width,
+        );
         let rect = t.at(now);
         if layout.is_none() && rect[2] < 0.5 {
             *tween = None;

@@ -435,7 +435,10 @@ fn a_side_panel_eases_its_width_then_rests_and_is_instant_without_motion() {
     let mut tween = None;
     let shown = [0.0, 40.0, 256.0, 600.0];
     // First sight: drawn at once.
-    assert_eq!(App::glide_panel(&mut tween, Some(shown), t0, true), Some(shown));
+    assert_eq!(
+        App::glide_panel(&mut tween, Some(shown), t0, true),
+        Some(shown)
+    );
     // Narrowing to the rail eases between the two widths and ends exactly on the target.
     let rail = [0.0, 40.0, 80.0, 600.0];
     let first = App::glide_panel(&mut tween, Some(rail), t0, true).unwrap();
@@ -443,17 +446,32 @@ fn a_side_panel_eases_its_width_then_rests_and_is_instant_without_motion() {
     let mid = App::glide_panel(&mut tween, Some(rail), t0 + motion::MID / 2, true).unwrap();
     assert!(mid[2] < 256.0 && mid[2] > 80.0, "{mid:?}");
     let end = t0 + motion::MID;
-    assert_eq!(App::glide_panel(&mut tween, Some(rail), end, true), Some(rail));
-    assert!(tween.unwrap().deadline(end).is_none(), "no frames once it rests");
+    assert_eq!(
+        App::glide_panel(&mut tween, Some(rail), end, true),
+        Some(rail)
+    );
+    assert!(
+        tween.unwrap().deadline(end).is_none(),
+        "no frames once it rests"
+    );
     // Hiding shrinks to nothing and then stops being drawn.
     let mut tween = Some(motion::RectTween::rest(rail, t0));
     let gone = App::glide_panel(&mut tween, None, t0, true);
     assert_eq!(gone.map(|r| r[2]), Some(80.0));
-    assert_eq!(App::glide_panel(&mut tween, None, t0 + motion::MID, true), None);
+    assert_eq!(
+        App::glide_panel(&mut tween, None, t0 + motion::MID, true),
+        None
+    );
     assert!(tween.is_none());
     // Without motion a change jumps to the end; a height-only change never eases.
     let mut tween = Some(motion::RectTween::rest(shown, t0));
-    assert_eq!(App::glide_panel(&mut tween, Some(rail), t0, false), Some(rail));
+    assert_eq!(
+        App::glide_panel(&mut tween, Some(rail), t0, false),
+        Some(rail)
+    );
     let taller = [0.0, 40.0, 80.0, 700.0];
-    assert_eq!(App::glide_panel(&mut tween, Some(taller), t0, true), Some(taller));
+    assert_eq!(
+        App::glide_panel(&mut tween, Some(taller), t0, true),
+        Some(taller)
+    );
 }
