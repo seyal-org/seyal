@@ -8,7 +8,17 @@ use super::draw::{HitKind, Out, mix, parse_hex, readable, status_shape};
 use super::measure::{tw, wrap};
 use super::model::{Ctl, Row, Setting};
 use super::{SettingsSheet, Target};
-use crate::app::gpu::UiRect;
+use crate::app::gpu::{UiColor, UiRect, UiShadow, UiShape};
+use crate::app::tokens;
+
+/// The finish's hairline (black or white at 7 %), for rings that must not look like a border.
+fn tokens_line(dark: bool) -> UiColor {
+    if dark {
+        [255, 255, 255, 18]
+    } else {
+        [0, 0, 0, 18]
+    }
+}
 
 pub(super) const CTL_H: f32 = 30.0;
 pub(super) const PAD_X: f32 = 18.0;
@@ -266,19 +276,37 @@ pub(super) fn draw_toggle(
             }
         }
     };
-    let off = mix(c.surface, c.text, 0.18);
+    // The tray groove when off; the accent, lit from above, when on.
+    let off = mix(c.surface, c.text, 0.16);
     let track = mix(off, c.accent, at);
     let h = rect[3];
-    out.shape(rect, track, [0; 4], h * 0.5, 0.0);
+    out.styled(UiShape {
+        rect,
+        fill: mix(track, [255, 255, 255, 255], 0.16 * at),
+        fill_end: Some(track),
+        border: tokens_line(c.dark),
+        radii: [h * 0.5; 4],
+        ..UiShape::default()
+    });
     let d = h - 4.0;
     let knob = [rect[0] + 2.0 + (rect[2] - h) * at, rect[1] + 2.0, d, d];
-    out.shape(
-        knob,
-        [255, 255, 255, 255],
-        mix(track, [0, 0, 0, 255], 0.2),
-        d * 0.5,
-        3.0,
-    );
+    out.styled(UiShape {
+        rect: knob,
+        fill: [255, 255, 255, 255],
+        border: [0; 4],
+        border_width: Some(0.0),
+        radii: [d * 0.5; 4],
+        shadows: [
+            UiShadow {
+                color: [0, 0, 0, 64],
+                offset: [0.0, 1.0],
+                blur: 1.5,
+                spread: 0.0,
+            },
+            UiShadow::default(),
+        ],
+        ..UiShape::default()
+    });
     out.hit(rect, target, label, HitKind::Switch, "", Some(on), active);
 }
 
@@ -293,7 +321,12 @@ pub(super) fn draw_control(
     let c = out.c;
     let pill = mix(c.surface, c.text, 0.07);
     if s.file_only {
+        // A long value (a word list) shows its start, cut to the box with an ellipsis.
         let shown = s.display(&s.value);
+        let shown = wrap(&shown, 12.5, r[2] - 126.0, 1)
+            .into_iter()
+            .next()
+            .unwrap_or_default();
         out.text_aligned(
             [r[0], r[1], r[2] - 126.0, r[3]],
             &shown,
@@ -326,7 +359,7 @@ pub(super) fn draw_control(
             );
         }
         Ctl::Segmented => {
-            out.shape(r, pill, [0; 4], 9.0, 0.0);
+            out.shape(r, tokens::tray(c.dark), [0; 4], 10.0, 0.0);
             let widths: Vec<f32> = s
                 .options
                 .iter()
@@ -350,19 +383,13 @@ pub(super) fn draw_control(
                 };
                 let x = x0 + (x1 - x0) * frac;
                 let w = widths[lo] + (w1 - widths[lo]) * frac;
-                out.shape(
-                    [x, r[1] + 3.0, w, r[3] - 6.0],
-                    c.surface,
-                    mix(c.surface, c.text, 0.1),
-                    7.0,
-                    4.0,
-                );
+                out.raised([x, r[1] + 3.0, w, r[3] - 6.0], 8.0);
             }
             for (i, (v, label)) in s.options.iter().enumerate() {
                 let seg = [start(i), r[1] + 3.0, widths[i], r[3] - 6.0];
                 let on = *v == s.value;
                 if !on && out.hovered(seg) && active {
-                    out.shape(seg, mix(pill, c.text, 0.05), [0; 4], 7.0, 0.0);
+                    out.shape(seg, tokens::hover(c.dark), [0; 4], 8.0, 0.0);
                 }
                 out.text_aligned(seg, label, if on { c.text } else { c.muted }, 13.0, on, 1);
                 out.hit(
@@ -393,7 +420,7 @@ pub(super) fn draw_control(
             );
             let button = [r[0] + r[2] - 26.0, r[1] + 5.0, 20.0, 20.0];
             out.shape(button, mix(c.surface, c.text, 0.1), [0; 4], 10.0, 0.0);
-            out.text_aligned(button, "⌄", c.muted, 13.0, false, 1);
+            out.chevron([button[0] + 10.0, button[1] + 11.0], -2, 3.5, 1.6, c.muted);
             out.hit(
                 r,
                 Target::Select(s.key.clone()),
@@ -600,16 +627,10 @@ pub(super) fn grey_button(
     active: bool,
 ) {
     let c = out.c;
-    let fill = mix(
-        c.surface,
-        c.text,
-        if out.hovered(rect) && active {
-            0.14
-        } else {
-            0.08
-        },
-    );
-    out.shape(rect, fill, [0; 4], rect[3] * 0.5, 0.0);
+    out.raised(rect, rect[3] * 0.5);
+    if out.hovered(rect) && active {
+        out.shape(rect, tokens::hover(c.dark), [0; 4], rect[3] * 0.5, 0.0);
+    }
     out.text_aligned(rect, label, c.text, 13.0, false, 1);
     out.hit(rect, target, name, HitKind::Button, "", None, active);
 }
@@ -624,26 +645,20 @@ pub(super) fn record_button(
     active: bool,
 ) {
     let c = out.c;
-    let fill = if recording {
-        mix(c.surface, c.accent, 0.16)
+    if recording {
+        out.shape(
+            rect,
+            mix(c.surface, c.accent, 0.16),
+            c.accent,
+            rect[3] * 0.5,
+            0.0,
+        );
     } else {
-        mix(
-            c.surface,
-            c.text,
-            if out.hovered(rect) && active {
-                0.14
-            } else {
-                0.08
-            },
-        )
-    };
-    out.shape(
-        rect,
-        fill,
-        if recording { c.accent } else { [0; 4] },
-        rect[3] * 0.5,
-        0.0,
-    );
+        out.raised(rect, rect[3] * 0.5);
+        if out.hovered(rect) && active {
+            out.shape(rect, tokens::hover(c.dark), [0; 4], rect[3] * 0.5, 0.0);
+        }
+    }
     out.text_aligned(rect, label, c.text, 13.0, recording, 1);
     out.hit(rect, target, name, HitKind::Button, label, None, active);
 }
@@ -685,13 +700,14 @@ fn draw_slider(out: &mut Out, sheet: &SettingsSheet, s: &Setting, r: UiRect, act
             0.0,
         );
     }
-    out.shape(
-        [tx - 10.0, y - 8.0, 20.0, 20.0],
-        [255, 255, 255, 255],
-        mix(c.surface, c.text, 0.18),
-        10.0,
-        3.0,
-    );
+    out.styled(UiShape {
+        rect: [tx - 10.0, y - 8.0, 20.0, 20.0],
+        fill: [255, 255, 255, 255],
+        border: mix(c.surface, c.text, 0.2),
+        radii: [10.0; 4],
+        shadows: tokens::elevation(tokens::Elevation::Raised, c.dark),
+        ..UiShape::default()
+    });
     out.text_aligned(
         [r[0] + r[2] - value_w + 6.0, r[1], value_w - 6.0, r[3]],
         &s.display(&json!(shown_value)),

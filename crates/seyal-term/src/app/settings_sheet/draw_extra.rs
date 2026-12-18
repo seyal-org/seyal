@@ -7,7 +7,8 @@ use super::measure::{tw, wrap};
 use super::model::{Ctl, Preview};
 use super::{Popup, SettingsSheet, Target};
 use crate::app::appearance::{PaneSignals, Status, palette_sample};
-use crate::app::gpu::UiRect;
+use crate::app::gpu::{UiRect, UiShadow, UiShape};
+use crate::app::tokens;
 
 pub(super) fn draw_signal_preview(out: &mut Out, rect: UiRect, value: &Value) {
     let c = out.c;
@@ -140,18 +141,35 @@ pub(super) fn section_tile(out: &mut Out, rect: UiRect, id: &str) {
         _ => ([0x97, 0xa2, 0xb6, 255], [0x5d, 0x6a, 0x80, 255]),
     };
     let [x, y, w, _] = rect;
-    // One flat mix of the tile's colour pair: the tile stays one crisp shape.
-    out.shape(rect, mix(a, b, 0.35), [0; 4], 7.0, 0.0);
+    // The design system's tile: a two-stop gradient of the colour pair with a top gloss.
+    out.styled(UiShape {
+        rect,
+        fill: a,
+        fill_end: Some(b),
+        highlight: [255, 255, 255, 64],
+        radii: [7.0; 4],
+        shadows: [
+            UiShadow {
+                color: [0, 0, 0, 38],
+                offset: [0.0, 1.0],
+                blur: 1.0,
+                spread: 0.0,
+            },
+            UiShadow::default(),
+        ],
+        ..UiShape::default()
+    });
     let ink = [255, 255, 255, 255];
     let u = w / 24.0;
+    // Straight bars snap to whole device pixels so none is split across a pixel row.
     let bar = |out: &mut Out, bx: f32, by: f32, bw: f32, bh: f32| {
-        out.shape(
-            [x + bx * u, y + by * u, bw * u, bh * u],
-            ink,
-            [0; 4],
-            bh * u * 0.5,
-            0.0,
-        );
+        out.styled(UiShape {
+            rect: [x + bx * u, y + by * u, bw * u, bh * u],
+            fill: ink,
+            radii: [bh * u * 0.5; 4],
+            snap: true,
+            ..UiShape::default()
+        });
     };
     match id {
         "general" => {
@@ -775,7 +793,7 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
             let left = (anchor[0] + anchor[2] - width)
                 .clamp(panel[0] + 8.0, panel[0] + panel[2] - width - 8.0);
             let box_ = [left, top, width, height];
-            out.shape(box_, c.surface, mix(c.surface, c.text, 0.12), 12.0, 22.0);
+            out.shape(box_, c.surface, c.border, 14.0, 22.0);
             if searchable {
                 let field = [box_[0] + 8.0, box_[1] + 8.0, width - 16.0, 30.0];
                 out.shape(field, mix(c.surface, c.text, 0.07), c.accent, 8.0, 0.0);
@@ -817,12 +835,12 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
                 ];
                 let on = n == *highlight;
                 if on {
-                    out.shape(r, c.selection, [0; 4], 8.0, 0.0);
+                    out.styled(tokens::menu_lens_shape(r, 9.0, c.accent));
                 }
                 out.text(
                     [r[0] + 10.0, r[1], r[2] - 16.0, r[3]],
                     label,
-                    c.text,
+                    if on { tokens::ON_LENS } else { c.text },
                     13.0,
                     on,
                 );
@@ -883,7 +901,7 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
                 ];
                 let on = n == *highlight;
                 if on {
-                    out.shape(r, c.selection, [0; 4], 8.0, 0.0);
+                    out.styled(tokens::menu_lens_shape(r, 9.0, c.accent));
                 }
                 let label = if *is_dir {
                     format!("{name}/")
@@ -893,7 +911,7 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
                 out.text(
                     [r[0] + 10.0, r[1], r[2] - 16.0, r[3]],
                     &label,
-                    c.text,
+                    if on { tokens::ON_LENS } else { c.text },
                     13.0,
                     *is_dir,
                 );

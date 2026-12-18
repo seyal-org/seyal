@@ -204,8 +204,8 @@ const CHANNEL: &[(&str, &str)] = &[
     ("outer", "Outer terminal"),
     ("off", "Off"),
 ];
+/// `workspaces` is the older name of `tabs` and is not offered; a file that still says it keeps working.
 const SIDEBAR_MODE: &[(&str, &str)] = &[
-    ("workspaces", "Tabs only (older name)"),
     ("tabs", "Tabs only"),
     ("panes", "Tabs and panes"),
 ];
@@ -877,7 +877,9 @@ mod tests {
         for d in DEFS {
             if let Kind::Choice(c) = d.kind {
                 let o = options_for(d, meta(d.key));
-                assert_eq!(o.len(), c.len(), "{}", d.key);
+                // `ui.sidebar_mode` still accepts its older name `workspaces` but does not offer it.
+                let legacy = usize::from(d.key == "ui.sidebar_mode");
+                assert_eq!(o.len() + legacy, c.len(), "{}", d.key);
             }
         }
     }

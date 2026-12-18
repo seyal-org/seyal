@@ -14,6 +14,7 @@ use super::rows::{MIN_ROW, PAD_X, RowLayout, consent_box, draw_toggle, grey_butt
 use super::{SettingsSheet, Target};
 use crate::app::appearance::ChromeColors;
 use crate::app::gpu::{UiColor, UiRect, UiScene, UiShape, UiText};
+use crate::app::tokens;
 
 pub(super) use super::rows::CTL_H;
 
@@ -85,6 +86,11 @@ pub(super) struct Built {
     pub visible: usize,
     #[cfg(test)]
     pub total: usize,
+}
+
+/// The corner radius of a shape drawn with one radius on every corner.
+fn radius_of(radii: [f32; 4]) -> f32 {
+    radii[0]
 }
 
 fn contains(r: UiRect, p: [f32; 2]) -> bool {
@@ -201,11 +207,84 @@ impl Out<'_> {
         radius: f32,
         shadow: f32,
     ) {
+        self.styled(UiShape {
+            rect,
+            fill,
+            border,
+            radii: [radius; 4],
+            shadows: crate::app::popover::floating(shadow, fill),
+            ..Default::default()
+        });
+    }
+
+    /// A round-capped icon stroke from `a` to `b`, drawn as one instance. Strokes sit in the
+    /// fixed chrome, so one cut by the scroll area is simply not drawn.
+    pub(super) fn stroke(&mut self, a: [f32; 2], b: [f32; 2], width: f32, color: UiColor) {
+        let shape = UiShape::stroke(a, b, width, self.faded(color));
+        if self.outside(shape.rect) || self.clipped(shape.rect) {
+            return;
+        }
+        if let Some(scene) = self.scene.as_deref_mut() {
+            scene.shape(shape);
+        }
+    }
+
+    /// A chevron of two strokes: its tip at `tip`, opening toward `dir` (-1 left, 1 right,
+    /// 2 up, -2 down), `size` points tall.
+    pub(super) fn chevron(
+        &mut self,
+        tip: [f32; 2],
+        dir: i8,
+        size: f32,
+        width: f32,
+        color: UiColor,
+    ) {
+        let h = size * 0.5;
+        let (p, q) = match dir {
+            -1 => ([tip[0] + h, tip[1] - size], [tip[0] + h, tip[1] + size]),
+            1 => ([tip[0] - h, tip[1] - size], [tip[0] - h, tip[1] + size]),
+            2 => ([tip[0] - size, tip[1] + h], [tip[0] + size, tip[1] + h]),
+            _ => ([tip[0] - size, tip[1] - h], [tip[0] + size, tip[1] - h]),
+        };
+        self.stroke(p, tip, width, color);
+        self.stroke(q, tip, width, color);
+    }
+
+    /// A raised capsule (the selection lens, a segment, a button): the design system's tier-2
+    /// fill, inner highlight and shadows for the current finish.
+    pub(super) fn raised(&mut self, rect: UiRect, radius: f32) {
+        self.styled(tokens::raised_shape(rect, radius, self.c.dark));
+    }
+
+    /// A card: the tier-1 shadow and a hairline ring in the finish's line colour.
+    pub(super) fn card(&mut self, rect: UiRect, fill: UiColor, radius: f32) {
+        self.styled(UiShape {
+            rect,
+            fill,
+            border: self.c.border,
+            radii: [radius; 4],
+            shadows: tokens::elevation(tokens::Elevation::Card, self.c.dark),
+            ..Default::default()
+        });
+    }
+
+    /// Any shape, faded with the page and cut at the scroll area's edge. A cut shape keeps its
+    /// fill and border but drops its shadows and highlight, which would show a seam.
+    pub(super) fn styled(&mut self, mut s: UiShape) {
+        let rect = s.rect;
         if self.outside(rect) {
             return;
         }
-        let radius = radius.min(rect[2].min(rect[3]) * 0.5);
-        let (fill, border) = (self.faded(fill), self.faded(border));
+        let radius = rect[2].min(rect[3]) * 0.5;
+        s.radii = s.radii.map(|r| r.min(radius));
+        s.fill = self.faded(s.fill);
+        s.border = self.faded(s.border);
+        s.fill_end = s.fill_end.map(|c| self.faded(c));
+        s.highlight = self.faded(s.highlight);
+        for sh in &mut s.shadows {
+            sh.color = self.faded(sh.color);
+        }
+        let (fill, border, radii) = (s.fill, s.border, s.radii);
         let Some(scene) = self.scene.as_deref_mut() else {
             return;
         };
@@ -215,14 +294,7 @@ impl Out<'_> {
         let cut_top = self.clip.is_some_and(|[t, _]| rect[1] < t);
         let cut_bottom = self.clip.is_some_and(|[_, b]| rect[1] + rect[3] > b);
         let Some([t, b]) = self.clip.filter(|_| cut_top || cut_bottom) else {
-            scene.shape(UiShape {
-                rect,
-                fill,
-                border,
-                radii: [radius; 4],
-                shadows: crate::app::popover::floating(shadow, fill),
-                ..Default::default()
-            });
+            scene.shape(s);
             return;
         };
         // Cut at the area's edge. A square cut edge has no corner radius and no border line, so
@@ -231,7 +303,7 @@ impl Out<'_> {
         let top = rect[1].max(t);
         let bottom = (rect[1] + rect[3]).min(b);
         let cut = [rect[0], top, rect[2], bottom - top];
-        let corner = |cut_edge: bool| if cut_edge { 0.0 } else { radius };
+        let corner = |cut_edge: bool| if cut_edge { 0.0 } else { radius_of(radii) };
         let radii = [
             corner(cut_top),
             corner(cut_top),
@@ -529,7 +601,7 @@ pub(super) fn build(sheet: &SettingsSheet, env: &Env, scene: Option<&mut UiScene
 }
 
 const TITLE_H: f32 = 38.0;
-const CARD_R: f32 = 16.0;
+const CARD_R: f32 = 14.0;
 
 /// Height of an item of a card that is not a settings row: a title, a line of help and a button.
 fn plain_height(help: &str, width: f32) -> f32 {
@@ -663,12 +735,11 @@ pub(super) fn build_with(
     // A magnifier drawn from two shapes: a ring and a handle.
     let glass = [search[0] + 11.0, search[1] + 9.0, 11.0, 11.0];
     out.shape(glass, [0; 4], c.muted, 5.5, 0.0);
-    out.shape(
-        [glass[0] + 9.0, glass[1] + 10.0, 5.0, 2.0],
+    out.stroke(
+        [glass[0] + 9.0, glass[1] + 9.0],
+        [glass[0] + 13.5, glass[1] + 13.5],
+        1.6,
         c.muted,
-        [0; 4],
-        1.0,
-        0.0,
     );
     let placeholder = sheet.query.is_empty();
     out.text(
@@ -710,13 +781,13 @@ pub(super) fn build_with(
             }
             None => y_now,
         };
-        out.shape([8.0, y, nav_w - 16.0, 36.0], c.selection, [0; 4], 10.0, 0.0);
+        out.raised([8.0, y, nav_w - 16.0, 36.0], tokens::RADIUS_LENS);
     }
     for (i, sec) in sections.iter().enumerate() {
         let r = [8.0, ys[i], nav_w - 16.0, 36.0];
         let selected = !searching && i == sheet.section;
         if !selected && out.hovered(r) && base {
-            out.shape(r, mix(c.sidebar, c.text, 0.05), [0; 4], 10.0, 0.0);
+            out.shape(r, tokens::hover(c.dark), [0; 4], tokens::RADIUS_LENS, 0.0);
         }
         super::draw_extra::section_tile(&mut out, [r[0] + 8.0, r[1] + 6.0, 24.0, 24.0], &sec.id);
         if !narrow {
@@ -745,7 +816,7 @@ pub(super) fn build_with(
     let cx0 = cx0.min(vw - col_w - 12.0).max(nav_w + 12.0);
     let cx1 = cx0 + col_w;
     let capsule = [cx0, 16.0, 78.0, 32.0];
-    out.shape(capsule, c.surface, [0; 4], 16.0, 6.0);
+    out.raised(capsule, 16.0);
     out.shape(
         [capsule[0] + 38.0, capsule[1] + 8.0, 1.0, 16.0],
         mix(c.surface, c.text, 0.12),
@@ -758,38 +829,45 @@ pub(super) fn build_with(
     for (r, glyph, target, label, enabled) in [
         (
             [capsule[0], capsule[1], 38.0, 32.0],
-            "‹",
+            -1,
             Target::Back,
             "Back",
             can_back,
         ),
         (
             [capsule[0] + 39.0, capsule[1], 39.0, 32.0],
-            "›",
+            1,
             Target::Forward,
             "Forward",
             can_fwd,
         ),
     ] {
-        out.text_aligned(
-            r,
-            glyph,
-            if enabled {
-                c.text
-            } else {
-                mix(c.surface, c.text, 0.3)
-            },
-            20.0,
-            false,
-            1,
-        );
+        let ink = if enabled {
+            c.text
+        } else {
+            mix(c.surface, c.text, 0.3)
+        };
+        let tip = [r[0] + r[2] * 0.5 - glyph as f32 * 2.0, r[1] + r[3] * 0.5];
+        out.chevron(tip, glyph, 4.5, 1.8, ink);
         if enabled {
             out.hit(r, target, label, HitKind::Button, "", None, base);
         }
     }
     let close = [cx1 - 32.0, 16.0, 32.0, 32.0];
-    out.shape(close, c.surface, [0; 4], 16.0, 6.0);
-    out.text_aligned(close, "×", c.text, 20.0, false, 1);
+    out.raised(close, 16.0);
+    let mid = [close[0] + 16.0, close[1] + 16.0];
+    out.stroke(
+        [mid[0] - 4.5, mid[1] - 4.5],
+        [mid[0] + 4.5, mid[1] + 4.5],
+        1.8,
+        c.text,
+    );
+    out.stroke(
+        [mid[0] - 4.5, mid[1] + 4.5],
+        [mid[0] + 4.5, mid[1] - 4.5],
+        1.8,
+        c.text,
+    );
     out.hit(
         close,
         Target::Close,
@@ -916,7 +994,7 @@ pub(super) fn build_with(
             if j > i + 1 {
                 let y0 = y_of(i + 1);
                 let h: f32 = heights[i + 1..j].iter().sum();
-                out.shape([cx0, y0, col_w, h], c.surface, [0; 4], CARD_R, 0.0);
+                out.card([cx0, y0, col_w, h], c.surface, CARD_R);
             }
             i = j;
         } else {

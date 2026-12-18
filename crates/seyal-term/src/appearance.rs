@@ -281,11 +281,6 @@ impl Appearance {
             (true, _, true) => AURORA,
         };
         let accent = self.accent.unwrap_or(palette.accent);
-        let selection = if self.accent.is_some() {
-            tint(palette.sidebar, accent, if dark { 28 } else { 13 })
-        } else {
-            palette.selection
-        };
         ChromeColors {
             dark,
             canvas: palette.canvas,
@@ -297,7 +292,6 @@ impl Appearance {
             sidebar: palette.sidebar,
             sidebar_text: palette.sidebar_text,
             sidebar_muted: palette.sidebar_muted,
-            selection,
             accent,
             danger: self.statuses[3],
             pane_header: palette.pane_header,
@@ -320,7 +314,6 @@ pub(super) struct ChromeColors {
     pub sidebar: UiColor,
     pub sidebar_text: UiColor,
     pub sidebar_muted: UiColor,
-    pub selection: UiColor,
     pub accent: UiColor,
     pub danger: UiColor,
     pub pane_header: UiColor,
@@ -412,7 +405,6 @@ struct Palette {
     sidebar: UiColor,
     sidebar_text: UiColor,
     sidebar_muted: UiColor,
-    selection: UiColor,
     accent: UiColor,
     pane_header: UiColor,
 }
@@ -428,7 +420,6 @@ const LIGHT: Palette = Palette {
     sidebar: color(0xf1f1f4),
     sidebar_text: color(0x1c1c1f),
     sidebar_muted: color(0x5e5e66),
-    selection: color(0xffffff),
     accent: color(0x2f6bff),
     pane_header: color(0xffffff),
 };
@@ -444,7 +435,6 @@ const GRAPHITE: Palette = Palette {
     sidebar: color(0x17181b),
     sidebar_text: color(0xececf0),
     sidebar_muted: color(0x9a9ba3),
-    selection: color(0x303136),
     accent: color(0x4b82ff),
     pane_header: color(0x1d1e22),
 };
@@ -459,7 +449,6 @@ const SAND: Palette = Palette {
     sidebar: color(0xefeae1),
     sidebar_text: color(0x4f463c),
     sidebar_muted: color(0x716454),
-    selection: color(0xe7dac5),
     accent: color(0xa85923),
     pane_header: color(0xfffcf6),
 };
@@ -474,7 +463,6 @@ const AURORA: Palette = Palette {
     sidebar: color(0x1e2b3a),
     sidebar_text: color(0xd9e4ee),
     sidebar_muted: color(0xa4b5c7),
-    selection: color(0x2c474c),
     accent: color(0x68d1bf),
     pane_header: color(0x192535),
 };
@@ -601,7 +589,6 @@ mod tests {
         assert!(!colors.dark);
         assert_eq!(colors.surface, color(0xfffcf6));
         assert_eq!(colors.accent, color(0xab1234));
-        assert_ne!(colors.selection, SAND.selection);
         assert_eq!(colors.sidebar_text, SAND.sidebar_text);
         assert_eq!(colors.sidebar_muted, SAND.sidebar_muted);
         assert_eq!(colors.workspace_color(5), color(0x223344));
