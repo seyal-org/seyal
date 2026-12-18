@@ -6,6 +6,11 @@ pub(super) const NEEDS_PULSE: Duration = Duration::from_millis(3750);
 /// How far below its place a tab's cards start when the tab is switched to, in points.
 const TAB_SWAP_RISE: f32 = 5.0;
 
+/// The empty state of a workspace with no tabs.
+const EMPTY_TITLE: &str = "No tabs in this workspace";
+const EMPTY_DETAIL: &str = "Open a terminal to start working here.";
+const EMPTY_BUTTON: &str = "New Tab";
+
 impl App {
     /// How far a pane's header controls have faded in (0 hidden, 1 shown): `wanted` is whether
     /// they should show now, and a change of mind restarts the 160 ms fade from the other end.
@@ -75,10 +80,28 @@ impl App {
             || self.toast_fading(Instant::now())
             || self.focus_ring_moving(Instant::now())
             || self.sidebar_lens_moving(Instant::now())
-            || self
-                .ws_slide
-                .is_some_and(|(at, _)| at.elapsed() < motion::SWAP)
+            || self.ws_sliding(Instant::now())
             || self.settings_animating()
+    }
+    /// The terminal area while the active workspace has no tabs, where its empty state stands.
+    pub(super) fn empty_workspace_rect(&self) -> Option<Rect> {
+        (self.views.is_empty() && !self.workspace.is_empty()).then(|| self.geometry().workspace)
+    }
+    /// The empty state's "New Tab" button: the same `tab.create` as the + control.
+    pub(super) fn empty_workspace_button(&self) -> Option<Rect> {
+        self.empty_workspace_rect()
+            .map(|rect| kit::empty_state_button(rect, EMPTY_DETAIL, EMPTY_BUTTON))
+    }
+    /// True while the tab strip slides after a workspace switch. The slide is built into the
+    /// scene from the clock, so every frame it runs needs a scene rebuild.
+    pub(super) fn ws_sliding(&self, now: Instant) -> bool {
+        self.ws_slide
+            .is_some_and(|(at, _)| now.saturating_duration_since(at) < motion::SWAP)
+    }
+    /// True from a workspace switch until the frame that draws the slide at rest: the scene
+    /// must be rebuilt for each frame of the slide and once more when it ends.
+    pub(super) fn ws_slide_pending(&self) -> bool {
+        self.ws_slide.is_some()
     }
     /// True while a tab's cards are entering after a tab or workspace switch.
     pub(super) fn entering_tab(&self) -> bool {
@@ -723,6 +746,17 @@ impl App {
             let start = chrome.len();
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
             fade_with_width(&mut chrome, start, rect, panel_full[1]);
+        }
+        if let Some(rect) = self.empty_workspace_rect() {
+            kit::empty_state(
+                &mut chrome,
+                rect,
+                process_tile::TileKind::Process(None),
+                EMPTY_TITLE,
+                EMPTY_DETAIL,
+                Some((EMPTY_BUTTON, kit::ButtonKind::Secondary)),
+                colors,
+            );
         }
         agent_ui::draw_cards(
             &mut chrome,

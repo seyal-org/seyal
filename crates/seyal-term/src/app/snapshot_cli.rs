@@ -71,6 +71,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
     let mut events = app.rt.events();
     let mut events_after = 0u64;
     let mut clock_at: Option<Duration> = None;
+    let mut created_workspace: Option<String> = None;
     // Screenshots must not depend on the machine's terminal config or appearance.
     app.call("theme.apply", json!({"name":"dark"}));
     app.call(
@@ -670,6 +671,11 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             if params["workspace"] == "active" {
                 params["workspace"] = json!(app.workspace);
             }
+            // Likewise "created" names the workspace the last bare `workspace.create` made.
+            if params["workspace"] == "created" {
+                params["workspace"] =
+                    json!(created_workspace.clone().ok_or("no created workspace")?);
+            }
             if params["tab"] == "active" {
                 let workspace = active_workspace(&app.last_layout);
                 let index = workspace
@@ -692,6 +698,13 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 && params.get("argv").is_none()
             {
                 params["argv"] = json!(["/bin/sh", "-i"]);
+            }
+            if action == "workspace.create" && step["bare"].as_bool() == Some(true) {
+                // As the CLI makes one: no first tab, so the workspace is empty.
+                let made = app.call(action, params.clone());
+                created_workspace = made["workspace"].as_str().map(str::to_owned);
+                app.refresh_layout();
+                continue;
             }
             app.action(action, params.clone());
             if matches!(action, "agent.start" | "agent.report") {

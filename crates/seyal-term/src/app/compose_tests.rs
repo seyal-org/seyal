@@ -609,3 +609,67 @@ fn header_controls_fade_over_160_ms_and_a_settled_pane_asks_for_no_frames() {
     assert_eq!(app.controls_reveal("q", false), 0.0);
     assert!(!app.active_transition());
 }
+
+#[test]
+fn a_workspace_slide_asks_for_frames_and_one_rebuild_after_it_ends_then_none() {
+    let (mut app, _) = app_with_real_tabs(1);
+    (app.animations, app.reduced_motion) = (true, false);
+    (app.os_reduced_motion, app.os_high_contrast) = (false, false);
+    app.ws_slide = None;
+    assert!(!app.active_transition() && !app.ws_slide_pending(), "idle");
+
+    let started = Instant::now();
+    app.ws_slide = Some((started, 1.0));
+    assert!(app.ws_sliding(started + motion::SWAP / 2));
+    assert!(app.active_transition() && app.ws_slide_pending());
+    // Past its span the slide is no longer running, but the scene still shows it part way
+    // until one more rebuild draws it at rest: that rebuild must be asked for.
+    assert!(!app.ws_sliding(started + motion::SWAP));
+    app.ws_slide = Some((Instant::now() - motion::SWAP * 2, 1.0));
+    assert!(!app.active_transition());
+    assert!(app.ws_slide_pending(), "the closing rebuild is still owed");
+
+    // Reduced motion snaps: no slide is ever started.
+    app.reduced_motion = true;
+    app.ws_slide = None;
+    app.call("workspace.create", json!({"name":"Other"}));
+    app.refresh_layout();
+    assert!(!app.ws_slide_pending());
+}
+
+#[test]
+fn a_workspace_without_tabs_shows_an_empty_state_whose_button_makes_a_tab() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (1220, 1200);
+    app.scale = 2.0;
+    assert!(
+        app.empty_workspace_rect().is_none(),
+        "a workspace with tabs"
+    );
+    let created = app.call("workspace.create", json!({"name":"Bare"}));
+    let id = created["workspace"].as_str().unwrap().to_owned();
+    app.call("workspace.activate", json!({"workspace":id}));
+    app.refresh_layout();
+    let rect = app.empty_workspace_rect().expect("empty state shows");
+    let button = app.empty_workspace_button().expect("button");
+    assert!(contains(rect, [button[0], button[1]]));
+    assert!(contains(
+        rect,
+        [button[0] + button[2], button[1] + button[3]]
+    ));
+
+    // A click elsewhere in the area does nothing; on the button it runs tab.create.
+    app.move_pointer((
+        f64::from(rect[0] + 4.0) * 2.0,
+        f64::from(rect[1] + 4.0) * 2.0,
+    ));
+    assert!(!app.activate_toolbar_at_pointer());
+    app.move_pointer((
+        f64::from(button[0] + button[2] * 0.5) * 2.0,
+        f64::from(button[1] + button[3] * 0.5) * 2.0,
+    ));
+    assert!(app.activate_toolbar_at_pointer());
+    app.refresh_layout();
+    assert!(app.empty_workspace_rect().is_none());
+    assert_eq!(active_workspace_tabs(&app.last_layout).len(), 1);
+}

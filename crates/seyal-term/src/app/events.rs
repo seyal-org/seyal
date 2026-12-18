@@ -745,7 +745,10 @@ impl ApplicationHandler<UserEvent> for App {
                 self.toast_was_animating = true;
                 self.force_dirty = true;
             }
-            if self.focus_ring_moving(Instant::now()) || self.sidebar_lens_moving(Instant::now()) {
+            if self.focus_ring_moving(Instant::now())
+                || self.sidebar_lens_moving(Instant::now())
+                || self.ws_slide_pending()
+            {
                 // The ring is drawn on the CPU-built layer: rebuild it for this frame.
                 self.force_dirty = true;
             }
@@ -759,6 +762,7 @@ impl ApplicationHandler<UserEvent> for App {
                 || self.popover_transition.is_some()
                 || !self.focus_ring_settled
                 || !self.sidebar_lens_settled
+                || self.ws_slide_pending()
                 || std::mem::take(&mut self.toast_was_animating)
             {
                 self.force_dirty = true;
