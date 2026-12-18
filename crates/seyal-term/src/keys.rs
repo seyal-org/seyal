@@ -230,6 +230,53 @@ pub(crate) fn default_chord(mac: bool, action: &str, dir: Option<&str>) -> Optio
         .map(|(_, _, mods, key)| (*mods, *key))
 }
 
+/// The default chord that runs `wanted`, found by asking [`command`] itself, so the table above
+/// stays the only source. Fewest modifiers first.
+pub(crate) fn chord_of_command(mac: bool, wanted: Command) -> Option<(Mods, Key)> {
+    let named = [Key::PageUp, Key::PageDown, Key::Up, Key::Down];
+    let keys: Vec<Key> = ('a'..='z')
+        .chain('0'..='9')
+        .chain(['=', '-', '[', ']', '\\'])
+        .map(Key::Char)
+        .chain(named)
+        .collect();
+    let mut best: Option<(usize, Mods, Key)> = None;
+    for bits in 0u8..16 {
+        let mods = Mods {
+            ctrl: bits & 1 != 0,
+            alt: bits & 2 != 0,
+            shift: bits & 4 != 0,
+            logo: bits & 8 != 0,
+        };
+        let weight = bits.count_ones() as usize;
+        if best.is_some_and(|(w, _, _)| w <= weight) {
+            continue;
+        }
+        if let Some(key) = keys
+            .iter()
+            .find(|key| command(mac, mods, **key) == Some(wanted))
+        {
+            best = Some((weight, mods, *key));
+        }
+    }
+    best.map(|(_, mods, key)| (mods, key))
+}
+
+/// The registry action and its fixed parameters that a default-key command stands for, so a
+/// chord the person bound to that action can replace the default one in a hint.
+pub(crate) fn command_equivalent(
+    command: Command,
+) -> Option<(&'static str, Option<(&'static str, &'static str)>)> {
+    use Command::*;
+    match command {
+        ToggleSidebar => Some(("panel.toggle", Some(("panel", "sidebar")))),
+        ToggleChanges => Some(("panel.toggle", Some(("panel", "changes")))),
+        ToggleFiles => Some(("panel.toggle", Some(("panel", "files")))),
+        Activity => Some(("panel.toggle", Some(("panel", "activity")))),
+        other => command_action(other),
+    }
+}
+
 /// Every default chord with its action, fewest modifiers first.
 fn default_table(mac: bool) -> Vec<(&'static str, Option<&'static str>, Mods, Key)> {
     let named = [Key::PageUp, Key::PageDown, Key::Up, Key::Down, Key::F11];
@@ -469,5 +516,38 @@ mod tests {
             ["\u{2318}", "="]
         );
         assert!(labels(true, "pane.zoom_toggle", None).is_none());
+    }
+
+    #[test]
+    fn a_command_finds_its_default_chord_with_fewest_modifiers() {
+        let cmd = Mods {
+            ctrl: false,
+            alt: false,
+            shift: false,
+            logo: true,
+        };
+        assert_eq!(
+            chord_of_command(true, Command::TabAt(3)),
+            Some((cmd, Key::Char('3')))
+        );
+        let alt_cmd = Mods { alt: true, ..cmd };
+        assert_eq!(
+            chord_of_command(true, Command::WorkspaceSlot(2)),
+            Some((alt_cmd, Key::Char('2')))
+        );
+        assert_eq!(
+            chord_of_command(true, Command::CompactSidebar),
+            Some((cmd, Key::Char('\\')))
+        );
+        let ctrl_shift = Mods {
+            ctrl: true,
+            alt: false,
+            shift: true,
+            logo: false,
+        };
+        assert_eq!(
+            chord_of_command(false, Command::NewTab),
+            Some((ctrl_shift, Key::Char('t')))
+        );
     }
 }

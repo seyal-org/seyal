@@ -508,6 +508,22 @@ impl ApplicationHandler<UserEvent> for App {
         if let (Some(adapter), Some(window)) = (&mut self.accessibility, &self.window) {
             adapter.process_event(window, &e);
         }
+        // Any other input ends the shortcut hints, tooltips and the tab card.
+        match &e {
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed
+                    && !hints::is_modifier_key(&event.logical_key) =>
+            {
+                self.dismiss_hints();
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            }
+            | WindowEvent::MouseWheel { .. }
+            | WindowEvent::Focused(false) => self.dismiss_hints(),
+            _ => {}
+        }
         match e {
             WindowEvent::CloseRequested => self.window_close_requested(el),
             WindowEvent::Resized(z) => self.resize(z, self.scale),
@@ -522,6 +538,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::ModifiersChanged(m) => {
                 self.modifiers = m.state();
+                self.hints_modifiers_changed();
                 self.update_hover_link();
                 if self.force_dirty {
                     self.sync();
@@ -614,6 +631,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::Focused(focused) => {
                 self.window_focused = focused;
+                self.hints_modifiers_changed();
                 if focused {
                     self.panels.seen_pane = None;
                     self.mark_focused_seen();
@@ -699,6 +717,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.open_attention_if_allowed();
         self.toast_tick(Instant::now());
+        let hints_due = self.hints_tick(Instant::now());
         self.settings_poll();
         let active = self.active_transition();
         let settings_frame = self.settings_frame_due();
@@ -796,6 +815,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.fade_due = self.notices.next_fade(self.toast_mode, now);
             let next = self.fade_due.map_or(next, |fade| next.min(fade));
             let next = self.poll_drop_hover().map_or(next, |wake| next.min(wake));
+            let next = hints_due.map_or(next, |due| next.min(due));
             let next = self.toast_wake(now).map_or(next, |wake| next.min(wake));
             let next = self
                 .pending_key_sequence

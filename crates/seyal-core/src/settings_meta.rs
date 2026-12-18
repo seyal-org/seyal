@@ -243,6 +243,8 @@ const META: &[Meta] = &[
     m("ui.sidebar_padding", "interface", "Sidebar", "Sidebar padding", "Space at the sides of the sidebar rows.").u("pt"),
     m("ui.sidebar_spacing", "interface", "Sidebar", "Sidebar row spacing", "Space between sidebar rows.").u("pt"),
     m("ui.right_panel", "interface", "Sidebar", "Right panel", "Changed files and diff, the folder, or agent and background activity. Closed until you open it; Auto shows it while the pane has an agent or its repository has changes."),
+    m("ui.agents_height", "interface", "Sidebar", "Agents section height", "Height of the Agents & processes section under the tabs. Drag its divider to change it.").u("pt"),
+    m("ui.agents_collapsed", "interface", "Sidebar", "Fold Agents & processes", "Fold the Agents & processes section to its header."),
     // interface: Pane header
     m("ui.show_pane_header", "interface", "Pane header", "Show pane headers", "Show each pane's header and its controls."),
     m("ui.pane_header", "interface", "Pane header", "Pane header detail", "How much each pane header shows.").c(Control::Tiles),
@@ -268,6 +270,9 @@ const META: &[Meta] = &[
     m("ui.swipe", "interface", "Gestures and pointer", "Trackpad swipe", "What a horizontal swipe does.").o(&[("off", "Nothing"), ("sidebar", "Toggle sidebar"), ("tabs", "Switch tabs")]),
     m("ui.pinch_zoom", "interface", "Gestures and pointer", "Pinch to zoom text", "Pinch gestures change the terminal font size."),
     m("term.focus_follows_pointer", "interface", "Gestures and pointer", "Focus follows pointer", "Focus the pane under the pointer when it moves."),
+    m("ui.shortcut_hints", "interface", "Gestures and pointer", "Shortcut hints", "Hold the command key to show each shortcut on its tab, workspace or button."),
+    m("ui.shortcut_hints_delay_ms", "interface", "Gestures and pointer", "Hint delay", "How long to hold the command key before the hints show.").u("ms"),
+    m("ui.tab_hover_delay_ms", "interface", "Gestures and pointer", "Tab preview delay", "How long to rest on a tab before a card lists its panes.").u("ms"),
     // themes: Appearance
     m("ui.appearance", "themes", "Appearance", "Appearance", "Follow the system, or always use light or dark chrome. The terminal palette is chosen separately.").o(APPEARANCE),
     // themes: Light mode

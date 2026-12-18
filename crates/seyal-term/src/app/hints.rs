@@ -1,0 +1,506 @@
+//! Things that appear after a pause: the shortcut badges shown while the command key is held
+//! alone (`ui.shortcut_hints`), the tooltips on the title-bar buttons, and the card that lists a
+//! tab's panes (`hover_card.rs`). Each is a dwell: a target the person is on, the moment they
+//! got there, and a deadline. Nothing polls; the event loop wakes at the next deadline, and with
+//! no target pending an idle window draws no frames. Any other input, a click or leaving the
+//! window ends them. They appear without animation, so reduced motion changes nothing.
+
+use super::chrome::{Tool, Toolbar};
+use super::keys::Command;
+use super::scene::{TITLE_HEIGHT, contains};
+use super::*;
+use winit::keyboard::ModifiersState;
+
+/// How long the pointer rests on a title-bar button before its tooltip shows.
+pub(super) const TOOLTIP_DELAY: Duration = Duration::from_millis(450);
+pub(super) const DEFAULT_HINT_DELAY_MS: u64 = 450;
+pub(super) const DEFAULT_CARD_DELAY_MS: u64 = 600;
+
+/// A target being waited on.
+pub(super) struct Dwell<T> {
+    target: Option<T>,
+    since: Option<Instant>,
+    shown: bool,
+    /// Ended by input: it stays off until the target changes.
+    dismissed: bool,
+}
+
+impl<T> Default for Dwell<T> {
+    fn default() -> Self {
+        Self {
+            target: None,
+            since: None,
+            shown: false,
+            dismissed: false,
+        }
+    }
+}
+
+impl<T: PartialEq> Dwell<T> {
+    /// Moves to `target`. Returns true when something that was showing is gone.
+    pub(super) fn set(&mut self, target: Option<T>, now: Instant) -> bool {
+        if self.target == target {
+            return false;
+        }
+        let was = self.shown;
+        self.since = target.as_ref().map(|_| now);
+        self.target = target;
+        self.shown = false;
+        self.dismissed = false;
+        was
+    }
+
+    /// Ends what shows (or waits) until the target changes. Returns true if it was showing.
+    pub(super) fn dismiss(&mut self) -> bool {
+        let was = self.shown;
+        self.shown = false;
+        self.dismissed = true;
+        was
+    }
+
+    /// Starts showing once `delay` has passed. Returns true at that moment.
+    pub(super) fn tick(&mut self, delay: Duration, now: Instant) -> bool {
+        match self.deadline(delay) {
+            Some(due) if due <= now => {
+                self.shown = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// When it is due to show, if it is waiting.
+    pub(super) fn deadline(&self, delay: Duration) -> Option<Instant> {
+        if self.shown || self.dismissed || self.target.is_none() {
+            return None;
+        }
+        self.since.map(|since| since + delay)
+    }
+
+    pub(super) fn shown(&self) -> Option<&T> {
+        self.target.as_ref().filter(|_| self.shown)
+    }
+}
+
+pub(super) struct Hints {
+    /// The command key is held alone.
+    pub hold: Dwell<()>,
+    pub tip: Dwell<Tool>,
+    /// The tab (by id) the pointer rests on.
+    pub card: Dwell<String>,
+    /// `ui.shortcut_hints`.
+    pub enabled: bool,
+    pub hold_delay: Duration,
+    pub card_delay: Duration,
+}
+
+impl Default for Hints {
+    fn default() -> Self {
+        Self {
+            hold: Dwell::default(),
+            tip: Dwell::default(),
+            card: Dwell::default(),
+            enabled: true,
+            hold_delay: Duration::from_millis(DEFAULT_HINT_DELAY_MS),
+            card_delay: Duration::from_millis(DEFAULT_CARD_DELAY_MS),
+        }
+    }
+}
+
+/// Whether exactly the platform's command modifier is down: Command on macOS, Ctrl+Shift (the
+/// leader of the default keys) elsewhere.
+pub(super) fn leader_alone(state: ModifiersState) -> bool {
+    if cfg!(target_os = "macos") {
+        state.super_key() && !state.control_key() && !state.alt_key() && !state.shift_key()
+    } else {
+        state.control_key() && state.shift_key() && !state.alt_key() && !state.super_key()
+    }
+}
+
+/// The tooltip a title-bar button shows: its name, and the chords from the key table.
+fn tool_tip(app: &App, tool: &Tool) -> Option<(&'static str, Option<String>)> {
+    let chord = |command| app.command_chord(command);
+    let with = |label: &str, command| chord(command).map(|c| format!("{c} {label}"));
+    let join = |parts: Vec<Option<String>>| {
+        let parts: Vec<String> = parts.into_iter().flatten().collect();
+        (!parts.is_empty()).then(|| parts.join(", "))
+    };
+    Some(match tool {
+        Tool::Sidebar => (
+            "Sidebar",
+            join(vec![
+                with("compact", Command::CompactSidebar),
+                with("hide", Command::ToggleSidebar),
+            ]),
+        ),
+        Tool::Attention => ("Notifications", chord(Command::ToggleInbox)),
+        Tool::Panel => (
+            "Right panel",
+            join(vec![
+                with("changes", Command::ToggleChanges),
+                with("files", Command::ToggleFiles),
+            ]),
+        ),
+        Tool::NewTab => ("New tab", chord(Command::NewTab)),
+        Tool::Sessions => ("All tabs", None),
+        _ => return None,
+    })
+}
+
+impl App {
+    /// The shortcut for a default-key command as it is written for display: the chord the person
+    /// bound to the same action when there is one, else the default chord of the key table.
+    pub(super) fn command_chord(&self, command: Command) -> Option<String> {
+        let mac = kit::MAC;
+        if let Some((action, fixed)) = keys::command_equivalent(command)
+            && let Some(chord) = self
+                .user_bindings
+                .iter()
+                .filter(|binding| binding["source"] != "default" && binding["action"] == action)
+                .find(|binding| {
+                    fixed.is_none_or(|(key, value)| binding["params"][key] == value)
+                        && !binding["chord"].as_str().unwrap_or("").contains(' ')
+                })
+                .and_then(|binding| binding["chord"].as_str())
+        {
+            return Some(kit::format_chord(chord, mac));
+        }
+        let (mods, key) = keys::chord_of_command(mac, command)?;
+        Some(kit::format_chord(
+            &palette_rows::chord_string(mods, key),
+            mac,
+        ))
+    }
+
+    /// The command key went down or up (or another modifier changed).
+    pub(super) fn hints_modifiers_changed(&mut self) {
+        let hold = self.hints.enabled && self.window_focused && leader_alone(self.modifiers);
+        if self.hints.hold.set(hold.then_some(()), Instant::now()) {
+            self.force_dirty = true;
+        }
+    }
+
+    /// Any other input: a key, a click, a scroll or leaving the window ends every hint.
+    pub(super) fn dismiss_hints(&mut self) {
+        let mut shown = self.hints.hold.dismiss();
+        shown |= self.hints.tip.dismiss();
+        shown |= self.hints.card.dismiss();
+        if shown {
+            self.force_dirty = true;
+        }
+    }
+
+    /// What the pointer rests on, for the tooltip and the card.
+    fn dwell_targets(&self) -> (Option<Tool>, Option<String>) {
+        if self.overlay != Overlay::None
+            || self.pane_drag.is_some()
+            || self.resize_drag.is_some()
+            || self.sidebar_drag.is_some()
+            || self.right_drag.is_some()
+            || self.tab_drag.is_some()
+        {
+            return (None, None);
+        }
+        let point = self.logical_pointer();
+        let geometry = self.geometry();
+        if point[1] < TITLE_HEIGHT {
+            return match Toolbar::new(self, geometry.viewport[2]).hit(point) {
+                Some(Tool::Tab(id)) => (None, Some(id.clone())),
+                Some(tool) if tool_tip(self, tool).is_some() => (Some(tool.clone()), None),
+                _ => (None, None),
+            };
+        }
+        let tab = geometry
+            .left_panel
+            .filter(|rect| contains(*rect, point) && !self.panels.rail)
+            .and_then(|rect| {
+                let layout = self.panels.sidebar_view(rect);
+                let (_, index) = layout.rows.iter().find(|(row, _)| contains(*row, point))?;
+                match self.panels.navigator.get(*index)? {
+                    panels::NavigatorRow::Tab(tab) => Some(tab.id.clone()),
+                    panels::NavigatorRow::Pane(_) => None,
+                }
+            });
+        (None, tab)
+    }
+
+    /// The pointer moved: follow what it rests on.
+    pub(super) fn hints_pointer_moved(&mut self) {
+        let (tool, tab) = self.dwell_targets();
+        let now = Instant::now();
+        let mut gone = self.hints.tip.set(tool, now);
+        gone |= self.hints.card.set(tab, now);
+        if gone {
+            self.force_dirty = true;
+        }
+    }
+
+    /// Shows what is due and answers when the next one is.
+    pub(super) fn hints_tick(&mut self, now: Instant) -> Option<Instant> {
+        let (hold, card) = (self.hints.hold_delay, self.hints.card_delay);
+        let mut shown = self.hints.hold.tick(hold, now);
+        shown |= self.hints.tip.tick(TOOLTIP_DELAY, now);
+        shown |= self.hints.card.tick(card, now);
+        if shown {
+            self.force_dirty = true;
+        }
+        [
+            self.hints.hold.deadline(hold),
+            self.hints.tip.deadline(TOOLTIP_DELAY),
+            self.hints.card.deadline(card),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+    }
+
+    /// Reads `ui.shortcut_hints`, `ui.shortcut_hints_delay_ms` and `ui.tab_hover_delay_ms`.
+    pub(super) fn read_hint_settings(&mut self) {
+        let get =
+            |app: &Self, key: &str| app.call("settings.get", json!({"key": key}))["value"].clone();
+        self.hints.enabled = get(self, "ui.shortcut_hints").as_bool().unwrap_or(true);
+        self.hints.hold_delay = Duration::from_millis(
+            get(self, "ui.shortcut_hints_delay_ms")
+                .as_u64()
+                .unwrap_or(DEFAULT_HINT_DELAY_MS),
+        );
+        self.hints.card_delay = Duration::from_millis(
+            get(self, "ui.tab_hover_delay_ms")
+                .as_u64()
+                .unwrap_or(DEFAULT_CARD_DELAY_MS),
+        );
+        if !self.hints.enabled {
+            self.hints.hold.set(None, Instant::now());
+        }
+    }
+
+    /// The badges, tooltip and card that are showing, drawn over the window.
+    pub(super) fn draw_hints(
+        &self,
+        scene: &mut UiScene,
+        toolbar: &Toolbar,
+        geometry: &scene::Geometry,
+        colors: ChromeColors,
+    ) {
+        if self.overlay != Overlay::None {
+            return;
+        }
+        if self.hints.hold.shown().is_some() {
+            for (center, chord) in self.hint_badges(toolbar, geometry) {
+                kit::hint_badge(scene, center, &chord, geometry.viewport);
+            }
+        }
+        if let Some(tool) = self.hints.tip.shown()
+            && let Some(rect) = toolbar_rect(toolbar, tool)
+            && let Some((text, chord)) = tool_tip(self, tool)
+        {
+            kit::tooltip(
+                scene,
+                [rect[0], rect[1] + rect[3] + 6.0],
+                text,
+                chord.as_deref(),
+                geometry.viewport,
+            );
+        }
+        if let Some(tab) = self.hints.card.shown() {
+            hover_card::draw(self, scene, toolbar, geometry, tab, colors);
+        }
+    }
+
+    /// The 1-based position of a tab among the active workspace's tabs.
+    fn tab_ordinal(&self, id: &str) -> Option<u8> {
+        let at = active_workspace_tabs(&self.last_layout)
+            .iter()
+            .position(|tab| tab["id"] == id)?;
+        u8::try_from(at + 1).ok().filter(|n| *n <= 9)
+    }
+
+    /// Where each badge is centred and what it says.
+    fn hint_badges(
+        &self,
+        toolbar: &Toolbar,
+        geometry: &scene::Geometry,
+    ) -> Vec<([f32; 2], String)> {
+        let mut out = Vec::new();
+        let tab_chord = |id: &str| self.command_chord(Command::TabAt(self.tab_ordinal(id)?));
+        // Sidebar tab rows and rail items.
+        if let Some(rect) = geometry.left_panel {
+            let layout = self.panels.sidebar_view(rect);
+            for &([x, y, w, h], index) in &layout.rows {
+                let Some(panels::NavigatorRow::Tab(tab)) = self.panels.navigator.get(index) else {
+                    continue;
+                };
+                let Some(chord) = tab_chord(&tab.id) else {
+                    continue;
+                };
+                // The top right corner: the status chip sits in the middle of the row.
+                let width = (kit::text_width(&chord, 10.5) + 12.0).max(kit::HINT_BADGE_HEIGHT);
+                let _ = h;
+                let center = [x + w - 6.0 - width * 0.5, y + 7.0];
+                out.push((center, chord));
+            }
+        }
+        // Title-bar tabs.
+        for (rect, id) in toolbar.tab_slots() {
+            if let Some(chord) = tab_chord(&id) {
+                out.push(([rect[0] + rect[2] * 0.5, rect[1] + 2.0], chord));
+            }
+        }
+        // Buttons.
+        for (tool, command) in [
+            (Tool::Sidebar, Command::CompactSidebar),
+            (Tool::Panel, Command::ToggleChanges),
+            (Tool::Attention, Command::ToggleInbox),
+            (Tool::NewTab, Command::NewTab),
+        ] {
+            if let (Some(rect), Some(chord)) =
+                (toolbar_rect(toolbar, &tool), self.command_chord(command))
+            {
+                out.push(([rect[0] + rect[2] * 0.5, rect[1] + rect[3] - 2.0], chord));
+            }
+        }
+        // The workspace button: the workspace's quick slot.
+        if let (Some(rect), Some(slot)) = (toolbar.workspace_button(), self.active_quick_slot())
+            && let Some(chord) = self.command_chord(Command::WorkspaceSlot(slot))
+        {
+            out.push(([rect[0] + rect[2] - 14.0, rect[1] + rect[3] - 2.0], chord));
+        }
+        spread_apart(out, geometry.viewport)
+    }
+
+    /// The quick slot (1 to 9) of the active workspace.
+    pub(super) fn active_quick_slot(&self) -> Option<u8> {
+        let model = &self.last_layout["model"];
+        let active = model["active_workspace"].as_u64()? as usize;
+        let slot = model["workspaces"].get(active)?["quick_slot"].as_u64()?;
+        u8::try_from(slot).ok().filter(|n| (1..=9).contains(n))
+    }
+}
+
+/// Badges that would touch move left until they clear each other (the buttons at the right edge
+/// are closer together than their badges are wide).
+fn spread_apart(badges: Vec<([f32; 2], String)>, bounds: [f32; 4]) -> Vec<([f32; 2], String)> {
+    let mut placed: Vec<[f32; 4]> = Vec::new();
+    let mut out = Vec::new();
+    for (center, chord) in badges {
+        let w = (kit::text_width(&chord, 10.5) + 12.0).max(kit::HINT_BADGE_HEIGHT);
+        let h = kit::HINT_BADGE_HEIGHT;
+        let mut x = (center[0] - w * 0.5)
+            .min(bounds[0] + bounds[2] - w)
+            .max(bounds[0]);
+        let y = center[1] - h * 0.5;
+        for taken in &placed {
+            let apart = x + w + 6.0 <= taken[0]
+                || taken[0] + taken[2] + 6.0 <= x
+                || y + h <= taken[1]
+                || taken[1] + taken[3] <= y;
+            if !apart {
+                x = taken[0] - w - 6.0;
+            }
+        }
+        placed.push([x, y, w, h]);
+        out.push(([x + w * 0.5, center[1]], chord));
+    }
+    out
+}
+
+fn toolbar_rect(toolbar: &Toolbar, tool: &Tool) -> Option<[f32; 4]> {
+    toolbar.control_rect(tool)
+}
+
+/// Whether a key is only a modifier: holding the command key must not end its own hints.
+pub(super) fn is_modifier_key(key: &winit::keyboard::Key) -> bool {
+    use winit::keyboard::{Key, NamedKey};
+    matches!(
+        key,
+        Key::Named(
+            NamedKey::Super
+                | NamedKey::Meta
+                | NamedKey::Control
+                | NamedKey::Shift
+                | NamedKey::Alt
+                | NamedKey::AltGraph
+                | NamedKey::Hyper
+                | NamedKey::CapsLock
+                | NamedKey::Fn
+        )
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dwell_shows_after_its_delay_and_stays_off_once_dismissed() {
+        let mut dwell: Dwell<u8> = Dwell::default();
+        let t0 = Instant::now();
+        let delay = Duration::from_millis(450);
+        assert_eq!(
+            dwell.deadline(delay),
+            None,
+            "nothing pending, nothing to wake for"
+        );
+        dwell.set(Some(1), t0);
+        assert_eq!(dwell.deadline(delay), Some(t0 + delay));
+        assert!(!dwell.tick(delay, t0 + Duration::from_millis(449)));
+        assert!(dwell.tick(delay, t0 + delay));
+        assert_eq!(dwell.shown(), Some(&1));
+        assert_eq!(dwell.deadline(delay), None, "shown: no more wakes");
+        assert!(dwell.dismiss());
+        assert!(
+            !dwell.tick(delay, t0 + delay * 3),
+            "stays off for the same target"
+        );
+        dwell.set(Some(2), t0 + delay * 3);
+        assert!(dwell.deadline(delay).is_some(), "a new target starts again");
+        assert!(!dwell.set(None, t0 + delay * 3), "nothing was showing");
+    }
+
+    #[test]
+    fn hints_come_from_the_key_table_and_a_bound_chord_replaces_the_default() {
+        let mut app = App::with_runtime(None, crate::app::Runtime::new());
+        assert_eq!(
+            app.command_chord(Command::TabAt(2)).as_deref(),
+            Some(if kit::MAC {
+                "\u{2318}2"
+            } else {
+                "Ctrl+Shift+2"
+            })
+        );
+        app.user_bindings = vec![
+            json!({"chord":"cmd+shift+y","action":"tab.create","params":null,"source":"user"}),
+        ];
+        assert_eq!(
+            app.command_chord(Command::NewTab).as_deref(),
+            Some(kit::format_chord("cmd+shift+y", kit::MAC).as_str())
+        );
+    }
+
+    #[test]
+    fn hold_hints_follow_the_command_key_and_the_setting() {
+        let mut app = App::with_runtime(None, crate::app::Runtime::new());
+        app.window_focused = true;
+        app.modifiers = if cfg!(target_os = "macos") {
+            ModifiersState::SUPER
+        } else {
+            ModifiersState::CONTROL | ModifiersState::SHIFT
+        };
+        app.hints_modifiers_changed();
+        let due = app.hints_tick(Instant::now());
+        assert!(
+            due.is_some(),
+            "a deadline wake is set while the key is held"
+        );
+        app.hints.hold_delay = Duration::ZERO;
+        app.hints_tick(Instant::now());
+        assert!(app.hints.hold.shown().is_some());
+        app.dismiss_hints();
+        assert!(app.hints.hold.shown().is_none());
+        assert_eq!(app.hints_tick(Instant::now()), None, "idle again: no wake");
+        // Another modifier is not "alone".
+        app.modifiers |= ModifiersState::ALT;
+        app.hints_modifiers_changed();
+        assert_eq!(app.hints_tick(Instant::now()), None);
+    }
+}

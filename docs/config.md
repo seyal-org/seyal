@@ -253,6 +253,11 @@ table or from the website's settings reference, or when a default differs.
 | `ui.sidebar_width` | `41` | config file | Sidebar width in cells when expanded (about 256 pt). Double-click the sidebar's edge to return to this width |
 | `ui.sidebar_padding` | `14` | config file | Horizontal sidebar padding in logical points |
 | `ui.sidebar_spacing` | `2` | config file | Space between sidebar tab rows in logical points |
+| `ui.agents_height` | `224` | config file | Height in points of the sidebar's Agents & processes section (0 to 4000). Drag the divider above it to change it; it is saved when you let go. The window keeps it within what fits |
+| `ui.agents_collapsed` | `false` | config file | Fold the Agents & processes section to its header. Click the header to fold or open it; the choice is kept across restarts |
+| `ui.shortcut_hints` | `true` | config file | Hold the command key (Cmd on macOS) alone and, after `ui.shortcut_hints_delay_ms`, a small badge shows the shortcut on each sidebar tab row, rail item, title-bar tab, the workspace button and its dropdown rows, and the toolbar buttons. The badges are read from your key bindings. Any other key, a click or leaving the window hides them; with reduced motion they appear without animation |
+| `ui.shortcut_hints_delay_ms` | `450` | config file | How long the command key is held alone before the hints show, in milliseconds (150 to 2000) |
+| `ui.tab_hover_delay_ms` | `600` | config file | How long the pointer rests on a sidebar tab row or a title-bar tab before a card lists the tab's panes (name, folder and status), in milliseconds (150 to 2000). Leaving or clicking dismisses it |
 | `ui.right_panel` | `"hidden"` | config file | The panel on the right: `changes` (the focused pane's changed files and diff), `files` (its folder) or `activity` (agents and background work). It is closed (`hidden`) until you open it; `auto` shows Changes while the pane has an agent or its repository has changes |
 | `ui.right_panel_width` | `310` | config file | Right panel width in logical points (240 to 640, and at most half the window). Drag the panel's left edge to change it; double-click the edge to return to this width |
 | `ui.show_pane_header` | `true` | config file | Show the pane header and its controls |

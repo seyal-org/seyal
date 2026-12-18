@@ -91,6 +91,12 @@ pub(super) fn directory_of(app: &App, tab: &serde_json::Value) -> Option<String>
         .map(tabstrip::tilde_path)
 }
 
+/// The title a tab shows everywhere: its name, or for a tab nobody renamed its focused pane's
+/// folder.
+pub(super) fn title_of(app: &App, tab: &serde_json::Value, index: usize) -> String {
+    tabstrip::tab_title_in(tab, index, directory_of(app, tab).as_deref())
+}
+
 /// The tabs of the active workspace, or of every workspace with `all`, in layout order.
 pub(super) fn tabs(app: &App, all: bool) -> Vec<TabEntry> {
     let model = &app.last_layout["model"];
@@ -129,7 +135,7 @@ pub(super) fn tabs(app: &App, all: bool) -> Vec<TabEntry> {
                 workspace: workspace_name.clone(),
                 in_active_workspace: slot == active,
                 index,
-                title: super::panels::plain(&tabstrip::tab_title(tab, index), 60),
+                title: super::panels::plain(&title_of(app, tab, index), 60),
                 directory,
                 process: app.panels.tab_process(id).map(str::to_owned),
                 status: app.panels.tab_status(id),

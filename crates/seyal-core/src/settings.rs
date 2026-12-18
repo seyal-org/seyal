@@ -156,6 +156,36 @@ pub const DEFS: &[Def] = &[
         description: "Space between sidebar rows in logical points",
     },
     Def {
+        key: "ui.agents_height",
+        kind: Kind::Int(0, 4000),
+        default: || json!(224),
+        description: "Height in points of the sidebar's Agents & processes section; drag its divider to change it. The window keeps it within what fits",
+    },
+    Def {
+        key: "ui.agents_collapsed",
+        kind: Kind::Bool,
+        default: || json!(false),
+        description: "Fold the sidebar's Agents & processes section to its header; click the header to fold or open it",
+    },
+    Def {
+        key: "ui.shortcut_hints",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Hold the command key alone to show each tab, workspace and button's shortcut as a small badge; any other key, a click or leaving the window hides them",
+    },
+    Def {
+        key: "ui.shortcut_hints_delay_ms",
+        kind: Kind::Int(150, 2000),
+        default: || json!(450),
+        description: "How long the command key is held alone before shortcut hints show, in milliseconds",
+    },
+    Def {
+        key: "ui.tab_hover_delay_ms",
+        kind: Kind::Int(150, 2000),
+        default: || json!(600),
+        description: "How long the pointer rests on a tab before a card lists its panes, in milliseconds",
+    },
+    Def {
         key: "ui.text_size",
         kind: Kind::Int(8, 32),
         default: || json!(12),

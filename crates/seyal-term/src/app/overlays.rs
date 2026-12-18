@@ -157,7 +157,7 @@ impl App {
         else {
             return;
         };
-        let title = tabstrip::tab_title(tab, index);
+        let title = super::tab_jump::title_of(self, tab, index);
         self.ask_sidebar_name("tab.rename", "name", json!({"tab":id}), title);
         self.inline_rename = Some(accessibility::NavigationTarget::Tab(id.to_owned()));
     }

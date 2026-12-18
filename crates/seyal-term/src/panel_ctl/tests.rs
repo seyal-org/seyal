@@ -616,3 +616,27 @@ fn a_double_click_renames_a_tab_in_place_from_the_mouse_and_the_keyboard() {
         "Logs"
     );
 }
+
+#[test]
+fn the_agents_section_keeps_its_fold_and_height_in_settings() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    app.viewport_size = (1200, 720);
+    app.setup_layout();
+    let get = |app: &App, key: &str| app.call("settings.get", json!({"key": key}))["value"].clone();
+    assert_eq!(get(&app, "ui.agents_collapsed"), false);
+    app.toggle_agents_section();
+    assert_eq!(get(&app, "ui.agents_collapsed"), true);
+    // A fresh read (a restart reads the same settings) finds it folded.
+    app.panels.agents_collapsed = false;
+    app.read_panel_settings();
+    assert!(app.panels.agents_collapsed);
+    // A height the person dragged to is saved when the drag ends and read back.
+    app.panels.agents_drag = Some((0.0, 0.0));
+    app.panels.agents_height = 300.4;
+    app.end_agents_drag();
+    assert_eq!(get(&app, "ui.agents_height"), 300);
+    app.panels.agents_height = 0.0;
+    app.read_panel_settings();
+    assert_eq!(app.panels.agents_height, 300.0);
+}

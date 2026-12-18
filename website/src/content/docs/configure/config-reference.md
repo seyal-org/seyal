@@ -62,6 +62,11 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.sidebar_width` | `41` | Width of the expanded sidebar. **Not in release 2026.12.16**: the default is 41 here and 32 in the release. |
 | `ui.sidebar_padding` | `14` | Space at the sides of the sidebar rows. |
 | `ui.sidebar_spacing` | `2` | Space between sidebar rows. |
+| `ui.agents_height` | `224` | Height of the Agents & processes section under the tabs. Drag its divider to change it. |
+| `ui.agents_collapsed` | `false` | Fold the Agents & processes section to its header. |
+| `ui.shortcut_hints` | `true` | Hold the command key alone to show each tab, workspace and button's shortcut as a small badge. Any other key, a click or leaving the window hides them. |
+| `ui.shortcut_hints_delay_ms` | `450` | How long to hold the command key before the hints show, in milliseconds. |
+| `ui.tab_hover_delay_ms` | `600` | How long to rest on a tab before a card lists its panes, in milliseconds. |
 | `ui.right_panel` | `"hidden"` | Changed files and diff, the folder, or agent and background activity, for the focused pane. Closed until you open it; Auto shows it while the pane has an agent or its repository has changes. **Not in release 2026.12.16**: the default there is `auto` and there is no Activity view. |
 | `ui.right_panel_width` | `310` | Width of the right panel in points. Drag its left edge to change it. **Not in release 2026.12.16.** |
 | `ui.show_pane_header` | `true` | Show each pane's header and its controls. |

@@ -327,6 +327,14 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             ));
             app.confirm_hover();
             app.confirm_click();
+        } else if step["hints_elapse"].as_bool() == Some(true) {
+            // The pause has passed: the badges for a held command key, the tooltip or the card
+            // for what the pointer rests on, as they show after their delays.
+            let focused = std::mem::replace(&mut app.window_focused, true);
+            app.hints_modifiers_changed();
+            app.window_focused = focused;
+            app.hints_tick(Instant::now() + Duration::from_secs(3600));
+            app.sync();
         } else if let Some(wait) = step["wait_ms"].as_u64() {
             std::thread::sleep(Duration::from_millis(wait.min(30_000)));
             let batch = events.poll(&mut events_after);

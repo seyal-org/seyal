@@ -184,6 +184,7 @@ impl Runtime {
                 if !a.focus && !first {
                     model.active_workspace = was;
                 }
+                model.assign_free_slot(&id).map_err(le)?;
                 let w = model.ws_mut(&id).map_err(le)?;
                 w.cwd = a.cwd;
                 w.env = a.env.unwrap_or_default();

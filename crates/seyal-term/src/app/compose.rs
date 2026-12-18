@@ -155,7 +155,9 @@ impl App {
             .iter()
             .enumerate()
             .find(|(_, tab)| tab["id"] == self.tab.as_str())
-            .map_or_else(String::new, |(index, tab)| tabstrip::tab_title(tab, index));
+            .map_or_else(String::new, |(index, tab)| {
+                super::tab_jump::title_of(self, tab, index)
+            });
         let mut focused_card = None;
         for view in &self.views {
             let Some((screen, generation)) = self.rt.screen(&view.session) else {
@@ -495,6 +497,7 @@ impl App {
         }
         popover::draw_pane_close(self, &mut chrome, &geometry);
         panels::draw_popups(&mut chrome, &self.popup_layout(), pointer, colors);
+        self.draw_hints(&mut chrome, &toolbar, &geometry, colors);
         if self.overlay != Overlay::None {
             s.cursor = None;
             draw_overlay(self, &mut chrome, logical_width, logical_height);
@@ -740,7 +743,7 @@ impl App {
                 let selected = tab["id"] == self.tab.as_str();
                 Some(AccessibleTab {
                     key: tab["id"].as_str()?.to_owned(),
-                    label: tabstrip::tab_title(tab, index),
+                    label: super::tab_jump::title_of(self, tab, index),
                     selected,
                     status: self
                         .panels

@@ -124,7 +124,10 @@ fn closing_a_tab_still_asks_in_the_centred_card_cancel_keeps_and_accept_closes()
     let steps = |last: Value| {
         vec![
             json!({"action":"settings.set","params":{"key":"ui.tabs","value":"titlebar"}}),
-            json!({"action":"tab.create","params":{"workspace":"active"}}),
+            // Named tabs: an unrenamed one shows its folder, whose length depends on where the
+            // test runs, and the button's place depends on the capsule's width.
+            json!({"action":"tab.rename","params":{"tab":"active","name":"Terminal 1"}}),
+            json!({"action":"tab.create","params":{"workspace":"active","name":"Terminal 2"}}),
             json!({"wait_ms":500}),
             json!({"assert_panes":2}),
             json!({"mouse":"move","x":527,"y":27}),

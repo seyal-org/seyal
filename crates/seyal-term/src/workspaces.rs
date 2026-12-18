@@ -18,8 +18,10 @@ pub(super) struct Entry {
     pub active: bool,
     /// Tabs in this workspace whose verified status needs the person.
     pub waiting: usize,
-    /// The workspace's position, for its ⌥⌘ slot.
+    /// The workspace's position in the list.
     pub slot: usize,
+    /// Its ⌥⌘N quick slot, when it has one (Core assigns the next free one on creation).
+    pub quick_slot: Option<u8>,
 }
 
 pub(super) fn entries(app: &App, colors: ChromeColors) -> Vec<Entry> {
@@ -57,6 +59,10 @@ pub(super) fn entries(app: &App, colors: ChromeColors) -> Vec<Entry> {
                 active: slot == active,
                 waiting,
                 slot,
+                quick_slot: workspace["quick_slot"]
+                    .as_u64()
+                    .and_then(|n| u8::try_from(n).ok())
+                    .filter(|n| (1..=9).contains(n)),
             })
         })
         .collect()
@@ -367,8 +373,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         };
         match (target, entry) {
             (Target::Workspace(_), Some(e)) => {
-                let hint = (e.slot < 9)
-                    .then(|| kit::format_chord(&format!("alt+cmd+{}", e.slot + 1), kit::MAC));
+                let hint = e
+                    .quick_slot
+                    .and_then(|n| app.command_chord(super::keys::Command::WorkspaceSlot(n)));
                 kit::menu_row(
                     scene,
                     *rect,

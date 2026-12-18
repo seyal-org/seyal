@@ -75,14 +75,25 @@ pub(super) fn collect(node: &Value, out: &mut Vec<String>) {
 }
 
 /// Automatic names follow workspace order. Explicit names stay with the tab when it moves.
+#[cfg(test)]
 pub(crate) fn tab_title(tab: &Value, index: usize) -> String {
-    tab["name"]
+    tab_title_in(tab, index, None)
+}
+
+/// The title with the focused pane's folder known. A tab nobody renamed (Core leaves out
+/// `name_is_custom` then) shows that folder's name; a renamed tab keeps its name; with no
+/// folder known the automatic name is `Terminal N`.
+pub(crate) fn tab_title_in(tab: &Value, index: usize, directory: Option<&str>) -> String {
+    let named = tab["name"]
         .as_str()
-        .filter(|name| tab["name_is_custom"] == true || !is_generic(name))
-        .map_or_else(
-            || format!("Terminal {}", index + 1),
-            crate::app::text_safe::clean,
-        )
+        .filter(|name| tab["name_is_custom"] == true || !is_generic(name));
+    let auto = tab["name_is_custom"] != true;
+    let folder = directory.filter(|d| auto && !d.trim().is_empty());
+    match (folder, named) {
+        (Some(path), _) => crate::app::text_safe::clean(&cwd_name(path)),
+        (None, Some(name)) => crate::app::text_safe::clean(name),
+        (None, None) => format!("Terminal {}", index + 1),
+    }
 }
 
 #[cfg(test)]
@@ -100,5 +111,16 @@ mod tests {
             tab_title(&json!({"name":"Shell","name_is_custom":true}), 1),
             "Shell"
         );
+    }
+
+    #[test]
+    fn an_unrenamed_tab_shows_its_folder_and_a_renamed_one_keeps_its_name() {
+        let auto = json!({"name":"~","name_is_custom":false});
+        assert_eq!(tab_title_in(&auto, 0, Some("/work/api/")), "api");
+        assert_eq!(tab_title_in(&auto, 0, None), "Terminal 1");
+        let named = json!({"name":"Build","name_is_custom":true});
+        assert_eq!(tab_title_in(&named, 0, Some("/work/api")), "Build");
+        // Without a folder an unrenamed tab keeps the name it has.
+        assert_eq!(tab_title_in(&json!({"name":"Build"}), 0, None), "Build");
     }
 }

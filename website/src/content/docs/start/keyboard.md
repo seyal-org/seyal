@@ -19,6 +19,8 @@ description: "Find the default shortcuts and inspect your effective bindings."
 
 Use the palette for actions such as resizing, moving panes, or choosing a layout. See the [complete keyboard reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/term-keys.md).
 
+**Not in release 2026.12.16.** Hold **Cmd** by itself for about half a second to see the shortcut on every tab, workspace and toolbar button. Any other key, a click or switching away hides them. Turn this off with `ui.shortcut_hints`.
+
 
 ## Navigate and copy
 
