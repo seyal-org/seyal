@@ -58,10 +58,12 @@ pub(crate) fn check_reply_size(method: &str, result: &Value) -> Result<(), Error
     Ok(())
 }
 
-/// An oversized user-input message refused here, before `Runtime::call` (which counts the
-/// refusals it makes), is counted the same way, so `core.health` reports every one.
-fn count_refused_input(method: &str, params: &Value) {
-    if seyal_protocol::limits::input_too_large(method, params).is_some() {
+/// An oversized user-input message refused here, before `Runtime::call`, is counted as
+/// `Runtime::call` counts it, so `core.health` reports every one. Only the input refusal counts:
+/// a frame or nesting refusal is what the daemon counts as a frame refusal, and it does not reach
+/// the input counter.
+fn count_refused_input(checked: &Result<(), Unsent>) {
+    if matches!(checked, Err(Unsent::Refused(e)) if e.code == "too_large") {
         crate::limits::global()
             .inputs_too_large
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -78,9 +80,7 @@ impl Runtime {
         params: Value,
     ) -> Result<Value, ErrorBody> {
         let checked = screen_request(method, &params);
-        if checked.is_err() {
-            count_refused_input(method, &params);
-        }
+        count_refused_input(&checked);
         match checked {
             Ok(()) => self.call_reply_within_class(method, params),
             Err(Unsent::TooLarge(e)) => Err(e.refusal()),
@@ -108,9 +108,7 @@ impl Calls for Embedded {
     ) -> Result<Result<Value, ErrorBody>, ClientError> {
         // Exactly what the socket client does before sending (nothing is sent there).
         let checked = screen_request(method, &params);
-        if checked.is_err() {
-            count_refused_input(method, &params);
-        }
+        count_refused_input(&checked);
         match checked {
             Ok(()) => Ok(self.0.call_reply_within_class(method, params)),
             Err(Unsent::TooLarge(e)) => Err(ClientError::Frame(e)),

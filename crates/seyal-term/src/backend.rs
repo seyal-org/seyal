@@ -698,6 +698,55 @@ mod lost_reply_tests {
         let _ = std::fs::remove_dir(&dir);
     }
 
+    /// A reply the client cannot read (its header is over the control limit) breaks the stream: the
+    /// window drops that connection and reports `unavailable` (the request may have run), and the
+    /// next call reconnects. `is_broken` keeps the request-side refusal from taking this path.
+    #[test]
+    fn an_unreadable_reply_drops_the_connection_and_the_next_call_reconnects() {
+        use seyal_protocol::limits::CONTROL_FRAME_BYTES;
+        let dir = crate::test_support::root().join(format!("badreply-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+            .unwrap();
+        let path = dir.join("svc.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let connections = Arc::new(AtomicU64::new(0));
+        let counted = connections.clone();
+        std::thread::spawn(move || {
+            for conn in listener.incoming() {
+                let Ok(mut conn) = conn else { continue };
+                // The first connection answers with a header over the control limit; later ones
+                // answer properly.
+                let first = counted.fetch_add(1, Ordering::SeqCst) == 0;
+                std::thread::spawn(move || {
+                    while let Ok(Some(Frame::Request(q))) = read_frame(&mut conn) {
+                        if first {
+                            let _ =
+                                conn.write_all(&((CONTROL_FRAME_BYTES as u32) + 1).to_be_bytes());
+                            return;
+                        }
+                        let _ = write_frame(
+                            &mut conn,
+                            &Response::success(q.id, json!({"protocol": 1})),
+                        );
+                    }
+                });
+            }
+        });
+        let remote = Remote::connect(path.clone(), || {}, || {});
+        let e = remote.call("core.info", json!({})).unwrap_err();
+        assert_eq!(e.code, "unavailable", "{e}");
+        let info = remote.call("core.info", json!({})).unwrap();
+        assert_eq!(info["protocol"], 1);
+        assert_eq!(
+            connections.load(Ordering::SeqCst),
+            2,
+            "the broken stream was not replaced"
+        );
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
     #[test]
     fn typing_can_complete_while_a_background_reply_is_held() {
         use std::{os::unix::net::UnixListener, sync::mpsc, thread};
