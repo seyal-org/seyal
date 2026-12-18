@@ -163,6 +163,7 @@ const TAB_PLACEMENT: &[(&str, &str)] = &[("sidebar", "Sidebar"), ("titlebar", "T
 const META: &[Meta] = &[
     // Appearance
     m("ui.appearance", "appearance", "Appearance", "Follow the system, or always use light or dark chrome. The terminal palette is chosen separately.").o(APPEARANCE),
+    m("ui.font", "appearance", "Interface font", "The font for menus, labels and tabs: system (the platform interface face), or family names separated by commas, the first installed one used."),
     m("ui.light_palette", "appearance", "Light palette", "Colours for the sidebar, tabs and pane headers in light appearance.").o(LIGHT_PALETTE),
     m("ui.dark_palette", "appearance", "Dark palette", "Colours for the sidebar, tabs and pane headers in dark appearance.").o(DARK_PALETTE),
     m("ui.accent", "appearance", "Accent colour", "Highlight colour for selection and focus. Empty uses the palette's own accent."),

@@ -102,6 +102,12 @@ pub const DEFS: &[Def] = &[
         description: "Minimum width and height for pane resize operations",
     },
     Def {
+        key: "ui.font",
+        kind: Kind::Text,
+        default: || json!("system"),
+        description: "The interface font: `system` (the platform interface face), or a comma-separated list of family names, the first installed one used",
+    },
+    Def {
         key: "ui.sidebar",
         kind: Kind::Choice(&["hidden", "collapsed", "expanded"]),
         default: || json!("expanded"),

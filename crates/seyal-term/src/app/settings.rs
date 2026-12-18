@@ -69,7 +69,12 @@ impl App {
             .unwrap_or(100.0)
             .clamp(80.0, 200.0) as f32
             / 100.0;
-        let font_changed = self.font_size != font_size
+        let ui_font = self.call("settings.get", json!({"key":"ui.font"}))["value"]
+            .as_str()
+            .unwrap_or("system")
+            .to_owned();
+        let font_changed = self.ui_font != ui_font
+            || self.font_size != font_size
             || self.font_family != font_family
             || self.font_fallback != font_fallback
             || self.font_italic != font_italic
@@ -77,6 +82,7 @@ impl App {
             || self.line_height != line_height;
         self.font_size = font_size;
         self.font_family = font_family;
+        self.ui_font = ui_font;
         self.font_fallback = font_fallback;
         self.font_italic = font_italic;
         self.font_ligatures = font_ligatures;

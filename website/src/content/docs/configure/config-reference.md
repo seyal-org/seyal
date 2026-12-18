@@ -18,6 +18,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | Key | Default | Use |
 | --- | --- | --- |
 | `ui.appearance` | `"system"` | Follow the system, or always use light or dark chrome. The terminal palette is chosen separately. |
+| `ui.font` | `"system"` | The interface font for menus, labels and tabs: `system` (the platform interface face), or family names separated by commas, the first installed one used. |
 | `ui.light_palette` | `"light"` | Colours for the sidebar, tabs and pane headers in light appearance. |
 | `ui.dark_palette` | `"graphite"` | Colours for the sidebar, tabs and pane headers in dark appearance. |
 | `ui.accent` | `""` | Highlight colour for selection and focus. Empty uses the palette's own accent. |

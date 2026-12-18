@@ -220,24 +220,40 @@ impl UiScene {
     }
 }
 
-pub(super) fn system_ui_family(db: &fontdb::Database) -> Option<String> {
-    [
-        ".AppleSystemUIFont",
-        "SF Pro Text",
-        "Helvetica Neue",
-        "Segoe UI",
-        "Inter",
-        db.family_name(&fontdb::Family::SansSerif),
-        "DejaVu Sans",
-        "Liberation Sans",
-    ]
-    .into_iter()
-    .find_map(|name| {
+/// The default interface face candidates, first installed wins: the platform UI faces, then
+/// common sans-serif faces. The setting `ui.font` puts the user's own list before these.
+const DEFAULT_UI_FAMILIES: &[&str] = &[
+    ".AppleSystemUIFont",
+    "SF Pro Text",
+    "Helvetica Neue",
+    "Segoe UI",
+    "Inter",
+];
+
+/// The first installed family of `wanted` (a comma-separated list; `system` or empty means the
+/// platform default list), then of the defaults, then the platform sans-serif.
+pub(super) fn ui_family(db: &fontdb::Database, wanted: &str) -> Option<String> {
+    let installed = |name: &str| {
         db.faces()
             .flat_map(|face| &face.families)
             .find(|(family, _)| family.eq_ignore_ascii_case(name))
             .map(|(family, _)| family.clone())
-    })
+    };
+    wanted
+        .split(',')
+        .map(|name| name.trim().trim_matches('"'))
+        .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("system"))
+        .chain(DEFAULT_UI_FAMILIES.iter().copied())
+        .chain([
+            db.family_name(&fontdb::Family::SansSerif),
+            "DejaVu Sans",
+            "Liberation Sans",
+        ])
+        .find_map(installed)
+}
+
+pub(super) fn system_ui_family(db: &fontdb::Database) -> Option<String> {
+    ui_family(db, "system")
 }
 
 #[repr(C)]
@@ -858,6 +874,20 @@ impl UiRenderer {
 
     pub(super) fn set_underlay(&mut self, scene: &UiScene, scale: f32) {
         self.underlay.set(scene, scale);
+    }
+
+    pub(super) fn family_name(&self) -> Option<&str> {
+        self.family.as_deref()
+    }
+
+    /// Draws with `family` from now on; text already shaped is shaped again.
+    pub(super) fn set_family(&mut self, family: Option<String>) {
+        if self.family != family {
+            self.family = family;
+            self.shapes = ShapeCache::default();
+            self.underlay.generation = None;
+            self.foreground.generation = None;
+        }
     }
 
     /// The UI face being drawn with (None: the system sans-serif alias).

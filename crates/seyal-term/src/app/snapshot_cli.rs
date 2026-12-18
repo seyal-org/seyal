@@ -105,6 +105,10 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
     app.force_dirty = true;
     let (mut painter, info, _) =
         pollster::block_on(create_headless()).map_err(|error| format!("no GPU: {error}"))?;
+    if let Ok(font) = std::env::var("SEYAL_SNAPSHOT_UI_FONT") {
+        app.ui_font = font;
+    }
+    painter.set_ui_font(&app.ui_font);
     painter.set_font_size(app.font_size);
     painter.set_font_options(
         app.font_family.clone(),

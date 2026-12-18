@@ -423,6 +423,22 @@ impl GpuPainter {
         self.format
     }
 
+    /// Chooses the interface face from the `ui.font` setting (a comma-separated list, or
+    /// `system`) and re-measures what the approval layout reserves per character.
+    pub(crate) fn set_ui_font(&mut self, wanted: &str) {
+        let family = ui_gpu::ui_family(self.font_system.db(), wanted);
+        if family.as_deref() != self.ui.family_name() {
+            super::approval::note_measured_em(
+                ui_gpu::widest_ascii_em(&mut self.font_system, family.as_deref()).0,
+            );
+            super::approval::note_glyph_ems(&ui_gpu::ascii_em_table(
+                &mut self.font_system,
+                family.as_deref(),
+            ));
+            self.ui.set_family(family);
+        }
+    }
+
     pub(crate) fn set_font_size(&mut self, points: f32) {
         self.font_size = points.clamp(6.0, 72.0);
     }

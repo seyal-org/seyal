@@ -491,6 +491,8 @@ struct App {
     themed_sessions: HashSet<String>,
     font_size: f32,
     font_family: String,
+    /// The `ui.font` setting: the interface face list, or `system`.
+    ui_font: String,
     font_fallback: String,
     font_italic: bool,
     font_ligatures: bool,
@@ -762,6 +764,7 @@ impl App {
             themed_sessions: HashSet::new(),
             font_size: 14.0,
             font_family: "monospace".into(),
+            ui_font: "system".into(),
             font_fallback: String::new(),
             font_italic: false,
             font_ligatures: false,

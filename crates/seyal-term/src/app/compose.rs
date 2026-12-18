@@ -44,6 +44,7 @@ impl App {
         self.scale = scale;
         self.viewport_size = (s.width, s.height);
         if let Some(g) = &mut self.gpu {
+            g.painter.set_ui_font(&self.ui_font);
             g.painter.set_font_size(self.font_size);
             g.painter.set_font_options(
                 self.font_family.clone(),
