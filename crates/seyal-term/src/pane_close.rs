@@ -126,14 +126,29 @@ pub(crate) struct Strip {
     pub toast: Option<Toast>,
 }
 
-/// The name a pane goes by, as its header shows it: the folder it is in ("Home" for the home
-/// folder), else its own title, else "Shell".
-pub(crate) fn pane_name(cwd: Option<&str>, pane: Option<&Value>) -> String {
+/// The name a pane goes by in words about it: the title its header shows (the one the person
+/// gave it), else the name of the agent in it, else the folder it is in ("Home" for the home
+/// folder), else "Shell".
+pub(crate) fn display_name(cwd: Option<&str>, pane: Option<&Value>, agent: Option<&str>) -> String {
     // A folder or title can carry characters that reorder or hide text; none reach the strip.
-    super::text_safe::clean(&raw_pane_name(cwd, pane))
+    super::text_safe::clean(&raw_pane_name(cwd, pane, agent))
 }
 
-fn raw_pane_name(cwd: Option<&str>, pane: Option<&Value>) -> String {
+/// [`display_name`] for a pane with no agent in it.
+pub(crate) fn pane_name(cwd: Option<&str>, pane: Option<&Value>) -> String {
+    display_name(cwd, pane, None)
+}
+
+fn raw_pane_name(cwd: Option<&str>, pane: Option<&Value>, agent: Option<&str>) -> String {
+    let titled = pane
+        .and_then(|p| p["title_override"].as_str())
+        .filter(|t| !t.is_empty());
+    if let Some(title) = titled {
+        return title.to_owned();
+    }
+    if let Some(agent) = agent.filter(|a| !a.is_empty()) {
+        return agent.to_owned();
+    }
     if let Some(cwd) = cwd {
         let home = std::env::var("HOME").unwrap_or_default();
         if !home.is_empty() && cwd.trim_end_matches('/') == home.trim_end_matches('/') {
@@ -1251,5 +1266,30 @@ mod tests {
         let without = ToastLayout::new(ws, false, "");
         assert!(without.undo.is_none());
         assert!(without.contains(mid(without.dismiss)));
+    }
+
+    #[test]
+    fn the_strip_names_a_pane_by_its_title_then_its_agent_then_its_folder() {
+        let titled = json!({"id": "p1", "title": "terminal", "title_override": "review"});
+        let plain = json!({"id": "p2", "title": "terminal"});
+        // An agent pane whose folder is called something else: the folder is not its name.
+        assert_eq!(
+            display_name(Some("/work/payments-api"), Some(&titled), Some("bob")),
+            "review"
+        );
+        assert_eq!(
+            display_name(Some("/work/payments-api"), Some(&plain), Some("bob")),
+            "bob"
+        );
+        assert_eq!(
+            display_name(Some("/work/payments-api"), Some(&plain), None),
+            "payments-api"
+        );
+        assert_eq!(display_name(None, Some(&plain), None), "Shell");
+        assert_eq!(
+            display_name(Some("/a/\u{202e}x"), Some(&titled), None),
+            "review",
+            "titles are cleaned too"
+        );
     }
 }

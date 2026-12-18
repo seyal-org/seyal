@@ -33,7 +33,7 @@ const MAX_CLIENTS: usize = 32;
 pub const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "alert.list",
-        description: "Recent alerts for people (an agent finished or needs approval), unread first-class; each names the pane, tab, session and agent to focus on click",
+        description: "Recent alerts for people (an agent finished a turn or exited, failed, or needs approval; kind is request, done, turn or failed), unread first-class; each names the pane, tab, session and agent to focus on click",
         scope: "read",
         params: "{unread?, limit?}",
     },
@@ -342,6 +342,9 @@ fn raise(rt: &Runtime, ev: &Event) {
                 Some("blocked") => "request",
                 Some("done") => "done",
                 Some("failed") => "failed",
+                // The end of a real turn is news, though the agent is only idle (its state does
+                // not change; see `agents_api::turn_ended`).
+                Some("idle") if ev.data["turn_finished"] == true => "turn",
                 _ => {
                     // Any other state ends the previous news, so the next blocked/done is new.
                     rt.alerts.locked().last.remove(agent);
@@ -354,7 +357,7 @@ fn raise(rt: &Runtime, ev: &Event) {
                 format!(
                     "{agent} {}",
                     match kind {
-                        "done" => "finished",
+                        "done" | "turn" => "finished",
                         "failed" => "failed",
                         _ => "needs you",
                     }
@@ -433,7 +436,7 @@ fn raise(rt: &Runtime, ev: &Event) {
     st.last.insert(key, kind.to_string());
     st.next += 1;
     // A failure is news like a finish, not a decision: it uses the finish sound.
-    let sound = setting(if matches!(kind, "done" | "failed") {
+    let sound = setting(if matches!(kind, "done" | "failed" | "turn") {
         "notify.sound_done"
     } else {
         "notify.sound_request"
@@ -441,7 +444,7 @@ fn raise(rt: &Runtime, ev: &Event) {
     .and_then(|v| v.as_str().map(String::from))
     .unwrap_or_default();
     let alert = json!({"id": format!("n{}", st.next), "kind": kind, "agent": agent,
-        "title": match kind { "done" => "An agent finished", "failed" => "An agent failed", _ => "Needs your decision" },
+        "title": match kind { "done" | "turn" => "An agent finished", "failed" => "An agent failed", _ => "Needs your decision" },
         "line": clip(&rt.redact_text(&line.replace(|c: char| c.is_control(), " ")), 160),
         "request": request, "channel": channel, "sound": sound,
         "delay_ms": setting("notify.delay_ms"), "position": setting("notify.position"),
@@ -527,5 +530,72 @@ mod tests {
         let st = rt.alerts.locked();
         assert!(st.list.is_empty());
         assert_eq!(st.pending.len(), 1);
+    }
+
+    fn alert_kinds(rt: &Runtime) -> Vec<String> {
+        rt.alerts
+            .locked()
+            .list
+            .iter()
+            .map(|a| a["kind"].as_str().unwrap_or("").to_string())
+            .collect()
+    }
+
+    /// A reported Stop after reported work is the end of a turn: news ("turn"), once, while the
+    /// agent's own state is just idle.
+    #[test]
+    fn a_reported_stop_after_work_raises_a_finished_turn_alert_and_the_state_stays_idle() {
+        let rt = Runtime::new();
+        rt.call(
+            "agent.start",
+            json!({"name": "t", "kind": "standin", "placement": "tab", "argv": ["/bin/sh", "-c", "sleep 60"]}),
+        )
+        .unwrap();
+        let report = |state: &str| {
+            rt.call("agent.report", json!({"agent": "t", "state": state}))
+                .unwrap();
+            rt.call("agent.get", json!({"agent": "t"})).unwrap()
+        };
+        report("working");
+        assert!(alert_kinds(&rt).is_empty(), "work is not news");
+        let idle = report("idle");
+        assert_eq!(idle["state"], "idle", "the agent's state does not change");
+        assert_eq!(alert_kinds(&rt), ["turn"]);
+        let list = rt.call("alert.list", json!({})).unwrap();
+        assert_eq!(list["alerts"][0]["line"], "t finished");
+        // Looking again is not new news; another turn is.
+        report("idle");
+        assert_eq!(alert_kinds(&rt).len(), 1);
+        report("working");
+        report("idle");
+        assert_eq!(alert_kinds(&rt), ["turn", "turn"]);
+    }
+
+    /// Idle that never followed work (a start-up report) is not a finished turn.
+    #[test]
+    fn idle_without_work_before_it_is_not_news() {
+        let rt = Runtime::new();
+        rt.call(
+            "agent.start",
+            json!({"name": "u", "kind": "standin", "placement": "tab", "argv": ["/bin/sh", "-c", "sleep 60"]}),
+        )
+        .unwrap();
+        rt.call("agent.report", json!({"agent": "u", "state": "idle"}))
+            .unwrap();
+        rt.call("agent.get", json!({"agent": "u"})).unwrap();
+        assert!(alert_kinds(&rt).is_empty());
+    }
+
+    #[test]
+    fn only_work_that_reported_or_lasted_a_few_seconds_counts_as_a_turn() {
+        use crate::agent::{Source, State};
+        use crate::agents_api::turn_ended;
+        let (short, long) = (Duration::from_millis(500), Duration::from_secs(5));
+        assert!(turn_ended(State::Working, State::Idle, Source::Reported, short));
+        assert!(turn_ended(State::Working, State::Idle, Source::Observed, long));
+        assert!(!turn_ended(State::Working, State::Idle, Source::Observed, short));
+        assert!(!turn_ended(State::Idle, State::Idle, Source::Reported, long));
+        assert!(!turn_ended(State::Blocked, State::Idle, Source::Reported, long));
+        assert!(!turn_ended(State::Working, State::Done, Source::Reported, long));
     }
 }

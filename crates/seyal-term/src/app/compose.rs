@@ -90,6 +90,7 @@ impl App {
             self.rt.follow(shown);
         }
         self.publish_window_state();
+        self.report_attention_focus();
         #[cfg(target_os = "macos")]
         self.refresh_menu();
         let restarts = self.rt.restarts();
@@ -493,7 +494,7 @@ impl App {
             chrome::banner(&mut chrome, geometry.workspace, colors, message);
         }
         popover::draw_pane_close(self, &mut chrome, &geometry);
-        panels::draw_popups(&mut chrome, &self.popup_layout(), colors);
+        panels::draw_popups(&mut chrome, &self.popup_layout(), pointer, colors);
         if self.overlay != Overlay::None {
             s.cursor = None;
             draw_overlay(self, &mut chrome, logical_width, logical_height);

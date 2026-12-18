@@ -61,7 +61,7 @@ impl App {
     }
 
     /// What the decision and the words need, from the layout and the running state.
-    fn close_facts(&mut self, pane: &str) -> Option<Facts> {
+    pub(super) fn close_facts(&mut self, pane: &str) -> Option<Facts> {
         self.refresh_layout();
         let model = &self.last_layout["model"];
         let panes = model["panes"].as_array()?;
@@ -86,9 +86,11 @@ impl App {
             .collect();
         let only_pane_in_tab = ids.len() == 1;
         let panels = &self.panels;
+        let agents = &self.agent_status;
         let name_of = |id: &str| {
             let cwd = panels.pane_metadata(id).and_then(|m| m.cwd.as_deref());
-            pane_close::pane_name(cwd, panes.iter().find(|p| p["id"] == id))
+            let agent = agents.get(id).map(|(name, _, _)| name.as_str());
+            pane_close::display_name(cwd, panes.iter().find(|p| p["id"] == id), agent)
         };
         let mut facts = Facts {
             pane: pane.to_owned(),
@@ -130,9 +132,14 @@ impl App {
             if item["pane"] != pane {
                 continue;
             }
-            facts.program = item["name"]
-                .as_str()
-                .map(str::to_owned)
+            // The program actually in front, as the pane's row knows it; an agent's kind is only
+            // what it was started as.
+            facts.program = self
+                .panels
+                .pane_metadata(pane)
+                .and_then(|m| m.process.clone())
+                .filter(|p| !p.is_empty())
+                .or_else(|| item["name"].as_str().map(str::to_owned))
                 .or(Some("A program".into()));
             if item["kind"] == "agent" && item["pending_requests"].as_u64().unwrap_or(0) > 0 {
                 facts.waiting_agent = item["agent"].as_str().map(str::to_owned);

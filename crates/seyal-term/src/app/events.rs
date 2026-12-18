@@ -358,12 +358,7 @@ impl ApplicationHandler<UserEvent> for App {
                             .is_some_and(|kind| kind.starts_with("agent."))
                     })
                 }) {
-                    let who = event["agent"].as_str().filter(|n| !n.is_empty());
-                    self.last_announcement = match (who, event["state"].as_str()) {
-                        (Some(who), Some(state)) => format!("Agent {who} is now {state}."),
-                        (Some(who), None) => format!("Agent {who} changed."),
-                        _ => "An agent changed state.".to_owned(),
-                    };
+                    self.last_announcement = agent_announcement(event);
                     self.pending_announcement = None;
                     self.last_announcement_at = Instant::now();
                 }
@@ -855,5 +850,35 @@ impl App {
             link.reporter.set(state.clone());
             link.last = state;
         }
+    }
+}
+
+/// Screen-reader text for an `agent.*` runtime event. The agent name and
+/// state travel in the event's `data` payload.
+fn agent_announcement(event: &serde_json::Value) -> String {
+    let data = &event["data"];
+    let who = data["agent"].as_str().filter(|n| !n.is_empty());
+    match (who, data["state"].as_str()) {
+        (Some(who), Some(state)) => format!("Agent {who} is now {state}."),
+        (Some(who), None) => format!("Agent {who} changed."),
+        _ => "An agent changed state.".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod announcement_tests {
+    use super::agent_announcement;
+    use serde_json::json;
+
+    #[test]
+    fn agent_announcement_reads_the_data_payload() {
+        let event = json!({"kind":"agent.state","data":{"agent":"w1","state":"blocked"}});
+        assert_eq!(agent_announcement(&event), "Agent w1 is now blocked.");
+        let event = json!({"kind":"agent.seen","data":{"agent":"w1"}});
+        assert_eq!(agent_announcement(&event), "Agent w1 changed.");
+        assert_eq!(
+            agent_announcement(&json!({"kind":"agent.state"})),
+            "An agent changed state."
+        );
     }
 }

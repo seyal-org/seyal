@@ -162,12 +162,16 @@ impl App {
         self.force_dirty = true;
     }
 
-    /// A short confirmation. Shown (and fading) only when `ui.toasts` is `all`; always kept in
-    /// the notification centre.
+    /// Feedback for something the person just did. Shown briefly under `important` and `all`;
+    /// never kept in the notification centre or counted as unseen.
     pub(super) fn confirm(&mut self, message: impl Into<String>) {
         let message = message.into();
-        self.notices
-            .push(super::notices::Level::Info, &message, None, Instant::now());
+        self.notices.push(
+            super::notices::Level::Transient,
+            &message,
+            None,
+            Instant::now(),
+        );
         self.force_dirty = true;
     }
 

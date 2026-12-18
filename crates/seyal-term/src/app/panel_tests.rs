@@ -415,11 +415,6 @@ fn the_bell_lists_blocked_agents_first_and_jumping_focuses_one() {
 
 #[test]
 fn a_failed_agent_counts_for_the_bell_after_the_blocked_ones() {
-    assert!(should_notify_agent_transition(
-        Some("working"),
-        "failed",
-        false
-    ));
     let (mut app, _) = app_with_real_tabs(1);
     for name in ["broken", "waiting"] {
         app.call(

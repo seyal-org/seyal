@@ -30,3 +30,13 @@ scan runs only when the sidebar is shown and a call asks for it (`processes` fla
 ## Limits
 Processes that share the foreground group (agent children that never `setsid`) are not listed;
 subagents appear only for agents whose hooks are installed.
+
+## News about an agent (inbox and toasts)
+The inbox and the toasts are fed by one path: Core's alerts (`alert.new`), not by the window comparing
+agent lists. An alert is raised for an agent that needs a person, fails, exits, or finishes a turn
+(working to idle after a reported Stop or at least three seconds of observed work; `turn_finished` on the
+`agent.state` event, and the agent's state does not change). The window reports the tab it shows with
+`alert.focus`, shows a toast when `notify.channel = in_app`, and lists unread finished turns under Done;
+the service sends system notifications when the channel is `system`. Action feedback is a transient
+notice that never enters the inbox. The jump key (`attention.jump`) goes to the next blocked agent or the next
+pane with a pending request and reveals its tab.

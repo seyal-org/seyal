@@ -9,9 +9,11 @@ Click the bell, or press **Cmd+Shift+B** (**Ctrl+Shift+B** on Linux and Windows)
 
 - **Needs you** lists requests, agents waiting for input and problems. A request has **Review**, which opens the full request where you can allow it, and **Reject**, which answers no at once. An agent has **Show**.
 - **Working** lists agents at work and background processes.
-- **Done** lists agents that finished or failed.
+- **Done** lists agents that finished a turn, finished or failed. Finishing a turn needs a hook or a few seconds of observed work; see [how agent status works](/agents/).
 
-Use the arrow keys to move between entries and between the buttons of one, **Enter** to press a button and **Esc** to close. Press **Cmd+J** to cycle through blocked agents. If nothing is waiting, Seyal shows a notice. When an agent begins to wait, a toast names its workspace and tab and offers **Jump** and **Later**.
+A long list scrolls by whole entries, and an empty inbox says "You're all caught up".
+
+Use the arrow keys to move between entries and between the buttons of one, **Enter** to press a button and **Esc** to close. Press **Cmd+J** to go to the next agent that is blocked, or the next pane with a pending request; it switches to that tab. If nothing is waiting, Seyal shows a brief notice that is not kept in the inbox. When an agent begins to wait or fails, a toast names its workspace and tab and offers **Jump**, which goes to that toast's own agent, and **Later**.
 
 ![Seyal 2026.12.16 activity view with one agent blocked, one working, and one finished](/images/release-2026-12-16/agent-activity.png)
 
@@ -19,7 +21,7 @@ Use the arrow keys to move between entries and between the buttons of one, **Ent
 
 ## Receive system notifications
 
-The background service can notify you when an agent first becomes blocked or done. If the focused window already shows that agent, Seyal suppresses the duplicate system alert. Check the agent's pane and macOS notification settings if an expected alert is missing.
+Seyal decides once who should be told, then shows it where `notify.channel` says. With the default `in_app`, the window shows a toast. With `system`, the background service sends a system notification when an agent needs you, fails or finishes, after `notify.delay_ms`, and drops it if you looked at the agent meanwhile. If the focused window already shows that agent, Seyal sends nothing. Check the agent's pane and macOS notification settings if an expected alert is missing.
 
 ## Answer a request or approval
 
@@ -40,7 +42,7 @@ An action approval covers the specific action and parameters presented to you.
 
 Errors stay on screen until you dismiss them. Press **Cmd+Shift+Backspace** (**Ctrl+Shift+Backspace** on Linux and Windows) to dismiss the newest one, or click **Dismiss**. Choose **Details** for the technical reason. Problems stay listed in the inbox afterwards.
 
-Set `ui.toasts` to choose what interrupts you: `important` (default) shows only errors and requests that need you, `all` also shows short confirmations that fade, and `off` shows no pop-ups, no sound and no system notifications, and does not open requests by itself. Requests still wait in the inbox with a count.
+Set `ui.toasts` to choose what interrupts you: `important` (default) shows errors, agents that need you or fail, and brief feedback for what you just did, `all` also shows agents that finish, and `off` shows no pop-ups, no sound and no system notifications, and does not open requests by itself. Requests still wait in the inbox with a count.
 
 A paste that could run commands (several lines or control characters) asks first. **Cancel** is selected; press **Y** or choose **Paste** to send it. Opening anything else cancels the paste.
 

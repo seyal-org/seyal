@@ -67,6 +67,9 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
         Vec::new()
     };
     let mut app = App::with_runtime(None, Runtime::new());
+    // A window hears Core's events while a script waits; so does a capture.
+    let mut events = app.rt.events();
+    let mut events_after = 0u64;
     // Screenshots must not depend on the machine's terminal config or appearance.
     app.call("theme.apply", json!({"name":"dark"}));
     app.call(
@@ -326,6 +329,15 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             app.confirm_click();
         } else if let Some(wait) = step["wait_ms"].as_u64() {
             std::thread::sleep(Duration::from_millis(wait.min(30_000)));
+            let batch = events.poll(&mut events_after);
+            if let Some(last) = batch
+                .as_array()
+                .and_then(|b| b.last())
+                .and_then(|e| e["seq"].as_u64())
+            {
+                events_after = events_after.max(last);
+                app.apply_events(batch);
+            }
         } else if step["motion"].as_bool() == Some(true) {
             // Lets the sheet animate, so a capture after a wait shows a transition part way.
             app.animations = true;

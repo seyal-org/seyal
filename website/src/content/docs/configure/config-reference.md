@@ -115,7 +115,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `notify.sound_done` | `"chime"` | Sound name. Empty is silent. |
 | `notify.sound_request` | `"ping"` | Sound name. Empty is silent. |
 | `notify.subagents` | `"suppress"` | Whether sub-agents raise their own alerts. |
-| `ui.toasts` | `"important"` | Which pop-ups appear. Important only shows errors and questions that need you. All adds short confirmations. Off shows none, and everything stays in the notification centre. (Not in release 2026.12.16) |
+| `ui.toasts` | `"important"` | Which pop-ups appear. Important shows errors, agents that need you or fail, and brief feedback for what you just did. All also shows agents that finish. Off shows none, and everything stays in the notification centre. (Not in release 2026.12.16) |
 | `term.bell` | `"visual"` | How a bell from a program is announced. |
 
 ### Privacy & recording

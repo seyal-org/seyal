@@ -2,30 +2,6 @@ use super::compose::animation_progress;
 use super::*;
 
 #[test]
-fn agent_notifications_only_fire_for_new_blocked_or_done_states_when_unfocused() {
-    assert!(should_notify_agent_transition(
-        Some("working"),
-        "blocked",
-        false
-    ));
-    assert!(!should_notify_agent_transition(
-        Some("blocked"),
-        "blocked",
-        false
-    ));
-    assert!(!should_notify_agent_transition(
-        Some("working"),
-        "done",
-        true
-    ));
-    assert!(!should_notify_agent_transition(
-        Some("idle"),
-        "working",
-        false
-    ));
-}
-
-#[test]
 fn multifocus_copy_targets_only_selected_visible_panes() {
     let views = vec![
         PaneView {

@@ -95,7 +95,7 @@ version = 1
 # pane_signals = "quiet"
 # Show Seyal in the macOS menu bar: an icon that lists the agents and notices and reaches the window while it is in the background or minimised (true or false)
 # status_item = true
-# Pop-up notices: important shows only errors and questions that need a person, all also shows short confirmations, off shows none and keeps everything in the notification centre with a count (one of all, important, off)
+# Pop-up notices: important shows errors, agents that need you or fail, and brief feedback for what you just did; all also shows agents that finish; off shows none and keeps every item in the notification centre with a count (one of all, important, off)
 # toasts = "important"
 # Padding between a pane's side edges and its terminal text in logical points; the bottom edge keeps 4 less, and under a header the text starts 4 below it (whole number 0 to 24)
 # pane_padding = 18

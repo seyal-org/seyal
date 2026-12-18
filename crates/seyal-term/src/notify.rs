@@ -1,44 +1,48 @@
-//! System notifications for agents that need you or have finished, raised by the service so
-//! they keep arriving with no window open.
+//! System notifications for agent news, raised by the service so they keep arriving with no
+//! window open. They follow Core's `alert.new` events, the one path agent news takes: Core has
+//! already applied mute, sub-agent, focus and repeat rules, so this only honours
+//! `notify.channel` (system), `notify.delay_ms` (dropped if the alert was seen meanwhile) and the
+//! alert's sound.
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 use seyal_core::runtime::Runtime;
 
 use super::windows::Windows;
 
-/// A new blocked, done or failed state, unless the user is already looking at that agent.
-pub(crate) fn should_notify(previous: Option<&str>, next: &str, watched: bool) -> bool {
-    !watched && previous != Some(next) && matches!(next, "blocked" | "done" | "failed")
-}
-
-/// Where a notification goes: the system, or a test.
-pub(crate) type Sink = Arc<dyn Fn(&str, &str) + Send + Sync>;
+/// Where a notification goes: the system, or a test. Arguments: title, body, sound name.
+pub(crate) type Sink = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
 
 /// The system notification centre.
 pub(crate) fn system() -> Sink {
     Arc::new(show)
 }
 
-/// Starts the notifier thread: follows `agent.state` events of `rt` for as long as it runs.
+/// What a system notification says for an alert (title, body, sound): Core's own words, made safe
+/// to show.
+pub(crate) fn alert_note(alert: &Value) -> (String, String, String) {
+    let clean = |key: &str, max: usize| {
+        crate::app::text_safe::clean(alert[key].as_str().unwrap_or(""))
+            .chars()
+            .take(max)
+            .collect::<String>()
+    };
+    (clean("title", 80), clean("line", 200), clean("sound", 40))
+}
+
+/// Shows the system notification for `alert` now (a window with its own runtime has no service
+/// to do it).
+pub(crate) fn show_alert(alert: &Value) {
+    let (title, body, sound) = alert_note(alert);
+    show(&title, &body, &sound);
+}
+
+/// Starts the notifier thread: follows `alert.new` events of `rt` for as long as it runs.
 pub(crate) fn start(rt: Arc<Runtime>, windows: Arc<Windows>, sink: Sink) {
     if let Err(error) = std::thread::Builder::new()
         .name("notifier".into())
         .spawn(move || {
-            let mut states: HashMap<String, String> = HashMap::new();
-            for agent in rt
-                .call("agent.list", json!({}))
-                .ok()
-                .and_then(|v| v.as_array().cloned())
-                .unwrap_or_default()
-            {
-                if let (Some(name), Some(state)) =
-                    (agent["agent"].as_str(), agent["state"].as_str())
-                {
-                    states.insert(name.to_owned(), state.to_owned());
-                }
-            }
             // Start after what already happened: old events are not news.
             let mut after = rt.last_seq();
             loop {
@@ -59,32 +63,13 @@ pub(crate) fn start(rt: Arc<Runtime>, windows: Arc<Windows>, sink: Sink) {
                 let quiet = !events.is_empty() && toasts_off(&rt);
                 for e in events {
                     after = after.max(e["seq"].as_u64().unwrap_or(0));
-                    if e["kind"] != "agent.state" {
+                    if e["kind"] != "alert.new" || quiet {
                         continue;
                     }
-                    let Some(name) = e["data"]["agent"].as_str().map(str::to_owned) else {
-                        continue;
-                    };
-                    let agent = rt
-                        .call("agent.get", json!({"agent": name}))
-                        .unwrap_or(Value::Null);
-                    let state = agent["state"]
-                        .as_str()
-                        .or(e["data"]["state"].as_str())
-                        .unwrap_or("unknown")
-                        .to_owned();
-                    let source = agent["source"].as_str().unwrap_or("unknown");
-                    let previous = states.insert(name.clone(), state.clone());
-                    let watched = windows.watching(agent["session"].as_str());
-                    if !quiet && should_notify(previous.as_deref(), &state, watched) {
-                        sink(
-                            &format!("Agent {name}"),
-                            &crate::app::agent_ui::notification_body(
-                                &state,
-                                source,
-                                &agent["wait"],
-                            ),
-                        );
+                    let alert = &e["data"];
+                    let watched = windows.watching(alert["target"]["session"].as_str());
+                    if alert["channel"] == "system" && !watched {
+                        deliver_after_delay(&rt, &sink, alert);
                     }
                 }
             }
@@ -92,6 +77,35 @@ pub(crate) fn start(rt: Arc<Runtime>, windows: Arc<Windows>, sink: Sink) {
     {
         eprintln!("notifications unavailable: {error}");
     }
+}
+
+/// Sends the notification for `alert` once its delay has passed, unless the alert was seen in the
+/// meantime (Core marks an alert read when a window looks at its tab).
+fn deliver_after_delay(rt: &Arc<Runtime>, sink: &Sink, alert: &Value) {
+    let (title, body, sound) = alert_note(alert);
+    let delay = alert["delay_ms"].as_u64().unwrap_or(0).min(30_000);
+    if delay == 0 {
+        sink(&title, &body, &sound);
+        return;
+    }
+    let (rt, sink) = (rt.clone(), sink.clone());
+    let id = alert["id"].as_str().unwrap_or("").to_owned();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(delay));
+        let unread = rt
+            .call("alert.list", json!({"unread": true, "limit": 100}))
+            .ok()
+            .is_some_and(|v| {
+                v["alerts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|a| a["id"] == id.as_str())
+            });
+        if unread {
+            sink(&title, &body, &sound);
+        }
+    });
 }
 
 /// Whether `ui.toasts` is `off`: the one rule both the service and the window obey.
@@ -106,23 +120,25 @@ pub(crate) fn show_now(title: &str, body: &str) {
     let (done, wait) = std::sync::mpsc::channel();
     let (title, body) = (title.to_owned(), body.to_owned());
     std::thread::spawn(move || {
-        deliver(&title, &body);
+        deliver(&title, &body, "");
         let _ = done.send(());
     });
     let _ = wait.recv_timeout(Duration::from_millis(1500));
 }
 
-fn show(title: &str, body: &str) {
-    let (title, body) = (title.to_owned(), body.to_owned());
-    std::thread::spawn(move || deliver(&title, &body));
+fn show(title: &str, body: &str, sound: &str) {
+    let (title, body, sound) = (title.to_owned(), body.to_owned(), sound.to_owned());
+    std::thread::spawn(move || deliver(&title, &body, &sound));
 }
 
-fn deliver(title: &str, body: &str) {
+fn deliver(title: &str, body: &str, sound: &str) {
     {
-        let shown = notify_rust::Notification::new()
-            .summary(title)
-            .body(body)
-            .show();
+        let mut note = notify_rust::Notification::new();
+        note.summary(title).body(body);
+        if !sound.is_empty() {
+            note.sound_name(sound);
+        }
+        let shown = note.show();
         if shown.is_err() && cfg!(target_os = "macos") {
             let script = format!(
                 "display notification \"{}\" with title \"{}\"",
@@ -151,16 +167,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn notifications_only_fire_for_new_blocked_or_done_states_nobody_is_watching() {
-        assert!(should_notify(Some("working"), "blocked", false));
-        assert!(should_notify(None, "done", false));
-        assert!(!should_notify(Some("blocked"), "blocked", false));
-        assert!(!should_notify(Some("working"), "done", true));
-        assert!(!should_notify(Some("idle"), "working", false));
+    fn an_alert_becomes_core_s_words_made_safe_with_its_sound() {
+        let (t, b, s) = alert_note(&json!({
+            "title": "An agent finished", "line": "bot\u{1b}[2J finished", "sound": "chime"}));
+        assert_eq!((t.as_str(), s.as_str()), ("An agent finished", "chime"));
+        assert!(!b.contains('\u{1b}'));
     }
 
     #[test]
-    fn the_service_notifies_without_a_window_and_stays_quiet_for_a_watched_agent() {
+    fn the_service_notifies_for_system_alerts_only_and_not_for_a_watched_agent() {
         use std::sync::Mutex;
         let rt = Runtime::new();
         let windows = Arc::new(Windows::default());
@@ -169,8 +184,8 @@ mod tests {
         start(
             rt.clone(),
             windows.clone(),
-            Arc::new(move |t, b| {
-                log.lock().unwrap().push(format!("{t}|{b}"));
+            Arc::new(move |t, b, s| {
+                log.lock().unwrap().push(format!("{t}|{b}|{s}"));
             }),
         );
         let agent = rt
@@ -196,11 +211,21 @@ mod tests {
             // The notifier looks at agent states about once a second.
             std::thread::sleep(Duration::from_millis(1300));
         };
-        // No window is open: a blocked agent raises a notification.
+        // The default channel is in-app: the service says nothing.
+        report("working");
+        report("blocked");
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(seen.lock().unwrap().is_empty(), "in_app is the window's");
+        // With the system channel and no window open, a blocked agent raises a notification.
+        rt.call(
+            "settings.set",
+            json!({"key":"notify.channel","value":"system"}),
+        )
+        .unwrap();
         report("working");
         report("blocked");
         assert!(wait_for(1), "no notification without a window");
-        assert!(seen.lock().unwrap()[0].starts_with("Agent bot|State: blocked"));
+        assert!(seen.lock().unwrap()[0].starts_with("Needs your decision|bot needs you|"));
         // A focused window showing that agent's terminal: nothing is raised.
         windows.report("w", "/tmp/w".into(), true, Some(session.clone()), None);
         report("working");

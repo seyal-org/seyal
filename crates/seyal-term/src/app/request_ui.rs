@@ -429,7 +429,34 @@ impl App {
     /// The pop-ups to draw now, laid out in the workspace.
     pub(super) fn popup_layout(&self) -> Vec<notices::Popup> {
         let shown = self.notices.popups(self.toast_mode, Instant::now());
-        notices::layout_popups(self.geometry().workspace, &shown)
+        let workspace = self.geometry().workspace;
+        // Toasts never cover the pane-close strip: a strip in the lower half lifts the stack above
+        // it, and any toast that would still touch it waits.
+        let strip = self.strip_layout().map(|l| l.rect);
+        let clearance = strip
+            .filter(|r| r[1] + r[3] * 0.5 > workspace[1] + workspace[3] * 0.5)
+            .map_or(0.0, |r| (workspace[1] + workspace[3] - r[1]).max(0.0));
+        notices::clear_of(notices::layout_popups(workspace, clearance, &shown), strip)
+    }
+
+    /// Goes to the agent a toast is about (not to whichever agent waits next).
+    pub(super) fn jump_from_toast(&mut self, id: u64) {
+        let agent = self.notices.agent_of(id).map(str::to_owned);
+        self.notices.dismiss_popup(id);
+        match agent {
+            Some(agent) => {
+                // Focusing marks it seen; revealing brings its tab and workspace to the front.
+                let pane = self.call("agent.get", json!({"agent": agent}))["pane"]
+                    .as_str()
+                    .map(str::to_owned);
+                self.action("agent.focus", json!({"agent": agent}));
+                if let Some(pane) = pane {
+                    self.reveal_pane(pane);
+                }
+                self.sync();
+            }
+            None => self.run_command(keys::Command::JumpToAttention),
+        }
     }
 
     /// An accessibility press on a pop-up's row: dismisses that pop-up. True when `node` is one of
@@ -446,9 +473,10 @@ impl App {
         let jump = index >= 8;
         if let Some(popup) = self.popup_layout().get(index as usize % 8) {
             let id = popup.id;
-            self.notices.dismiss_popup(id);
             if jump && popup.jump.is_some() {
-                self.run_command(keys::Command::JumpToAttention);
+                self.jump_from_toast(id);
+            } else {
+                self.notices.dismiss_popup(id);
             }
             self.force_dirty = true;
             self.sync();
@@ -467,9 +495,8 @@ impl App {
             Some(notices::PopupHit::Dismiss(id)) => self.notices.dismiss_popup(id),
             Some(notices::PopupHit::Details(id)) => self.notices.toggle_details(id),
             Some(notices::PopupHit::Jump(id)) => {
-                // Jump is the "Jump to Agent That Needs You" command, the same as its key.
-                self.notices.dismiss_popup(id);
-                self.run_command(keys::Command::JumpToAttention);
+                // Jump goes to the agent this toast is about.
+                self.jump_from_toast(id);
             }
             None => {}
         }
