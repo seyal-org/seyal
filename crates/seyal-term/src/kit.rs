@@ -922,6 +922,44 @@ pub(super) fn pill_button(
     drawn
 }
 
+/// The two shapes of the K6 switch: a pill track and a white knob. `at` is 0 when off, 1 when on
+/// and between while it slides: the track goes from the tray groove to the accent, lit from above.
+/// Returned as shapes so a caller that clips or fades its own drawing can place them itself.
+pub(super) fn switch_shapes(rect: UiRect, at: f32, colors: ChromeColors) -> [UiShape; 2] {
+    let at = at.clamp(0.0, 1.0);
+    let off = mix(surface_fill(colors), colors.text, 0.16);
+    let track = mix(off, colors.accent, at);
+    let h = rect[3];
+    let d = h - 4.0;
+    [
+        UiShape {
+            rect,
+            fill: mix(track, [255, 255, 255, 255], 0.16 * at),
+            fill_end: Some(track),
+            border: tokens::line(colors.dark),
+            border_width: Some(0.5),
+            radii: [h * 0.5; 4],
+            ..UiShape::default()
+        },
+        UiShape {
+            rect: [rect[0] + 2.0 + (rect[2] - h) * at, rect[1] + 2.0, d, d],
+            fill: [255, 255, 255, 255],
+            border_width: Some(0.0),
+            radii: [d * 0.5; 4],
+            shadows: [
+                UiShadow {
+                    color: [0, 0, 0, 64],
+                    offset: [0.0, 1.0],
+                    blur: 1.5,
+                    spread: 0.0,
+                },
+                UiShadow::default(),
+            ],
+            ..UiShape::default()
+        },
+    ]
+}
+
 /// How far a pressed button shrinks.
 const PRESS_SCALE: f32 = 0.96;
 

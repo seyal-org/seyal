@@ -42,7 +42,6 @@ struct Colors {
     blue_tint: UiColor,
     blue_text: UiColor,
     backdrop: UiColor,
-    accent: UiColor,
 }
 
 /// `over` blended `amount` of the way toward `tint`, opaque.
@@ -74,7 +73,6 @@ impl Colors {
             blue_tint: blend(fill, chrome.accent, 0.14),
             blue_text: chrome.accent,
             backdrop: super::tokens::scrim(chrome.dark),
-            accent: chrome.accent,
         }
     }
 }
@@ -275,19 +273,6 @@ fn input(
 
 fn row_capacity(height: f32, fixed_height: f32, max_rows: usize) -> usize {
     (((height - 2.0 * (MARGIN + PAD) - fixed_height) / ROW).floor() as usize).min(max_rows)
-}
-
-fn row_color(scene: &mut UiScene, rect: UiRect, selected: bool, colors: &Colors) -> UiColor {
-    if selected {
-        scene.shape(super::tokens::menu_lens_shape(
-            inset(rect, 0.0, 1.0),
-            8.0,
-            colors.accent,
-        ));
-        super::tokens::ON_LENS
-    } else {
-        colors.primary
-    }
 }
 
 #[path = "form_ui.rs"]
@@ -659,17 +644,18 @@ fn draw_confirm(app: &App, scene: &mut UiScene, width: f32, height: f32, colors:
 }
 
 fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
-    let (title, footer, items, top) = match app.overlay {
-        Overlay::Keymap => ("Keymap", "↑ ↓  Inspect", &app.key_bindings, 30.0),
+    use super::kit::{self, HeaderStyle, RowSpec, RowState};
+    let (title, keys, items, top) = match app.overlay {
+        Overlay::Keymap => ("Keymap", &[("\u{2191}\u{2193}", "inspect")][..], &app.key_bindings, 30.0),
         Overlay::Search => (
             "Search Panes",
-            "↑ ↓  Select     ↵  Focus",
+            &[("\u{2191}\u{2193}", "select"), ("\u{21b5}", "focus")][..],
             &app.search_results,
             75.0,
         ),
         Overlay::Hints => (
             "Hints",
-            "↑ ↓  Select     ↵ / 1–9  Copy     O  Open URL",
+            &[("\u{2191}\u{2193}", "select"), ("\u{21b5}", "copy"), ("O", "open URL")][..],
             &app.hint_results,
             30.0,
         ),
@@ -687,71 +673,74 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
     let bottom = top + ROW * if empty { 1.0 } else { count as f32 };
     let panel = Panel::centered(width, height, 600.0, bottom + foot);
     panel.draw(scene, colors);
-    heading(scene, panel.band(0.0, 25.0), title, colors);
+    kit::section_header(
+        scene,
+        panel.band(0.0, 25.0),
+        title,
+        Some(items.len()),
+        None,
+        HeaderStyle::Group,
+        colors.chrome,
+    );
     if app.overlay == Overlay::Search {
         input(
             scene,
             panel.band(30.0, 36.0),
             &app.query,
             &app.preedit,
-            "Filter panes…",
+            "Filter panes\u{2026}",
             colors,
         );
     }
     if empty {
-        let label = match app.overlay {
-            Overlay::Search => "No matching panes",
-            Overlay::Hints => "No visible URLs, paths or hashes",
-            _ => "No key bindings",
+        let (head, detail) = match app.overlay {
+            Overlay::Search => ("No matching panes", "Try a different word."),
+            Overlay::Hints => (
+                "No visible URLs, paths or hashes",
+                "Hints appear for what is on screen.",
+            ),
+            _ => ("No key bindings", "Bindings you set show up here."),
         };
-        text(
+        kit::empty_state(
             scene,
-            inset(panel.band(top, ROW), GUTTER, 0.0),
-            label,
-            colors.muted,
-            13.0,
-            false,
+            panel.band(top, ROW * 3.0),
+            super::process_tile::TileKind::Notice,
+            head,
+            detail,
+            None,
+            colors.chrome,
         );
     }
     for (offset, item) in items.iter().skip(start).take(count).enumerate() {
         let rect = panel.band(top + offset as f32 * ROW, ROW);
         let selected = offset == 0 && app.overlay != Overlay::Keymap;
-        let color = row_color(scene, rect, selected, colors);
-        let text_value = match app.overlay {
-            Overlay::Keymap => format!(
-                "{} → {} · {}",
-                field(item, "chord", ""),
-                field(item, "action", ""),
-                if item["default"] == true {
-                    "default"
-                } else {
-                    "custom"
-                }
+        let (title, hint) = match app.overlay {
+            Overlay::Keymap => (
+                field(item, "action", "").to_owned(),
+                format!(
+                    "{}  \u{b7}  {}",
+                    field(item, "chord", ""),
+                    if item["default"] == true { "default" } else { "custom" }
+                ),
             ),
-            Overlay::Search => super::search_preview(item, false).trim_start().to_owned(),
-            _ => format!(
-                "[{}] {}",
-                field(item, "kind", "hint"),
-                field(item, "text", "")
+            Overlay::Search => (
+                super::search_preview(item, false).trim_start().to_owned(),
+                String::new(),
             ),
+            _ => (field(item, "text", "").to_owned(), field(item, "kind", "hint").to_owned()),
         };
-        text(
+        kit::menu_row(
             scene,
-            inset(rect, GUTTER, 0.0),
-            text_value,
-            color,
-            14.0,
-            false,
+            rect,
+            &RowSpec {
+                hint: Some(hint.as_str()).filter(|h| !h.is_empty()),
+                ..RowSpec::new(&super::text_safe::clean(&title))
+            },
+            if selected { RowState::Selected } else { RowState::Normal },
+            colors.chrome,
         );
     }
-    text(
-        scene,
-        panel.band(bottom + 3.0, 24.0),
-        footer,
-        colors.muted,
-        12.0,
-        false,
-    );
+    footer_keys(scene, panel.band(bottom + 3.0, 24.0), keys, colors);
     if let Some(conflict) = conflict {
         text(
             scene,
@@ -765,6 +754,19 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
             12.0,
             false,
         );
+    }
+}
+
+/// A footer line of keycaps, each followed by what it does.
+fn footer_keys(scene: &mut UiScene, rect: UiRect, keys: &[(&str, &str)], colors: &Colors) {
+    let mid = rect[1] + rect[3] * 0.5;
+    let mut x = rect[0] + 2.0;
+    for (cap, label) in keys {
+        x += super::kit::keycap(scene, x, mid, cap, super::kit::CapSurface::Plain, colors.chrome)
+            + 6.0;
+        let w = super::kit::text_width(label, 12.0) + 10.0;
+        text(scene, [x, rect[1], w, rect[3]], *label, colors.muted, 12.0, false);
+        x += w + 12.0;
     }
 }
 

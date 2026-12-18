@@ -309,47 +309,11 @@ fn draw_row(
     kit::menu_row(scene, rect, &spec, state, chrome);
 }
 
-/// The Show advanced switch: a tray-filled track that takes the accent gradient when on, and a
-/// white knob.
+/// The Show advanced switch: the kit's switch.
 fn draw_toggle(scene: &mut UiScene, rect: UiRect, on: bool, chrome: ChromeColors) {
-    let accent = chrome.accent;
-    let lit = std::array::from_fn(|i| {
-        (f32::from(accent[i]) + (255.0 - f32::from(accent[i])) * 0.15).round() as u8
-    });
-    scene.shape(crate::app::gpu::UiShape {
-        rect,
-        fill: if on { lit } else { tokens::tray(chrome.dark) },
-        fill_end: on.then_some(accent),
-        border: if on {
-            [0; 4]
-        } else {
-            tokens::line(chrome.dark)
-        },
-        border_width: Some(if on { 0.0 } else { 0.5 }),
-        radii: [rect[3] * 0.5; 4],
-        ..Default::default()
-    });
-    let knob = if on {
-        rect[0] + rect[2] - 20.0
-    } else {
-        rect[0] + 2.0
-    };
-    scene.shape(crate::app::gpu::UiShape {
-        rect: [knob, rect[1] + 2.0, 18.0, 18.0],
-        fill: [255; 4],
-        border_width: Some(0.0),
-        radii: [9.0; 4],
-        shadows: [
-            crate::app::gpu::UiShadow {
-                color: [0, 0, 0, 64],
-                offset: [0.0, 1.0],
-                blur: 1.5,
-                spread: 0.0,
-            },
-            Default::default(),
-        ],
-        ..Default::default()
-    });
+    for shape in kit::switch_shapes(rect, if on { 1.0 } else { 0.0 }, chrome) {
+        scene.shape(shape);
+    }
 }
 
 /// A footer hint: a plain cap and its label. Returns the width taken.

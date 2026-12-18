@@ -1425,7 +1425,12 @@ pub(super) fn find_bar(
     let w = (workspace[2] - 16.0).min(380.0);
     let x = workspace[0] + workspace[2] - w - 8.0;
     let y = workspace[1] + 8.0;
-    shape(scene, [x, y, w, 34.0], 10.0, colors.surface, colors.border);
+    super::kit::popover_surface(
+        scene,
+        [x, y, w, 34.0],
+        super::kit::Radius::HoverCard,
+        colors,
+    );
     label(
         scene,
         [x + 12.0, y, 40.0, 34.0],
@@ -1451,20 +1456,19 @@ pub(super) fn find_bar(
         false,
     );
     let toggle = [x + w - 38.0, y + 5.0, 28.0, 24.0];
-    if case_sensitive {
-        shape(scene, toggle, 6.0, colors.canvas, colors.accent);
-    }
-    label(
+    // The case switch is a kit button: lit (primary) while case matters, quiet otherwise.
+    super::kit::pill_button(
         scene,
-        [toggle[0] + 5.0, toggle[1], 22.0, 24.0],
+        toggle,
         "Aa",
-        12.0,
         if case_sensitive {
-            colors.text
+            super::kit::ButtonKind::Primary
         } else {
-            colors.muted
+            super::kit::ButtonKind::Secondary
         },
-        case_sensitive,
+        super::kit::ButtonState::default(),
+        None,
+        colors,
     );
 }
 
