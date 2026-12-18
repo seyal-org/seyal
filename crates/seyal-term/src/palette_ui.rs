@@ -5,10 +5,12 @@
 use serde_json::Value;
 
 use super::{
-    CLEAR, Colors, GUTTER, MARGIN, PAD, UiColor, UiRect, UiScene, UiText, column, inset,
-    paint_text, shape, text,
+    CLEAR, Colors, GUTTER, MARGIN, PAD, UiRect, UiScene, UiText, column, inset, paint_text, shape,
+    text,
 };
 use crate::app::App;
+use crate::app::appearance::ChromeColors;
+use crate::app::kit;
 
 pub(super) const WIDTH: f32 = 660.0;
 const TOP: f32 = 64.0;
@@ -19,7 +21,6 @@ const SECTION: f32 = 26.0;
 const FOOT: f32 = 40.0;
 const NOTICE: f32 = 78.0;
 const BUTTON: f32 = 30.0;
-const CHIP: f32 = 22.0;
 
 /// One line of the list.
 #[derive(Clone, Debug, PartialEq)]
@@ -189,47 +190,37 @@ pub(super) fn hit(
         .map(|(i, _)| Hit::Row(*i))
 }
 
+/// The row's chord as one keycap, right-aligned at `right` and centred in the row at `y`. On the
+/// selected row it sits on the lens.
 fn key_caps(
     scene: &mut UiScene,
     right: f32,
     y: f32,
     caps: &[String],
-    colors: &Colors,
-    muted: UiColor,
+    selected: bool,
+    chrome: ChromeColors,
 ) {
-    let mut x = right;
-    for cap in caps.iter().rev() {
-        let wide = cap.chars().count() > 1;
-        let w = if wide {
-            10.0 + 7.0 * cap.chars().count() as f32
-        } else {
-            CHIP
-        };
-        x -= w;
-        shape(
-            scene,
-            [x, y + (ROW - CHIP) * 0.5, w, CHIP],
-            colors.inset,
-            colors.border,
-            6.0,
-            0.0,
-        );
-        paint_text(
-            scene,
-            UiText {
-                rect: [x, y + (ROW - CHIP) * 0.5, w, CHIP],
-                text: cap.clone(),
-                color: muted,
-                size: 12.0,
-                align_center: true,
-                ..Default::default()
-            },
-        );
-        x -= 4.0;
+    if caps.is_empty() {
+        return;
     }
+    let chord = kit::join_labels(caps, kit::MAC);
+    let left = right - kit::keycap_width(&chord);
+    let surface = if selected {
+        kit::CapSurface::OnLens
+    } else {
+        kit::CapSurface::Plain
+    };
+    kit::keycap(scene, left, y + ROW * 0.5, &chord, surface, chrome);
 }
 
-fn draw_row(scene: &mut UiScene, rect: UiRect, row: &Value, selected: bool, colors: &Colors) {
+fn draw_row(
+    scene: &mut UiScene,
+    rect: UiRect,
+    row: &Value,
+    selected: bool,
+    colors: &Colors,
+    chrome: ChromeColors,
+) {
     let available = row["available"] != false;
     if selected {
         scene.shape(crate::app::tokens::menu_lens_shape(
@@ -244,16 +235,11 @@ fn draw_row(scene: &mut UiScene, rect: UiRect, row: &Value, selected: bool, colo
         .flatten()
         .filter_map(|c| c.as_str().map(str::to_owned))
         .collect();
-    let caps_width: f32 = caps
-        .iter()
-        .map(|c| {
-            if c.chars().count() > 1 {
-                14.0 + 7.0 * c.chars().count() as f32
-            } else {
-                26.0
-            }
-        })
-        .sum();
+    let caps_width = if caps.is_empty() {
+        0.0
+    } else {
+        kit::keycap_width(&kit::join_labels(&caps, kit::MAC))
+    };
     let label = inset(rect, GUTTER, 0.0);
     let title_w = (label[2] * 0.36).min(230.0);
     let title_color = if selected {
@@ -300,12 +286,8 @@ fn draw_row(scene: &mut UiScene, rect: UiRect, row: &Value, selected: bool, colo
         rect[0] + rect[2] - 8.0,
         rect[1],
         &caps,
-        colors,
-        if selected {
-            crate::app::tokens::ON_LENS_MUTED
-        } else {
-            colors.muted
-        },
+        selected,
+        chrome,
     );
 }
 
@@ -327,26 +309,23 @@ fn draw_toggle(scene: &mut UiScene, rect: UiRect, on: bool, colors: &Colors) {
     );
 }
 
-fn hint(scene: &mut UiScene, x: f32, y: f32, cap: &str, label: &str, colors: &Colors) -> f32 {
-    let cap_w = 10.0 + 7.0 * cap.chars().count() as f32;
-    shape(
+/// A footer hint: a plain keycap and its label. Returns the width taken.
+fn hint(
+    scene: &mut UiScene,
+    x: f32,
+    y: f32,
+    cap: &str,
+    label: &str,
+    colors: &Colors,
+    chrome: ChromeColors,
+) -> f32 {
+    let cap_w = kit::keycap(
         scene,
-        [x, y + 9.0, cap_w, 22.0],
-        colors.inset,
-        colors.border,
-        6.0,
-        0.0,
-    );
-    paint_text(
-        scene,
-        UiText {
-            rect: [x, y + 9.0, cap_w, 22.0],
-            text: cap.into(),
-            color: colors.muted,
-            size: 12.0,
-            align_center: true,
-            ..Default::default()
-        },
+        x,
+        y + FOOT * 0.5,
+        cap,
+        kit::CapSurface::Plain,
+        chrome,
     );
     let label_w = 8.0 * label.chars().count() as f32;
     text(
@@ -361,6 +340,7 @@ fn hint(scene: &mut UiScene, x: f32, y: f32, cap: &str, label: &str, colors: &Co
 }
 
 pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
+    let chrome = app.chrome_colors();
     let l = layout(app, width, height);
     shape(scene, l.panel, colors.surface, colors.border, 14.0, 22.0);
     // Search field with its focus ring.
@@ -463,7 +443,14 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         );
     }
     for (i, rect) in &l.rows {
-        draw_row(scene, *rect, &app.filtered[*i], *i == app.selected, colors);
+        draw_row(
+            scene,
+            *rect,
+            &app.filtered[*i],
+            *i == app.selected,
+            colors,
+            chrome,
+        );
     }
     // Footer: key hints, then the switch.
     shape(
@@ -479,7 +466,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
     let mut x = l.footer[0] + PAD + 2.0;
     if !app.filtered.is_empty() {
         for (cap, label) in [("\u{2191}\u{2193}", "Select"), ("\u{21b5}", "Run")] {
-            x += hint(scene, x, l.footer[1], cap, label, colors);
+            x += hint(scene, x, l.footer[1], cap, label, colors, chrome);
         }
     }
     text(
