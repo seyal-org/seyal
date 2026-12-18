@@ -5,7 +5,7 @@
 //! its own beyond "a connect I asked for is still running". The saved hosts and their states come
 //! from `host.list` (no network access), a pane's host from `panel.state`. The actions are the
 //! typed ones: `host.connect` (with `force` only when the person chose Retry), `host.status`,
-//! `remote.session` with `pane.attach` for Open Pane, `pane.focus` for Focus and `host.add`
+//! `remote.session` with `pane.attach` for Open Pane (and Open SSH Pane Here, which asks for the host), `pane.focus` for Focus and `host.add`
 //! (through the palette form) for Add Host. Nothing here trusts a host key: a rejected key is
 //! shown with its reason, and Retry asks Core to try again, nothing more.
 
@@ -264,7 +264,12 @@ pub(super) fn items(app: &App) -> Vec<Item> {
             host.link
         };
         let panes = panes_on(app, Some(&host.destination));
-        let mut subtitle = format!("{} \u{b7} {}", host.destination, host.transport);
+        let mut subtitle = format!(
+            "{} \u{b7} {} \u{b7} {}",
+            host.destination,
+            host.transport,
+            link.word().to_lowercase()
+        );
         if let Some(reason) = host
             .reason
             .as_deref()
@@ -563,6 +568,8 @@ const EMPTY: f32 = 150.0;
 pub(super) enum Target {
     Run { id: Option<String>, action: Action },
     AddHost,
+    /// Ask for a destination and open an ssh pane on it.
+    SshPane,
 }
 
 pub(super) enum Entry {
@@ -583,13 +590,10 @@ pub(super) struct Popover {
     pub entries: Vec<Entry>,
     pub rule: f32,
     pub add: UiRect,
+    pub ssh: UiRect,
     pub items: Vec<Item>,
     pub first: usize,
     pub capacity: usize,
-}
-
-fn action_width(action: Action) -> f32 {
-    kit::text_width(action.label(), 11.5) * 1.1 + 14.0
 }
 
 impl Popover {
@@ -600,7 +604,7 @@ impl Popover {
         let x = anchor[0].min((width - WIDTH - 8.0).max(8.0)).max(8.0);
         let bottom = (anchor[1] - 6.0).min(height - 8.0);
         let top_limit = super::scene::TITLE_HEIGHT + 8.0;
-        let fixed = PAD * 2.0 + kit::FIELD_HEIGHT + 8.0 + kit::RULE_HEIGHT + ADD_ROW;
+        let fixed = PAD * 2.0 + kit::FIELD_HEIGHT + 8.0 + kit::RULE_HEIGHT + 2.0 * ADD_ROW;
         let room = (bottom - top_limit - fixed - 2.0 * kit::CAPTION_HEIGHT).max(ROW);
         let capacity = (room / ROW).floor().max(1.0) as usize;
         let no_hosts = !items.iter().any(|item| item.id.is_some());
@@ -652,20 +656,12 @@ impl Popover {
                 section = Some(live);
             }
             let rect = [x + PAD, top, inner, ROW];
-            let mut cursor = rect[0] + rect[2] - 12.0;
-            let mut actions: Vec<_> = items[index]
+            // The row's one trailing word is its chosen action; the whole row presses it.
+            let actions: Vec<_> = items[index]
                 .actions()
                 .into_iter()
-                .rev()
-                .map(|action| {
-                    let w = action_width(action);
-                    cursor -= w;
-                    let at = [cursor, rect[1] + 24.0, w, 20.0];
-                    cursor -= 4.0;
-                    (at, action)
-                })
+                .map(|action| (rect, action))
                 .collect();
-            actions.reverse();
             entries.push(Entry::Row {
                 rect,
                 index,
@@ -689,6 +685,8 @@ impl Popover {
         let rule = top;
         top += kit::RULE_HEIGHT;
         let add = [x + PAD, top, inner, ADD_ROW];
+        top += ADD_ROW;
+        let ssh = [x + PAD, top, inner, ADD_ROW];
         top += ADD_ROW + PAD;
         Self {
             panel: [x, y, WIDTH, top - y],
@@ -696,6 +694,7 @@ impl Popover {
             entries,
             rule,
             add,
+            ssh,
             items,
             first,
             capacity,
@@ -707,6 +706,9 @@ impl Popover {
         if super::scene::contains(self.add, point) {
             return Some(self.items.len());
         }
+        if super::scene::contains(self.ssh, point) {
+            return Some(self.items.len() + 1);
+        }
         self.entries.iter().find_map(|entry| match entry {
             Entry::Row { rect, index, .. } if super::scene::contains(*rect, point) => Some(*index),
             _ => None,
@@ -717,6 +719,9 @@ impl Popover {
     pub(super) fn hit(&self, point: [f32; 2]) -> Option<Target> {
         if super::scene::contains(self.add, point) {
             return Some(Target::AddHost);
+        }
+        if super::scene::contains(self.ssh, point) {
+            return Some(Target::SshPane);
         }
         for entry in &self.entries {
             match entry {
@@ -773,58 +778,6 @@ fn fit(text: &str, size: f32, width: f32) -> String {
         let keep = room.saturating_sub(1);
         format!("{}\u{2026}", text.chars().take(keep).collect::<String>())
     }
-}
-
-fn chip_width(link: Link) -> f32 {
-    kit::text_width(link.word(), 10.5) * 1.1 + 26.0
-}
-
-/// The state chip of a row, right-aligned in `rect`.
-fn draw_state_chip(
-    scene: &mut UiScene,
-    rect: UiRect,
-    link: Link,
-    on_lens: bool,
-    colors: ChromeColors,
-) {
-    let width = chip_width(link);
-    let chip = [
-        rect[0] + rect[2] - width,
-        rect[1] + (rect[3] - 18.0) * 0.5,
-        width,
-        18.0,
-    ];
-    let base = link
-        .status()
-        .map_or(colors.muted, |status| colors.status_color(status));
-    if on_lens {
-        chrome::shape(scene, chip, 9.0, tokens::ON_ACCENT_CAP, [0; 4]);
-    } else {
-        let mut tint = base;
-        tint[3] = if colors.dark { 40 } else { 36 };
-        chrome::shape(scene, chip, 9.0, tint, [0; 4]);
-    }
-    let ink = if on_lens {
-        tokens::ON_LENS
-    } else if colors.dark {
-        base
-    } else {
-        [base[0] / 5 * 4, base[1] / 5 * 4, base[2] / 5 * 4, 255]
-    };
-    let (dx, dy) = (chip[0] + 10.0, chip[1] + 9.0);
-    if link.status().is_some() {
-        chrome::shape(scene, [dx - 3.0, dy - 3.0, 6.0, 6.0], 3.0, ink, [0; 4]);
-    } else {
-        chrome::shape(scene, [dx - 3.5, dy - 3.5, 7.0, 7.0], 3.5, [0; 4], ink);
-    }
-    chrome::label(
-        scene,
-        [chip[0] + 17.0, chip[1], width - 19.0, 18.0],
-        link.word(),
-        10.5,
-        ink,
-        true,
-    );
 }
 
 pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
@@ -896,20 +849,32 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         let _ = (x, w, top);
     }
     kit::menu_rule(scene, pop.panel[0], pop.rule, WIDTH, colors);
-    kit::menu_row(
-        scene,
-        pop.add,
-        &RowSpec {
-            leading: Leading::Icon(Icon::Add),
-            ..RowSpec::new("Add Host\u{2026}")
-        },
-        if selected == pop.items.len() || on_add {
-            RowState::Selected
-        } else {
-            RowState::Normal
-        },
-        colors,
-    );
+    let on_ssh = super::scene::contains(pop.ssh, pointer);
+    for (rect, title, icon, index, hot) in [
+        (pop.add, "Add Host\u{2026}", Icon::Add, pop.items.len(), on_add),
+        (
+            pop.ssh,
+            "Open SSH Pane Here\u{2026}",
+            Icon::Remote,
+            pop.items.len() + 1,
+            on_ssh,
+        ),
+    ] {
+        kit::menu_row(
+            scene,
+            rect,
+            &RowSpec {
+                leading: Leading::Icon(icon),
+                ..RowSpec::new(title)
+            },
+            if selected == index || hot {
+                RowState::Selected
+            } else {
+                RowState::Normal
+            },
+            colors,
+        );
+    }
     // The scroll cues, over the rows.
     if let (Some(first), Some(last)) = (
         pop.entries.iter().find_map(|e| match e {
@@ -939,6 +904,21 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     }
 }
 
+/// The dot a link wears: its status colour, hollow for a saved host that is not connected.
+fn dot_of(link: Link, colors: ChromeColors) -> Leading<'static> {
+    match link.status() {
+        Some(status) => Leading::Dot {
+            color: colors.status_color(status),
+            hollow: false,
+        },
+        None => Leading::Dot {
+            color: tokens::text_tertiary(colors.dark),
+            hollow: true,
+        },
+    }
+}
+
+/// One host: a status dot, its name over a detail line, and the one word of what Enter does.
 fn draw_row(
     scene: &mut UiScene,
     rect: UiRect,
@@ -948,58 +928,28 @@ fn draw_row(
     actions: &[(UiRect, Action)],
     colors: ChromeColors,
 ) {
-    let [x, y, w, _] = rect;
-    let text_left = x + 12.0 + 24.0 + 10.0;
-    let chip_w = chip_width(item.link);
-    let actions_w: f32 = actions.iter().map(|(r, _)| r[2] + 4.0).sum();
-    let title = fit(&item.label, 13.0, w - (text_left - x) - chip_w - 20.0);
-    let detail = fit(&item.subtitle, 11.0, w - (text_left - x) - actions_w - 16.0);
-    let state = if lens {
-        RowState::Selected
-    } else {
-        RowState::Normal
-    };
-    let ink = kit::menu_row(
+    let word = picked
+        .or_else(|| actions.first().map(|(_, action)| *action))
+        .map(Action::label);
+    let text_left = rect[0] + 12.0 + 22.0;
+    let title = fit(&item.label, 13.0, rect[2] - (text_left - rect[0]) - 100.0);
+    let detail = fit(&item.subtitle, 11.0, rect[2] - (text_left - rect[0]) - 100.0);
+    kit::menu_row(
         scene,
         rect,
         &RowSpec {
-            leading: Leading::Tile(TileKind::Host),
+            leading: dot_of(item.link, colors),
             detail: Some(&detail),
+            hint: word,
             ..RowSpec::new(&title)
         },
-        state,
+        if lens {
+            RowState::Selected
+        } else {
+            RowState::Normal
+        },
         colors,
     );
-    draw_state_chip(scene, [x, y + 5.0, w - 12.0, 18.0], item.link, lens, colors);
-    for (i, (button, action)) in actions.iter().enumerate() {
-        let on = picked == Some(*action);
-        if on {
-            chrome::shape(
-                scene,
-                *button,
-                10.0,
-                if lens {
-                    tokens::ON_ACCENT_CAP
-                } else {
-                    tokens::hover(colors.dark)
-                },
-                [0; 4],
-            );
-        }
-        let primary = i == 0;
-        let color = if lens {
-            if on {
-                tokens::ON_LENS
-            } else {
-                tokens::ON_LENS_MUTED
-            }
-        } else if primary || on {
-            colors.accent
-        } else {
-            ink.hint
-        };
-        chrome::label(scene, *button, action.label(), 11.5, color, true);
-    }
 }
 
 // ---------------------------------------------------------------- the app side
@@ -1065,8 +1015,8 @@ impl App {
     }
 
     pub(super) fn connection_row_count(&self) -> usize {
-        // The Add Host row is selectable too.
-        items(self).len() + 1
+        // The Add Host and Open SSH Pane rows are selectable too.
+        items(self).len() + 2
     }
 
     /// Runs a row's action. Focus, Open Pane and Add Host close the popover; the connect actions
@@ -1077,6 +1027,14 @@ impl App {
                 self.set_overlay(Overlay::None);
                 self.query.clear();
                 self.open_palette_for("host.add");
+            }
+            Target::SshPane => {
+                // `remote.session` is the typed Core action; its form asks for the host. The
+                // session it returns is attached to a new pane when it answers
+                // (`ssh_session_opened`).
+                self.set_overlay(Overlay::None);
+                self.query.clear();
+                self.open_palette_for("remote.session");
             }
             Target::Run { id, action } => {
                 let Some(item) = items(self).into_iter().find(|item| item.id == id) else {
@@ -1110,6 +1068,18 @@ impl App {
         self.force_dirty = true;
     }
 
+    /// `remote.session` answered from the palette form: put the session in a new pane beside the
+    /// focused one, as Open Pane does for a saved host.
+    pub(super) fn ssh_session_opened(&mut self, value: &Value) {
+        if let Some(session) = value["session"].as_str() {
+            let pane = self.focused.clone();
+            self.action(
+                "pane.attach",
+                json!({"session": session, "pane": pane, "dir": "right"}),
+            );
+        }
+    }
+
     /// A new pane that runs an ssh session on `destination` beside the focused pane.
     pub(super) fn open_host_pane(&mut self, destination: &str) {
         if destination.is_empty() {
@@ -1131,7 +1101,10 @@ impl App {
     /// The row Enter runs.
     pub(super) fn selected_connection_target(&self) -> Option<Target> {
         let all = items(self);
-        let index = self.selected.min(all.len());
+        let index = self.selected.min(all.len() + 1);
+        if index == all.len() + 1 {
+            return Some(Target::SshPane);
+        }
         let Some(item) = all.get(index) else {
             return Some(Target::AddHost);
         };
@@ -1308,6 +1281,11 @@ impl App {
             "Add Host".to_owned(),
             self.selected == all.len(),
         ));
+        rows.push((
+            A11Y_CONNECTIONS_SSH,
+            "Open SSH Pane Here".to_owned(),
+            self.selected == all.len() + 1,
+        ));
         super::panels::AccessiblePanel {
             id: A11Y_CONNECTIONS,
             label: "Connections".into(),
@@ -1344,6 +1322,11 @@ impl App {
             self.sync();
             return true;
         }
+        if node.0 == A11Y_CONNECTIONS_SSH {
+            self.run_connection_target(Target::SshPane);
+            self.sync();
+            return true;
+        }
         let Some(slot) = node.0.checked_sub(A11Y_CONNECTIONS + 1) else {
             return false;
         };
@@ -1371,6 +1354,7 @@ impl App {
 
 pub(super) const A11Y_CONNECTIONS: u64 = 0x7800_0000;
 const A11Y_CONNECTIONS_ADD: u64 = A11Y_CONNECTIONS + 0x1000;
+const A11Y_CONNECTIONS_SSH: u64 = A11Y_CONNECTIONS + 0x1001;
 pub(super) const A11Y_HOST_CHIP: u64 = 0x7801_0001;
 
 #[cfg(test)]

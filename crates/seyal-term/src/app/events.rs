@@ -493,6 +493,9 @@ impl ApplicationHandler<UserEvent> for App {
                 if name == "pane.reopen" && value.get("error").is_none() {
                     self.undo_toast = None;
                 }
+                if name == "remote.session" && value.get("error").is_none() {
+                    self.ssh_session_opened(&value);
+                }
                 if name.starts_with("host.") {
                     self.hosts_answered(&name, &value);
                 }

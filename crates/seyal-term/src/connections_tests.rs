@@ -155,7 +155,7 @@ fn the_popover_opens_selects_and_runs_with_the_keyboard() {
     app.conn.hosts = parse_hosts(&fixture());
     assert_eq!(app.overlay, Overlay::Connections);
     let count = app.connection_row_count();
-    assert_eq!(count, 7, "this Mac, five hosts and Add Host");
+    assert_eq!(count, 8, "this Mac, five hosts, Add Host and Open SSH Pane");
     // Down to the lost host, Enter asks for a reconnect and keeps the popover open.
     app.selected = 2;
     assert_eq!(
@@ -167,6 +167,8 @@ fn the_popover_opens_selects_and_runs_with_the_keyboard() {
     );
     app.selected = 6;
     assert_eq!(app.selected_connection_target(), Some(Target::AddHost));
+    app.selected = 7;
+    assert_eq!(app.selected_connection_target(), Some(Target::SshPane));
 }
 
 #[test]
@@ -197,6 +199,8 @@ fn geometry_hits_rows_actions_and_add_host() {
     );
     let add = pop.add;
     assert_eq!(pop.hit([add[0] + 4.0, add[1] + 4.0]), Some(Target::AddHost));
+    let ssh = pop.ssh;
+    assert_eq!(pop.hit([ssh[0] + 4.0, ssh[1] + 4.0]), Some(Target::SshPane));
     assert_eq!(
         pop.row_at([add[0] + 4.0, add[1] + 4.0]),
         Some(pop.items.len())
