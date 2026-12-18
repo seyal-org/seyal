@@ -190,6 +190,13 @@ pub(super) struct SettingsSheet {
     /// empty until the scan ends.
     pub(super) fonts: std::sync::Arc<std::sync::Mutex<Option<Vec<String>>>>,
     pub(super) fonts_started: bool,
+    /// The shortcuts and agent programs, read on a worker; filled when it ends.
+    pub(super) page_slot: std::sync::Arc<std::sync::Mutex<Option<RawPageData>>>,
+    pub(super) page_loading: bool,
+    /// The last frame drawn had something moving, so one more is due when it stops.
+    pub(super) moved: bool,
+    /// The last input was a key: focus rings show. A click hides them.
+    pub(super) keyboard_focus: bool,
     pub(super) anims: Vec<Anim>,
     /// Sections visited, for Back and Forward.
     pub(super) history: Vec<usize>,
@@ -224,6 +231,10 @@ impl SettingsSheet {
             hover: None,
             fonts: std::sync::Arc::new(std::sync::Mutex::new(None)),
             fonts_started: false,
+            page_slot: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            page_loading: false,
+            moved: false,
+            keyboard_focus: false,
             anims: Vec::new(),
             history: vec![0],
             cursor: 0,
@@ -451,15 +462,16 @@ impl App {
     /// Every row with its presentation. The whole list fits one reply; it is still read in pages
     /// of 40 (a short page is the last) and the loop is bounded, so a server that ignores the
     /// offset cannot hold the window.
-    fn settings_rows(&self) -> Result<Value, ErrorBody> {
+    fn settings_rows(&self, presentation: bool) -> Result<Value, ErrorBody> {
+        const PAGE: usize = 400;
         let mut all: Vec<Value> = Vec::new();
-        for _ in 0..20 {
+        for _ in 0..5 {
             let page = self.rt.call(
                 "settings.list",
-                json!({"presentation": true, "offset": all.len(), "limit": 40}),
+                json!({"presentation": presentation, "offset": all.len(), "limit": PAGE}),
             )?;
             let rows = page.as_array().cloned().unwrap_or_default();
-            let last = rows.len() < 40;
+            let last = rows.len() < PAGE;
             all.extend(rows);
             if last {
                 break;
@@ -469,7 +481,7 @@ impl App {
     }
 
     pub(super) fn open_settings(&mut self, query: Option<&str>) {
-        let rows = self.settings_rows();
+        let rows = self.settings_rows(true);
         let mut sheet = SettingsSheet::new(rows.as_ref().unwrap_or(&Value::Null));
         if let Err(e) = rows {
             sheet.notice = Some(format!(
@@ -491,68 +503,65 @@ impl App {
         self.sync();
     }
 
-    /// Reads what the Shortcuts and Agents pages show beyond the registry: the key bindings with
-    /// their titles (`keys.list`, `actions.search`) and the agent programs found
-    /// (`integration.inventory`). A read that fails leaves its list empty and says so on the page.
+    /// Starts reading what the Shortcuts and Agents pages show beyond the registry (the titles of
+    /// the key bindings and the agent programs found) on a worker, so no click waits for it. The
+    /// pages say "Loading" until `settings_poll` picks the answer up.
     pub(super) fn settings_page_data(&mut self) {
-        let titles = self
-            .rt
-            .call("actions.search", json!({"query": "", "limit": 500}))
-            .ok()
-            .map(|v| {
-                v["results"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|a| {
-                        let title = a["presentation"]["title"]
-                            .as_str()
-                            .or(a["title"].as_str())?;
-                        Some((a["id"].as_str()?.to_owned(), title.to_owned()))
-                    })
-                    .collect::<std::collections::HashMap<String, String>>()
-            })
-            .unwrap_or_default();
-        let mut bindings: Vec<Binding> = self
-            .key_bindings
-            .iter()
-            .filter(|b| b["available"] != false)
-            .filter_map(|b| {
-                let action = b["action"].as_str()?.to_owned();
-                let title = titles
-                    .get(&action)
-                    .cloned()
-                    .unwrap_or_else(|| action_title(&action));
-                Some(Binding {
-                    chord: b["chord"].as_str()?.to_owned(),
-                    context: b["context"].as_str().unwrap_or("global").to_owned(),
-                    action,
-                    title,
-                })
-            })
-            .collect();
-        bindings.sort_by_key(|b| (b.title.to_lowercase(), b.chord.clone()));
-        let integrations: Vec<Integration> = self
-            .rt
-            .call("integration.inventory", json!({}))
-            .ok()
-            .and_then(|v| v["harnesses"].as_array().cloned())
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|h| {
-                Some(Integration {
-                    kind: h["kind"].as_str()?.to_owned(),
-                    installed: h["installed"] == true,
-                    path: h["path"].as_str().unwrap_or("").to_owned(),
-                    resume: h["resume"] == true,
-                    hook_snippet: h["hook_snippet"] == true,
-                })
-            })
-            .collect();
+        let Some(sheet) = self.settings_sheet.as_mut() else {
+            return;
+        };
+        sheet.page_loading = true;
+        let slot = sheet.page_slot.clone();
+        let rt = self.rt.clone();
+        let proxy = self.proxy.clone();
+        if proxy.is_none() {
+            // No event loop to wake (a capture or a test): read it now.
+            let raw = fetch_page_data(|m, p| rt.call_background(m, p));
+            if let Ok(mut slot) = slot.lock() {
+                *slot = Some(raw);
+            }
+            self.settings_poll();
+            return;
+        }
+        std::thread::spawn(move || {
+            let raw = fetch_page_data(|m, p| rt.call_background(m, p));
+            if let Ok(mut slot) = slot.lock() {
+                *slot = Some(raw);
+            }
+            if let Some(proxy) = proxy {
+                let _ = proxy.send_event(crate::app::UserEvent::SettingsReady);
+            }
+        });
+    }
+
+    /// Takes the page data a worker finished, if any.
+    pub(super) fn settings_poll(&mut self) {
+        let Some(raw) = self
+            .settings_sheet
+            .as_ref()
+            .and_then(|s| s.page_slot.try_lock().ok().and_then(|mut v| v.take()))
+        else {
+            return;
+        };
+        let bindings = bindings_from(&self.key_bindings, &raw.titles);
         if let Some(sheet) = &mut self.settings_sheet {
             sheet.bindings = bindings;
-            sheet.integrations = integrations;
+            sheet.integrations = raw.integrations;
+            sheet.page_loading = false;
         }
+        self.force_dirty = true;
+    }
+
+    /// Whether the settings scene must be rebuilt for the next frame: something is moving, or it
+    /// moved on the last one and has to be drawn once more in its resting state.
+    pub(super) fn settings_frame_due(&mut self) -> bool {
+        let moving = self.settings_animating();
+        let Some(sheet) = self.settings_sheet.as_mut() else {
+            return false;
+        };
+        let due = moving || sheet.moved;
+        sheet.moved = moving;
+        due
     }
 
     pub(super) fn close_settings(&mut self) {
@@ -564,10 +573,19 @@ impl App {
 
     /// Reads every row again after a change, keeping the window's own state.
     fn settings_reload(&mut self) {
-        let rows = self.settings_rows();
+        // What a change can move is the values, never the labels and choices, so one read
+        // without the presentation (the larger part of a row) is enough.
+        let rows = self.settings_rows(false);
         if let Some(sheet) = &mut self.settings_sheet {
             match rows {
-                Ok(rows) => sheet.model = Model::parse(&rows),
+                Ok(rows) => {
+                    if !sheet.model.update_values(&rows) {
+                        sheet.notice = Some(
+                            "The settings changed under this window. Close and reopen it."
+                                .to_owned(),
+                        );
+                    }
+                }
                 Err(e) => {
                     sheet.notice = Some(format!(
                         "The settings could not be read again: {}.",
@@ -1117,6 +1135,9 @@ impl App {
     }
 
     pub(super) fn settings_click(&mut self) {
+        if let Some(sheet) = self.settings_sheet.as_mut() {
+            sheet.keyboard_focus = false;
+        }
         let point = self.logical_pointer();
         let Some(built) = self.settings_built() else {
             return;
@@ -1529,6 +1550,7 @@ impl App {
         let Some(sheet) = self.settings_sheet.as_mut() else {
             return;
         };
+        sheet.keyboard_focus = true;
         let popup = sheet.popup.clone();
         match key {
             WinitKey::Named(NamedKey::Escape) => {
@@ -2109,4 +2131,77 @@ fn program_problem(key: &str, text: &str) -> Option<String> {
             .is_some_and(|paths| std::env::split_paths(&paths).any(|d| runnable(&d.join(text))))
     };
     (!found).then(|| format!("\u{201C}{text}\u{201D} is not a program that can be run here."))
+}
+
+/// What the worker reads for the Shortcuts and Agents pages.
+pub(super) struct RawPageData {
+    titles: std::collections::HashMap<String, String>,
+    integrations: Vec<Integration>,
+}
+
+/// The two reads behind those pages, through whatever calls the service.
+pub(super) fn fetch_page_data(
+    call: impl Fn(&str, Value) -> Result<Value, ErrorBody>,
+) -> RawPageData {
+    let titles = call("actions.search", json!({"query": "", "limit": 500}))
+        .ok()
+        .map(|v| {
+            v["results"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|a| {
+                    let title = a["presentation"]["title"]
+                        .as_str()
+                        .or(a["title"].as_str())?;
+                    Some((a["id"].as_str()?.to_owned(), title.to_owned()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let integrations = call("integration.inventory", json!({}))
+        .ok()
+        .and_then(|v| v["harnesses"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|h| {
+            Some(Integration {
+                kind: h["kind"].as_str()?.to_owned(),
+                installed: h["installed"] == true,
+                path: h["path"].as_str().unwrap_or("").to_owned(),
+                resume: h["resume"] == true,
+                hook_snippet: h["hook_snippet"] == true,
+            })
+        })
+        .collect();
+    RawPageData {
+        titles,
+        integrations,
+    }
+}
+
+/// The key bindings with their action titles, in the order the page lists them.
+fn bindings_from(
+    key_bindings: &[Value],
+    titles: &std::collections::HashMap<String, String>,
+) -> Vec<Binding> {
+    let mut bindings: Vec<Binding> = key_bindings
+        .iter()
+        .filter(|b| b["available"] != false)
+        .filter_map(|b| {
+            let action = b["action"].as_str()?.to_owned();
+            let title = titles
+                .get(&action)
+                .cloned()
+                .unwrap_or_else(|| action_title(&action));
+            Some(Binding {
+                chord: b["chord"].as_str()?.to_owned(),
+                context: b["context"].as_str().unwrap_or("global").to_owned(),
+                action,
+                title,
+            })
+        })
+        .collect();
+    bindings.sort_by_key(|b| (b.title.to_lowercase(), b.chord.clone()));
+    bindings
 }

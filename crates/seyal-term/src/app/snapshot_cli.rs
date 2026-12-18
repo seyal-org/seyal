@@ -322,6 +322,12 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             app.confirm_click();
         } else if let Some(wait) = step["wait_ms"].as_u64() {
             std::thread::sleep(Duration::from_millis(wait.min(30_000)));
+        } else if step["motion"].as_bool() == Some(true) {
+            // Lets the sheet animate, so a capture after a wait shows a transition part way.
+            app.animations = true;
+            app.reduced_motion = false;
+            app.os_reduced_motion = false;
+            app.os_high_contrast = false;
         } else if step.get("settings_open").is_some() {
             // Opens the Settings sheet, optionally with a search already typed.
             app.open_settings(step["settings_open"].as_str());

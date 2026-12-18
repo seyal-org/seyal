@@ -208,6 +208,8 @@ pub(super) struct PageData<'a> {
     pub integrations: &'a [Integration],
     pub bindings: &'a [Binding],
     pub filter: &'a str,
+    /// The worker has not answered yet.
+    pub loading: bool,
 }
 
 /// A button of the "Configuration file" card.
@@ -285,6 +287,28 @@ impl Model {
         Self { settings }
     }
 
+    /// Takes the current values from a list read without presentation. False when the list does
+    /// not match the settings this model has (the window was built from another registry).
+    pub(super) fn update_values(&mut self, rows: &Value) -> bool {
+        let Some(rows) = rows.as_array() else {
+            return false;
+        };
+        let mut seen = 0;
+        for row in rows {
+            let Some(s) = row["key"]
+                .as_str()
+                .and_then(|k| self.settings.iter_mut().find(|s| s.key == k))
+            else {
+                return false;
+            };
+            s.value = row["value"].clone();
+            s.changed = row["changed"] == true;
+            s.portable = row["portable"] == true;
+            seen += 1;
+        }
+        seen == self.settings.len()
+    }
+
     pub(super) fn get(&self, key: &str) -> Option<&Setting> {
         self.settings.iter().find(|s| s.key == key)
     }
@@ -356,12 +380,33 @@ impl Model {
         let mut items: Vec<Item> = Vec::new();
         if section == "agents" {
             items.push(Item::Card("Integrations".to_owned()));
-            items.extend(data.integrations.iter().cloned().map(Item::Integration));
+            // Programs found are rows; the ones not found are one line, not a row each.
+            items.extend(
+                data.integrations
+                    .iter()
+                    .filter(|i| i.installed)
+                    .cloned()
+                    .map(Item::Integration),
+            );
+            let missing: Vec<String> = data
+                .integrations
+                .iter()
+                .filter(|i| !i.installed)
+                .map(|i| super::draw::integration_name(&i.kind))
+                .collect();
+            if !missing.is_empty() {
+                items.push(Item::Note(format!(
+                    "Not found here: {}.",
+                    missing.join(", ")
+                )));
+            }
             if data.integrations.is_empty() {
-                items.push(Item::Note(
+                items.push(Item::Note(if data.loading {
+                    "Loading agent programs\u{2026}".to_owned()
+                } else {
                     "No agent programs were listed. Integrations appear here when Seyal can read the inventory."
-                        .to_owned(),
-                ));
+                        .to_owned()
+                }));
             }
         }
         for (title, rows) in cards {
@@ -435,7 +480,9 @@ impl Model {
                 }
             }
             if shown == 0 {
-                items.push(Item::Note(if data.bindings.is_empty() {
+                items.push(Item::Note(if data.bindings.is_empty() && data.loading {
+                    "Loading shortcuts\u{2026}".to_owned()
+                } else if data.bindings.is_empty() {
                     "No key bindings were listed.".to_owned()
                 } else {
                     format!("No binding matches \u{201c}{}\u{201d}.", data.filter.trim())

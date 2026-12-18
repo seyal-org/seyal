@@ -21,6 +21,9 @@ pub(super) const NAV_WIDTH: f32 = 244.0;
 /// Below this width the navigator folds into a rail of icons.
 const NARROW: f32 = 760.0;
 const RAIL_WIDTH: f32 = 68.0;
+/// The navigator starts below the window's own buttons (close, minimise, zoom), which sit over
+/// the top-left corner of a window whose content runs under its title bar.
+const NAV_TOP: f32 = 40.0;
 const ROW_ICON: f32 = 24.0;
 
 /// What a screen reader is told a control is.
@@ -158,6 +161,8 @@ pub(super) struct Out<'a> {
     pub(super) motion: bool,
     /// A tooltip for the control under the pointer: where, and what it says.
     pub(super) tip: Option<(UiRect, String)>,
+    /// Draw focus rings: only while the keyboard drives the window, never after a click.
+    pub(super) rings: bool,
 }
 
 impl Out<'_> {
@@ -364,7 +369,7 @@ impl Out<'_> {
             }
             return;
         }
-        if self.focus == target {
+        if self.focus == target && self.rings {
             let ring = [rect[0] - 2.0, rect[1] - 2.0, rect[2] + 4.0, rect[3] + 4.0];
             let accent = self.c.accent;
             self.shape(ring, [0; 4], accent, 8.0, 0.0);
@@ -555,6 +560,7 @@ fn page_items(sheet: &SettingsSheet, sections: &[Section]) -> Vec<Item> {
                 integrations: &sheet.integrations,
                 bindings: &sheet.bindings,
                 filter: &sheet.binding_filter,
+                loading: sheet.page_loading,
             },
         )
     })
@@ -574,21 +580,15 @@ fn item_height(sheet: &SettingsSheet, item: &Item, width: f32, config_saves: boo
 }
 
 fn integration_help(i: &super::model::Integration) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    parts.push(if i.installed {
-        format!("Found at {}", i.path)
+    let mut parts: Vec<&str> = vec![if i.resume {
+        "Can resume a session"
     } else {
-        "Not found on this machine".to_owned()
-    });
-    parts.push(if i.resume {
-        "Can resume a session".to_owned()
-    } else {
-        "Launch only".to_owned()
-    });
+        "Launch only"
+    }];
     if i.hook_snippet {
-        parts.push("Lifecycle hooks available".to_owned());
+        parts.push("Lifecycle hooks available");
     }
-    parts.join(" · ")
+    parts.join(" \u{b7} ")
 }
 
 /// `full` lays every item out from the start of the content, none cut, so each control's place in
@@ -625,6 +625,7 @@ pub(super) fn build_with(
         anims: &sheet.anims,
         motion: env.motion,
         tip: None,
+        rings: sheet.keyboard_focus,
     };
     let base = !out.modal;
     // The window is the whole viewport: page, then navigator.
@@ -645,7 +646,7 @@ pub(super) fn build_with(
     let search = if narrow {
         [vw - 12.0 - 190.0 - 44.0 - 52.0, 16.0, 190.0, 32.0]
     } else {
-        [12.0, 16.0, nav_w - 24.0, 32.0]
+        [12.0, NAV_TOP, nav_w - 24.0, 32.0]
     };
     let search_bg = if narrow { c.canvas } else { c.sidebar };
     out.shape(
@@ -693,7 +694,7 @@ pub(super) fn build_with(
 
     // Sections, with a gap between clusters and a selection that slides.
     let mut ys: Vec<f32> = Vec::new();
-    let mut sy = 62.0;
+    let mut sy = if narrow { 62.0 } else { NAV_TOP + 46.0 };
     for (i, sec) in sections.iter().enumerate() {
         if i > 0 && sections[i - 1].cluster != sec.cluster {
             sy += 14.0;

@@ -1939,3 +1939,147 @@ fn discovered_selects_render_with_the_machine_choices_and_keep_the_default() {
         assert!(texts(&app).contains(&shown), "{key} shows {shown}");
     }
 }
+
+fn ms(since: std::time::Instant) -> f64 {
+    since.elapsed().as_secs_f64() * 1000.0
+}
+
+/// Time budgets for the paths a click and a frame take, with every row of the registry loaded.
+/// The numbers are printed so a run shows how far under the budget it is (`--nocapture`).
+#[test]
+fn opening_switching_pages_changing_a_value_and_drawing_stay_inside_their_budgets() {
+    let t = std::time::Instant::now();
+    let mut app = open();
+    let open_ms = ms(t);
+    let rows = sheet(&app).model.settings.len();
+    assert!(rows > 100, "{rows} rows");
+    let release = !cfg!(debug_assertions);
+    // Debug builds are about ten times slower than the shipped one; the budget scales with it.
+    let scale = if release { 1.0 } else { 12.0 };
+
+    // The best of three walks over every page: a loaded machine slows one walk, not all.
+    let n = sheet(&app).model.sections().len();
+    let mut switch_ms = f64::MAX;
+    for _ in 0..3 {
+        let t = std::time::Instant::now();
+        for i in 0..n {
+            app.settings_activate(Target::Section(i));
+        }
+        switch_ms = switch_ms.min(ms(t) / n as f64);
+    }
+
+    let mut scene = UiScene::default();
+    let t = std::time::Instant::now();
+    for _ in 0..20 {
+        scene = UiScene::default();
+        app.draw_settings(&mut scene);
+    }
+    let draw_ms = ms(t) / 20.0;
+
+    goto(&mut app, "Terminal");
+    let t = std::time::Instant::now();
+    app.settings_activate(Target::Toggle("term.cursor_blink".into()));
+    let change_ms = ms(t);
+
+    let t = std::time::Instant::now();
+    app.settings_hover_moved();
+    let hover_ms = ms(t);
+    drop(scene);
+
+    println!(
+        "settings timings ({}): open {open_ms:.1} ms, section switch {switch_ms:.2} ms, frame {draw_ms:.2} ms, value change {change_ms:.2} ms, hover {hover_ms:.2} ms, {rows} rows",
+        if release { "release" } else { "debug" }
+    );
+    assert!(switch_ms < 8.0 * scale, "section switch {switch_ms:.2} ms");
+    assert!(draw_ms < 8.0 * scale, "frame {draw_ms:.2} ms");
+    assert!(change_ms < 25.0 * scale, "value change {change_ms:.2} ms");
+    assert!(hover_ms < 4.0 * scale, "hover {hover_ms:.2} ms");
+    assert!(open_ms < 250.0 * scale, "open {open_ms:.1} ms");
+}
+
+#[test]
+fn a_page_fade_asks_for_a_rebuild_every_frame_and_one_more_when_it_ends() {
+    let mut app = open();
+    app.animations = true;
+    app.reduced_motion = false;
+    app.os_reduced_motion = false;
+    app.os_high_contrast = false;
+    assert!(app.motion_allowed());
+    // Idle: no frames.
+    assert!(!app.settings_frame_due());
+    goto(&mut app, "Terminal");
+    assert!(app.settings_animating());
+    assert!(
+        app.settings_frame_due(),
+        "a fade in progress needs a fresh scene"
+    );
+    // Time passes beyond the fade: the last frame was mid-fade, so one more is due.
+    for a in &mut app.settings_sheet.as_mut().unwrap().anims {
+        a.at -= std::time::Duration::from_secs_f32(super::ANIM_SECS + 0.1);
+    }
+    assert!(!app.settings_animating());
+    assert!(app.settings_frame_due(), "the resting state is drawn once");
+    assert!(!app.settings_frame_due(), "then idle again: zero frames");
+    assert!(
+        app.settings_sheet
+            .as_ref()
+            .unwrap()
+            .anims
+            .iter()
+            .all(|a| a.at.elapsed().as_secs_f32() > super::ANIM_SECS)
+    );
+}
+
+#[test]
+fn the_page_data_is_read_off_the_click_path_and_pages_say_loading_until_it_lands() {
+    let mut app = open();
+    {
+        let sheet = app.settings_sheet.as_mut().unwrap();
+        sheet.bindings.clear();
+        sheet.integrations.clear();
+        sheet.page_loading = true;
+    }
+    goto(&mut app, "Shortcuts");
+    assert!(texts(&app).iter().any(|t| t.contains("Loading shortcuts")));
+    goto(&mut app, "Agents & integrations");
+    assert!(
+        texts(&app)
+            .iter()
+            .any(|t| t.contains("Loading agent programs"))
+    );
+    app.settings_page_data();
+    assert!(!sheet(&app).page_loading);
+    assert!(!sheet(&app).integrations.is_empty());
+    // Programs found are rows; those not found are one line, and no path is printed.
+    let all = texts(&app).join("\n");
+    assert!(!all.contains("Found at"), "{all}");
+    assert!(
+        sheet(&app).integrations.iter().all(|i| i.installed) || all.contains("Not found here:"),
+        "{all}"
+    );
+}
+
+#[test]
+fn a_click_hides_focus_rings_and_a_key_shows_them() {
+    let mut app = open();
+    goto(&mut app, "Terminal");
+    assert!(!sheet(&app).keyboard_focus);
+    app.settings_key(&WinitKey::Named(NamedKey::Tab), None, false);
+    assert!(sheet(&app).keyboard_focus);
+    app.pointer = (1295.0, 815.0);
+    app.settings_click();
+    assert!(!sheet(&app).keyboard_focus);
+}
+
+#[test]
+fn the_navigator_starts_below_the_window_buttons() {
+    let app = open();
+    let hits = app.settings_hits();
+    let search = hits.iter().find(|h| h.target == Target::Search).unwrap();
+    assert!(search.rect[1] >= 36.0, "search at {:?}", search.rect);
+    let first = hits
+        .iter()
+        .find(|h| h.target == Target::Section(0))
+        .unwrap();
+    assert!(first.rect[1] >= search.rect[1] + search.rect[3]);
+}
