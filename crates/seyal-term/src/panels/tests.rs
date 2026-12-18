@@ -236,6 +236,31 @@ fn the_sidebar_lists_the_active_workspaces_tabs_and_reaches_all_forty_panes() {
 }
 
 #[test]
+fn a_pane_scrolled_into_view_from_above_brings_its_tab_row_with_it() {
+    let mut state = PanelsState::new();
+    let tabs: Vec<_> = (0..12)
+        .map(|tab| {
+            let a = format!("p{}", tab * 3);
+            let b = format!("p{}", tab * 3 + 1);
+            let c = format!("p{}", tab * 3 + 2);
+            let root = json!({"type":"split","a":{"type":"split","a":{"type":"pane","pane":a},"b":{"type":"pane","pane":b}},"b":{"type":"pane","pane":c}});
+            json!({"id":format!("t{tab}"),"name":format!("Tab {tab}"),"root":root})
+        })
+        .collect();
+    let model_panes: Vec<_> = (0..36).map(|i| json!({"id":format!("p{i}")})).collect();
+    let layout_model = json!({"model": {"active_workspace": 0, "panes":model_panes,"workspaces": [
+        {"id": "w1", "name": "Development", "tabs": tabs}]}});
+    let mut disclosure = (0..12).map(|i| (format!("t{i}"), i == 0)).collect();
+    state.navigator = navigator_rows(&layout_model, &[], TreeDepth::Panes, &mut disclosure);
+    // The list was scrolled to the end; the first tab (with 3 panes) is expanded again and its
+    // last pane is selected: the tab row comes into view with it.
+    state.sidebar_first = 8;
+    let visible = 6;
+    state.keep_sidebar_visible(3, visible);
+    assert_eq!(state.sidebar_first, 0, "the tab row shows above its panes");
+}
+
+#[test]
 fn every_one_of_forty_panes_is_reachable_by_scrolling() {
     let mut state = PanelsState::new();
     let tabs: Vec<_> = (0..10)
