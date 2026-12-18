@@ -562,6 +562,7 @@ impl App {
         {
             self.query.clear();
             self.selected = 0;
+            self.overflow_first = 0;
             self.set_overlay(Overlay::Sessions);
             self.sync();
             return;
@@ -815,34 +816,38 @@ impl App {
                 WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
                 WinitKey::Named(NamedKey::ArrowDown) => {
                     self.selected = (self.selected + 1).min(tabs.len().saturating_sub(1));
+                    self.overflow_follow_selection();
                 }
                 WinitKey::Named(NamedKey::ArrowUp) => {
-                    self.selected = self.selected.saturating_sub(1)
+                    self.selected = self.selected.saturating_sub(1);
+                    self.overflow_follow_selection();
                 }
                 WinitKey::Named(NamedKey::Enter) => {
-                    if let Some(id) = tabs.get(self.selected).and_then(|tab| tab["id"].as_str()) {
-                        self.activate_tab(id);
+                    if let Some(tab) = tabs.get(self.selected) {
+                        self.activate_tab(&tab.id);
                     }
                 }
                 WinitKey::Named(NamedKey::Backspace) => {
                     self.query.pop();
                     self.selected = 0;
+                    self.overflow_first = 0;
                 }
                 WinitKey::Character(ref text) if self.modifiers.super_key() || leader => {
-                    if text.eq_ignore_ascii_case("n") {
+                    if text.eq_ignore_ascii_case("n") || text.eq_ignore_ascii_case("t") {
                         self.new_tab();
                     } else if let Some(index) = text
                         .parse::<usize>()
                         .ok()
                         .filter(|index| (1..=9).contains(index))
-                        && let Some(id) = tabs.get(index - 1).and_then(|tab| tab["id"].as_str())
+                        && let Some(tab) = tabs.get(index - 1)
                     {
-                        self.activate_tab(id);
+                        self.activate_tab(&tab.id);
                     }
                 }
                 WinitKey::Character(ref text) if !self.modifiers.control_key() => {
                     self.query.push_str(text);
                     self.selected = 0;
+                    self.overflow_first = 0;
                 }
                 _ => {}
             }
@@ -1266,6 +1271,7 @@ impl App {
         } else if matches!(self.overlay, Overlay::Sessions | Overlay::Workspaces) {
             self.query.push_str(&t);
             self.selected = 0;
+            self.overflow_first = 0;
             self.force_dirty = true;
             self.sync();
         } else if !self.copy_mode

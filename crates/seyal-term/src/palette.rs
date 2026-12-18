@@ -2,9 +2,10 @@ use serde_json::Value;
 
 pub(super) fn action_matches(action: &Value, query: &str) -> bool {
     let text = format!(
-        "{} {}",
+        "{} {} {}",
         action["name"].as_str().unwrap_or(""),
-        action["description"].as_str().unwrap_or("")
+        action["description"].as_str().unwrap_or(""),
+        action["keywords"].as_str().unwrap_or("")
     )
     .to_lowercase();
     let mut chars = text.chars();

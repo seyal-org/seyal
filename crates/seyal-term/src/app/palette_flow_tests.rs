@@ -17,6 +17,15 @@ fn opened() -> App {
     app
 }
 
+/// The rows that are not a jump to a tab.
+fn actions_only(app: &App) -> Vec<Value> {
+    app.filtered
+        .iter()
+        .filter(|row| !row["tab"].is_object())
+        .cloned()
+        .collect()
+}
+
 fn titles(app: &App) -> Vec<String> {
     app.filtered
         .iter()
@@ -28,8 +37,11 @@ fn titles(app: &App) -> Vec<String> {
 fn the_empty_palette_offers_popular_commands_by_their_titles() {
     let app = opened();
     assert!(!app.filtered.is_empty());
-    assert_eq!(app.filtered[0]["section"], "Popular");
-    for row in &app.filtered {
+    // The open tabs come first, then the actions.
+    assert_eq!(app.filtered[0]["section"], "Open tabs");
+    let actions = actions_only(&app);
+    assert_eq!(actions[0]["section"], "Popular");
+    for row in &actions {
         let title = row["title"].as_str().unwrap();
         assert!(
             !title.contains('.') && !title.is_empty(),
@@ -125,8 +137,9 @@ fn a_run_command_is_listed_under_recent_next_time() {
     app.palette_recent.clear();
     palette_rows::remember(&mut app.palette_recent, "tab.create");
     app.refilter_now();
-    assert_eq!(app.filtered[0]["section"], "Recent");
-    assert_eq!(app.filtered[0]["name"], "tab.create");
+    let actions = actions_only(&app);
+    assert_eq!(actions[0]["section"], "Recent");
+    assert_eq!(actions[0]["name"], "tab.create");
 }
 
 #[test]

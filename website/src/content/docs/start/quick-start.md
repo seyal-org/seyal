@@ -21,7 +21,7 @@ Press **Cmd+D** to split right, or **Cmd+Shift+D** to split down. Click the new 
 
 ## 3. Find an action by name
 
-Press **Cmd+Shift+P** (the **Jump to anything** bar at the top shows the shortcut), type `split`, and press **Enter** to run a match, or **Esc** to leave. Every Seyal action is listed here, including ones without a shortcut. See [keyboard shortcuts](/start/keyboard/).
+Press **Cmd+Shift+P** (or choose **Command Palette…** from the **File** menu), type `split`, and press **Enter** to run a match, or **Esc** to leave. Every Seyal action is listed here, including ones without a shortcut. See [keyboard shortcuts](/start/keyboard/).
 
 ## 4. Close the window and come back
 

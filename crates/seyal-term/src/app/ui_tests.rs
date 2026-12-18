@@ -736,11 +736,71 @@ fn many_tabs_keep_a_minimum_width_and_overflow_into_a_list() {
     let slots = toolbar.tab_slots();
     assert!(slots.len() < 40 && !slots.is_empty());
     assert!(slots.iter().all(|(r, _)| r[2] >= tabstrip::TAB_MIN_WIDTH));
-    let last = slots[slots.len() - 1].0;
-    assert!(matches!(
-        toolbar.hit([last[0] + last[2] + 15.0, last[1] + last[3] / 2.0]),
-        Some(Tool::Sessions)
-    ));
+    // The "+" and "\u{22ef}" buttons follow the tray, outside it.
+    let tray = toolbar.tray().expect("a tray");
+    let more = toolbar.sessions_button().expect("the overflow button");
+    assert!(more[0] >= tray[0] + tray[2], "outside the tray");
+    let centre = |r: Rect| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+    assert!(matches!(toolbar.hit(centre(more)), Some(Tool::Sessions)));
+    let add = (0..900)
+        .map(|x| [x as f32, 27.0])
+        .find(|p| matches!(toolbar.hit(*p), Some(Tool::NewTab)))
+        .expect("the new-tab button");
+    assert!(add[0] >= tray[0] + tray[2] && add[0] < more[0]);
+}
+
+#[test]
+fn seven_tabs_fit_at_1180_in_content_sized_capsules_without_overflow() {
+    let mut app = app_with_tabs(7);
+    let names = [
+        "dev",
+        "agent",
+        "a-much-longer-tab-name",
+        "logs",
+        "bench",
+        "web",
+        "deploy",
+    ];
+    let tabs: Vec<Value> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            json!({"id":format!("t{i}"),"name":n,"name_is_custom":true,
+                "root":{"pane":format!("p{i}")}})
+        })
+        .collect();
+    app.last_layout = json!({"model":{"active_workspace":0,"workspaces":[{"id":"w1","name":"Work","tabs":tabs}],"panes":[]}});
+    app.tab = "t2".into();
+    let toolbar = Toolbar::new(&app, 1180.0);
+    let slots = toolbar.tab_slots();
+    assert_eq!(slots.len(), 7, "all seven fit");
+    assert!(toolbar.sessions_button().is_none(), "no overflow button");
+    let widths: Vec<f32> = slots.iter().map(|(r, _)| r[2]).collect();
+    assert!(
+        widths.iter().any(|w| (w - widths[0]).abs() > 1.0),
+        "capsules follow their content, not one equal width: {widths:?}"
+    );
+    // The active capsule is at least as wide as its name.
+    assert!(widths[2] >= kit::text_width("a-much-longer-tab-name", 13.0));
+    assert!(widths.iter().all(|w| *w >= tabstrip::TAB_MIN_WIDTH));
+}
+
+#[test]
+fn the_title_bar_has_no_jump_field_in_either_tab_placement() {
+    for titlebar in [true, false] {
+        let mut app = app_with_tabs(3);
+        app.panels.tabs_titlebar = titlebar;
+        let width = 1180.0;
+        let mut scene = UiScene::default();
+        Toolbar::new(&app, width).draw(&mut scene, &app, width, app.chrome_colors());
+        for text in scene.texts() {
+            assert!(
+                text.text != "Jump to anything" && !text.text.contains('P'),
+                "titlebar={titlebar}: {}",
+                text.text
+            );
+        }
+    }
 }
 
 #[test]

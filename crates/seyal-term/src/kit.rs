@@ -218,6 +218,11 @@ pub(super) enum Leading<'a> {
     Tile(TileKind<'a>),
     /// A 14 pt column that holds a check mark when `true`.
     Check(bool),
+    /// A check column, then a 16 pt workspace orb in the colour.
+    Orb {
+        color: UiColor,
+        checked: bool,
+    },
 }
 
 /// The content of a row.
@@ -233,6 +238,12 @@ pub(super) struct RowSpec<'a> {
     pub leading: Leading<'a>,
     /// A destructive row's lens is the danger colour.
     pub destructive: bool,
+    /// A status chip before the hint (a tab that needs the person, a running program).
+    pub status: Option<Status>,
+    /// A check mark at the trailing edge: this is the current item.
+    pub checked: bool,
+    /// A count pip (items elsewhere that need the person), before the hint.
+    pub badge: Option<usize>,
 }
 
 impl<'a> RowSpec<'a> {
@@ -244,6 +255,9 @@ impl<'a> RowSpec<'a> {
             hint: None,
             leading: Leading::None,
             destructive: false,
+            status: None,
+            checked: false,
+            badge: None,
         }
     }
 }
@@ -331,6 +345,14 @@ pub(super) fn menu_row(
             }
             left += 14.0 + 10.0;
         }
+        Leading::Orb { color, checked } => {
+            if checked {
+                check_mark(scene, [left + 7.0, mid], ink.icon);
+            }
+            left += 14.0 + 8.0;
+            super::workspaces::orb(scene, [left + 8.0, mid], 16.0, color);
+            left += 16.0 + 10.0;
+        }
         Leading::Tile(kind) => {
             let size = if two_line { 24.0 } else { 22.0 };
             glyph_tile(
@@ -346,8 +368,12 @@ pub(super) fn menu_row(
         }
     }
     let mut right = x + w - 12.0;
+    if spec.checked {
+        check_mark(scene, [right - 7.0, mid], ink.title);
+        right -= 14.0 + 8.0;
+    }
     if let Some(hint) = spec.hint {
-        let hint_w = text_width(hint, 12.0).min(w * 0.4);
+        let hint_w = (text_width(hint, 12.0) * 1.15 + 6.0).min(w * 0.4);
         hint_text(
             scene,
             [right - hint_w, y, hint_w, h],
@@ -355,10 +381,29 @@ pub(super) fn menu_row(
             state == RowState::Selected,
             colors,
         );
-        right -= hint_w + 20.0;
+        right -= hint_w + 12.0;
     }
+    if let Some(count) = spec.badge {
+        let pip_w = if count > 9 { 20.0 } else { 16.0 };
+        super::workspaces::pip(scene, [right - pip_w, mid], count, colors);
+        right -= pip_w + 8.0;
+    }
+    if let Some(status) = spec.status {
+        let chip_w = status_chip(
+            scene,
+            [x, y, right - x, h],
+            status,
+            state == RowState::Selected,
+            colors,
+        );
+        if chip_w > 0.0 {
+            right -= chip_w + 8.0;
+        }
+    }
+    right -= 8.0;
     let avail = (right - left).max(0.0);
-    let title_w = text_width(spec.title, 13.0).min(avail);
+    // The estimate runs short for a medium face; labels carry an ellipsis, so lean generous.
+    let title_w = (text_width(spec.title, 13.0) * 1.15 + 6.0).min(avail);
     let title_rect = if two_line {
         [left, y + 5.0, avail, 20.0]
     } else {
@@ -399,6 +444,48 @@ pub(super) fn menu_row(
     ink
 }
 
+/// A status chip right-aligned in `rect` (what [`chrome::status_pill`] draws); on the accent lens
+/// a white veil with white text, so the status colour never fights the lens. Returns the width
+/// used, 0 when it does not fit.
+pub(super) fn status_chip(
+    scene: &mut UiScene,
+    rect: UiRect,
+    status: Status,
+    on_lens: bool,
+    colors: ChromeColors,
+) -> f32 {
+    if !on_lens {
+        return chrome::status_pill(scene, rect, status, colors);
+    }
+    let width = chrome::status_pill_width(status);
+    if width > rect[2] {
+        return 0.0;
+    }
+    let chip = [
+        rect[0] + rect[2] - width,
+        rect[1] + (rect[3] - 18.0) * 0.5,
+        width,
+        18.0,
+    ];
+    fill_shape(scene, chip, 9.0, tokens::ON_ACCENT_CAP);
+    fill_shape(
+        scene,
+        [chip[0] + 7.0, chip[1] + 6.0, 6.0, 6.0],
+        3.0,
+        tokens::ON_LENS,
+    );
+    label(
+        scene,
+        [chip[0] + 17.0, chip[1], width - 20.0, 18.0],
+        &status.label(),
+        10.5,
+        tokens::ON_LENS,
+        Weight::Semibold,
+        Align::Left,
+    );
+    width
+}
+
 fn check_mark(scene: &mut UiScene, [cx, cy]: [f32; 2], color: UiColor) {
     scene.shape(UiShape::stroke(
         [cx - 4.5, cy + 0.2],
@@ -434,6 +521,46 @@ pub(super) fn menu_rule(
 
 /// The height [`menu_rule`] takes: 6 + 1 + 6.
 pub(super) const RULE_HEIGHT: f32 = 13.0;
+
+/// The height of a filter field in a dropdown or the palette's list head.
+pub(super) const FIELD_HEIGHT: f32 = 38.0;
+
+/// A filter field: the field fill at radius 11, a search icon, and the typed text (or the
+/// placeholder) with the caret. Shared by the workspace dropdown and the tab-overflow dropdown.
+pub(super) fn filter_field(
+    scene: &mut UiScene,
+    rect: UiRect,
+    query: &str,
+    preedit: &str,
+    placeholder: &str,
+    colors: ChromeColors,
+) {
+    fill_shape(scene, rect, 11.0, tokens::field(colors.dark));
+    let [x, y, w, h] = rect;
+    chrome::icon(
+        scene,
+        [x + 18.0, y + h * 0.5],
+        Icon::Search,
+        tokens::text_tertiary(colors.dark),
+    );
+    let empty = query.is_empty() && preedit.is_empty();
+    scene.text(UiText {
+        rect: [x + 36.0, y, (w - 48.0).max(0.0), h],
+        text: if empty {
+            placeholder.to_owned()
+        } else {
+            format!("{query}{preedit}")
+        },
+        color: if empty {
+            tokens::text_tertiary(colors.dark)
+        } else {
+            colors.text
+        },
+        size: 13.5,
+        caret: true,
+        ..UiText::default()
+    });
+}
 
 // ---------------------------------------------------------------------------------------------
 // K3 glyph tile
@@ -988,6 +1115,31 @@ pub(super) fn scroll_affordance(
 /// The empty state's neutral tile size.
 pub(super) const EMPTY_TILE: f32 = 30.0;
 
+/// The wrapped detail lines of an empty state and the y of its tile, centred in `rect`.
+fn empty_metrics(rect: UiRect, detail: &str, has_action: bool) -> (Vec<String>, f32) {
+    let [_, y, w, h] = rect;
+    let lines: Vec<String> = if detail.is_empty() {
+        Vec::new()
+    } else {
+        wrap_lines(detail, (w - 32.0).max(40.0), 12.0, 2)
+    };
+    let button_h = if has_action {
+        BUTTON_HEIGHT + 12.0
+    } else {
+        0.0
+    };
+    let content = EMPTY_TILE + 10.0 + 18.0 + lines.len() as f32 * 16.0 + button_h;
+    (lines, y + ((h - content) * 0.5).max(0.0))
+}
+
+/// Where [`empty_state`] puts its button, for a caller that hit-tests it.
+pub(super) fn empty_state_button(rect: UiRect, detail: &str, label: &str) -> UiRect {
+    let (lines, top) = empty_metrics(rect, detail, true);
+    let bw = button_width(label, None, false);
+    let at = top + EMPTY_TILE + 10.0 + 18.0 + lines.len() as f32 * 16.0;
+    [rect[0] + (rect[2] - bw) * 0.5, at + 12.0, bw, BUTTON_HEIGHT]
+}
+
 /// Draws a centred empty state in `rect`: a 30 pt tile, a 13 pt semibold title, up to two lines of
 /// 12 pt detail and an optional Secondary button. Returns the button's rect when there is one.
 pub(super) fn empty_state(
@@ -999,19 +1151,8 @@ pub(super) fn empty_state(
     action: Option<(&str, ButtonKind)>,
     colors: ChromeColors,
 ) -> Option<UiRect> {
-    let [x, y, w, h] = rect;
-    let lines: Vec<String> = if detail.is_empty() {
-        Vec::new()
-    } else {
-        wrap_lines(detail, (w - 32.0).max(40.0), 12.0, 2)
-    };
-    let button_h = if action.is_some() {
-        BUTTON_HEIGHT + 12.0
-    } else {
-        0.0
-    };
-    let content = EMPTY_TILE + 10.0 + 18.0 + lines.len() as f32 * 16.0 + button_h;
-    let mut top = y + ((h - content) * 0.5).max(0.0);
+    let [x, _, w, _] = rect;
+    let (lines, mut top) = empty_metrics(rect, detail, action.is_some());
     glyph_tile(
         scene,
         [x + (w - EMPTY_TILE) * 0.5, top],

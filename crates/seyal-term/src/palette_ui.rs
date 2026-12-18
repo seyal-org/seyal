@@ -2,25 +2,37 @@
 //! caps, greyed unavailable rows with their reason, the empty and no-result states, and the
 //! footer with the Show advanced switch. Child of `popover` so it shares its drawing helpers.
 
+//! Drawing and hit-testing of the command palette: the borderless search header with its esc cap,
+//! grouped 40 pt rows on the shared menu row (tiles, inline descriptions, plain hint text,
+//! status chips on jump rows), the empty and no-result states, and the footer with its caps and
+//! the Show advanced switch. Child of `popover`.
+
 use serde_json::Value;
 
-use super::{
-    CLEAR, Colors, GUTTER, MARGIN, PAD, UiRect, UiScene, UiText, column, inset, paint_text, shape,
-    text,
-};
+use super::{UiColor, UiRect, UiScene, UiText};
 use crate::app::App;
 use crate::app::appearance::ChromeColors;
-use crate::app::kit;
+use crate::app::kit::{self, Leading, RowSpec, RowState};
+use crate::app::process_tile::TileKind;
+use crate::app::tokens;
 
 pub(super) const WIDTH: f32 = 660.0;
-const TOP: f32 = 64.0;
-const SEARCH: f32 = 34.0;
-const HEAD: f32 = SEARCH + 24.0;
-const ROW: f32 = 30.0;
-const SECTION: f32 = 26.0;
+const MARGIN: f32 = 12.0;
+const TOP: f32 = 74.0;
+/// The borderless search header.
+const HEAD: f32 = 54.0;
+const ROW: f32 = kit::ROW_PALETTE;
+const SECTION: f32 = kit::CAPTION_HEIGHT;
 const FOOT: f32 = 40.0;
-const NOTICE: f32 = 78.0;
-const BUTTON: f32 = 30.0;
+/// The list's padding inside the surface and its tallest extent (rows and captions).
+const LIST_PAD: f32 = 6.0;
+const LIST_MAX: f32 = 380.0;
+/// The text-only "Nothing here yet" note above the popular rows.
+const NOTICE: f32 = 64.0;
+/// The room of the empty and no-result states.
+const EMPTY: f32 = 176.0;
+const TOGGLE: [f32; 2] = [38.0, 22.0];
+const INCLUDE_ADVANCED: &str = "Include advanced commands";
 
 /// One line of the list.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,11 +58,26 @@ pub(in crate::app) enum Hit {
     IncludeAdvanced,
 }
 
+/// What stands in for rows when there are none to show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Note {
+    None,
+    /// "Nothing here yet", above the popular rows.
+    Nothing,
+    /// A search that found nothing, or one still on its way (the K9 empty state).
+    Empty,
+}
+
 pub(super) struct Layout {
     pub panel: UiRect,
-    pub input: UiRect,
+    pub head: UiRect,
+    note: Note,
     pub notice: Option<UiRect>,
     pub include_button: Option<UiRect>,
+    /// The rows' area (for the scroll cues).
+    pub viewport: UiRect,
+    pub first_line: usize,
+    pub total_lines: usize,
     pub rows: Vec<(usize, UiRect)>,
     pub sections: Vec<(String, UiRect)>,
     pub footer: UiRect,
@@ -104,39 +131,54 @@ fn searching(app: &App) -> bool {
     app.filtered.is_empty() && (app.palette_pending || app.form_prep.is_some())
 }
 
-fn has_notice(app: &App) -> bool {
-    no_results(app)
-        || searching(app)
-        || app
-            .filtered
-            .first()
-            .is_some_and(|r| r["section"] == "Popular")
+/// Whether a row is a jump to a tab.
+pub(super) fn is_jump(row: &Value) -> bool {
+    row["tab"].is_object()
+}
+
+fn note(app: &App) -> Note {
+    if no_results(app) || searching(app) {
+        Note::Empty
+    } else if app.filtered.iter().any(|r| r["section"] == "Popular")
+        && !app.filtered.iter().any(is_jump)
+    {
+        Note::Nothing
+    } else {
+        Note::None
+    }
 }
 
 pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
     let w = (width - 2.0 * MARGIN).clamp(0.0, WIDTH);
     let x = (width - w) * 0.5;
     let top = TOP.min((height * 0.1).max(MARGIN));
-    let room_total = (height - top - MARGIN).max(HEAD + FOOT);
-    let notice = has_notice(app);
-    let notice_h = if notice { NOTICE } else { 0.0 };
-    let button_h = if no_results(app) && !app.palette_advanced {
-        BUTTON + 12.0
-    } else {
-        0.0
+    let note = note(app);
+    let note_h = match note {
+        Note::None => 0.0,
+        Note::Nothing => NOTICE,
+        Note::Empty => EMPTY,
     };
-    let room = (room_total - HEAD - FOOT - notice_h - button_h - 8.0).max(ROW);
+    let room_total = (height - top - MARGIN).max(HEAD + FOOT);
+    let room = (room_total - HEAD - FOOT - 2.0 * LIST_PAD - note_h).clamp(ROW, LIST_MAX);
     let all = lines(app);
     let first = first_line(&all, app.selected, room);
-    let mut y = top + HEAD + notice_h + button_h;
+    let list_top = top + HEAD + LIST_PAD + note_h;
+    let mut y = list_top;
     let mut rows = Vec::new();
     let mut sections = Vec::new();
     let mut used = 0.0;
     for line in all.iter().skip(first) {
-        if used + line.height() > room {
+        // A caption with no row under it is not drawn.
+        let needs = line.height()
+            + if matches!(line, Line::Section(_)) {
+                ROW
+            } else {
+                0.0
+            };
+        if used + needs > room {
             break;
         }
-        let rect = [x + 6.0, y, w - 12.0, line.height()];
+        let rect = [x + LIST_PAD, y, w - 2.0 * LIST_PAD, line.height()];
         match line {
             Line::Section(name) => sections.push((name.clone(), rect)),
             Line::Row(i) => rows.push((*i, rect)),
@@ -144,30 +186,49 @@ pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
         y += line.height();
         used += line.height();
     }
-    let body_end =
-        y.max(top + HEAD + notice_h + button_h + if app.filtered.is_empty() { 0.0 } else { 4.0 });
-    let footer = [x, body_end + 6.0, w, FOOT];
+    let body_end = if app.filtered.is_empty() {
+        list_top
+    } else {
+        y + LIST_PAD
+    };
+    let footer = [x, body_end, w, FOOT];
     let panel = [x, top, w, footer[1] + FOOT - top];
+    let include_button =
+        (note == Note::Empty && no_results(app) && !app.palette_advanced).then(|| {
+            kit::empty_state_button(
+                [x, top + HEAD + LIST_PAD, w, EMPTY],
+                &no_results_detail(app),
+                INCLUDE_ADVANCED,
+            )
+        });
     Layout {
         panel,
-        input: [x + 12.0, top + 12.0, w - 24.0, SEARCH],
-        notice: notice.then_some([x, top + HEAD, w, NOTICE]),
-        include_button: (button_h > 0.0).then_some([
-            x + (w - 210.0) * 0.5,
-            top + HEAD + notice_h,
-            210.0,
-            BUTTON,
-        ]),
+        head: [x, top, w, HEAD],
+        note,
+        notice: (note != Note::None).then_some([x, top + HEAD + LIST_PAD, w, note_h]),
+        include_button,
+        viewport: [x + LIST_PAD, list_top, w - 2.0 * LIST_PAD, used],
+        first_line: first,
+        total_lines: all.len(),
         rows,
         sections,
         footer,
         toggle: [
-            x + w - 14.0 - 36.0,
-            footer[1] + (FOOT - 20.0) * 0.5,
-            36.0,
-            20.0,
+            x + w - 16.0 - TOGGLE[0],
+            footer[1] + (FOOT - TOGGLE[1]) * 0.5,
+            TOGGLE[0],
+            TOGGLE[1],
         ],
     }
+}
+
+fn no_results_detail(app: &App) -> String {
+    if app.palette_advanced {
+        "Check the spelling, or try fewer words."
+    } else {
+        "Check the spelling, or include advanced commands."
+    }
+    .to_owned()
 }
 
 pub(super) fn hit(
@@ -190,27 +251,13 @@ pub(super) fn hit(
         .map(|(i, _)| Hit::Row(*i))
 }
 
-/// The row's chord as one keycap, right-aligned at `right` and centred in the row at `y`. On the
-/// selected row it sits on the lens.
-fn key_caps(
-    scene: &mut UiScene,
-    right: f32,
-    y: f32,
-    caps: &[String],
-    selected: bool,
-    chrome: ChromeColors,
-) {
-    if caps.is_empty() {
-        return;
-    }
-    let chord = kit::join_labels(caps, kit::MAC);
-    let left = right - kit::keycap_width(&chord);
-    let surface = if selected {
-        kit::CapSurface::OnLens
+/// The tile a row leads with: the tab's program, or the action tile.
+fn tile<'a>(row: &'a Value) -> TileKind<'a> {
+    if is_jump(row) {
+        TileKind::Process(row["tab"]["process"].as_str())
     } else {
-        kit::CapSurface::Plain
-    };
-    kit::keycap(scene, left, y + ROW * 0.5, &chord, surface, chrome);
+        TileKind::Action(row["icon"].as_str().unwrap_or("command"))
+    }
 }
 
 fn draw_row(
@@ -218,45 +265,25 @@ fn draw_row(
     rect: UiRect,
     row: &Value,
     selected: bool,
-    colors: &Colors,
+    app: &App,
     chrome: ChromeColors,
 ) {
     let available = row["available"] != false;
-    if selected {
-        scene.shape(crate::app::tokens::menu_lens_shape(
-            rect,
-            9.0,
-            colors.accent,
-        ));
-    }
     let caps: Vec<String> = row["chips"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|c| c.as_str().map(str::to_owned))
         .collect();
-    let caps_width = if caps.is_empty() {
-        0.0
-    } else {
-        kit::keycap_width(&kit::join_labels(&caps, kit::MAC))
-    };
-    let label = inset(rect, GUTTER, 0.0);
-    let title_w = (label[2] * 0.36).min(230.0);
-    let title_color = if selected {
-        crate::app::tokens::ON_LENS
-    } else if available {
-        colors.primary
-    } else {
-        colors.muted
-    };
-    text(
-        scene,
-        column(label, 0.0, title_w),
-        row["title"].as_str().unwrap_or(""),
-        title_color,
-        14.0,
-        true,
-    );
+    let mut hint = (!caps.is_empty()).then(|| kit::join_labels(&caps, kit::MAC));
+    let mut status = None;
+    if is_jump(row) {
+        let id = row["tab"]["id"].as_str().unwrap_or("");
+        status = app.panels.tab_status(id);
+        hint = row["tab"]["slot"]
+            .as_u64()
+            .map(|n| kit::format_chord(&format!("cmd+{n}"), kit::MAC));
+    }
     let described = if available {
         row["description"].as_str().unwrap_or("").to_owned()
     } else {
@@ -265,181 +292,214 @@ fn draw_row(
             row["reason"].as_str().unwrap_or("not possible right now")
         )
     };
-    text(
-        scene,
-        column(
-            label,
-            title_w + GUTTER,
-            (label[2] - title_w - GUTTER - caps_width - 8.0).max(0.0),
-        ),
-        described,
-        if selected {
-            crate::app::tokens::ON_LENS_MUTED
-        } else {
-            colors.muted
-        },
-        13.0,
-        false,
-    );
-    key_caps(
-        scene,
-        rect[0] + rect[2] - 8.0,
-        rect[1],
-        &caps,
-        selected,
-        chrome,
-    );
+    let spec = RowSpec {
+        subtitle: (!described.is_empty()).then_some(described.as_str()),
+        hint: hint.as_deref(),
+        leading: Leading::Tile(tile(row)),
+        status,
+        ..RowSpec::new(row["title"].as_str().unwrap_or(""))
+    };
+    let state = if !available {
+        RowState::Disabled
+    } else if selected {
+        RowState::Selected
+    } else {
+        RowState::Normal
+    };
+    kit::menu_row(scene, rect, &spec, state, chrome);
 }
 
-fn draw_toggle(scene: &mut UiScene, rect: UiRect, on: bool, colors: &Colors) {
-    let fill = if on { colors.blue } else { colors.border };
-    shape(scene, rect, fill, CLEAR, 10.0, 0.0);
+/// The Show advanced switch: a tray-filled track that takes the accent gradient when on, and a
+/// white knob.
+fn draw_toggle(scene: &mut UiScene, rect: UiRect, on: bool, chrome: ChromeColors) {
+    let accent = chrome.accent;
+    let lit = std::array::from_fn(|i| {
+        (f32::from(accent[i]) + (255.0 - f32::from(accent[i])) * 0.15).round() as u8
+    });
+    scene.shape(crate::app::gpu::UiShape {
+        rect,
+        fill: if on { lit } else { tokens::tray(chrome.dark) },
+        fill_end: on.then_some(accent),
+        border: if on {
+            [0; 4]
+        } else {
+            tokens::line(chrome.dark)
+        },
+        border_width: Some(if on { 0.0 } else { 0.5 }),
+        radii: [rect[3] * 0.5; 4],
+        ..Default::default()
+    });
     let knob = if on {
-        rect[0] + rect[2] - 18.0
+        rect[0] + rect[2] - 20.0
     } else {
         rect[0] + 2.0
     };
-    shape(
-        scene,
-        [knob, rect[1] + 2.0, 16.0, 16.0],
-        [255; 4],
-        CLEAR,
-        8.0,
-        0.0,
-    );
+    scene.shape(crate::app::gpu::UiShape {
+        rect: [knob, rect[1] + 2.0, 18.0, 18.0],
+        fill: [255; 4],
+        border_width: Some(0.0),
+        radii: [9.0; 4],
+        shadows: [
+            crate::app::gpu::UiShadow {
+                color: [0, 0, 0, 64],
+                offset: [0.0, 1.0],
+                blur: 1.5,
+                spread: 0.0,
+            },
+            Default::default(),
+        ],
+        ..Default::default()
+    });
 }
 
-/// A footer hint: a plain keycap and its label. Returns the width taken.
+/// A footer hint: a plain cap and its label. Returns the width taken.
 fn hint(
     scene: &mut UiScene,
     x: f32,
-    y: f32,
+    mid: f32,
     cap: &str,
     label: &str,
-    colors: &Colors,
     chrome: ChromeColors,
 ) -> f32 {
-    let cap_w = kit::keycap(
-        scene,
-        x,
-        y + FOOT * 0.5,
-        cap,
-        kit::CapSurface::Plain,
-        chrome,
-    );
-    let label_w = 8.0 * label.chars().count() as f32;
-    text(
-        scene,
-        [x + cap_w + 6.0, y + 9.0, label_w, 22.0],
-        label,
-        colors.muted,
-        13.0,
-        false,
-    );
+    let cap_w = kit::keycap(scene, x, mid, cap, kit::CapSurface::Plain, chrome);
+    let label_w = kit::text_width(label, 11.0) + 4.0;
+    scene.text(UiText {
+        rect: [x + cap_w + 6.0, mid - 9.0, label_w, 18.0],
+        text: label.to_owned(),
+        color: tokens::text_tertiary(chrome.dark),
+        size: 11.0,
+        ..Default::default()
+    });
     cap_w + 6.0 + label_w + 14.0
 }
 
-pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
+fn text_line(scene: &mut UiScene, rect: UiRect, text: &str, color: UiColor, size: f32) {
+    scene.text(UiText {
+        rect,
+        text: text.to_owned(),
+        color,
+        size,
+        ..Default::default()
+    });
+}
+
+pub(super) fn draw(
+    app: &App,
+    scene: &mut UiScene,
+    width: f32,
+    height: f32,
+    _colors: &super::Colors,
+) {
     let chrome = app.chrome_colors();
     let l = layout(app, width, height);
-    shape(scene, l.panel, colors.surface, colors.border, 14.0, 22.0);
-    // Search field with its focus ring.
-    shape(scene, l.input, colors.inset, colors.blue, 9.0, 0.0);
-    let field = inset(l.input, GUTTER, 0.0);
+    kit::popover_surface(scene, l.panel, kit::Radius::Dialog, chrome);
+    // The header: search icon, the query, the esc cap, a hairline underneath.
+    let [hx, hy, hw, hh] = l.head;
+    crate::app::chrome::icon(
+        scene,
+        [hx + 18.0 + 7.0, hy + hh * 0.5],
+        crate::app::chrome::Icon::Search,
+        tokens::text_tertiary(chrome.dark),
+    );
+    let esc_w = kit::keycap_width("esc");
+    let field = [
+        hx + 44.0,
+        hy,
+        (hw - 44.0 - 18.0 - esc_w - 12.0).max(0.0),
+        hh,
+    ];
     let value = format!("{}{}", app.query, app.preedit);
     if value.is_empty() {
-        text(
+        text_line(
             scene,
-            column(field, 2.0, field[2]),
-            "Type a command, setting or pane name",
-            colors.muted,
+            [field[0] + 2.0, field[1], field[2], field[3]],
+            "Jump to a tab or run a command\u{2026}",
+            tokens::text_tertiary(chrome.dark),
             15.0,
-            false,
         );
     }
-    paint_text(
+    scene.text(UiText {
+        rect: field,
+        text: value,
+        color: chrome.text,
+        size: 15.0,
+        caret: true,
+        ..Default::default()
+    });
+    kit::keycap(
         scene,
-        UiText {
-            rect: field,
-            text: value,
-            color: colors.primary,
-            size: 15.0,
-            caret: true,
-            ..Default::default()
-        },
+        hx + hw - 18.0 - esc_w,
+        hy + hh * 0.5,
+        "esc",
+        kit::CapSurface::Plain,
+        chrome,
     );
+    scene.shape(crate::app::gpu::UiShape {
+        rect: [hx, hy + hh - 1.0, hw, 1.0],
+        fill: tokens::line(chrome.dark),
+        border_width: Some(0.0),
+        ..Default::default()
+    });
     if let Some(n) = l.notice {
-        let (title, sub) = if searching(app) {
-            (
-                if app.form_prep.is_some() {
-                    "Loading\u{2026}"
+        match l.note {
+            Note::Empty => {
+                let (title, detail) = if searching(app) {
+                    (
+                        if app.form_prep.is_some() {
+                            "Loading\u{2026}"
+                        } else {
+                            "Searching\u{2026}"
+                        }
+                        .to_owned(),
+                        String::new(),
+                    )
                 } else {
-                    "Searching\u{2026}"
-                }
-                .to_owned(),
-                "",
-            )
-        } else if no_results(app) {
-            (
-                format!("No commands match \u{201c}{}\u{201d}", app.query.trim()),
-                if app.palette_advanced {
-                    "Check the spelling, or try fewer words."
-                } else {
-                    "Check the spelling, or include advanced commands."
-                },
-            )
-        } else {
-            (
-                "Nothing here yet".to_owned(),
-                "Commands you run will appear under Recent. Try one of these.",
-            )
-        };
-        paint_text(
-            scene,
-            UiText {
-                rect: [n[0], n[1] + 14.0, n[2], 24.0],
-                text: title,
-                color: colors.primary,
-                size: 16.0,
-                weight: true,
-                align_center: true,
-                ..Default::default()
-            },
-        );
-        paint_text(
-            scene,
-            UiText {
-                rect: [n[0], n[1] + 42.0, n[2], 20.0],
-                text: sub.into(),
-                color: colors.muted,
-                size: 13.0,
-                align_center: true,
-                ..Default::default()
-            },
-        );
-    }
-    if let Some(b) = l.include_button {
-        shape(scene, b, colors.inset, colors.border, 8.0, 0.0);
-        paint_text(
-            scene,
-            UiText {
-                rect: b,
-                text: "Include advanced commands".into(),
-                color: colors.primary,
-                size: 13.0,
-                align_center: true,
-                ..Default::default()
-            },
-        );
+                    (
+                        format!("No commands match \u{201c}{}\u{201d}", app.query.trim()),
+                        no_results_detail(app),
+                    )
+                };
+                kit::empty_state(
+                    scene,
+                    n,
+                    TileKind::Process(None),
+                    &title,
+                    &detail,
+                    l.include_button
+                        .map(|_| (INCLUDE_ADVANCED, kit::ButtonKind::Secondary)),
+                    chrome,
+                );
+            }
+            _ => {
+                scene.text(UiText {
+                    rect: [n[0], n[1] + 10.0, n[2], 20.0],
+                    text: "Nothing here yet".into(),
+                    color: chrome.text,
+                    size: 13.0,
+                    weight: true,
+                    align_center: true,
+                    ..Default::default()
+                });
+                scene.text(UiText {
+                    rect: [n[0], n[1] + 32.0, n[2], 18.0],
+                    text: "Commands you run will appear under Recent. Try one of these.".into(),
+                    color: tokens::text_secondary(chrome.dark),
+                    size: 12.0,
+                    align_center: true,
+                    ..Default::default()
+                });
+            }
+        }
     }
     for (name, rect) in &l.sections {
-        text(
+        kit::section_header(
             scene,
-            [rect[0] + GUTTER, rect[1] + 6.0, rect[2] - GUTTER, 18.0],
-            name.as_str(),
-            colors.muted,
-            12.0,
-            true,
+            *rect,
+            name,
+            None,
+            None,
+            kit::HeaderStyle::Caption(None),
+            chrome,
         );
     }
     for (i, rect) in &l.rows {
@@ -448,36 +508,44 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
             *rect,
             &app.filtered[*i],
             *i == app.selected,
-            colors,
+            app,
             chrome,
         );
     }
-    // Footer: key hints, then the switch.
-    shape(
+    kit::scroll_affordance(
         scene,
-        [l.footer[0], l.footer[1], l.footer[2], 1.0],
-        colors.border,
-        CLEAR,
-        0.0,
-        0.0,
+        l.viewport,
+        l.first_line,
+        l.rows.len() + l.sections.len(),
+        l.total_lines,
+        kit::surface_fill(chrome),
+        chrome,
     );
+    // Footer: a hairline, the keys that do something now, then the switch.
+    scene.shape(crate::app::gpu::UiShape {
+        rect: [l.footer[0], l.footer[1], l.footer[2], 1.0],
+        fill: tokens::line(chrome.dark),
+        border_width: Some(0.0),
+        ..Default::default()
+    });
     // Only keys that do something now, and only the ones nobody can guess: Tab (Show advanced)
-    // and Esc are covered by the switch and by convention. Nothing to select or run, no hint.
-    let mut x = l.footer[0] + PAD + 2.0;
+    // and Esc are covered by the switch and by the header's cap. Nothing to select or run, no hint.
+    let mid = l.footer[1] + FOOT * 0.5;
+    let mut x = l.footer[0] + 16.0;
     if !app.filtered.is_empty() {
         for (cap, label) in [("\u{2191}\u{2193}", "Select"), ("\u{21b5}", "Run")] {
-            x += hint(scene, x, l.footer[1], cap, label, colors, chrome);
+            x += hint(scene, x, mid, cap, label, chrome);
         }
     }
-    text(
-        scene,
-        [l.toggle[0] - 120.0, l.toggle[1], 112.0, 20.0],
-        "Show advanced",
-        colors.muted,
-        13.0,
-        false,
-    );
-    draw_toggle(scene, l.toggle, app.palette_advanced, colors);
+    scene.text(UiText {
+        rect: [l.toggle[0] - 120.0, l.toggle[1], 108.0, l.toggle[3]],
+        text: "Show advanced".into(),
+        color: tokens::text_secondary(chrome.dark),
+        size: 12.0,
+        align_right: true,
+        ..Default::default()
+    });
+    draw_toggle(scene, l.toggle, app.palette_advanced, chrome);
 }
 
 #[cfg(test)]
