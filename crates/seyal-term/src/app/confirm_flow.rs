@@ -154,6 +154,10 @@ impl App {
             params: card.accepted_params(),
             action: card.action.clone(),
             toast: None,
+            program: None,
+            hint: None,
+            keep_text: None,
+            opened: Instant::now(),
         }
     }
 

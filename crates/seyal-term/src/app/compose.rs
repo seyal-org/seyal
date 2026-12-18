@@ -16,7 +16,11 @@ impl App {
             .popover_transition
             .as_ref()
             .is_some_and(|(t, _)| t.elapsed() < Duration::from_millis(150));
-        pane || popover
+        let strip = self
+            .strip
+            .as_ref()
+            .is_some_and(|s| self.motion_allowed() && s.opened.elapsed() < motion::DROP);
+        pane || popover || strip
             || self.toast_fading(Instant::now())
             || self.focus_ring_moving(Instant::now())
             || self.sidebar_lens_moving(Instant::now())

@@ -206,6 +206,48 @@ impl UiScene {
         }
     }
 
+    /// Move and scale the commands from `start` on: a scale about `origin` and then a shift of
+    /// `dy` points down. This is the entry motion of a toast or a dialog (translate and scale on
+    /// the spring); only rects, radii, shadows and strokes change, never the type size, so no
+    /// glyph is rasterised at a new size while it plays.
+    pub(crate) fn transform_from(&mut self, start: usize, origin: [f32; 2], dy: f32, scale: f32) {
+        let place = |p: [f32; 2]| {
+            [
+                origin[0] + (p[0] - origin[0]) * scale,
+                origin[1] + (p[1] - origin[1]) * scale + dy,
+            ]
+        };
+        let rect = |r: UiRect| {
+            let [x, y] = place([r[0], r[1]]);
+            [x, y, r[2] * scale, r[3] * scale]
+        };
+        for command in self.commands.iter_mut().skip(start) {
+            match &mut command.primitive {
+                Primitive::Shape(shape) => {
+                    shape.rect = rect(shape.rect);
+                    shape.radii.iter_mut().for_each(|r| *r *= scale);
+                    for shadow in &mut shape.shadows {
+                        shadow.offset = [shadow.offset[0] * scale, shadow.offset[1] * scale];
+                        shadow.blur *= scale;
+                        shadow.spread *= scale;
+                    }
+                    if let Some(segment) = &mut shape.segment {
+                        segment.a = place(segment.a);
+                        segment.b = place(segment.b);
+                        segment.width *= scale;
+                    }
+                    if let Some(width) = &mut shape.border_width {
+                        *width *= scale;
+                    }
+                }
+                Primitive::Text(text) => {
+                    text.rect = rect(text.rect);
+                    text.clip = text.clip.map(rect);
+                }
+            }
+        }
+    }
+
     /// Replace the rect of every selection lens with what `f` returns for its kind and rect.
     /// Only the rect changes, so the lens keeps its place in the draw order.
     pub(crate) fn map_lenses(&mut self, mut f: impl FnMut(LensKind, UiRect) -> UiRect) {

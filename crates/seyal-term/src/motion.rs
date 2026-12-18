@@ -56,6 +56,10 @@ impl Curve {
 pub(crate) const FAST: Duration = Duration::from_millis(160);
 pub(crate) const MID: Duration = Duration::from_millis(300);
 pub(crate) const POP: Duration = Duration::from_millis(240);
+/// A dialog, sheet or palette drops in over 300 ms on the spring (the design's `drop`).
+pub(crate) const DROP: Duration = Duration::from_millis(300);
+/// A popover leaves in 120 ms (the design's `popout`).
+pub(crate) const POPOUT: Duration = Duration::from_millis(120);
 /// The tab and workspace swap: the incoming cards rise and fade in (the design's `swap`).
 /// The menu, palette and dropdown lens follows the pointer in 150 ms (the design's `mlens`).
 pub(crate) const MENU_LENS: Duration = Duration::from_millis(150);
