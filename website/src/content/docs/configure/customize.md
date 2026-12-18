@@ -17,7 +17,7 @@ Choose **Seyal > Settings…** in the app menu (macOS), or open the palette (**C
 | Saved in Seyal's app data, not your config file | The setting is kept by Seyal and is not in your file. You can still put it in the file yourself. |
 | This session only | The window could not write the file this time. |
 
-The window groups settings as Appearance, Terminal, Workspaces & tabs, Agents & attention, Notifications, Privacy & recording, Keyboard and Advanced. The [settings reference](/configure/config-reference/) lists every setting, its default and what it does.
+The window has ten pages: General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents & integrations, Notifications, Privacy and Advanced. Search sits at the top of the sidebar. Turn on **Show setting names** to see each setting's config-file key; a changed row has **Reset**. Settings that only make sense as text (such as `term.title_template`) are in Advanced under **Configuration file only**, with a **Copy TOML** button. The [settings reference](/configure/config-reference/) lists every setting, its default and what it does.
 
 ## What only the config file can do
 
@@ -34,7 +34,7 @@ Every other setting is in the window and can also be written in the file. A sett
 
 ## Limits are set in the file (Not in release 2026.12.16)
 
-These thirteen limits are meant to be set once and forgotten, so the Settings window does not show them. Set them in the config file. Each has a safe default; change one only when you have a reason. Sizes are in bytes, times in seconds or milliseconds as the name says.
+These thirteen limits are meant to be set once and forgotten, so the Settings window offers them as dropdowns of preset sizes under Advanced; you can also set them in the config file. Each has a safe default; change one only when you have a reason. Sizes are in bytes, times in seconds or milliseconds as the name says.
 
 | Setting | What it limits | At the limit | Default |
 | --- | --- | --- | --- |

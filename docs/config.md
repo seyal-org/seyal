@@ -13,7 +13,7 @@ last good settings. The runtime polls the file every 2 s and applies it only whe
 or with `settings.set`, lasts until the service restarts or the file changes; after either, every entry the file holds is applied again.
 No action opens the file in an editor: `config.path` prints where it is.
 
-Thirteen size, count and timing limits are file only: the Settings window does not show them (`presentation.file_only` in `settings.list`); they are listed at the end of the table below.
+The Settings window has ten pages (General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents & integrations, Notifications, Privacy, Advanced). Fourteen settings are config-file only (`presentation.file_only` in `settings.list`): the window lists them under Advanced > "Configuration file only" with a button that copies the TOML line, and search finds them.
 
 Where a setting lives: the 54 **portable** settings (`portable: true` in `settings.get`: every `ui.*` setting and the 19 `term.*`
 settings `font_family`, `font_size`, `font_style`, `font_fallback`, `font_fallbacks`, `font_ligatures`, `line_height`, `theme`,
@@ -30,7 +30,7 @@ redaction patterns (`privacy.config`), work records and history.
 control kind, option labels, unit, group, `consent`, `readonly` for records the program writes, `file_only`). The whole presented list is about 75 KB and fits one reply; `offset` and `limit` take a page if wanted (no total or cursor: a page shorter than `limit` is the last). The `section` filter matches the key's first part (`ui`, `term`), while `presentation.section` is the window's section; free-text `query` matches labels and help, and colour/color alike. These come from `settings_meta.rs`, so any client draws the same
 settings window. A setting with no entry there appears in Advanced with its registry description as help.
 
-**Config file only.** Resource limits a person rarely tunes carry `file_only:true` in `presentation`, and the settings window does not list them (nor find them by search). They remain ordinary settings: `settings.get/set`, the tool server, `config.example.toml` and the config file all still use the same keys. In the file: `term.scrollback_bytes`, `timeline.pane_bytes`, `timeline.total_bytes`, `timeline.snapshot_interval_secs`, `mux.minimum_pane_cells`, `activity.max_items`, `browser.max_instances`, `agents.detect_interval_ms`, `agent.report_ttl_secs`, `agent.wait_max_secs`, `jobs.retention_secs`, `remote.stale_secs` and `term.bell_min_interval_ms` (config file only).
+**Config file only.** Settings a person edits as text carry `file_only:true` in `presentation`; the window shows their value in Advanced > "Configuration file only" and copies the TOML line, and search finds them: `update.release_source`, `ui.sidebar_row`, `term.title_template`, `mux.column_presets`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light`, `term.theme_dark` and `term.font_fallback`. Resource limits such as `timeline.pane_bytes` and `term.scrollback_bytes` are dropdowns of preset sizes. All of them remain ordinary settings for `settings.get/set`, the tool server and the file. Core also presents `section_summary`, `section_cluster`, `card` and `choices_from` (a discovered list: shells, sounds, browsers) for clients.
 
 `seyal-term --ctl config init | check | print [--changed] | path | reload` (`check` exits 1 on problems; init/check/path
 work with no app running). Actions: `config.init/check/print/path/issues/reload`. Term shows the first problem as a note.
@@ -330,7 +330,7 @@ table or from the website's settings reference, or when a default differs.
 
 ### Config file only
 
-The Settings window does not show these. Set them in the config file.
+The Settings window lists some of these under Advanced and the rest can be set in the config file.
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |

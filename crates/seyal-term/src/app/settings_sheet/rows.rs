@@ -137,7 +137,7 @@ fn control_size(
 
 /// Chips (plus the Add chip) wrapped into lines of at most `width`.
 pub(super) fn chip_lines(items: &[String], width: f32) -> Vec<Vec<(usize, f32)>> {
-    let mut lines: Vec<Vec<(usize, f32)>> = vec![Vec::new()];
+    let mut lines: Vec<Vec<(usize, f32)>> = Vec::new();
     let mut x = 0.0;
     for i in 0..=items.len() {
         let w = if i < items.len() {
@@ -145,11 +145,13 @@ pub(super) fn chip_lines(items: &[String], width: f32) -> Vec<Vec<(usize, f32)>>
         } else {
             78.0
         };
-        if x > 0.0 && x + w > width {
-            lines.push(Vec::new());
-            x = 0.0;
+        match lines.last_mut() {
+            Some(line) if x == 0.0 || x + w <= width => line.push((i, w)),
+            _ => {
+                lines.push(vec![(i, w)]);
+                x = 0.0;
+            }
         }
-        lines.last_mut().expect("a line").push((i, w));
         x += w + 8.0;
     }
     lines
@@ -190,17 +192,14 @@ pub(super) fn row_layout(
     let caption_y = help_y + help.len() as f32 * HELP_LINE + 1.0;
     let text_h = caption_y + caption.len() as f32 * CAPTION_LINE + PAD_Y;
     let mut controls = Vec::new();
-    let height;
-    let slots_y;
-    if inline {
+    let (height, slots_y) = if inline {
         let mut cx = width - PAD_X - SLOTS - cw + 10.0;
         let body = text_h.max(MIN_ROW);
         for (w, h, _) in &sizes {
             controls.push([cx, (body - h) * 0.5, *w, *h]);
             cx += w + 10.0;
         }
-        height = body;
-        slots_y = (body - 24.0) * 0.5;
+        (body, (body - 24.0) * 0.5)
     } else {
         let (mut x, mut y) = (PAD_X, text_h);
         for (w, h, _) in &sizes {
@@ -212,9 +211,11 @@ pub(super) fn row_layout(
             controls.push([x, y, w, *h]);
             x += w + 10.0;
         }
-        height = controls.iter().map(|c| c[1] + c[3]).fold(text_h, f32::max) + PAD_Y;
-        slots_y = PAD_Y;
-    }
+        (
+            controls.iter().map(|c| c[1] + c[3]).fold(text_h, f32::max) + PAD_Y,
+            PAD_Y,
+        )
+    };
     let mut height = height;
     let s = ms[0];
     if !s.consequence.is_empty() && s.ctl == Ctl::Toggle && s.value == false {

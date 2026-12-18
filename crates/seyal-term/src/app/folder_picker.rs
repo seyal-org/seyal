@@ -34,7 +34,7 @@ pub(super) fn choose(_start: &str) -> Option<String> {
 
 /// Asks for a file, starting in the folder of `start` when that names a file or folder. `None`
 /// when cancelled or when the platform has no chooser.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", not(test)))]
 pub(super) fn choose_file(start: &str) -> Option<String> {
     use objc2::MainThreadMarker;
     use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};

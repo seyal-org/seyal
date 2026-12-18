@@ -818,7 +818,7 @@ mod tests {
             std::fs::write(dir.join(f), b"").unwrap();
         }
         let sounds = sound_choices(std::slice::from_ref(&dir));
-        std::fs::remove_dir_all(&dir).unwrap();
+        let _ = crate::test_support::remove_own(&dir);
         assert_eq!(
             sounds,
             [("glass".into(), "Glass".into()), ("Pop".into(), "Pop".into())]

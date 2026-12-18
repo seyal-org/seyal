@@ -809,7 +809,12 @@ pub(super) fn build_with(
         base,
     );
     let names_label_w = tw("Show setting names", 12.5) + 8.0;
-    if cx1 - cx0 > 300.0 + names_label_w {
+    let label_from = if narrow {
+        search[0] + search[2] + 12.0
+    } else {
+        cx0 + 300.0
+    };
+    if names[0] - names_label_w - 6.0 > label_from {
         out.text_aligned(
             [names[0] - names_label_w - 6.0, 16.0, names_label_w, 32.0],
             "Show setting names",
