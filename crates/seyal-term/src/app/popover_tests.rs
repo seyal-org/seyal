@@ -437,8 +437,8 @@ fn the_legacy_lists_show_their_rows_and_empty_states() {
     ];
     app.key_conflicts = vec![json!({"action":"pane.close","shadows_global":"quit"})];
     let texts = drawn(&app, 900.0, 600.0);
-    assert!(has(&texts, "cmd+t → tab.create · default"));
-    assert!(has(&texts, "cmd+x → pane.close · custom"));
+    assert!(has(&texts, "tab.create") && has(&texts, "cmd+t  \u{b7}  default"));
+    assert!(has(&texts, "pane.close") && has(&texts, "cmd+x  \u{b7}  custom"));
     assert!(has(&texts, "Conflict: pane.close shadows quit"));
 
     app.overlay = Overlay::Search;
@@ -456,7 +456,8 @@ fn the_legacy_lists_show_their_rows_and_empty_states() {
         "No visible URLs, paths or hashes"
     ));
     app.hint_results = vec![json!({"kind":"url","text":"https://example.com"})];
-    assert!(has(&drawn(&app, 900.0, 600.0), "[url] https://example.com"));
+    let texts = drawn(&app, 900.0, 600.0);
+    assert!(has(&texts, "https://example.com") && has(&texts, "url"));
 }
 
 #[test]
