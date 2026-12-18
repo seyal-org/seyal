@@ -207,6 +207,9 @@ impl App {
                 super::tab_jump::title_of(self, tab, index)
             });
         let mut focused_card = None;
+        // An unfocused pane's cursor: a hollow cell, as the focused pane's would be if it lost
+        // the focus. Drawn over the text in the chrome layer, so it costs no cell instance.
+        let mut hollow_cursors: Vec<([f32; 4], [f32; 4])> = Vec::new();
         for view in &self.views {
             let Some((screen, generation)) = self.rt.screen(&view.session) else {
                 continue;
@@ -403,6 +406,19 @@ impl App {
                 s.cursor_blink = self.cursor_blink_setting;
                 s.cursor_style = self.cursor_style;
                 s.title = snap.screen.title.clone();
+            } else if let Some(cursor) = snap.screen.cursor
+                && usize::from(cursor.x) < cw
+                && usize::from(cursor.y) < ch
+            {
+                hollow_cursors.push((
+                    [
+                        pane.content[0] + f32::from(cursor.x) * self.cell.0 / self.scale,
+                        pane.content[1] + f32::from(cursor.y) * self.cell.1 / self.scale,
+                        self.cell.0 / self.scale,
+                        self.cell.1 / self.scale,
+                    ],
+                    motion,
+                ));
             }
         }
         self.draw_focus_ring(&mut underlay, focused_card, colors);
@@ -415,6 +431,15 @@ impl App {
         }
         let toolbar = Toolbar::new(self, logical_width);
         toolbar.draw(&mut chrome, self, logical_width, colors);
+        if self.overlay == Overlay::None {
+            for (rect, motion) in hollow_cursors {
+                let mut ink = colors.accent;
+                ink[3] = 210;
+                chrome.set_pane_transform(motion);
+                chrome::shape(&mut chrome, rect, 2.0, [0; 4], ink);
+            }
+            chrome.set_pane_transform([0.0, 0.0, 1.0, 1.0]);
+        }
         if let Some((axis, position)) = self.resize_preview {
             let [x, y, w, h] = geometry.workspace;
             let line = match axis {
