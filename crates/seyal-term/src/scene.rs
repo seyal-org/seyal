@@ -128,6 +128,8 @@ impl Geometry {
 
     pub(crate) fn pane(self, rect: Rect) -> PaneGeometry {
         let [x, y, w, h] = self.workspace;
+        // A non-finite fraction from a client counts as 0, so no clamp sees a NaN bound.
+        let rect = rect.map(|v| if v.is_finite() { v } else { 0.0 });
         let left = rect[0].clamp(0.0, 1.0);
         let top = rect[1].clamp(0.0, 1.0);
         let right = (rect[0] + rect[2]).clamp(left, 1.0);
@@ -258,6 +260,15 @@ impl Geometry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_non_finite_pane_fraction_does_not_panic() {
+        let geometry = Geometry::new((2800, 1600), 2.0, (16.0, 32.0));
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let _ = geometry.pane([bad, bad, bad, bad]);
+            let _ = geometry.pane([bad, 0.0, 1.0, 1.0]);
+        }
+    }
 
     #[test]
     fn the_pane_grid_keeps_clear_of_the_window_corners() {
