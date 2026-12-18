@@ -593,6 +593,9 @@ struct App {
     popover_transition: Option<(Instant, bool)>,
     /// Panes leaving in the running `transition`: old rect and the sliver they shrink to.
     closing_panes: Vec<(Rect, Rect)>,
+    /// Where each side panel was last drawn open, so it can shrink away after it closes.
+    content_opacity: std::cell::Cell<f32>,
+    panel_memory: std::cell::Cell<[Option<Rect>; 2]>,
     /// Interruptible chrome transitions (focus edge, selection slide); see `tween.rs`.
     tweens: std::cell::RefCell<tween::Tweens>,
     cell_transforms: Vec<[f32; 5]>,
@@ -836,6 +839,8 @@ impl App {
             transition: None,
             popover_transition: None,
             closing_panes: Vec::new(),
+            content_opacity: std::cell::Cell::new(1.0),
+            panel_memory: std::cell::Cell::new([None; 2]),
             tweens: std::cell::RefCell::default(),
             cell_transforms: Vec::new(),
             cell_offsets: Vec::new(),

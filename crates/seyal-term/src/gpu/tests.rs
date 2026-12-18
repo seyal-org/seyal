@@ -452,6 +452,7 @@ fn signal_motion_is_driven_by_the_frame_clock_on_the_gpu() {
                     popover_progress: 1.0,
                     popover_opening: true,
                     clock,
+                    content_opacity: 1.0,
                 },
             )
             .unwrap();

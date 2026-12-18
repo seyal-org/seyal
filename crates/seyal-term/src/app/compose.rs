@@ -13,6 +13,25 @@ impl App {
         let tweens = self.motion_allowed() && self.tweens.borrow().active(Instant::now());
         pane || popover || tweens || self.toast_fading(Instant::now())
     }
+    /// Like [`Self::tween`], but a new tag starts from `enter_from`.
+    pub(super) fn tween_from(
+        &self,
+        surface: tween::Surface,
+        tag: &str,
+        enter_from: tween::Value,
+        to: tween::Value,
+        duration: Duration,
+    ) -> tween::Value {
+        self.tweens.borrow_mut().drive_from(
+            surface,
+            tag,
+            Some(enter_from),
+            to,
+            duration,
+            Instant::now(),
+            self.motion_allowed(),
+        )
+    }
     /// The value to draw for a chrome surface now (see `tween.rs`): moves to a new `tag`'s
     /// target over `duration` when motion is allowed, else is the target at once.
     pub(super) fn tween(
@@ -53,6 +72,39 @@ impl App {
                 let from = self.geometry().pane(old).card;
                 rect_transform(pane.card, from, self.scale, self.scale)
             })
+    }
+    /// A side panel's rect as drawn now: its width eases open or shut while the terminal grid
+    /// has already taken its final size (the PTY resize is never delayed). `right` anchors the
+    /// panel to its right edge. `None` once it has fully closed.
+    fn panel_rect(&self, right: bool, settled: Option<Rect>) -> Option<Rect> {
+        let slot = usize::from(right);
+        let mut memory = self.panel_memory.get();
+        if settled.is_some() {
+            memory[slot] = settled;
+            self.panel_memory.set(memory);
+        }
+        let rect = settled.or(memory[slot])?;
+        let width = self.tween(
+            if right {
+                tween::Surface::RightPanel
+            } else {
+                tween::Surface::LeftPanel
+            },
+            if settled.is_some() { "open" } else { "closed" },
+            [settled.map_or(0.0, |r| r[2]), 0.0, 0.0, 0.0],
+            tween::PANEL,
+        )[0];
+        if settled.is_none() && width < 1.0 {
+            memory[slot] = None;
+            self.panel_memory.set(memory);
+            return None;
+        }
+        let x = if right {
+            rect[0] + rect[2] - width
+        } else {
+            rect[0]
+        };
+        Some([x, rect[1], width, rect[3]])
     }
     /// The empty cards of panes that just closed, shrinking toward the neighbour that takes
     /// their space while fading out. Underneath the surviving panes, which grow over them.
@@ -134,6 +186,16 @@ impl App {
             return;
         }
         self.tweens.borrow_mut().begin_frame();
+        // A new tab or workspace fades its text in; the first frame of a window does not.
+        self.content_opacity.set(
+            self.tween_from(
+                tween::Surface::ContentFade,
+                &format!("{}/{}", self.workspace, self.tab),
+                [0.0; 4],
+                [1.0, 0.0, 0.0, 0.0],
+                tween::FADE,
+            )[0],
+        );
         let mut images = Vec::new();
         let mut images_pending = false;
         let (width, height) = self.viewport_size;
@@ -479,7 +541,11 @@ impl App {
             draw_activity_sidebar(self, &mut chrome, sidebar, &self.agents);
         }
         let pointer = self.logical_pointer();
-        if let Some(rect) = geometry.left_panel {
+        let (left_panel, right_panel) = (
+            self.panel_rect(false, geometry.left_panel),
+            self.panel_rect(true, geometry.right_panel),
+        );
+        if let Some(rect) = left_panel {
             panels::draw_sidebar(
                 &mut chrome,
                 rect,
@@ -491,7 +557,7 @@ impl App {
             );
         }
         self.tweens.borrow_mut().end_frame();
-        if let Some(rect) = geometry.right_panel {
+        if let Some(rect) = right_panel {
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
         }
         agent_ui::draw_cards(
@@ -917,6 +983,7 @@ impl App {
                     popover_progress,
                     popover_opening,
                     clock,
+                    content_opacity: self.content_opacity.get(),
                 },
                 &mut self.profiler,
             ) {

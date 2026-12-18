@@ -106,6 +106,8 @@ pub(super) struct FrameAnimation {
     pub popover_opening: bool,
     /// Seconds on the looping frame clock that drives signal motion (zero when none runs).
     pub clock: f32,
+    /// Opacity of the terminal cells and text, 1 when settled (a tab switch fades them in).
+    pub content_opacity: f32,
 }
 
 /// A font name reduced to letters and digits, so "JetBrainsMono Nerd Font", "jetbrains mono nerd
@@ -217,7 +219,7 @@ impl GpuPainter {
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("cell viewport"),
             contents: bytemuck::bytes_of(&ViewUniform {
-                size: [1.0, 1.0, 0.0, 0.0],
+                size: [1.0, 1.0, 1.0, 0.0],
                 timeline: [1.0, 1.0, 1.0, 0.0],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
@@ -226,7 +228,7 @@ impl GpuPainter {
             label: Some("cell viewport layout"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -503,7 +505,7 @@ impl GpuPainter {
             &self.uniform,
             0,
             bytemuck::bytes_of(&ViewUniform {
-                size: [self.viewport.0, self.viewport.1, 0.0, 0.0],
+                size: [self.viewport.0, self.viewport.1, 1.0, 0.0],
                 timeline: [1.0, 1.0, 1.0, 0.0],
             }),
         );
@@ -826,6 +828,7 @@ impl GpuPainter {
                 popover_progress: 1.0,
                 popover_opening: true,
                 clock: 0.0,
+                content_opacity: 1.0,
             },
         )
     }
@@ -846,7 +849,12 @@ impl GpuPainter {
             &self.uniform,
             0,
             bytemuck::bytes_of(&ViewUniform {
-                size: [self.viewport.0, self.viewport.1, 0.0, 0.0],
+                size: [
+                    self.viewport.0,
+                    self.viewport.1,
+                    animation.content_opacity.clamp(0.0, 1.0),
+                    0.0,
+                ],
                 timeline: [
                     animation.pane_progress.clamp(0.0, 1.0),
                     animation.popover_progress.clamp(0.0, 1.0),

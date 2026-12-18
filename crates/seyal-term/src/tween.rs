@@ -15,6 +15,11 @@ pub(super) const FOCUS: Duration = Duration::from_millis(100);
 /// Tab-strip and sidebar selection slide.
 pub(super) const SELECTION: Duration = Duration::from_millis(120);
 
+/// Terminal text fading in after a tab or workspace switch.
+pub(super) const FADE: Duration = Duration::from_millis(120);
+/// Sidebar and right panel opening or closing.
+pub(super) const PANEL: Duration = Duration::from_millis(150);
+
 /// Four animated numbers: a rect, or a colour mix amount in the first slot.
 pub(super) type Value = [f32; 4];
 
@@ -30,6 +35,11 @@ pub(super) enum Surface {
     TabRowSelection,
     /// The chip behind the focused pane row.
     PaneRowSelection,
+    /// Opacity of the terminal text after a tab or workspace switch.
+    ContentFade,
+    /// Width of the sidebar and of the right panel while they open or close.
+    LeftPanel,
+    RightPanel,
 }
 
 #[derive(Clone, Debug)]
@@ -83,6 +93,22 @@ impl Tweens {
         now: Instant,
         allowed: bool,
     ) -> Value {
+        self.drive_from(surface, tag, None, to, duration, now, allowed)
+    }
+
+    /// Like [`Self::drive`], but a new `tag` starts from `enter_from` (a fade-in starts from
+    /// nothing, whatever was last shown) instead of the value on screen.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn drive_from(
+        &mut self,
+        surface: Surface,
+        tag: &str,
+        enter_from: Option<Value>,
+        to: Value,
+        duration: Duration,
+        now: Instant,
+        allowed: bool,
+    ) -> Value {
         let frame = self.frame;
         let entry = self.entries.entry(surface).or_insert_with(|| Entry {
             tag: tag.to_owned(),
@@ -94,7 +120,7 @@ impl Tweens {
         });
         entry.seen = frame;
         if entry.tag != tag {
-            let shown = entry.at(now);
+            let shown = enter_from.unwrap_or_else(|| entry.at(now));
             entry.tag = tag.to_owned();
             entry.to = to;
             if allowed {

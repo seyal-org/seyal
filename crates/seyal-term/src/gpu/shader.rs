@@ -13,9 +13,11 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f3
   let pixel = i.rect.xy * transform.zw + transform.xy + p * i.rect.zw * transform.zw;
   var o: Out; o.position = vec4(pixel.x / view.size.x * 2.0 - 1.0, 1.0 - pixel.y / view.size.y * 2.0, 0.0, 1.0); o.local=p; o.bg=i.bg; o.fg=i.fg; o.uv=mix(i.uv.xy,i.uv.zw,p); o.flags=i.flags; return o;
 }
+// size.z is the opacity of the cells and text, below 1 only while a tab switch fades in.
+fn fade(c: vec4<f32>) -> vec4<f32> { return vec4(c.rgb, c.a * view.size.z); }
 @fragment fn fs_main(i: Out) -> @location(0) vec4<f32> {
   if ((i.flags & 2147483648u) != 0u) {
-    if ((i.flags & 1073741824u) != 0u) { let color = textureSample(color_atlas, atlas_sampler, i.uv); let linear = select(pow((color.rgb + vec3(0.055)) / 1.055, vec3(2.4)), color.rgb / 12.92, color.rgb <= vec3(0.04045)); return vec4(linear, color.a * i.fg.a); }
+    if ((i.flags & 1073741824u) != 0u) { let color = textureSample(color_atlas, atlas_sampler, i.uv); let linear = select(pow((color.rgb + vec3(0.055)) / 1.055, vec3(2.4)), color.rgb / 12.92, color.rgb <= vec3(0.04045)); return fade(vec4(linear, color.a * i.fg.a)); }
     let raw = textureSample(coverage_atlas, atlas_sampler, i.uv).r;
     let f = dot(i.fg.rgb, vec3(0.2126, 0.7152, 0.0722));
     var alpha: f32;
@@ -36,11 +38,11 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f3
       // fading to plain coverage as the foreground gets brighter.
       alpha = mix(coverage * (1.0 + 0.4 * (1.0 - coverage)), coverage, smoothstep(0.1, 0.4, f));
     }
-    return vec4(i.fg.rgb, i.fg.a * alpha);
+    return fade(vec4(i.fg.rgb, i.fg.a * alpha));
   }
   if ((i.flags & 536870912u) != 0u && i.local.x > 0.14 && i.local.x < 0.86 && i.local.y > 0.14 && i.local.y < 0.86) { discard; }
-  if ((i.flags & 4u) != 0u && i.local.y > 0.90) { return i.fg; }
-  if ((i.flags & 8u) != 0u && i.local.y > 0.48 && i.local.y < 0.53) { return i.fg; }
-  return i.bg;
+  if ((i.flags & 4u) != 0u && i.local.y > 0.90) { return fade(i.fg); }
+  if ((i.flags & 8u) != 0u && i.local.y > 0.48 && i.local.y < 0.53) { return fade(i.fg); }
+  return fade(i.bg);
 }
 "#;
