@@ -20,6 +20,14 @@ use seyal_core::{
     runtime::{Runtime, SHUTDOWN_BOUND},
 };
 
+/// The pool's lanes are process-global, so two tests that fill the `Script` lane and then wait on
+/// its running/queued counts would count each other's calls. They hold this for their whole body.
+static SCRIPT_LANE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn script_lane() -> std::sync::MutexGuard<'static, ()> {
+    SCRIPT_LANE.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 fn rt_dir(name: &str) -> (Arc<Runtime>, PathBuf) {
     let d = common::unique_dir(name);
     (Runtime::with_state(Some(d.join("layout.json"))), d)
@@ -105,6 +113,7 @@ fn slow_plugin(r: &Arc<Runtime>, d: &Path) -> PathBuf {
 
 #[test]
 fn shutdown_stops_every_kind_of_work_within_the_bound_and_twice_is_safe() {
+    let _lane = script_lane();
     let bin = stub_ssh();
     let (r, d) = rt_dir("all");
     let layout = d.join("layout.json");
@@ -410,6 +419,7 @@ fn shutdown_alone_stops_a_running_job() {
 
 #[test]
 fn shutdown_alone_drops_a_queued_task_and_says_why() {
+    let _lane = script_lane();
     let (r, d) = rt_dir("alone-queue");
     let s = session(&r, "sleep 60");
     let invoke = |r: &Arc<Runtime>, s: &str| {
