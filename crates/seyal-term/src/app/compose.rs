@@ -769,7 +769,16 @@ impl App {
                 self.viewport_size.1 as f32 / self.scale,
             ];
             self.popover_origin = chrome
-                .popover_origin(viewport, self.popover_drop())
+                .popover_origin(
+                    viewport,
+                    if self.popover_drop() {
+                        gpu::Anchor::Center
+                    } else if self.overlay == Overlay::Connections {
+                        gpu::Anchor::BottomLeft
+                    } else {
+                        gpu::Anchor::TopLeft
+                    },
+                )
                 .map_or([0.0; 2], |[x, y]| [x * self.scale, y * self.scale]);
             self.sidebar_lens_settled = !self.sidebar_lens_moving(Instant::now());
             if let Some(g) = &mut self.gpu {

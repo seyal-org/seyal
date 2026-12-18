@@ -659,12 +659,9 @@ impl Popover {
                 section = Some(live);
             }
             let rect = [x + PAD, top, inner, ROW];
-            // The row's one trailing word is its chosen action; the whole row presses it.
-            let actions: Vec<_> = items[index]
-                .actions()
-                .into_iter()
-                .map(|action| (rect, action))
-                .collect();
+            // The row's trailing words are its actions: each has its own slot there, and a
+            // press anywhere else on the row runs the first.
+            let actions = action_slots(rect, &items[index].actions());
             entries.push(Entry::Row {
                 rect,
                 index,
@@ -928,6 +925,39 @@ fn dot_of(link: Link, colors: ChromeColors) -> Leading<'static> {
 }
 
 /// One host: a status dot, its name over a detail line, and the one word of what Enter does.
+/// The words a row offers at its right end, joined as the row draws them.
+fn action_words(actions: &[Action]) -> String {
+    actions
+        .iter()
+        .map(|action| action.label())
+        .collect::<Vec<_>>()
+        .join("   ")
+}
+
+/// Where each action's word sits at the right end of `row`: the same right-aligned span
+/// [`kit::menu_row`] gives its hint, shared out by the width of each word.
+fn action_slots(row: UiRect, actions: &[Action]) -> Vec<(UiRect, Action)> {
+    let words = action_words(actions);
+    let span = (kit::text_width(&words, 12.0) * 1.15 + 10.0).min(row[2] * 0.4);
+    let right = row[0] + row[2] - 12.0;
+    let weights: Vec<f32> = actions
+        .iter()
+        .map(|action| kit::text_width(action.label(), 12.0) + 9.0)
+        .collect();
+    let total: f32 = weights.iter().sum();
+    let mut x = right - span;
+    actions
+        .iter()
+        .zip(weights)
+        .map(|(action, weight)| {
+            let w = span * weight / total.max(1.0);
+            let slot = [x, row[1], w, row[3]];
+            x += w;
+            (slot, *action)
+        })
+        .collect()
+}
+
 fn draw_row(
     scene: &mut UiScene,
     rect: UiRect,
@@ -937,9 +967,16 @@ fn draw_row(
     actions: &[(UiRect, Action)],
     colors: ChromeColors,
 ) {
-    let word = picked
-        .or_else(|| actions.first().map(|(_, action)| *action))
-        .map(Action::label);
+    // A row on the lens shows every action it offers, so each can be pressed; at rest it shows
+    // the one a press runs.
+    let all = action_words(&actions.iter().map(|(_, a)| *a).collect::<Vec<_>>());
+    let word = if lens && actions.len() > 1 {
+        Some(all.as_str())
+    } else {
+        picked
+            .or_else(|| actions.first().map(|(_, action)| *action))
+            .map(Action::label)
+    };
     let text_left = rect[0] + 12.0 + 22.0;
     let title = fit(&item.label, 13.0, rect[2] - (text_left - rect[0]) - 100.0);
     let detail = fit(

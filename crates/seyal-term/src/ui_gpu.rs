@@ -158,6 +158,14 @@ struct Command {
     pane_transform: [f32; 4],
 }
 
+/// Which point of a popover the open and close motion scales from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Anchor {
+    TopLeft,
+    BottomLeft,
+    Center,
+}
+
 #[derive(Clone, PartialEq)]
 pub(crate) struct UiScene {
     commands: Vec<Command>,
@@ -261,9 +269,9 @@ impl UiScene {
     }
 
     /// Where the popover layer's surface scales from while it opens or closes: its top-left
-    /// corner (a popover, `popin`), or its centre when `center` (a dialog or the palette,
-    /// `drop`). The union of its shapes, ignoring any that cover most of `viewport` (a scrim).
-    pub(crate) fn popover_origin(&self, viewport: [f32; 2], center: bool) -> Option<[f32; 2]> {
+    /// corner (a popover, `popin`), its bottom-left (one that hangs up from its control), or its
+    /// centre (a dialog or the palette, `drop`). The union of its shapes, ignoring any that cover most of `viewport` (a scrim).
+    pub(crate) fn popover_origin(&self, viewport: [f32; 2], anchor: Anchor) -> Option<[f32; 2]> {
         let mut origin: Option<[f32; 2]> = None;
         let mut far: Option<[f32; 2]> = None;
         for command in &self.commands {
@@ -281,8 +289,11 @@ impl UiScene {
             let [x2, y2] = [x + shape.rect[2], y + shape.rect[3]];
             far = Some(far.map_or([x2, y2], |o| [o[0].max(x2), o[1].max(y2)]));
         }
-        match (origin, far) {
-            (Some(o), Some(f)) if center => Some([(o[0] + f[0]) * 0.5, (o[1] + f[1]) * 0.5]),
+        match (origin, far, anchor) {
+            (Some(o), Some(f), Anchor::Center) => {
+                Some([(o[0] + f[0]) * 0.5, (o[1] + f[1]) * 0.5])
+            }
+            (Some(o), Some(f), Anchor::BottomLeft) => Some([o[0], f[1]]),
             _ => origin,
         }
     }

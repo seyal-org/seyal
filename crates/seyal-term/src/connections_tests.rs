@@ -208,6 +208,50 @@ fn geometry_hits_rows_actions_and_add_host() {
 }
 
 #[test]
+fn the_mouse_reaches_every_action_of_a_row_and_a_press_elsewhere_runs_the_first() {
+    let mut app = app();
+    app.viewport_size = (1180, 740);
+    app.toggle_connections();
+    app.conn.hosts = parse_hosts(&fixture());
+    let pop = Popover::new(&app, 1180.0, 740.0);
+    let mut multi = 0;
+    for entry in &pop.entries {
+        let Entry::Row {
+            rect,
+            index,
+            actions,
+        } = entry
+        else {
+            continue;
+        };
+        if actions.len() < 2 {
+            continue;
+        }
+        multi += 1;
+        let id = pop.items[*index].id.clone();
+        for (slot, action) in actions {
+            let point = [slot[0] + slot[2] * 0.5, slot[1] + slot[3] * 0.5];
+            assert_eq!(
+                pop.hit(point),
+                Some(Target::Run {
+                    id: id.clone(),
+                    action: *action
+                })
+            );
+        }
+        let left = [rect[0] + 20.0, rect[1] + rect[3] * 0.5];
+        assert_eq!(
+            pop.hit(left),
+            Some(Target::Run {
+                id,
+                action: actions[0].1
+            })
+        );
+    }
+    assert!(multi > 0, "the fixture has a row with two actions");
+}
+
+#[test]
 fn no_saved_hosts_shows_the_empty_state_with_add_host() {
     let mut app = App::with_runtime(None, super::super::Runtime::new());
     app.viewport_size = (1180, 740);
