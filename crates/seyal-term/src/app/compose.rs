@@ -8,7 +8,7 @@ impl App {
         let pane = self
             .transition
             .as_ref()
-            .is_some_and(|(t, _)| t.elapsed() < motion::FAST);
+            .is_some_and(|(t, _)| t.elapsed() < self.pane_duration());
         let popover = self
             .popover_transition
             .as_ref()
@@ -18,9 +18,28 @@ impl App {
             || self.focus_ring_moving(Instant::now())
             || self.settings_animating()
     }
+    /// True while a tab's cards are entering after a tab or workspace switch.
+    pub(super) fn entering_tab(&self) -> bool {
+        self.tab_swap.is_some()
+            && self.transition.as_ref().map(|(started, _)| *started) == self.tab_swap
+    }
+    /// How long the running pane transition lasts: the swap for a tab switch, else `fast`.
+    pub(super) fn pane_duration(&self) -> Duration {
+        if self.entering_tab() {
+            motion::SWAP
+        } else {
+            motion::FAST
+        }
+    }
     pub(super) fn pane_progress(&self, now: Instant) -> f32 {
+        let entering = self.entering_tab();
+        let duration = self.pane_duration();
         self.transition.as_ref().map_or(1.0, |(started, _)| {
-            animation_progress(*started, now, motion::FAST)
+            if entering {
+                motion::swap_progress(*started, now)
+            } else {
+                animation_progress(*started, now, duration)
+            }
         })
     }
     pub(super) fn popover_progress(&self, now: Instant) -> (f32, bool) {
@@ -33,8 +52,7 @@ impl App {
             })
     }
     pub(super) fn pane_transform(&self, view: &PaneView, pane: &PaneGeometry) -> [f32; 5] {
-        let entering_tab = self.tab_swap.is_some()
-            && self.transition.as_ref().map(|(started, _)| *started) == self.tab_swap;
+        let entering_tab = self.entering_tab();
         self.transition
             .as_ref()
             .and_then(|(_, old)| old.get(&view.pane))
@@ -884,6 +902,7 @@ impl App {
         let pane_progress = self.pane_progress(now);
         let (popover_progress, popover_opening) = self.popover_progress(now);
         let clock = self.signal_clock();
+        let swap_fade = self.entering_tab();
         let mut clipped = false;
         if let (Some(w), Some(g), Some(s)) = (&self.window, &mut self.gpu, &self.screen) {
             match g.draw_animated(
@@ -895,6 +914,7 @@ impl App {
                     pane_progress,
                     popover_progress,
                     popover_opening,
+                    swap_fade,
                     clock,
                 },
                 &mut self.profiler,

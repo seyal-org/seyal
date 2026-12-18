@@ -1008,7 +1008,11 @@ struct Out {
     o.highlight_width = i.style.w;
     o.kind = i.kind;
     o.clock = view.timeline.w;
-    o.opacity = select(1.0, overlay_opacity, i.layer != 0u);
+    // Static content entering with the tab swap fades in with the swap progress (see the cell
+    // shader's `swap_fade`); every other frame it is opaque.
+    let moving = any(i.pane_transform != vec4<f32>(0, 0, 1, 1));
+    let swap_fade = select(1.0, view.timeline.x, view.size.z > 0.5 && moving);
+    o.opacity = select(swap_fade, overlay_opacity, i.layer != 0u);
     return o;
 }
 

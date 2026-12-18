@@ -449,6 +449,7 @@ fn signal_motion_is_driven_by_the_frame_clock_on_the_gpu() {
                 FrameAnimation {
                     cursor_transform: [0.0, 0.0, 1.0, 1.0, 1.0],
                     pane_progress: 1.0,
+                    swap_fade: false,
                     popover_progress: 1.0,
                     popover_opening: true,
                     clock,

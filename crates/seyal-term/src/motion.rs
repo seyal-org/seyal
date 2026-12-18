@@ -56,6 +56,15 @@ impl Curve {
 pub(crate) const FAST: Duration = Duration::from_millis(160);
 pub(crate) const MID: Duration = Duration::from_millis(300);
 pub(crate) const POP: Duration = Duration::from_millis(240);
+/// The tab and workspace swap: the incoming cards rise and fade in (the design's `swap`).
+pub(crate) const SWAP: Duration = Duration::from_millis(260);
+
+/// Progress of the swap started at `started`, on the ease-out curve: 0 at the start (fully
+/// transparent, fully offset), exactly 1 once `SWAP` has passed.
+pub(crate) fn swap_progress(started: Instant, now: Instant) -> f32 {
+    let t = now.saturating_duration_since(started).as_secs_f32() / SWAP.as_secs_f32();
+    Curve::EASE_OUT.at(t)
+}
 
 /// A rect moving from where it is drawn now to a new target.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -143,6 +152,16 @@ impl RectTween {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swap_opacity_runs_from_zero_to_one_and_ends() {
+        let t0 = Instant::now();
+        assert_eq!(swap_progress(t0, t0), 0.0);
+        assert_eq!(swap_progress(t0, t0 + SWAP), 1.0);
+        assert_eq!(swap_progress(t0, t0 + SWAP * 3), 1.0);
+        let mid = swap_progress(t0, t0 + SWAP / 2);
+        assert!(mid > 0.5 && mid < 1.0, "ease-out: {mid}");
+    }
 
     #[test]
     fn curves_are_exact_at_the_ends_and_clamp_outside() {

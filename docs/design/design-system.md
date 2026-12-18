@@ -209,4 +209,4 @@ When the tabs in the title bar do not fit, the wheel or trackpad over the tray (
 
 ## Tab switch
 
-Switching tabs makes the new tab's cards rise 5 pt into place over `motion::FAST` (the mockup's `swap`: 5 pt up with a fade over 260 ms). It uses the pane transform the GPU interpolates, asks for frames only while it runs, and is instant under reduced motion. The fade is not drawn: the cell and card layers have no opacity channel yet.
+Switching tabs or workspaces makes the new tab's cards rise 5 pt into place while fading in, over `motion::SWAP` (260 ms, ease-out; the mockup's `swap`). Content moving on the pane transform gets an opacity equal to the swap progress: the cell and card shaders read a swap flag in the view uniform, so there is no extra attribute, pass or texture and frame time is unchanged. It asks for frames only while it runs and is instant under reduced motion.

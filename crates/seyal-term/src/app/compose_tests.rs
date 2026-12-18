@@ -411,7 +411,9 @@ fn a_tab_switch_rises_into_place_then_stops_drawing_and_is_instant_without_motio
         rising[1] > 0.0 && rising[2] == 1.0 && rising[3] == 1.0,
         "{rising:?}"
     );
-    assert_eq!(app.pane_progress(Instant::now() + motion::FAST), 1.0);
+    assert_eq!(app.pane_progress(Instant::now() + motion::SWAP), 1.0);
+    assert!(app.entering_tab(), "the cards fade in with the swap");
+    assert_eq!(app.pane_duration(), motion::SWAP);
     // Settled: the transition ends and the cards are where they are.
     app.transition = Some((Instant::now() - motion::FAST * 3, HashMap::new()));
     assert!(!app.active_transition());

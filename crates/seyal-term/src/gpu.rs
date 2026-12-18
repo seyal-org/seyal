@@ -104,6 +104,8 @@ pub(super) struct FrameAnimation {
     pub pane_progress: f32,
     pub popover_progress: f32,
     pub popover_opening: bool,
+    /// Content that moves with the pane transform fades in with `pane_progress` (tab swap).
+    pub swap_fade: bool,
     /// Seconds on the looping frame clock that drives signal motion (zero when none runs).
     pub clock: f32,
 }
@@ -841,6 +843,7 @@ impl GpuPainter {
                 pane_progress: 1.0,
                 popover_progress: 1.0,
                 popover_opening: true,
+                swap_fade: false,
                 clock: 0.0,
             },
         )
@@ -862,7 +865,12 @@ impl GpuPainter {
             &self.uniform,
             0,
             bytemuck::bytes_of(&ViewUniform {
-                size: [self.viewport.0, self.viewport.1, 0.0, 0.0],
+                size: [
+                    self.viewport.0,
+                    self.viewport.1,
+                    if animation.swap_fade { 1.0 } else { 0.0 },
+                    0.0,
+                ],
                 timeline: [
                     animation.pane_progress.clamp(0.0, 1.0),
                     animation.popover_progress.clamp(0.0, 1.0),
