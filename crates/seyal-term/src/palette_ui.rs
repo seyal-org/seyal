@@ -232,7 +232,7 @@ fn key_caps(
 fn draw_row(scene: &mut UiScene, rect: UiRect, row: &Value, selected: bool, colors: &Colors) {
     let available = row["available"] != false;
     if selected {
-        shape(scene, rect, colors.blue_tint, CLEAR, 7.0, 0.0);
+        scene.shape(crate::app::tokens::menu_lens_shape(rect, 9.0, colors.accent));
     }
     let caps: Vec<String> = row["chips"]
         .as_array()
@@ -252,7 +252,9 @@ fn draw_row(scene: &mut UiScene, rect: UiRect, row: &Value, selected: bool, colo
         .sum();
     let label = inset(rect, GUTTER, 0.0);
     let title_w = (label[2] * 0.36).min(230.0);
-    let title_color = if available {
+    let title_color = if selected {
+        crate::app::tokens::ON_LENS
+    } else if available {
         colors.primary
     } else {
         colors.muted
@@ -281,7 +283,11 @@ fn draw_row(scene: &mut UiScene, rect: UiRect, row: &Value, selected: bool, colo
             (label[2] - title_w - GUTTER - caps_width - 8.0).max(0.0),
         ),
         described,
-        colors.muted,
+        if selected {
+            crate::app::tokens::ON_LENS_MUTED
+        } else {
+            colors.muted
+        },
         13.0,
         false,
     );
@@ -291,7 +297,11 @@ fn draw_row(scene: &mut UiScene, rect: UiRect, row: &Value, selected: bool, colo
         rect[1],
         &caps,
         colors,
-        colors.muted,
+        if selected {
+            crate::app::tokens::ON_LENS_MUTED
+        } else {
+            colors.muted
+        },
     );
 }
 

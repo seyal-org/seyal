@@ -474,7 +474,7 @@ pub(in crate::app) fn draw_workspace_menu(
             );
         }
         if selected == index {
-            shape(scene, rect, 5.0, colors.surface, NONE);
+            scene.shape(crate::app::tokens::menu_lens_shape(rect, 7.0, colors.accent));
         }
         let [x, y, w, h] = rect;
         label(
@@ -482,7 +482,9 @@ pub(in crate::app) fn draw_workspace_menu(
             [x + 8.0, y, w - 16.0, h],
             action.label(),
             12.0,
-            if *action == SidebarMenuAction::CloseWorkspace {
+            if selected == index {
+                crate::app::tokens::ON_LENS
+            } else if *action == SidebarMenuAction::CloseWorkspace {
                 colors.danger
             } else {
                 colors.text

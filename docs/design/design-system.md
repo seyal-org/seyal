@@ -114,7 +114,7 @@ Each component lists its states: default, hover, selected, keyboard focus, disab
   - Live and saved hosts, each with Focus (open) or Open Pane (saved).
   - Add Host…, which runs the existing `host.add`.
   - Open SSH Pane Here….
-- **Menus, palette, dialogs, sheets:** tier 3 cards with a lens on the hovered row, keyboard hints right-aligned, destructive confirmations as alert dialogs with Cancel focused, and Settings as a sheet (⌘,).
+- **Menus, palette, dialogs, sheets:** tier 3 cards with the accent menu lens on the selected or hovered row, keyboard hints right-aligned, destructive confirmations as alert dialogs with Cancel focused, and Settings as a sheet (⌘,).
 - **Hold-⌘ hints:** holding ⌘ for `ui.shortcut_hints_delay_ms` shows key badges on actionable chrome. Any other input cancels them.
 
 ## 6. Motion

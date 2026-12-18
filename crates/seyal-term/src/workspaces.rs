@@ -359,10 +359,16 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             .unwrap_or(usize::MAX);
         let [x, y, w, h] = *rect;
         if index == selected {
-            scene.shape(tokens::raised_shape(*rect, 10.0, colors.dark));
+            scene.shape(tokens::menu_lens_shape(*rect, 10.0, colors.accent));
         } else if super::scene::contains(*rect, pointer) {
             chrome::shape(scene, *rect, 10.0, tokens::hover(colors.dark), [0; 4]);
         }
+        let on_lens = index == selected;
+        let (text_color, muted_color) = if on_lens {
+            (tokens::ON_LENS, tokens::ON_LENS_MUTED)
+        } else {
+            (colors.text, colors.muted)
+        };
         let mid = y + h * 0.5;
         match (target, entry) {
             (Target::Workspace(_), Some(e)) => {
@@ -370,7 +376,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
                     scene.text(UiText {
                         rect: [x + 6.0, y, 16.0, h],
                         text: "✓".into(),
-                        color: colors.accent,
+                        color: if on_lens { tokens::ON_LENS } else { colors.accent },
                         size: 13.0,
                         weight: true,
                         ..UiText::default()
@@ -387,7 +393,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
                 scene.text(UiText {
                     rect: [x + 48.0, y, (w - 58.0 - hint_w - pip_w).max(0.0), h],
                     text: e.name.clone(),
-                    color: colors.text,
+                    color: text_color,
                     size: 13.0,
                     medium: true,
                     ellipsize_middle: true,
@@ -400,7 +406,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
                     scene.text(UiText {
                         rect: [x + w - 10.0 - hint_w, y, hint_w, h],
                         text: hint,
-                        color: colors.muted,
+                        color: muted_color,
                         size: 11.5,
                         align_right: true,
                         ..UiText::default()
@@ -408,11 +414,11 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
                 }
             }
             (Target::Create(name), _) => {
-                chrome::icon(scene, [x + 32.0, mid], Icon::Add, colors.accent);
+                chrome::icon(scene, [x + 32.0, mid], Icon::Add, if on_lens { tokens::ON_LENS } else { colors.accent });
                 scene.text(UiText {
                     rect: [x + 48.0, y, w - 58.0, h],
                     text: format!("Create “{name}”"),
-                    color: colors.text,
+                    color: text_color,
                     size: 13.0,
                     medium: true,
                     ..UiText::default()

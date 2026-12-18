@@ -40,6 +40,7 @@ struct Colors {
     blue_tint: UiColor,
     blue_text: UiColor,
     backdrop: UiColor,
+    accent: UiColor,
 }
 
 impl Colors {
@@ -58,6 +59,7 @@ impl Colors {
                 blue_tint: [224, 236, 255, 255],
                 blue_text: [29, 82, 167, 255],
                 backdrop: [20, 30, 48, 70],
+                accent: chrome.accent,
             }
         } else {
             Self {
@@ -72,6 +74,7 @@ impl Colors {
                 blue_tint: [40, 59, 89, 255],
                 blue_text: [166, 201, 255, 255],
                 backdrop: [7, 10, 16, 112],
+                accent: chrome.accent,
             }
         }
     }
@@ -240,8 +243,12 @@ fn row_capacity(height: f32, fixed_height: f32, max_rows: usize) -> usize {
 
 fn row_color(scene: &mut UiScene, rect: UiRect, selected: bool, colors: &Colors) -> UiColor {
     if selected {
-        shape(scene, inset(rect, 0.0, 1.0), colors.blue, CLEAR, 7.0, 0.0);
-        colors.on_blue
+        scene.shape(super::tokens::menu_lens_shape(
+            inset(rect, 0.0, 1.0),
+            8.0,
+            colors.accent,
+        ));
+        super::tokens::ON_LENS
     } else {
         colors.primary
     }
@@ -636,7 +643,7 @@ fn draw_sessions(app: &App, scene: &mut UiScene, width: f32, height: f32, colors
                     rect: column(label, label[2] - hint_width, hint_width),
                     text: format!("⌘{}", index + 1),
                     color: if selected {
-                        colors.on_blue_muted
+                        super::tokens::ON_LENS_MUTED
                     } else {
                         colors.muted
                     },

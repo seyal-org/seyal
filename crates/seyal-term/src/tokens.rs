@@ -70,6 +70,33 @@ pub(crate) fn raised_shape(rect: super::gpu::UiRect, radius: f32, dark: bool) ->
     }
 }
 
+/// Text on the menu lens: white, with hints and icons at 85% white (the approved menu lens).
+pub(crate) const ON_LENS: UiColor = [255, 255, 255, 255];
+pub(crate) const ON_LENS_MUTED: UiColor = [255, 255, 255, 217];
+
+/// The menu lens: the accent-filled capsule under the selected or hovered menu row, with a faint
+/// inset top highlight and a soft accent glow. Rows on it use [`ON_LENS`] and [`ON_LENS_MUTED`].
+pub(crate) fn menu_lens_shape(rect: super::gpu::UiRect, radius: f32, accent: UiColor) -> UiShape {
+    UiShape {
+        rect,
+        fill: [accent[0], accent[1], accent[2], 255],
+        highlight: [255, 255, 255, 77],
+        border: [0; 4],
+        border_width: Some(0.0),
+        radii: [radius; 4],
+        shadows: [
+            UiShadow {
+                color: [accent[0], accent[1], accent[2], 89],
+                offset: [0.0, 2.0],
+                blur: 4.0,
+                spread: 0.0,
+            },
+            UiShadow::default(),
+        ],
+        ..UiShape::default()
+    }
+}
+
 /// The row hover wash: a faint darkening on light finishes, a faint lightening on dark ones.
 pub(crate) fn hover(dark: bool) -> UiColor {
     if dark {
@@ -99,6 +126,17 @@ pub(crate) const RADIUS_LENS: f32 = 11.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_menu_lens_is_accent_filled_with_a_glow_and_a_top_highlight() {
+        let accent = [63, 106, 246, 255];
+        let lens = menu_lens_shape([0.0, 0.0, 100.0, 34.0], 10.0, accent);
+        assert_eq!(lens.fill, accent);
+        assert!(lens.highlight[3] > 0);
+        assert_eq!(lens.shadows[0].color[..3], accent[..3]);
+        assert!(lens.shadows[0].offset[1] > 0.0 && lens.shadows[0].blur > 0.0);
+        assert!(ON_LENS_MUTED[3] < ON_LENS[3]);
+    }
 
     #[test]
     fn every_tier_casts_a_visible_downward_shadow() {
