@@ -158,6 +158,14 @@ struct Command {
     pane_transform: [f32; 4],
 }
 
+/// Which point of a popover the open and close motion scales from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Anchor {
+    TopLeft,
+    BottomLeft,
+    Center,
+}
+
 #[derive(Clone, PartialEq)]
 pub(crate) struct UiScene {
     commands: Vec<Command>,
@@ -206,6 +214,69 @@ impl UiScene {
         }
     }
 
+    /// Move and scale the commands from `start` on: a scale about `origin` and then a shift of
+    /// `dy` points down. This is the entry motion of a toast or a dialog (translate and scale on
+    /// the spring); only rects, radii, shadows and strokes change, never the type size, so no
+    /// glyph is rasterised at a new size while it plays.
+    pub(crate) fn transform_from(&mut self, start: usize, origin: [f32; 2], dy: f32, scale: f32) {
+        let place = |p: [f32; 2]| {
+            [
+                origin[0] + (p[0] - origin[0]) * scale,
+                origin[1] + (p[1] - origin[1]) * scale + dy,
+            ]
+        };
+        let rect = |r: UiRect| {
+            let [x, y] = place([r[0], r[1]]);
+            [x, y, r[2] * scale, r[3] * scale]
+        };
+        for command in self.commands.iter_mut().skip(start) {
+            match &mut command.primitive {
+                Primitive::Shape(shape) => {
+                    shape.rect = rect(shape.rect);
+                    shape.radii.iter_mut().for_each(|r| *r *= scale);
+                    for shadow in &mut shape.shadows {
+                        shadow.offset = [shadow.offset[0] * scale, shadow.offset[1] * scale];
+                        shadow.blur *= scale;
+                        shadow.spread *= scale;
+                    }
+                    if let Some(segment) = &mut shape.segment {
+                        segment.a = place(segment.a);
+                        segment.b = place(segment.b);
+                        segment.width *= scale;
+                    }
+                    if let Some(width) = &mut shape.border_width {
+                        *width *= scale;
+                    }
+                }
+                Primitive::Text(text) => {
+                    text.rect = rect(text.rect);
+                    text.clip = text.clip.map(rect);
+                }
+            }
+        }
+    }
+
+    /// Move every command from `start` on by `dx` points to the right.
+    pub(crate) fn transform_from_x(&mut self, start: usize, dx: f32) {
+        for command in self.commands.iter_mut().skip(start) {
+            match &mut command.primitive {
+                Primitive::Shape(shape) => {
+                    shape.rect[0] += dx;
+                    if let Some(segment) = &mut shape.segment {
+                        segment.a[0] += dx;
+                        segment.b[0] += dx;
+                    }
+                }
+                Primitive::Text(text) => {
+                    text.rect[0] += dx;
+                    if let Some(clip) = &mut text.clip {
+                        clip[0] += dx;
+                    }
+                }
+            }
+        }
+    }
+
     /// Replace the rect of every selection lens with what `f` returns for its kind and rect.
     /// Only the rect changes, so the lens keeps its place in the draw order.
     pub(crate) fn map_lenses(&mut self, mut f: impl FnMut(LensKind, UiRect) -> UiRect) {
@@ -218,10 +289,12 @@ impl UiScene {
         }
     }
 
-    /// The top-left corner of the popover layer's surface, where it scales from while it opens
-    /// or closes: the union of its shapes, ignoring any that cover most of `viewport` (a scrim).
-    pub(crate) fn popover_origin(&self, viewport: [f32; 2]) -> Option<[f32; 2]> {
+    /// Where the popover layer's surface scales from while it opens or closes: its top-left
+    /// corner (a popover, `popin`), its bottom-left (one that hangs up from its control), or its
+    /// centre (a dialog or the palette, `drop`). The union of its shapes, ignoring any that cover most of `viewport` (a scrim).
+    pub(crate) fn popover_origin(&self, viewport: [f32; 2], anchor: Anchor) -> Option<[f32; 2]> {
         let mut origin: Option<[f32; 2]> = None;
+        let mut far: Option<[f32; 2]> = None;
         for command in &self.commands {
             let Primitive::Shape(shape) = &command.primitive else {
                 continue;
@@ -234,8 +307,14 @@ impl UiScene {
             }
             let [x, y] = [shape.rect[0], shape.rect[1]];
             origin = Some(origin.map_or([x, y], |o| [o[0].min(x), o[1].min(y)]));
+            let [x2, y2] = [x + shape.rect[2], y + shape.rect[3]];
+            far = Some(far.map_or([x2, y2], |o| [o[0].max(x2), o[1].max(y2)]));
         }
-        origin
+        match (origin, far, anchor) {
+            (Some(o), Some(f), Anchor::Center) => Some([(o[0] + f[0]) * 0.5, (o[1] + f[1]) * 0.5]),
+            (Some(o), Some(f), Anchor::BottomLeft) => Some([o[0], f[1]]),
+            _ => origin,
+        }
     }
 
     pub(crate) fn shape(&mut self, shape: UiShape) {
@@ -1092,9 +1171,18 @@ struct Out {
     var pixel = (i.rect.xy + half_size + local) * transform.zw + transform.xy;
     let overlay_opacity = select(1.0 - view.timeline.y, view.timeline.y, view.timeline.z > 0.5);
     if i.layer == 2u {
-        pixel.y -= i.style.z * (1.0 - overlay_opacity);
-        // popin: the surface grows from its top-left corner from 0.95 to full size.
-        let grow = mix(0.95, 1.0, overlay_opacity);
+        // popover.z is the unclamped spring progress of an opening surface (it may overshoot
+        // 1), popover.w is 1 for a dialog or the palette (`drop`) and 0 for a popover (`popin`).
+        let drop_mode = view.popover.w > 0.5;
+        var grow = mix(0.97, 1.0, overlay_opacity);
+        if view.timeline.z > 0.5 {
+            // popin: translateY -4 and scale .95 from the top-left; drop: translateY -10 and
+            // scale .97 from the centre. Both ride the spring, which may overshoot.
+            let travel = select(i.style.z, i.style.z * 2.5, drop_mode);
+            pixel.y -= travel * (1.0 - view.popover.z);
+            grow = mix(select(0.95, 0.97, drop_mode), 1.0, view.popover.z);
+        }
+        // Leaving is a plain fade to .97, with no slide.
         pixel = view.popover.xy + (pixel - view.popover.xy) * grow;
     }
     var o: Out;

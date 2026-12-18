@@ -21,6 +21,8 @@ pub(super) struct Dwell<T> {
     target: Option<T>,
     since: Option<Instant>,
     shown: bool,
+    /// When it began showing, for its entry motion.
+    shown_at: Option<Instant>,
     /// Ended by input: it stays off until the target changes.
     dismissed: bool,
 }
@@ -31,6 +33,7 @@ impl<T> Default for Dwell<T> {
             target: None,
             since: None,
             shown: false,
+            shown_at: None,
             dismissed: false,
         }
     }
@@ -46,6 +49,7 @@ impl<T: PartialEq> Dwell<T> {
         self.since = target.as_ref().map(|_| now);
         self.target = target;
         self.shown = false;
+        self.shown_at = None;
         self.dismissed = false;
         was
     }
@@ -63,6 +67,7 @@ impl<T: PartialEq> Dwell<T> {
         match self.deadline(delay) {
             Some(due) if due <= now => {
                 self.shown = true;
+                self.shown_at = Some(now);
                 true
             }
             _ => false,
@@ -75,6 +80,14 @@ impl<T: PartialEq> Dwell<T> {
             return None;
         }
         self.since.map(|since| since + delay)
+    }
+
+    /// How long it has been showing, while that is under `span`: it is still arriving.
+    pub(super) fn arriving(&self, now: Instant, span: Duration) -> Option<Duration> {
+        self.shown_at
+            .filter(|_| self.shown)
+            .map(|at| now.saturating_duration_since(at))
+            .filter(|age| *age < span)
     }
 
     pub(super) fn shown(&self) -> Option<&T> {
@@ -294,13 +307,20 @@ impl App {
             && let Some(rect) = toolbar_rect(toolbar, tool)
             && let Some((text, chord)) = tool_tip(self, tool)
         {
-            kit::tooltip(
-                scene,
-                [rect[0], rect[1] + rect[3] + 6.0],
-                text,
-                chord.as_deref(),
-                geometry.viewport,
-            );
+            let start = scene.len();
+            let at = [rect[0], rect[1] + rect[3] + 6.0];
+            kit::tooltip(scene, at, text, chord.as_deref(), geometry.viewport);
+            // `tipin`: 140 ms ease, rising 3 pt while it fades in.
+            if let Some(age) = self
+                .hints
+                .tip
+                .arriving(Instant::now(), motion::TIP)
+                .filter(|_| self.motion_allowed())
+            {
+                let t = motion::Curve::EASE_OUT.at(age.as_secs_f32() / motion::TIP.as_secs_f32());
+                scene.fade_from(start, t);
+                scene.transform_from(start, at, 3.0 * (1.0 - t), 1.0);
+            }
         }
         if let Some(tab) = self.hints.card.shown() {
             hover_card::draw(self, scene, toolbar, geometry, tab, colors);

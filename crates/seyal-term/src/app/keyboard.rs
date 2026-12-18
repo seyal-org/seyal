@@ -436,7 +436,7 @@ impl App {
             self.last_typed_at = Some(Instant::now());
         }
         if self.popover_transition.is_some_and(|(started, opening)| {
-            !opening && started.elapsed() < Duration::from_millis(150)
+            !opening && started.elapsed() < self.popover_span(false)
         }) {
             self.overlay = Overlay::None;
             self.popover_transition = None;
@@ -1189,7 +1189,7 @@ impl App {
             return;
         }
         if self.popover_transition.is_some_and(|(started, opening)| {
-            !opening && started.elapsed() < Duration::from_millis(150)
+            !opening && started.elapsed() < self.popover_span(false)
         }) {
             self.overlay = Overlay::None;
             self.popover_transition = None;

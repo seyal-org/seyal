@@ -236,6 +236,31 @@ fn the_sidebar_lists_the_active_workspaces_tabs_and_reaches_all_forty_panes() {
 }
 
 #[test]
+fn a_pane_scrolled_into_view_from_above_brings_its_tab_row_with_it() {
+    let mut state = PanelsState::new();
+    let tabs: Vec<_> = (0..12)
+        .map(|tab| {
+            let a = format!("p{}", tab * 3);
+            let b = format!("p{}", tab * 3 + 1);
+            let c = format!("p{}", tab * 3 + 2);
+            let root = json!({"type":"split","a":{"type":"split","a":{"type":"pane","pane":a},"b":{"type":"pane","pane":b}},"b":{"type":"pane","pane":c}});
+            json!({"id":format!("t{tab}"),"name":format!("Tab {tab}"),"root":root})
+        })
+        .collect();
+    let model_panes: Vec<_> = (0..36).map(|i| json!({"id":format!("p{i}")})).collect();
+    let layout_model = json!({"model": {"active_workspace": 0, "panes":model_panes,"workspaces": [
+        {"id": "w1", "name": "Development", "tabs": tabs}]}});
+    let mut disclosure = (0..12).map(|i| (format!("t{i}"), i == 0)).collect();
+    state.navigator = navigator_rows(&layout_model, &[], TreeDepth::Panes, &mut disclosure);
+    // The list was scrolled to the end; the first tab (with 3 panes) is expanded again and its
+    // last pane is selected: the tab row comes into view with it.
+    state.sidebar_first = 8;
+    let visible = 6;
+    state.keep_sidebar_visible(3, visible);
+    assert_eq!(state.sidebar_first, 0, "the tab row shows above its panes");
+}
+
+#[test]
 fn every_one_of_forty_panes_is_reachable_by_scrolling() {
     let mut state = PanelsState::new();
     let tabs: Vec<_> = (0..10)
@@ -311,6 +336,23 @@ fn sidebar_rows_fit_and_hit_test() {
             .rows
             .is_empty()
     );
+}
+
+#[test]
+fn a_long_list_scrolls_with_a_cue_over_the_rows_and_a_short_one_does_not() {
+    let rect = [8.0, 52.0, 220.0, 500.0];
+    let owner = |_: usize| None;
+    let long = sidebar_layout_with(rect, 16, 0, SidebarMetrics::default(), &owner);
+    let [_, top, _, height] = long.scroll_area;
+    assert!(height > 0.0, "a list that overflows shows its cue");
+    assert_eq!((long.first, long.total), (0, 16));
+    // The cue's area ends where the last whole row ends: no gap of unused room above the next
+    // section beyond one row.
+    let last = long.rows.last().unwrap().0;
+    assert!((top + height - (last[1] + last[3])).abs() < 0.5);
+    assert!(rect[1] + rect[3] - (last[1] + last[3]) < 46.0 + 8.0 + 6.0 + 1.0);
+    let short = sidebar_layout_with(rect, 3, 0, SidebarMetrics::default(), &owner);
+    assert_eq!(short.scroll_area[2], 0.0, "nothing scrolls, no cue");
 }
 
 #[test]
@@ -1374,6 +1416,7 @@ fn drawn_inbox(entries: &[InboxEntry], selected: usize, act: usize, first: usize
             act,
             pointer: [-1.0, -1.0],
             first,
+            leaving: None,
         },
         Appearance::default().colors(false, false),
     );

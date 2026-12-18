@@ -665,6 +665,12 @@ struct App {
     /// content fade.
     sidebar_rail: Option<bool>,
     sidebar_mode_at: Option<Instant>,
+    /// When the tabs last moved into the title bar, for the tray's entry.
+    tray_at: Option<Instant>,
+    /// The inbox row just cleared, where it was and when, for its slide-out.
+    inbox_leaving: Option<(panels::InboxEntry, [f32; 4], Instant)>,
+    /// Per pane: whether its header controls are showing and since when (their fade and slide).
+    header_reveal: std::cell::RefCell<std::collections::HashMap<String, (bool, Instant)>>,
     /// Selection lenses (title-bar tab, segment, menu row) gliding to their rows.
     lens_glides: HashMap<(LensKind, usize), motion::RectTween>,
     /// Where the popover layer scales from, in device pixels.
@@ -938,6 +944,9 @@ impl App {
             left_panel_tween: None,
             sidebar_rail: None,
             sidebar_mode_at: None,
+            tray_at: None,
+            inbox_leaving: None,
+            header_reveal: Default::default(),
             lens_glides: HashMap::new(),
             popover_origin: [0.0; 2],
             right_panel_tween: None,

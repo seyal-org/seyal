@@ -47,6 +47,12 @@ pub(in crate::app) struct SidebarLayout {
     /// (rect, index into the rows) of the rows that are visible.
     pub rows: Vec<(Rect, usize)>,
     pub visible: usize,
+    /// The first row that scrolls (a pinned owner above it is drawn first), and how many rows
+    /// the list holds: what the scroll cue shows.
+    pub first: usize,
+    pub total: usize,
+    /// Where the scrolling rows are, under any pinned owner; empty when nothing scrolls.
+    pub scroll_area: Rect,
     /// The pinned agents and processes section under the tab list.
     pub agents: super::AgentsLayout,
     /// The host chip (the tile on the rail) under the section; empty when the sidebar is too short.
@@ -138,7 +144,8 @@ pub(in crate::app) fn sidebar_layout_with(
     };
     let label = [x + pad, rows_top, inner, 12.0];
     let bottom = y + h - 8.0;
-    let gap = 14.0;
+    // Room kept above the section below.
+    let gap = if rail { 14.0 } else { 6.0 };
     // The rail's "+" sits under its last item and keeps its room.
     let rail_add = if rail { ADD_SIZE + RAIL_GAP + 4.0 } else { 0.0 };
     let available = (bottom - gap - rows_top - rail_add).max(0.0);
@@ -194,10 +201,12 @@ pub(in crate::app) fn sidebar_layout_with(
     };
     let mut rows = Vec::new();
     let mut cursor = rows_top;
+    let scrolls = !everything_fits;
     if let Some(tab) = pinned {
         rows.push(([x + pad, cursor, inner, height_of(tab)], tab));
         cursor += height_of(tab) + CHILD_GAP;
     }
+    let scroll_top = cursor;
     for index in first..(first + shown).min(row_count) {
         if index > first {
             cursor += gap_before(index);
@@ -214,12 +223,20 @@ pub(in crate::app) fn sidebar_layout_with(
         };
         add = [x + (w - add_size) * 0.5, top, add_size, add_size];
     }
+    let scroll_area = if scrolls && !rail {
+        [x + pad, scroll_top, inner, (cursor - scroll_top).max(0.0)]
+    } else {
+        [0.0; 4]
+    };
     SidebarLayout {
         header,
         add,
         label,
         rows,
         visible,
+        first,
+        total: row_count,
+        scroll_area,
         agents: Default::default(),
         host: [0.0; 4],
     }

@@ -7,6 +7,55 @@ pub(super) const NEEDS_PULSE: Duration = Duration::from_millis(3750);
 const TAB_SWAP_RISE: f32 = 5.0;
 
 impl App {
+    /// How far a pane's header controls have faded in (0 hidden, 1 shown): `wanted` is whether
+    /// they should show now, and a change of mind restarts the 160 ms fade from the other end.
+    pub(super) fn controls_reveal(&self, pane: &str, wanted: bool) -> f32 {
+        if !self.motion_allowed() {
+            return if wanted { 1.0 } else { 0.0 };
+        }
+        let mut map = self.header_reveal.borrow_mut();
+        let now = Instant::now();
+        let entry = map
+            .entry(pane.to_owned())
+            .or_insert((wanted, now - motion::CONTROLS));
+        if entry.0 != wanted {
+            // Resume from where the other direction had got to, not from a jump.
+            let was = Self::reveal_at(*entry, now);
+            *entry = (
+                wanted,
+                now - motion::CONTROLS.mul_f32(if wanted { was } else { 1.0 - was }),
+            );
+        }
+        Self::reveal_at(*entry, now)
+    }
+
+    fn reveal_at((shown, since): (bool, Instant), now: Instant) -> f32 {
+        let t = (now.saturating_duration_since(since).as_secs_f32()
+            / motion::CONTROLS.as_secs_f32())
+        .clamp(0.0, 1.0);
+        let eased = motion::Curve::EASE_OUT.at(t);
+        if shown { eased } else { 1.0 - eased }
+    }
+
+    /// True while a header's controls are fading or a tray, a tooltip or a toast is arriving.
+    fn small_motion(&self, now: Instant) -> bool {
+        if !self.motion_allowed() {
+            return false;
+        }
+        self.header_reveal
+            .borrow()
+            .values()
+            .any(|(_, since)| now.saturating_duration_since(*since) < motion::CONTROLS)
+            || self
+                .tray_at
+                .is_some_and(|at| now.saturating_duration_since(at) < motion::TRAY)
+            || self.hints.tip.arriving(now, motion::TIP).is_some()
+            || self
+                .inbox_leaving
+                .as_ref()
+                .is_some_and(|(_, _, at)| now.saturating_duration_since(*at) < motion::SLIDE_OUT)
+    }
+
     pub(super) fn active_transition(&self) -> bool {
         let pane = self
             .transition
@@ -15,8 +64,14 @@ impl App {
         let popover = self
             .popover_transition
             .as_ref()
-            .is_some_and(|(t, _)| t.elapsed() < Duration::from_millis(150));
+            .is_some_and(|(t, opening)| t.elapsed() < self.popover_span(*opening));
+        let strip = self
+            .strip
+            .as_ref()
+            .is_some_and(|s| self.motion_allowed() && s.opened.elapsed() < motion::DROP);
         pane || popover
+            || strip
+            || self.small_motion(Instant::now())
             || self.toast_fading(Instant::now())
             || self.focus_ring_moving(Instant::now())
             || self.sidebar_lens_moving(Instant::now())
@@ -62,13 +117,54 @@ impl App {
             }
         })
     }
+    /// True while the open overlay is a dialog, the palette or a sheet (`drop`: it falls into
+    /// place from its centre), false for a popover or menu hanging from a control (`popin`).
+    pub(super) fn popover_drop(&self) -> bool {
+        let inline_rename = self.overlay == Overlay::Palette && self.renaming_sidebar_item();
+        !inline_rename
+            && !matches!(
+                self.overlay,
+                Overlay::WorkspaceMenu
+                    | Overlay::Bell
+                    | Overlay::Workspaces
+                    | Overlay::Connections
+                    | Overlay::Sessions
+            )
+    }
+    /// How long a popover takes to appear (240 ms, a dialog 300 ms, both on the spring) or to
+    /// leave (120 ms). Without motion it is instant.
+    pub(super) fn popover_span(&self, opening: bool) -> Duration {
+        if !self.motion_allowed() {
+            Duration::ZERO
+        } else if !opening {
+            motion::POPOUT
+        } else if self.popover_drop() {
+            motion::DROP
+        } else {
+            motion::POP
+        }
+    }
+    /// The popover's progress, 0 to 1 and eased, and whether it is opening.
     pub(super) fn popover_progress(&self, now: Instant) -> (f32, bool) {
+        let (raw, opening) = self.popover_raw_progress(now);
+        (raw.clamp(0.0, 1.0), opening)
+    }
+    /// The same before clamping: an opening surface rides the spring and overshoots a little.
+    pub(super) fn popover_raw_progress(&self, now: Instant) -> (f32, bool) {
         self.popover_transition
             .map_or((1.0, true), |(started, opening)| {
-                (
-                    animation_progress(started, now, Duration::from_millis(150)),
-                    opening,
-                )
+                let span = self.popover_span(opening);
+                let t = if span.is_zero() {
+                    1.0
+                } else {
+                    now.saturating_duration_since(started).as_secs_f32() / span.as_secs_f32()
+                };
+                let eased = if opening {
+                    motion::Curve::SPRING.at(t)
+                } else {
+                    motion::Curve::EASE_OUT.at(t)
+                };
+                (eased, opening)
             })
     }
     pub(super) fn pane_transform(&self, view: &PaneView, pane: &PaneGeometry) -> [f32; 5] {
@@ -203,6 +299,9 @@ impl App {
                 super::tab_jump::title_of(self, tab, index)
             });
         let mut focused_card = None;
+        // An unfocused pane's cursor: a hollow cell, as the focused pane's would be if it lost
+        // the focus. Drawn over the text in the chrome layer, so it costs no cell instance.
+        let mut hollow_cursors: Vec<([f32; 4], [f32; 4])> = Vec::new();
         for view in &self.views {
             let Some((screen, generation)) = self.rt.screen(&view.session) else {
                 continue;
@@ -399,6 +498,19 @@ impl App {
                 s.cursor_blink = self.cursor_blink_setting;
                 s.cursor_style = self.cursor_style;
                 s.title = snap.screen.title.clone();
+            } else if let Some(cursor) = snap.screen.cursor
+                && usize::from(cursor.x) < cw
+                && usize::from(cursor.y) < ch
+            {
+                hollow_cursors.push((
+                    [
+                        pane.content[0] + f32::from(cursor.x) * self.cell.0 / self.scale,
+                        pane.content[1] + f32::from(cursor.y) * self.cell.1 / self.scale,
+                        self.cell.0 / self.scale,
+                        self.cell.1 / self.scale,
+                    ],
+                    motion,
+                ));
             }
         }
         self.draw_focus_ring(&mut underlay, focused_card, colors);
@@ -411,6 +523,15 @@ impl App {
         }
         let toolbar = Toolbar::new(self, logical_width);
         toolbar.draw(&mut chrome, self, logical_width, colors);
+        if self.overlay == Overlay::None {
+            for (rect, motion) in hollow_cursors {
+                let mut ink = colors.accent;
+                ink[3] = 210;
+                chrome.set_pane_transform(motion);
+                chrome::shape(&mut chrome, rect, 2.0, [0; 4], ink);
+            }
+            chrome.set_pane_transform([0.0, 0.0, 1.0, 1.0]);
+        }
         if let Some((axis, position)) = self.resize_preview {
             let [x, y, w, h] = geometry.workspace;
             let line = match axis {
@@ -620,7 +741,14 @@ impl App {
             chrome::banner(&mut chrome, geometry.workspace, colors, message);
         }
         popover::draw_pane_close(self, &mut chrome, &geometry);
-        panels::draw_popups(&mut chrome, &self.popup_layout(), pointer, colors);
+        panels::draw_popups(
+            &mut chrome,
+            &self.popup_layout(),
+            pointer,
+            colors,
+            Instant::now(),
+            self.motion_allowed(),
+        );
         self.draw_hints(&mut chrome, &toolbar, &geometry, colors);
         if self.overlay != Overlay::None {
             s.cursor = None;
@@ -691,7 +819,16 @@ impl App {
                 self.viewport_size.1 as f32 / self.scale,
             ];
             self.popover_origin = chrome
-                .popover_origin(viewport)
+                .popover_origin(
+                    viewport,
+                    if self.popover_drop() {
+                        gpu::Anchor::Center
+                    } else if self.overlay == Overlay::Connections {
+                        gpu::Anchor::BottomLeft
+                    } else {
+                        gpu::Anchor::TopLeft
+                    },
+                )
                 .map_or([0.0; 2], |[x, y]| [x * self.scale, y * self.scale]);
             self.sidebar_lens_settled = !self.sidebar_lens_moving(Instant::now());
             if let Some(g) = &mut self.gpu {
@@ -1015,6 +1152,7 @@ impl App {
         );
         let now = Instant::now();
         let (popover_progress, popover_opening) = self.popover_progress(now);
+        let (popover_raw, _) = self.popover_raw_progress(now);
         painter.render_snapshot_animated(
             self.viewport_size,
             screen,
@@ -1025,6 +1163,8 @@ impl App {
                 popover_opening,
                 swap_fade: self.fading_in(),
                 popover_origin: self.popover_origin,
+                popover_raw,
+                popover_drop: self.popover_drop(),
                 clock: 0.0,
             },
         )
@@ -1043,6 +1183,8 @@ impl App {
         let now = Instant::now();
         let pane_progress = self.pane_progress(now);
         let (popover_progress, popover_opening) = self.popover_progress(now);
+        let (popover_raw, _) = self.popover_raw_progress(now);
+        let popover_drop = self.popover_drop();
         let clock = self.signal_clock();
         let swap_fade = self.fading_in();
         let popover_origin = self.popover_origin;
@@ -1059,6 +1201,8 @@ impl App {
                     popover_opening,
                     swap_fade,
                     popover_origin,
+                    popover_raw,
+                    popover_drop,
                     clock,
                 },
                 &mut self.profiler,

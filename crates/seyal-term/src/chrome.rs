@@ -610,6 +610,7 @@ impl Toolbar {
             };
             button(scene, rect, kind, hot, selected, colors);
         }
+        let tray_start = scene.len();
         if let Some(tray) = self.tray {
             shape(scene, tray, 15.0, super::tokens::tray(colors.dark), NONE);
         }
@@ -707,6 +708,19 @@ impl Toolbar {
                         super::tokens::text_tertiary(colors.dark)
                     },
                 );
+            }
+        }
+        // `tin`: the tab tray drops in on the spring, rising from 6 pt above, when the tabs
+        // move to the title bar.
+        if let (Some(tray), Some(at)) = (self.tray, app.tray_at)
+            && app.motion_allowed()
+        {
+            let age = at.elapsed();
+            if age < super::motion::TRAY {
+                let t = super::motion::Curve::SPRING
+                    .at(age.as_secs_f32() / super::motion::TRAY.as_secs_f32());
+                scene.fade_from(tray_start, t.clamp(0.0, 1.0));
+                scene.transform_from(tray_start, [tray[0], tray[1]], -6.0 * (1.0 - t), 1.0);
             }
         }
     }
@@ -1063,7 +1077,11 @@ pub(super) fn header(
     let mut right = x + w - 8.0;
     // The pane controls are tertiary ink on every pane, focused or not.
     let color = super::tokens::text_tertiary(colors.dark);
-    let show_controls = controls_visible(app, view, pane.card);
+    let wanted = controls_visible(app, view, pane.card);
+    // They fade and slide in over 160 ms and out the same way.
+    let reveal = app.controls_reveal(&view.pane, wanted);
+    let show_controls = reveal > 0.0;
+    let controls_start = scene.len();
     for (rect, control) in header_buttons(bounds) {
         // The room is kept either way, so nothing moves when the controls appear.
         right = right.min(rect[0] - 4.0);
@@ -1089,6 +1107,10 @@ pub(super) fn header(
                 color
             },
         );
+    }
+    if show_controls && reveal < 1.0 {
+        scene.fade_from(controls_start, reveal);
+        scene.transform_from(controls_start, [x + w, y], -4.0 * (1.0 - reveal), 1.0);
     }
     let first_line = HEADER_HEIGHT.max(colors.metrics.text_size + 5.0).min(h);
     let mid = y + first_line * 0.5;
@@ -1413,7 +1435,12 @@ pub(super) fn find_bar(
     let w = (workspace[2] - 16.0).min(380.0);
     let x = workspace[0] + workspace[2] - w - 8.0;
     let y = workspace[1] + 8.0;
-    shape(scene, [x, y, w, 34.0], 10.0, colors.surface, colors.border);
+    super::kit::popover_surface(
+        scene,
+        [x, y, w, 34.0],
+        super::kit::Radius::HoverCard,
+        colors,
+    );
     label(
         scene,
         [x + 12.0, y, 40.0, 34.0],
@@ -1439,20 +1466,19 @@ pub(super) fn find_bar(
         false,
     );
     let toggle = [x + w - 38.0, y + 5.0, 28.0, 24.0];
-    if case_sensitive {
-        shape(scene, toggle, 6.0, colors.canvas, colors.accent);
-    }
-    label(
+    // The case switch is a kit button: lit (primary) while case matters, quiet otherwise.
+    super::kit::pill_button(
         scene,
-        [toggle[0] + 5.0, toggle[1], 22.0, 24.0],
+        toggle,
         "Aa",
-        12.0,
         if case_sensitive {
-            colors.text
+            super::kit::ButtonKind::Primary
         } else {
-            colors.muted
+            super::kit::ButtonKind::Secondary
         },
-        case_sensitive,
+        super::kit::ButtonState::default(),
+        None,
+        colors,
     );
 }
 

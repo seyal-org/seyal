@@ -112,14 +112,7 @@ impl App {
             closes_workspace: only_pane_in_tab && tabs == 1 && !other_workspaces.is_empty(),
             other_workspaces,
             cwd: this["cwd"].as_str().map(display_cwd),
-            reopen_key: super::kit::format_chord(
-                if super::kit::MAC {
-                    "cmd+shift+t"
-                } else {
-                    "ctrl+shift+z"
-                },
-                super::kit::MAC,
-            ),
+            reopen_key: reopen_chord(),
             ..Facts::default()
         };
         facts.undo_secs = self.call("settings.get", json!({"key":"mux.undo_close_secs"}))["value"]
@@ -180,13 +173,11 @@ impl App {
 
     pub(super) fn strip_layout(&self) -> Option<pane_close::Layout> {
         let strip = self.strip.as_ref()?;
-        let view = self.views.iter().find(|v| v.pane == strip.pane)?;
-        let pane = self.geometry().pane(view.rect);
-        Some(pane_close::Layout::new(pane.card, pane.header, strip))
+        Some(pane_close::Layout::new(self.geometry().viewport, strip))
     }
 
-    /// A click while the strip is open: its buttons act and a click inside it is used up; anywhere
-    /// else counts as Keep and is not used up.
+    /// A click while the dialog is open: its buttons act, a click inside it is used up, and a click
+    /// on the scrim counts as Cancel (and is used up too).
     pub(super) fn strip_click(&mut self) -> bool {
         if !self.strip_visible() {
             return false;
@@ -197,12 +188,8 @@ impl App {
             Some(Focus::Close) => Outcome::Close,
             Some(Focus::Link) => Outcome::Settings,
             None if self.strip_layout().is_some_and(|l| l.contains(point)) => Outcome::Pending,
-            // A click elsewhere counts as Keep and goes on to whatever it hit (another pane,
-            // its close button): the strip is not modal.
-            None => {
-                self.finish_strip(Outcome::Keep);
-                return false;
-            }
+            // A click on the scrim counts as Cancel and is used up: the dialog is modal.
+            None => Outcome::Keep,
         };
         self.finish_strip(outcome);
         true
@@ -309,10 +296,11 @@ impl App {
     /// Frames are only needed during the fade.
     pub(super) fn toast_fading(&self, now: Instant) -> bool {
         self.motion_allowed()
-            && self
+            && (self
                 .undo_toast
                 .as_ref()
                 .is_some_and(|t| t.remaining(now) < pane_close::FADE || t.animating(now))
+                || self.notices.arriving(self.toast_mode, now, motion::TOAST))
     }
 
     pub(super) fn toast_wake(&self, now: Instant) -> Option<Instant> {
@@ -322,6 +310,18 @@ impl App {
         let fade_start = at.checked_sub(pane_close::FADE).filter(|s| *s > now);
         Some(fade_start.unwrap_or(at))
     }
+}
+
+/// The platform's reopen chord for the dialog's hint, from the default key table.
+fn reopen_chord() -> String {
+    crate::app::keys::default_chord(kit::MAC, "pane.reopen", None)
+        .map(|(mods, key)| {
+            kit::join_labels(
+                &crate::app::keys::chord_labels(kit::MAC, mods, key),
+                kit::MAC,
+            )
+        })
+        .unwrap_or_default()
 }
 
 fn collect_pane_ids(node: &Value, out: &mut Vec<String>) {

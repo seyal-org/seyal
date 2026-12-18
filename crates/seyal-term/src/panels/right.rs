@@ -839,18 +839,16 @@ fn draw_diff(scene: &mut UiScene, layout: &RightLayout, state: &PanelsState, col
 /// The wash behind an added or removed line: the success colour at 14%, the failure colour at 12%.
 pub(in crate::app) fn diff_fill(kind: DiffKind) -> UiColor {
     match kind {
-        DiffKind::Add => [47, 161, 74, 36],
-        DiffKind::Del => [217, 69, 59, 31],
+        DiffKind::Add => tokens::diff_wash(true),
+        DiffKind::Del => tokens::diff_wash(false),
         _ => NONE,
     }
 }
 
 pub(in crate::app) fn diff_text(kind: DiffKind, colors: ChromeColors) -> UiColor {
     match kind {
-        DiffKind::Add if colors.dark => [126, 214, 148, 255],
-        DiffKind::Add => [26, 110, 48, 255],
-        DiffKind::Del if colors.dark => [255, 140, 134, 255],
-        DiffKind::Del => [176, 36, 34, 255],
+        DiffKind::Add => tokens::diff_ink(true, colors.dark),
+        DiffKind::Del => tokens::diff_ink(false, colors.dark),
         DiffKind::Hunk => t3(colors),
         DiffKind::Context => colors.text,
     }

@@ -531,12 +531,12 @@ fn a_toast_slides_in_and_out_and_then_asks_for_no_frames() {
 }
 
 #[test]
-fn a_popover_open_asks_for_frames_for_150_ms_and_then_none() {
+fn a_popover_open_asks_for_frames_while_it_moves_and_then_none() {
     let mut app = motion_app();
     assert!(!app.active_transition());
     app.set_overlay(Overlay::Palette);
     assert!(app.active_transition(), "opening asks for frames");
-    app.popover_transition = Some((Instant::now() - Duration::from_millis(200), true));
+    app.popover_transition = Some((Instant::now() - Duration::from_millis(400), true));
     assert!(!app.active_transition(), "settled draws nothing");
     // Without motion nothing is ever scheduled.
     app.reduced_motion = true;
@@ -590,4 +590,22 @@ fn born_and_lens_glides_end_on_their_targets_and_the_snapshot_clock_moves_them()
         started.elapsed() >= Duration::from_millis(50),
         "{started:?}"
     );
+}
+
+#[test]
+fn header_controls_fade_over_160_ms_and_a_settled_pane_asks_for_no_frames() {
+    let mut app = motion_app();
+    let t0 = Instant::now();
+    // First sight of a pane: settled, shown or hidden as wanted.
+    assert_eq!(app.controls_reveal("p", true), 1.0);
+    assert_eq!(app.controls_reveal("q", false), 0.0);
+    assert!(!app.active_transition(), "settled draws nothing");
+    // Changing its mind starts a fade, and the app asks for frames until it ends.
+    let now = app.controls_reveal("q", true);
+    assert!(now < 1.0 && app.active_transition());
+    assert!(t0.elapsed() < motion::CONTROLS);
+    // Without motion it jumps to the end.
+    app.reduced_motion = true;
+    assert_eq!(app.controls_reveal("q", false), 0.0);
+    assert!(!app.active_transition());
 }

@@ -655,9 +655,9 @@ fn pointer_focus_follows_only_when_enabled_and_nothing_else_holds_the_pointer() 
 }
 
 #[test]
-fn a_press_elsewhere_keeps_and_still_reaches_what_it_hit() {
+fn a_press_on_the_scrim_keeps_and_is_used_up() {
     let mut app = window();
-    let (left, right) = two_panes(&mut app);
+    let (_left, right) = two_panes(&mut app);
     ck!(app, content_point(&app, &right));
     app.strip = Some(
         match pane_close::plan(
@@ -675,17 +675,18 @@ fn a_press_elsewhere_keeps_and_still_reaches_what_it_hit() {
             pane_close::Plan::Now { .. } => panic!("a running program asks"),
         },
     );
-    ck!(app, content_point(&app, &left));
-    assert!(app.strip.is_none(), "a press elsewhere counts as Keep");
+    // The scrim: a corner of the window, clear of the centred dialog.
+    ck!(app, [4.0, 4.0]);
+    assert!(app.strip.is_none(), "a press on the scrim counts as Cancel");
     assert_eq!(
-        app.focused, left,
-        "the strip is not modal: the press went on"
+        app.focused, right,
+        "the dialog is modal: the press went no further"
     );
     assert_eq!(app.views.len(), 2);
 }
 
 #[test]
-fn a_click_on_another_panes_close_button_keeps_the_open_strip_and_closes_that_pane() {
+fn a_click_on_another_panes_close_button_only_cancels_the_open_dialog() {
     let mut app = window();
     let (left, right) = two_panes(&mut app);
     app.strip = Some(
@@ -710,18 +711,18 @@ fn a_click_on_another_panes_close_button_keeps_the_open_strip_and_closes_that_pa
         .find(|(_, c)| *c == PaneControl::Close)
         .expect("button");
     ck!(app, [rect[0] + 3.0, rect[1] + 3.0]);
-    assert!(app.strip.is_none(), "the open strip counted as Keep");
+    assert!(app.strip.is_none(), "the open dialog counted as Cancel");
     assert!(
-        app.undo_toast.is_some(),
-        "and the click closed the idle pane"
+        app.undo_toast.is_none(),
+        "and the click went no further: nothing closed"
     );
     app.refresh_layout();
-    assert!(app.views.iter().all(|v| v.pane != left));
+    assert!(app.views.iter().any(|v| v.pane == left));
     assert!(app.views.iter().any(|v| v.pane == right));
 }
 
 #[test]
-fn clicking_a_second_running_panes_close_button_replaces_the_open_strip_and_keeps_the_first() {
+fn asking_about_a_second_running_pane_replaces_the_open_dialog_and_keeps_the_first() {
     let mut app = window();
     let first = app.views.first().expect("one pane").pane.clone();
     let run = |app: &mut App, dir: &str| {
@@ -752,12 +753,8 @@ fn clicking_a_second_running_panes_close_button_replaces_the_open_strip_and_keep
         app.strip.as_ref().is_some_and(|s| s.pane == a),
         "asking about the first"
     );
-    // The real click path: the second running pane's own close button.
-    let header = geometry_of(&app, &b).header;
-    let (rect, _) = chrome::header_buttons(header)
-        .find(|(_, c)| *c == PaneControl::Close)
-        .expect("button");
-    ck!(app, [rect[0] + 3.0, rect[1] + 3.0]);
+    // A second close that asks (the shortcut, the palette) replaces the open dialog.
+    app.request_pane_close(&b);
     let strip = app.strip.as_ref().expect("a strip is open");
     assert_eq!(strip.pane, b, "the second question replaced the first");
     app.refresh_layout();

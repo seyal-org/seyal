@@ -205,6 +205,44 @@ pub(crate) const RADIUS_HINT_BADGE: f32 = 6.0;
 pub(crate) const HINT_BADGE_FILL: UiColor = [28, 28, 32, 230];
 pub(crate) const HINT_BADGE_INK: UiColor = [255, 255, 255, 255];
 
+/// An approval's risk ink: low is green, medium amber, high (and unrated) red.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RiskTone {
+    Low,
+    Medium,
+    High,
+}
+
+pub(crate) fn risk_ink(tone: RiskTone, dark: bool) -> UiColor {
+    match (tone, dark) {
+        (RiskTone::Low, false) => [27, 125, 62, 255],
+        (RiskTone::Low, true) => [110, 205, 140, 255],
+        (RiskTone::Medium, false) => [160, 92, 16, 255],
+        (RiskTone::Medium, true) => [240, 170, 80, 255],
+        (RiskTone::High, false) => [190, 40, 52, 255],
+        (RiskTone::High, true) => [240, 120, 128, 255],
+    }
+}
+
+/// A diff line's wash: the success colour at 14 %, the failure colour at 12 %.
+pub(crate) fn diff_wash(added: bool) -> UiColor {
+    if added {
+        [47, 161, 74, 36]
+    } else {
+        [217, 69, 59, 31]
+    }
+}
+
+/// A diff line's ink.
+pub(crate) fn diff_ink(added: bool, dark: bool) -> UiColor {
+    match (added, dark) {
+        (true, true) => [126, 214, 148, 255],
+        (true, false) => [26, 110, 48, 255],
+        (false, true) => [255, 140, 134, 255],
+        (false, false) => [176, 36, 34, 255],
+    }
+}
+
 /// True when a fill reads as dark, for surfaces drawn without the finish at hand.
 pub(crate) fn is_dark(fill: UiColor) -> bool {
     u16::from(fill[0]) + u16::from(fill[1]) + u16::from(fill[2]) <= 400

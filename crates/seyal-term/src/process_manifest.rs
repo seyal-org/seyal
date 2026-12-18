@@ -127,7 +127,10 @@ impl Manifest {
                 let mut words = line.split_whitespace();
                 let glyph = words.next()?.to_lowercase();
                 let color = hex(words.next()?)?;
-                let programs: Vec<String> = words.map(str::to_lowercase).collect();
+                // `cargo+test` is the two words `cargo test`: a program and its subcommand.
+                let programs: Vec<String> = words
+                    .map(|word| word.to_lowercase().replace('+', " "))
+                    .collect();
                 (!programs.is_empty()).then_some(Entry {
                     glyph,
                     color,
@@ -237,6 +240,34 @@ impl Manifest {
             current = next;
         }
         current
+    }
+
+    /// `program` (already launcher-resolved) with the subcommand `argv` gives it, when an entry
+    /// names that pair (`cargo+test`): "cargo test". Any other program, or one whose first
+    /// word after its name is not a listed subcommand, resolves to itself. Options, `VAR=value`
+    /// words and a toolchain selector such as `+nightly` are not the subcommand.
+    pub(crate) fn resolve_subcommand(&self, program: &str, argv: &[String]) -> String {
+        let Some(at) = argv
+            .iter()
+            .position(|word| super::process_tile::program_name(word) == program)
+        else {
+            return program.to_owned();
+        };
+        let next = argv[at + 1..]
+            .iter()
+            .find(|word| !skipped(word) && !word.starts_with('+'))
+            .map(|word| word.to_lowercase());
+        if let Some(sub) = next {
+            let pair = format!("{program} {sub}");
+            if self
+                .entries
+                .iter()
+                .any(|entry| entry.programs.contains(&pair))
+            {
+                return pair;
+            }
+        }
+        program.to_owned()
     }
 
     /// The tile of a non-program kind (`notice`, `problem`, `action`, `host`, `file-m`, ...).
@@ -438,6 +469,46 @@ mod tests {
             "a marker with no glyph is dropped"
         );
         assert_eq!(user.resolve_launcher("doas", &argv("doas vim x")), "vim");
+    }
+
+    #[test]
+    fn a_test_runner_subcommand_takes_the_test_tile_and_names_itself() {
+        let manifest = Manifest::shipped();
+        let resolve =
+            |program: &str, words: &str| manifest.resolve_subcommand(program, &argv(words));
+        assert_eq!(resolve("cargo", "cargo test -p seyal-core"), "cargo test");
+        assert_eq!(resolve("cargo", "cargo +nightly test"), "cargo test");
+        assert_eq!(resolve("cargo", "cargo --quiet test"), "cargo test");
+        assert_eq!(resolve("cargo", "cargo build --release"), "cargo");
+        assert_eq!(resolve("cargo", "cargo"), "cargo");
+        assert_eq!(resolve("go", "go test ./..."), "go test");
+        assert_eq!(resolve("npm", "npm test"), "npm test");
+        assert_eq!(resolve("npm", "npm run build"), "npm");
+        for program in [
+            "cargo test",
+            "go test",
+            "npm test",
+            "pytest",
+            "jest",
+            "vitest",
+        ] {
+            assert_eq!(manifest.lookup(program).unwrap().glyph, "test", "{program}");
+        }
+        // The lists are data: a user entry adds a runner without code.
+        let user = Manifest::with_user("test #2fa36b make+check");
+        assert_eq!(
+            user.resolve_subcommand("make", &argv("make check")),
+            "make check"
+        );
+        assert_eq!(user.lookup("make check").unwrap().glyph, "test");
+        assert_eq!(
+            super::super::process_tile::shown_program("/usr/bin/cargo", Some("cargo test")),
+            "cargo test"
+        );
+        assert_eq!(
+            super::super::process_tile::shown_program("sudo", Some("vim")),
+            "sudo"
+        );
     }
 
     #[test]

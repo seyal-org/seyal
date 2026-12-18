@@ -8,17 +8,8 @@ use super::draw::{HitKind, Out, mix, parse_hex, readable, status_shape};
 use super::measure::{tw, wrap};
 use super::model::{Ctl, Row, Setting};
 use super::{SettingsSheet, Target};
-use crate::app::gpu::{UiColor, UiRect, UiShadow, UiShape};
+use crate::app::gpu::{UiRect, UiShape};
 use crate::app::tokens;
-
-/// The finish's hairline (black or white at 7 %), for rings that must not look like a border.
-fn tokens_line(dark: bool) -> UiColor {
-    if dark {
-        [255, 255, 255, 18]
-    } else {
-        [0, 0, 0, 18]
-    }
-}
 
 pub(super) const CTL_H: f32 = 30.0;
 pub(super) const PAD_X: f32 = 18.0;
@@ -276,37 +267,10 @@ pub(super) fn draw_toggle(
             }
         }
     };
-    // The tray groove when off; the accent, lit from above, when on.
-    let off = mix(c.surface, c.text, 0.16);
-    let track = mix(off, c.accent, at);
-    let h = rect[3];
-    out.styled(UiShape {
-        rect,
-        fill: mix(track, [255, 255, 255, 255], 0.16 * at),
-        fill_end: Some(track),
-        border: tokens_line(c.dark),
-        radii: [h * 0.5; 4],
-        ..UiShape::default()
-    });
-    let d = h - 4.0;
-    let knob = [rect[0] + 2.0 + (rect[2] - h) * at, rect[1] + 2.0, d, d];
-    out.styled(UiShape {
-        rect: knob,
-        fill: [255, 255, 255, 255],
-        border: [0; 4],
-        border_width: Some(0.0),
-        radii: [d * 0.5; 4],
-        shadows: [
-            UiShadow {
-                color: [0, 0, 0, 64],
-                offset: [0.0, 1.0],
-                blur: 1.5,
-                spread: 0.0,
-            },
-            UiShadow::default(),
-        ],
-        ..UiShape::default()
-    });
+    // The kit's switch, the thumb at `at` of its travel.
+    for shape in crate::app::kit::switch_shapes(rect, at, c) {
+        out.styled(shape);
+    }
     out.hit(rect, target, label, HitKind::Switch, "", Some(on), active);
 }
 

@@ -159,8 +159,9 @@ impl Dialog {
         };
         if self.waiting > 0 {
             text.push_str(&format!(
-                " {} needs you.",
-                plural(self.waiting, "agent", "agents")
+                " {} {} you.",
+                plural(self.waiting, "agent", "agents"),
+                if self.waiting == 1 { "needs" } else { "need" }
             ));
         }
         text
@@ -631,6 +632,24 @@ mod tests {
         assert!(!needs_attention(&calm));
         let busy = json!({"items":[{"kind":"agent","state":"working"}],"pending_requests":0});
         assert!(needs_attention(&busy));
+    }
+
+    #[test]
+    fn the_summary_says_need_for_several_agents_and_needs_for_one() {
+        let requests = json!([]);
+        let mut d = describe(Verb::Close, &running(0), &layout(), &requests);
+        d.waiting = 2;
+        assert!(
+            d.summary().ends_with("2 agents need you."),
+            "{}",
+            d.summary()
+        );
+        d.waiting = 1;
+        assert!(
+            d.summary().ends_with("1 agent needs you."),
+            "{}",
+            d.summary()
+        );
     }
 
     #[test]

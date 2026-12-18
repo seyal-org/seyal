@@ -124,6 +124,21 @@ pub(crate) struct Strip {
     pub action: String,
     /// What the notice says once the close has run (none for a generic action).
     pub toast: Option<Toast>,
+    /// The program that runs in the pane, for the dialog's tile.
+    pub program: Option<String>,
+    /// The way back, shown as a keycap: set when the pane can be reopened.
+    pub hint: Option<UndoHint>,
+    /// What the safe button says; Cancel for a close.
+    pub keep_text: Option<String>,
+    /// When the dialog opened, for its entry motion.
+    pub opened: std::time::Instant,
+}
+
+/// "Reopen with <chord> within <secs> seconds".
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct UndoHint {
+    pub chord: String,
+    pub secs: u64,
 }
 
 /// The name a pane goes by in words about it: the title its header shows (the one the person
@@ -261,7 +276,7 @@ pub(crate) fn plan(facts: &Facts, confirm_pane: bool) -> Plan {
         (
             format!("Close {}?", quoted(&f.name)),
             lead,
-            "Close pane".to_owned(),
+            "Close Pane".to_owned(),
         )
     };
     let mut rows = vec![];
@@ -357,10 +372,28 @@ pub(crate) fn plan(facts: &Facts, confirm_pane: bool) -> Plan {
         params,
         action: "pane.close".to_owned(),
         toast: Some(toast),
+        program: f.program.clone(),
+        hint: (!f.closes_workspace
+            && !(f.only_pane_in_tab && f.other_tabs > 0)
+            && f.undo_secs > 0
+            && !f.reopen_key.is_empty())
+        .then(|| UndoHint {
+            chord: f.reopen_key.clone(),
+            secs: f.undo_secs,
+        }),
+        keep_text: None,
+        opened: std::time::Instant::now(),
     }))
 }
 
 impl Strip {
+    /// The safe button's label.
+    pub(crate) fn keep_label(&self) -> String {
+        self.keep_text
+            .clone()
+            .unwrap_or_else(|| "Cancel".to_owned())
+    }
+
     pub(crate) fn key(&mut self, key: &WinitKey, shift: bool) -> Outcome {
         let order: Vec<Focus> = if self.can_skip {
             vec![Focus::Keep, Focus::Close, Focus::Link]
@@ -397,61 +430,63 @@ impl Strip {
     }
 }
 
-/// One wrapped line of the strip's text and where it goes.
+/// One wrapped line of the dialog's text and where it goes.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Line {
     pub rect: UiRect,
     pub text: String,
 }
 
-/// A labelled row: the label's place and the wrapped body.
+/// The undo hint: "Reopen with [chord] within N seconds", the cap drawn between the two parts.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct RowLines {
-    pub label: UiRect,
-    pub text: String,
-    pub body: Vec<Line>,
+pub(crate) struct HintLine {
+    pub rect: UiRect,
+    pub before: String,
+    pub chord: String,
+    pub after: String,
 }
 
-/// Where the strip's parts are: inside a pane's card, under its header, over the top of the
-/// terminal (the terminal is not resized and the header stays visible).
+/// Where the close dialog's parts are: a centred panel over the whole window, with a scrim behind.
 ///
-/// The buttons come first and always fit inside the pane: full labels and the link when there is
-/// room, then short labels, then icon-only buttons side by side. Text is added above them only
-/// while every line of a block fits without touching anything; the title must fit for any other
-/// text to show (the strip then reads as just its buttons, and the full words are still the
-/// accessibility labels).
+/// The panel is 380 points wide (less in a narrow window), its content padded 20: a process tile,
+/// the title, what stops, one line per labelled fact, the undo hint and the buttons. Cancel is
+/// the focused default; the red button closes. The panel's height follows its text, and the
+/// window is never covered by anything the layout cannot place inside the panel.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Layout {
+    /// The scrim: the whole window.
+    pub scrim: UiRect,
     pub rect: UiRect,
+    pub tile: UiRect,
     pub title: Vec<Line>,
-    pub esc: Option<UiRect>,
-    /// The warning marker left of the title (a ring with "!"), when the pane is wide enough.
-    pub icon: Option<UiRect>,
     pub lead: Vec<Line>,
-    pub rows: Vec<RowLines>,
+    /// "Keeps running", "Reopen" and the like, one wrapped block per fact.
+    pub details: Vec<Line>,
     pub request: Vec<Line>,
+    pub hint: Option<HintLine>,
     pub keep: UiRect,
     pub close: UiRect,
     pub link: Option<UiRect>,
-    /// Shown on the button row's right when the strip has no link and there is room.
-    pub no_skip: Option<UiRect>,
-    pub note: Option<Line>,
-    /// What the two buttons say ("Keep \u{21b5}" and the close label, shorter or just a glyph
-    /// when the pane is narrow) and the type size and left inset to draw them with.
     pub keep_label: String,
     pub close_label: String,
-    pub button_font: f32,
-    pub button_inset: f32,
 }
 
-const LINE: f32 = 20.0;
-const BUTTON_H: f32 = 34.0;
-const KEEP_W: f32 = 96.0;
-const LINK_W: f32 = 132.0;
-/// The link with its "opens Settings" hint, when there is room for both.
-const LINK_FULL_W: f32 = 232.0;
-const LABEL_W: f32 = 104.0;
-const NOTE: &str = "Typing in this pane is paused until you answer.";
+pub(crate) const DIALOG_WIDTH: f32 = 380.0;
+const PAD: f32 = 20.0;
+const TILE: f32 = 36.0;
+const TITLE_LINE: f32 = 20.0;
+const TEXT_LINE: f32 = 18.0;
+const BUTTON_H: f32 = 30.0;
+const LINK_LABEL: &str = "Don\u{2019}t ask again";
+
+fn wrapped(text: &str, width: f32, size: f32, lines: usize) -> Vec<String> {
+    let rows = super::kit::wrap_lines(text, width, size, lines);
+    if rows.is_empty() {
+        vec![String::new()]
+    } else {
+        rows
+    }
+}
 
 /// Words wrapped to `width` pixels at roughly `em` pixels a character; a single word longer than
 /// a line is cut. At least one line.
@@ -485,314 +520,117 @@ pub(crate) fn wrap(text: &str, width: f32, em: f32) -> Vec<String> {
     lines
 }
 
-/// One arrangement of the buttons (and link) at the origin, and its size.
-struct Buttons {
-    keep: UiRect,
-    close: UiRect,
-    link: Option<UiRect>,
-    no_skip: Option<UiRect>,
-    keep_label: String,
-    close_label: String,
-    font: f32,
-    inset: f32,
-    height: f32,
-}
-
-fn arrange(strip: &Strip, x: f32, inner: f32, mode: u8, room: f32) -> Buttons {
-    let right = x + inner;
-    let (keep_label, close_label, font, inset) = match mode {
-        0 => (
-            "Keep  \u{21b5}".to_owned(),
-            strip.close_label.clone(),
-            14.0,
-            14.0,
-        ),
-        1 => ("Keep".to_owned(), "Close".to_owned(), 12.0, 8.0),
-        // One line: the question at the left, the two words at the right.
-        3 => ("Keep".to_owned(), strip.close_label.clone(), 13.0, 12.0),
-        _ => ("\u{21b5}".to_owned(), "\u{d7}".to_owned(), 14.0, 0.0),
-    };
-    let h = if mode == 2 && inner < 44.0 {
-        // Stacked glyph buttons share the room.
-        BUTTON_H.min(((room - 4.0) / 2.0).max(14.0))
-    } else if mode >= 2 {
-        BUTTON_H.min(room.max(16.0))
-    } else {
-        BUTTON_H
-    };
-    let want_keep = match mode {
-        0 => KEEP_W,
-        1 => 56.0,
-        3 => 64.0,
-        _ => 0.0,
-    };
-    let want_close = match mode {
-        0 => (strip.close_label.chars().count() as f32 * 8.0 + 36.0).clamp(110.0, 220.0),
-        1 => 64.0,
-        3 => (strip.close_label.chars().count() as f32 * 8.0 + 28.0).clamp(88.0, 180.0),
-        _ => 0.0,
-    };
-    let beside = mode >= 2 || want_keep + 8.0 + want_close <= inner;
-    let (keep, close, first_row_w);
-    let mut icon_inset = inset;
-    if mode == 3 {
-        // Right-aligned at the origin row.
-        close = [right - want_close, 0.0, want_close, h];
-        keep = [close[0] - 8.0 - want_keep, 0.0, want_keep, h];
-        first_row_w = want_keep + 8.0 + want_close;
-    } else if mode == 2 && inner < 44.0 {
-        // Too narrow for two glyph buttons side by side: one above the other, each centred.
-        icon_inset = 0.0;
-        keep = [x, 0.0, inner, h];
-        close = [x, h + 4.0, inner, h];
-        first_row_w = inner;
-    } else if mode >= 2 {
-        // Icon-only: two halves of the width, side by side.
-        let half = ((inner - 4.0) / 2.0).max(1.0);
-        icon_inset = 0.0;
-        keep = [x, 0.0, half, h];
-        close = [x + half + 4.0, 0.0, half, h];
-        first_row_w = inner;
-    } else if beside {
-        keep = [x, 0.0, want_keep, h];
-        close = [x + want_keep + 8.0, 0.0, want_close, h];
-        first_row_w = want_keep + 8.0 + want_close;
-    } else {
-        keep = [x, 0.0, want_keep.min(inner), h];
-        close = [x, h + 8.0, want_close.min(inner), h];
-        first_row_w = want_keep;
-    }
-    let mut height = close[1] + h;
-    let link_fits = mode == 0 && strip.can_skip;
-    let link_beside = link_fits && beside && inner - first_row_w - 16.0 >= LINK_W;
-    let link_w = if inner - first_row_w - 16.0 >= LINK_FULL_W {
-        LINK_FULL_W
-    } else {
-        LINK_W
-    };
-    let link = link_fits.then(|| {
-        if link_beside {
-            [right - link_w, 0.0, link_w, h]
-        } else {
-            height += 8.0 + LINE;
-            [x, close[1] + h + 8.0, LINK_W.min(inner), LINE]
-        }
-    });
-    let no_skip = (mode == 0 && !strip.can_skip && beside && inner - first_row_w - 16.0 >= 200.0)
-        .then_some([right - 240.0, 0.0, 240.0, h]);
-    Buttons {
-        keep,
-        close,
-        link,
-        no_skip,
-        keep_label,
-        close_label,
-        font,
-        inset: icon_inset,
-        height,
-    }
-}
-
-fn shift(r: UiRect, dy: f32) -> UiRect {
-    [r[0], r[1] + dy, r[2], r[3]]
-}
-
 impl Layout {
-    /// `card` is the pane's card, `header` its header: the strip starts under the header.
-    pub(crate) fn new(card: UiRect, header: UiRect, strip: &Strip) -> Self {
-        let top = header[1] + header[3];
-        let avail = (card[1] + card[3] - top).max(0.0);
-        let narrow = card[2] < 260.0;
-        let pad = if narrow { 8.0 } else { 20.0 };
-        let x = card[0] + pad;
-        let inner = (card[2] - 2.0 * pad).max(1.0);
-        let (top_pad, bottom_pad, gap) = if avail < 120.0 {
-            (6.0, 6.0, 6.0)
-        } else {
-            (12.0, 12.0, 10.0)
-        };
-        // The richest button arrangement that fits the height.
-        let mut buttons = arrange(strip, x, inner, 0, avail);
-        // Wide but short: the question and both words on one line, never just symbols.
-        let line_mode =
-            inner >= 300.0 && buttons.height + top_pad + bottom_pad > avail && avail >= 30.0;
-        if line_mode {
-            buttons = arrange(strip, x, inner, 3, avail - top_pad - bottom_pad);
-        }
-        for mode in 1..=2 {
-            if line_mode {
-                break;
-            }
-            // Short labels need 64 px; below that only glyphs fit.
-            let too_narrow = mode == 1 && inner < 64.0;
-            if too_narrow || buttons.height + top_pad + bottom_pad > avail {
-                buttons = arrange(strip, x, inner, mode, avail - top_pad - bottom_pad);
-            }
-        }
-        if inner < 64.0 && buttons.keep_label != "\u{21b5}" {
-            buttons = arrange(strip, x, inner, 2, avail - top_pad - bottom_pad);
-        }
-        let esc_ok = inner >= 200.0;
-        let icon_ok = inner >= 240.0;
-        let icon_w = if icon_ok { 28.0 } else { 0.0 };
-        let title_w = if esc_ok { inner - 56.0 } else { inner } - icon_w;
-        let title_w = if line_mode {
-            (buttons.keep[0] - x - 12.0).max(40.0)
-        } else {
-            title_w
-        };
-        let title = wrap(&strip.title, title_w.max(40.0), 8.0);
-        let lead = wrap(&strip.lead, inner, 6.8);
-        let stacked = inner < 240.0;
-        let body_w = if stacked {
-            inner
-        } else {
-            inner - LABEL_W - 4.0
-        };
-        let rows: Vec<(String, Vec<String>)> = strip
-            .rows
-            .iter()
-            .map(|(l, b)| {
-                if stacked {
-                    (String::new(), wrap(&format!("{l}: {b}"), body_w, 6.8))
-                } else {
-                    (l.clone(), wrap(b, body_w, 6.8))
-                }
-            })
-            .collect();
+    /// `window` is the window's content area; the panel is centred in it, a little above the
+    /// middle. `reopen` is the formatted reopen chord for the hint.
+    pub(crate) fn new(window: UiRect, strip: &Strip) -> Self {
+        let width = DIALOG_WIDTH.min((window[2] - 32.0).max(120.0));
+        let inner = width - 2.0 * PAD;
+        let title = wrapped(&strip.title, inner, 14.0, 3);
+        let lead = wrapped(&strip.lead, inner, 12.5, 5);
         let request = strip
             .request
             .as_ref()
-            .map(|r| wrap(r, inner, 6.8))
+            .map(|r| wrapped(r, inner, 12.5, 3))
             .unwrap_or_default();
-        let note = wrap(NOTE, inner, 6.2);
-        // Add text blocks above the buttons while each fits whole.
-        let mut budget = avail - top_pad - bottom_pad - buttons.height - gap;
-        let title_h = title.len() as f32 * LINE + 8.0;
-        // Words need room: in a pane narrower than about 110 px the strip is just its buttons.
-        let show_title = !line_mode && inner >= 90.0 && title.len() <= 3 && title_h <= budget;
-        let (mut show_lead, mut show_request, mut shown_rows) = (false, false, 0usize);
-        if show_title {
-            budget -= title_h;
-            let lead_h = lead.len() as f32 * LINE + 4.0;
-            if lead_h <= budget {
-                show_lead = true;
-                budget -= lead_h;
-                let req_h = request.len() as f32 * LINE;
-                if !request.is_empty() && req_h <= budget {
-                    show_request = true;
-                    budget -= req_h;
-                }
-                for (_, lines) in &rows {
-                    let h = lines.len() as f32 * LINE;
-                    if h <= budget {
-                        shown_rows += 1;
-                        budget -= h;
-                    } else {
-                        break;
-                    }
-                }
-            }
+        // With the keycap hint, the Reopen fact would say the same thing twice.
+        let details: Vec<Vec<String>> = strip
+            .rows
+            .iter()
+            .filter(|(label, _)| strip.hint.is_none() || label != "Reopen")
+            .map(|(label, body)| wrapped(&format!("{label}: {body}"), inner, 12.5, 4))
+            .collect();
+        let keep_w = super::kit::button_width(&strip.keep_label(), None, false);
+        let close_w =
+            super::kit::button_width(&strip.close_label, None, false).min(inner - keep_w - 8.0);
+        let link_w = super::kit::button_width(LINK_LABEL, None, false);
+        let link_beside = strip.can_skip && link_w + 12.0 + keep_w + 8.0 + close_w <= inner;
+        let link_below = strip.can_skip && !link_beside;
+
+        let mut height = PAD + TILE + 10.0 + title.len() as f32 * TITLE_LINE + 4.0;
+        height += lead.len() as f32 * TEXT_LINE;
+        height += request.len() as f32 * TEXT_LINE;
+        height += details
+            .iter()
+            .map(|d| d.len() as f32 * TEXT_LINE)
+            .sum::<f32>();
+        if strip.hint.is_some() {
+            height += TEXT_LINE + 4.0;
         }
-        let note_h = LINE + 6.0;
-        let show_note = show_lead && note.len() == 1 && note_h <= budget;
-        // Place everything top-down.
-        let mut y = top + top_pad;
-        let mut title_lines = vec![];
-        if show_title {
-            for t in &title {
-                title_lines.push(Line {
-                    rect: [x + icon_w, y, title_w.max(0.0), LINE],
-                    text: t.clone(),
-                });
-                y += LINE;
-            }
-            y += 8.0;
+        height += 16.0 + BUTTON_H + PAD;
+        if link_below {
+            height += BUTTON_H - 6.0;
         }
-        if line_mode {
-            // The question sits on the buttons' row, centred on it (cut with "…" if long).
-            title_lines.push(Line {
-                rect: [x, y + (buttons.keep[3] - LINE) / 2.0, title_w, LINE],
-                text: strip.title.clone(),
-            });
-        }
-        let icon = (show_title && icon_ok).then_some([x, top + top_pad + 1.0, 20.0, 20.0]);
-        let esc = (show_title && esc_ok).then_some([x + inner - 40.0, top + top_pad, 40.0, 22.0]);
-        let mut lead_lines = vec![];
-        if show_lead {
-            for t in &lead {
-                lead_lines.push(Line {
-                    rect: [x, y, inner, LINE],
-                    text: t.clone(),
-                });
-                y += LINE;
-            }
-            y += 4.0;
-        }
-        let mut row_out = vec![];
-        for (label, lines) in rows.iter().take(shown_rows) {
-            let body_x = if stacked { x } else { x + LABEL_W + 4.0 };
-            let (first, label_text) = (y, label.clone());
-            let body = lines
-                .iter()
+        let height = height.min((window[3] - 32.0).max(120.0));
+        let x = window[0] + (window[2] - width) * 0.5;
+        // A little above the middle, as the mockup's -110 margin sits.
+        let y = (window[1] + (window[3] - height) * 0.5 - 20.0)
+            .max(window[1] + 16.0)
+            .min(window[1] + window[3] - height);
+        let rect = [x, y, width, height];
+        let (left, mut cursor) = (x + PAD, y + PAD);
+        let tile = [left, cursor, TILE, TILE];
+        cursor += TILE + 10.0;
+        let put = |rows: &[String], line: f32, cursor: &mut f32| -> Vec<Line> {
+            rows.iter()
                 .map(|t| {
                     let l = Line {
-                        rect: [body_x, y, body_w, LINE],
+                        rect: [left, *cursor, inner, line],
                         text: t.clone(),
                     };
-                    y += LINE;
+                    *cursor += line;
                     l
                 })
-                .collect();
-            row_out.push(RowLines {
-                label: [x, first, if stacked { 0.0 } else { LABEL_W }, LINE],
-                text: label_text,
-                body,
-            });
+                .collect()
+        };
+        let title_lines = put(&title, TITLE_LINE, &mut cursor);
+        cursor += 4.0;
+        let lead_lines = put(&lead, TEXT_LINE, &mut cursor);
+        let request_lines = put(&request, TEXT_LINE, &mut cursor);
+        let mut detail_lines = vec![];
+        for d in &details {
+            detail_lines.extend(put(d, TEXT_LINE, &mut cursor));
         }
-        let mut request_lines = vec![];
-        if show_request {
-            for t in &request {
-                request_lines.push(Line {
-                    rect: [x, y, inner, LINE],
-                    text: t.clone(),
-                });
-                y += LINE;
-            }
-        }
-        if show_title {
-            y += gap;
-        }
-        let keep = shift(buttons.keep, y);
-        let close = shift(buttons.close, y);
-        let link = buttons.link.map(|r| shift(r, y));
-        let no_skip = buttons.no_skip.map(|r| shift(r, y));
-        let mut end = y + buttons.height;
-        let note_line = show_note.then(|| Line {
-            rect: [x, end + 6.0, inner, LINE],
-            text: NOTE.to_owned(),
+        let hint = strip.hint.as_ref().map(|h| {
+            cursor += 4.0;
+            let line = HintLine {
+                rect: [left, cursor, inner, TEXT_LINE],
+                before: "Reopen with".to_owned(),
+                chord: h.chord.clone(),
+                after: if h.secs > 0 {
+                    format!("within {} seconds. The program is not restored.", h.secs)
+                } else {
+                    "to bring the pane back.".to_owned()
+                },
+            };
+            cursor += TEXT_LINE;
+            line
         });
-        if note_line.is_some() {
-            end += note_h;
-        }
-        let rect = [card[0], top, card[2], (end + bottom_pad - top).min(avail)];
+        cursor += 16.0;
+        let right = x + width - PAD;
+        let close = [right - close_w, cursor, close_w, BUTTON_H];
+        let keep = [close[0] - 8.0 - keep_w, cursor, keep_w, BUTTON_H];
+        let link = if link_beside {
+            Some([left, cursor, link_w, BUTTON_H])
+        } else if link_below {
+            Some([left, cursor + BUTTON_H + 6.0, link_w, BUTTON_H - 6.0])
+        } else {
+            None
+        };
         Self {
+            scrim: window,
             rect,
+            tile,
             title: title_lines,
-            esc,
-            icon,
             lead: lead_lines,
-            rows: row_out,
+            details: detail_lines,
             request: request_lines,
+            hint,
             keep,
             close,
             link,
-            no_skip,
-            note: note_line,
-            keep_label: buttons.keep_label,
-            close_label: buttons.close_label,
-            button_font: buttons.font,
-            button_inset: buttons.inset,
+            keep_label: strip.keep_label(),
+            close_label: strip.close_label.clone(),
         }
     }
 
@@ -811,6 +649,7 @@ impl Layout {
         }
     }
 
+    /// The panel itself (the scrim around it answers as a click outside).
     pub(crate) fn contains(&self, point: [f32; 2]) -> bool {
         let [x, y, w, h] = self.rect;
         point[0] >= x && point[0] < x + w && point[1] >= y && point[1] < y + h
@@ -907,33 +746,46 @@ pub(crate) struct ToastLayout {
     pub undo: Option<UiRect>,
     pub dismiss: UiRect,
     pub body: Vec<String>,
+    /// The reopen chord the Undo button shows, formatted for the platform.
+    pub undo_chord: String,
 }
 
 impl ToastLayout {
     pub(crate) fn new(workspace: UiRect, can_undo: bool, body: &str) -> Self {
-        let w = (workspace[2] - 32.0).clamp(0.0, 420.0);
+        let w = (workspace[2] - 32.0).clamp(0.0, 360.0);
         // The message wraps: the reopen key and the seconds are never cut off.
-        let body_lines = wrap(body, (w - 32.0).max(40.0), 6.2);
-        let h = 92.0 + body_lines.len().max(1) as f32 * 16.0;
+        let body_lines = wrap(body, (w - 68.0).max(40.0), 6.2);
+        let h = 13.0 + 18.0 + body_lines.len().max(1) as f32 * 16.0 + 10.0 + 30.0 + 13.0;
         let rect = [
             workspace[0] + 16.0,
             workspace[1] + workspace[3] - 16.0 - h,
             w,
             h,
         ];
-        let y = rect[1] + h - 44.0;
-        let undo = can_undo.then(|| [rect[0] + 14.0, y, 130.0, 32.0]);
+        let y = rect[1] + h - 13.0 - 30.0;
+        let chord = super::keys::default_chord(super::kit::MAC, "pane.reopen", None)
+            .map(|(mods, key)| {
+                super::kit::join_labels(
+                    &super::keys::chord_labels(super::kit::MAC, mods, key),
+                    super::kit::MAC,
+                )
+            })
+            .unwrap_or_default();
+        let undo_w = super::kit::button_width("Undo", Some(&chord), false);
+        let undo = can_undo.then(|| [rect[0] + 54.0, y, undo_w, 30.0]);
+        let dismiss_w = super::kit::button_width("Dismiss", None, false);
         let dismiss = [
-            rect[0] + 14.0 + if can_undo { 130.0 + 8.0 } else { 0.0 },
+            rect[0] + 54.0 + if can_undo { undo_w + 8.0 } else { 0.0 },
             y,
-            88.0,
-            32.0,
+            dismiss_w,
+            30.0,
         ];
         Self {
             rect,
             undo,
             dismiss,
             body: body_lines,
+            undo_chord: chord,
         }
     }
 
@@ -1014,7 +866,7 @@ mod tests {
                 .1
                 .starts_with("Cmd+Shift+T brings it back for 10 seconds")
         );
-        assert_eq!(s.close_label, "Close pane");
+        assert_eq!(s.close_label, "Close Pane");
         assert!(s.request.is_none());
         assert_eq!(s.params["confirm"], true);
     }
@@ -1122,28 +974,32 @@ mod tests {
     }
 
     #[test]
-    fn the_strip_sits_under_the_header_inside_the_card_and_never_covers_the_header() {
+    fn the_dialog_is_centred_380_wide_over_a_scrim_and_its_buttons_are_found() {
         let f = Facts {
             program: Some("node".into()),
             waiting_agent: Some("builder".into()),
+            reopen_key: "\u{21e7}\u{2318}T".into(),
             ..facts()
         };
         let Plan::Ask(s) = plan(&f, true) else {
             panic!()
         };
-        let card = [370.0, 120.0, 700.0, 600.0];
-        let header = [370.0, 120.0, 700.0, 36.0];
-        let l = Layout::new(card, header, &s);
-        assert!(l.rect[1] >= header[1] + header[3]);
-        assert!(l.rect[1] + l.rect[3] <= card[1] + card[3]);
-        for r in [l.keep, l.close] {
-            assert!(r[1] + r[3] <= l.rect[1] + l.rect[3] + 0.5, "{r:?}");
-        }
+        let window = [0.0, 0.0, 1180.0, 740.0];
+        let l = Layout::new(window, &s);
+        assert_eq!(l.scrim, window);
+        assert_eq!(l.rect[2], 380.0);
+        let centre = l.rect[0] + l.rect[2] / 2.0;
+        assert!((centre - 590.0).abs() < 0.5, "centred: {centre}");
+        assert!(l.rect[1] > 0.0 && l.rect[1] + l.rect[3] < 740.0);
         let mid = |r: UiRect| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
         assert_eq!(l.target(mid(l.keep)), Some(Focus::Keep));
         assert_eq!(l.target(mid(l.close)), Some(Focus::Close));
         assert_eq!(l.target(mid(l.link.expect("link"))), Some(Focus::Link));
-        assert!(!l.contains([header[0] + 5.0, header[1] + 5.0]));
+        assert!(!l.contains([5.0, 5.0]), "the scrim is not the dialog");
+        assert_eq!(l.keep_label, "Cancel");
+        assert_eq!(l.close_label, "Close Pane");
+        let hint = l.hint.expect("the undo hint");
+        assert_eq!(hint.chord, "\u{21e7}\u{2318}T");
     }
 
     #[test]
@@ -1177,7 +1033,7 @@ mod tests {
     }
 
     #[test]
-    fn the_strip_never_overflows_or_overlaps_at_any_pane_width_or_height() {
+    fn the_dialog_never_overflows_or_overlaps_at_any_window_size() {
         let f = Facts {
             program: Some("node".into()),
             waiting_agent: Some("builder".into()),
@@ -1200,34 +1056,24 @@ mod tests {
             let Plan::Ask(s) = plan(&f, true) else {
                 panic!()
             };
-            for width in [
-                45.0, 60.0, 90.0, 120.0, 150.0, 210.0, 260.0, 300.0, 420.0, 700.0,
-            ] {
-                for height in [80.0, 100.0, 140.0, 200.0, 260.0, 400.0, 600.0] {
-                    let card = [100.0, 50.0, width, height];
-                    let header = [100.0, 50.0, width, 36.0];
-                    let l = Layout::new(card, header, &s);
+            for width in [360.0, 420.0, 700.0, 1400.0] {
+                for height in [520.0, 800.0] {
+                    let window = [0.0, 0.0, width, height];
+                    let l = Layout::new(window, &s);
                     let who = format!("{width}x{height}");
-                    assert!(inside(card, l.rect), "{who}: {:?}", l.rect);
-                    assert!(l.rect[1] >= header[1] + header[3] - 0.5, "{who}: header");
-                    let mut parts: Vec<(&str, UiRect)> = vec![("keep", l.keep), ("close", l.close)];
-                    for (name, r) in [
-                        ("icon", l.icon),
-                        ("link", l.link),
-                        ("no_skip", l.no_skip),
-                        ("esc", l.esc),
-                        ("note", l.note.as_ref().map(|n| n.rect)),
-                    ] {
-                        parts.extend(r.map(|r| (name, r)));
-                    }
-                    for t in l.title.iter().chain(&l.lead).chain(&l.request) {
+                    assert!(inside(window, l.rect), "{who}: {:?}", l.rect);
+                    let mut parts: Vec<(&str, UiRect)> =
+                        vec![("tile", l.tile), ("keep", l.keep), ("close", l.close)];
+                    parts.extend(l.link.map(|r| ("link", r)));
+                    parts.extend(l.hint.as_ref().map(|h| ("hint", h.rect)));
+                    for t in l
+                        .title
+                        .iter()
+                        .chain(&l.lead)
+                        .chain(&l.request)
+                        .chain(&l.details)
+                    {
                         parts.push(("text", t.rect));
-                    }
-                    for r in &l.rows {
-                        if r.label[2] > 0.0 {
-                            parts.push(("label", r.label));
-                        }
-                        parts.extend(r.body.iter().map(|b| ("body", b.rect)));
                     }
                     for (name, p) in &parts {
                         assert!(
@@ -1241,13 +1087,6 @@ mod tests {
                             assert!(disjoint(*a, *b), "{who}: {an} {a:?} overlaps {bn} {b:?}");
                         }
                     }
-                    for (name, b) in [("keep", l.keep), ("close", l.close)] {
-                        assert!(b[2] >= 8.0 && b[3] >= 14.0, "{who}: {name} too small {b:?}");
-                    }
-                    assert!(
-                        !l.keep_label.is_empty() && !l.close_label.is_empty(),
-                        "{who}"
-                    );
                 }
             }
         }

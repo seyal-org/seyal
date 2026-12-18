@@ -344,7 +344,7 @@ fn the_palette_lists_every_tab_and_agent_as_an_action() {
         .take_while(|row| row["tab"].is_object())
         .collect();
     assert_eq!(jumps.len(), 2, "{:?}", app.filtered);
-    assert!(jumps.iter().all(|row| row["section"] == "Open tabs"));
+    assert!(jumps.iter().all(|row| row["section"] == "Tabs"));
     assert!(
         app.filtered
             .iter()

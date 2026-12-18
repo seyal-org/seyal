@@ -224,6 +224,11 @@ pub(super) enum Leading<'a> {
     Glyph(super::menu_glyphs::Glyph),
     /// A glyph tile: 22 pt, or 24 pt on a two-line row.
     Tile(TileKind<'a>),
+    /// A status dot, 8 pt: filled in the colour, or a hollow ring when `hollow` (nothing is up).
+    Dot {
+        color: UiColor,
+        hollow: bool,
+    },
     /// A check column, then a 16 pt workspace orb in the colour.
     Orb {
         color: UiColor,
@@ -361,6 +366,26 @@ pub(super) fn menu_row(
             left += 14.0 + 8.0;
             super::workspaces::orb(scene, [left + 8.0, mid], 16.0, color);
             left += 16.0 + 10.0;
+        }
+        Leading::Dot { color, hollow } => {
+            let color = if state == RowState::Selected {
+                tokens::ON_LENS
+            } else {
+                color
+            };
+            let dot = [left + 1.0, mid - 4.0, 8.0, 8.0];
+            if hollow {
+                scene.shape(UiShape {
+                    rect: dot,
+                    border: color,
+                    border_width: Some(1.5),
+                    radii: [4.0; 4],
+                    ..UiShape::default()
+                });
+            } else {
+                fill_shape(scene, dot, 4.0, color);
+            }
+            left += 10.0 + 12.0;
         }
         Leading::Tile(kind) => {
             let size = if two_line { 24.0 } else { 22.0 };
@@ -809,17 +834,10 @@ pub(super) fn pill_button(
     colors: ChromeColors,
 ) -> UiRect {
     let small = rect[3] <= BUTTON_HEIGHT_SMALL + 0.5;
-    let drawn = if state.pressed {
-        let (dx, dy) = (rect[2] * 0.01, rect[3] * 0.01);
-        [
-            rect[0] + dx,
-            rect[1] + dy,
-            rect[2] - 2.0 * dx,
-            rect[3] - 2.0 * dy,
-        ]
-    } else {
-        rect
-    };
+    // Held down, the button draws at 96 % of its size about its centre (the design's `:active`).
+    let pressed = state.pressed || press_inside(rect);
+    let first = scene.len();
+    let drawn = rect;
     let radius = tokens::RADIUS_BUTTON;
     let white = [255, 255, 255, 255];
     let ink = match kind {
@@ -911,10 +929,76 @@ pub(super) fn pill_button(
             colors,
         );
     }
+    if pressed {
+        let centre = [rect[0] + rect[2] * 0.5, rect[1] + rect[3] * 0.5];
+        scene.transform_from(first, centre, 0.0, PRESS_SCALE);
+    }
     if state.focused {
         focus_ring(scene, rect, colors);
     }
     drawn
+}
+
+/// The two shapes of the K6 switch: a pill track and a white knob. `at` is 0 when off, 1 when on
+/// and between while it slides: the track goes from the tray groove to the accent, lit from above.
+/// Returned as shapes so a caller that clips or fades its own drawing can place them itself.
+pub(super) fn switch_shapes(rect: UiRect, at: f32, colors: ChromeColors) -> [UiShape; 2] {
+    let at = at.clamp(0.0, 1.0);
+    let off = mix(surface_fill(colors), colors.text, 0.16);
+    let track = mix(off, colors.accent, at);
+    let h = rect[3];
+    let d = h - 4.0;
+    [
+        UiShape {
+            rect,
+            fill: mix(track, [255, 255, 255, 255], 0.16 * at),
+            fill_end: Some(track),
+            border: tokens::line(colors.dark),
+            border_width: Some(0.5),
+            radii: [h * 0.5; 4],
+            ..UiShape::default()
+        },
+        UiShape {
+            rect: [rect[0] + 2.0 + (rect[2] - h) * at, rect[1] + 2.0, d, d],
+            fill: [255, 255, 255, 255],
+            border_width: Some(0.0),
+            radii: [d * 0.5; 4],
+            shadows: [
+                UiShadow {
+                    color: [0, 0, 0, 64],
+                    offset: [0.0, 1.0],
+                    blur: 1.5,
+                    spread: 0.0,
+                },
+                UiShadow::default(),
+            ],
+            ..UiShape::default()
+        },
+    ]
+}
+
+/// How far a pressed button shrinks.
+const PRESS_SCALE: f32 = 0.96;
+
+/// Where the primary pointer button went down, in logical points, while it is still down.
+static PRESS: std::sync::Mutex<Option<[f32; 2]>> = std::sync::Mutex::new(None);
+
+/// Records the pointer button going down at `point`, or coming up (`None`).
+pub(super) fn set_press(point: Option<[f32; 2]>) {
+    if let Ok(mut held) = PRESS.lock() {
+        *held = point;
+    }
+}
+
+fn press_inside(rect: UiRect) -> bool {
+    PRESS.lock().is_ok_and(|held| {
+        held.is_some_and(|p| {
+            p[0] >= rect[0]
+                && p[0] < rect[0] + rect[2]
+                && p[1] >= rect[1]
+                && p[1] < rect[1] + rect[3]
+        })
+    })
 }
 
 /// The keyboard focus ring: 2 pt in the accent, a 2 pt gap outside `rect`. Never black or blue.

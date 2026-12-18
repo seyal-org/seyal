@@ -291,7 +291,7 @@ fn typed_and_composed_text_never_reach_the_program_while_its_strip_asks() {
 }
 
 #[test]
-fn a_click_elsewhere_keeps_and_passes_through_and_keys_for_another_pane_go_there() {
+fn a_click_on_the_scrim_keeps_and_is_used_up_and_keys_for_another_pane_go_there() {
     let (mut app, busy, idle) = app_with_panes();
     app.request_pane_close(&busy);
     assert!(app.strip.is_some());
@@ -300,10 +300,10 @@ fn a_click_elsewhere_keeps_and_passes_through_and_keys_for_another_pane_go_there
     assert!(!app.strip_has_keys());
     app.focused = busy.clone();
     assert!(app.strip_has_keys());
-    // A click outside the strip counts as Keep and is not used up.
+    // A click on the scrim counts as Cancel and is used up: the dialog is modal.
     app.pointer = (5.0, 5.0);
     let used = app.strip_click();
-    assert!(!used, "the click goes on to what it hit");
+    assert!(used, "the scrim takes the click");
     assert!(app.strip.is_none());
 }
 

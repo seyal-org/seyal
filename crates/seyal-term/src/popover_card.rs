@@ -10,15 +10,13 @@ fn light(colors: &Colors) -> bool {
 }
 
 fn risk_color(risk: Risk, colors: &Colors) -> UiColor {
-    let light = light(colors);
-    match (risk, light) {
-        (Risk::Low, true) => [27, 125, 62, 255],
-        (Risk::Low, false) => [110, 205, 140, 255],
-        (Risk::Medium, true) => [160, 92, 16, 255],
-        (Risk::Medium, false) => [240, 170, 80, 255],
-        (Risk::High | Risk::Unrated, true) => [190, 40, 52, 255],
-        (Risk::High | Risk::Unrated, false) => [240, 120, 128, 255],
-    }
+    use crate::app::tokens::{RiskTone, risk_ink};
+    let tone = match risk {
+        Risk::Low => RiskTone::Low,
+        Risk::Medium => RiskTone::Medium,
+        Risk::High | Risk::Unrated => RiskTone::High,
+    };
+    risk_ink(tone, !light(colors))
 }
 
 pub(super) fn color(tone: Tone, colors: &Colors) -> UiColor {

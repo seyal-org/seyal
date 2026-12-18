@@ -26,6 +26,10 @@ impl App {
         if name == "worktree.remove" {
             self.worktree_removed(&reply);
         }
+        // Without an event loop the answer arrives here, not as `ActionComplete`.
+        if name == "remote.session" && reply.get("error").is_none() {
+            self.ssh_session_opened(&reply);
+        }
     }
 
     /// This action's typed schema (parameters and declared types) with the registry's
@@ -154,6 +158,10 @@ impl App {
             params: card.accepted_params(),
             action: card.action.clone(),
             toast: None,
+            program: None,
+            hint: None,
+            keep_text: None,
+            opened: Instant::now(),
         }
     }
 

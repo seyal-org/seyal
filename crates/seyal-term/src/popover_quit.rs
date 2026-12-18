@@ -1,137 +1,85 @@
-//! Drawing of the "Close Seyal?" dialog (see `quit.rs` for what it says and how it is operated).
+//! Drawing of the "Close Seyal?" dialog (see `quit.rs` for what it says and how it is operated),
+//! on the kit: dot-and-tint status chips, process tiles, sentence-case captions.
 
 use super::{CLEAR, Colors, button, column, inset, shape, text};
 use crate::app::App;
+use crate::app::appearance::Status;
 use crate::app::gpu::{UiColor, UiRect, UiScene};
-use crate::app::kit::{ButtonKind, CapSurface, focus_ring, keycap, keycap_width};
+use crate::app::kit::{
+    ButtonKind, ButtonState, CapSurface, keycap, keycap_width, pill_button, status_chip,
+};
+use crate::app::process_tile::TileKind;
 use crate::app::quit::{Dialog, Focus, Layout, Row, Tone};
 
-struct Palette {
-    danger: UiColor,
-    amber: UiColor,
-    amber_tint: UiColor,
-}
-
-fn palette(colors: &Colors) -> Palette {
-    if colors.surface[0] > 200 {
-        Palette {
-            danger: colors.chrome.danger,
-            amber: [150, 88, 8, 255],
-            amber_tint: [255, 241, 214, 255],
-        }
-    } else {
-        Palette {
-            danger: colors.chrome.danger,
-            amber: [236, 178, 84, 255],
-            amber_tint: [56, 43, 24, 255],
-        }
+/// The status a row's state word stands for, so its chip is the kit's.
+fn row_status(word: &str, tone: Tone) -> Status {
+    match (word, tone) {
+        (_, Tone::Working) => Status::Working,
+        ("Idle", _) => Status::Idle,
+        ("Done", _) => Status::Completed,
+        ("Failed", _) => Status::Failed,
+        (_, Tone::Needs) => Status::AwaitingInput,
+        _ => Status::Idle,
     }
 }
 
-/// The keyboard focus ring: the kit's accent ring.
-fn ring(scene: &mut UiScene, rect: UiRect, colors: &Colors) {
-    focus_ring(scene, rect, colors.chrome);
-}
-
-/// A small label in a rounded outline: "Agent", "Working", "Idle", "Needs you".
-fn pill(
-    scene: &mut UiScene,
-    x: f32,
-    mid: f32,
-    label: &str,
-    fill: UiColor,
-    ink: UiColor,
-    edge: UiColor,
-) -> f32 {
-    let w = label.chars().count() as f32 * 6.6 + 16.0;
-    let rect = [x, mid - 10.0, w, 20.0];
-    shape(scene, rect, fill, edge, 6.0, 0.0);
-    text(
-        scene,
-        [x + 8.0, mid - 10.0, w - 8.0, 20.0],
-        label,
-        ink,
-        11.0,
-        true,
-    );
-    x + w + 6.0
-}
-
-fn row(
-    scene: &mut UiScene,
-    rect: UiRect,
-    r: &Row,
-    inner: [f32; 3],
-    colors: &Colors,
-    pal: &Palette,
-) {
+fn row(scene: &mut UiScene, rect: UiRect, r: &Row, inner: [f32; 3], colors: &Colors) {
+    let chrome = colors.chrome;
     let needs = matches!(r.state, Some((_, Tone::Needs)));
     if needs {
-        shape(scene, rect, pal.amber_tint, CLEAR, 0.0, 0.0);
-        shape(
-            scene,
-            [rect[0], rect[1], 3.0, rect[3]],
-            pal.amber,
-            CLEAR,
-            0.0,
-            0.0,
-        );
+        // A warm tint under a row that needs the person.
+        let mut tint = chrome.status_color(Status::AwaitingInput);
+        tint[3] = if chrome.dark { 30 } else { 24 };
+        shape(scene, rect, tint, CLEAR, 0.0, 0.0);
     }
     let mid = rect[1] + 20.0;
-    // Marker: a dot for an agent (amber, blue or plain), an outlined square for a program.
-    let (mx, my) = (rect[0] + 16.0, mid - 5.0);
-    if r.agent {
-        let fill = match r.state.as_ref().map(|s| s.1) {
-            Some(Tone::Needs) => pal.amber,
-            Some(Tone::Working) => colors.blue,
-            _ => colors.muted,
-        };
-        shape(scene, [mx, my, 10.0, 10.0], fill, CLEAR, 5.0, 0.0);
+    let tile = 24.0;
+    let name = if r.agent {
+        r.kind.as_deref().or(Some(r.label.as_str()))
     } else {
-        shape(scene, [mx, my, 10.0, 10.0], CLEAR, colors.muted, 3.0, 0.0);
-    }
-    let label_x = rect[0] + 40.0;
+        Some(r.label.as_str())
+    };
+    crate::app::kit::glyph_tile(
+        scene,
+        [rect[0] + 12.0, mid - tile * 0.5],
+        tile,
+        TileKind::Process(name),
+        None,
+        colors.surface,
+        chrome,
+    );
+    let label_x = rect[0] + 44.0;
     text(
         scene,
         [label_x, mid - 10.0, inner[0] - 40.0, 20.0],
         &r.label,
         colors.primary,
-        14.0,
+        13.5,
         true,
     );
-    let mut x = label_x + r.label.chars().count() as f32 * 7.8 + 10.0;
-    if r.agent {
-        x = pill(
+    let mut x = label_x + r.label.chars().count() as f32 * 7.6 + 8.0;
+    if let Some(kind) = r.kind.as_deref().filter(|_| r.agent) {
+        text(
             scene,
-            x,
-            mid,
-            "Agent",
-            colors.blue_tint,
-            colors.blue_text,
-            colors.blue,
+            [x, mid - 10.0, 90.0, 20.0],
+            kind,
+            colors.muted,
+            12.0,
+            false,
         );
+        x += kind.chars().count() as f32 * 6.6 + 10.0;
     }
     if let Some((word, tone)) = &r.state {
-        match tone {
-            Tone::Needs => pill(scene, x, mid, word, pal.amber_tint, pal.amber, pal.amber),
-            Tone::Working => pill(
-                scene,
-                x,
-                mid,
-                word,
-                colors.blue_tint,
-                colors.blue_text,
-                colors.blue,
-            ),
-            Tone::Plain => pill(scene, x, mid, word, CLEAR, colors.muted, colors.border),
-        };
+        let status = row_status(word, *tone);
+        let width = crate::app::chrome::status_pill_width(status);
+        status_chip(scene, [x, mid - 12.0, width, 24.0], status, false, chrome);
     }
     text(
         scene,
         [inner[1], mid - 10.0, inner[2] - inner[1], 20.0],
         &r.place,
         colors.muted,
-        13.0,
+        12.5,
         false,
     );
     text(
@@ -144,7 +92,7 @@ fn row(
         ],
         &r.folder,
         colors.muted,
-        13.0,
+        12.5,
         false,
     );
     if let Some(note) = &r.note {
@@ -152,8 +100,8 @@ fn row(
             scene,
             [label_x, rect[1] + 36.0, rect[2] - 56.0, 18.0],
             note,
-            pal.amber,
-            13.0,
+            chrome.status_color(Status::AwaitingInput),
+            12.5,
             false,
         );
     }
@@ -161,22 +109,38 @@ fn row(
     shape(
         scene,
         [rect[0], rect[1] + rect[3] - 1.0, rect[2], 1.0],
-        colors.border,
+        crate::app::tokens::line(chrome.dark),
         CLEAR,
         0.0,
         0.0,
     );
 }
 
+/// A tall choice: the kit's button surface for `kind`, then two lines of words on it.
+fn choice(scene: &mut UiScene, rect: UiRect, kind: ButtonKind, focused: bool, colors: &Colors) {
+    pill_button(
+        scene,
+        rect,
+        "",
+        kind,
+        ButtonState {
+            focused,
+            ..ButtonState::default()
+        },
+        None,
+        colors.chrome,
+    );
+}
+
 pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
     let Some(d) = &app.quit else { return };
     let l = Layout::new(width, height, d);
-    let pal = palette(colors);
+    let danger: UiColor = colors.chrome.danger;
     super::dialog_surface(scene, l.panel, colors);
-    text(scene, l.title, d.title(), colors.primary, 20.0, true);
-    text(scene, l.summary, d.summary(), colors.primary, 14.0, false);
+    text(scene, l.title, d.title(), colors.primary, 17.0, true);
+    text(scene, l.summary, d.summary(), colors.muted, 13.0, false);
 
-    // The table: header, rows, "and N more".
+    // The table: caption row, rows, "and N more".
     let top = l.head[1];
     let bottom = l.more.map_or_else(
         || l.rows.last().map_or(l.head[1] + l.head[3], |r| r[1] + r[3]),
@@ -186,37 +150,29 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
         scene,
         [l.head[0], top, l.head[2], bottom - top],
         colors.inset,
-        colors.border,
-        10.0,
+        CLEAR,
+        12.0,
         0.0,
     );
     let inner_w = l.head[2];
     let place_x = l.head[0] + inner_w * 0.46;
     let folder_x = l.head[0] + inner_w * 0.74;
     for (label, x) in [
-        ("RUNNING", l.head[0] + 40.0),
-        ("WORKSPACE \u{203a} TAB", place_x),
-        ("FOLDER", folder_x),
+        ("Running", l.head[0] + 44.0),
+        ("Workspace \u{203a} tab", place_x),
+        ("Folder", folder_x),
     ] {
         text(
             scene,
             [x, l.head[1], 200.0, l.head[3]],
             label,
-            colors.muted,
-            11.0,
-            true,
+            crate::app::tokens::text_tertiary(colors.chrome.dark),
+            11.5,
+            false,
         );
     }
-    shape(
-        scene,
-        [l.head[0], l.head[1] + l.head[3] - 1.0, inner_w, 1.0],
-        colors.border,
-        CLEAR,
-        0.0,
-        0.0,
-    );
     for (rect, r) in l.rows.iter().zip(&d.rows) {
-        row(scene, *rect, r, [inner_w, place_x, folder_x], colors, &pal);
+        row(scene, *rect, r, [inner_w, place_x, folder_x], colors);
     }
     if let Some(m) = l.more {
         text(
@@ -224,45 +180,52 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
             column(inset(m, 12.0, 0.0), 0.0, m[2]),
             format!("and {} more", d.more),
             colors.muted,
-            13.0,
+            12.5,
             false,
         );
     }
     if let (Some(idle), Some(line)) = (l.idle, d.idle_line()) {
-        text(scene, idle, line, colors.muted, 13.0, false);
+        text(scene, idle, line, colors.muted, 12.5, false);
     }
 
-    // The two choices: keeping is filled and first, stopping is outlined and red.
-    shape(scene, l.keep, colors.blue, CLEAR, 10.0, 0.0);
-    if d.focus == Focus::Keep {
-        ring(scene, l.keep, colors);
-    }
+    // The two choices: keeping is the accent button and first, stopping is a plain button with
+    // red words.
+    choice(
+        scene,
+        l.keep,
+        ButtonKind::Primary,
+        d.focus == Focus::Keep,
+        colors,
+    );
     text(
         scene,
         [l.keep[0] + 18.0, l.keep[1] + 10.0, l.keep[2] - 90.0, 22.0],
         d.keep_title(),
-        colors.on_blue,
-        16.0,
+        crate::app::tokens::ON_LENS,
+        14.5,
         true,
     );
     text(
         scene,
         [l.keep[0] + 18.0, l.keep[1] + 36.0, l.keep[2] - 36.0, 20.0],
         Dialog::KEEP_NOTE,
-        colors.on_blue_muted,
-        13.0,
+        crate::app::tokens::ON_LENS_MUTED,
+        12.5,
         false,
     );
-    shape(scene, l.stop, colors.inset, colors.border, 10.0, 0.0);
-    if d.focus == Focus::Stop {
-        ring(scene, l.stop, colors);
-    }
+    choice(
+        scene,
+        l.stop,
+        ButtonKind::Secondary,
+        d.focus == Focus::Stop,
+        colors,
+    );
     text(
         scene,
         [l.stop[0] + 18.0, l.stop[1] + 10.0, l.stop[2] - 90.0, 22.0],
         Dialog::STOP_TITLE,
-        pal.danger,
-        16.0,
+        danger,
+        14.5,
         true,
     );
     for (n, line) in d.stop_lines().iter().enumerate() {
@@ -276,17 +239,16 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
             ],
             line,
             colors.muted,
-            13.0,
+            12.5,
             false,
         );
     }
     // The focused choice shows the key that presses it: a kit keycap.
-    if let Some(r) = match d.focus {
+    if let Some((r, surface)) = match d.focus {
         Focus::Keep => Some((l.keep, CapSurface::OnPrimary)),
         Focus::Stop => Some((l.stop, CapSurface::Plain)),
         _ => None,
     } {
-        let (r, surface) = r;
         keycap(
             scene,
             r[0] + r[2] - 18.0 - keycap_width("Enter"),

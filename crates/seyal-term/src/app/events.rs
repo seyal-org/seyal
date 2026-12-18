@@ -493,6 +493,9 @@ impl ApplicationHandler<UserEvent> for App {
                 if name == "pane.reopen" && value.get("error").is_none() {
                     self.undo_toast = None;
                 }
+                if name == "remote.session" && value.get("error").is_none() {
+                    self.ssh_session_opened(&value);
+                }
                 if name.starts_with("host.") {
                     self.hosts_answered(&name, &value);
                 }
@@ -584,6 +587,8 @@ impl ApplicationHandler<UserEvent> for App {
                 button: MouseButton::Left,
                 ..
             } => {
+                super::kit::set_press(Some(self.logical_pointer()));
+                self.force_dirty = true;
                 self.left_press();
             }
             WindowEvent::MouseInput {
@@ -617,6 +622,8 @@ impl ApplicationHandler<UserEvent> for App {
                 button: MouseButton::Left,
                 ..
             } => {
+                super::kit::set_press(None);
+                self.force_dirty = true;
                 self.left_release();
             }
             WindowEvent::RedrawRequested => self.draw(),
@@ -758,7 +765,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             if self
                 .popover_transition
-                .is_some_and(|(started, _)| started.elapsed() >= Duration::from_millis(150))
+                .is_some_and(|(started, opening)| started.elapsed() >= self.popover_span(opening))
             {
                 let closing = self.popover_transition.is_some_and(|(_, opening)| !opening);
                 if closing {

@@ -1588,6 +1588,8 @@ fn header_controls_are_drawn_only_on_the_focused_and_the_hovered_pane() {
     app.viewport_size = (1200, 720);
     app.scale = 1.0;
     app.focused = "p0".into();
+    // Without motion the controls are there or not; the fade has its own test.
+    app.reduced_motion = true;
     // The pointer is over the title bar: only the focused pane shows its controls.
     app.pointer = (600.0, 10.0);
     assert_eq!(drawn_controls(&app, &app.views[0].clone()), 4);

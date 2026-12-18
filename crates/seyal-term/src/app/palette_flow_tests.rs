@@ -38,7 +38,7 @@ fn the_empty_palette_offers_popular_commands_by_their_titles() {
     let app = opened();
     assert!(!app.filtered.is_empty());
     // The open tabs come first, then the actions.
-    assert_eq!(app.filtered[0]["section"], "Open tabs");
+    assert_eq!(app.filtered[0]["section"], "Tabs");
     let actions = actions_only(&app);
     assert_eq!(actions[0]["section"], "Popular");
     for row in &actions {
@@ -166,6 +166,36 @@ fn start_agent_opens_a_form_built_from_what_core_detects() {
     assert_eq!(
         offered, count,
         "the picker lists what Core reports, no more"
+    );
+}
+
+#[test]
+fn open_ssh_pane_here_asks_for_a_host_and_opens_the_session_beside_the_focused_pane() {
+    let mut app = opened();
+    let before = app.views.len();
+    app.open_palette_for("remote.session");
+    app.settle_palette();
+    let form = app.form.as_ref().expect("the remote.session form");
+    assert_eq!(form.action, "remote.session");
+    assert!(
+        form.fields.iter().any(|f| f.key == "host"),
+        "it asks for the host"
+    );
+    for ch in "example.invalid".chars() {
+        app.form_key(&WinitKey::Character(ch.to_string().into()));
+    }
+    app.form_key(&WinitKey::Named(NamedKey::Enter));
+    assert!(app.form.is_none(), "the form was submitted");
+    app.refresh_layout();
+    assert_eq!(
+        app.views.len(),
+        before + 1,
+        "a pane now holds the ssh session"
+    );
+    let hosts = app.call("panel.state", json!({}));
+    assert!(
+        hosts.to_string().contains("example.invalid"),
+        "the new pane is marked as running on that host: {hosts}"
     );
 }
 

@@ -16,7 +16,7 @@ use crate::app::kit::{self, Leading, RowSpec, RowState};
 use crate::app::process_tile::TileKind;
 use crate::app::tokens;
 
-pub(super) const WIDTH: f32 = 660.0;
+pub(super) const WIDTH: f32 = 560.0;
 const MARGIN: f32 = 12.0;
 const TOP: f32 = 74.0;
 /// The borderless search header.
@@ -310,47 +310,11 @@ fn draw_row(
     kit::menu_row(scene, rect, &spec, state, chrome);
 }
 
-/// The Show advanced switch: a tray-filled track that takes the accent gradient when on, and a
-/// white knob.
+/// The Show advanced switch: the kit's switch.
 fn draw_toggle(scene: &mut UiScene, rect: UiRect, on: bool, chrome: ChromeColors) {
-    let accent = chrome.accent;
-    let lit = std::array::from_fn(|i| {
-        (f32::from(accent[i]) + (255.0 - f32::from(accent[i])) * 0.15).round() as u8
-    });
-    scene.shape(crate::app::gpu::UiShape {
-        rect,
-        fill: if on { lit } else { tokens::tray(chrome.dark) },
-        fill_end: on.then_some(accent),
-        border: if on {
-            [0; 4]
-        } else {
-            tokens::line(chrome.dark)
-        },
-        border_width: Some(if on { 0.0 } else { 0.5 }),
-        radii: [rect[3] * 0.5; 4],
-        ..Default::default()
-    });
-    let knob = if on {
-        rect[0] + rect[2] - 20.0
-    } else {
-        rect[0] + 2.0
-    };
-    scene.shape(crate::app::gpu::UiShape {
-        rect: [knob, rect[1] + 2.0, 18.0, 18.0],
-        fill: [255; 4],
-        border_width: Some(0.0),
-        radii: [9.0; 4],
-        shadows: [
-            crate::app::gpu::UiShadow {
-                color: [0, 0, 0, 64],
-                offset: [0.0, 1.0],
-                blur: 1.5,
-                spread: 0.0,
-            },
-            Default::default(),
-        ],
-        ..Default::default()
-    });
+    for shape in kit::switch_shapes(rect, if on { 1.0 } else { 0.0 }, chrome) {
+        scene.shape(shape);
+    }
 }
 
 /// A footer hint: a plain cap and its label. Returns the width taken.
@@ -408,7 +372,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         text_line(
             scene,
             [field[0] + 2.0, field[1], field[2], field[3]],
-            "Jump to a tab or run a command\u{2026}",
+            "Jump to a tab, pane or action\u{2026}",
             tokens::text_tertiary(chrome.dark),
             15.0,
         );
@@ -528,7 +492,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     let mid = l.footer[1] + FOOT * 0.5;
     let mut x = l.footer[0] + 16.0;
     if !app.filtered.is_empty() {
-        for (cap, label) in [("\u{2191}\u{2193}", "Select"), ("\u{21b5}", "Run")] {
+        for (cap, label) in [("\u{2191}\u{2193}", "move"), ("\u{21b5}", "open")] {
             x += hint(scene, x, mid, cap, label, chrome);
         }
     }

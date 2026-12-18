@@ -252,7 +252,7 @@ fn the_focus_ring_sits_outside_the_button_in_the_accent() {
 }
 
 #[test]
-fn a_pressed_button_shrinks_by_two_percent_and_a_hot_one_gets_a_wash() {
+fn a_pressed_button_shrinks_to_96_percent_and_a_hot_one_gets_a_wash() {
     let colors = colors(false);
     let rect = [0.0, 0.0, 100.0, 30.0];
     let mut scene = UiScene::default();
@@ -260,7 +260,7 @@ fn a_pressed_button_shrinks_by_two_percent_and_a_hot_one_gets_a_wash() {
         pressed: true,
         ..ButtonState::default()
     };
-    let drawn = pill_button(
+    pill_button(
         &mut scene,
         rect,
         "OK",
@@ -269,7 +269,8 @@ fn a_pressed_button_shrinks_by_two_percent_and_a_hot_one_gets_a_wash() {
         None,
         colors,
     );
-    assert!((drawn[2] - 98.0).abs() < 0.01 && (drawn[3] - 29.4).abs() < 0.01);
+    let drawn = scene.shapes()[0].rect;
+    assert!((drawn[2] - 96.0).abs() < 0.01 && (drawn[3] - 28.8).abs() < 0.01);
     let mut hot = UiScene::default();
     let state = ButtonState {
         hot: true,
@@ -601,4 +602,63 @@ fn wrapped_lines_fit_keep_non_ascii_separators_and_end_in_an_ellipsis_when_cut()
             .chars()
             .all(|c| c != '\u{202e}')
     );
+}
+
+/// The old amber and green literals the dialogs, strip and quit list once carried. The kit's
+/// status colours replace them; a file that brings one back has drifted off the kit.
+#[test]
+fn the_dialogs_carry_no_retired_hardcoded_colours() {
+    let retired = [
+        "[150, 88, 8",
+        "[255, 241, 214",
+        "[236, 178, 84",
+        "[56, 43, 24",
+        "[27, 122, 70",
+        "[96, 200, 140",
+    ];
+    for (name, source) in [
+        ("popover_quit.rs", include_str!("popover_quit.rs")),
+        ("popover_strip.rs", include_str!("popover_strip.rs")),
+        ("popover.rs", include_str!("popover.rs")),
+        ("popover_card.rs", include_str!("popover_card.rs")),
+    ] {
+        for literal in retired {
+            assert!(
+                !source.contains(literal),
+                "{name} has the retired colour {literal}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_button_held_down_draws_at_96_percent_about_its_centre() {
+    let colors = colors(false);
+    let rect = [3000.0, 3000.0, 100.0, BUTTON_HEIGHT];
+    let draw = || {
+        let mut scene = UiScene::default();
+        pill_button(
+            &mut scene,
+            rect,
+            "Jump",
+            ButtonKind::Secondary,
+            ButtonState::default(),
+            None,
+            colors,
+        );
+        scene.shapes()[0].rect
+    };
+    let rest = draw();
+    // One test touches the shared press point, so no other test sees it.
+    set_press(Some([3020.0, 3020.0]));
+    let held = draw();
+    set_press(Some([-50.0, -50.0]));
+    let elsewhere = draw();
+    set_press(None);
+    assert_eq!(
+        rest, elsewhere,
+        "a press outside the button changes nothing"
+    );
+    assert!((held[2] - rest[2] * 0.96).abs() < 0.01 && (held[3] - rest[3] * 0.96).abs() < 0.01);
+    assert!((held[0] + held[2] * 0.5 - (rest[0] + rest[2] * 0.5)).abs() < 0.01);
 }

@@ -430,13 +430,10 @@ impl App {
     pub(super) fn popup_layout(&self) -> Vec<notices::Popup> {
         let shown = self.notices.popups(self.toast_mode, Instant::now());
         let workspace = self.geometry().workspace;
-        // Toasts never cover the pane-close strip: a strip in the lower half lifts the stack above
-        // it, and any toast that would still touch it waits.
-        let strip = self.strip_layout().map(|l| l.rect);
-        let clearance = strip
-            .filter(|r| r[1] + r[3] * 0.5 > workspace[1] + workspace[3] * 0.5)
-            .map_or(0.0, |r| (workspace[1] + workspace[3] - r[1]).max(0.0));
-        notices::clear_of(notices::layout_popups(workspace, clearance, &shown), strip)
+        // The close dialog is centred over a scrim: a toast that would touch it waits, and
+        // nothing else moves.
+        let dialog = self.strip_layout().map(|l| l.rect);
+        notices::clear_of(notices::layout_popups(workspace, 0.0, &shown), dialog)
     }
 
     /// Goes to the agent a toast is about (not to whichever agent waits next).

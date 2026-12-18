@@ -279,7 +279,10 @@ pub(super) fn arrange(
 }
 
 /// The section of the jump rows an empty query lists first.
-pub(super) const JUMP_SECTION: &str = "Open tabs";
+pub(super) const JUMP_SECTION: &str = "Tabs";
+
+/// The caption over every command row that is not a tab, a recent run or an advanced one.
+pub(super) const ACTION_SECTION: &str = "Actions";
 
 /// The palette row that jumps to a tab: its name, `workspace · path` as the description, and
 /// what the row needs to draw itself (the program for the tile, the quick slot for ⌘N). The

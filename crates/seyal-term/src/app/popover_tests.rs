@@ -59,8 +59,8 @@ fn the_palette_lists_titles_descriptions_chips_and_the_footer() {
         "Title tab.create",
         "Unavailable: There is only one tab.",
         "Show advanced",
-        "Run",
-        "Select",
+        "open",
+        "move",
     ] {
         assert!(has(&texts, wanted), "{wanted} missing from {texts:?}");
     }
@@ -78,7 +78,7 @@ fn the_palette_lists_titles_descriptions_chips_and_the_footer() {
     // With nothing to select or run, no hint for keys that would do nothing.
     app.filtered.clear();
     let texts = drawn(&app, 900.0, 600.0);
-    assert!(!has(&texts, "Run") && !has(&texts, "Select"), "{texts:?}");
+    assert!(!has(&texts, "open") && !has(&texts, "move"), "{texts:?}");
     assert!(has(&texts, "Show advanced"));
 }
 
@@ -437,8 +437,8 @@ fn the_legacy_lists_show_their_rows_and_empty_states() {
     ];
     app.key_conflicts = vec![json!({"action":"pane.close","shadows_global":"quit"})];
     let texts = drawn(&app, 900.0, 600.0);
-    assert!(has(&texts, "cmd+t → tab.create · default"));
-    assert!(has(&texts, "cmd+x → pane.close · custom"));
+    assert!(has(&texts, "tab.create") && has(&texts, "cmd+t  \u{b7}  default"));
+    assert!(has(&texts, "pane.close") && has(&texts, "cmd+x  \u{b7}  custom"));
     assert!(has(&texts, "Conflict: pane.close shadows quit"));
 
     app.overlay = Overlay::Search;
@@ -456,7 +456,8 @@ fn the_legacy_lists_show_their_rows_and_empty_states() {
         "No visible URLs, paths or hashes"
     ));
     app.hint_results = vec![json!({"kind":"url","text":"https://example.com"})];
-    assert!(has(&drawn(&app, 900.0, 600.0), "[url] https://example.com"));
+    let texts = drawn(&app, 900.0, 600.0);
+    assert!(has(&texts, "https://example.com") && has(&texts, "url"));
 }
 
 #[test]
@@ -684,7 +685,7 @@ fn an_empty_query_lists_every_tab_first_with_tile_location_and_slot() {
     assert_eq!(jump.len(), 2, "{:?}", app.filtered);
     assert!(app.filtered.iter().skip(2).all(|r| !r["tab"].is_object()));
     let texts = drawn(&app, 1180.0, 740.0);
-    assert!(has(&texts, "Open tabs"), "{texts:?}");
+    assert!(has(&texts, "Tabs"), "{texts:?}");
     for tab in crate::app::tab_jump::tabs(&app, true) {
         assert!(has(&texts, &tab.title), "{}", tab.title);
         assert!(has(&texts, &tab.located()), "{}", tab.located());

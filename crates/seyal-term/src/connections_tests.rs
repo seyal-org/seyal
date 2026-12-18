@@ -155,7 +155,7 @@ fn the_popover_opens_selects_and_runs_with_the_keyboard() {
     app.conn.hosts = parse_hosts(&fixture());
     assert_eq!(app.overlay, Overlay::Connections);
     let count = app.connection_row_count();
-    assert_eq!(count, 7, "this Mac, five hosts and Add Host");
+    assert_eq!(count, 8, "this Mac, five hosts, Add Host and Open SSH Pane");
     // Down to the lost host, Enter asks for a reconnect and keeps the popover open.
     app.selected = 2;
     assert_eq!(
@@ -167,6 +167,8 @@ fn the_popover_opens_selects_and_runs_with_the_keyboard() {
     );
     app.selected = 6;
     assert_eq!(app.selected_connection_target(), Some(Target::AddHost));
+    app.selected = 7;
+    assert_eq!(app.selected_connection_target(), Some(Target::SshPane));
 }
 
 #[test]
@@ -197,10 +199,56 @@ fn geometry_hits_rows_actions_and_add_host() {
     );
     let add = pop.add;
     assert_eq!(pop.hit([add[0] + 4.0, add[1] + 4.0]), Some(Target::AddHost));
+    let ssh = pop.ssh;
+    assert_eq!(pop.hit([ssh[0] + 4.0, ssh[1] + 4.0]), Some(Target::SshPane));
     assert_eq!(
         pop.row_at([add[0] + 4.0, add[1] + 4.0]),
         Some(pop.items.len())
     );
+}
+
+#[test]
+fn the_mouse_reaches_every_action_of_a_row_and_a_press_elsewhere_runs_the_first() {
+    let mut app = app();
+    app.viewport_size = (1180, 740);
+    app.toggle_connections();
+    app.conn.hosts = parse_hosts(&fixture());
+    let pop = Popover::new(&app, 1180.0, 740.0);
+    let mut multi = 0;
+    for entry in &pop.entries {
+        let Entry::Row {
+            rect,
+            index,
+            actions,
+        } = entry
+        else {
+            continue;
+        };
+        if actions.len() < 2 {
+            continue;
+        }
+        multi += 1;
+        let id = pop.items[*index].id.clone();
+        for (slot, action) in actions {
+            let point = [slot[0] + slot[2] * 0.5, slot[1] + slot[3] * 0.5];
+            assert_eq!(
+                pop.hit(point),
+                Some(Target::Run {
+                    id: id.clone(),
+                    action: *action
+                })
+            );
+        }
+        let left = [rect[0] + 20.0, rect[1] + rect[3] * 0.5];
+        assert_eq!(
+            pop.hit(left),
+            Some(Target::Run {
+                id,
+                action: actions[0].1
+            })
+        );
+    }
+    assert!(multi > 0, "the fixture has a row with two actions");
 }
 
 #[test]

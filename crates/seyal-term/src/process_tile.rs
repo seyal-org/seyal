@@ -25,6 +25,17 @@ pub(crate) fn program_name(process: &str) -> String {
     base.to_lowercase()
 }
 
+/// The program a row names beside its title: the bare program, or `tile` when that is the same
+/// program with a subcommand (`cargo test` for `cargo`).
+pub(crate) fn shown_program(process: &str, tile: Option<&str>) -> String {
+    let program = program_name(process);
+    tile.filter(|t| {
+        t.strip_prefix(program.as_str())
+            .is_some_and(|rest| rest.starts_with(' '))
+    })
+    .map_or(program, str::to_owned)
+}
+
 fn mix(a: UiColor, b: UiColor, t: f32) -> UiColor {
     std::array::from_fn(|i| {
         (f32::from(a[i]) + (f32::from(b[i]) - f32::from(a[i])) * t).round() as u8
