@@ -996,20 +996,26 @@ impl App {
         self.focus_ring_settled = ring.is_done(now);
         let [x, y, w, h] = ring.at(now);
         let radius = colors.metrics.pane_radius;
-        let mut halo = colors.accent;
-        halo[3] = 46;
+        // The design's focus tokens: a 1.5 pt line at 75% accent, a 14% halo band behind it, and
+        // a soft glow of two fainter bands (a blurred shadow would bleed over the card).
+        let with_alpha = |alpha: u8| {
+            let mut c = colors.accent;
+            c[3] = alpha;
+            c
+        };
         underlay.set_pane_transform([0.0, 0.0, 1.0, 1.0]);
-        // A soft outer band, then the 1.5 pt accent line on the card's edge.
-        underlay.shape(super::gpu::UiShape {
-            rect: [x - 4.0, y - 4.0, w + 8.0, h + 8.0],
-            border: halo,
-            border_width: Some(3.5),
-            radii: [radius + 4.0; 4],
-            ..super::gpu::UiShape::default()
-        });
+        for (grow, width, alpha) in [(12.0, 4.0, 6), (8.0, 4.0, 14), (4.0, 3.5, 36)] {
+            underlay.shape(super::gpu::UiShape {
+                rect: [x - grow, y - grow, w + 2.0 * grow, h + 2.0 * grow],
+                border: with_alpha(alpha),
+                border_width: Some(width),
+                radii: [radius + grow; 4],
+                ..super::gpu::UiShape::default()
+            });
+        }
         underlay.shape(super::gpu::UiShape {
             rect: [x - 0.5, y - 0.5, w + 1.0, h + 1.0],
-            border: colors.accent,
+            border: with_alpha(191),
             border_width: Some(1.5),
             radii: [radius + 0.5; 4],
             ..super::gpu::UiShape::default()

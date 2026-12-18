@@ -140,13 +140,16 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
         );
     };
     // One round-capped stroke, so the width is the same on every row of the diagonal.
-    let diagonal = |scene: &mut UiScene, x0: f32, y0: f32, x1: f32, y1: f32| {
+    let diagonal_wide = |scene: &mut UiScene, width: f32, x0: f32, y0: f32, x1: f32, y1: f32| {
         scene.shape(UiShape::stroke(
             [x + x0, y + y0],
             [x + x1, y + y1],
-            1.7,
+            width,
             color,
         ));
+    };
+    let diagonal = |scene: &mut UiScene, x0: f32, y0: f32, x1: f32, y1: f32| {
+        diagonal_wide(scene, 1.7, x0, y0, x1, y1);
     };
     match kind {
         Icon::Sidebar | Icon::PanelRight | Icon::SplitRight | Icon::SplitDown => {
@@ -158,13 +161,14 @@ pub(super) fn icon(scene: &mut UiScene, center: Point, kind: Icon, color: UiColo
                 _ => bar(scene, [-6.0, -0.6, 12.0, 1.25]),
             }
         }
+        // Chevrons are thin (1.5 pt): they are disclosure marks, not controls.
         Icon::ChevronRight => {
-            diagonal(scene, -2.0, -4.0, 2.0, 0.0);
-            diagonal(scene, 2.0, 0.0, -2.0, 4.0);
+            diagonal_wide(scene, 1.5, -2.0, -4.0, 2.0, 0.0);
+            diagonal_wide(scene, 1.5, 2.0, 0.0, -2.0, 4.0);
         }
         Icon::ChevronDown => {
-            diagonal(scene, -4.0, -2.0, 0.0, 2.0);
-            diagonal(scene, 0.0, 2.0, 4.0, -2.0);
+            diagonal_wide(scene, 1.5, -4.0, -2.0, 0.0, 2.0);
+            diagonal_wide(scene, 1.5, 0.0, 2.0, 4.0, -2.0);
         }
         Icon::Bell => {
             // The dome, the rim and the clapper.
@@ -546,15 +550,17 @@ impl Toolbar {
                         } else {
                             count.to_string()
                         };
-                        // The needs-you colour, like the workspace button's pip.
-                        let pill = [rect[0] + rect[2] - 14.0, rect[1] - 1.0, 16.0, 16.0];
-                        shape(
-                            scene,
-                            pill,
-                            8.0,
-                            colors.status_color(Status::AwaitingInput),
-                            colors.bar,
-                        );
+                        // The needs-you colour, like the workspace button's pip, with a 2 pt ring in
+                        // the window colour so it reads as cut out of the bar.
+                        let pill = [rect[0] + rect[2] - 16.0, rect[1] - 3.0, 20.0, 20.0];
+                        scene.shape(UiShape {
+                            rect: pill,
+                            fill: colors.status_color(Status::AwaitingInput),
+                            border: colors.canvas,
+                            border_width: Some(2.0),
+                            radii: [10.0; 4],
+                            ..Default::default()
+                        });
                         scene.text(UiText {
                             rect: pill,
                             text,
@@ -853,11 +859,18 @@ pub(super) fn card(
         return;
     }
     let color = edge.unwrap_or(colors.border);
+    // The plain card edge is a 0.5 pt hairline ring (half of `ui.border_width`, so the default
+    // is the design's 0.5); a state edge (needs you, failed) keeps the full width to read.
+    let width = if color == colors.border {
+        colors.metrics.border * 0.5
+    } else {
+        colors.metrics.border
+    };
     scene.shape(UiShape {
         rect: bounds,
         fill: body,
         border: color,
-        border_width: Some(colors.metrics.border),
+        border_width: Some(width),
         radii: [colors.metrics.pane_radius; 4],
         shadows: super::tokens::elevation(super::tokens::Elevation::Card, colors.dark),
         ..Default::default()
@@ -964,26 +977,21 @@ pub(super) fn header(
     let radius = (colors.metrics.pane_radius - border).max(0.0);
     let signals = appearance.signals;
     let shown_status = status.filter(|_| appearance.show_status);
-    // The card is the surface: the header only takes a wash when the pane needs you or failed.
-    let fill = colors.pane_header_fill(shown_status, signals);
-    if fill != colors.pane_header {
-        scene.shape(UiShape {
-            rect: [x + border, y + border, w - 2.0 * border, h - border],
-            fill,
-            radii: [radius, radius, 0.0, 0.0],
-            ..Default::default()
-        });
-    }
+    // The card is the surface and the header never takes a state wash: a pane that needs you
+    // or failed shows it on its edge, and the status chip says it in words.
     if signals != PaneSignals::Classic
+        && !focused
         && matches!(shown_status, Some(Status::Working | Status::Running))
     {
-        // A line while the program works: it says "busy" without drawing the eye. Full signals
-        // sweep a light along a working agent's line (on the GPU); otherwise it is still.
+        // A line while the program works: it says "busy" without drawing the eye. It is 1 pt,
+        // inside the card's rounded corners, and the focused pane hides it (the focus ring and
+        // the status chip already mark that pane). Full signals sweep a light along a working
+        // agent's line (on the GPU); otherwise it is still.
         let line = shown_status.unwrap_or(Status::Working);
+        let inner = radius.min(w * 0.25);
         scene.shape(UiShape {
-            rect: [x + border, y + border, w - 2.0 * border, 2.0],
+            rect: [x + border + inner, y + border, w - 2.0 * (border + inner), 1.0],
             fill: colors.status_color(line),
-            radii: [radius, radius, 0.0, 0.0],
             motion: if line == Status::Working {
                 app.signal_motion(signals, Motion::Sweep)
             } else {
@@ -1046,19 +1054,27 @@ pub(super) fn header(
     let status = status
         .filter(|_| appearance.show_status)
         .filter(|status| *status != Status::Idle || process.is_some());
-    let title_width = (title.chars().count() as f32 * HEADER_TITLE_SIZE * 0.62 + 10.0)
-        .min((right - title_x).max(0.0) * 0.6);
+    // The name is measured with the face's own advances; the path starts 10 points after it.
+    let measured: f32 = title
+        .chars()
+        .map(|c| super::approval::char_px(c, HEADER_TITLE_SIZE))
+        .sum();
+    let title_width = (measured + 2.0).min((right - title_x).max(0.0) * 0.6);
     scene.text(UiText {
         rect: [title_x, y, title_width.max(0.0), first_line],
         text: title.to_owned(),
-        color: if focused { colors.text } else { colors.muted },
+        color: if focused {
+            colors.text
+        } else {
+            super::tokens::text_secondary(colors.dark)
+        },
         size: HEADER_TITLE_SIZE,
         weight: focused,
         medium: !focused,
         ellipsize_middle: true,
         ..UiText::default()
     });
-    let mut cursor = title_x + title_width + 8.0;
+    let mut cursor = title_x + title_width + 10.0;
     if appearance.header == HeaderDensity::Minimal {
         // The muted tilde path (its start elided so the folder stays visible), then the chip.
         let cwd = cwd.filter(|_| appearance.show_cwd);
@@ -1389,7 +1405,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_pane_edge_is_drawn_at_the_one_border_width() {
+    fn every_pane_edge_is_a_hairline_ring_and_a_state_edge_keeps_the_border_width() {
         use crate::app::appearance::Appearance;
         let colors = Appearance::default().colors(true, false);
         for signals in [PaneSignals::Quiet, PaneSignals::Full] {
@@ -1405,7 +1421,13 @@ mod tests {
                 );
                 let shapes = scene.shapes();
                 assert_eq!(shapes.len(), 1);
-                assert_eq!(shapes[0].border_width, Some(colors.metrics.border));
+                // A plain edge is the 0.5 pt hairline ring; a state edge keeps the full width.
+                let width = if edge == colors.border {
+                    colors.metrics.border * 0.5
+                } else {
+                    colors.metrics.border
+                };
+                assert_eq!(shapes[0].border_width, Some(width));
                 assert_eq!(shapes[0].border, edge);
                 assert_eq!(shapes[0].radii, [colors.metrics.pane_radius; 4]);
             }

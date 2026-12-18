@@ -19,8 +19,8 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | --- | --- | --- |
 | `ui.appearance` | `"system"` | Follow the system, or always use light or dark chrome. The terminal palette is chosen separately. |
 | `ui.font` | `"system"` | The interface font for menus, labels and tabs: `system` (the platform interface face), or family names separated by commas, the first installed one used. |
-| `ui.light_palette` | `"light"` | Colours for the sidebar, tabs and pane headers in light appearance. |
-| `ui.dark_palette` | `"graphite"` | Colours for the sidebar, tabs and pane headers in dark appearance. |
+| `ui.light_palette` | `"light"` | The finish of the window chrome in light appearance: `light` (shown as Porcelain) or `sand`. |
+| `ui.dark_palette` | `"graphite"` | The finish of the window chrome in dark appearance: `graphite` or `aurora`. |
 | `ui.accent` | `""` | Highlight colour for selection and focus. Empty uses the palette's own accent. |
 | `ui.workspace_colors` | `"#3662e3,#439288,#ca3a31,#883ae1"` | Used on tab stripes, focus outlines and the sidebar only. Status colours never use these. |
 | `ui.status_working` | `"#3662e3"` | Colour for verified agent activity. |

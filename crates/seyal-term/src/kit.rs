@@ -880,6 +880,20 @@ pub(super) fn focus_ring(scene: &mut UiScene, rect: UiRect, colors: ChromeColors
     });
 }
 
+/// A softer keyboard focus ring for a row inside a panel: 1.5 pt at 75% accent, hugging the row.
+/// Rows sit close together, so the button ring's 2 pt line and gap would crowd their neighbours.
+pub(super) fn row_focus_ring(scene: &mut UiScene, rect: UiRect, colors: ChromeColors) {
+    let mut ink = colors.accent;
+    ink[3] = 191;
+    scene.shape(UiShape {
+        rect: [rect[0] - 0.5, rect[1] - 0.5, rect[2] + 1.0, rect[3] + 1.0],
+        border: ink,
+        border_width: Some(1.5),
+        radii: [tokens::RADIUS_LENS; 4],
+        ..UiShape::default()
+    });
+}
+
 // ---------------------------------------------------------------------------------------------
 // K6 segmented control
 // ---------------------------------------------------------------------------------------------

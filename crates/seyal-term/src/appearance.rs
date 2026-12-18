@@ -77,8 +77,8 @@ impl Status {
 pub(super) enum PaneSignals {
     /// Only the status in the header.
     Classic,
-    /// Also an edge and header tint for a pane that needs you or failed, and a top line while
-    /// it works. Nothing moves.
+    /// Also an edge on a pane that needs you or failed, and a 1 pt top line while it works on an
+    /// unfocused pane. Nothing moves.
     #[default]
     Quiet,
     /// Quiet plus a halo around a pane that needs you or failed, a pulse on the one that needs
@@ -350,21 +350,6 @@ impl ChromeColors {
         }
     }
 
-    /// The pane header fill: tinted toward the state colour for a pane that needs you or failed.
-    pub(super) fn pane_header_fill(self, status: Option<Status>, signals: PaneSignals) -> UiColor {
-        match status {
-            Some(status) if status.needs_you() && signals != PaneSignals::Classic => tint(
-                self.pane_header,
-                self.status_color(Status::AwaitingInput),
-                16,
-            ),
-            Some(Status::Failed) if signals != PaneSignals::Classic => {
-                tint(self.pane_header, self.status_color(Status::Failed), 16)
-            }
-            _ => self.pane_header,
-        }
-    }
-
     pub(super) fn status_color(self, status: Status) -> UiColor {
         self.statuses[match status {
             Status::Working => 0,
@@ -548,18 +533,6 @@ mod tests {
         assert_eq!(
             colors.pane_edge(Some(Status::Failed), classic),
             colors.border
-        );
-        assert_eq!(
-            colors.pane_header_fill(Some(Status::Failed), classic),
-            colors.pane_header
-        );
-        assert_ne!(
-            colors.pane_header_fill(Some(Status::Failed), quiet),
-            colors.pane_header
-        );
-        assert_eq!(
-            colors.pane_header_fill(Some(Status::Working), quiet),
-            colors.pane_header
         );
     }
 

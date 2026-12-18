@@ -108,7 +108,7 @@ fn control_size(
                 .iter()
                 .map(|(_, l)| tw(l, 13.0) + SEGMENT_PAD)
                 .sum::<f32>()
-                + 8.0;
+                + 6.0;
             (w, CTL_H, w > 300.0)
         }
         Ctl::Tiles => {
@@ -359,13 +359,14 @@ pub(super) fn draw_control(
             );
         }
         Ctl::Segmented => {
-            out.shape(r, tokens::tray(c.dark), [0; 4], 10.0, 0.0);
+            // The kit's segmented tray (K6, sidebar metrics): padding 3, radius 11, item radius 8.
+            out.shape(r, tokens::tray(c.dark), [0; 4], 11.0, 0.0);
             let widths: Vec<f32> = s
                 .options
                 .iter()
                 .map(|(_, l)| tw(l, 13.0) + SEGMENT_PAD)
                 .collect();
-            let start = |i: usize| r[0] + 4.0 + widths[..i].iter().sum::<f32>();
+            let start = |i: usize| r[0] + 3.0 + widths[..i].iter().sum::<f32>();
             let now = s.options.iter().position(|(v, _)| *v == s.value);
             if let Some(now) = now {
                 // The pill slides from where it was.

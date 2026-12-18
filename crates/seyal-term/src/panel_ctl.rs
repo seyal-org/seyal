@@ -1755,7 +1755,22 @@ impl App {
 
     /// The inbox's entries in the order they are drawn and walked with the keys.
     pub(super) fn inbox_entries(&self) -> Vec<super::panels::InboxEntry> {
-        super::panels::inbox_entries(&self.panels.bell, &self.panels.workspace_names)
+        let mut entries =
+            super::panels::inbox_entries(&self.panels.bell, &self.panels.workspace_names);
+        // An agent's tile is the one its sidebar row shows (its pane's tile token), not a generic
+        // run glyph from the kind of agent.
+        for entry in &mut entries {
+            if let Some(tile) = self
+                .panels
+                .bell
+                .get(entry.source)
+                .and_then(|row| row["pane"].as_str())
+                .and_then(|pane| self.panels.pane_tile(pane))
+            {
+                entry.retile(tile);
+            }
+        }
+        entries
     }
 
     /// Does what button `act` of entry `index` says.

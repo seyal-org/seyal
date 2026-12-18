@@ -183,7 +183,7 @@ const BYTES_TOTAL: &[(&str, &str)] = &[
 ];
 
 const APPEARANCE: &[(&str, &str)] = &[("system", "Auto"), ("light", "Light"), ("dark", "Dark")];
-const LIGHT_PALETTE: &[(&str, &str)] = &[("light", "Light"), ("sand", "Sand")];
+const LIGHT_PALETTE: &[(&str, &str)] = &[("light", "Porcelain"), ("sand", "Sand")];
 const DARK_PALETTE: &[(&str, &str)] = &[("graphite", "Graphite"), ("aurora", "Aurora")];
 const SIGNALS: &[(&str, &str)] = &[("classic", "Classic"), ("quiet", "Quiet"), ("full", "Full")];
 const HISTORY_AGE: &[(&str, &str)] = &[
@@ -270,10 +270,9 @@ const META: &[Meta] = &[
     m("term.focus_follows_pointer", "interface", "Gestures and pointer", "Focus follows pointer", "Focus the pane under the pointer when it moves."),
     // themes: Appearance
     m("ui.appearance", "themes", "Appearance", "Appearance", "Follow the system, or always use light or dark chrome. The terminal palette is chosen separately.").o(APPEARANCE),
-    // themes: Light mode
-    m("ui.light_palette", "themes", "Light mode", "Light palette", "Colours for the sidebar, tabs and pane headers in light appearance.").o(LIGHT_PALETTE).c(Control::Tiles),
-    // themes: Dark mode
-    m("ui.dark_palette", "themes", "Dark mode", "Dark palette", "Colours for the sidebar, tabs and pane headers in dark appearance.").o(DARK_PALETTE).c(Control::Tiles),
+    // themes: Finish (both palettes sit in one card, with a swatch preview per finish)
+    m("ui.light_palette", "themes", "Finish", "Light finish", "The finish of the window chrome (sidebar, tabs, pane cards and sheets) in light appearance.").o(LIGHT_PALETTE).c(Control::Tiles),
+    m("ui.dark_palette", "themes", "Finish", "Dark finish", "The finish of the window chrome in dark appearance. The terminal's own colours are chosen separately.").o(DARK_PALETTE).c(Control::Tiles),
     // themes: Imported themes
     m("term.theme_file", "themes", "Imported themes", "Theme file", "Path to a colour theme file in a format Seyal can import.").c(Control::File),
     // themes: Accent and workspace colours
