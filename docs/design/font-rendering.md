@@ -172,3 +172,13 @@ Decisions:
   light-on-dark about 20% heavier than dark-on-light at 2x, so this was kept.
 - `tests/text_weight.rs` pins flat shade and block fills at 1x and solid stem cores and
   light/dark weight balance at 2x on a real adapter (skipped without one).
+
+## Interface text coverage
+
+Interface text (menus, labels, tabs) uses the same perceptual coverage mapping as terminal
+text: one WGSL function, `text_coverage` in `gpu/shader.rs`, is prepended to both the cell and
+the interface shaders so they cannot drift. Before this, interface glyphs used raw coverage
+blended in linear light, which washed out dark-on-light edges. Measured on the dropdown's
+"New Workspace" at 2x: solid share of edge pixels 0.29 -> 0.55 (approved mockup 0.49, a
+platform text renderer 0.53), stem profile 177,28,49,153 -> 152,28,28,105. `tests/ui_text_weight.rs`
+pins the share on a real adapter (skipped without one).

@@ -722,7 +722,7 @@ impl UiRenderer {
     ) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("pixel UI shader"),
-            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(format!("{}{SHADER}", super::shader::TEXT_COVERAGE_WGSL).into()),
         });
         let attributes = wgpu::vertex_attr_array![
             0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4,
@@ -952,7 +952,8 @@ fn rounded_distance(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32
     }
     var alpha = i.fill.a * i.opacity;
     if i.kind == 1u {
-        alpha *= textureSampleLevel(coverage_atlas, atlas_sampler, i.local, 0.0).r;
+        let raw = textureSampleLevel(coverage_atlas, atlas_sampler, i.local, 0.0).r;
+        alpha *= text_coverage(raw, dot(i.fill.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)));
     }
     return vec4<f32>(i.fill.rgb * alpha, alpha);
 }

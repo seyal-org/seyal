@@ -1,4 +1,18 @@
-pub(super) const CELL_SHADER: &str = r#"
+/// Perceptual glyph coverage, shared by the terminal and the interface text shaders so the two
+/// cannot drift: `raw` is the rasteriser's coverage and `f` the foreground's luminance.
+pub(crate) const TEXT_COVERAGE_WGSL: &str = r#"
+fn text_coverage(raw: f32, f: f32) -> f32 {
+  // Smootherstep steepens edge coverage so stems keep solid cores and thinner fringes, like a
+  // platform rasteriser's edge contrast. It fixes 0, 0.5 and 1, so total ink barely changes.
+  let coverage = raw * raw * raw * (raw * (raw * 6.0 - 15.0) + 10.0);
+  // Blending happens in linear light, which thins dark-on-light text. Lift dark foregrounds by
+  // 0.4 * c * (1 - c) (tuned against a platform rasteriser, see docs/design/font-rendering.md),
+  // fading to plain coverage as the foreground gets brighter.
+  return mix(coverage * (1.0 + 0.4 * (1.0 - coverage)), coverage, smoothstep(0.1, 0.4, f));
+}
+"#;
+
+pub(super) const CELL_SHADER_BODY: &str = r#"
 struct View { size: vec4<f32>, timeline: vec4<f32> };
 @group(0) @binding(0) var<uniform> view: View;
 @group(1) @binding(0) var coverage_atlas: texture_2d<f32>;
@@ -28,13 +42,7 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f3
       let sf = sqrt(f);
       alpha = clamp(raw * (2.0 * sb + (sf - sb) * raw) / (sf + sb), 0.0, 1.0);
     } else {
-      // Smootherstep steepens edge coverage so stems keep solid cores and thinner fringes, like a
-      // platform rasteriser's edge contrast. It fixes 0, 0.5 and 1, so total ink barely changes.
-      let coverage = raw * raw * raw * (raw * (raw * 6.0 - 15.0) + 10.0);
-      // Blending happens in linear light, which thins dark-on-light text. Lift dark foregrounds by
-      // 0.4 * c * (1 - c) (tuned against a platform rasteriser, see docs/design/font-rendering.md),
-      // fading to plain coverage as the foreground gets brighter.
-      alpha = mix(coverage * (1.0 + 0.4 * (1.0 - coverage)), coverage, smoothstep(0.1, 0.4, f));
+      alpha = text_coverage(raw, f);
     }
     return vec4(i.fg.rgb, i.fg.a * alpha);
   }
@@ -44,3 +52,7 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f3
   return i.bg;
 }
 "#;
+
+pub(super) fn cell_shader() -> String {
+    format!("{TEXT_COVERAGE_WGSL}{CELL_SHADER_BODY}")
+}
