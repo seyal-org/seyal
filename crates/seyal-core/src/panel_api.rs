@@ -4,7 +4,7 @@
 
 use crate::sync::LockExt;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     io::Write,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
@@ -242,13 +242,13 @@ impl Runtime {
             .iter()
             .filter_map(|t| Some((t["pane"].as_str()?, t)))
             .collect();
-        let remote_sessions: HashSet<_> = self
+        // The destination of each session opened with `remote.session`.
+        let remote_sessions: HashMap<String, String> = self
             .st
             .meta
             .locked()
             .iter()
-            .filter(|(_, metadata)| metadata.host.is_some())
-            .map(|(session, _)| session.clone())
+            .filter_map(|(session, metadata)| Some((session.clone(), metadata.host.clone()?)))
             .collect();
         let agents = self
             .call("agent.list", json!({}))
@@ -277,7 +277,8 @@ impl Runtime {
             };
             // What the shell reported, else (for a local program) where its process is.
             let sid = t["session"].as_str().unwrap_or("");
-            let remote = remote_sessions.contains(sid);
+            let remote_host = remote_sessions.get(sid);
+            let remote = remote_host.is_some();
             let session = self.session(sid);
             // Only the process-verified directory is trusted to find a repository (SEC-F19-01):
             // what the shell reports is output, so a program could point this at any clone.
@@ -313,6 +314,10 @@ impl Runtime {
                 "repo": repo.as_ref().map(|(r, _)| r.display().to_string()),
                 "branch": repo.as_ref().map(|(_, b)| b), "focused": focus.as_deref() == Some(pane.as_str()),
                 "agent": agent});
+            if let Some(host) = remote_host {
+                // Where this pane runs: the ssh destination it was opened with.
+                row["host"] = json!(host);
+            }
             if let Some(session) = session {
                 let (child, foreground) = if remote { (None, None) } else { session.pids() };
                 if inspect

@@ -1296,3 +1296,66 @@ mod grants;
 // Idempotency tests for the remote.* and forwarded-socket paths live in their own module.
 #[path = "remote_ext_keys/mod.rs"]
 mod keys;
+
+/// A connection that was up and whose control master is gone is a lost transport: a typed
+/// failure the person must see, and one `host.connect` recovers from without `force`.
+#[test]
+fn a_lost_transport_is_a_typed_failure_and_reconnect_recovers_it() {
+    let (r, _d) = rt_in("lost");
+    let h = add(&r, "lost", "lost.example", json!({}));
+    ok(&r, "host.connect", json!({"host_id": h}));
+    let listed = ok(&r, "host.list", json!({}));
+    assert_eq!(listed[0]["state"], "connected");
+    assert_eq!(listed[0]["transport"], "ssh");
+    // The master dies under us: its control socket disappears.
+    let ctl = log_lines("lost.example")
+        .iter()
+        .find_map(|l| {
+            l.split_whitespace()
+                .find_map(|w| w.strip_prefix("ControlPath=").map(PathBuf::from))
+        })
+        .expect("the control path was logged");
+    std::fs::remove_file(&ctl).unwrap();
+    let st = ok(&r, "host.status", json!({"host_id": h}));
+    assert_eq!(st["state"], "failed", "{st}");
+    assert_eq!(st["error"]["code"], "connection_dropped", "{st}");
+    assert_eq!(st["error"]["retry_safe"], false);
+    let listed = ok(&r, "host.list", json!({}));
+    assert_eq!(listed[0]["error"]["code"], "connection_dropped");
+    // Not an auth or host-key failure: reconnecting needs no force.
+    let back = ok(&r, "host.connect", json!({"host_id": h}));
+    assert_eq!(back["state"], "connected", "{back}");
+}
+
+/// A pane opened with `remote.session` says where it runs, so a client can show the location.
+#[test]
+fn a_remote_pane_row_names_its_host_and_a_local_one_does_not() {
+    let (r, _d) = rt_in("panehost");
+    let ws = ok(&r, "workspace.create", json!({"name": "w"}))["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tab = ok(
+        &r,
+        "tab.create",
+        json!({"workspace": ws, "argv": ["/bin/sh"]}),
+    );
+    let local = tab["pane"].as_str().unwrap().to_owned();
+    let remote = ok(&r, "remote.session", json!({"host": "me@pane.example"}))["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let attached = ok(
+        &r,
+        "pane.attach",
+        json!({"session": remote, "pane": local, "dir": "right"}),
+    )["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let state = ok(&r, "panel.state", json!({"processes": false}));
+    let rows = state["rows"].as_array().unwrap();
+    let row = |pane: &str| rows.iter().find(|x| x["pane"] == pane).unwrap().clone();
+    assert_eq!(row(&attached)["host"], "me@pane.example");
+    assert!(row(&local)["host"].is_null());
+}
