@@ -113,7 +113,12 @@ pub(super) enum Icon {
 /// rotates as it opens.
 pub(super) fn chevron_turned(scene: &mut UiScene, center: Point, turn: f32, color: UiColor) {
     let (sin, cos) = (turn * std::f32::consts::PI).sin_cos();
-    let at = |dx: f32, dy: f32| [center[0] + dx * cos - dy * sin, center[1] + dx * sin + dy * cos];
+    let at = |dx: f32, dy: f32| {
+        [
+            center[0] + dx * cos - dy * sin,
+            center[1] + dx * sin + dy * cos,
+        ]
+    };
     scene.shape(UiShape::stroke(at(-4.0, -2.0), at(0.0, 2.0), 1.7, color));
     scene.shape(UiShape::stroke(at(0.0, 2.0), at(4.0, -2.0), 1.7, color));
 }

@@ -803,7 +803,9 @@ impl ApplicationHandler<UserEvent> for App {
             let next = self.fade_due.map_or(next, |fade| next.min(fade));
             let next = self.poll_drop_hover().map_or(next, |wake| next.min(wake));
             let next = self.toast_wake(now).map_or(next, |wake| next.min(wake));
-            let next = self.needs_pulse_tick(now).map_or(next, |wake| next.min(wake));
+            let next = self
+                .needs_pulse_tick(now)
+                .map_or(next, |wake| next.min(wake));
             let next = self
                 .pending_key_sequence
                 .as_ref()

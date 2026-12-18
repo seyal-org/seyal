@@ -43,7 +43,9 @@ pub(super) const POPOVER_TRAVEL: f32 = 10.0;
 pub(crate) use images_gpu::{ImageDraw, ImageKey};
 use images_gpu::{ImagePainter, TEXTURE_CACHE_BYTES};
 use ui_gpu::UiRenderer;
-pub(crate) use ui_gpu::{LensKind, Motion, Radial, UiColor, UiRect, UiScene, UiShadow, UiShape, UiText};
+pub(crate) use ui_gpu::{
+    LensKind, Motion, Radial, UiColor, UiRect, UiScene, UiShadow, UiShape, UiText,
+};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -885,7 +887,12 @@ impl GpuPainter {
                     if animation.popover_opening { 1.0 } else { 0.0 },
                     animation.clock,
                 ],
-                popover: [animation.popover_origin[0], animation.popover_origin[1], 0.0, 0.0],
+                popover: [
+                    animation.popover_origin[0],
+                    animation.popover_origin[1],
+                    0.0,
+                    0.0,
+                ],
             }),
         );
         if !self.ui.prepare(

@@ -241,7 +241,8 @@ use accesskit::{
 #[cfg(feature = "embedded")]
 use gpu::create_headless;
 use gpu::{
-    FrameAnimation, FrameTexture, GpuPainter, ImageDraw, LensKind, Motion, POPOVER_TRAVEL, UiScene, WindowGpu,
+    FrameAnimation, FrameTexture, GpuPainter, ImageDraw, LensKind, Motion, POPOVER_TRAVEL, UiScene,
+    WindowGpu,
 };
 use input::key_press;
 use serde_json::{Value, json};
@@ -1139,7 +1140,9 @@ impl App {
             } else if !previous_tab.is_empty()
                 && previous_tab == self.tab
                 && self.motion_allowed()
-                && old.keys().all(|id| self.views.iter().any(|v| v.pane == *id))
+                && old
+                    .keys()
+                    .all(|id| self.views.iter().any(|v| v.pane == *id))
             {
                 // Panes appeared in the tab being looked at: they grow in (the design's `born`).
                 let now = Instant::now();

@@ -1,7 +1,7 @@
 use super::*;
 
 /// Three cycles of the needs-you pulse (1.25 s each).
-const NEEDS_PULSE: Duration = Duration::from_millis(3750);
+pub(super) const NEEDS_PULSE: Duration = Duration::from_millis(3750);
 
 /// How far below its place a tab's cards start when the tab is switched to, in points.
 const TAB_SWAP_RISE: f32 = 5.0;
@@ -545,7 +545,8 @@ impl App {
                 self.sidebar_rail = Some(self.panels.rail);
             }
             if let Some(at) = self.sidebar_mode_at {
-                let t = now.saturating_duration_since(at).as_secs_f32() / motion::FAST.as_secs_f32();
+                let t =
+                    now.saturating_duration_since(at).as_secs_f32() / motion::FAST.as_secs_f32();
                 if t >= 1.0 {
                     self.sidebar_mode_at = None;
                 } else {
@@ -1182,29 +1183,30 @@ impl App {
             .any(|t| t.deadline(now).is_some())
     }
 
-    /// Step every running animation forward by `by` without waiting (a snapshot script's
-    /// `advance_ms`): each start moves back in time, so a capture shows the animation part way
-    /// and the same script always shows the same frame.
-    pub(super) fn advance_animations(&mut self, by: Duration) {
-        let back = |at: &mut Instant| *at = at.checked_sub(by).unwrap_or(*at);
+    /// Put every running animation `elapsed` after its start (a snapshot script's
+    /// `advance_ms`), so a capture shows it part way and the same script always shows the same
+    /// frame, however long the capture itself took.
+    pub(super) fn anchor_animations(&mut self, elapsed: Duration) {
+        let now = Instant::now();
+        let anchor = |at: &mut Instant| *at = now.checked_sub(elapsed).unwrap_or(*at);
         if let Some((at, _)) = &mut self.transition {
-            back(at);
+            anchor(at);
         }
         if let Some(at) = &mut self.tab_swap {
-            back(at);
+            anchor(at);
         }
         if let Some((at, _)) = &mut self.born {
-            back(at);
+            anchor(at);
         }
         if let Some((at, _)) = &mut self.popover_transition {
-            back(at);
+            anchor(at);
         }
         if let Some(toast) = &mut self.undo_toast {
-            back(&mut toast.started);
-            toast.dismissed.iter_mut().for_each(back);
+            anchor(&mut toast.started);
+            toast.dismissed.iter_mut().for_each(anchor);
         }
         if let Some(at) = &mut self.sidebar_mode_at {
-            back(at);
+            anchor(at);
         }
         for tween in self
             .lens_glides
@@ -1214,10 +1216,10 @@ impl App {
             .chain(self.right_panel_tween.iter_mut())
             .chain(self.focus_ring.iter_mut().map(|(_, ring)| ring))
         {
-            tween.advance(by);
+            tween.anchor(now, elapsed);
         }
         for (since, _) in self.needs_since.get_mut().values_mut() {
-            back(since);
+            anchor(since);
         }
         self.force_dirty = true;
     }
@@ -1252,9 +1254,17 @@ impl App {
 
     /// Whether the needs-you ring of `pane` may still pulse: for three cycles after the pane
     /// starts needing you (the design's `ring`, 3 times), never for ever.
-    pub(super) fn needs_pulsing(&self, pane: &str, status: Option<appearance::Status>, now: Instant) -> bool {
+    pub(super) fn needs_pulsing(
+        &self,
+        pane: &str,
+        status: Option<appearance::Status>,
+        now: Instant,
+    ) -> bool {
         let mut seen = self.needs_since.borrow_mut();
-        if !matches!(status, Some(appearance::Status::AwaitingInput | appearance::Status::Approval)) {
+        if !matches!(
+            status,
+            Some(appearance::Status::AwaitingInput | appearance::Status::Approval)
+        ) {
             seen.remove(pane);
             return false;
         }
@@ -1285,9 +1295,10 @@ impl App {
     pub(super) fn sidebar_lens_moving(&self, now: Instant) -> bool {
         self.sidebar_mode_at
             .is_some_and(|at| now.saturating_duration_since(at) < motion::FAST)
-            || self.lens_glides
-            .values()
-            .any(|tween| tween.deadline(now).is_some())
+            || self
+                .lens_glides
+                .values()
+                .any(|tween| tween.deadline(now).is_some())
             || self.panel_widths_moving(now)
             || self
                 .sidebar_lens

@@ -127,7 +127,9 @@ Each component lists its states: default, hover, selected, keyboard focus, disab
 | `slow` | 450 ms | ease-out | toast progress, first-run reveals |
 | `swap` | 260 ms | ease-out | incoming cards after a tab or workspace switch (rise 5 pt plus fade) |
 
-The sidebar selection lens glides between rows (`mid`, spring), and the sidebar and right panel widths ease over `mid` while the panes beside them snap to the final layout (the panels are drawn at the eased width). Content cross-fade, hover-revealed controls, chevron rotation, press scale, `born`, `drop` and the attention pulse are not built yet.
+The sidebar selection lens glides between rows (`mid`, spring), and the sidebar and right panel widths ease over `mid` while the panes beside them snap to the final layout (the panels are drawn at the eased width). Also built: selection lenses for title-bar tabs, segments and menu, palette and dropdown rows glide (`mid` spring; the menu lens 150 ms); popovers scale from 95% about their top-left while they fade; the undo toast slides 14 pt in over 500 ms and 8 pt out over 200 ms on Dismiss; the workspace chevron turns over as the dropdown opens; a new pane grows from 97% and fades in over 420 ms (`born`); the sidebar content fades in over `fast` when it changes between the list and the rail; a needs-you ring pulses three times, never continuously. Not built: hover-revealed header controls, press scale, `tin`, `tipin`, inbox slide-out, the exit scale of `popout`.
+
+Snapshot scripts accept `{"advance_ms": N}`: the next capture shows every running animation N ms after it started, deterministically.
 
 Rules:
 - Layout snaps immediately; the PTY resize uses the final rect. Only the lens and the ring interpolate toward the new rect, on their own layer, so text never animates.

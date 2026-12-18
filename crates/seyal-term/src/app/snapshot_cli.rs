@@ -70,6 +70,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
     // A window hears Core's events while a script waits; so does a capture.
     let mut events = app.rt.events();
     let mut events_after = 0u64;
+    let mut clock_at: Option<Duration> = None;
     // Screenshots must not depend on the machine's terminal config or appearance.
     app.call("theme.apply", json!({"name":"dark"}));
     app.call(
@@ -339,8 +340,9 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.apply_events(batch);
             }
         } else if let Some(ms) = step["advance_ms"].as_u64() {
-            // A deterministic clock step: every running animation moves `ms` forward at once.
-            app.advance_animations(Duration::from_millis(ms.min(30_000)));
+            // The next capture shows every running animation `ms` after it started, however long
+            // the capture takes (a deterministic clock).
+            clock_at = Some(Duration::from_millis(ms.min(30_000)));
         } else if step["motion"].as_bool() == Some(true) {
             // Lets the sheet animate, so a capture after a wait shows a transition part way.
             app.animations = true;
@@ -685,6 +687,9 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             // A window looks again every few seconds; a capture looks right now.
             app.panels.changes_at = None;
             app.refresh_panels();
+            if let Some(elapsed) = clock_at.take() {
+                app.anchor_animations(elapsed);
+            }
             app.force_dirty = true;
             app.sync();
             let frame = app.render_snapshot(&mut painter)?;

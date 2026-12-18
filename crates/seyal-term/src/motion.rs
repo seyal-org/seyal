@@ -128,10 +128,9 @@ impl RectTween {
         std::array::from_fn(|i| self.from[i] + (self.to[i] - self.from[i]) * p)
     }
 
-    /// Move the tween's start back by `by`, as if that much time had already passed (a
-    /// snapshot script's clock step).
-    pub(crate) fn advance(&mut self, by: Duration) {
-        self.started = self.started.checked_sub(by).unwrap_or(self.started);
+    /// Start the tween `elapsed` before `now` (a snapshot script's clock step).
+    pub(crate) fn anchor(&mut self, now: Instant, elapsed: Duration) {
+        self.started = now.checked_sub(elapsed).unwrap_or(self.started);
     }
 
     /// The target the tween settles on.
