@@ -28,14 +28,14 @@ linked notes hold the contracts.
 - **One writer per run.** Events for a run are applied in order by one reducer; projections (state,
   activity, counters, plan, usage) are pure functions of the event log, so the UI, CLI, MCP,
   awaiters and the persisted record never disagree.
-- **Binding.** Seyal launches every agent with `SEYAL_RUN=<run id>` (plus the pane token); hook
+- **Binding.** Seyal launches every agent with `SEYAL_RUN=<run id>` (plus a scoped pane or pane-less token, never a root grant); hook
   reports and ACP traffic carry the run id, so a report from a replaced process cannot touch the
   new run. Detected agents (not launched by Seyal) bind by session + generation.
 - **Stale/out-of-order** source sequence numbers are rejected per source; a fresh session id or a
   proven process exit re-anchors (lesson from the reference multiplexer's hook history).
 
 ## State authority (highest first)
-1. `process`: exit or suspension is final evidence.
+1. `process`: exit or suspension is final evidence of process lifecycle, not task success.
 2. `protocol`: ACP updates for an `acp`-driven run (turn start/end, permission request, cancel).
 3. `hook` with profile `authority = "lifecycle"`, qualified by fixtures.
 4. `screen`: profile rules, labelled `inferred`.
@@ -49,7 +49,7 @@ raised it (or a person) clears it. Every derived state carries `{source, since, 
 |---|---|---|---|---|---|---|
 | screen (always) | any TUI | inferred | screen extraction | no | answer keys | it *is* the TUI |
 | hooks | kinds with hook systems | authority per profile | turn-end field if sent | tool calls if hooked | no (screen) | yes |
-| acp driver | kinds that speak ACP | authoritative | exact | yes (`tool_call`, `plan_update`, `usage_update`, `subagent_update`) | structured, native popover | via profile `takeover` (resume in a pane) |
+| acp driver | kinds that speak ACP | authoritative | exact | when advertised/qualified (`tool_call`, `plan_update`, `usage_update`, `subagent_update`) | structured, native popover | via profile `takeover` (resume in a pane) |
 
 ## Monitoring (what a person sees)
 Projections over the event log, live and after the fact: run tree (root → children → subagents),
@@ -79,7 +79,7 @@ serial apply, publish), `agents/drivers/{pty,acp}.rs`, `agents/sources/{hooks,sc
 conversation, approvals), inbox; via actions only.
 
 ## Delivery order
-A1 crate → A3 pipeline + runs ∥ A2 profiles → A5 ACP driver → A4 orchestration → A6 Bob
+After #388 (narrow existing PTY correction) and Foundation acceptance: A1 domain boundary (physical crate extraction subject to #86 review) → A3 pipeline + runs ∥ remaining A2 profiles → A5 ACP driver → A4 orchestration → A6 Bob
 qualification (needs a real Bob install) → T-runs. Briefs in `docs/tasks/agents-*.md`.
 
 ## Not now (reasons)
@@ -89,3 +89,5 @@ qualification (needs a real Bob install) → T-runs. Briefs in `docs/tasks/agent
   not a file-write proxy. Revisit with a sandbox story.
 - Remote-host agents: drivers keep transport abstract (stdio over a local process or an SSH
   channel); qualification follows REMOTE work.
+
+Managed child runs and native subagents are distinct identities and authority domains (ADR-0007/0008); missing evidence remains unknown, not ready. Profile-driven workflows are an optional experiment over these same actions, not another runtime (see agent-orchestration.md).
