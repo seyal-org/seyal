@@ -66,7 +66,7 @@ pub(crate) const SECTIONS: &[(&str, &str, &str, u8)] = &[
     ("terminal", "Terminal", "Text, cursor and paste", 1),
     ("workspaces", "Workspaces", "How splits and new panes behave", 2),
     ("shortcuts", "Shortcuts", "Key bindings and sequences", 2),
-    ("agents", "Agents & integrations", "Agents, tools and the agent browser", 3),
+    ("agents", "Agents", "Agents, tools and the agent browser", 3),
     ("notifications", "Notifications", "Alerts, toasts and sounds", 3),
     ("privacy", "Privacy", "Recording and what leaves this machine", 4),
     ("advanced", "Advanced", "Limits, tuning and the configuration file", 4),

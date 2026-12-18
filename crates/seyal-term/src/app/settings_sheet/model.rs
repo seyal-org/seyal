@@ -4,6 +4,9 @@
 
 use serde_json::Value;
 
+/// The widest a row of segments may be before it becomes a popup.
+const SEGMENTED_MAX_W: f32 = 250.0;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum Ctl {
     Toggle,
@@ -74,6 +77,55 @@ pub(in crate::app) struct Setting {
 }
 
 impl Setting {
+    /// Picks the control the sheet draws: a two-way "on"/"off" choice is a switch like every
+    /// other boolean, and a choice of more than three options or of long labels is a compact
+    /// popup rather than a wide row of segments.
+    fn normalize(&mut self) {
+        if self.ctl != Ctl::Segmented {
+            return;
+        }
+        let word = |v: &Value| v.as_str().map(str::to_owned);
+        if self.options.len() == 2
+            && self
+                .options
+                .iter()
+                .any(|(v, _)| word(v).as_deref() == Some("on"))
+            && self
+                .options
+                .iter()
+                .any(|(v, _)| word(v).as_deref() == Some("off"))
+        {
+            self.ctl = Ctl::Toggle;
+            return;
+        }
+        let wide: f32 = self
+            .options
+            .iter()
+            .map(|(_, l)| super::measure::tw(l, 12.0) + 20.0)
+            .sum();
+        if self.options.len() > 3 || wide > SEGMENTED_MAX_W {
+            self.ctl = Ctl::Select;
+        }
+    }
+
+    /// A switch that is stored as the words "on" and "off".
+    pub(super) fn on_off_words(&self) -> bool {
+        self.ctl == Ctl::Toggle && !self.options.is_empty()
+    }
+
+    pub(super) fn is_on(&self) -> bool {
+        self.value == true || self.value == "on"
+    }
+
+    /// The value a switch writes when turned `on`.
+    pub(super) fn switch_value(&self, on: bool) -> Value {
+        if self.on_off_words() {
+            Value::String(if on { "on" } else { "off" }.to_owned())
+        } else {
+            Value::Bool(on)
+        }
+    }
+
     /// The key as written in the config file: `[section] name`.
     pub(super) fn file_name(&self) -> String {
         match self.key.split_once('.') {
@@ -420,8 +472,9 @@ impl Model {
                     "ui.pane_signals" => items.push(Item::Preview(Preview::Signals)),
                     "mux.cwd_inherit" => items.push(Item::Link {
                         title: "Where new agents split".to_owned(),
-                        help: "Panes per tab and the split scheme for new agents live under Agents & integrations."
-                            .to_owned(),
+                        help:
+                            "Panes per tab and the split scheme for new agents live under Agents."
+                                .to_owned(),
                         section: "agents".to_owned(),
                     }),
                     _ => {}
@@ -558,7 +611,7 @@ fn parse_setting(row: &Value) -> Option<Setting> {
             g["help"].as_str().unwrap_or("").to_owned(),
         )
     });
-    Some(Setting {
+    let mut setting = Setting {
         key: row["key"].as_str()?.to_owned(),
         value: row["value"].clone(),
         default: row["default"].clone(),
@@ -581,5 +634,7 @@ fn parse_setting(row: &Value) -> Option<Setting> {
         group,
         range: int_range,
         file_only: p["file_only"] == true,
-    })
+    };
+    setting.normalize();
+    Some(setting)
 }

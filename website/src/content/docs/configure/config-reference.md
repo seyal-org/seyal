@@ -177,7 +177,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 
 ### Limits
 
-These are sliders or dropdowns of preset sizes in the Settings window (on the Terminal, Workspaces, Notifications, Agents & integrations and Advanced pages). You can also set them in the config file. The settings that only suit a text file are listed in [Customize](/configure/customize/#what-only-the-config-file-can-do).
+These are sliders or dropdowns of preset sizes in the Settings window (on the Terminal, Workspaces, Notifications, Agents and Advanced pages). You can also set them in the config file. The settings that only suit a text file are listed in [Customize](/configure/customize/#what-only-the-config-file-can-do).
 
 | Key | Default | Use |
 | --- | --- | --- |

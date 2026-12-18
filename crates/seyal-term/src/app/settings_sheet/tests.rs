@@ -82,7 +82,7 @@ fn every_registry_setting_is_reachable_and_sections_come_from_core() {
             "Terminal",
             "Workspaces",
             "Shortcuts",
-            "Agents & integrations",
+            "Agents",
             "Notifications",
             "Privacy",
             "Advanced"
@@ -128,7 +128,15 @@ fn a_toggle_applies_immediately_shows_changed_and_resets_with_a_typed_action() {
     assert_eq!(value(&app, "term.cursor_blink"), false);
     assert!(sheet(&app).model.get("term.cursor_blink").unwrap().changed);
     reveal(&mut app, &Target::Toggle("term.cursor_blink".into()));
-    assert!(texts(&app).iter().any(|t| t.starts_with("Changed")));
+    // A changed row has no "Changed" line or Reset word in the rows (a dot marks it, and Reset
+    // shows on hover or focus), yet Reset stays reachable for the keyboard and a screen reader.
+    assert!(!texts(&app).iter().any(|t| t.starts_with("Changed")));
+    assert!(!texts(&app).iter().any(|t| t == "Reset"));
+    let hits = super::draw::build_with(sheet(&app), &app.settings_env(), None, true).hits;
+    assert!(
+        hits.iter()
+            .any(|h| h.target == Target::Reset("term.cursor_blink".into()))
+    );
     app.settings_activate(Target::Reset("term.cursor_blink".into()));
     assert_eq!(value(&app, "term.cursor_blink"), true);
     assert!(!sheet(&app).model.get("term.cursor_blink").unwrap().changed);
@@ -140,7 +148,7 @@ fn segmented_stepper_and_select_controls_write_valid_values() {
     goto(&mut app, "Interface");
     app.settings_activate(Target::Option("ui.pane_signals".into(), 2));
     assert_eq!(value(&app, "ui.pane_signals"), "full");
-    goto(&mut app, "Agents & integrations");
+    goto(&mut app, "Agents");
     app.settings_activate(Target::Step("agents.auto_tab_cap".into(), 1));
     assert_eq!(value(&app, "agents.auto_tab_cap"), 5);
     // The range ends are respected: no step leaves 0..=64.
@@ -307,19 +315,28 @@ fn status_colours_show_a_word_and_a_shape_not_only_a_colour() {
 }
 
 #[test]
-fn each_setting_says_honestly_where_it_is_saved_and_names_reveal_the_file_key() {
+fn the_page_footer_says_where_settings_are_saved_and_names_reveal_the_file_key() {
     let mut app = open();
-    // In a capture or test no config file is written, and the window says so.
-    app.settings_activate(Target::Names);
     goto(&mut app, "Terminal");
     reveal(&mut app, &Target::Toggle("term.cursor_blink".into()));
-    let all = texts(&app).join("\n");
-    assert!(all.contains("This session only"), "{all}");
+    // In a capture or test no config file is written, and the one footer line says so; no row
+    // repeats it.
+    let all = texts(&app);
+    assert!(
+        all.iter()
+            .any(|t| t.contains("not saving to a config file")),
+        "{all:?}"
+    );
+    assert!(
+        !all.iter()
+            .any(|t| t.contains("Saved in") || t.contains("This session only"))
+    );
+    assert!(!all.iter().any(|t| t.ends_with("more below")));
+    assert!(!all.iter().any(|t| t.contains("[term] cursor_blink")));
+    app.settings_activate(Target::Names);
     goto(&mut app, "Interface");
     reveal(&mut app, &Target::Option("ui.pane_signals".into(), 0));
     assert!(texts(&app).iter().any(|t| t.contains("[ui] pane_signals")));
-    assert!(texts(&app).iter().any(|t| t.contains("[ui] pane_signals")
-        && (t.contains("This session only") || t.contains("Saved in"))));
     app.settings_activate(Target::Names);
     assert!(!texts(&app).iter().any(|t| t.contains("[ui] pane_signals")));
 }
@@ -780,7 +797,7 @@ fn config_write_child() {
     app.setup_layout();
     app.open_settings(None);
     assert!(!app.snapshot_mode && app.saves_portable_preferences("settings.set"));
-    goto(&mut app, "Agents & integrations");
+    goto(&mut app, "Agents");
     app.settings_activate(Target::Option("ui.pane_signals".into(), 2));
     assert_eq!(value(&app, "ui.pane_signals"), "full");
 }
@@ -1926,7 +1943,7 @@ fn discovered_selects_render_with_the_machine_choices_and_keep_the_default() {
     for (page, key, none) in [
         ("General", "shell.program", "Login shell"),
         ("Notifications", "notify.sound_done", "None"),
-        ("Agents & integrations", "browser.executable", "Automatic"),
+        ("Agents", "browser.executable", "Automatic"),
     ] {
         goto(&mut app, page);
         let s = sheet(&app).model.get(key).unwrap().clone();
@@ -2052,7 +2069,7 @@ fn the_page_data_is_read_off_the_click_path_and_pages_say_loading_until_it_lands
     }
     goto(&mut app, "Shortcuts");
     assert!(texts(&app).iter().any(|t| t.contains("Loading shortcuts")));
-    goto(&mut app, "Agents & integrations");
+    goto(&mut app, "Agents");
     assert!(
         texts(&app)
             .iter()
@@ -2093,4 +2110,26 @@ fn the_navigator_starts_below_the_window_buttons() {
         .find(|h| h.target == Target::Section(0))
         .unwrap();
     assert!(first.rect[1] >= search.rect[1] + search.rect[3]);
+}
+
+#[test]
+fn booleans_are_switches_and_long_choices_are_popups() {
+    let app = open();
+    let ctl = |key: &str| sheet(&app).model.get(key).unwrap().ctl;
+    // An on/off choice stored as words is a switch like every other boolean.
+    assert_eq!(ctl("core.restore"), model::Ctl::Toggle);
+    assert_eq!(ctl("confirm.pane"), model::Ctl::Toggle);
+    // Three long options do not fit a row of segments.
+    assert_eq!(ctl("quit.behavior"), model::Ctl::Select);
+    // Two short options stay segmented.
+    assert_eq!(ctl("term.font_style"), model::Ctl::Segmented);
+    // Turning the word switch writes the word.
+    let mut app = open();
+    let before = value(&app, "core.restore");
+    app.settings_activate(Target::Toggle("core.restore".into()));
+    assert_ne!(value(&app, "core.restore"), before);
+    assert!(matches!(
+        value(&app, "core.restore").as_str(),
+        Some("on" | "off")
+    ));
 }
