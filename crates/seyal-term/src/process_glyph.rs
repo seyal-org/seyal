@@ -28,9 +28,32 @@ const HEX: [Stroke; 6] = [
 
 /// The glyph names the manifest can use.
 #[cfg(test)]
-pub(crate) const GLYPHS: [&str; 14] = [
-    "shell", "git", "build", "agent", "test", "logs", "folder", "bench", "node", "remote", "vm",
-    "bell", "alert", "command",
+pub(crate) const GLYPHS: [&str; 25] = [
+    "shell",
+    "git",
+    "build",
+    "agent",
+    "test",
+    "logs",
+    "folder",
+    "bench",
+    "node",
+    "remote",
+    "vm",
+    "bell",
+    "alert",
+    "command",
+    "python",
+    "go",
+    "ruby",
+    "java",
+    "k8s",
+    "editor",
+    "db",
+    "monitor",
+    "cloud",
+    "container",
+    "run",
 ];
 
 fn strokes(name: &str) -> Vec<Stroke> {
@@ -123,6 +146,79 @@ fn strokes(name: &str) -> Vec<Stroke> {
             Rect(2.5, 3.0, 11.0, 7.5, 1.6),
             Line(6.0, 13.0, 10.0, 13.0),
             Line(8.0, 10.5, 8.0, 13.0),
+        ],
+        "python" => vec![
+            Rect(3.0, 2.5, 7.0, 6.5, 2.2),
+            Rect(6.0, 7.0, 7.0, 6.5, 2.2),
+            Line(5.2, 5.0, 5.3, 5.0),
+            Line(10.7, 11.0, 10.8, 11.0),
+        ],
+        "go" => vec![
+            Line(2.5, 5.5, 6.0, 5.5),
+            Line(2.5, 10.5, 6.0, 10.5),
+            Line(4.5, 8.0, 12.5, 8.0),
+            Line(9.5, 4.8, 12.5, 8.0),
+            Line(12.5, 8.0, 9.5, 11.2),
+        ],
+        "ruby" => vec![
+            Line(5.0, 3.5, 11.0, 3.5),
+            Line(11.0, 3.5, 13.5, 6.5),
+            Line(13.5, 6.5, 8.0, 13.0),
+            Line(8.0, 13.0, 2.5, 6.5),
+            Line(2.5, 6.5, 5.0, 3.5),
+            Line(2.5, 6.5, 13.5, 6.5),
+        ],
+        "java" => vec![
+            Rect(3.0, 6.5, 7.5, 6.5, 1.8),
+            Ring(11.0, 9.2, 2.0),
+            Line(5.2, 2.5, 5.2, 4.5),
+            Line(8.2, 2.5, 8.2, 4.5),
+        ],
+        "k8s" => vec![
+            Ring(8.0, 8.0, 5.0),
+            Ring(8.0, 8.0, 1.2),
+            Line(8.0, 3.0, 8.0, 6.6),
+            Line(8.0, 9.4, 8.0, 13.0),
+            Line(3.0, 8.0, 6.6, 8.0),
+            Line(9.4, 8.0, 13.0, 8.0),
+        ],
+        "editor" => vec![
+            Line(3.5, 12.5, 4.5, 9.5),
+            Line(4.5, 9.5, 10.5, 3.5),
+            Line(10.5, 3.5, 12.5, 5.5),
+            Line(12.5, 5.5, 6.5, 11.5),
+            Line(6.5, 11.5, 3.5, 12.5),
+        ],
+        "db" => vec![
+            Rect(3.5, 2.5, 9.0, 3.4, 1.7),
+            Rect(3.5, 6.3, 9.0, 3.4, 1.7),
+            Rect(3.5, 10.1, 9.0, 3.4, 1.7),
+        ],
+        "monitor" => vec![
+            Line(2.5, 8.5, 5.0, 8.5),
+            Line(5.0, 8.5, 6.5, 4.0),
+            Line(6.5, 4.0, 9.0, 12.5),
+            Line(9.0, 12.5, 10.5, 8.5),
+            Line(10.5, 8.5, 13.5, 8.5),
+        ],
+        "cloud" => vec![
+            Ring(6.2, 7.0, 2.8),
+            Ring(10.0, 8.0, 2.4),
+            Line(4.5, 12.5, 11.5, 12.5),
+            Line(3.4, 9.0, 3.4, 11.4),
+            Line(12.6, 10.0, 12.6, 11.4),
+        ],
+        "container" => vec![
+            Rect(2.5, 7.5, 3.0, 3.0, 0.6),
+            Rect(6.5, 7.5, 3.0, 3.0, 0.6),
+            Rect(10.5, 7.5, 3.0, 3.0, 0.6),
+            Rect(6.5, 3.5, 3.0, 3.0, 0.6),
+            Line(2.5, 12.8, 13.5, 12.8),
+        ],
+        "run" => vec![
+            Line(5.0, 3.5, 12.5, 8.0),
+            Line(12.5, 8.0, 5.0, 12.5),
+            Line(5.0, 12.5, 5.0, 3.5),
         ],
         // The shell prompt, also the stand-in for any unknown name.
         _ => vec![

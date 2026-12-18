@@ -186,6 +186,8 @@ mod snapshot_cli;
 mod tabstrip;
 #[path = "text_safe.rs"]
 mod text_safe;
+#[path = "tile_context.rs"]
+mod tile_context;
 #[path = "tokens.rs"]
 mod tokens;
 #[cfg(test)]
@@ -357,6 +359,8 @@ enum UserEvent {
     /// The changes of a repository, read off the UI thread.
     PanelChanges(String, Value),
     PanelState(Value),
+    /// A folder's project marker was looked up off the UI thread (`None`: no marker).
+    TileContext(String, Option<String>),
     Health(Option<Value>),
     /// The service was stopped on purpose; there is nothing left to show.
     ServiceStopped,
@@ -381,6 +385,8 @@ impl From<accesskit_winit::Event> for UserEvent {
     }
 }
 struct App {
+    /// What each folder holds, for the tile of a shell at its prompt.
+    tile_context: tile_context::Cache,
     proxy: Option<EventLoopProxy<UserEvent>>,
     event_worker_running: Arc<AtomicBool>,
     window: Option<Arc<Window>>,
@@ -685,6 +691,7 @@ impl App {
             .as_ref()
             .and_then(|_| Dispatch::start(rt.clone(), "terminal-sizing"));
         Self {
+            tile_context: Default::default(),
             proxy,
             input_dispatch,
             tab_dispatch: None,

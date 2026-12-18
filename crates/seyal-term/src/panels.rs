@@ -125,6 +125,20 @@ pub(super) struct AgentChip {
     pub message: Option<String>,
 }
 
+/// A foreground command line, kept out of every `Debug` print.
+#[derive(Clone, Default, PartialEq)]
+pub(super) struct Argv(pub Vec<String>);
+
+impl std::fmt::Debug for Argv {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Argv({} words)", self.0.len())
+    }
+}
+
+/// Most words and characters per word taken from a foreground command line.
+const ARGV_WORDS: usize = 8;
+const ARGV_WORD_CHARS: usize = 64;
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PaneRow {
     pub pane: String,
@@ -138,6 +152,12 @@ pub(super) struct PaneRow {
     pub focused: bool,
     pub agent: Option<AgentChip>,
     pub process: Option<String>,
+    /// The first words of the foreground command line, only to see what a launcher runs. Core
+    /// bounds and masks them; they are never drawn, spoken or logged.
+    pub argv: Argv,
+    /// What the tile stands for (a program name, or `:glyph` for the folder a shell is in), set
+    /// by `App::retile` when rows arrive; `process` when unset.
+    pub tile: Option<String>,
     pub status: Option<Status>,
     pub status_source: Option<String>,
     /// Why the agent waits, when Core said (approval, input or background work).
@@ -235,6 +255,16 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 folder,
                 agent,
                 process: opt(&row["process"], 128),
+                argv: Argv(
+                    row["process_argv"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|word| opt(word, ARGV_WORD_CHARS))
+                        .take(ARGV_WORDS)
+                        .collect(),
+                ),
+                tile: None,
                 status: {
                     // The count of tasks comes from the agent's wait, not the status word.
                     let count = wait
@@ -769,7 +799,7 @@ pub(super) struct PanelsState {
     pub rows: Vec<PaneRow>,
     pane_indices: std::collections::HashMap<String, usize>,
     tab_statuses: std::collections::HashMap<String, Status>,
-    /// The foreground program of each tab's focused pane, for the tab tiles.
+    /// The tile token of each tab's focused pane, for the tab tiles.
     tab_processes: std::collections::HashMap<String, String>,
     /// Workspace names by id, for naming where an agent runs.
     pub workspace_names: std::collections::HashMap<String, String>,
@@ -856,10 +886,10 @@ impl PanelsState {
         self.tab_processes.clear();
         for (index, row) in rows.iter().enumerate() {
             self.pane_indices.insert(row.pane.clone(), index);
-            if let Some(process) = &row.process
+            if let Some(tile) = row.tile.as_ref().or(row.process.as_ref())
                 && (row.focused || !self.tab_processes.contains_key(&row.tab))
             {
-                self.tab_processes.insert(row.tab.clone(), process.clone());
+                self.tab_processes.insert(row.tab.clone(), tile.clone());
             }
             if let Some(status) = row.agent_status() {
                 let current = self.tab_statuses.entry(row.tab.clone()).or_insert(status);
@@ -881,7 +911,7 @@ impl PanelsState {
         self.tab_statuses.get(tab).copied()
     }
 
-    pub(super) fn tab_process(&self, tab: &str) -> Option<&str> {
+    pub(super) fn tab_tile(&self, tab: &str) -> Option<&str> {
         self.tab_processes.get(tab).map(String::as_str)
     }
 

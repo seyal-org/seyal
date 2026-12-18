@@ -423,6 +423,8 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
             focused: i == 0,
             agent: None,
             process: None,
+            argv: Default::default(),
+            tile: None,
             status: None,
             status_source: None,
             wait: None,
@@ -513,7 +515,7 @@ fn tab_rows_project_folder_process_and_verified_status() {
     assert_eq!(tab.directory.as_deref(), Some("/projects/app"));
     assert_eq!(tab.process.as_deref(), Some("claude"));
     assert_eq!(tab.status, Some(Status::AwaitingInput));
-    assert_eq!(state.tab_process("t3"), Some("claude"));
+    assert_eq!(state.tab_tile("t3"), Some("claude"));
     assert_eq!(state.activity.agents[0].title, "Assistant");
     assert_eq!(
         state.activity.agents[0].message.as_deref(),
@@ -537,6 +539,7 @@ fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
         persistent_disclosure: false,
         directory: Some("~/api".into()),
         process: process.map(str::to_owned),
+        tile: None,
     };
     let state = PanelsState::new();
     let text_of = |tab: &navigator::TabRow| {
@@ -588,6 +591,7 @@ fn the_tab_subtitle_is_the_tilde_path_elided_from_the_start_then_the_program() {
         persistent_disclosure: false,
         directory: Some("~/code/a/very/deep/path/seyal".into()),
         process: Some("/usr/bin/cargo".into()),
+        tile: None,
     };
     assert_eq!(
         draw::tab_subtitle(&tab, &appearance).as_deref(),
@@ -650,6 +654,7 @@ fn only_a_tab_with_several_panes_has_a_disclosure_chevron() {
         persistent_disclosure: false,
         directory: None,
         process: None,
+        tile: None,
     };
     assert_eq!(chevron_dots(&tab(1), vec![]), 0, "one pane: no chevron");
     assert!(chevron_dots(&tab(2), vec![]) > 0, "two panes: a chevron");
@@ -1005,4 +1010,63 @@ fn the_pane_header_the_tab_row_and_the_rail_card_agree_on_one_state() {
             "{word}: and so does its dot"
         );
     }
+}
+
+#[test]
+fn a_tab_row_shows_the_resolved_tile_and_never_a_command_line() {
+    use crate::app::appearance::Appearance;
+    let colors = Appearance::default().colors(false, false);
+    let appearance = Appearance::default();
+    // Core named the program (`uv`); argv, with a token in it, never gets as far as a row.
+    let tab = |tile: Option<&str>| navigator::TabRow {
+        id: "t".into(),
+        workspace: "w".into(),
+        title: "work".into(),
+        active: false,
+        expanded: false,
+        pane_count: 1,
+        status: None,
+        persistent_disclosure: false,
+        directory: Some("~/work".into()),
+        process: Some("uv".into()),
+        tile: tile.map(str::to_owned),
+    };
+    let draw_with = |tab: &navigator::TabRow| {
+        let mut scene = UiScene::default();
+        draw::draw_tab_row(
+            &mut scene,
+            [0.0, 0.0, 260.0, 44.0],
+            tab,
+            false,
+            &PanelsState::new(),
+            [0.0, 0.0],
+            colors,
+            &appearance,
+        );
+        scene
+    };
+    let scene = draw_with(&tab(Some("pytest")));
+    let text = scene
+        .texts()
+        .iter()
+        .map(|t| t.text.as_str())
+        .collect::<Vec<_>>()
+        .join("|");
+    assert!(
+        text.contains("~/work \u{b7} uv"),
+        "the subtitle is the process: {text}"
+    );
+    for secret in ["hunter2", "--token", "pytest"] {
+        assert!(!text.contains(secret), "{secret} in {text}");
+    }
+    // The tile is the resolved program's (pytest: test), not the launcher's (uv: python).
+    let fills = |tab: &navigator::TabRow| -> Vec<_> {
+        draw_with(tab).shapes().iter().map(|s| s.fill).collect()
+    };
+    assert_ne!(fills(&tab(Some("pytest"))), fills(&tab(None)));
+    assert_eq!(
+        fills(&tab(Some("uv"))),
+        fills(&tab(None)),
+        "no tile: the process draws"
+    );
 }

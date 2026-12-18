@@ -19,6 +19,8 @@ pub(in crate::app) struct TabRow {
     pub directory: Option<String>,
     /// The foreground program of the tab's focused pane.
     pub process: Option<String>,
+    /// What the tile stands for when that is not `process` (see `PaneRow::tile`).
+    pub tile: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,6 +51,7 @@ pub(in crate::app) struct TerminalRow {
     pub cwd: Option<String>,
     pub has_custom_title: bool,
     pub process: Option<String>,
+    pub tile: Option<String>,
     pub status: Option<Status>,
 }
 
@@ -168,6 +171,7 @@ pub(in crate::app) fn navigator_rows(
             persistent_disclosure,
             directory: lead.and_then(directory).map(tabstrip::tilde_path),
             process: lead.and_then(|id| live.get(id)?.process.clone()),
+            tile: lead.and_then(|id| live.get(id)?.tile.clone()),
         }));
         if !tab_expanded {
             continue;
@@ -192,6 +196,7 @@ pub(in crate::app) fn navigator_rows(
                 cwd: cwd.map(str::to_owned),
                 has_custom_title,
                 process: live.and_then(|row| row.process.clone()),
+                tile: live.and_then(|row| row.tile.clone()),
                 status: live.and_then(PaneRow::agent_status),
             }));
         }

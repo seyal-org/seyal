@@ -15,6 +15,9 @@ impl App {
                 .as_str()
                 .unwrap_or(""),
         );
+        // New markers or launchers can change every answer.
+        self.tile_context = Default::default();
+        self.retile_panels();
         self.read_panel_settings();
         let animations = self.call("settings.get", json!({"key":"term.animations"}))["value"]
             .as_bool()

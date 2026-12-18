@@ -149,6 +149,8 @@ pub(super) struct Appearance {
     pub show_cwd: bool,
     pub show_process: bool,
     pub show_process_icon: bool,
+    /// A shell at its prompt takes the tile of its folder's project.
+    pub process_icons_context: bool,
     pub show_status: bool,
     pub signals: PaneSignals,
 }
@@ -168,6 +170,7 @@ impl Default for Appearance {
             show_cwd: true,
             show_process: true,
             show_process_icon: true,
+            process_icons_context: true,
             show_status: true,
             signals: PaneSignals::Quiet,
         }
@@ -243,6 +246,10 @@ impl Appearance {
             show_cwd: enabled("ui.show_pane_cwd", defaults.show_cwd),
             show_process: enabled("ui.show_process", defaults.show_process),
             show_process_icon: enabled("ui.show_process_icon", defaults.show_process_icon),
+            process_icons_context: enabled(
+                "ui.process_icons_context",
+                defaults.process_icons_context,
+            ),
             show_status: enabled("ui.show_pane_status", defaults.show_status),
             signals: match text("ui.pane_signals") {
                 Some("classic") => PaneSignals::Classic,

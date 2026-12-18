@@ -186,6 +186,7 @@ impl App {
             underlay.set_pane_transform(motion);
             let metadata = self.panels.pane_metadata(&view.pane);
             let process = metadata.and_then(|row| row.process.as_deref());
+            let tile = metadata.and_then(|row| row.tile.as_deref());
             let status = metadata.and_then(panels::PaneRow::agent_status);
             let edge_status = status.filter(|_| self.appearance.show_status);
             chrome::card(
@@ -237,6 +238,7 @@ impl App {
                     title,
                     cwd: cwd.as_deref(),
                     process,
+                    tile,
                     status,
                 },
                 colors,

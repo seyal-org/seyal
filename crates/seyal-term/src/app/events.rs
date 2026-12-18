@@ -461,6 +461,11 @@ impl ApplicationHandler<UserEvent> for App {
                     self.force_dirty = true;
                 }
             }
+            UserEvent::TileContext(cwd, glyph) => {
+                self.tile_context.store(cwd, glyph);
+                self.retile_panels();
+                self.sync();
+            }
             UserEvent::PanelState(state) => {
                 self.panel_state_finished(state);
                 self.sync();

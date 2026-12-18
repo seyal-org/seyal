@@ -620,7 +620,7 @@ impl Toolbar {
                 [x + 8.0, y + (h - tile) * 0.5],
                 tile,
                 tab_id
-                    .and_then(|id| app.panels.tab_process(id))
+                    .and_then(|id| app.panels.tab_tile(id))
                     .filter(|_| app.appearance.show_process_icon),
                 status,
                 surface,
@@ -850,6 +850,8 @@ pub(super) struct HeaderText<'a> {
     pub title: &'a str,
     pub cwd: Option<&'a str>,
     pub process: Option<&'a str>,
+    /// What the tile stands for when that is not `process` (see `PaneRow::tile`).
+    pub tile: Option<&'a str>,
     pub status: Option<Status>,
 }
 
@@ -925,6 +927,7 @@ pub(super) fn header(
         title,
         cwd,
         process,
+        tile,
         status,
     } = text;
     let [x, y, w, h] = bounds;
@@ -1006,7 +1009,7 @@ pub(super) fn header(
             scene,
             [tile_x, mid - HEADER_TILE * 0.5],
             HEADER_TILE,
-            process.filter(|_| appearance.show_process_icon),
+            tile.or(process).filter(|_| appearance.show_process_icon),
             None,
             colors.canvas,
             colors,

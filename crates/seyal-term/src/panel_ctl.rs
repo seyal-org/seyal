@@ -303,7 +303,8 @@ impl App {
     fn apply_panel_state(&mut self, state: Value) {
         let before = self.panel_plan();
         if state["rows"].is_array() {
-            let rows = pane_rows(&state);
+            let mut rows = pane_rows(&state);
+            self.retile(&mut rows);
             let activity = parse_activity(&state);
             if activity != self.panels.activity {
                 self.panels.activity = activity;
@@ -359,6 +360,82 @@ impl App {
         }
         self.panels_resized(before);
         self.clamp_panel_scroll();
+    }
+
+    /// Sets what each row's tile stands for: the program a launcher runs, or for a shell at its
+    /// prompt the project its folder is in (`ui.process_icons_context`). A folder not looked up
+    /// yet keeps the shell tile until its worker answers; nothing here waits on the disk.
+    /// Returns whether a tile changed.
+    pub(super) fn retile(&mut self, rows: &mut [super::panels::PaneRow]) -> bool {
+        let manifest = super::process_manifest::installed();
+        let context = self.appearance.process_icons_context;
+        let mut changed = false;
+        for row in rows {
+            let tile = row.process.as_deref().map(|process| {
+                let program = super::process_tile::program_name(process);
+                let program = manifest.resolve_launcher(&program, &row.argv.0);
+                let cwd = row.cwd.as_deref().filter(|cwd| cwd.starts_with('/'));
+                match cwd {
+                    Some(cwd) if context && manifest.is_shell(&program) => {
+                        self.folder_tile(cwd, &manifest).unwrap_or(program)
+                    }
+                    _ => program,
+                }
+            });
+            if row.tile != tile {
+                row.tile = tile;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// The `:glyph` token of the project `cwd` is in, from the cache; a lookup is started when the
+    /// answer is missing or stale.
+    fn folder_tile(
+        &mut self,
+        cwd: &str,
+        manifest: &super::process_manifest::Manifest,
+    ) -> Option<String> {
+        let token = |glyph: &str| format!("{}{glyph}", super::process_manifest::GLYPH_TOKEN);
+        let (known, lookup) = self.tile_context.get(cwd);
+        let answer = known.cloned().flatten().map(|glyph| token(&glyph));
+        if !lookup {
+            return answer;
+        }
+        let markers = manifest.markers().to_vec();
+        let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+        let key = cwd.to_owned();
+        let search = move || {
+            super::tile_context::find(std::path::Path::new(&key), home.as_deref(), &markers)
+        };
+        let Some(proxy) = self.proxy.clone() else {
+            // No event loop (a headless run): ask here; the lookup reads a few folders.
+            let glyph = search();
+            let fresh = glyph.as_deref().map(token);
+            self.tile_context.store(cwd.to_owned(), glyph);
+            return fresh;
+        };
+        let key = cwd.to_owned();
+        let spawned = std::thread::Builder::new()
+            .name("seyal-tile-context".into())
+            .spawn(move || {
+                let _ = proxy.send_event(UserEvent::TileContext(key, search()));
+            });
+        if spawned.is_err() {
+            self.tile_context.abandon(cwd);
+        }
+        answer
+    }
+
+    /// Tiles again after a lookup or a setting changed.
+    pub(super) fn retile_panels(&mut self) {
+        let mut rows = self.panels.rows.clone();
+        if self.retile(&mut rows) {
+            self.panels.replace_pane_rows(rows);
+            self.refresh_navigator();
+            self.force_dirty = true;
+        }
     }
 
     /// Projects the current layout using the pane metadata already available to the window.

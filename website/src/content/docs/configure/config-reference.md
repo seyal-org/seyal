@@ -67,7 +67,8 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.show_pane_cwd` | `true` | Show the working directory in pane details. |
 | `ui.show_process` | `true` | Show the name of the program running in a pane. |
 | `ui.show_process_icon` | `true` | Show a coloured tile with a glyph for the program on sidebar rows, the rail and pane headers. **Not in release 2026.12.16**: the default is on here and off in the release. |
-| `ui.process_icons` | `""` | Extra process-icon entries separated by semicolons: a glyph (`shell git build agent test logs folder bench node remote vm`), a `#RRGGBB` colour and program names, for example `git #ef6a3a jj; test #2fa36b mytests`. Yours come before the shipped list; a program in no entry gets the shell glyph. |
+| `ui.process_icons_context` | `true` | A shell at its prompt takes the tile of the project it is in (Rust, Node, Python, Go, Ruby, Java, container, cloud or git), found from marker files in its folder or the ones above it. The subtitle stays the folder and the program. |
+| `ui.process_icons` | `""` | Extra process-icon entries separated by semicolons: a glyph (`shell git build agent test logs folder bench node remote vm python go ruby java k8s editor db monitor cloud container run`), a `#RRGGBB` colour and program names, for example `git #ef6a3a jj; test #2fa36b mytests`. `@marker FILE glyph` lines choose a shell's tile from files in its folder and `@launcher NAME [WORD...]` lines name programs that run another, such as `uv run`. Yours come before the shipped list; a program in no entry gets a run glyph in a hue taken from its name. |
 | `ui.show_pane_status` | `true` | Show verified agent status in pane headers. |
 | `ui.pane_padding` | `18` | Space between a pane's side edges and its text. The bottom keeps 4 less. |
 | `ui.pane_gap` | `10` | Space between split panes. |

@@ -21,10 +21,8 @@ window side; both have tests).
   agent state, a chip with the state in words. The active tab is the raised lens. A tab with more than
   one pane shows a disclosure chevron and its panes nested below it as small rows, the focused pane
   carrying the lens (`ui.sidebar_mode = panes`; `tabs` lists only tabs); a tab with one pane has no
-  chevron and no rows. The tile is a rounded glossy square with a white glyph (git, folder, build, test,
-  logs, bench, agent, node, remote, vm, or the shell prompt). Which glyph and colour stand for which
-  program is data: `crates/seyal-term/src/process_icons.txt`, extended by `ui.process_icons`. Shells and
-  programs no entry names get the shell prompt on a neutral tile, and `ui.show_process_icon = false`
+  chevron and no rows. The tile is a rounded glossy square with a white glyph that says what the tab does: git, folder, build, test, logs, bench, agent, node, python, go, ruby, java, k8s, editor, db, monitor, cloud, container, remote, vm or the shell prompt. Which glyph and colour stand for which
+  program is data: `crates/seyal-term/src/process_icons.txt`, extended by `ui.process_icons`. A shell at its prompt takes the tile of its project, found from marker files in its folder or the ones above it (`@marker` lines; `ui.process_icons_context`), and a launcher such as `uv run pytest` or `sudo vim` takes the tile of the program it runs (`@launcher` lines). A program no entry names gets a run glyph in a hue taken from its name. The subtitle stays the folder and the program Core reports (`~/path · zsh`). `ui.show_process_icon = false`
   makes every tile neutral. The status dot sits on the tile's corner.
   Click a tab row to select it and, if it has several panes, open them; click the selected tab again to
   fold them. The chevron toggles the panes without changing the selection. Click a pane row to focus that pane. With

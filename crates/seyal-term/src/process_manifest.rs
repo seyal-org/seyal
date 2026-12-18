@@ -9,8 +9,34 @@ use std::sync::{Arc, OnceLock, RwLock};
 const DEFAULT: &str = include_str!("process_icons.txt");
 /// The tile colour of a program in no entry.
 pub(crate) const NEUTRAL: UiColor = [0x7b, 0x7d, 0x89, 255];
-/// What an unknown program or an unknown glyph name draws.
+/// What an unknown glyph name draws (and a program with no known name: the neutral tile).
 pub(crate) const FALLBACK_GLYPH: &str = "shell";
+/// What a program in no entry draws, on a hue taken from its name.
+pub(crate) const UNKNOWN_GLYPH: &str = "run";
+/// Hues for programs in no entry, picked by a stable hash of the name: mid-weight so the white
+/// glyph reads on light and dark surfaces alike, and spread so neighbours differ.
+const UNKNOWN_HUES: [UiColor; 8] = [
+    [0x6c, 0x7a, 0xe0, 255],
+    [0xc0, 0x68, 0x9b, 255],
+    [0x3f, 0x9f, 0xa8, 255],
+    [0xb9, 0x8a, 0x3e, 255],
+    [0x7f, 0x9b, 0x3f, 255],
+    [0x9a, 0x6f, 0xd0, 255],
+    [0xd0, 0x70, 0x5a, 255],
+    [0x4d, 0x8f, 0xd0, 255],
+];
+/// A tile token that starts with this names a glyph, not a program: the tile of a folder.
+pub(crate) const GLYPH_TOKEN: char = ':';
+/// How many launchers a command may be wrapped in (`sudo uv run pytest`).
+const MAX_LAUNCH_DEPTH: usize = 4;
+
+/// The hue for a program in no entry: FNV-1a of the name picks from `UNKNOWN_HUES`.
+pub(crate) fn hashed_hue(program: &str) -> UiColor {
+    let hash = program.bytes().fold(0x811c_9dc5_u32, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+    });
+    UNKNOWN_HUES[hash as usize % UNKNOWN_HUES.len()]
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Entry {
@@ -24,6 +50,11 @@ pub(crate) struct Manifest {
     entries: Vec<Entry>,
     /// `@kind glyph colour` lines: the tile of a kind that is not a program (first match wins).
     kinds: Vec<(String, Icon)>,
+    /// `@marker FILE glyph` lines, in priority order.
+    markers: Vec<(String, String)>,
+    /// `@launcher NAME [WORD...]` lines: a program and the words that follow it before the
+    /// program it runs.
+    launchers: Vec<(String, Vec<String>)>,
 }
 
 /// The glyph and colour for a program.
@@ -31,6 +62,14 @@ pub(crate) struct Manifest {
 pub(crate) struct Icon {
     pub glyph: String,
     pub color: UiColor,
+}
+
+impl Icon {
+    /// The same glyph on the neutral tile.
+    fn neutral(mut self) -> Self {
+        self.color = NEUTRAL;
+        self
+    }
 }
 
 fn hex(text: &str) -> Option<UiColor> {
@@ -56,9 +95,29 @@ impl Manifest {
             .filter_map(|line| {
                 let mut words = line.strip_prefix('@')?.split_whitespace();
                 let kind = words.next()?.to_lowercase();
+                if matches!(kind.as_str(), "marker" | "launcher") {
+                    return None;
+                }
                 let glyph = words.next()?.to_lowercase();
                 let color = hex(words.next()?)?;
                 Some((kind, Icon { glyph, color }))
+            })
+            .collect();
+        let markers = lines
+            .iter()
+            .filter_map(|line| {
+                let mut words = line.strip_prefix("@marker")?.split_whitespace();
+                let file = words.next()?.to_owned();
+                let glyph = words.next()?.to_lowercase();
+                Some((file, glyph))
+            })
+            .collect();
+        let launchers = lines
+            .iter()
+            .filter_map(|line| {
+                let mut words = line.strip_prefix("@launcher")?.split_whitespace();
+                let name = words.next()?.to_lowercase();
+                Some((name, words.map(str::to_lowercase).collect()))
             })
             .collect();
         let entries = lines
@@ -76,7 +135,12 @@ impl Manifest {
                 })
             })
             .collect();
-        Self { entries, kinds }
+        Self {
+            entries,
+            kinds,
+            markers,
+            launchers,
+        }
     }
 
     /// The shipped manifest followed by nothing; user entries are put in front by `with_user`.
@@ -90,6 +154,8 @@ impl Manifest {
         let shipped = Self::shipped();
         manifest.entries.extend(shipped.entries);
         manifest.kinds.extend(shipped.kinds);
+        manifest.markers.extend(shipped.markers);
+        manifest.launchers.extend(shipped.launchers);
         manifest
     }
 
@@ -102,6 +168,75 @@ impl Manifest {
                 glyph: entry.glyph.clone(),
                 color: entry.color,
             })
+    }
+
+    /// The tile of a glyph by name, in the hue of the first entry that names it.
+    pub(crate) fn glyph_icon(&self, glyph: &str) -> Icon {
+        let color = self
+            .entries
+            .iter()
+            .find(|entry| entry.glyph == glyph)
+            .map_or(NEUTRAL, |entry| entry.color);
+        Icon {
+            glyph: glyph.to_owned(),
+            color,
+        }
+    }
+
+    /// Whether `program` stands for a shell: the glyph the shipped list gives shells.
+    pub(crate) fn is_shell(&self, program: &str) -> bool {
+        self.lookup(program)
+            .is_some_and(|icon| icon.glyph == FALLBACK_GLYPH)
+    }
+
+    /// The `@marker` lines: file name (or `*.ext`) and the glyph it gives.
+    pub(crate) fn markers(&self) -> &[(String, String)] {
+        &self.markers
+    }
+
+    /// The program that `program` (a launcher such as `uv run` or `sudo`) runs, read from its
+    /// command-line words `argv` (untrusted; only the resolved name leaves this function). A
+    /// program that is not a launcher, or whose `argv` does not start with it, resolves to
+    /// itself.
+    pub(crate) fn resolve_launcher(&self, program: &str, argv: &[String]) -> String {
+        let mut current = program.to_owned();
+        if argv
+            .first()
+            .is_none_or(|first| super::process_tile::program_name(first) != current)
+        {
+            return current;
+        }
+        let words: Vec<&str> = argv[1..]
+            .iter()
+            .map(String::as_str)
+            .filter(|word| !skipped(word))
+            .collect();
+        let mut rest = words.as_slice();
+        for _ in 0..MAX_LAUNCH_DEPTH {
+            let Some(skip) = self
+                .launchers
+                .iter()
+                .filter(|(name, _)| *name == current)
+                .map(|(_, sub)| sub)
+                .find(|sub| {
+                    rest.len() > sub.len()
+                        && sub
+                            .iter()
+                            .zip(rest)
+                            .all(|(want, got)| want.eq_ignore_ascii_case(got))
+                })
+                .map(Vec::len)
+            else {
+                break;
+            };
+            let next = super::process_tile::program_name(rest[skip]);
+            if next.is_empty() {
+                break;
+            }
+            rest = &rest[skip + 1..];
+            current = next;
+        }
+        current
     }
 
     /// The tile of a non-program kind (`notice`, `problem`, `action`, `host`, `file-m`, ...).
@@ -118,6 +253,18 @@ impl Manifest {
     }
 }
 
+/// An option, a `VAR=value` assignment, a bare number or a word that cannot be a program name
+/// (such as the `***` that masks a secret) between a launcher and its command.
+fn skipped(word: &str) -> bool {
+    let plausible = word
+        .chars()
+        .all(|c| c.is_alphanumeric() || matches!(c, '.' | '_' | '+' | '-' | '/' | '~' | '@'));
+    word.starts_with('-')
+        || word.contains('=')
+        || !plausible
+        || (!word.is_empty() && word.chars().all(|c| c.is_ascii_digit() || c == '.'))
+}
+
 fn current() -> &'static RwLock<Arc<Manifest>> {
     static CURRENT: OnceLock<RwLock<Arc<Manifest>>> = OnceLock::new();
     CURRENT.get_or_init(|| RwLock::new(Arc::new(Manifest::shipped())))
@@ -131,12 +278,25 @@ pub(crate) fn install(user: &str) {
     }
 }
 
-/// The icon for a bare program name: its entry, else the neutral shell tile.
+/// The installed manifest.
+pub(crate) fn installed() -> Arc<Manifest> {
+    current().read().map(|m| Arc::clone(&m)).unwrap_or_default()
+}
+
+/// The icon for a tile token: a bare program name (its entry; a program in no entry gets the run
+/// glyph on a hue from its name; no name the neutral shell tile) or `:glyph`, the tile of a
+/// folder.
 pub(crate) fn icon_for(program: &str) -> Icon {
-    let manifest = current().read().map(|m| Arc::clone(&m)).unwrap_or_default();
-    manifest.lookup(program).unwrap_or(Icon {
-        glyph: FALLBACK_GLYPH.to_owned(),
-        color: NEUTRAL,
+    let manifest = installed();
+    if let Some(glyph) = program.strip_prefix(GLYPH_TOKEN) {
+        return manifest.glyph_icon(glyph);
+    }
+    if program.is_empty() {
+        return manifest.glyph_icon(FALLBACK_GLYPH).neutral();
+    }
+    manifest.lookup(program).unwrap_or_else(|| Icon {
+        glyph: UNKNOWN_GLYPH.to_owned(),
+        color: hashed_hue(program),
     })
 }
 
@@ -217,5 +377,141 @@ mod tests {
             ("alert", [0x11, 0x22, 0x33, 255])
         );
         assert_eq!(user.kind("host").unwrap().glyph, "remote");
+    }
+
+    fn argv(words: &str) -> Vec<String> {
+        words.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn the_shipped_manifest_covers_the_language_and_tool_kinds() {
+        let manifest = Manifest::shipped();
+        for (program, glyph) in [
+            ("python3", "python"),
+            ("uv", "python"),
+            ("go", "go"),
+            ("rails", "ruby"),
+            ("gradle", "java"),
+            ("k9s", "k8s"),
+            ("nvim", "editor"),
+            ("psql", "db"),
+            ("htop", "monitor"),
+            ("terraform", "cloud"),
+            ("docker", "container"),
+        ] {
+            assert_eq!(manifest.lookup(program).unwrap().glyph, glyph, "{program}");
+        }
+        for glyph in crate::app::process_glyph::GLYPHS {
+            if !matches!(glyph, "run" | "bell" | "alert" | "command") {
+                assert_ne!(
+                    manifest.glyph_icon(glyph).color,
+                    NEUTRAL,
+                    "{glyph} has a hue"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn marker_and_launcher_lines_parse_and_users_come_first() {
+        let shipped = Manifest::shipped();
+        assert_eq!(
+            shipped.markers()[0],
+            ("Cargo.toml".to_owned(), "build".to_owned())
+        );
+        assert!(
+            shipped
+                .markers()
+                .iter()
+                .any(|(f, g)| f == "*.tf" && g == "cloud")
+        );
+        assert_eq!(shipped.markers().last().unwrap().0, ".git");
+        assert!(shipped.kind("marker").is_none() && shipped.kind("launcher").is_none());
+        let user = Manifest::with_user("@marker Makefile build; @launcher doas; @marker broken");
+        assert_eq!(
+            user.markers()[0],
+            ("Makefile".to_owned(), "build".to_owned())
+        );
+        assert_eq!(
+            user.markers()[1].0,
+            "Cargo.toml",
+            "a marker with no glyph is dropped"
+        );
+        assert_eq!(user.resolve_launcher("doas", &argv("doas vim x")), "vim");
+    }
+
+    #[test]
+    fn launchers_resolve_to_the_program_they_run() {
+        let manifest = Manifest::shipped();
+        let resolve = |program: &str, words: &str| manifest.resolve_launcher(program, &argv(words));
+        assert_eq!(resolve("uv", "uv run pytest -x tests"), "pytest");
+        assert_eq!(resolve("uv", "uv run --quiet pytest"), "pytest");
+        assert_eq!(resolve("uv", "uv pip install x"), "uv", "pip is not `run`");
+        assert_eq!(resolve("uv", "uv run"), "uv", "nothing to run yet");
+        assert_eq!(resolve("npx", "npx vitest"), "vitest");
+        assert_eq!(resolve("pnpm", "pnpm dlx vitest"), "vitest");
+        assert_eq!(resolve("pnpm", "pnpm install"), "pnpm");
+        assert_eq!(resolve("bunx", "bunx cowsay hi"), "cowsay");
+        assert_eq!(resolve("sudo", "sudo -E /usr/bin/vim /etc/hosts"), "vim");
+        assert_eq!(resolve("env", "env FOO=1 BAR=2 cargo build"), "cargo");
+        assert_eq!(resolve("watch", "watch -n 2 kubectl get pods"), "kubectl");
+        assert_eq!(resolve("poetry", "poetry run pytest"), "pytest");
+        assert_eq!(resolve("bundle", "bundle exec rspec"), "rspec");
+        assert_eq!(
+            resolve("sudo", "sudo uv run pytest"),
+            "pytest",
+            "launchers nest"
+        );
+        assert_eq!(
+            resolve("sudo", "sudo sudo sudo sudo sudo sudo vim"),
+            "sudo",
+            "depth is bounded"
+        );
+        assert_eq!(
+            resolve("uv", "uv run --token *** pytest"),
+            "pytest",
+            "a masked secret is skipped"
+        );
+        assert_eq!(resolve("zsh", "zsh -l"), "zsh");
+        assert_eq!(
+            resolve("uv", "something else run pytest"),
+            "uv",
+            "argv must be the program's"
+        );
+        assert_eq!(resolve("uv", ""), "uv");
+    }
+
+    #[test]
+    fn programs_in_no_entry_get_the_run_glyph_on_a_stable_hue_from_a_fixed_palette() {
+        assert_eq!(hashed_hue("mytool"), hashed_hue("mytool"));
+        assert!(UNKNOWN_HUES.contains(&hashed_hue("mytool")));
+        let hues: std::collections::HashSet<_> = [
+            "alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta",
+        ]
+        .iter()
+        .map(|name| hashed_hue(name))
+        .collect();
+        assert!(hues.len() >= 4, "different tools look different");
+        // The hash is pinned: a change would recolour every unknown tool.
+        assert_eq!(hashed_hue("mytool"), UNKNOWN_HUES[pinned("mytool")]);
+        let icon = icon_for("mytool");
+        assert_eq!(
+            (icon.glyph.as_str(), icon.color),
+            (UNKNOWN_GLYPH, hashed_hue("mytool"))
+        );
+        assert_eq!(icon_for("").glyph, FALLBACK_GLYPH);
+        assert_eq!(icon_for("zsh").glyph, "shell");
+        assert_eq!(icon_for(":build").glyph, "build");
+        assert_eq!(icon_for(":build").color, [0xc9, 0x86, 0x36, 255]);
+    }
+
+    fn pinned(name: &str) -> usize {
+        // FNV-1a, written out again, so the test fails if the production hash changes.
+        let mut hash: u32 = 2_166_136_261;
+        for byte in name.bytes() {
+            hash ^= u32::from(byte);
+            hash = hash.wrapping_mul(16_777_619);
+        }
+        hash as usize % 8
     }
 }

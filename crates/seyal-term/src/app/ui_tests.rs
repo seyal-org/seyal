@@ -1610,3 +1610,79 @@ fn header_controls_are_drawn_only_on_the_focused_and_the_hovered_pane() {
         assert_eq!(chrome::header_buttons(header).count(), 4);
     }
 }
+
+fn tile_row(process: &str, cwd: &str, argv: &str) -> panels::PaneRow {
+    panels::PaneRow {
+        pane: "p1".into(),
+        tab: "t1".into(),
+        workspace: "w1".into(),
+        title: "t".into(),
+        folder: "f".into(),
+        cwd: Some(cwd.into()),
+        repo: None,
+        branch: None,
+        focused: true,
+        agent: None,
+        process: Some(process.into()),
+        argv: panels::Argv(argv.split_whitespace().map(str::to_owned).collect()),
+        tile: None,
+        status: None,
+        status_source: None,
+        wait: None,
+    }
+}
+
+#[test]
+fn a_shell_takes_its_tile_from_the_folder_and_a_launcher_from_what_it_runs() {
+    let dir = std::env::temp_dir().join(format!("seyal-retile-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+    let cwd = dir.to_str().unwrap();
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.appearance.process_icons_context = true;
+    let mut rows = vec![
+        tile_row("-zsh", cwd, ""),
+        tile_row("ssh", cwd, "ssh host"),
+        tile_row("uv", cwd, "uv run --token *** pytest"),
+        tile_row("zsh", "relative/path", ""),
+        tile_row("htop", cwd, "htop"),
+    ];
+    assert!(app.retile(&mut rows));
+    let tiles: Vec<_> = rows.iter().map(|row| row.tile.as_deref()).collect();
+    assert_eq!(
+        tiles,
+        [
+            Some(":build"),
+            Some("ssh"),
+            Some("pytest"),
+            Some("zsh"),
+            Some("htop")
+        ],
+        "only a shell at its prompt follows its folder"
+    );
+    assert!(!app.retile(&mut rows), "a second pass changes nothing");
+    // The setting turns it off; the subtitle's process is Core's word either way.
+    app.appearance.process_icons_context = false;
+    app.retile(&mut rows);
+    assert_eq!(rows[0].tile.as_deref(), Some("zsh"));
+    assert_eq!(rows[0].process.as_deref(), Some("-zsh"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_command_line_stays_out_of_debug_prints() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    let mut rows = vec![tile_row(
+        "uv",
+        "/nonexistent-seyal-dir",
+        "uv run --token *** secret-tool --password=***",
+    )];
+    app.retile(&mut rows);
+    assert_eq!(rows[0].tile.as_deref(), Some("secret-tool"));
+    let debug = format!("{:?}", rows[0]);
+    assert!(
+        !debug.contains("--token") && !debug.contains("--password"),
+        "{debug}"
+    );
+}

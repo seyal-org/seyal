@@ -1,24 +1,72 @@
 # Default process-icon manifest (docs/config.md, "Process icons").
 #
 # One entry per line: a glyph, a colour, then the programs it stands for.
-#   glyph    shell git build agent test logs folder bench node remote vm
+#   glyph    shell git build agent test logs folder bench node remote vm python go ruby java k8s
+#            editor db monitor cloud container run
 #   colour   #RRGGBB, the hue of the tile
 #   program  the bare executable name, lower case (no directory, no login dash, no extension)
-# A line starting with @ sets the tile of a kind that is not a program: `@kind glyph colour`.
-#   kind     notice problem action host file-m file-a file-d (file-* tiles ignore the glyph)
+# A line starting with @ is not a program entry:
+#   @kind glyph colour    the tile of something that is not a program
+#       kind     notice problem action host file-m file-a file-d (file-* tiles ignore the glyph)
+#   @marker FILE glyph    a shell at its prompt takes the tile of the folder it is in: the nearest
+#       folder (the shell's, then each one above it up to the repository root or your home folder)
+#       holding a file named FILE. `*.ext` matches any file with that ending. Earlier lines win
+#       within a folder. The tile's hue is the one of the entries that name that glyph.
+#   @launcher NAME [WORD...]   NAME (with the given words after it) runs another program, which
+#       gives the tile: `@launcher uv run` makes `uv run pytest` a pytest tile; `@launcher sudo`
+#       makes `sudo vim` a vim tile. Options and VAR=value words in between are skipped.
 # An entry in the `ui.process_icons` setting (same form, entries separated by `;`) comes first and
-# wins over this list. A program in no entry gets the shell glyph on a neutral tile.
+# wins over this list. A program in no entry gets the run glyph on a hue taken from its name.
 shell   #4a9d6b  sh bash zsh fish dash ksh tcsh csh nu nushell elvish xonsh pwsh powershell login
 git     #ef6a3a  git lazygit tig gitui gh jj
 folder  #3b82f6  ls eza lsd tree yazi ranger nnn lf mc broot fd
 test    #2fa36b  pytest jest vitest nextest tox rspec mocha
-build   #c98636  cargo make cmake ninja gradle mvn bazel xcodebuild rustc gcc clang tsc webpack vite
+build   #c98636  cargo make cmake ninja bazel xcodebuild rustc gcc clang tsc webpack vite
 logs    #2a9bb8  tail less more bat journalctl multitail
 bench   #e0538f  hyperfine perf criterion wrk
 agent   #8b5cf6  claude codex gemini opencode amp pi droid copilot
-node    #5b9a3c  node npm npx yarn pnpm bun deno
+node    #5b9a3c  node npm npx yarn pnpm bun bunx deno
 remote  #64748b  ssh mosh telnet sftp scp
-vm      #64748b  docker podman qemu vagrant multipass
+vm      #64748b  qemu vagrant multipass
+python  #3f7fbf  python python3 ipython uv pip pip3 poetry
+go      #1aa7b0  go
+ruby    #cf3f5a  ruby irb bundle rails
+java    #b5683a  java gradle mvn
+k8s     #4f5bd5  kubectl k9s helm kubectx kubens stern minikube kind
+editor  #8f9b2e  vim nvim hx nano emacs micro kak
+db      #a1476b  psql mysql sqlite3 redis-cli mongosh duckdb
+monitor #2f9a78  top htop btop glances
+cloud   #b06ad4  aws gcloud az terraform tofu pulumi
+container #2a8fd6 docker podman
+
+# What a shell at its prompt shows, from the files in its folder (nearest folder wins).
+@marker Cargo.toml       build
+@marker package.json     node
+@marker pyproject.toml   python
+@marker requirements.txt python
+@marker setup.py         python
+@marker go.mod           go
+@marker Gemfile          ruby
+@marker pom.xml          java
+@marker build.gradle     java
+@marker Dockerfile       container
+@marker compose.yaml     container
+@marker *.tf             cloud
+@marker .git             git
+
+# Programs that run another program.
+@launcher uv run
+@launcher uvx
+@launcher npx
+@launcher bunx
+@launcher pnpm dlx
+@launcher poetry run
+@launcher bundle exec
+@launcher sudo
+@launcher env
+@launcher time
+@launcher nohup
+@launcher watch
 
 # Tiles for things that are not programs.
 @notice   bell    #7c8496

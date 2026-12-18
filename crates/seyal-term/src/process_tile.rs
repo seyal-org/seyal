@@ -275,7 +275,7 @@ mod tests {
             scene.shapes().len()
         };
         assert_eq!(count(Some("bash")), count(None));
-        assert_eq!(count(Some("zsh")), count(Some("never-heard-of-it")));
+        assert_ne!(count(Some("zsh")), count(Some("never-heard-of-it")));
         assert_ne!(count(Some("git")), count(Some("zsh")));
     }
 
