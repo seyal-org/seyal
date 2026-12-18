@@ -562,7 +562,7 @@ impl Toolbar {
             );
         }
         // Every fill first, then every title: a sliding pill must never cover a title.
-        for pass in 0..2 {
+        for pass in 0..3 {
             for (rect, index, tab) in &self.tabs {
                 let [x, y, w, h] = *rect;
                 let active = tab["id"] == app.tab;
@@ -577,6 +577,20 @@ impl Toolbar {
                     .as_ref()
                     .is_some_and(|(target, edge)| tab["id"] == *target && edge == "tab");
                 if pass == 0 {
+                    // Every tab is its own outlined pill, a step stronger under the pointer.
+                    shape(
+                        scene,
+                        pill(*rect),
+                        PILL_RADIUS,
+                        if hot {
+                            tween::mix_color(colors.bar, colors.text, 0.12)
+                        } else {
+                            tween::mix_color(colors.bar, colors.text, 0.04)
+                        },
+                        tween::mix_color(colors.bar, colors.border, 0.7),
+                    );
+                }
+                if pass == 1 {
                     // The selected tab's pill and stripe slide from the previously selected tab.
                     let selected = active.then(|| {
                         app.tween(
@@ -586,16 +600,12 @@ impl Toolbar {
                             tween::SELECTION,
                         )
                     });
-                    if hot || drop || active {
+                    if drop || active {
                         shape(
                             scene,
                             pill(selected.unwrap_or(*rect)),
                             PILL_RADIUS,
-                            if active || drop {
-                                colors.surface
-                            } else {
-                                tween::mix_color(colors.bar, colors.text, 0.09)
-                            },
+                            colors.surface,
                             if drop {
                                 colors.accent
                             } else if active {
@@ -636,7 +646,7 @@ impl Toolbar {
                         );
                     }
                 }
-                if pass == 1 {
+                if pass == 2 {
                     // Plain text, with the status dot only when the tab has a verified status.
                     let label_inset = if status.is_some() { 28.0 } else { 16.0 };
                     let reserve = if active || hot {

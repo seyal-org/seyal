@@ -691,7 +691,10 @@ impl ApplicationHandler<UserEvent> for App {
             }
             el.set_control_flow(ControlFlow::Poll)
         } else {
-            if self.transition.is_some() || self.popover_transition.is_some() {
+            if self.transition.is_some()
+                || self.popover_transition.is_some()
+                || self.tweens_in_flight.get()
+            {
                 self.force_dirty = true;
             }
             if self

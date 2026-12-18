@@ -558,6 +558,8 @@ impl App {
             );
         }
         self.tweens.borrow_mut().end_frame();
+        self.tweens_in_flight
+            .set(self.tweens.borrow().active(Instant::now()));
         if let Some(rect) = right_panel {
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
         }
