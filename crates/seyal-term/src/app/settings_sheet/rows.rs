@@ -170,8 +170,9 @@ pub(super) fn row_layout(
         inner - slots
     };
     let title = wrap(&row.title, TITLE_PT, text_w, 2);
-    let help = wrap(&row.help, HELP_PT, text_w, 1);
-    let help_cut = !row.help.is_empty() && wrap(&row.help, HELP_PT, text_w, 2).len() > 1;
+    // A description wraps to two lines; only text that still overflows ends in an ellipsis.
+    let help = wrap(&row.help, HELP_PT, text_w, 2);
+    let help_cut = help.last().is_some_and(|l| l.ends_with('…'));
     let caption = wrap(&row_caption(sheet, row), 10.5, text_w, 1)
         .into_iter()
         .filter(|l| !l.is_empty())

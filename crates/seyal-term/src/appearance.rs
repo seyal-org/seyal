@@ -330,6 +330,27 @@ pub(super) struct ChromeColors {
 }
 
 impl ChromeColors {
+    /// These colours for content drawn on a card of fill `body`: when the card is darker or
+    /// lighter than the finish, the ink, edge and surfaces come from the matching finish, so the
+    /// text and icons on it always read.
+    pub(super) fn on_card(self, body: UiColor) -> Self {
+        let dark = super::tokens::is_dark(body);
+        if dark == self.dark {
+            return self;
+        }
+        let palette = if dark { &GRAPHITE } else { &LIGHT };
+        Self {
+            dark,
+            canvas: body,
+            surface: body,
+            border: palette.border,
+            text: palette.text,
+            muted: palette.muted,
+            pane_header: body,
+            ..self
+        }
+    }
+
     pub(super) fn workspace_color(self, index: usize) -> UiColor {
         self.workspaces[index % self.workspaces.len()]
     }

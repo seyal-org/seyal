@@ -303,9 +303,15 @@ pub fn title(name: &str) -> String {
     }
 }
 
+/// The words of the action id: what a search may match besides the shown title and keywords. The
+/// technical description's words are left out, since the person never sees that text.
+pub fn name_keywords(spec: &ActionSpec) -> Vec<String> {
+    spec.name.split(['.', '_']).map(str::to_lowercase).collect()
+}
+
 /// Words a person might type for an action: its name parts and the description's words.
 pub fn keywords(spec: &ActionSpec) -> Vec<String> {
-    let mut k: Vec<String> = spec.name.split(['.', '_']).map(str::to_lowercase).collect();
+    let mut k = name_keywords(spec);
     for w in spec.description.split(|c: char| !c.is_alphanumeric()) {
         let w = w.to_lowercase();
         if w.len() > 3 && !k.contains(&w) && k.len() < 24 {

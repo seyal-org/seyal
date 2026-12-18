@@ -121,6 +121,31 @@ pub(super) fn chips(
         .unwrap_or_default()
 }
 
+/// The tile glyph (a name from the process glyph set) of each catalogue group; a group not listed
+/// keeps the action tile.
+const GROUP_GLYPHS: &[(&str, &str)] = &[
+    ("Settings", "build"),
+    ("Appearance", "editor"),
+    ("Tabs", "logs"),
+    ("Panes", "container"),
+    ("Layout", "container"),
+    ("Workspaces", "folder"),
+    ("Files", "folder"),
+    ("Agents", "agent"),
+    ("Terminal", "remote"),
+    ("Connections", "cloud"),
+    ("Data and Privacy", "db"),
+    ("Navigation", "run"),
+];
+
+/// The glyph a row of `group` leads with.
+fn group_glyph(group: &str) -> &'static str {
+    GROUP_GLYPHS
+        .iter()
+        .find(|(g, _)| *g == group)
+        .map_or("command", |(_, glyph)| glyph)
+}
+
 /// The display rows of one Core `actions.search` result: the row itself, then one more for each
 /// variant the catalogue defines (a second way to run it with some values decided).
 pub(super) fn rows_from_search(
@@ -143,6 +168,7 @@ pub(super) fn rows_from_search(
         "title": text("title", "title"),
         "description": text("description", "description"),
         "group": text("group", "category"),
+        "icon": group_glyph(&text("group", "category")),
         "advanced": shown["visibility"] == "advanced",
         "popular": shown["popular"] == true,
         "available": result["available"] != false,
@@ -193,6 +219,7 @@ pub(super) fn local_row(title: &str, description: &str, group: &str, run: Value)
         "title": title,
         "description": description,
         "group": group,
+        "icon": group_glyph(group),
         "advanced": false,
         "available": true,
         "chips": [],

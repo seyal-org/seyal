@@ -74,6 +74,8 @@ pub(in crate::app) struct Setting {
     pub range: Option<(i64, i64)>,
     /// Set in the config file only: shown under Advanced with a button that reveals its key.
     pub file_only: bool,
+    /// Shown only while the named setting has one of these values (`None`: always).
+    pub applies_when: Option<(String, Vec<Value>)>,
 }
 
 impl Setting {
@@ -554,6 +556,18 @@ impl Model {
         self.rows_of(&members)
     }
 
+    /// Whether the setting matters now: the setting it depends on has one of the values it needs.
+    fn applies(&self, i: usize) -> bool {
+        match &self.settings[i].applies_when {
+            Some((key, values)) => self
+                .settings
+                .iter()
+                .find(|s| &s.key == key)
+                .is_none_or(|s| values.contains(&s.value)),
+            None => true,
+        }
+    }
+
     fn single(&self, i: usize) -> Row {
         let s = &self.settings[i];
         Row {
@@ -567,6 +581,9 @@ impl Model {
     fn rows_of(&self, members: &[usize]) -> Vec<Row> {
         let mut rows: Vec<Row> = Vec::new();
         for &i in members {
+            if !self.applies(i) {
+                continue;
+            }
             match &self.settings[i].group {
                 Some((id, title, help)) => {
                     if rows.iter().any(|r| {
@@ -634,6 +651,15 @@ fn parse_setting(row: &Value) -> Option<Setting> {
         group,
         range: int_range,
         file_only: p["file_only"] == true,
+        applies_when: p["applies_when"]["key"].as_str().map(|k| {
+            (
+                k.to_owned(),
+                p["applies_when"]["values"]
+                    .as_array()
+                    .cloned()
+                    .unwrap_or_default(),
+            )
+        }),
     };
     setting.normalize();
     Some(setting)

@@ -338,15 +338,17 @@ impl App {
             let tile = metadata.and_then(|row| row.tile.as_deref());
             let status = metadata.and_then(panels::PaneRow::agent_status);
             let edge_status = status.filter(|_| self.appearance.show_status);
+            let card_body = chrome::rgb(if snap.screen.rows.is_empty() {
+                self.current_theme.background
+            } else {
+                snap.screen.background
+            });
+            let header_colors = colors.on_card(card_body);
             chrome::card(
                 &mut underlay,
                 pane.card,
                 colors,
-                chrome::rgb(if snap.screen.rows.is_empty() {
-                    self.current_theme.background
-                } else {
-                    snap.screen.background
-                }),
+                card_body,
                 Some(colors.pane_edge(edge_status, self.appearance.signals)),
             );
             let model_pane = self.last_layout["model"]["panes"]
@@ -407,7 +409,7 @@ impl App {
                     status,
                     location: location.as_ref(),
                 },
-                colors,
+                header_colors,
             );
             let pulsing = self.needs_pulsing(&view.pane, edge_status, Instant::now());
             chrome::signal_halo_pulsing(

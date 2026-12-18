@@ -107,6 +107,9 @@ struct Meta {
     consequence: &'static str,
     /// A named list the client fills from the machine (see `SOURCES`).
     source: &'static str,
+    /// The setting only matters while another setting has one of these values: `(key, values)`.
+    /// Clients hide it otherwise.
+    applies_when: Option<(&'static str, &'static [&'static str])>,
 }
 
 const fn m(
@@ -129,6 +132,7 @@ const fn m(
         group: "",
         consequence: "",
         source: "",
+        applies_when: None,
     }
 }
 
@@ -155,6 +159,10 @@ impl Meta {
     }
     const fn g(mut self, g: &'static str) -> Self {
         self.group = g;
+        self
+    }
+    const fn when(mut self, key: &'static str, values: &'static [&'static str]) -> Self {
+        self.applies_when = Some((key, values));
         self
     }
     const fn src(mut self, s: &'static str) -> Self {
@@ -237,7 +245,7 @@ const META: &[Meta] = &[
     // interface: Sidebar
     m("ui.sidebar", "interface", "Sidebar", "Sidebar", "Show the sidebar in full, as a compact rail, or hide it. It always lists agents and background processes.").o(SIDEBAR_STATE),
     m("ui.tabs", "interface", "Sidebar", "Tab placement", "Where the active workspace's tabs are listed. They are in the title bar whenever the sidebar is hidden or does not fit.").o(TAB_PLACEMENT).c(Control::Segmented),
-    m("ui.sidebar_mode", "interface", "Sidebar", "Sidebar depth", "Whether the sidebar lists the active tab's panes under it.").o(SIDEBAR_MODE).c(Control::Tiles),
+    m("ui.sidebar_mode", "interface", "Sidebar", "Sidebar depth", "Whether the sidebar lists the active tab's panes under it.").o(SIDEBAR_MODE).c(Control::Tiles).when("ui.tabs", &["sidebar"]),
     m("ui.right_panel_width", "interface", "Sidebar", "Right panel width", "Width of the right panel.").u("points"),
     m("ui.sidebar_width", "interface", "Sidebar", "Sidebar width", "Width of the expanded sidebar.").u("cells"),
     m("ui.sidebar_padding", "interface", "Sidebar", "Sidebar padding", "Space at the sides of the sidebar rows.").u("pt"),
@@ -607,6 +615,7 @@ pub(crate) fn presentation(d: &Def) -> Value {
         "readonly": control_for(d, m) == Control::ReadOnly,
         "consent": crate::settings::is_consent_key(d.key),
         "consequence": m.map_or("", |m| m.consequence),
+        "applies_when": m.and_then(|m| m.applies_when).map(|(key, values)| json!({"key": key, "values": values})),
     })
 }
 

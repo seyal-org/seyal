@@ -505,7 +505,7 @@ impl Runtime {
                 shown
                     .keywords
                     .iter()
-                    .chain(&crate::schema::keywords(spec))
+                    .chain(&crate::schema::name_keywords(spec))
                     .filter_map(|w| plain(w))
                     .min()
                     .map(|r| r + 5),

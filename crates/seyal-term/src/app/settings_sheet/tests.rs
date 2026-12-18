@@ -2124,3 +2124,32 @@ fn booleans_are_switches_and_long_choices_are_popups() {
         Some("on" | "off")
     ));
 }
+
+#[test]
+fn sidebar_depth_shows_only_while_tabs_are_placed_in_the_sidebar() {
+    let mut app = open();
+    goto(&mut app, "Interface");
+    let on_page = |app: &App| texts(app).iter().any(|t| t == "Sidebar depth");
+    app.call(
+        "settings.set",
+        json!({"key": "ui.tabs", "value": "sidebar"}),
+    );
+    app.settings_reload();
+    assert!(on_page(&app), "depth applies with the tabs in the sidebar");
+    app.call(
+        "settings.set",
+        json!({"key": "ui.tabs", "value": "titlebar"}),
+    );
+    app.settings_reload();
+    assert!(!on_page(&app), "no tabs in the sidebar, so no depth");
+}
+
+#[test]
+fn a_description_wraps_to_two_lines_and_only_longer_text_is_cut() {
+    let app = open();
+    let all = texts(&app);
+    assert!(
+        all.iter().any(|t| t.ends_with("fresh shells.")),
+        "a two line description is whole: {all:?}"
+    );
+}
