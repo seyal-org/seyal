@@ -504,6 +504,23 @@ impl Toolbar {
             button(scene, rect, kind, hot || selected, colors);
         }
         let workspace_color = app.active_workspace_color(colors);
+        // The tabs sit in one soft rounded capsule, with a raised pill on the selected one.
+        if let (Some(first), Some(last)) = (self.tabs.first(), self.tabs.last()) {
+            let (a, b) = (first.0, last.0);
+            let capsule = [
+                a[0] - 3.0,
+                a[1] + 2.0,
+                b[0] + b[2] - a[0] + 6.0,
+                (a[3] - 4.0).max(0.0),
+            ];
+            shape(
+                scene,
+                capsule,
+                (capsule[3] * 0.5).min(14.0),
+                tween::mix_color(colors.bar, colors.text, 0.06),
+                NONE,
+            );
+        }
         for (rect, index, tab) in &self.tabs {
             let [x, y, w, h] = *rect;
             let active = tab["id"] == app.tab;
@@ -529,21 +546,32 @@ impl Toolbar {
             if hot || drop || active {
                 shape(
                     scene,
-                    selected.unwrap_or(*rect),
-                    0.0,
-                    colors.surface,
-                    if drop { colors.accent } else { NONE },
+                    pill(selected.unwrap_or(*rect)),
+                    PILL_RADIUS,
+                    if active || drop {
+                        colors.surface
+                    } else {
+                        tween::mix_color(colors.bar, colors.text, 0.06)
+                    },
+                    if drop {
+                        colors.accent
+                    } else if active {
+                        colors.border
+                    } else {
+                        NONE
+                    },
                 );
             }
             // Settled, the selected tab has only its full stripe; while sliding, the tab it
             // left or is reaching shows the dimmed one underneath.
             if selected != Some(*rect) {
-                let (stripe, stripe_color) = tab_stripe(*rect, false, workspace_color, colors);
-                shape(scene, stripe, 0.0, stripe_color, NONE);
+                let (stripe, stripe_color) =
+                    tab_stripe(pill(*rect), false, workspace_color, colors);
+                shape(scene, stripe, 1.0, stripe_color, NONE);
             }
             if let Some(slid) = selected {
-                let (stripe, stripe_color) = tab_stripe(slid, true, workspace_color, colors);
-                shape(scene, stripe, 0.0, stripe_color, NONE);
+                let (stripe, stripe_color) = tab_stripe(pill(slid), true, workspace_color, colors);
+                shape(scene, stripe, 1.0, stripe_color, NONE);
             }
             if let Some(status) = status {
                 shape(
@@ -596,6 +624,13 @@ impl Toolbar {
     }
 }
 
+const PILL_RADIUS: f32 = 9.0;
+
+/// The raised pill inside a tab's slot: inset so neighbours and the capsule show around it.
+fn pill([x, y, w, h]: Rect) -> Rect {
+    [x, y + 4.0, w, (h - 8.0).max(0.0)]
+}
+
 /// The stripe along the top of a tab (see `stripe_thickness`), in the workspace colour: full strength on the
 /// active tab and the same colour dimmed on the others.
 fn tab_stripe(
@@ -605,8 +640,15 @@ fn tab_stripe(
     colors: ChromeColors,
 ) -> (Rect, UiColor) {
     let [x, y, w, h] = tab;
+    // Inset from the pill's rounded corners.
+    let inset = (PILL_RADIUS).min(w * 0.25);
     (
-        [x, y, w, stripe_thickness(colors).min(h)],
+        [
+            x + inset,
+            y,
+            (w - 2.0 * inset).max(0.0),
+            stripe_thickness(colors).min(h),
+        ],
         colors.workspace_border(workspace, active),
     )
 }
@@ -1312,9 +1354,9 @@ mod tests {
 
     #[test]
     fn header_density_changes_content_height_without_moving_the_controls() {
-        // 457 pt leaves an even grid height under the 6 pt bottom margin, so a half-height pane
+        // 464 pt leaves an even grid height under the 6 pt bottom margin, so a half-height pane
         // lands on a whole point.
-        let geometry = Geometry::new((733, 457), 1.0, (8.0, 16.0), false);
+        let geometry = Geometry::new((733, 464), 1.0, (8.0, 16.0), false);
         let mut appearance = super::super::appearance::Appearance::default();
         let mut buttons = None;
         let mut header_heights = Vec::new();

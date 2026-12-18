@@ -4,7 +4,7 @@ pub(super) type Rect = [f32; 4];
 pub(super) type Point = [f32; 2];
 
 pub(super) const TITLE_HEIGHT: f32 = 34.0;
-const TAB_STRIP_HEIGHT: f32 = 31.0;
+const TAB_STRIP_HEIGHT: f32 = 38.0;
 /// Empty margin under the pane grid; the window shows no status row.
 const BOTTOM_MARGIN: f32 = 6.0;
 pub(super) const TABS_TOP: f32 = TITLE_HEIGHT;

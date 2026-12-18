@@ -6,6 +6,18 @@ fn rects_of(scene: &gpu::UiScene) -> Vec<(Rect, gpu::UiColor)> {
     scene.shapes().iter().map(|s| (s.rect, s.fill)).collect()
 }
 
+/// The stripe along the top of a tab's raised pill (the pill is inset 4 pt from its slot, and
+/// the stripe keeps clear of the pill's rounded corners).
+fn stripe_rect(slot: Rect, thickness: f32) -> Rect {
+    let inset = 9.0_f32.min(slot[2] * 0.25);
+    [
+        slot[0] + inset,
+        slot[1] + 4.0,
+        slot[2] - 2.0 * inset,
+        thickness,
+    ]
+}
+
 #[test]
 fn tabs_show_the_active_workspaces_tabs_with_a_two_point_workspace_stripe_each() {
     let mut app = super::ui_tests::app_with_tabs(3);
@@ -25,7 +37,7 @@ fn tabs_show_the_active_workspaces_tabs_with_a_two_point_workspace_stripe_each()
     let stripe_of = |rect: Rect| {
         rects_of(&scene)
             .into_iter()
-            .find(|(r, _)| r[0] == rect[0] && r[1] == rect[1] && r[2] == rect[2] && r[3] == 2.0)
+            .find(|(r, _)| stripe_rect(rect, 2.0) == *r)
             .expect("a 2 pt stripe along the top of the tab")
             .1
     };
@@ -38,11 +50,14 @@ fn tabs_show_the_active_workspaces_tabs_with_a_two_point_workspace_stripe_each()
     assert_eq!(inactive, colors.workspace_border(workspace, false));
     // The active tab is a raised fill; inactive tabs have none.
     let fills = rects_of(&scene);
-    assert!(
-        fills
-            .iter()
-            .any(|(r, c)| *r == slots[0].0 && *c == colors.surface)
-    );
+    assert!(fills.iter().any(|(r, c)| *r
+        == [
+            slots[0].0[0],
+            slots[0].0[1] + 4.0,
+            slots[0].0[2],
+            slots[0].0[3] - 8.0
+        ]
+        && *c == colors.surface));
     assert!(!fills.iter().any(|(r, _)| *r == slots[1].0));
 }
 
@@ -169,10 +184,9 @@ fn the_tab_stripe_follows_the_border_width_and_never_gets_thinner_than_two_point
         toolbar.draw(&mut scene, &app, 1200.0, colors);
         let rect = slots[0].0;
         assert!(
-            rects_of(&scene).iter().any(|(r, _)| r[0] == rect[0]
-                && r[1] == rect[1]
-                && r[2] == rect[2]
-                && r[3] == thickness),
+            rects_of(&scene)
+                .iter()
+                .any(|(r, _)| stripe_rect(rect, thickness) == *r),
             "border {border}: expected a {thickness} pt stripe"
         );
     }
