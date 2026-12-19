@@ -318,13 +318,11 @@ fn index_write(
         .iter()
         .map(|(n, ms)| format!("{ms} {n}\n"))
         .collect();
-    let mut f = rt
-        .open_write(
-            &dir.join(INDEX),
-            crate::roots::Create::Truncate,
-        )
-        .map_err(|e| std::io::Error::other(e.message))?;
-    std::io::Write::write_all(&mut f, body.as_bytes())
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+    let temp = format!("{INDEX}.tmp-{:x}-{:x}", std::process::id(), NEXT_TEMP.fetch_add(1, Ordering::Relaxed));
+    rt.atomic_write_in(dir, &temp, INDEX, body.as_bytes())
+        .map_err(|e| std::io::Error::other(e.message))
 }
 
 /// Capture files in `dir` older than `max_age_ms` or beyond the newest `keep`, never in

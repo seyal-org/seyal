@@ -583,6 +583,47 @@ impl Runtime {
             .map_err(|e| err("io", std::io::Error::from(e).to_string()))
     }
 
+    /// Atomically replaces a regular file in one authorized directory. The temporary file is
+    /// created exclusively and the final rename uses the same held directory descriptor.
+    pub(crate) fn atomic_write_in(
+        &self,
+        dir: &Path,
+        temp: &str,
+        target: &str,
+        bytes: &[u8],
+    ) -> Result<(), ErrorBody> {
+        fn valid(name: &str) -> bool {
+            let mut c = Path::new(name).components();
+            matches!(c.next(), Some(Component::Normal(_))) && c.next().is_none()
+        }
+        if !valid(temp) || !valid(target) {
+            return Err(err("invalid_params", "names must be plain file names"));
+        }
+        let (root, rel) = Self::under(&dir.to_string_lossy(), &self.read_roots())?;
+        let canon_dir = root.join(&rel);
+        self.refuse_state_write(&canon_dir.join(temp))?;
+        self.refuse_state_write(&canon_dir.join(target))?;
+        let held = open_dir_below(&root, &rel).map_err(|e| err("io", e.to_string()))?;
+        let fd = open_at(
+            held.as_fd(),
+            OsStr::new(temp),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+            0o600,
+        )
+        .map_err(|e| err("io", e.to_string()))?;
+        let mut file = File::from(fd);
+        let result = (|| {
+            std::io::Write::write_all(&mut file, bytes).map_err(|e| err("io", e.to_string()))?;
+            file.sync_all().map_err(|e| err("io", e.to_string()))?;
+            rustix::fs::renameat(&held, temp, &held, target)
+                .map_err(|e| err("io", std::io::Error::from(e).to_string()))
+        })();
+        if result.is_err() {
+            let _ = rustix::fs::unlinkat(&held, temp, rustix::fs::AtFlags::empty());
+        }
+        result
+    }
+
     /// The path to create for `path`: its directory must exist inside an authorized root and the
     /// final name must not be a symlink.
     pub fn authorize_write(&self, path: &Path) -> Result<PathBuf, ErrorBody> {
