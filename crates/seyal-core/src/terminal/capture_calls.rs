@@ -273,7 +273,7 @@ impl Runtime {
                         }
                     })?;
                 if let Some(n) = path.file_name().and_then(|n| n.to_str()) {
-                    let r = capture::index_add(&dir, n, crate::agents::now_ms());
+                    let r = capture::index_add(self, &dir, n, crate::agents::now_ms());
                     self.st.note_side_write("capture_index", &r);
                 }
                 let progress = Arc::new(Mutex::new(capture::Progress::default()));
@@ -350,7 +350,14 @@ impl Runtime {
                         .values()
                         .map(|a| a.path.clone())
                         .collect();
-                    let would = capture::expired(&dir, keep, age, crate::agents::now_ms(), &active);
+                    let would = capture::expired(
+                        self,
+                        &dir,
+                        keep,
+                        age,
+                        crate::agents::now_ms(),
+                        &active,
+                    );
                     return Ok(
                         json!({"dir": dir, "deleted": [], "would_delete": would, "needs": "repeat with confirm:true"}),
                     );
@@ -382,7 +389,7 @@ impl Runtime {
             .values()
             .map(|a| a.path.clone())
             .collect();
-        let names = capture::expired(dir, keep, age, crate::agents::now_ms(), &active);
+        let names = capture::expired(self, dir, keep, age, crate::agents::now_ms(), &active);
         let (gone, r) = capture::remove(self, dir, &names);
         self.st.note_side_write("capture_index", &r);
         gone

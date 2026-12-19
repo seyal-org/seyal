@@ -56,6 +56,13 @@ fn open_absolute_dir(path: &Path) -> std::io::Result<OwnedFd> {
     Ok(cur)
 }
 
+fn open_dir_below(root: &Path, rel: &Path) -> std::io::Result<File> {
+    if rel.as_os_str().is_empty() {
+        return open_absolute_dir(root).map(File::from);
+    }
+    open_below(root, rel, libc::O_RDONLY | libc::O_DIRECTORY, 0).map(File::from)
+}
+
 /// Opens `rel` below the directory `root`, one component at a time, each opened with
 /// `O_NOFOLLOW`: a symlink anywhere below the root (including one swapped in after the path was
 /// checked) fails the open instead of being followed out of the root. The last component is
@@ -473,16 +480,7 @@ impl Runtime {
     pub fn open_dir_in(&self, path: &str, roots: &[PathBuf]) -> Result<File, ErrorBody> {
         let (root, rel) = Self::under(path, roots)?;
         self.refuse_state(&root.join(&rel))?;
-        if rel.as_os_str().is_empty() {
-            return open_absolute_dir(&root)
-                .map(File::from)
-                .map_err(|e| match e.raw_os_error() {
-                    Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK) => denied_race(),
-                    _ => err("io", e.to_string()),
-                });
-        }
-        open_below(&root, &rel, libc::O_RDONLY | libc::O_DIRECTORY, 0)
-            .map(File::from)
+        open_dir_below(&root, &rel)
             .map_err(|e| match e.raw_os_error() {
                 Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK) => denied_race(),
                 _ => err("io", e.to_string()),
@@ -565,16 +563,21 @@ impl Runtime {
         }
         // Open and hold the authorized parent before checking either entry. All entry checks and
         // the rename then refer to this same directory, even if its path is replaced meanwhile.
-        let canon_dir =
-            std::fs::canonicalize(dir).map_err(|_| err("not_found", "directory does not exist"))?;
+        let (root, rel) = Self::under(&dir.to_string_lossy(), &self.read_roots())?;
+        let canon_dir = root.join(&rel);
         self.refuse_state_write(&canon_dir.join(a))?;
         self.refuse_state_write(&canon_dir.join(b))?;
-        let held = self.open_dir_in(&dir.to_string_lossy(), &self.read_roots())?;
+        let held = open_dir_below(&root, &rel).map_err(|e| match e.raw_os_error() {
+            Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK) => denied_race(),
+            _ => err("io", e.to_string()),
+        })?;
         // Inspect an existing destination relative to the held parent. Nonblocking open avoids
-        // hanging on a FIFO; O_NOFOLLOW means a link is never traversed.
-        if let Ok(fd) = open_at(held.as_fd(), b, libc::O_RDONLY | libc::O_NONBLOCK, 0) {
-            let dest = File::from(fd);
-            self.refuse_writable_file(&dest)?;
+        // hanging on a FIFO; O_NOFOLLOW means a link is never traversed. Errors other than a
+        // missing destination are refusals, never permission to replace an unchecked entry.
+        match open_at(held.as_fd(), b, libc::O_RDONLY | libc::O_NONBLOCK, 0) {
+            Ok(fd) => self.refuse_writable_file(&File::from(fd))?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(err("denied", format!("rename destination refused: {e}"))),
         }
         rustix::fs::renameat(&held, a, &held, b)
             .map_err(|e| err("io", std::io::Error::from(e).to_string()))
@@ -611,26 +614,20 @@ impl Runtime {
 #[cfg(test)]
 mod fs_confinement_tests {
     use super::open_absolute_dir;
-    use std::{fs, os::unix::fs::symlink, time::SystemTime};
+    use std::{fs, os::unix::fs::symlink};
 
     #[test]
     fn absolute_root_walk_rejects_symlink_ancestors_and_opens_real_roots() {
-        let suffix = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let base = std::env::current_dir()
-            .unwrap()
-            .join(format!("target/seyal-fs-confine-{suffix}"));
+        let base = fs::canonicalize(crate::test_support::unique_dir("fs-confinement-root"))
+            .unwrap();
         let actual = base.join("actual");
         let alias = base.join("alias");
-        fs::create_dir_all(&actual).unwrap();
+        fs::create_dir_all(actual.join("child")).unwrap();
         symlink(&actual, &alias).unwrap();
 
         assert!(open_absolute_dir(&actual).is_ok());
         assert!(open_absolute_dir(&alias.join("child")).is_err());
 
-        fs::remove_file(alias).unwrap();
-        fs::remove_dir_all(base).unwrap();
+        crate::test_support::remove_own(&base).unwrap();
     }
 }
