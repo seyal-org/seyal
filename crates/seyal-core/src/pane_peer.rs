@@ -184,36 +184,54 @@ fn session_and_group(pid: i32) -> Option<(i32, i32)> {
 /// taken for an outside client (fail open).
 #[derive(Default)]
 pub(crate) struct Starting {
-    n: std::sync::Mutex<usize>,
+    st: std::sync::Mutex<Tickets>,
     cv: std::sync::Condvar,
 }
 
+/// Each start takes the next number; a connection waits only for the numbers handed out before
+/// it looked, so starts that keep coming after it cannot hold it back.
+#[derive(Default)]
+struct Tickets {
+    next: u64,
+    live: std::collections::BTreeSet<u64>,
+}
+
 /// One start in flight; ends when dropped (after the process is recorded, or the start failed).
-pub(crate) struct Started<'a>(&'a Starting);
+pub(crate) struct Started<'a>(&'a Starting, u64);
 
 impl Starting {
     pub(crate) fn begin(&self) -> Started<'_> {
-        *self.n.locked() += 1;
-        Started(self)
+        let mut t = self.st.locked();
+        let n = t.next;
+        t.next += 1;
+        t.live.insert(n);
+        Started(self, n)
     }
 
-    /// Waits up to `max` until no start is in flight. False when some still are.
-    fn settle(&self, max: std::time::Duration) -> bool {
-        let (n, _) = self
+    /// The starts handed out so far: those numbered below the mark.
+    fn mark(&self) -> u64 {
+        self.st.locked().next
+    }
+
+    fn done_before(t: &Tickets, mark: u64) -> bool {
+        t.live.first().is_none_or(|n| *n >= mark)
+    }
+
+    /// Waits up to `max` until every start numbered below `mark` has ended. False when some
+    /// still have not.
+    fn settle(&self, mark: u64, max: std::time::Duration) -> bool {
+        let (t, _) = self
             .cv
-            .wait_timeout_while(self.n.locked(), max, |n| *n > 0)
+            .wait_timeout_while(self.st.locked(), max, |t| !Self::done_before(t, mark))
             .unwrap_or_else(crate::sync::recover);
-        *n == 0
+        Self::done_before(&t, mark)
     }
 }
 
 impl Drop for Started<'_> {
     fn drop(&mut self) {
-        let mut n = self.0.n.locked();
-        *n = n.saturating_sub(1);
-        if *n == 0 {
-            self.0.cv.notify_all();
-        }
+        self.0.st.locked().live.remove(&self.1);
+        self.0.cv.notify_all();
     }
 }
 
@@ -237,41 +255,73 @@ fn classify_within(
     if peer == Some(std::process::id()) {
         return None;
     }
-    // A program being started may already be the peer: it must be a root before it is placed.
-    // Starts that do not finish in time leave nothing to call outside: fail closed.
-    let settled = rt.starting.settle(settle);
-    let outside = || (!settled).then_some(Origin::Unplaced);
+    // A program being started may already be the peer, before it is a root. Only an "outside"
+    // answer can be wrong because of that, so only that one waits for the starts handed out so
+    // far; starts that do not end in time leave nothing to call outside (fail closed).
+    let mark = rt.starting.mark();
+    let mut settled = rt.starting.settle(mark, std::time::Duration::ZERO);
+    loop {
+        match place(rt, peer) {
+            Placed::At(o) => return Some(o),
+            Placed::KnownOutside => return None,
+            Placed::Outside(seen) if settled => {
+                remember_outside(&seen);
+                return None;
+            }
+            Placed::Outside(_) => {
+                if !rt.starting.settle(mark, settle) {
+                    return Some(Origin::Unplaced);
+                }
+                settled = true;
+            }
+        }
+    }
+}
+
+enum Placed {
+    At(Origin),
+    /// Found outside a moment ago: a program started since cannot be this process, which has a
+    /// session and group of its own (see `known_outside`).
+    KnownOutside,
+    /// Outside every root read now, with the processes seen.
+    Outside(Vec<i32>),
+}
+
+fn place(rt: &Arc<Runtime>, peer: Option<u32>) -> Placed {
     let roots = roots(rt);
     if roots.is_empty() {
-        return outside();
+        return Placed::Outside(vec![]);
     }
     let Some(peer) = peer.and_then(|p| i32::try_from(p).ok()) else {
         // A platform that cannot name the peer cannot place it either.
-        return cfg!(any(target_os = "linux", target_os = "macos")).then_some(Origin::Unplaced);
+        return if cfg!(any(target_os = "linux", target_os = "macos")) {
+            Placed::At(Origin::Unplaced)
+        } else {
+            Placed::Outside(vec![])
+        };
     };
     let Some((sid, pgid)) = session_and_group(peer) else {
-        return Some(Origin::Unplaced);
+        return Placed::At(Origin::Unplaced);
     };
     // Same session or group as a pane shell or a job: inside, with no process started.
-    if let Some(r) = roots
+    if let Some(r) = by_group(&roots, peer, sid, pgid) {
+        return Placed::At(r.origin.clone());
+    }
+    if known_outside(peer, sid, pgid) {
+        return Placed::KnownOutside;
+    }
+    match walk(&roots, peer, &mut probe, &mut session_and_group) {
+        (Walk::Inside(o), _) => Placed::At(o),
+        (Walk::Outside, seen) => Placed::Outside(seen),
+        (Walk::Unplaced, _) => Placed::At(Origin::Unplaced),
+    }
+}
+
+/// The root whose program `pid` is, or whose session or process group it is in.
+fn by_group(roots: &[Root], pid: i32, sid: i32, pgid: i32) -> Option<&Root> {
+    roots
         .iter()
-        .find(|r| r.pid > 0 && (sid == r.pid || pgid == r.pid))
-    {
-        return Some(r.origin.clone());
-    }
-    if settled && known_outside(peer, sid, pgid) {
-        return None;
-    }
-    let (found, seen) = walk(&roots, peer, &mut probe);
-    match found {
-        Walk::Inside(o) => Some(o),
-        Walk::Outside if settled => {
-            remember_outside(&seen);
-            None
-        }
-        Walk::Outside => Some(Origin::Unplaced),
-        Walk::Unplaced => Some(Origin::Unplaced),
-    }
+        .find(|r| r.pid > 0 && (pid == r.pid || sid == r.pid || pgid == r.pid))
 }
 
 fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
@@ -283,19 +333,24 @@ fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
         .map(|(id, s)| (id.clone(), s.clone()))
         .collect();
     if !sessions.is_empty() {
-        let panes: Vec<(String, String)> = rt
-            .model
-            .locked()
-            .panes
-            .iter()
-            .map(|p| (p.session.clone(), p.id.clone()))
-            .collect();
-        for (sid, s) in sessions {
+        // A pane that is still being created has its id reserved already.
+        let panes: Vec<Option<String>> = {
+            let m = rt.model.locked();
+            sessions
+                .iter()
+                .map(|(sid, _)| {
+                    m.panes
+                        .iter()
+                        .find(|p| p.session == *sid)
+                        .map(|p| p.id.as_str())
+                        .or_else(|| m.reserved_pane(sid))
+                        .map(str::to_owned)
+                })
+                .collect()
+        };
+        for ((sid, s), pane) in sessions.into_iter().zip(panes) {
             let (child, tty) = s.process_identity();
-            let origin = Origin::Pane {
-                pane: panes.iter().find(|p| p.0 == sid).map(|p| p.1.clone()),
-                session: sid,
-            };
+            let origin = Origin::Pane { pane, session: sid };
             // A pid of an exited shell may be someone else's now: only a live one is a root.
             let alive = child.filter(|_| s.exit_info().is_none());
             if alive.is_some() || tty.is_some() {
@@ -332,16 +387,27 @@ enum Walk {
     Unplaced,
 }
 
-/// Follows parents from `peer`. Also returns the processes seen, for the outside cache.
-fn walk(roots: &[Root], peer: i32, probe: &mut dyn FnMut(i32) -> Probe) -> (Walk, Vec<i32>) {
+/// Follows parents from `peer` (`ids` names a process's session and group). Also returns the
+/// processes seen, for the outside cache.
+fn walk(
+    roots: &[Root],
+    peer: i32,
+    probe: &mut dyn FnMut(i32) -> Probe,
+    ids: &mut dyn FnMut(i32) -> Option<(i32, i32)>,
+) -> (Walk, Vec<i32>) {
     let mut seen = vec![];
     let mut cur = peer;
     for _ in 0..MAX_DEPTH {
         if cur != peer
-            && let Some((s, g)) = session_and_group(cur)
-            && known_outside(cur, s, g)
+            && let Some((s, g)) = ids(cur)
         {
-            return (Walk::Outside, seen);
+            // A root before the cache: a reused pid must not hide the pane it is now in.
+            if let Some(r) = by_group(roots, cur, s, g) {
+                return (Walk::Inside(r.origin.clone()), seen);
+            }
+            if known_outside(cur, s, g) {
+                return (Walk::Outside, seen);
+            }
         }
         let row = match probe(cur) {
             Probe::Row(r) => r,
@@ -383,7 +449,8 @@ mod tests {
             }),
             None => Probe::Gone,
         };
-        match walk(roots, peer, &mut p).0 {
+        // The fixed table has no sessions to look up: only rows place a process.
+        match walk(roots, peer, &mut p, &mut |_| None).0 {
             Walk::Inside(o) => Some(o),
             Walk::Outside => None,
             Walk::Unplaced => Some(Origin::Unplaced),
@@ -506,5 +573,36 @@ mod tests {
         });
         assert!(t.elapsed() >= std::time::Duration::from_millis(100));
         assert_eq!(classify_within(&rt, Some(other), quick), None);
+    }
+
+    #[test]
+    fn starts_that_begin_after_a_connection_do_not_hold_it_back() {
+        let rt = Runtime::new();
+        let other = std::os::unix::process::parent_id();
+        let ms = std::time::Duration::from_millis;
+        let early = rt.starting.begin();
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let t = std::time::Instant::now();
+        std::thread::scope(|sc| {
+            let rt = &rt;
+            sc.spawn(move || {
+                // A start that begins while the connection waits, and outlasts the one it waits
+                // for: an unbroken stream of starts.
+                std::thread::sleep(ms(200));
+                let late = rt.starting.begin();
+                std::thread::sleep(ms(100));
+                drop(early);
+                let _ = rx.recv_timeout(std::time::Duration::from_secs(30));
+                drop(late);
+            });
+            assert_eq!(classify_within(rt, Some(other), SETTLE_MAX), None);
+            assert!(t.elapsed() < SETTLE_MAX, "it waited for the later start");
+            // A connection made now must wait for the later start too, and is capped meanwhile.
+            assert_eq!(
+                classify_within(rt, Some(other), ms(50)),
+                Some(Origin::Unplaced)
+            );
+            tx.send(()).unwrap();
+        });
     }
 }
