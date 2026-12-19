@@ -884,8 +884,8 @@ fn a_stop_failure_hook_fails_the_agent_once_alerts_and_a_new_prompt_clears_it() 
         )
         .unwrap();
     assert_eq!(w["satisfied"], true, "{w}");
-    // The process ended: that is what was seen, not what anything claimed.
-    assert_eq!(w["agents"][0]["source"], "observed", "{w}");
+    // The agent's own hook said the turn failed, so that is a report, not something seen.
+    assert_eq!(w["agents"][0]["source"], "reported", "{w}");
 
     // A new prompt answers it, and it does not come back while the screen reads idle.
     rt.call(
