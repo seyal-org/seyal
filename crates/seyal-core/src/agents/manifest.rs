@@ -120,6 +120,37 @@ pub struct HookProfile {
     pub events: Vec<HookEvent>,
     #[serde(default)]
     pub rules: Vec<HookRule>,
+    /// The hook payload field that names the provider's transcript file (a path). Only a hook
+    /// delivered through the pane's own report path can set it; see `agents/transcript.rs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript_field: Option<String>,
+}
+
+/// Which lines of a provider transcript are assistant messages: the value at `path` (object
+/// keys, outermost first) equals `equals`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranscriptSelect {
+    pub path: Vec<String>,
+    pub equals: String,
+}
+
+/// Where the text of a selected line is: the value at `path` is either a string or a list of
+/// items; an item whose `type` is one of `item_types` contributes its string `field`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranscriptText {
+    pub path: Vec<String>,
+    pub item_types: Vec<String>,
+    pub field: String,
+}
+
+/// How `thread.transcript` reads one provider's transcript file. `roots` are the only directories
+/// a reported transcript path may lie under (`~` is the home directory). Nothing is read for a
+/// kind that has no profile.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranscriptProfile {
+    pub roots: Vec<String>,
+    pub select: TranscriptSelect,
+    pub text: TranscriptText,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -170,6 +201,9 @@ pub struct KindManifest {
     /// How this kind's hooks are installed and read; `None` means no hook installer for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hooks: Option<HookProfile>,
+    /// Where this kind's transcript may be read from and which lines are assistant text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcript: Option<TranscriptProfile>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -237,6 +271,40 @@ fn path(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| s.to_string()).collect()
 }
 
+/// Claude-like transcript lines: `{"message": {"role": "assistant", "content": [{"type": "text",
+/// "text": ...}]}}`; tool use, tool results and thinking are other item types and never read.
+pub(crate) fn transcript_claude() -> TranscriptProfile {
+    TranscriptProfile {
+        roots: vec!["~/.claude/projects".into()],
+        select: TranscriptSelect {
+            path: path(&["message", "role"]),
+            equals: "assistant".into(),
+        },
+        text: TranscriptText {
+            path: path(&["message", "content"]),
+            item_types: path(&["text"]),
+            field: "text".into(),
+        },
+    }
+}
+
+/// Codex-like rollout lines: `{"payload": {"role": "assistant", "content": [{"type":
+/// "output_text", "text": ...}]}}`.
+pub(crate) fn transcript_codex() -> TranscriptProfile {
+    TranscriptProfile {
+        roots: vec!["~/.codex/sessions".into()],
+        select: TranscriptSelect {
+            path: path(&["payload", "role"]),
+            equals: "assistant".into(),
+        },
+        text: TranscriptText {
+            path: path(&["payload", "content"]),
+            item_types: path(&["output_text"]),
+            field: "text".into(),
+        },
+    }
+}
+
 /// The first agent's hook data. Claude only: a turn that ends on an API error sends no `Stop` (it
 /// is a failure, with the error as its detail), an auto-mode denial means no dialog is coming, a
 /// question has its own notification types, and a stop may list background tasks.
@@ -245,6 +313,7 @@ fn hooks_claude() -> HookProfile {
     let n = "Notification";
     let ty = "notification_type";
     HookProfile {
+        transcript_field: Some("transcript_path".into()),
         settings: path(&[".claude", "settings.json"]),
         events: vec![
             he("UserPromptSubmit", "working"),
@@ -309,6 +378,7 @@ fn hooks_claude() -> HookProfile {
 /// The second agent's hook data: no question or background event, so no such rows.
 fn hooks_codex() -> HookProfile {
     HookProfile {
+        transcript_field: Some("transcript_path".into()),
         settings: path(&[".codex", "hooks.json"]),
         events: vec![
             he("UserPromptSubmit", "working"),
@@ -444,6 +514,7 @@ impl Manifest {
             ],
             default_permission: Some("default".into()),
             hooks: Some(hooks_claude()),
+            transcript: Some(transcript_claude()),
             ..Default::default()
         };
         let codex = KindManifest {
@@ -465,6 +536,7 @@ impl Manifest {
             ],
             default_permission: Some("workspace-write".into()),
             hooks: Some(hooks_codex()),
+            transcript: Some(transcript_codex()),
             ..Default::default()
         };
         let mut kinds = HashMap::new();
@@ -600,6 +672,13 @@ impl Manifest {
             if let Some(e) = m.hooks.as_ref().and_then(|h| validate_hooks(k, h)) {
                 return Err(e);
             }
+            if let Some(e) = m
+                .transcript
+                .as_ref()
+                .and_then(|t| validate_transcript(k, t))
+            {
+                return Err(e);
+            }
         }
         Ok(())
     }
@@ -663,6 +742,11 @@ fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
         }
     }
     let field = |f: &str| plain(f, false);
+    if h.transcript_field.as_deref().is_some_and(|f| !field(f)) {
+        return Some(format!(
+            "{k}: hooks.transcript_field must be a plain payload field name"
+        ));
+    }
     for r in &h.rules {
         if !h
             .events
@@ -700,6 +784,41 @@ fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
                 r.event
             ));
         }
+    }
+    None
+}
+
+/// The first problem with a kind's transcript profile, if any: bounded plain names, and roots
+/// that are absolute (or under `~/`) with no `..`.
+fn validate_transcript(k: &str, t: &TranscriptProfile) -> Option<String> {
+    let keys = |p: &[String]| !p.is_empty() && p.len() <= 4 && p.iter().all(|x| plain(x, false));
+    let root_ok = |r: &str| {
+        let rest = r.strip_prefix("~/").unwrap_or(r);
+        (r.starts_with("~/") || r.starts_with('/'))
+            && r.len() <= MAX_STR
+            && !r.chars().any(|c| c.is_control())
+            && rest.trim_matches('/').len() > 1
+            && !rest.split('/').any(|c| c == "..")
+    };
+    if t.roots.is_empty() || t.roots.len() > 4 || !t.roots.iter().all(|r| root_ok(r)) {
+        return Some(format!(
+            "{k}: transcript.roots takes 1 to 4 absolute or `~/` directories with no '..'"
+        ));
+    }
+    if !keys(&t.select.path)
+        || t.select.equals.is_empty()
+        || t.select.equals.len() > 64
+        || t.select.equals.chars().any(|c| c.is_control())
+    {
+        return Some(format!("{k}: bad transcript.select"));
+    }
+    if !keys(&t.text.path)
+        || t.text.item_types.is_empty()
+        || t.text.item_types.len() > 4
+        || !t.text.item_types.iter().all(|x| plain(x, true))
+        || !plain(&t.text.field, false)
+    {
+        return Some(format!("{k}: bad transcript.text"));
     }
     None
 }
@@ -749,12 +868,14 @@ fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
         || a.mcp_add != b.mcp_add
         || perms(a) != perms(b)
         || a.hooks != b.hooks
+        || a.transcript != b.transcript
 }
 
 impl Store {
     /// Kinds already in the active manifest whose incoming entry would change what a launch
     /// executes (command, resume form, model/effort/permission arguments) or which file a hook
-    /// installer edits and what it runs (the `hooks` profile). Screen-rule changes do not count:
+    /// installer edits and what it runs (the `hooks` profile), or which files `thread.transcript`
+    /// may read (the `transcript` profile). Screen-rule changes do not count:
     /// they only affect how a screen is read. A manifest that does not parse yields no names
     /// here; `load` reports that error itself.
     pub fn exec_changes(&self, text: &str) -> Vec<String> {

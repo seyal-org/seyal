@@ -36,6 +36,7 @@ mod ops;
 mod orch;
 mod ship;
 pub(crate) mod spawn;
+pub(crate) mod transcript;
 pub(crate) mod workflow;
 
 /// Automation will not type into a prompt a person touched this recently.

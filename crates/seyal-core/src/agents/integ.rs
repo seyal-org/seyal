@@ -88,6 +88,12 @@ pub const SPECS: &[ActionSpec] = &[
         params: "{agent, limit?, role?}",
     },
     ActionSpec {
+        name: "thread.transcript",
+        description: "The newest assistant messages (limit, default 1, at most 20) from the provider's own transcript file, read on demand: assistant text only, masked, each cut to 8 KiB and 64 KiB in all. A claim from that file, never Seyal's record; the path is never shown. A parent may read its descendants and an agent itself; a child may read only its direct parent, limit 1",
+        scope: "read",
+        params: "{agent, limit?}",
+    },
+    ActionSpec {
         name: "thread.recap",
         description: "Fallback for a harness without a structured thread: the agent's current screen text, labelled as an observed recap, not a transcript",
         scope: "read",
@@ -665,6 +671,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 "structured": !g.threads.get(a).is_none_or(|t| t.is_empty())}),
             )
         }
+        "thread.transcript" => crate::agents::transcript::thread_transcript(rt, &p),
         "thread.recap" => {
             let a = str_arg(&p, "agent")?;
             let v = rt.call("agent.get", json!({"agent": a}))?;

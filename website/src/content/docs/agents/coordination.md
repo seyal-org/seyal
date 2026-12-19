@@ -9,7 +9,7 @@ Keep implementation and review moving in separate panes. For example, let one ag
 
 Start agents in tabs or splits using [agent automation](/agents/automation/). Give each a name that describes its job, such as `implement` or `review`. For tasks that edit the same repository independently, give each writer a [separate worktree](/terminal/git-review/).
 
-Use the bell or **Cmd+J** to jump to blocked work. From the CLI, `agent.wait` can wait for any or all named agents to match the states you choose. Read the matching pane and verify tests or diffs before treating the task as complete.
+Use the bell or **Cmd+J** to jump to blocked work. From the CLI, `agent.wait` can wait for any or all named agents to match the states you choose. Read the matching pane and verify tests or diffs before treating the task as complete. **Not in release 2026.12.16:** each agent in the answer says where its state came from, `"source":"reported"` (the agent or its hooks said so) or `"source":"observed"` (seen on the terminal).
 
 ## Send a handover
 
@@ -27,6 +27,17 @@ The receiving agent reports with `agent.result` from its own pane identity. Use 
 ## Read a child's or parent's reply
 
 **Not in release 2026.12.16.** An agent that reports the end of its turn with `reply` (Claude Code's `Stop` hook sends its last message this way) leaves that reply in its thread, masked and at most 8 KiB. `agent.prompt` with `wait` returns it as `reply`, labelled `reported`, and a parent reads a child's replies with `thread.get {"agent":"child","role":"reply"}`. The child can read back only its direct parent's last reply, with `thread.get {"agent":"parent","role":"reply","limit":1}`, and nothing else of the parent. A reply is what the agent said, not proof the work is correct: check tests and diffs.
+
+## Read an agent's transcript
+
+**Not in release 2026.12.16.** `thread.transcript {"agent":"child","limit":3}` returns the newest assistant messages (1 to 20, default 1) from the file the agent's own program keeps for its conversation, when the agent's hook has named it (see [hooks](/agents/integrations/)). It is read when you ask and nothing is stored. A parent reads its children and further descendants, and an agent reads itself. A child can read back only its direct parent's newest message (`limit` 1, or no limit), and nothing else of the parent; siblings, grandparents and unrelated agents are denied.
+
+```json
+{"agent": "child", "available": true, "entries": [{"text": "..."}], "truncated": false,
+ "source": "transcript", "note": "a claim from the provider's file"}
+```
+
+Only assistant text comes back, never tool input or output or thinking. Secrets Seyal knows are masked, a message is cut to 8 KiB and a reply to 64 KiB (`truncated` says so), and only the last 1 MiB of the file is looked at. When there is nothing to read, the answer is `{"available": false, "reason": "..."}`: no hook has named a file, the agent kind has none, or the file is not one Seyal will open (outside the directories its kind allows, not a regular `.jsonl` file you own, a link, or gone). The reason never says where the file is. The text is what the provider's file claims the agent said, not proof the work is correct: check tests and diffs.
 
 ## Take over a pane
 

@@ -468,6 +468,14 @@ pub enum Lifetime {
     Persistent,
 }
 
+/// A transcript path an agent's own hook reported, with the kind whose `transcript` profile
+/// reads it. Deliberately not `Serialize` or `Debug`: the path is never printed.
+#[derive(Clone)]
+pub struct TranscriptRef {
+    pub kind: String,
+    pub path: String,
+}
+
 pub struct Agent {
     pub name: String,
     pub kind: String,
@@ -479,6 +487,9 @@ pub struct Agent {
     pub report: Option<Report>,
     /// The provider's own conversation id, if the agent or its hook reported it.
     pub provider_session: Option<String>,
+    /// The transcript file this occupant's own hook named, private to Core: never serialized,
+    /// logged or shown. See `agents::transcript`.
+    pub transcript: Option<TranscriptRef>,
     pub created: Instant,
     pub state_since: Instant,
     pub last_state: State,

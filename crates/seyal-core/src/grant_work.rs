@@ -315,6 +315,7 @@ mod tests {
                 lifetime: Default::default(),
                 report: None,
                 provider_session: None,
+                transcript: None,
                 created: now,
                 state_since: now,
                 last_state: crate::agent::State::Unknown,

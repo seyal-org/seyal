@@ -23,6 +23,7 @@ const ON_DESCENDANT: &[(&str, &str)] = &[
     ("agent.explain", "agent"),
     ("agent.focus", "agent"),
     ("thread.get", "agent"),
+    ("thread.transcript", "agent"),
 ];
 
 impl Runtime {
@@ -203,12 +204,15 @@ impl Runtime {
                         | "agent.close_impact"
                         | "agent.children"
                         | "thread.get"
+                        | "thread.transcript"
                 );
-                // A child may read its direct parent's last reply, and nothing else of it.
-                let parent_reply = method == "thread.get"
-                    && params["role"] == "reply"
-                    && params["limit"] == 1
-                    && self.is_direct_parent(&me, session, target);
+                // A child may read its direct parent's last reply, and nothing else of it: from
+                // the thread, the last reply; from the provider's transcript, the last message.
+                let parent_reply = match method {
+                    "thread.get" => params["role"] == "reply" && params["limit"] == 1,
+                    "thread.transcript" => params["limit"].is_null() || params["limit"] == 1,
+                    _ => false,
+                } && self.is_direct_parent(&me, session, target);
                 if self.owns_agent(session, target) || (read_only && target == me) || parent_reply {
                     Some(Ok(()))
                 } else {

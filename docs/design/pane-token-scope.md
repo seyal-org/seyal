@@ -56,3 +56,5 @@ read; unknown lineage is denied. Delegation tasks and handovers give no read aut
 else of the parent stays closed to the child: its screen (`agent.read`), its prompts, `agent.get`,
 longer reads, other roles, grandparents, siblings and unrelated agents. `thread.get` stays a
 read-scope, untargeted action; the rule lives in the spawn gate.
+
+**Not in release 2026.12.16.** `thread.transcript` follows the same rule: an agent reads itself and its descendants, and a child reads its direct parent's newest message only (`limit` 1 or none); siblings, cousins and grandparents are denied. What it reads, and why that is safe, is in [reading an agent's transcript](agent-transcript-read.md).

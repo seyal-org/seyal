@@ -73,6 +73,7 @@ impl Runtime {
                 lifetime: crate::agent::Lifetime::Persistent,
                 report: None,
                 provider_session: None,
+                transcript: None,
                 created: now,
                 state_since: now,
                 last_state: crate::agent::State::Unknown,
@@ -257,8 +258,29 @@ impl Runtime {
             wait: Option<Value>,
             reply: Option<String>,
             hook: Option<Hook>,
+            /// A built-in kind's hook, mapped by `seyalctl agent hook`, names its transcript here.
+            transcript: Option<HookTranscript>,
+        }
+        #[derive(Deserialize)]
+        struct HookTranscript {
+            kind: String,
+            path: String,
         }
         let mut a: Rep = params(p)?;
+        // The transcript path this report names, if its hook carries one; kept only through
+        // this pane-authenticated call (never `agent.report`), and only for a kind whose
+        // `hooks.transcript_field` is set in the active manifest.
+        let mut transcript: Option<(String, String)> = a.transcript.take().and_then(|t| {
+            let named = self.x_inner(|i| {
+                i.manifest
+                    .active
+                    .kind(&t.kind)
+                    .and_then(|k| k.hooks.as_ref())
+                    .is_some_and(|h| h.transcript_field.is_some())
+            });
+            (named && t.path.len() <= 4096 && !t.path.chars().any(|c| c.is_control()))
+                .then_some((t.kind, t.path))
+        });
         if let Some(h) = a.hook.take() {
             let profile = self
                 .x_inner(|i| {
@@ -276,10 +298,16 @@ impl Runtime {
                         ),
                     )
                 })?;
-            // An event that says nothing about state changes nothing.
-            let Some(m) =
-                crate::hooks::map_event(&profile, &h.event, &crate::hooks::bound_fields(&h.fields))
-            else {
+            let fields = crate::hooks::bound_fields(&h.fields);
+            if let Some(path) = crate::hooks::transcript_field_value(&profile, &fields) {
+                transcript = Some((h.kind.clone(), path));
+            }
+            // An event that says nothing about state changes nothing (its transcript path is
+            // still the agent's own word about where its conversation is).
+            let Some(m) = crate::hooks::map_event(&profile, &h.event, &fields) else {
+                if let Some((kind, path)) = transcript.take() {
+                    self.note_transcript(&a.pane, kind, path);
+                }
                 return Ok(json!({"applied": false, "mapped": false}));
             };
             a.state = json!(m.state);
@@ -299,6 +327,30 @@ impl Runtime {
             "agent.report",
             json!({"agent": name, "state": a.state, "message": a.message, "seq": a.seq, "wait": a.wait, "reply": a.reply}),
         )
+        .inspect(|_| {
+            if let Some((kind, path)) = transcript {
+                self.note_transcript(&a.pane, kind, path);
+            }
+        })
         .map(|r| json!({"agent": name, "applied": r["applied"]}))
+    }
+
+    /// Keeps `path` (a transcript file a hook of `kind` named) on the agent of `pane`'s session,
+    /// privately: a new value replaces the old one, and nothing serializes it.
+    fn note_transcript(&self, pane: &str, kind: String, path: String) {
+        let Some(session) = self
+            .model
+            .locked()
+            .panes
+            .iter()
+            .find(|x| x.id == pane)
+            .map(|x| x.session.clone())
+        else {
+            return;
+        };
+        let name = self.register_pane_agent(pane, &session);
+        if let Some(a) = self.agents.locked().get_mut(&name) {
+            a.transcript = Some(crate::agent::TranscriptRef { kind, path });
+        }
     }
 }

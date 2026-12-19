@@ -334,6 +334,10 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("background.detail", "reply: tail at most 64 KiB"),
     ("agent.read", "reply: at most 256 KiB (MAX_READ_BYTES)"),
     (
+        "thread.transcript",
+        "reply: at most 20 messages, 8 KiB each and 64 KiB in all",
+    ),
+    (
         "browser.snapshot",
         "reply: at most 10 000 short lines (MAX_SNAPSHOT_LINES), screen class",
     ),

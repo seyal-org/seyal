@@ -224,3 +224,144 @@ fn a_closed_parents_name_taken_by_another_agent_gives_no_read() {
         json!({"agent": "root", "role": "reply", "limit": 1}),
     );
 }
+
+/// A claude-like transcript of two assistant messages, `<name> one` and `<name> two`, under the
+/// test HOME's `~/.claude/projects` (a root of the built-in claude profile).
+fn write_transcript(name: &str) -> String {
+    let home = PathBuf::from(std::env::var_os("HOME").expect("tests/common sets HOME"));
+    let dir = home.join(".claude/projects/lineage");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}-{}.jsonl", std::process::id()));
+    let line = |t: String| {
+        json!({"type": "assistant", "message": {"role": "assistant",
+            "content": [{"type": "text", "text": t}]}})
+        .to_string()
+    };
+    let body = format!(
+        "{}\n{}\n",
+        line(format!("{name} one")),
+        line(format!("{name} two"))
+    );
+    std::fs::write(&path, body).unwrap();
+    path.to_str().unwrap().to_owned()
+}
+
+/// The agent's own hook (a claude `Stop`) names its transcript, as it would from its pane.
+fn name_transcript(rt: &Arc<Runtime>, agent: &str, path: &str) {
+    let pane = ok(rt, "agent.get", json!({"agent": agent}))["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    ok(
+        rt,
+        "pane.report",
+        json!({"pane": pane, "hook": {"kind": "claude", "event": "Stop",
+            "fields": {"transcript_path": path}}}),
+    );
+}
+
+#[test]
+fn transcript_reads_follow_the_lineage_a_parent_reads_down_and_a_child_reads_one_message_up() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    let standin = json!(["/bin/sh", "-c", STANDIN]);
+    for n in ["root", "loner"] {
+        ok(
+            &rt,
+            "agent.start",
+            json!({"name": n, "kind": "standin", "argv": standin, "placement": "tab"}),
+        );
+    }
+    let mut root = connect(&sock, &token_of(&rt, "root"));
+    for n in ["kid", "sib"] {
+        root.call("agent.start", json!({"name": n, "kind": "standin", "argv": standin, "placement": "tab", "parent": "root", "focus": false}))
+            .unwrap();
+    }
+    let mut kid = connect(&sock, &token_of(&rt, "kid"));
+    kid.call("agent.start", json!({"name": "grand", "kind": "standin", "argv": standin, "placement": "tab", "parent": "kid", "focus": false}))
+        .unwrap();
+    let mut grand = connect(&sock, &token_of(&rt, "grand"));
+    for n in ["root", "kid", "sib", "grand", "loner"] {
+        name_transcript(&rt, n, &write_transcript(n));
+    }
+    let texts = |v: &Value| -> Vec<String> {
+        v["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["text"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    // The parent reads its child and grandchild, and itself.
+    let got = root
+        .call("thread.transcript", json!({"agent": "kid", "limit": 2}))
+        .unwrap();
+    assert_eq!(texts(&got), ["kid one", "kid two"], "{got}");
+    assert_eq!(got["source"], "transcript");
+    assert_eq!(got["available"], true);
+    let got = root
+        .call("thread.transcript", json!({"agent": "grand"}))
+        .unwrap();
+    assert_eq!(texts(&got), ["grand two"], "{got}");
+    assert!(
+        root.call("thread.transcript", json!({"agent": "root"}))
+            .is_ok()
+    );
+    // The path is never in a reply.
+    assert!(!got.to_string().contains(".jsonl"), "{got}");
+
+    // The child reads its direct parent's newest message, with or without naming limit 1.
+    for p in [
+        json!({"agent": "root", "limit": 1}),
+        json!({"agent": "root"}),
+    ] {
+        let got = kid.call("thread.transcript", p).unwrap();
+        assert_eq!(texts(&got), ["root two"], "{got}");
+    }
+    // Nothing more of the parent, and nobody else: two messages, a sibling, the unlinked agent.
+    denied(
+        &mut kid,
+        "thread.transcript",
+        json!({"agent": "root", "limit": 2}),
+    );
+    denied(
+        &mut kid,
+        "thread.transcript",
+        json!({"agent": "root", "limit": 20}),
+    );
+    denied(
+        &mut kid,
+        "thread.transcript",
+        json!({"agent": "sib", "limit": 1}),
+    );
+    denied(
+        &mut kid,
+        "thread.transcript",
+        json!({"agent": "loner", "limit": 1}),
+    );
+    // The child reads itself and its own child.
+    assert!(
+        kid.call("thread.transcript", json!({"agent": "kid", "limit": 2}))
+            .is_ok()
+    );
+    assert!(
+        kid.call("thread.transcript", json!({"agent": "grand"}))
+            .is_ok()
+    );
+    // A grandchild reads its parent, not the root (a grandparent).
+    let got = grand
+        .call("thread.transcript", json!({"agent": "kid", "limit": 1}))
+        .unwrap();
+    assert_eq!(texts(&got), ["kid two"], "{got}");
+    denied(
+        &mut grand,
+        "thread.transcript",
+        json!({"agent": "root", "limit": 1}),
+    );
+    denied(
+        &mut grand,
+        "thread.transcript",
+        json!({"agent": "sib", "limit": 1}),
+    );
+}

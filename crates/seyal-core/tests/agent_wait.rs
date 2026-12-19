@@ -884,6 +884,8 @@ fn a_stop_failure_hook_fails_the_agent_once_alerts_and_a_new_prompt_clears_it() 
         )
         .unwrap();
     assert_eq!(w["satisfied"], true, "{w}");
+    // The process ended: that is what was seen, not what anything claimed.
+    assert_eq!(w["agents"][0]["source"], "observed", "{w}");
 
     // A new prompt answers it, and it does not come back while the screen reads idle.
     rt.call(
@@ -906,6 +908,25 @@ fn a_stop_failure_hook_fails_the_agent_once_alerts_and_a_new_prompt_clears_it() 
     rt.call("pane.report", json!({"pane": pane, "state": "working"}))
         .unwrap();
     assert_eq!(agent(&rt, &pane).unwrap()["state"], "working");
+}
+
+#[test]
+fn wait_entries_say_whether_the_state_was_reported_or_observed() {
+    let (rt, _) = start();
+    ok_start(&rt);
+    rt.call(
+        "agent.report",
+        json!({"agent": "w", "state": "idle", "seq": 1}),
+    )
+    .unwrap();
+    let w = rt
+        .call("agent.wait", json!({"agents": ["w"], "timeout_ms": 2000}))
+        .unwrap();
+    assert_eq!(w["satisfied"], true, "{w}");
+    assert_eq!(w["agents"][0]["state"], "idle", "{w}");
+    assert_eq!(w["agents"][0]["source"], "reported", "{w}");
+    // No reply text rides on a wait entry.
+    assert!(w["agents"][0].get("reply").is_none() && w["agents"][0].get("text").is_none());
 }
 
 #[test]

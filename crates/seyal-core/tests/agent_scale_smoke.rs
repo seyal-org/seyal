@@ -1,6 +1,10 @@
 //! A small, hermetic form of the #134 scale check: many agents each have a caller waiting for
 //! them, and one completion must reach its own waiter promptly while the runtime stays
 //! responsive. The full gate (100–300 sessions, real harnesses) is run separately.
+//!
+//! `scale_gate_*` is the opt-in `#[ignore]` form at N agents (`SEYAL_SCALE_AGENTS`, default 100):
+//! synthetic stand-in agents, a liveness and latency smoke gate, not a benchmark and not real-provider
+//! qualification (docs/performance.md, "Agent scale gate").
 mod common;
 
 use std::{
@@ -90,5 +94,296 @@ fn twenty_waiters_each_return_on_their_own_completion_and_the_runtime_stays_resp
     assert!(
         worst < Duration::from_millis(1500),
         "a waiter lagged {worst:?}"
+    );
+}
+
+/// Agents the scale gate starts when `SEYAL_SCALE_AGENTS` is not set.
+const GATE_DEFAULT: usize = 100;
+/// The most the gate accepts. The runtime holds at most 256 sessions (`MAX_SESSIONS`); the
+/// gate keeps headroom for the churn step's replacements, so 300 waits for that cap to be raised.
+const GATE_MAX: usize = 240;
+const SAMPLES: usize = 100;
+
+fn gate_agents() -> usize {
+    match std::env::var("SEYAL_SCALE_AGENTS") {
+        Ok(v) => v
+            .trim()
+            .parse::<usize>()
+            .unwrap_or_else(|_| panic!("SEYAL_SCALE_AGENTS={v:?} is not a number"))
+            .clamp(1, GATE_MAX),
+        Err(_) => GATE_DEFAULT,
+    }
+}
+
+/// Nearest-rank percentile of an ascending list.
+fn pct(sorted: &[Duration], p: f64) -> Duration {
+    let rank = ((p / 100.0) * sorted.len() as f64).ceil() as usize;
+    sorted[rank.clamp(1, sorted.len()) - 1]
+}
+
+type Waited = (Instant, Result<Value, String>);
+
+/// An outstanding `agent.wait` for idle on `agents` (`mode:"all"` for the combined one).
+fn wait_idle(r: &Arc<Runtime>, agents: Vec<String>, all: bool) -> thread::JoinHandle<Waited> {
+    let r = r.clone();
+    thread::spawn(move || {
+        let mut p = json!({"agents": agents, "until": ["idle"], "timeout_ms": 120_000});
+        if all {
+            p["mode"] = json!("all");
+        }
+        let v = r.call("agent.wait", p).map_err(|e| e.code);
+        (Instant::now(), v)
+    })
+}
+
+fn start_working(r: &Arc<Runtime>, name: &str) {
+    ok(
+        r,
+        "agent.start",
+        json!({"name": name, "kind": "generic", "placement": "tab", "argv": ["/bin/sh", "-c", WORKING]}),
+    );
+}
+
+/// 100 timed calls of `m`, one agent per call in turn. `thread.get` of an agent that has said
+/// nothing yet may answer `not_found`; any other refusal fails the gate.
+fn sample(r: &Arc<Runtime>, m: &str, names: &[String], p: impl Fn(&str) -> Value) -> Vec<Duration> {
+    let mut t = vec![];
+    for i in 0..SAMPLES {
+        let n = &names[i % names.len()];
+        let at = Instant::now();
+        let out = r.call(m, p(n));
+        t.push(at.elapsed());
+        if let Err(e) = out {
+            assert!(
+                m == "thread.get" && e.code == "not_found",
+                "{m} {n}: {} {}",
+                e.code,
+                e.message
+            );
+        }
+    }
+    t.sort();
+    t
+}
+
+/// User plus system CPU time of this process in clock ticks, and ticks per second (Linux only).
+fn cpu_ticks() -> Option<(u64, f64)> {
+    let stat = std::fs::read_to_string("/proc/self/stat").ok()?;
+    // Fields after the command name, which may hold spaces and parentheses: state is the first.
+    let rest = stat.get(stat.rfind(')')? + 1..)?;
+    let f: Vec<&str> = rest.split_whitespace().collect();
+    let used = f.get(11)?.parse::<u64>().ok()? + f.get(12)?.parse::<u64>().ok()?;
+    let hz = std::process::Command::new("getconf")
+        .arg("CLK_TCK")
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8(o.stdout).ok()?.trim().parse::<f64>().ok())
+        .unwrap_or(100.0);
+    Some((used, hz))
+}
+
+/// Cores this process used over `secs` with nothing changing; `None` where /proc is absent.
+fn cpu_cores(secs: u64) -> Option<f64> {
+    let (a, hz) = cpu_ticks()?;
+    let at = Instant::now();
+    thread::sleep(Duration::from_secs(secs));
+    let (b, _) = cpu_ticks()?;
+    Some((b - a) as f64 / hz / at.elapsed().as_secs_f64())
+}
+
+fn threads() -> Option<usize> {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()?
+        .lines()
+        .find_map(|l| l.strip_prefix("Threads:")?.trim().parse().ok())
+}
+
+fn list_len(r: &Arc<Runtime>) -> usize {
+    ok(r, "agent.list", json!({})).as_array().unwrap().len()
+}
+
+#[test]
+#[ignore = "scale gate: run by extended CI (soak-smoke) or with --ignored"]
+fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
+    let n = gate_agents();
+    let r = Runtime::new();
+    let names: Vec<String> = (0..n).map(|i| format!("s{i}")).collect();
+
+    // 1. Every start succeeds and the list shows them all.
+    let begun = Instant::now();
+    for name in &names {
+        start_working(&r, name);
+    }
+    let started = begun.elapsed();
+    assert_eq!(list_len(&r), n, "agent.list after {n} starts");
+
+    // 4a. CPU with nothing waiting.
+    thread::sleep(Duration::from_secs(1));
+    let quiet = cpu_cores(5);
+
+    // 2. One wait per agent plus one for all of them, all outstanding.
+    let singles: Vec<_> = names
+        .iter()
+        .map(|name| wait_idle(&r, vec![name.clone()], false))
+        .collect();
+    let everyone = wait_idle(&r, names.clone(), true);
+    thread::sleep(Duration::from_secs(1));
+    assert!(
+        singles.iter().all(|w| !w.is_finished()) && !everyone.is_finished(),
+        "a wait returned while every agent was working"
+    );
+    let waiting_threads = threads();
+
+    // 3. Ordinary calls stay quick with every wait outstanding.
+    let mut worst = Duration::ZERO;
+    let mut rows = vec![];
+    for (m, p) in [
+        ("agent.list", (|_: &str| json!({})) as fn(&str) -> Value),
+        ("agent.get", |a| json!({"agent": a})),
+        ("agent.read", |a| json!({"agent": a})),
+        ("thread.get", |a| json!({"agent": a, "limit": 1})),
+    ] {
+        let t = sample(&r, m, &names, p);
+        let (p50, p99, max) = (pct(&t, 50.0), pct(&t, 99.0), *t.last().unwrap());
+        eprintln!("scale gate: n={n} {m}: p50 {p50:?} p99 {p99:?} max {max:?}");
+        rows.push((m, p99, max));
+        worst = worst.max(max);
+    }
+
+    // 4b. CPU with every wait outstanding.
+    let busy = cpu_cores(5);
+    match (quiet, busy) {
+        (Some(q), Some(b)) => {
+            eprintln!(
+                "scale gate: n={n} cpu no waiters {q:.3} cores, {} waiters {b:.3} cores, ratio {:.2}, threads with waiters {:?}",
+                n + 1,
+                b / q.max(0.001),
+                waiting_threads
+            );
+            assert!(q < 0.5, "{q:.3} cores with no waiters");
+            assert!(b < 0.5, "{b:.3} cores with {} waiters", n + 1);
+        }
+        _ => common::skipped("scale gate: CPU needs /proc (Linux); CPU assertions skipped"),
+    }
+    for (m, p99, max) in rows {
+        assert!(p99 < Duration::from_millis(250), "{m} p99 {p99:?}");
+        assert!(max < Duration::from_secs(1), "{m} max {max:?}");
+    }
+
+    // 5. Each agent works, then reports idle with a reply, last agent first.
+    let mut reported_at = vec![Instant::now(); n];
+    let mut reported_done = vec![Instant::now(); n];
+    for i in (0..n).rev() {
+        ok(
+            &r,
+            "agent.report",
+            json!({"agent": names[i], "state": "working"}),
+        );
+        // Taken before the report, so no waiter can return earlier than this and be right.
+        reported_at[i] = Instant::now();
+        ok(
+            &r,
+            "agent.report",
+            json!({"agent": names[i], "state": "idle", "reply": format!("done {i}")}),
+        );
+        reported_done[i] = Instant::now();
+        thread::sleep(Duration::from_millis(10));
+    }
+    let mut lag = vec![];
+    for (i, w) in singles.into_iter().enumerate() {
+        let (returned, v) = common::join_within(w, Duration::from_secs(5));
+        let v = v.unwrap_or_else(|e| panic!("{}: wait failed: {e}", names[i]));
+        assert_eq!(v["satisfied"], true, "{}: {v}", names[i]);
+        assert_eq!(v["agents"][0]["state"], "idle", "{}: {v}", names[i]);
+        assert!(
+            returned >= reported_at[i],
+            "{} returned before its own report",
+            names[i]
+        );
+        lag.push(returned.saturating_duration_since(reported_done[i]));
+    }
+    let (returned, v) = common::join_within(everyone, Duration::from_secs(5));
+    let v = v.unwrap_or_else(|e| panic!("mode all wait failed: {e}"));
+    assert_eq!(v["satisfied"], true, "{v}");
+    assert!(
+        returned >= reported_at[0],
+        "the mode all wait returned before the last report"
+    );
+    for (i, name) in names.iter().enumerate() {
+        let got = ok(
+            &r,
+            "thread.get",
+            json!({"agent": name, "role": "reply", "limit": 1}),
+        );
+        assert_eq!(
+            got["entries"][0]["text"],
+            format!("done {i}"),
+            "{name}: {got}"
+        );
+    }
+    lag.sort();
+    let (p50, p99) = (pct(&lag, 50.0), pct(&lag, 99.0));
+    eprintln!("scale gate: n={n} completion-to-return p50 {p50:?} p99 {p99:?}");
+    assert!(p50 < Duration::from_millis(300), "p50 {p50:?}");
+    assert!(p99 < Duration::from_secs(1), "p99 {p99:?}");
+
+    // 6. Churn: closing agents that are being waited on ends their waits; replacements start.
+    let churn = 10.min(n);
+    for name in &names[..churn] {
+        ok(
+            &r,
+            "agent.report",
+            json!({"agent": name, "state": "working"}),
+        );
+        let at = Instant::now();
+        while ok(&r, "agent.get", json!({"agent": name}))["state"] != "working" {
+            assert!(at.elapsed() < Duration::from_secs(5), "{name} never worked");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let waits: Vec<_> = names[..churn]
+        .iter()
+        .map(|name| wait_idle(&r, vec![name.clone()], false))
+        .collect();
+    thread::sleep(Duration::from_millis(500));
+    assert!(waits.iter().all(|w| !w.is_finished()), "a wait ended early");
+    for name in &names[..churn] {
+        ok(&r, "agent.close", json!({"agent": name, "confirm": true}));
+    }
+    let closed = Instant::now();
+    for (w, name) in waits.into_iter().zip(&names) {
+        // An error (the agent is gone) or an exit both end the wait; hanging does not.
+        let (returned, out) = common::join_within(w, Duration::from_secs(2));
+        eprintln!(
+            "scale gate: {name} wait ended {:?} after close: {}",
+            returned.saturating_duration_since(closed),
+            out.map_or_else(|e| e, |v| format!("satisfied={}", v["satisfied"]))
+        );
+    }
+    assert_eq!(list_len(&r), n - churn);
+    for i in 0..churn {
+        start_working(&r, &format!("c{i}"));
+    }
+    assert_eq!(list_len(&r), n, "agent.list after churn");
+
+    // 7. Teardown leaves nothing behind.
+    let begun = Instant::now();
+    let all: Vec<String> = ok(&r, "agent.list", json!({}))
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["agent"].as_str().unwrap().to_string())
+        .collect();
+    for name in &all {
+        ok(&r, "agent.close", json!({"agent": name, "confirm": true}));
+    }
+    while list_len(&r) != 0 {
+        assert!(begun.elapsed() < Duration::from_secs(5), "agents remain");
+        thread::sleep(Duration::from_millis(50));
+    }
+    eprintln!(
+        "scale gate: n={n} ok, starts {started:?} ({:?} each), teardown {:?}, worst sampled call {worst:?}",
+        started / n as u32,
+        begun.elapsed()
     );
 }

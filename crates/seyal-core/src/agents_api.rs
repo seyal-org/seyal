@@ -148,6 +148,18 @@ impl Runtime {
         }
     }
 
+    /// Forgets the transcript path of `name` while it still holds `sid`: the occupant is gone.
+    fn forget_transcript(&self, name: &str, sid: &str) {
+        if let Some(a) = self
+            .agents
+            .locked()
+            .get_mut(name)
+            .filter(|a| a.session == sid && a.transcript.is_some())
+        {
+            a.transcript = None;
+        }
+    }
+
     /// Sets a failed report aside (a new prompt was sent). Any other report is left alone.
     pub(crate) fn clear_failed(&self, name: &str) {
         if let Some(r) = self
@@ -196,6 +208,10 @@ impl Runtime {
         let (now, lim) = (Instant::now(), self.report_limits());
         let observed = settle_idle(observe(&text), session.quiet_for(), self.settle_window());
         let identity = report.as_ref().map(|r| (r.at, r.seq));
+        // The program that named a transcript is gone once the shell is back at its prompt.
+        if session.shell_at_prompt() {
+            self.forget_transcript(name, &sid);
+        }
         let (report, ended) = report_in_force(
             session.shell_at_prompt(),
             report,
@@ -563,6 +579,7 @@ impl Runtime {
                         lifetime: a.lifetime,
                         report: None,
                         provider_session: None,
+                        transcript: None,
                         created: now,
                         state_since: now,
                         last_state: State::Unknown,
@@ -686,8 +703,8 @@ impl Runtime {
                         });
                     let mut states = vec![];
                     for (name, sid) in &targets {
-                        let (st, ..) = self.agent_state(name, Some(sid))?;
-                        states.push(json!({"agent": name, "state": st}));
+                        let (st, src, ..) = self.agent_state(name, Some(sid))?;
+                        states.push(json!({"agent": name, "state": st, "source": src}));
                     }
                     let hit = |v: &Value| until.iter().any(|u| json!(u) == v["state"]);
                     let done = if all {

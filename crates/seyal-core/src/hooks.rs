@@ -152,8 +152,8 @@ const MAX_TASK_TEXT: usize = 256;
 
 /// The part of a hook's JSON a profile can read, bounded: top-level string fields (cut to 8 KiB)
 /// and lists of objects (at most 32, keeping only their short `type`, `status`, `description` and
-/// `summary` strings), at most 32 fields. Nothing else of a payload (tool input, transcripts) is
-/// carried on. The hook process cuts it before sending and the daemon cuts it again on receipt.
+/// `summary` strings), at most 32 fields. Nothing else of a payload (tool input, transcript contents) is
+/// carried on; a transcript's path is a string field like any other. The hook process cuts it before sending and the daemon cuts it again on receipt.
 pub fn bound_fields(payload: &Value) -> Value {
     let mut out = serde_json::Map::new();
     for (k, v) in payload.as_object().into_iter().flatten() {
@@ -190,6 +190,16 @@ pub fn bound_fields(payload: &Value) -> Value {
         }
     }
     Value::Object(out)
+}
+
+/// The transcript path a hook payload names, when the profile's `transcript_field` says which
+/// field holds it: a string of a sane length with no control character. Only a hook the agent's
+/// own pane sends through `pane.report` is ever read for it; nothing validates the path here (the
+/// read re-checks it every time against the kind's `transcript.roots`).
+pub fn transcript_field_value(profile: &HookProfile, payload: &Value) -> Option<String> {
+    let field = profile.transcript_field.as_deref()?;
+    let v = payload.get(field)?.as_str()?;
+    (!v.is_empty() && v.len() <= 4096 && !v.chars().any(|c| c.is_control())).then(|| v.to_string())
 }
 
 /// A hook event is a precise statement of what happened, so its confidence is high.

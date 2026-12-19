@@ -387,7 +387,11 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                     let Some(m) = crate::hooks::map_event(profile, event, &payload) else {
                         return Ok(());
                     };
-                    serde_json::json!({"pane": pane, "state": m.state, "wait": m.wait, "reply": m.reply})
+                    // The transcript path rides along (kind and path) when the kind's profile
+                    // names the payload field; the daemon decides whether to keep it.
+                    let transcript = crate::hooks::transcript_field_value(profile, &payload)
+                        .map(|path| serde_json::json!({"kind": kind, "path": path}));
+                    serde_json::json!({"pane": pane, "state": m.state, "wait": m.wait, "reply": m.reply, "transcript": transcript})
                 }
                 None => serde_json::json!({"pane": pane, "hook": {"kind": kind, "event": event,
                     "fields": crate::hooks::bound_fields(&payload)}}),

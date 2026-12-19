@@ -23,6 +23,8 @@ Review the diff and repeat the relevant command with `--yes` to apply it. The he
 
 **Not in release 2026.12.16:** Claude Code's `Stop` hook also passes the agent's last message to Seyal as the turn's reply (see [coordinate agents](/agents/coordination/)).
 
+**Not in release 2026.12.16:** the hooks of Claude Code and Codex also name the file where the agent keeps its conversation (the `transcript_path` field of the hook's JSON). Seyal keeps that name privately, never shows it, and uses it only to answer `thread.transcript` ([read an agent's transcript](/agents/coordination/#read-an-agents-transcript)).
+
 The first edit to an existing configuration keeps a `.before-seyal` backup. Installing again preserves existing Seyal entries. Apply hook changes using the agent's normal config-loading behavior. Codex's configured event names have yet to be verified against a live Codex session.
 
 ## Add hooks for another agent kind
@@ -45,6 +47,8 @@ The first edit to an existing configuration keeps a `.before-seyal` backup. Inst
 ```
 
 Seyal reads only the fields a rule names: string fields up to 8 KiB, and for a `background` field a list of at most 32 task objects with their short `type`, `status`, `description` and `summary`. At most 32 top-level fields of an event are forwarded and everything else, such as tool input, is dropped before it leaves the hook process. The install keeps the same safeguards as for Claude Code and Codex: a diff first, a `.before-seyal` backup, no change when repeated, and uninstall removes only entries with Seyal's marker. Changing the `hooks` profile of a kind that already exists needs the `approve` scope, and `hook install` is an authority action that shows its diff and waits for `--yes`. A hook still reports through `$SEYAL_CLI`, so the note below about `SEYAL_CLI` applies.
+
+**Not in release 2026.12.16.** Two more manifest entries let a kind take part in `thread.transcript`. `hooks.transcript_field` names the payload field that holds the path of the agent's transcript file (built in: `transcript_path` for Claude Code and Codex). `transcript` says where that file may be and which lines are assistant text: `roots` (one to four absolute or `~/` directories; the file must lie under one of them after links are resolved, and a `~/` root is under your home directory), `select` (`{"path":["message","role"],"equals":"assistant"}`: a line counts when the value at the key path equals the string) and `text` (`{"path":["message","content"],"item_types":["text"],"field":"text"}`: the items of that type contribute their `field`; a plain string at the path is taken whole). Built in for Claude Code: root `~/.claude/projects`, role at `message.role`, text items of type `text`; for Codex: root `~/.codex/sessions`, role at `payload.role`, items of type `output_text`. Only a hook from the agent's own pane can name the file, only `.jsonl` regular files you own are read, and tool calls, tool results and thinking are never returned. Changing `transcript` or `hooks.transcript_field` of a kind that already exists needs the `approve` scope, like the rest of the profile. Codex's transcript layout has yet to be verified against a live Codex session.
 
 ## Verify or remove a hook
 
