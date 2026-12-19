@@ -702,19 +702,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.last_announcement_at = Instant::now();
             self.force_dirty = true;
         }
-        // The pane cursor blinks when the focused pane's cursor does (the setting, or what its
-        // program asked for with DECSCUSR); the preview in Settings blinks with the setting. Both
-        // stand still for reduced motion, and nothing is scheduled while neither is showing.
-        let blink_wanted = match self.overlay {
-            Overlay::None => self
-                .screen
-                .as_ref()
-                .is_some_and(|screen| screen.cursor.is_some() && screen.cursor_blink),
-            Overlay::Settings => self.settings_cursor_preview_blinks(),
-            _ => false,
-        };
-        let cursor_should_blink =
-            blink_wanted && self.motion_allowed() && self.window_focused && !self.window_occluded;
+        let cursor_should_blink = self.cursor_should_blink();
         if cursor_should_blink && self.last_cursor_blink.elapsed() >= Duration::from_millis(500) {
             self.cursor_visible = !self.cursor_visible;
             self.last_cursor_blink = Instant::now();
@@ -900,6 +888,22 @@ impl ApplicationHandler<UserEvent> for App {
 
 // Reports this window's focus and GPU to the service (moved out of app.rs unchanged).
 impl App {
+    /// Whether the cursor blinks now. The pane cursor blinks when the focused pane's cursor
+    /// does (the setting, or what its program asked for with DECSCUSR); the preview in Settings
+    /// blinks with the setting. Both stand still for reduced motion and in an unfocused or
+    /// hidden window, and nothing is scheduled while neither is showing.
+    pub(super) fn cursor_should_blink(&self) -> bool {
+        let blink_wanted = match self.overlay {
+            Overlay::None => self
+                .screen
+                .as_ref()
+                .is_some_and(|screen| screen.cursor.is_some() && screen.cursor_blink),
+            Overlay::Settings => self.settings_cursor_preview_blinks(),
+            _ => false,
+        };
+        blink_wanted && self.motion_allowed() && self.window_focused && !self.window_occluded
+    }
+
     pub(super) fn publish_window_state(&mut self) {
         #[cfg(feature = "embedded")]
         self.report_window_state();

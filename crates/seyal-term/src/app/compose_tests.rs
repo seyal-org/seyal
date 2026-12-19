@@ -853,3 +853,163 @@ fn every_pane_header_density_draws_its_detail_on_the_one_header_row() {
         }
     }
 }
+
+/// Runs `act` through the real actions and frames, then checks it draws frames only while it
+/// moves (one closing rebuild, then none) and, under reduced motion, none at all. A `quiet`
+/// change (nothing changes size or place) need not move even with motion on.
+fn frames_only_while_moving(
+    app: &mut App,
+    name: &str,
+    motion_on: bool,
+    quiet: bool,
+    act: &dyn Fn(&mut App),
+) {
+    (app.animations, app.reduced_motion) = (true, !motion_on);
+    (app.os_reduced_motion, app.os_high_contrast) = (false, false);
+    let owed = |app: &mut App| app.active_transition() || app.scene_motion_frame(Instant::now());
+    // Let everything that is moving (a header fade a frame starts, say) come to rest, on the
+    // real clock and the snapshot clock both.
+    let settle = |app: &mut App| {
+        for _ in 0..3 {
+            std::thread::sleep(Duration::from_millis(300));
+            app.anchor_animations(Duration::from_secs(5));
+            framed(app);
+        }
+    };
+    settle(app);
+    app.scene_motion_frame(Instant::now());
+    assert!(!owed(app), "{name}: idle draws nothing");
+    act(app);
+    framed(app);
+    if motion_on {
+        assert!(quiet || owed(app), "{name}: frames while it moves");
+        settle(app);
+        app.scene_motion_frame(Instant::now());
+    }
+    assert!(!app.active_transition(), "{name}: no frames at rest");
+    assert!(
+        !app.scene_motion_frame(Instant::now()),
+        "{name}: no rebuilds"
+    );
+    assert!(
+        !app.scene_motion_frame(Instant::now()),
+        "{name}: still idle"
+    );
+}
+
+#[test]
+fn each_interaction_animation_draws_only_while_active_and_never_with_reduced_motion() {
+    for motion_on in [true, false] {
+        let sock = serve_for_window_tests(Runtime::new());
+        let mut app = window_on(&sock);
+        app.viewport_size = (1180, 740);
+        app.call("settings.set", json!({"key":"ui.tabs","value":"titlebar"}));
+        app.read_panel_settings();
+        let ws = app.workspace.clone();
+        let first = app.tab.clone();
+        app.call("tab.create", json!({"workspace":ws}));
+        app.refresh_layout();
+        let second = app.tab.clone();
+        assert_ne!(first, second);
+
+        frames_only_while_moving(&mut app, "title-bar tab glide", motion_on, false, &|app| {
+            let other = if app.tab == first { &second } else { &first };
+            app.call("tab.activate", json!({"tab":other}));
+            app.refresh_layout();
+        });
+
+        let pane = app.views[0].pane.clone();
+        app.call("pane.split", json!({"pane":pane,"dir":"right"}));
+        app.refresh_layout();
+        frames_only_while_moving(&mut app, "pop out", motion_on, false, &|app| {
+            let pane = app.views.last().unwrap().pane.clone();
+            app.call("pane.float", json!({"pane":pane}));
+            app.refresh_layout();
+        });
+        frames_only_while_moving(&mut app, "pop in", motion_on, false, &|app| {
+            let pane = app.views.last().unwrap().pane.clone();
+            app.call("pane.dock", json!({"pane":pane}));
+            app.refresh_layout();
+        });
+
+        for (sets, name) in [
+            (
+                [("ui.tabs", "sidebar"), ("ui.sidebar", "expanded")],
+                "tabs move to the sidebar",
+            ),
+            (
+                [("ui.tabs", "sidebar"), ("ui.sidebar", "collapsed")],
+                "the sidebar eases to the rail",
+            ),
+            (
+                [("ui.tabs", "titlebar"), ("ui.sidebar", "expanded")],
+                "tabs move back to the title bar",
+            ),
+        ] {
+            let quiet = !name.contains("rail");
+            frames_only_while_moving(&mut app, name, motion_on, quiet, &|app| {
+                for (key, value) in sets {
+                    app.call("settings.set", json!({"key":key,"value":value}));
+                }
+                app.read_panel_settings();
+                app.refresh_layout();
+            });
+        }
+
+        let other = app.call("workspace.create", json!({"name":"Other"}))["workspace"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        app.call("tab.create", json!({"workspace":other}));
+        let back = app.workspace.clone();
+        app.call("workspace.activate", json!({"workspace":back}));
+        app.refresh_layout();
+        frames_only_while_moving(&mut app, "workspace slide", motion_on, false, &|app| {
+            app.call("workspace.activate", json!({"workspace":other}));
+            app.refresh_layout();
+        });
+        frames_only_while_moving(&mut app, "settings sheet", motion_on, false, &|app| {
+            app.open_settings(None);
+        });
+        frames_only_while_moving(
+            &mut app,
+            "settings sheet closing",
+            motion_on,
+            false,
+            &|app| {
+                app.set_overlay(Overlay::None);
+            },
+        );
+    }
+}
+
+#[test]
+fn the_cursor_blinks_only_with_motion_in_a_focused_visible_window() {
+    let mut app = motion_app();
+    app.screen = Some(seyal_protocol::screen::Screen {
+        cursor: Some(seyal_protocol::screen::Cursor { x: 0, y: 0 }),
+        cursor_blink: true,
+        ..Default::default()
+    });
+    assert!(app.cursor_should_blink());
+    app.reduced_motion = true;
+    assert!(!app.cursor_should_blink(), "reduced motion holds it lit");
+    app.reduced_motion = false;
+    app.os_reduced_motion = true;
+    assert!(!app.cursor_should_blink(), "and so does the system setting");
+    app.os_reduced_motion = false;
+    app.window_focused = false;
+    assert!(!app.cursor_should_blink(), "an unfocused window stays idle");
+    app.window_focused = true;
+    app.window_occluded = true;
+    assert!(!app.cursor_should_blink(), "a hidden window stays idle");
+    app.window_occluded = false;
+    app.screen.as_mut().unwrap().cursor_blink = false;
+    assert!(!app.cursor_should_blink(), "a steady cursor never blinks");
+    app.screen.as_mut().unwrap().cursor_blink = true;
+    app.screen.as_mut().unwrap().cursor = None;
+    assert!(
+        !app.cursor_should_blink(),
+        "no cursor shown, nothing scheduled"
+    );
+}
