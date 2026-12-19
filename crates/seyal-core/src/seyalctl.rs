@@ -367,19 +367,30 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 (rest.first(), rest.get(1), std::env::var("SEYAL_PANE").ok())
             else {
                 eprintln!(
-                    "usage: seyalctl agent hook <claude|codex> <event>  (hook JSON on stdin; inside a Seyal pane)"
+                    "usage: seyalctl agent hook <kind> <event>  (hook JSON on stdin; inside a Seyal pane)"
                 );
                 std::process::exit(2);
             };
-            if !crate::hooks::is_kind(kind) {
-                eprintln!("unknown agent kind {kind}; it is claude or codex");
-                std::process::exit(2);
-            }
             let raw = read_hook_stdin();
             // A payload that is not JSON still tells which event fired, but nothing more.
             let payload: Value = serde_json::from_slice(&raw).unwrap_or(Value::Null);
-            let Some(m) = crate::hooks::map_event(kind, event, &payload) else {
-                return Ok(());
+            // A built-in kind is mapped here, as before. Any other kind is mapped by the daemon
+            // from the `hooks` profile of its manifest entry, which this short-lived process does
+            // not have: it forwards the bounded fields of the payload instead.
+            let builtin = crate::agents::manifest::Manifest::builtin();
+            let report = match builtin
+                .kinds
+                .get(kind.as_str())
+                .and_then(|k| k.hooks.as_ref())
+            {
+                Some(profile) => {
+                    let Some(m) = crate::hooks::map_event(profile, event, &payload) else {
+                        return Ok(());
+                    };
+                    serde_json::json!({"pane": pane, "state": m.state, "wait": m.wait, "reply": m.reply})
+                }
+                None => serde_json::json!({"pane": pane, "hook": {"kind": kind, "event": event,
+                    "fields": crate::hooks::bound_fields(&payload)}}),
             };
             // The hook runs before the agent's dialog and agents give their hooks a second or two:
             // connecting, authenticating and reporting share one deadline, so a stuck daemon
@@ -391,10 +402,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 .saturating_sub(begun.elapsed())
                 .max(std::time::Duration::from_millis(1));
             let _ = c.set_reply_timeout(Some(left));
-            return match c.call(
-                "pane.report",
-                serde_json::json!({"pane": pane, "state": m.state, "wait": m.wait, "reply": m.reply}),
-            ) {
+            return match c.call("pane.report", report) {
                 Ok(_) => Ok(()),
                 Err(e) => {
                     let msg = e.to_string();

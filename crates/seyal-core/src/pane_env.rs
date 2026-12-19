@@ -237,17 +237,55 @@ impl Runtime {
     /// `pane.report`: the program in a pane says what it is doing. It becomes the report of the
     /// agent on that pane's session (one is registered if there is none): a claim, never proof.
     pub(crate) fn pane_report(self: &Arc<Self>, p: Value) -> CallResult {
+        /// A hook event of an agent kind the caller has no profile for: the daemon maps it with
+        /// the `hooks` profile of the kind's manifest entry.
+        #[derive(Deserialize)]
+        struct Hook {
+            kind: String,
+            event: String,
+            #[serde(default)]
+            fields: Value,
+        }
         #[derive(Deserialize)]
         struct Rep {
             pane: String,
+            #[serde(default)]
             state: Value,
             message: Option<String>,
             #[serde(default)]
             seq: u64,
             wait: Option<Value>,
             reply: Option<String>,
+            hook: Option<Hook>,
         }
-        let a: Rep = params(p)?;
+        let mut a: Rep = params(p)?;
+        if let Some(h) = a.hook.take() {
+            let profile = self
+                .x_inner(|i| {
+                    i.manifest
+                        .active
+                        .kind(&h.kind)
+                        .and_then(|k| k.hooks.clone())
+                })
+                .ok_or_else(|| {
+                    err(
+                        "invalid_params",
+                        format!(
+                            "agent kind {} has no hook profile in its manifest entry",
+                            h.kind
+                        ),
+                    )
+                })?;
+            // An event that says nothing about state changes nothing.
+            let Some(m) =
+                crate::hooks::map_event(&profile, &h.event, &crate::hooks::bound_fields(&h.fields))
+            else {
+                return Ok(json!({"applied": false, "mapped": false}));
+            };
+            a.state = json!(m.state);
+            a.wait = m.wait;
+            a.reply = m.reply;
+        }
         let session = self
             .model
             .locked()

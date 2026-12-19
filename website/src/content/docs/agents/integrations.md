@@ -25,6 +25,27 @@ Review the diff and repeat the relevant command with `--yes` to apply it. The he
 
 The first edit to an existing configuration keeps a `.before-seyal` backup. Installing again preserves existing Seyal entries. Apply hook changes using the agent's normal config-loading behavior. Codex's configured event names have yet to be verified against a live Codex session.
 
+## Add hooks for another agent kind
+
+**Not in release 2026.12.16.** An agent kind with a manifest entry can carry a `hooks` profile, and then `hook install <kind>` works for it with no change to Seyal. Load the manifest with `agent.manifest_load` ([detection manifests](/agents/#detection-manifests-and-labels)). The profile has three parts:
+
+- `settings`: the agent's settings file as one to four plain names under your home directory (for example `[".example-agent", "hooks.json"]`). A name may not be empty, `..`, or contain a path separator. The file must be JSON with a top-level `hooks` object of event lists, as the built-in kinds use.
+- `events`: up to 32 events to hook. Each has an `event` name (letters, digits, `_` and `-`) and a `report`: a state (`working`, `idle`, `blocked`, `done`, `failed`), `subagent start`, `subagent stop`, or `hook`, which sends the event's JSON to Seyal to be read by the rules.
+- `rules`: up to 64 rows for events whose report is `hook`. A row names the `event`, optionally a `when` (a payload `field` and the `values` that select the row), and an `out`: `{"state":"blocked","wait":"approval"|"input","detail":"<field>"}`, `{"state":"working"}`, `{"state":"failed","fields":["<field>"]}`, or `{"state":"idle","background":"<field>","reply":"<field>"}`. The first matching row wins; an event with no matching row changes nothing.
+
+```json
+{"version": 1, "kinds": {"example": {"command": ["example-agent"], "hooks": {
+  "settings": [".example-agent", "hooks.json"],
+  "events": [{"event": "Start", "report": "working"}, {"event": "Ask", "report": "hook"}, {"event": "End", "report": "hook"}],
+  "rules": [
+    {"event": "Ask", "out": {"state": "blocked", "wait": "approval", "detail": "tool"}},
+    {"event": "End", "out": {"state": "idle", "reply": "final_text"}}
+  ]
+}}}}
+```
+
+Seyal reads only the fields a rule names: string fields up to 8 KiB, and for a `background` field a list of at most 32 task objects with their short `type`, `status`, `description` and `summary`. At most 32 top-level fields of an event are forwarded and everything else, such as tool input, is dropped before it leaves the hook process. The install keeps the same safeguards as for Claude Code and Codex: a diff first, a `.before-seyal` backup, no change when repeated, and uninstall removes only entries with Seyal's marker. Changing the `hooks` profile of a kind that already exists needs the `approve` scope, and `hook install` is an authority action that shows its diff and waits for `--yes`. A hook still reports through `$SEYAL_CLI`, so the note below about `SEYAL_CLI` applies.
+
 ## Verify or remove a hook
 
 Open an agent in a Seyal pane. From a second shell, run `seyal --ctl agent.list` and look for the agent's state and source while using it. To diagnose a missing report, run `seyal --ctl agent.list` and read the `source`. In release 2026.12.16 a pane does not have `SEYAL_CLI` set by default, because the app bundle contains only `seyal-term`, so a hook that calls `$SEYAL_CLI` cannot report. Agents that Seyal starts with `agent.start` report through `SEYAL_AGENT_REPORT` instead ([how](/build/agent-reporting/)). Hook-based reporting by real Claude Code or Codex sessions was not tested for this release.
