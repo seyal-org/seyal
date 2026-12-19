@@ -247,6 +247,9 @@ impl Runtime {
             .collect();
         let wake = self.session_wake.locked().clone();
         let bell = Arc::clone(&self.screens.bell);
+        // The shell runs from the fork on: until it is in `sessions` below, a connection from it
+        // waits for this start (see `pane_peer::Starting`).
+        let _starting = self.starting.begin();
         let mut s = Session::spawn_themed(
             argv,
             cols.unwrap_or(80),

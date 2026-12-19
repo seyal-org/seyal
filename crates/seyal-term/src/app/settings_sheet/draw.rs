@@ -433,6 +433,14 @@ fn colors_of(value: &Value, slots: usize) -> Vec<String> {
     v
 }
 
+/// What a read-only setting shows: its recorded text, or that nothing is recorded yet.
+fn read_only_text(s: &Setting) -> String {
+    match s.value.as_str() {
+        Some("") | None => "Not recorded yet".to_owned(),
+        Some(text) => text.to_owned(),
+    }
+}
+
 /// Width of the controls of one member.
 fn control_width(s: &Setting, in_group: bool, fonts_label: &str) -> f32 {
     match s.ctl {
@@ -450,13 +458,18 @@ fn control_width(s: &Setting, in_group: bool, fonts_label: &str) -> f32 {
             .map(|(_, l)| tw(l, 13.0))
             .fold(tw(&s.display(&s.value), 13.0), f32::max)
             + 48.0)
-            .clamp(130.0, 300.0),
+            // As wide as its longest choice measures in the face in use; the row keeps it
+            // within its own width.
+            .max(130.0),
         Ctl::Font => (tw(&format!("Aa  {fonts_label}"), 13.0) + 48.0).clamp(180.0, 260.0),
         Ctl::Stepper => 150.0,
         Ctl::Swatch if s.key == "ui.workspace_colors" => 4.0 * 36.0,
         Ctl::Swatch if in_group => 28.0 + 8.0 + tw(&s.label, 13.0) + 14.0,
         Ctl::Swatch => 36.0 + 140.0,
-        Ctl::Text | Ctl::ReadOnly => 240.0,
+        // Wide enough for the value as it reads (the field pads it by 12 on each side), and at
+        // least 240; the row keeps it within its own width.
+        Ctl::Text => (tw(&s.display(&s.value), 13.0) + 24.0).max(240.0),
+        Ctl::ReadOnly => tw(&read_only_text(s), 13.0).max(240.0),
     }
 }
 
@@ -545,7 +558,14 @@ fn row_layout(sheet: &SettingsSheet, row: &Row, width: f32, config_saves: bool) 
         .collect();
     let widths: Vec<f32> = members
         .iter()
-        .map(|s| control_width(s, members.len() > 1, &sheet.font_label()))
+        .map(|s| {
+            let w = control_width(s, members.len() > 1, &sheet.font_label());
+            // A field sized to its text stays inside the row (its text is then cut).
+            match s.ctl {
+                Ctl::Select | Ctl::Text | Ctl::ReadOnly => w.min(width),
+                _ => w,
+            }
+        })
         .collect();
     let cw: f32 = widths.iter().map(|w| w + 10.0).sum();
     // Controls beside the text when the text keeps a readable column, else under it.
@@ -928,9 +948,13 @@ pub(super) fn build_with(
         }
     });
     let foot_y = bottom + 1.0;
+    // The toggle's label is as wide as it measures in the face in use (at least the 140 the
+    // footer was laid out for), so a wider system face never cuts it.
+    const NAMES: &str = "Show setting names";
+    let names_w = tw(NAMES, 13.0).ceil().max(140.0);
     // Stops short of the "Reset all…" button and wraps onto up to three lines, so the whole
     // sentence shows at any window width.
-    let mut notice_w = cx1 - cx0 - 330.0;
+    let mut notice_w = cx1 - cx0 - 330.0 - (names_w - 140.0);
     if sheet.undo.is_some() {
         let undo = [cx0 + notice_w - 70.0, foot_y + 10.0, 70.0, 32.0];
         out.button(undo, "Undo", Target::Undo, false, base);
@@ -953,18 +977,23 @@ pub(super) fn build_with(
         toggle,
         sheet.show_names,
         Target::Names,
-        "Show setting names",
+        NAMES,
         base,
     );
     out.text_aligned(
-        [toggle[0] - 150.0, foot_y, 140.0, FOOT - 1.0],
-        "Show setting names",
+        [toggle[0] - 10.0 - names_w, foot_y, names_w, FOOT - 1.0],
+        NAMES,
         c.text,
         13.0,
         false,
         2,
     );
-    let reset_all = [toggle[0] - 150.0 - 120.0, foot_y + 10.0, 110.0, 32.0];
+    let reset_all = [
+        toggle[0] - 10.0 - names_w - 120.0,
+        foot_y + 10.0,
+        110.0,
+        32.0,
+    ];
     // Nothing to reset: the button is shown but not available.
     let anything = sheet
         .model
@@ -1396,11 +1425,7 @@ fn draw_control(
             );
         }
         Ctl::ReadOnly => {
-            let shown = match s.value.as_str() {
-                Some("") | None => "Not recorded yet".to_owned(),
-                Some(text) => text.to_owned(),
-            };
-            out.text_aligned(r, &shown, c.muted, 13.0, false, 2);
+            out.text_aligned(r, &read_only_text(s), c.muted, 13.0, false, 2);
         }
         Ctl::Text => {
             let editing = sheet

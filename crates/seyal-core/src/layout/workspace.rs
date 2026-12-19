@@ -26,6 +26,11 @@ impl Model {
         id
     }
 
+    /// The pane id reserved for `session`, while its pane is not created yet.
+    pub(crate) fn reserved_pane(&self, session: &str) -> Option<&str> {
+        self.reserved.get(session).map(String::as_str)
+    }
+
     /// Forgets a reservation (the session ended before its pane existed).
     pub fn release_pane(&mut self, session: &str) {
         self.reserved.remove(session);

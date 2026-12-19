@@ -216,11 +216,27 @@ fn the_download_fallback_uses_a_private_directory_not_a_predictable_path() {
 
 #[test]
 fn ci_pins_cargo_audit_and_the_linux_fd_receive_closes_on_exec_atomically() {
-    let ci = repo_file(".github/workflows/ci.yml");
-    assert!(
-        ci.contains("tool: \"cargo-audit@"),
-        "the advisories job installs an unpinned cargo-audit"
-    );
+    // Whichever workflow installs cargo-audit pins its version.
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.github/workflows");
+    let mut installs = vec![];
+    for e in std::fs::read_dir(&dir).unwrap() {
+        let path = e.unwrap().path();
+        if path.extension().is_some_and(|x| x == "yml" || x == "yaml") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            for line in text.lines().filter(|l| {
+                l.contains("cargo-audit") && (l.contains("tool:") || l.contains("cargo install"))
+            }) {
+                installs.push((path.display().to_string(), line.trim().to_owned()));
+            }
+        }
+    }
+    assert!(!installs.is_empty(), "no workflow installs cargo-audit");
+    for (file, line) in &installs {
+        assert!(
+            line.contains("cargo-audit@") || line.contains("--version"),
+            "{file} installs an unpinned cargo-audit: {line}"
+        );
+    }
     let live = repo_file("crates/seyal-core/src/persistence/live.rs");
     assert!(
         live.contains("CMSG_CLOEXEC"),
