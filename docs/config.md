@@ -90,8 +90,9 @@ without `args`, `params` and the long technical text (the full row comes from th
 
 `actions.list` and `actions.search` return this as an additive `presentation` object (the row's `id` stays the
 automation name scripts use). `actions.search` also returns `shortcuts` from the live key table, `unavailable_code` with a reason
-(`needs_scope`, `needs_context`, `nothing_to_reopen`, `only_one_tab`, `only_one_pane`) and accepts
-`visibility: [..]` to filter.
+(`not_granted`, `needs_scope`, `outside_targets`, `needs_context`, `nothing_to_reopen`, `only_one_tab`, `only_one_pane`) and accepts
+`visibility: [..]` to filter. `available` is for the caller that asks: an action its grant refuses is `false` with
+`not_granted`, `needs_scope` or `outside_targets` (not in release 2026.12.16).
 
 **Theme**: `term.theme = "auto"` (default) follows Ghostty's config (`theme = light:X,dark:Y`, theme files, colour lines),
 else the system appearance (macOS `defaults`, GNOME `gsettings`); Term reports its window appearance and reacts to changes.

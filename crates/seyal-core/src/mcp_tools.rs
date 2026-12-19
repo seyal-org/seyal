@@ -419,7 +419,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "seyal_actions_search",
         how: How::Direct("actions.search"),
-        description: "Find other Seyal actions by keyword (there are hundreds beyond these tools): returns names, descriptions and parameters. Then run one with seyal_call.",
+        description: "Find other Seyal actions by keyword (there are hundreds beyond these tools): returns names, descriptions, parameters and whether your grant lets you run each one (`available`, with `unavailable_reason` when not). Then run an available one with seyal_call.",
         schema: || {
             obj(
                 json!({"query": s("What you want to do, e.g. \"git worktree\" or \"settings\"."), "limit": i("Maximum results (default 10).")}),

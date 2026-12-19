@@ -35,7 +35,7 @@ Ask the running Seyal, never a remembered list. Settings differ between versions
 
    The run reported scope `read`, inputs `text` and `path`, and `mutating: false`. `api.schema` describes actions, not setting values: valid values for a setting are in its row's `type` (a number range or the list of choices).
 
-4. To find an action by what it does, use `actions.search` with a `query`. `brief:true` returns short rows without the long technical text (**Not in release 2026.12.16**).
+4. To find an action by what it does, use `actions.search` with a `query`. `brief:true` returns short rows without the long technical text (**Not in release 2026.12.16**). Each row says whether you can run it: `available` is `false`, with `unavailable_reason`, when your grant refuses the action; add `available:true` to list only the ones you can run. (The check against your grant is **Not in release 2026.12.16**.)
 
 A row's `portable` tells you where the Settings window and `"config":true` save a change: `true` means into the config file, `false` means into Seyal's app data. Any setting can be written in the config file by hand.
 
