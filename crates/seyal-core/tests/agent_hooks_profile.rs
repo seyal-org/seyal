@@ -277,7 +277,7 @@ fn a_reported_hook_event_maps_by_the_kinds_profile() {
         &pane,
         "zeta",
         "Ask",
-        json!({"ask_type": "permission", "tool": "Bash", "tool_input": {"command": "rm -rf /"}}),
+        json!({"ask_type": "permission", "tool": "Bash", "tool_input": {"command": "dangerous-command"}}),
     );
     let name = rep["agent"].as_str().unwrap().to_owned();
     let a = state(&name);
@@ -286,7 +286,7 @@ fn a_reported_hook_event_maps_by_the_kinds_profile() {
     assert_eq!(a["wait"]["detail"], "Bash");
     assert_eq!(a["wait"]["confidence"], "high");
     // The tool input was never a field a rule names, so it is nowhere in the agent's record.
-    assert!(!a.to_string().contains("rm -rf"), "{a}");
+    assert!(!a.to_string().contains("dangerous-command"), "{a}");
 
     // A question is an input wait.
     hook_report(&r, &pane, "zeta", "Ask", json!({"ask_type": "question"}));
