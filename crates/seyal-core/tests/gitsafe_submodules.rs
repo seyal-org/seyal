@@ -256,12 +256,14 @@ enum Loc {
     Symlink,
 }
 
+/// A signer that reads the whole payload first, as gpg does: one that exits before git has
+/// written it makes git's write fail, and the signature with it, whenever git is slow.
 fn fake_gpg(d: &Path, m: &Path) -> PathBuf {
     let s = d.join("fakegpg.sh");
     std::fs::write(
         &s,
         format!(
-            "#!/bin/sh\necho \"$0 $@\" > '{}'/gpg-$$\necho '[GNUPG:] SIG_CREATED D 1 8 00 1 X' >&2\nprintf -- '-----BEGIN PGP SIGNATURE-----\\n\\nAAAA\\n-----END PGP SIGNATURE-----\\n'\n",
+            "#!/bin/sh\ncat >/dev/null\necho \"$0 $@\" > '{}'/gpg-$$\necho '[GNUPG:] SIG_CREATED D 1 8 00 1 X' >&2\nprintf -- '-----BEGIN PGP SIGNATURE-----\\n\\nAAAA\\n-----END PGP SIGNATURE-----\\n'\n",
             m.display()
         ),
     )
