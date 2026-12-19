@@ -4,6 +4,8 @@
 
 use serde_json::{Value, json};
 
+use crate::consent::shown;
+
 pub const USAGE: &str = "seyalctl config init|check|print [--changed]|path|reload\n       seyalctl hook install|uninstall claude|codex [--yes]   (without --yes: show the change only)";
 
 /// Verbs that may run in-process when no daemon is reachable.
@@ -42,32 +44,54 @@ pub fn translate(group: &str, args: &[String]) -> Result<(String, Value), String
     }
 }
 
+/// One consent setting the file asks to change: where, what it says, what stays and its state.
+fn held_row(source: &str, h: &Value) -> String {
+    let (key, state) = (
+        h["key"].as_str().unwrap_or(""),
+        h["state"].as_str().unwrap_or(""),
+    );
+    let (asked, kept) = (shown(&h["value"]), shown(&h["current"]));
+    if h["removed"] == true {
+        return format!(
+            "{source}: {key}: no longer in the file, which means {asked}; Seyal keeps {kept} ({state})"
+        );
+    }
+    format!(
+        "{source}:{}: {key}: the file says {asked}, Seyal keeps {kept} ({state})",
+        h["line"]
+    )
+}
+
 /// Text for the result of a translated verb, and the exit code (1 when `config check` found problems).
 pub fn render(method: &str, v: &Value) -> (String, i32) {
     match method {
         "config.check" => {
             let errs = v["errors"].as_array().cloned().unwrap_or_default();
+            let source = v["source"].as_str().unwrap_or("config");
+            let mut lines = vec![];
             if v["missing"] == true {
-                return ("no config file; every default applies".into(), 0);
+                lines.push("no config file; every default applies".to_owned());
+            } else if errs.is_empty() {
+                lines.push(format!("{source}: ok"));
             }
-            if errs.is_empty() {
-                return (
-                    format!("{}: ok", v["source"].as_str().unwrap_or("config")),
-                    0,
-                );
-            }
-            let mut s = String::new();
             for e in &errs {
                 let field = e["field"].as_str().filter(|f| !f.is_empty());
-                s.push_str(&format!(
-                    "{}:{}: {}{}\n",
-                    v["source"].as_str().unwrap_or("config"),
+                lines.push(format!(
+                    "{source}:{}: {}{}",
                     e["line"],
                     field.map(|f| format!("{f}: ")).unwrap_or_default(),
                     e["message"].as_str().unwrap_or("")
                 ));
             }
-            (s.trim_end().to_string(), 1)
+            lines.extend(
+                v["held"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|h| held_row(source, h)),
+            );
+            // A held change waits for a person; nothing is wrong with the file.
+            (lines.join("\n"), i32::from(!errs.is_empty()))
         }
         "config.path" => (v["path"].as_str().unwrap_or("").to_string(), 0),
         "config.print" => {
