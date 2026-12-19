@@ -636,6 +636,15 @@ impl Runtime {
                 let end = begun + crate::pool::wait(a.timeout_ms, 120_000);
                 let mut first = true;
                 loop {
+                    // Taken before the states are read, so a change while they are computed
+                    // wakes the next wait at once instead of after the tick.
+                    let watch = targets
+                        .first()
+                        .and_then(|(_, sid)| self.get(sid).ok())
+                        .map(|s| {
+                            let g = s.snapshot().generation;
+                            (s, g)
+                        });
                     let mut states = vec![];
                     for (name, sid) in &targets {
                         let (st, ..) = self.agent_state(name, Some(sid))?;
@@ -662,7 +671,15 @@ impl Runtime {
                         );
                     }
                     first = false;
-                    std::thread::sleep(left.min(Duration::from_millis(100)));
+                    // A screen change wakes the wait at once; the tick still covers what no
+                    // screen change announces (a report, the settle window, other agents).
+                    let tick = left.min(Duration::from_millis(100));
+                    match &watch {
+                        Some((session, g)) if !session.has_exited() => {
+                            session.wait_change(*g, tick);
+                        }
+                        _ => std::thread::sleep(tick),
+                    }
                 }
             }
             "agent.interrupt" => {
@@ -735,12 +752,27 @@ impl Runtime {
                         let reply_text = lines[reply_start..].join("\n");
                         let reply_len = reply_text.len();
 
+                        // What the agent itself said about its turn (a hook or report message),
+                        // bounded; the text below is only what the screen showed.
+                        let reported = self
+                            .call("agent.get", json!({"agent": a.agent}))
+                            .ok()
+                            .and_then(|v| v["reported_message"].as_str().map(str::to_owned))
+                            .map(|m| m.chars().take(1000).collect::<String>());
+                        let text = if reply_len > 10000 {
+                            // Cut on a character boundary: a byte index inside one would panic.
+                            let cut = (0..=10000)
+                                .rev()
+                                .find(|i| reply_text.is_char_boundary(*i))
+                                .unwrap_or(0);
+                            format!("{}...[truncated]", &reply_text[..cut])
+                        } else {
+                            reply_text
+                        };
                         Ok(json!({
-                            "text": if reply_len > 10000 {
-                                format!("{}...[truncated]", &reply_text[..10000])
-                            } else {
-                                reply_text
-                            },
+                            "text": text,
+                            "source": "screen",
+                            "reported_message": reported,
                             "lines": lines[reply_start..].len(),
                             "truncated": reply_len > 10000
                         }))

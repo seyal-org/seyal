@@ -24,7 +24,7 @@
   32 bytes and a count up to 10000.
 - `agent.state` is emitted when the pair (state, wait kind) changes, so approval turning into a
   question is announced. `state` stays as it was for clients that ignore `wait`.
-- `agent.wait` is unchanged: `idle` with background work still counts as settled.
+- `agent.wait` is unchanged in what it answers: `idle` with background work still counts as settled. It now wakes as soon as the first agent's screen changes instead of at the next 100 ms tick (the tick remains for reports and the settle window), and `agent.read_reply` labels its text `source: screen` and adds the agent's own `reported_message`, bounded to 1000 characters, when a hook or report carried one.
 - A screen that shows no work or prompt text Seyal recognises is not taken for idle at once: a busy
   agent can draw a spinner or timer made of words Seyal does not know. Such a screen reads
   `unknown` until it has stood still for `agent.settle_ms` (default 1500, range 200 to 30000),
