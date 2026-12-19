@@ -260,6 +260,9 @@ impl Runtime {
         if !metadata.is_file() {
             return Err(denied_race());
         }
+        if std::os::unix::fs::MetadataExt::nlink(&metadata) > 1 {
+            return Err(err("denied", "the file has more than one hard link"));
+        }
         self.refuse_store_file(&file)?;
         Ok(file)
     }
@@ -314,9 +317,7 @@ impl Runtime {
                 if !overwrite {
                     return Err(err("conflict", "the destination already exists"));
                 }
-                let fd = open_at(dir.as_fd(), OsStr::new(target), libc::O_RDONLY | libc::O_NONBLOCK, 0)
-                    .map_err(|e| err("denied", e.to_string()))?;
-                self.refuse_writable_file(&File::from(fd))?;
+                self.refuse_writable_inode((dst.st_dev as u64, dst.st_ino as u64))?;
             }
             Err(e) if std::io::Error::from(e).kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(err("denied", e.to_string())),
@@ -459,11 +460,16 @@ impl Runtime {
 
     pub(crate) fn refuse_writable_identity(&self, m: &std::fs::Metadata) -> Result<(), ErrorBody> {
         use std::os::unix::fs::MetadataExt;
-        self.refuse_store_identity(m)?;
+        self.refuse_writable_inode((m.dev(), m.ino()))
+    }
+
+    pub(crate) fn refuse_writable_inode(&self, identity: (u64, u64)) -> Result<(), ErrorBody> {
+        use std::os::unix::fs::MetadataExt;
+        self.refuse_store_inode(identity)?;
         for dir in self.protected_dirs() {
             for name in WATCHED {
                 if std::fs::symlink_metadata(dir.join(name))
-                    .is_ok_and(|sm| sm.dev() == m.dev() && sm.ino() == m.ino())
+                    .is_ok_and(|sm| (sm.dev(), sm.ino()) == identity)
                 {
                     return Err(err(
                         "denied",
@@ -478,10 +484,15 @@ impl Runtime {
     /// The same by metadata (a destination looked at without opening or following it).
     pub(crate) fn refuse_store_identity(&self, m: &std::fs::Metadata) -> Result<(), ErrorBody> {
         use std::os::unix::fs::MetadataExt;
+        self.refuse_store_inode((m.dev(), m.ino()))
+    }
+
+    fn refuse_store_inode(&self, identity: (u64, u64)) -> Result<(), ErrorBody> {
+        use std::os::unix::fs::MetadataExt;
         for dir in self.protected_dirs() {
             for name in STORES {
                 if std::fs::symlink_metadata(dir.join(name))
-                    .is_ok_and(|sm| sm.dev() == m.dev() && sm.ino() == m.ino())
+                    .is_ok_and(|sm| (sm.dev(), sm.ino()) == identity)
                 {
                     return Err(err(
                         "denied",
@@ -491,44 +502,6 @@ impl Runtime {
             }
         }
         Ok(())
-    }
-
-    /// Removes the regular file `name` from the directory `dir` through a held descriptor (no
-    /// path is joined, so a link swapped in cannot redirect it). `name` must be one plain file
-    /// name; Seyal's own stores are never removed. Returns whether it is gone.
-    pub(crate) fn unlink_in(&self, dir: &Path, name: &str) -> bool {
-        let one_name = {
-            let mut c = Path::new(name).components();
-            matches!(c.next(), Some(std::path::Component::Normal(_))) && c.next().is_none()
-        };
-        if !one_name || name.contains('\0') {
-            return false;
-        }
-        let Ok((root, rel)) = Self::under(&dir.to_string_lossy(), &self.read_roots()) else {
-            return false;
-        };
-        let canon = root.join(rel);
-        if self.refuse_state_write(&canon.join(name)).is_err() {
-            return false;
-        }
-        let Ok(held) = open_dir_below(&root, canon.strip_prefix(&root).unwrap_or(&canon)) else {
-            return false;
-        };
-        use rustix::fs::{AtFlags, FileType, statat, unlinkat};
-        let st = match statat(&held, name, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(st) => st,
-            Err(e) => return std::io::Error::from(e).kind() == std::io::ErrorKind::NotFound,
-        };
-        if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
-            return false;
-        }
-        let Ok(fd) = open_at(held.as_fd(), OsStr::new(name), libc::O_RDONLY | libc::O_NONBLOCK, 0) else {
-            return false;
-        };
-        if self.refuse_writable_file(&File::from(fd)).is_err() {
-            return false;
-        }
-        unlinkat(&held, name, AtFlags::empty()).is_ok()
     }
 
     /// The canonical path of an existing `path` that lies inside an authorized root.
@@ -691,33 +664,17 @@ impl Runtime {
         // Inspect an existing destination relative to the held parent. Nonblocking open avoids
         // hanging on a FIFO; O_NOFOLLOW means a link is never traversed. Errors other than a
         // missing destination are refusals, never permission to replace an unchecked entry.
-        match open_at(held.as_fd(), b, libc::O_RDONLY | libc::O_NONBLOCK, 0) {
-            Ok(fd) => self.refuse_writable_file(&File::from(fd))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        use rustix::fs::{AtFlags, FileType, statat};
+        match statat(&held, b, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(st) if FileType::from_raw_mode(st.st_mode) == FileType::RegularFile => {
+                self.refuse_writable_inode((st.st_dev as u64, st.st_ino as u64))?;
+            }
+            Ok(_) => return Err(denied_race()),
+            Err(e) if std::io::Error::from(e).kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(err("denied", format!("rename destination refused: {e}"))),
         }
         rustix::fs::renameat(&held, a, &held, b)
             .map_err(|e| err("io", std::io::Error::from(e).to_string()))
-    }
-
-    /// Atomically replaces a regular file in one authorized directory. The temporary file is
-    /// created exclusively and the final rename uses the same held directory descriptor.
-    pub(crate) fn atomic_write_in(
-        &self,
-        dir: &Path,
-        temp: &str,
-        target: &str,
-        bytes: &[u8],
-    ) -> Result<(), ErrorBody> {
-        fn valid(name: &str) -> bool {
-            let mut c = Path::new(name).components();
-            matches!(c.next(), Some(Component::Normal(_))) && c.next().is_none()
-        }
-        if !valid(temp) || !valid(target) {
-            return Err(err("invalid_params", "names must be plain file names"));
-        }
-        let held = self.open_dir_in(&dir.to_string_lossy(), &self.read_roots())?;
-        self.atomic_write_held(&held, dir, temp, target, bytes)
     }
 
     pub(crate) fn atomic_write_held(

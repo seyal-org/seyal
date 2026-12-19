@@ -285,7 +285,7 @@ impl Runtime {
                     return Err(err("denied", "capture file changed during creation"));
                 }
                 if let Some(n) = path.file_name().and_then(|n| n.to_str()) {
-                    let r = capture::index_add(self, &dir, n, crate::agents::now_ms());
+                    let r = capture::index_add(self, &parent, &dir, n, crate::agents::now_ms());
                     self.st.note_side_write("capture_index", &r);
                 }
                 let progress = Arc::new(Mutex::new(capture::Progress::default()));
@@ -362,6 +362,7 @@ impl Runtime {
                     .map(PathBuf::from)
                     .unwrap_or_default();
                 if p["confirm"] != true {
+                    let parent = self.open_dir_in(&dir.to_string_lossy(), &self.read_roots())?;
                     let active: Vec<PathBuf> = self
                         .sx
                         .captures
@@ -371,6 +372,7 @@ impl Runtime {
                         .collect();
                     let would = capture::expired(
                         self,
+                        &parent,
                         &dir,
                         keep,
                         age,
@@ -408,8 +410,15 @@ impl Runtime {
             .values()
             .map(|a| a.path.clone())
             .collect();
-        let names = capture::expired(self, dir, keep, age, crate::agents::now_ms(), &active);
-        let (gone, r) = capture::remove(self, dir, &names);
+        let parent = match self.open_dir_in(&dir.to_string_lossy(), &self.read_roots()) {
+            Ok(parent) => parent,
+            Err(e) => {
+                self.st.note_side_write("capture_index", &Err(std::io::Error::other(e.message)));
+                return vec![];
+            }
+        };
+        let names = capture::expired(self, &parent, dir, keep, age, crate::agents::now_ms(), &active);
+        let (gone, r) = capture::remove(self, &parent, dir, &names);
         self.st.note_side_write("capture_index", &r);
         gone
     }

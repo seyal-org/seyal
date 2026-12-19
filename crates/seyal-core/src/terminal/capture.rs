@@ -267,6 +267,7 @@ const INDEX_MAX: usize = 1000;
 /// capture created (and never anything else in that directory).
 pub(crate) fn index_add(
     rt: &crate::runtime::Runtime,
+    parent: &std::fs::File,
     dir: &std::path::Path,
     name: &str,
     at_ms: u64,
@@ -274,14 +275,11 @@ pub(crate) fn index_add(
     if name.contains(['\n', '\r']) {
         return Ok(());
     }
-    let parent = rt
-        .open_dir_in(&dir.to_string_lossy(), &rt.read_roots())
-        .map_err(|e| std::io::Error::other(e.message))?;
-    let mut entries = index_read(rt, &parent, dir);
+    let mut entries = index_read(rt, parent, dir);
     entries.retain(|e| e.0 != name);
     entries.push((name.to_string(), at_ms));
     entries.drain(..entries.len().saturating_sub(INDEX_MAX));
-    index_write(rt, &parent, dir, &entries)
+    index_write(rt, parent, dir, &entries)
 }
 
 /// An index entry must be one plain file name: no separator, no `.` or `..`, not the index. An
@@ -336,16 +334,14 @@ fn index_write(
 /// `active`. Only files recorded in the index qualify, and only regular files (not links).
 pub(crate) fn expired(
     rt: &crate::runtime::Runtime,
+    parent: &std::fs::File,
     dir: &std::path::Path,
     keep: Option<usize>,
     max_age_ms: Option<u64>,
     now_ms: u64,
     active: &[std::path::PathBuf],
 ) -> Vec<String> {
-    let Ok(parent) = rt.open_dir_in(&dir.to_string_lossy(), &rt.read_roots()) else {
-        return vec![];
-    };
-    let mut entries = index_read(rt, &parent, dir);
+    let mut entries = index_read(rt, parent, dir);
     entries.sort_by_key(|e| e.1);
     let n = entries.len();
     entries
@@ -363,23 +359,20 @@ pub(crate) fn expired(
 /// Deletes `names` (regular files only) and drops them from the index; returns those removed.
 pub(crate) fn remove(
     rt: &crate::runtime::Runtime,
+    parent: &std::fs::File,
     dir: &std::path::Path,
     names: &[String],
 ) -> (Vec<String>, std::io::Result<()>) {
-    let parent = match rt.open_dir_in(&dir.to_string_lossy(), &rt.read_roots()) {
-        Ok(parent) => parent,
-        Err(e) => return (vec![], Err(std::io::Error::other(e.message))),
-    };
     let mut gone = vec![];
     for n in names {
-        // Through the directory descriptor, by plain name, never a store (see `unlink_in`).
-        if plain_name(n) && rt.unlink_named_held(&parent, &dir.join(n), n) {
+        // Through the held directory descriptor, by plain name, never a store.
+        if plain_name(n) && rt.unlink_named_held(parent, &dir.join(n), n) {
             gone.push(n.clone());
         }
     }
-    let mut entries = index_read(rt, &parent, dir);
+    let mut entries = index_read(rt, parent, dir);
     entries.retain(|e| !gone.contains(&e.0));
-    let r = index_write(rt, &parent, dir, &entries);
+    let r = index_write(rt, parent, dir, &entries);
     (gone, r)
 }
 
