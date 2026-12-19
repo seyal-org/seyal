@@ -591,11 +591,41 @@ mod tests {
         use crate::agent::{Source, State};
         use crate::agents_api::turn_ended;
         let (short, long) = (Duration::from_millis(500), Duration::from_secs(5));
-        assert!(turn_ended(State::Working, State::Idle, Source::Reported, short));
-        assert!(turn_ended(State::Working, State::Idle, Source::Observed, long));
-        assert!(!turn_ended(State::Working, State::Idle, Source::Observed, short));
-        assert!(!turn_ended(State::Idle, State::Idle, Source::Reported, long));
-        assert!(!turn_ended(State::Blocked, State::Idle, Source::Reported, long));
-        assert!(!turn_ended(State::Working, State::Done, Source::Reported, long));
+        assert!(turn_ended(
+            State::Working,
+            State::Idle,
+            Source::Reported,
+            short
+        ));
+        assert!(turn_ended(
+            State::Working,
+            State::Idle,
+            Source::Observed,
+            long
+        ));
+        assert!(!turn_ended(
+            State::Working,
+            State::Idle,
+            Source::Observed,
+            short
+        ));
+        assert!(!turn_ended(
+            State::Idle,
+            State::Idle,
+            Source::Reported,
+            long
+        ));
+        assert!(!turn_ended(
+            State::Blocked,
+            State::Idle,
+            Source::Reported,
+            long
+        ));
+        assert!(!turn_ended(
+            State::Working,
+            State::Done,
+            Source::Reported,
+            long
+        ));
     }
 }

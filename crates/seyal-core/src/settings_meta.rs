@@ -61,16 +61,46 @@ impl Control {
 /// navigator. Every setting belongs to exactly one section; `advanced` ends the list.
 pub(crate) const SECTIONS: &[(&str, &str, &str, u8)] = &[
     ("general", "General", "Start-up, closing and updates", 0),
-    ("interface", "Interface", "The chrome around your terminal", 1),
+    (
+        "interface",
+        "Interface",
+        "The chrome around your terminal",
+        1,
+    ),
     ("themes", "Themes", "One theme colours the whole app", 1),
     ("terminal", "Terminal", "Text, cursor and paste", 1),
-    ("workspaces", "Workspaces", "How splits and new panes behave", 2),
+    (
+        "workspaces",
+        "Workspaces",
+        "How splits and new panes behave",
+        2,
+    ),
     ("shortcuts", "Shortcuts", "Key bindings", 2),
-    ("agents", "Agents", "Integrate with the agents you have installed", 3),
+    (
+        "agents",
+        "Agents",
+        "Integrate with the agents you have installed",
+        3,
+    ),
     ("browser", "Browser", "The browser agents drive", 3),
-    ("notifications", "Notifications", "Alerts, toasts and sounds", 3),
-    ("privacy", "Privacy", "Recording and what leaves this machine", 4),
-    ("advanced", "Advanced", "What only the configuration file sets", 4),
+    (
+        "notifications",
+        "Notifications",
+        "Alerts, toasts and sounds",
+        3,
+    ),
+    (
+        "privacy",
+        "Privacy",
+        "Recording and what leaves this machine",
+        4,
+    ),
+    (
+        "advanced",
+        "Advanced",
+        "What only the configuration file sets",
+        4,
+    ),
 ];
 
 /// Settings shown together as one row: (id, label, help).
@@ -513,7 +543,10 @@ fn discovered(d: &Def, source: &str) -> Vec<(String, String)> {
     let mut list = vec![(String::new(), none.to_owned())];
     let default = (d.default)().as_str().unwrap_or("").to_owned();
     if !default.is_empty() && !found.iter().any(|(v, _)| *v == default) {
-        list.push((default.clone(), format!("{} (default)", derived_label(&default))));
+        list.push((
+            default.clone(),
+            format!("{} (default)", derived_label(&default)),
+        ));
     }
     list.extend(found);
     list
@@ -597,7 +630,10 @@ fn sound_choices(dirs: &[std::path::PathBuf]) -> Vec<(String, String)> {
         for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = entry.path();
             let sound = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
-                matches!(e.to_ascii_lowercase().as_str(), "aiff" | "aif" | "wav" | "caf" | "ogg" | "oga" | "mp3")
+                matches!(
+                    e.to_ascii_lowercase().as_str(),
+                    "aiff" | "aif" | "wav" | "caf" | "ogg" | "oga" | "mp3"
+                )
             });
             if let (true, Some(stem)) = (sound, path.file_stem().and_then(|s| s.to_str()))
                 && !names.iter().any(|n| n == stem)
@@ -607,7 +643,10 @@ fn sound_choices(dirs: &[std::path::PathBuf]) -> Vec<(String, String)> {
         }
     }
     names.sort_by_key(|n| n.to_lowercase());
-    names.into_iter().map(|n| (n.clone(), derived_label(&n))).collect()
+    names
+        .into_iter()
+        .map(|n| (n.clone(), derived_label(&n)))
+        .collect()
 }
 
 fn options_for(d: &Def, m: Option<&Meta>) -> Vec<Value> {
@@ -890,9 +929,16 @@ mod tests {
         assert_eq!(config_only, expect, "the config-file-only list");
         for (id, label, ..) in SECTIONS {
             // Shortcuts, Agents and the others also carry data the window gets from actions.
-            assert!(per_section.contains_key(*id), "the {label} page has no setting");
+            assert!(
+                per_section.contains_key(*id),
+                "the {label} page has no setting"
+            );
         }
-        assert_eq!(META.len(), DEFS.len(), "META and DEFS list the same settings");
+        assert_eq!(
+            META.len(),
+            DEFS.len(),
+            "META and DEFS list the same settings"
+        );
     }
 
     #[test]
@@ -945,7 +991,10 @@ mod tests {
         let shells = shell_choices("# comment\n/bin/zsh\n  /bin/bash \n/bin/zsh\nnologin\n");
         assert_eq!(
             shells,
-            [("/bin/zsh".into(), "zsh".into()), ("/bin/bash".into(), "bash".into())]
+            [
+                ("/bin/zsh".into(), "zsh".into()),
+                ("/bin/bash".into(), "bash".into())
+            ]
         );
         let dir = std::env::temp_dir().join(format!("seyal-sounds-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -956,7 +1005,10 @@ mod tests {
         let _ = crate::test_support::remove_own(&dir);
         assert_eq!(
             sounds,
-            [("glass".into(), "Glass".into()), ("Pop".into(), "Pop".into())]
+            [
+                ("glass".into(), "Glass".into()),
+                ("Pop".into(), "Pop".into())
+            ]
         );
         assert_eq!(
             program_label(std::path::Path::new(
@@ -964,7 +1016,10 @@ mod tests {
             )),
             "Google Chrome"
         );
-        assert_eq!(program_label(std::path::Path::new("/usr/bin/chromium")), "chromium");
+        assert_eq!(
+            program_label(std::path::Path::new("/usr/bin/chromium")),
+            "chromium"
+        );
         // The list starts with the empty value and holds the setting's default.
         let d = DEFS.iter().find(|d| d.key == "notify.sound_done").unwrap();
         let list = discovered(d, "sounds");
@@ -1011,7 +1066,8 @@ mod tests {
                 let pairs = p.sets.iter().chain(p.matches.iter().flat_map(|a| a.iter()));
                 for (key, value) in pairs {
                     let d = DEFS.iter().find(|d| d.key == *key).expect(key);
-                    crate::settings::validate(d, &json!(value)).unwrap_or_else(|e| panic!("{key}: {e}"));
+                    crate::settings::validate(d, &json!(value))
+                        .unwrap_or_else(|e| panic!("{key}: {e}"));
                 }
                 assert!(!p.matches.is_empty(), "{} has no state it stands for", p.id);
             }

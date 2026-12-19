@@ -825,4 +825,3 @@ pub const DEFS: &[Def] = &[
         description: "How to paste images: auto -> file path when the clipboard has an image and no text, path -> file path whenever there is an image, ctrl_v -> never paste an image",
     },
 ];
-

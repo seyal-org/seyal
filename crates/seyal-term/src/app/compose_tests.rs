@@ -868,12 +868,17 @@ fn frames_only_while_moving(
     (app.os_reduced_motion, app.os_high_contrast) = (false, false);
     let owed = |app: &mut App| app.active_transition() || app.scene_motion_frame(Instant::now());
     // Let everything that is moving (a header fade a frame starts, say) come to rest, on the
-    // real clock and the snapshot clock both.
+    // real clock and the snapshot clock both. A late update from Core (a new shell starting) can
+    // start one more redraw on a loaded machine, so this settles until nothing is owed; something
+    // that keeps moving for ever still fails, after about six seconds.
     let settle = |app: &mut App| {
-        for _ in 0..3 {
+        for pass in 0..20 {
             std::thread::sleep(Duration::from_millis(300));
             app.anchor_animations(Duration::from_secs(5));
             framed(app);
+            if pass >= 2 && !owed(app) {
+                break;
+            }
         }
     };
     settle(app);

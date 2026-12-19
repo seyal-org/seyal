@@ -207,7 +207,15 @@ impl Runtime {
                     .as_ref()
                     .is_none_or(|r| !crate::activity::interactive_shell(&r.args))
             {
-                found = Some(label(child, child_row.as_ref()));
+                // A shell given a command (`sh -c "sleep 30"`) is only a wrapper unless it
+                // replaced itself with that command: name what it is running.
+                let inner = tree.as_ref().zip(child_row.as_ref()).and_then(|(t, r)| {
+                    t.running_under(child, &r.args, crate::activity::shell_wrapper)
+                });
+                found = Some(match inner {
+                    Some(r) => label(r.pid, Some(&r)),
+                    None => label(child, child_row.as_ref()),
+                });
             }
             // 2. A program holding the terminal in front of the shell.
             if found.is_none()
@@ -259,15 +267,18 @@ impl Runtime {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_shell_with_a_command_or_a_script_is_not_an_interactive_prompt() {
+        // A fixed list of shell names, so the result does not depend on the shells this
+        // machine happens to have installed.
+        let known = |n: &str| matches!(n, "sh" | "bash" | "zsh");
+        let interactive_shell = |a: &str| crate::activity::interactive_shell_by(a, known);
         for idle in ["/bin/sh", "-zsh", "bash -i", "sh -i", "/bin/bash --norc"] {
-            assert!(crate::activity::interactive_shell(idle), "{idle}");
+            assert!(interactive_shell(idle), "{idle}");
         }
         for busy in [
             "/bin/sh -c sleep 1; sleep 30",
@@ -276,7 +287,28 @@ mod tests {
             "sleep 30",
             "node server.js",
         ] {
-            assert!(!crate::activity::interactive_shell(busy), "{busy}");
+            assert!(!interactive_shell(busy), "{busy}");
+        }
+    }
+
+    #[test]
+    fn only_a_shell_given_a_command_is_a_wrapper() {
+        let known = |n: &str| matches!(n, "sh" | "bash" | "zsh");
+        for wrapper in ["/bin/sh -c sleep 30", "bash -lc make", "sh -ec ls"] {
+            assert!(
+                crate::activity::shell_wrapper_by(wrapper, known),
+                "{wrapper}"
+            );
+        }
+        for not in [
+            "bash build.sh",
+            "/bin/sh",
+            "-zsh",
+            "bash -ic x",
+            "node -c x",
+            "make",
+        ] {
+            assert!(!crate::activity::shell_wrapper_by(not, known), "{not}");
         }
     }
 

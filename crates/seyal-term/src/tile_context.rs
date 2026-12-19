@@ -128,10 +128,7 @@ mod tests {
     }
 
     fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("seyal-tile-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+        crate::test_support::unique_dir(&format!("tile-{name}"))
     }
 
     #[test]
@@ -164,7 +161,7 @@ mod tests {
         fs::write(root.join("go.mod"), "").unwrap();
         assert_eq!(find(&sub).as_deref(), Some("git"));
         // Above the project's top folder is never searched, whatever marks it.
-        fs::remove_dir_all(repo.join(".git")).unwrap();
+        crate::test_support::remove_own(repo.join(".git")).unwrap();
         assert_eq!(find(&sub), None, "the project top stops it");
         *project.borrow_mut() = None;
         fs::remove_file(root.join("go.mod")).unwrap();
@@ -178,7 +175,7 @@ mod tests {
             Some("cloud"),
             "*.tf matches by ending"
         );
-        let _ = fs::remove_dir_all(&root);
+        crate::test_support::remove_own(&root).unwrap();
     }
 
     #[test]
@@ -201,7 +198,7 @@ mod tests {
             "home itself shows the shell"
         );
         assert_eq!(find(&deep, None, None, &[]), None);
-        let _ = fs::remove_dir_all(&root);
+        crate::test_support::remove_own(&root).unwrap();
     }
 
     #[test]

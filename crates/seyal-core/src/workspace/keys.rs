@@ -106,8 +106,6 @@ pub(crate) const MODES: &[&str] = &["focus", "tab", "pane"];
 /// Chord that starts prefixed sequences unless `keys.prefix` says otherwise.
 pub(crate) const DEFAULT_PREFIX: &str = "ctrl+b";
 
-
-
 /// An entry as applied: key chord, binding and where it came from.
 pub(crate) type Effective = BTreeMap<(String, String), (Binding, Source)>;
 

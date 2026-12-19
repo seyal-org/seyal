@@ -386,10 +386,12 @@ impl Runtime {
                     let name = a
                         .name
                         .ok_or_else(|| err("invalid_params", "saving needs a name"))?;
-                    if !name_ok(&name) || matches!(
-                        name.as_str(),
-                        "dark" | "light" | "graphite" | "porcelain" | "sand" | "aurora"
-                    ) {
+                    if !name_ok(&name)
+                        || matches!(
+                            name.as_str(),
+                            "dark" | "light" | "graphite" | "porcelain" | "sand" | "aurora"
+                        )
+                    {
                         return Err(err(
                             "invalid_params",
                             "name is 1..40 of [a-zA-Z0-9_-] and not a built-in",
@@ -418,8 +420,10 @@ impl Runtime {
             }
             "theme.list" => {
                 let saved = self.saved_themes();
-                Ok(json!({"builtin": ["dark", "light", "sand", "aurora"], "saved": saved,
-                    "preview": self.st.preview.locked().clone()}))
+                Ok(
+                    json!({"builtin": ["dark", "light", "sand", "aurora"], "saved": saved,
+                    "preview": self.st.preview.locked().clone()}),
+                )
             }
             "theme.preview" => {
                 let theme: Theme = match (a.name, a.theme) {
@@ -454,17 +458,17 @@ impl Runtime {
                     self.theme_named(&name)?;
                 }
                 let (key, other, value) = if TERM_THEMES.contains(&name.as_str()) {
-                        ("term.theme", "term.theme_file", name.clone())
-                    } else {
-                        let d = self.themes_dir().unwrap_or_default();
-                        (
-                            "term.theme_file",
-                            "term.theme",
-                            d.join(format!("{name}.json"))
-                                .to_string_lossy()
-                                .into_owned(),
-                        )
-                    };
+                    ("term.theme", "term.theme_file", name.clone())
+                } else {
+                    let d = self.themes_dir().unwrap_or_default();
+                    (
+                        "term.theme_file",
+                        "term.theme",
+                        d.join(format!("{name}.json"))
+                            .to_string_lossy()
+                            .into_owned(),
+                    )
+                };
                 self.call("settings.set", json!({"key": key, "value": value}))?;
                 if key == "term.theme" {
                     self.call("settings.reset", json!({"key": other}))?;

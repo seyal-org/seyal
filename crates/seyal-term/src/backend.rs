@@ -794,6 +794,9 @@ mod lost_reply_tests {
                         Err(e) => panic!("background connection: {e}"),
                     }
                 };
+                // A socket accepted from a non-blocking listener is itself non-blocking on BSD
+                // systems (macOS); the read below must wait for the request.
+                panels.set_nonblocking(false).unwrap();
                 panels.set_read_timeout(Some(deadline)).unwrap();
                 let Some(Frame::Request(request)) = read_frame(&mut panels).unwrap() else {
                     panic!("expected a panel request");

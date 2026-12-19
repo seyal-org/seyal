@@ -31,12 +31,7 @@ fn words(list: &str) -> Vec<String> {
 
 /// A name no workspace in `taken` has. `seed` picks the first candidate; the search walks every
 /// adjective-noun pair from there, and only when all are taken adds a number.
-pub(crate) fn generate(
-    adjectives: &str,
-    nouns: &str,
-    taken: &HashSet<&str>,
-    seed: u64,
-) -> String {
+pub(crate) fn generate(adjectives: &str, nouns: &str, taken: &HashSet<&str>, seed: u64) -> String {
     let mut adjectives = words(adjectives);
     let mut nouns = words(nouns);
     if adjectives.is_empty() {
@@ -54,7 +49,11 @@ pub(crate) fn generate(
             return name;
         }
     }
-    let base = format!("{}-{}", adjectives[start / nouns.len()], nouns[start % nouns.len()]);
+    let base = format!(
+        "{}-{}",
+        adjectives[start / nouns.len()],
+        nouns[start % nouns.len()]
+    );
     (2..)
         .map(|suffix| format!("{base}-{suffix}"))
         .find(|name| !taken.contains(name.as_str()))

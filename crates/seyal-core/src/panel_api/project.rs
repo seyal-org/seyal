@@ -116,10 +116,7 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("seyal-project-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("scratch");
-        dir
+        crate::test_support::unique_dir(&format!("project-{name}"))
     }
 
     #[test]
@@ -146,7 +143,7 @@ mod tests {
         std::fs::write(inner.join(".jj"), "").unwrap();
         assert_eq!(project_root(&inner.join("src"), &markers, &[]), Some(inner));
         assert_eq!(project_root(&base, &markers, &[]), None);
-        let _ = std::fs::remove_dir_all(&base);
+        crate::test_support::remove_own(&base).unwrap();
     }
 
     #[test]
@@ -156,9 +153,12 @@ mod tests {
         let cwd = home.join("Downloads");
         std::fs::create_dir_all(&cwd).unwrap();
         let markers = parse_markers("");
-        assert_eq!(project_root(&cwd, &markers, std::slice::from_ref(&home)), None);
+        assert_eq!(
+            project_root(&cwd, &markers, std::slice::from_ref(&home)),
+            None
+        );
         assert_eq!(project_root(&cwd, &markers, &[]), Some(home.clone()));
-        let _ = std::fs::remove_dir_all(&home);
+        crate::test_support::remove_own(&home).unwrap();
     }
 
     #[test]
@@ -171,7 +171,10 @@ mod tests {
             project_root(&project.join("sub"), &parse_markers("Cargo.toml"), &[]),
             Some(project.clone())
         );
-        assert_eq!(project_root(&project.join("sub"), &parse_markers(".git"), &[]), None);
+        assert_eq!(
+            project_root(&project.join("sub"), &parse_markers(".git"), &[]),
+            None
+        );
         // The walk goes up the path it was given: a symlinked folder is not resolved.
         let link = base.join("link");
         std::os::unix::fs::symlink(&project, &link).unwrap();
@@ -179,7 +182,7 @@ mod tests {
             project_root(&link.join("sub"), &parse_markers("Cargo.toml"), &[]),
             Some(link)
         );
-        let _ = std::fs::remove_dir_all(&base);
+        crate::test_support::remove_own(&base).unwrap();
     }
 
     #[test]

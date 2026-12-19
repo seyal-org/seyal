@@ -154,9 +154,12 @@ fn terminating_and_dropping_a_session_whose_output_queue_is_full_returns() {
         });
         thread::sleep(Duration::from_millis(300));
         released.store(true, Ordering::SeqCst);
-        rx.recv_timeout(Duration::from_secs(60)).unwrap_or_else(|_| {
-            panic!("ending a session with a full queue hung (terminate first: {terminate_first})")
-        });
+        rx.recv_timeout(Duration::from_secs(60))
+            .unwrap_or_else(|_| {
+                panic!(
+                    "ending a session with a full queue hung (terminate first: {terminate_first})"
+                )
+            });
     }
 }
 

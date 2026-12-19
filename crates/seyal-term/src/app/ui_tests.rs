@@ -1317,8 +1317,7 @@ fn tile_row(process: &str, cwd: &str, argv: &str) -> panels::PaneRow {
 
 #[test]
 fn a_shell_takes_its_tile_from_the_folder_and_a_launcher_from_what_it_runs() {
-    let dir = std::env::temp_dir().join(format!("seyal-retile-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let dir = crate::test_support::unique_dir("retile");
     std::fs::create_dir_all(dir.join(".git")).unwrap();
     std::fs::write(dir.join("Cargo.toml"), "").unwrap();
     let cwd = dir.to_str().unwrap();
@@ -1350,7 +1349,7 @@ fn a_shell_takes_its_tile_from_the_folder_and_a_launcher_from_what_it_runs() {
     app.retile(&mut rows);
     assert_eq!(rows[0].tile.as_deref(), Some("zsh"));
     assert_eq!(rows[0].process.as_deref(), Some("-zsh"));
-    let _ = std::fs::remove_dir_all(&dir);
+    crate::test_support::remove_own(&dir).unwrap();
 }
 
 #[test]

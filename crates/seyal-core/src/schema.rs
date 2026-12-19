@@ -77,10 +77,10 @@ const AMBIENT: &[&str] = &[
 fn infer(name: &str) -> Ty {
     match name {
         "ratio" | "x" | "y" | "w" | "h" | "width" => Ty::Num,
-        "index" | "ttl_secs" | "listen_port" | "target_port" | "cols" | "rows" | "slot" | "percent" | "cells" | "available_cells"
-        | "min_cells" | "limit" | "offset" | "gap_cells" | "timeout_ms" | "window_ms"
-        | "now_ms" | "lines" | "count" | "min" | "max" | "version" | "versions" | "port"
-        | "pid" | "n" => Ty::Int,
+        "index" | "ttl_secs" | "listen_port" | "target_port" | "cols" | "rows" | "slot"
+        | "percent" | "cells" | "available_cells" | "min_cells" | "limit" | "offset"
+        | "gap_cells" | "timeout_ms" | "window_ms" | "now_ms" | "lines" | "count" | "min"
+        | "max" | "version" | "versions" | "port" | "pid" | "n" => Ty::Int,
         "on" | "selected" | "collapsed" | "replace" | "repeat" | "wrap" | "dry_run" | "last"
         | "unavailable" | "cancel" | "approve" | "write" | "all" | "takeover" | "deliver"
         | "case_sensitive" | "regex" => Ty::Bool,
@@ -91,8 +91,9 @@ fn infer(name: &str) -> Ty {
         "pane" | "session" | "workspace" | "id" | "name" | "text" | "key" | "path" | "agent"
         | "job" | "task" | "title" | "host" | "action" | "chord" | "direction" | "dir" | "edge"
         | "scheme" | "mode" | "format" | "query" | "sha256" | "url" | "kind" | "reason"
-        | "body" | "to" | "from" | "label" | "message" | "repo" | "branch" | "nonce" | "subject"
-        | "method" | "remote_path" | "local_path" | "remote_socket" | "token_id" | "user" | "identity_file" | "proxy_jump" => Ty::Str,
+        | "body" | "to" | "from" | "label" | "message" | "repo" | "branch" | "nonce"
+        | "subject" | "method" | "remote_path" | "local_path" | "remote_socket" | "token_id"
+        | "user" | "identity_file" | "proxy_jump" => Ty::Str,
         // Not known: the handler's own parsing decides.
         _ => Ty::Any,
     }
@@ -413,8 +414,10 @@ pub fn rank_words(text: &str, query: &str) -> Option<usize> {
 /// trailing punctuation, so "settings..." finds "Settings…" and the title match is exact.
 pub fn normalize_query(text: &str) -> String {
     let t = text.to_lowercase().replace("...", "\u{2026}");
-    t.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '\u{2026}' | '.' | ',' | ':' | ';' | '!' | '?'))
-        .to_owned()
+    t.trim_end_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '\u{2026}' | '.' | ',' | ':' | ';' | '!' | '?')
+    })
+    .to_owned()
 }
 
 /// Ranks `query` against `text`: exact, prefix, word start, substring, then in-order letters.

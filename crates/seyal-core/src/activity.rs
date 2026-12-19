@@ -317,6 +317,39 @@ impl<'a> Tree<'a> {
         None
     }
 
+    /// The program a shell wrapper (command line `args`, judged by `wrapper`, as `sh -c "cmd"`)
+    /// is running: its oldest live child, followed while that is itself a wrapper, at most four
+    /// levels deep. None when `args` is not a wrapper or it has no live child (it replaced itself
+    /// with the command, or the command finished). A wrapper without job control keeps its
+    /// children in its own process group, so with `sh -c "server & make"` the older child
+    /// (`server`) is named: the table cannot tell which one is in front.
+    pub(crate) fn running_under(
+        &self,
+        pid: i32,
+        args: &str,
+        wrapper: impl Fn(&str) -> bool,
+    ) -> Option<Row> {
+        let (mut at, mut args, mut found): (i32, &str, Option<&Row>) = (pid, args, None);
+        for _ in 0..4 {
+            if !wrapper(args) {
+                break;
+            }
+            // Oldest first by start time (pids wrap around), then by pid.
+            let Some(next) = self
+                .kids
+                .get(&at)
+                .into_iter()
+                .flatten()
+                .filter(|r| !r.stat.starts_with('Z'))
+                .min_by_key(|r| (std::cmp::Reverse(r.secs), r.pid))
+            else {
+                break;
+            };
+            (at, args, found) = (next.pid, next.args.as_str(), Some(*next));
+        }
+        found.cloned()
+    }
+
     /// Live descendants of `shell` that lead their own process group and are not the foreground
     /// group: work left running behind the prompt (a `cmd &`, a server an agent started).
     /// Zombies and ignored programs are left out; the list is bounded.
@@ -770,7 +803,6 @@ pub(crate) fn indicator_with_wait(rt: &Runtime, state: &str, wait: Option<&str>)
     v
 }
 
-
 /// Whether a command name is a shell: any entry of the system's list of login shells, or the
 /// user's own login shell (discovered, not a list of ours).
 fn is_shell(name: &str) -> bool {
@@ -790,13 +822,36 @@ fn is_shell(name: &str) -> bool {
 /// script operand, or with `-i`. A shell started with a command (`sh -c "a; b"`) or a script is
 /// the program the pane runs, not an idle prompt.
 pub(crate) fn interactive_shell(args: &str) -> bool {
+    interactive_shell_by(args, is_shell)
+}
+
+/// [`interactive_shell`] with the test for a shell name given.
+pub(crate) fn interactive_shell_by(args: &str, known: impl Fn(&str) -> bool) -> bool {
+    shell_flags(args, known)
+        .is_some_and(|(command, interactive, operand)| !command && (interactive || !operand))
+}
+
+/// Whether a command line is a shell given a command to run (`sh -c "cmd"`) and not asked to be
+/// interactive: a wrapper whose own children are what it runs. A script (`bash build.sh`) is the
+/// program itself and is not followed.
+pub(crate) fn shell_wrapper(args: &str) -> bool {
+    shell_wrapper_by(args, is_shell)
+}
+
+/// [`shell_wrapper`] with the test for a shell name given.
+pub(crate) fn shell_wrapper_by(args: &str, known: impl Fn(&str) -> bool) -> bool {
+    shell_flags(args, known).is_some_and(|(command, interactive, _)| command && !interactive)
+}
+
+/// (has `-c`, has `-i`, has an operand) of a shell's command line; None when it is not a shell.
+fn shell_flags(args: &str, known: impl Fn(&str) -> bool) -> Option<(bool, bool, bool)> {
     let mut words = args.split_whitespace();
     let name = words
         .next()
         .map(|w| w.trim_start_matches('-').rsplit('/').next().unwrap_or(w))
         .unwrap_or("");
-    if !is_shell(name) {
-        return false;
+    if !known(name) {
+        return None;
     }
     let (mut command, mut interactive, mut operand) = (false, false, false);
     for w in words {
@@ -807,7 +862,7 @@ pub(crate) fn interactive_shell(args: &str) -> bool {
             operand = true;
         }
     }
-    !command && (interactive || !operand)
+    Some((command, interactive, operand))
 }
 
 #[cfg(test)]
@@ -878,6 +933,48 @@ mod tests {
 ";
 
     #[test]
+    fn a_shell_wrapper_names_the_program_it_runs() {
+        let rows = parse_rows(
+            "\
+600 1 600 Ss 00:09 /bin/sh -c sleep 30
+605 600 600 Z 00:08 (defunct)
+610 600 600 S 00:08 bash -c make
+620 610 600 S 00:07 make
+630 610 600 S 00:03 cc a.c
+700 1 700 Ss 00:05 vim notes
+710 700 700 S 00:05 sh -c ls
+800 1 800 Ss 00:05 sh -c read x
+900 1 900 Ss 00:05 bash build.sh
+910 900 900 S 00:01 sed s/a/b/
+950 1 950 Ss 00:05 sh -c cd x && zsh
+960 950 950 S 00:05 zsh
+970 960 970 S 00:04 helper
+20 1 20 Ss 00:05 sh -c server & make
+30 20 20 S 00:01 make
+99999 20 20 S 00:04 server
+",
+        );
+        let tree = Tree::new(&rows);
+        // A shell with a command (`-c`), not a script or an interactive shell.
+        let wrapper = |a: &str| {
+            let mut w = a.split_whitespace();
+            matches!(program(a), "sh" | "bash") && w.any(|x| x == "-c")
+        };
+        let under = |pid, args| tree.running_under(pid, args, wrapper).map(|r| r.pid);
+        // Through nested wrappers, past zombies, to the oldest live program.
+        assert_eq!(under(600, "/bin/sh -c sleep 30"), Some(620));
+        // A program that is not a wrapper is itself what runs; a wrapper with no child is too.
+        assert_eq!(under(700, "vim notes"), None);
+        assert_eq!(under(800, "sh -c read x"), None);
+        // A script is the program the pane runs, whatever it runs for a moment.
+        assert_eq!(under(900, "bash build.sh"), None);
+        // An interactive shell under a wrapper is named, not its own children.
+        assert_eq!(under(950, "sh -c cd x && zsh"), Some(960));
+        // Oldest by start time, not by pid (pids wrap); `&` work started first is named.
+        assert_eq!(under(20, "sh -c server & make"), Some(99999));
+    }
+
+    #[test]
     fn lists_only_group_leaders_outside_the_foreground() {
         let rows = parse_rows(TABLE);
         let got = Tree::new(&rows).background(
@@ -899,12 +996,22 @@ mod tests {
         let rows = parse_rows(TABLE);
         let tree = Tree::new(&rows);
         let none = HashSet::new();
-        assert_eq!(tree.foreground(100, Some(200), &none).map(|r| r.pid), Some(200));
-        assert!(tree.foreground(100, Some(100), &none).is_none(), "the shell is not a program");
+        assert_eq!(
+            tree.foreground(100, Some(200), &none).map(|r| r.pid),
+            Some(200)
+        );
+        assert!(
+            tree.foreground(100, Some(100), &none).is_none(),
+            "the shell is not a program"
+        );
         assert!(tree.foreground(100, None, &none).is_none());
         assert!(tree.foreground(100, Some(400), &none).is_none(), "zombie");
-        assert!(tree.foreground(100, Some(999), &none).is_none(), "leader not in the table");
-        let ignore = HashSet::from([program(&rows.iter().find(|r| r.pid == 200).unwrap().args).to_string()]);
+        assert!(
+            tree.foreground(100, Some(999), &none).is_none(),
+            "leader not in the table"
+        );
+        let ignore =
+            HashSet::from([program(&rows.iter().find(|r| r.pid == 200).unwrap().args).to_string()]);
         assert!(tree.foreground(100, Some(200), &ignore).is_none());
     }
 

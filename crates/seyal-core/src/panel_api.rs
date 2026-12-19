@@ -293,8 +293,7 @@ impl Runtime {
                 .or_else(|| t["cwd"].as_str().map(String::from));
             let verified_dir = verified.clone();
             let active_pane = active_workspace.as_deref() == Some(workspace.as_str());
-            let repo = if let Some(path) = verified.filter(|_| active_pane)
-            {
+            let repo = if let Some(path) = verified.filter(|_| active_pane) {
                 repositories
                     .entry(path.clone())
                     .or_insert_with(|| repo_of(Path::new(&path)))
@@ -305,9 +304,10 @@ impl Runtime {
             // The project the pane works in: the nearest marker folder above the verified
             // directory, local panes of the active workspace only (a remote pane's files are not
             // on this machine, and what a shell reports is not trusted to pick one).
-            let project = verified_dir.as_deref().filter(|_| active_pane).and_then(|path| {
-                project::cached_project_root(Path::new(path), &markers)
-            });
+            let project = verified_dir
+                .as_deref()
+                .filter(|_| active_pane)
+                .and_then(|path| project::cached_project_root(Path::new(path), &markers));
             let folder = cwd
                 .as_deref()
                 .and_then(|c| Path::new(c).file_name())
@@ -355,7 +355,9 @@ impl Runtime {
                 {
                     row["process"] = json!(name);
                     // Only a program that is not the shell can be a launcher.
-                    if foreground.zip(child).is_some_and(|(g, c)| i64::from(g) != i64::from(c))
+                    if foreground
+                        .zip(child)
+                        .is_some_and(|(g, c)| i64::from(g) != i64::from(c))
                         && let (Some(group), Some(rows)) = (foreground, table)
                     {
                         let argv = process::foreground_argv(
@@ -405,7 +407,11 @@ impl Runtime {
             None => current != "hidden",
         };
         let on = a.on.unwrap_or(!shown);
-        let off_value = if a.panel == "compact" { "expanded" } else { "hidden" };
+        let off_value = if a.panel == "compact" {
+            "expanded"
+        } else {
+            "hidden"
+        };
         let value = if on { on_value } else { off_value };
         self.call("settings.set", json!({"key": key, "value": value}))?;
         Ok(json!({"panel": a.panel, "shown": on, "setting": key, "value": value}))

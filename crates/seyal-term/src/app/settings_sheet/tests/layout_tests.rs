@@ -146,7 +146,7 @@ fn tab_and_shift_tab_reach_every_control_of_every_page_wholly_in_view() {
 fn no_text_on_any_page_is_wider_than_its_box() {
     use crate::app::gpu::text_measure::{self, W};
     if !text_measure::install_system_ui_for_tests() {
-        eprintln!("no usable UI face on this machine: skipped");
+        crate::test_support::skipped("no usable UI face on this machine");
         return;
     }
     let width = |t: &crate::app::gpu::UiText| -> f32 {
@@ -609,7 +609,11 @@ fn ms(since: std::time::Instant) -> f64 {
 
 /// Time budgets for the paths a click and a frame take, with every row of the registry loaded.
 /// The numbers are printed so a run shows how far under the budget it is (`--nocapture`).
+/// Wall-clock budgets mean nothing while the hundreds of other tests in this binary share the
+/// cores, so it runs on its own: `scripts/test.sh fast` and `full` (`make test`, `make test-full`)
+/// and CI run it in a pass of its own after the rest.
 #[test]
+#[ignore = "timing budgets: run alone by scripts/test.sh fast and full, and by CI"]
 fn opening_switching_pages_changing_a_value_and_drawing_stay_inside_their_budgets() {
     let t = std::time::Instant::now();
     let mut app = open();

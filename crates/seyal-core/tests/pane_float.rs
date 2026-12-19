@@ -106,9 +106,7 @@ fn float_dock_and_rect_actions_keep_the_session_and_clamp() {
 
 #[test]
 fn a_floating_pane_survives_a_restart_and_an_old_layout_loads() {
-    let dir = std::env::temp_dir().join(format!("seyal-float-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = common::unique_dir("float-restart");
     let state = dir.join("layout.json");
     let (tab, b) = {
         let rt = Runtime::with_state(Some(state.clone()));

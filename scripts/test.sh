@@ -30,6 +30,8 @@ summary() {
     fi
 }
 trap summary EXIT
+# Timing budgets that only mean something with the cores to themselves run alone, after the rest.
+solo="-p seyal-term --bin seyal-term -- --ignored --exact app::settings_sheet::tests::layout_tests::opening_switching_pages_changing_a_value_and_drawing_stay_inside_their_budgets"
 case "${1:-full}" in
 fast)
     # shellcheck disable=SC2086
@@ -44,10 +46,14 @@ fast)
         # shellcheck disable=SC2086
         cargo test $common -p "$pkg" $args
     done
+    # shellcheck disable=SC2086
+    cargo test $common $solo
     ;;
 full)
     # shellcheck disable=SC2086
     cargo test $common --workspace
+    # shellcheck disable=SC2086
+    cargo test $common $solo
     ;;
 hosted)
     # Timing budgets calibrated on reference machines are sensitive to shared runner load.

@@ -477,11 +477,9 @@ impl Model {
             in_first,
             float.as_deref(),
         )
-            .ok_or_else(|| {
-                LayoutError::Invalid(
-                    "that edge is the edge of the tab, it has no shared border".into(),
-                )
-            })?;
+        .ok_or_else(|| {
+            LayoutError::Invalid("that edge is the edge of the tab, it has no shared border".into())
+        })?;
         let total = match want_dir {
             Dir::Right => rect[2] * f32::from(grid.0),
             Dir::Down => rect[3] * f32::from(grid.1),

@@ -144,7 +144,10 @@ pub(crate) fn waiting_targets(agents: &[Value], requests: &[Value]) -> Vec<Value
 }
 
 /// The target after `current_pane`, wrapping round.
-pub(crate) fn next_target<'a>(targets: &'a [Value], current_pane: Option<&str>) -> Option<&'a Value> {
+pub(crate) fn next_target<'a>(
+    targets: &'a [Value],
+    current_pane: Option<&str>,
+) -> Option<&'a Value> {
     let at = current_pane.and_then(|p| targets.iter().position(|a| a["pane"] == p));
     targets.get(at.map_or(0, |i| (i + 1) % targets.len()))
 }
@@ -306,7 +309,11 @@ impl Runtime {
                 let requests = self
                     .call("request.list", json!({"status": "pending"}))
                     .ok()
-                    .and_then(|v| v.as_array().cloned().or_else(|| v["items"].as_array().cloned()))
+                    .and_then(|v| {
+                        v.as_array()
+                            .cloned()
+                            .or_else(|| v["items"].as_array().cloned())
+                    })
                     .unwrap_or_default();
                 let targets = waiting_targets(&agents, &requests);
                 let focused = self.model.locked().focused_pane();
@@ -418,7 +425,11 @@ mod tests {
         ];
         let t = waiting_targets(&agents, &requests);
         let panes: Vec<_> = t.iter().map(|x| x["pane"].as_str().unwrap()).collect();
-        assert_eq!(panes, ["p1", "p3", "p4", "p6"], "an agent's own request adds nothing");
+        assert_eq!(
+            panes,
+            ["p1", "p3", "p4", "p6"],
+            "an agent's own request adds nothing"
+        );
         assert_eq!(next_target(&t, None).unwrap()["agent"], "a");
         assert_eq!(next_target(&t, Some("p1")).unwrap()["agent"], "c");
         assert_eq!(next_target(&t, Some("p3")).unwrap()["request"], "r2");
