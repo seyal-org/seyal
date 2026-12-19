@@ -27,8 +27,10 @@ mod sidebar_layout;
 pub(super) use navigator::{NavigatorRow, TreeDepth, navigator_rows};
 #[cfg(test)]
 use sidebar_layout::sidebar_layout;
+#[cfg(test)]
+use sidebar_layout::sidebar_layout_with;
 pub(super) use sidebar_layout::{SidebarHit, SidebarMetrics, sidebar_hit};
-use sidebar_layout::{SidebarLayout, sidebar_layout_with};
+use sidebar_layout::{SidebarLayout, sidebar_layout_shaped};
 #[path = "panels/agents.rs"]
 mod agents;
 #[path = "panels/bell.rs"]
@@ -1169,6 +1171,7 @@ impl PanelsState {
         self.navigator
             .iter()
             .rposition(|row| match row {
+                NavigatorRow::Workspace(_) => false,
                 NavigatorRow::Tab(tab) => tab.active,
                 NavigatorRow::Pane(pane) => pane.focused,
             })
@@ -1195,7 +1198,7 @@ impl PanelsState {
         let mut first = keep_visible(self.sidebar_first, selected, visible, len);
         if first > 0
             && selected >= first
-            && let Some(owner) = self.owning_tab(selected)
+            && let Some(owner) = self.owning_row(selected)
             && owner < first
             && selected < owner + visible
         {
@@ -1204,14 +1207,23 @@ impl PanelsState {
         self.sidebar_first = first;
     }
 
-    /// The tab row that owns navigator row `index`, when that row is a nested pane.
-    fn owning_tab(&self, index: usize) -> Option<usize> {
-        if !matches!(self.navigator.get(index)?, NavigatorRow::Pane(_)) {
+    /// The row that navigator row `index` is nested under: a pane's tab, or a tab's workspace
+    /// header when the list has them.
+    pub(super) fn owning_row(&self, index: usize) -> Option<usize> {
+        let parent = |row: &NavigatorRow| match self.navigator.get(index) {
+            Some(NavigatorRow::Pane(_)) => matches!(row, NavigatorRow::Tab(_)),
+            Some(NavigatorRow::Tab(_)) => matches!(row, NavigatorRow::Workspace(_)),
+            _ => false,
+        };
+        if matches!(self.navigator.get(index)?, NavigatorRow::Workspace(_)) {
             return None;
         }
-        self.navigator[..index]
-            .iter()
-            .rposition(|row| matches!(row, NavigatorRow::Tab(_)))
+        self.navigator[..index].iter().rposition(parent)
+    }
+
+    /// Whether navigator row `index` is a workspace group header.
+    pub(super) fn is_group(&self, index: usize) -> bool {
+        matches!(self.navigator.get(index), Some(NavigatorRow::Workspace(_)))
     }
 
     /// The sidebar's layout: the tab list on top and the agents and processes section pinned
@@ -1225,12 +1237,15 @@ impl PanelsState {
         let (rect, host) = sidebar_layout::split_footer(rect, self.rail_shown());
         let (tabs, section) = self.agents_split(rect);
         let titlebar = self.tabs_titlebar;
-        let mut layout = sidebar_layout_with(
+        let mut layout = sidebar_layout_shaped(
             tabs,
             if titlebar { 0 } else { self.navigator_len() },
             self.sidebar_first,
             metrics,
-            &|index| self.owning_tab(index),
+            &sidebar_layout::RowShape {
+                owner: &|index| self.owning_row(index),
+                group: &|index| self.is_group(index),
+            },
         );
         if titlebar {
             // No tab list: no "+" and no heading.

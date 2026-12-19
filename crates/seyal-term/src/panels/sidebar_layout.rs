@@ -29,6 +29,54 @@ impl Default for SidebarMetrics {
     }
 }
 
+/// A workspace group header (`ui.sidebar_mode = workspaces`), and the extra room above every
+/// header but the first, which separates one group from the next.
+pub(in crate::app) const GROUP_ROW: f32 = 32.0;
+const GROUP_GAP: f32 = 8.0;
+/// How far a tab in a workspace group sits in from the group's header.
+pub(in crate::app) const GROUP_INSET: f32 = 12.0;
+
+/// What each row of the list is, for its height and the room above it.
+pub(in crate::app) struct RowShape<'a> {
+    /// Maps a nested row to the row it is nested under (a pane to its tab, a tab to its
+    /// workspace header) and any other row to `None`.
+    pub owner: &'a dyn Fn(usize) -> Option<usize>,
+    /// Whether a row is a workspace group header.
+    pub group: &'a dyn Fn(usize) -> bool,
+}
+
+impl RowShape<'_> {
+    fn height(&self, i: usize, tab_height: f32) -> f32 {
+        if (self.group)(i) {
+            GROUP_ROW.min(tab_height)
+        } else if self.child(i) {
+            CHILD_ROW.min(tab_height)
+        } else {
+            tab_height
+        }
+    }
+
+    /// A pane under its tab: short, and close to the row above it. A tab under a workspace
+    /// header keeps the full tab row.
+    fn child(&self, i: usize) -> bool {
+        (self.owner)(i).is_some_and(|owner| !(self.group)(owner))
+    }
+
+    /// A tab nested under a workspace header.
+    fn in_group(&self, i: usize) -> bool {
+        (self.owner)(i).is_some_and(|owner| (self.group)(owner))
+    }
+
+    fn gap_before(&self, i: usize, spacing: f32) -> f32 {
+        match i {
+            0 => 0.0,
+            _ if (self.group)(i) => spacing + GROUP_GAP,
+            _ if self.child(i) => CHILD_GAP,
+            _ => spacing,
+        }
+    }
+}
+
 /// Height of a nested pane row, and the gap above it.
 pub(in crate::app) const CHILD_ROW: f32 = 32.0;
 const CHILD_GAP: f32 = 2.0;
@@ -87,7 +135,7 @@ pub(in crate::app) fn split_footer(rect: Rect, rail: bool) -> (Rect, Rect) {
 pub(in crate::app) fn list_height(
     row_count: usize,
     metrics: SidebarMetrics,
-    owner: &dyn Fn(usize) -> Option<usize>,
+    shape: &RowShape<'_>,
 ) -> f32 {
     let rail = metrics.rail;
     let tab_height = if rail {
@@ -100,13 +148,7 @@ pub(in crate::app) fn list_height(
     let empty = if row_count == 0 && !rail { 20.0 } else { 0.0 };
     let rows: f32 = empty
         + (0..row_count)
-            .map(|i| {
-                if owner(i).is_some() {
-                    CHILD_ROW.min(tab_height) + if i == 0 { 0.0 } else { CHILD_GAP }
-                } else {
-                    tab_height + if i == 0 { 0.0 } else { spacing }
-                }
-            })
+            .map(|i| shape.height(i, tab_height) + shape.gap_before(i, spacing))
             .sum::<f32>();
     let top = if rail {
         SIDEBAR_TOP_PAD + 4.0
@@ -128,6 +170,7 @@ pub(in crate::app) fn sidebar_layout(rect: Rect, row_count: usize, first: usize)
 /// are shorter than tab rows. A list longer than its window keeps one slot for the tab that owns
 /// the first scrolled row, so panes never lose their tab. `visible` is then the number of rows
 /// that scroll.
+#[cfg(test)]
 pub(in crate::app) fn sidebar_layout_with(
     rect: Rect,
     row_count: usize,
@@ -135,6 +178,28 @@ pub(in crate::app) fn sidebar_layout_with(
     metrics: SidebarMetrics,
     owner: &dyn Fn(usize) -> Option<usize>,
 ) -> SidebarLayout {
+    sidebar_layout_shaped(
+        rect,
+        row_count,
+        first,
+        metrics,
+        &RowShape {
+            owner,
+            group: &|_| false,
+        },
+    )
+}
+
+/// [`sidebar_layout_with`] for a list that may hold workspace group headers. A scrolled list
+/// pins the owner of its first row: a pane's tab, or a tab's workspace header.
+pub(in crate::app) fn sidebar_layout_shaped(
+    rect: Rect,
+    row_count: usize,
+    first: usize,
+    metrics: SidebarMetrics,
+    shape: &RowShape<'_>,
+) -> SidebarLayout {
+    let owner = shape.owner;
     let [x, y, w, h] = rect;
     let rail = metrics.rail;
     let pad = if rail { RAIL_PAD } else { metrics.padding };
@@ -144,18 +209,8 @@ pub(in crate::app) fn sidebar_layout_with(
         (metrics.text * 2.0 + 9.0).max(TAB_ROW)
     };
     let spacing = if rail { RAIL_GAP } else { metrics.spacing };
-    let height_of = |i: usize| {
-        if owner(i).is_some() {
-            CHILD_ROW.min(tab_height)
-        } else {
-            tab_height
-        }
-    };
-    let gap_before = |i: usize| match i {
-        0 => 0.0,
-        _ if owner(i).is_some() => CHILD_GAP,
-        _ => spacing,
-    };
+    let height_of = |i: usize| shape.height(i, tab_height);
+    let gap_before = |i: usize| shape.gap_before(i, spacing);
     let heading_height = SIDEBAR_HEADING_HEIGHT.max(metrics.text + 8.0);
     // The rail has no header: its list starts at the top and the "+" ends it.
     let rows_top = y + if rail {
@@ -257,7 +312,13 @@ pub(in crate::app) fn sidebar_layout_with(
             cursor += gap_before(index);
         }
         let row_height = height_of(index);
-        rows.push(([x + pad, cursor, inner, row_height], index));
+        // A tab in a workspace group sits in from its header.
+        let inset = if shape.in_group(index) {
+            GROUP_INSET.min(inner * 0.25)
+        } else {
+            0.0
+        };
+        rows.push(([x + pad + inset, cursor, inner - inset, row_height], index));
         cursor += row_height;
     }
     let mut more = None;

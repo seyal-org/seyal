@@ -277,6 +277,7 @@ const CHANNEL: &[(&str, &str)] = &[
 const SIDEBAR_MODE: &[(&str, &str)] = &[
     ("tabs", "Tabs only"),
     ("panes", "Tabs and panes"),
+    ("workspaces", "Workspaces & tabs"),
 ];
 /// `collapsed` is the stored name of the rail; configuration files keep working.
 const SIDEBAR_STATE: &[(&str, &str)] = &[
@@ -315,7 +316,7 @@ const META: &[Meta] = &[
     // interface: Motion
     m("term.animations", "interface", "Motion", "Animations", "Animate panes and popovers."),
     m("term.reduced_motion", "interface", "Motion", "Reduce motion", "Turn animations off. Seyal also follows the system setting."),
-    m("ui.sidebar_mode", "interface", "Sidebar", "Sidebar depth", "Whether the sidebar lists the active tab's panes under it.").o(SIDEBAR_MODE).c(Control::Tiles).when("ui.tabs", &["sidebar"]),
+    m("ui.sidebar_mode", "interface", "Sidebar", "Sidebar depth", "What the sidebar lists: the active workspace's tabs, those tabs with their panes, or every workspace with its tabs.").o(SIDEBAR_MODE).c(Control::Tiles).when("ui.tabs", &["sidebar"]),
     m("ui.right_panel_width", "interface", "Sidebar", "Right panel width", "Width of the right panel.").u("points").hidden(),
     m("ui.sidebar_width", "interface", "Sidebar", "Sidebar width", "Width of the expanded sidebar.").u("cells").pts(SIDEBAR_POINTS_PER_CELL).hidden(),
     m("ui.sidebar_padding", "interface", "Sidebar", "Sidebar padding", "Space at the sides of the sidebar rows.").u("pt").hidden(),
@@ -792,13 +793,7 @@ mod tests {
             match d.kind {
                 Kind::Choice(c) if !e.options.is_empty() => {
                     let given: Vec<&str> = e.options.iter().map(|o| o.0).collect();
-                    // `ui.sidebar_mode` still accepts its older name `workspaces` but does not offer it.
-                    let accepted: Vec<&str> = c
-                        .iter()
-                        .copied()
-                        .filter(|v| !(e.key == "ui.sidebar_mode" && *v == "workspaces"))
-                        .collect();
-                    assert_eq!(given, accepted, "{} option values", e.key);
+                    assert_eq!(given, c.to_vec(), "{} option values", e.key);
                 }
                 Kind::Int(lo, hi) => {
                     for (v, _) in e.options {
@@ -970,13 +965,24 @@ mod tests {
     }
 
     #[test]
+    fn the_sidebar_depth_offers_three_tiles_and_each_round_trips() {
+        let d = DEFS.iter().find(|d| d.key == "ui.sidebar_mode").unwrap();
+        let o = options_for(d, meta(d.key));
+        let values: Vec<&str> = o.iter().filter_map(|v| v["value"].as_str()).collect();
+        assert_eq!(values, ["tabs", "panes", "workspaces"]);
+        assert_eq!(o[2]["label"], "Workspaces & tabs");
+        assert_eq!(meta(d.key).unwrap().control, Some(Control::Tiles));
+        for v in values {
+            crate::settings::validate(d, &json!(v)).unwrap();
+        }
+    }
+
+    #[test]
     fn choice_options_cover_every_choice() {
         for d in DEFS {
             if let Kind::Choice(c) = d.kind {
                 let o = options_for(d, meta(d.key));
-                // `ui.sidebar_mode` still accepts its older name `workspaces` but does not offer it.
-                let legacy = usize::from(d.key == "ui.sidebar_mode");
-                assert_eq!(o.len() + legacy, c.len(), "{}", d.key);
+                assert_eq!(o.len(), c.len(), "{}", d.key);
             }
         }
     }

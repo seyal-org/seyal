@@ -160,11 +160,12 @@ Rules:
 | `ui.sidebar` | `expanded`, `collapsed` (the rail, shown as Rail), `hidden` | `expanded` |
 | `ui.sidebar_width` | 12–80 cells of 174/28 pt (about 75–497 pt); dragging below the rail threshold collapses to the rail, and double-clicking the edge resets the width | 41 cells (about 256 pt) |
 | `ui.tab_hover_delay_ms` | delay before the tab preview card | 600 |
+| `ui.sidebar_mode` | `tabs` (Tabs only), `panes` (Tabs and panes), `workspaces` (Workspaces & tabs); a tile control, shown while `ui.tabs = sidebar` | `panes` |
 
 - Settings has one **Tab placement** control, Sidebar, Rail or Title bar, that writes `ui.tabs` and `ui.sidebar` together; it has no live preview.
 - Settings rows put the control beside the text in one fixed 176 pt control column, right-aligned (sliders put their value at the same right edge), so every such row has the same text column; only a control wider than the column (chips, tiles, a long segmented control) goes under its text. Durations read in words ("1 hour").
 - With `ui.tabs = titlebar` and the sidebar hidden, tabs are title-bar capsules. ⌘\ switches between the full sidebar and the rail; ⌥⌘\ hides or shows it.
-- Workspaces live in the title-bar dropdown, and the sidebar lists the active workspace's tabs.
+- Workspaces live in the title-bar dropdown, and the sidebar lists the active workspace's tabs. At the `workspaces` depth the sidebar also lists every workspace as a 32 pt group header (orb in the tab tiles' column, 13 pt / 600 name, needs-you pip or a 7 pt state dot, tab count in `text.secondary`, chevron), with its tabs nested 12 pt in below it as full tab rows and no panes; groups are set 8 pt apart, the active one is open, and the dropdown stays. Headers do not slide on a workspace switch, and the chevron does not animate.
 - Narrow windows: the terminal keeps 320 pt. Panels shrink to their minimums, then the full sidebar becomes the rail, then the panel asked for last wins and the other steps aside (settings are kept).
 - Existing shortcuts are unchanged: ⌘T, ⌘W, ⌘1–9, ⌥⌘1–9, ⌘D, ⇧⌘D, ⇧⌘P, ⌘J, ⌘,.
 

@@ -244,6 +244,85 @@ fn draw_pane_row(
     }
 }
 
+/// The disclosure at the right end of a workspace group header: a click there folds or opens
+/// the group without switching to it.
+pub(in crate::app) fn workspace_header_chevron([x, y, w, h]: Rect) -> Rect {
+    let size = 26.0_f32.min(w);
+    [x + w - size, y, size, h]
+}
+
+/// A workspace group header (`ui.sidebar_mode = workspaces`): the orb in the tab tiles' column,
+/// the name, a pip counting the tabs that need the person (or a dot for the most urgent other
+/// state), the tab count and the disclosure.
+#[allow(clippy::too_many_arguments)]
+fn draw_workspace_header(
+    scene: &mut UiScene,
+    r: Rect,
+    workspace: &navigator::WorkspaceRow,
+    keyed: bool,
+    pointer: Point,
+    colors: ChromeColors,
+    appearance: &super::super::appearance::Appearance,
+    turn: f32,
+) {
+    use crate::app::tokens;
+    let [_, y, _, h] = r;
+    let mid = y + h * 0.5;
+    highlight(scene, r, false, keyed, pointer, colors, colors.surface);
+    let tile = tab_row_tile(r);
+    let orb = 14.0_f32.min(h - 8.0);
+    let color = workspace
+        .color
+        .unwrap_or_else(|| colors.workspace_color(workspace.index));
+    crate::app::workspaces::orb(scene, [tile[0] + tile[2] * 0.5, mid], orb, color);
+    let chevron = workspace_header_chevron(r);
+    crate::app::chrome::chevron_turned(
+        scene,
+        [chevron[0] + chevron[2] * 0.5, mid],
+        turn,
+        tokens::text_secondary(colors.dark),
+    );
+    let mut right = chevron[0] - 2.0;
+    let count = workspace.tab_count.to_string();
+    let count_w = crate::app::kit::text_width(&count, SUBTITLE_SIZE) + 2.0;
+    label(
+        scene,
+        [right - count_w, y, count_w, h],
+        &count,
+        SUBTITLE_SIZE,
+        tokens::text_secondary(colors.dark),
+        false,
+    );
+    right -= count_w + 6.0;
+    if appearance.show_status {
+        if workspace.waiting > 0 {
+            let pip_w = if workspace.waiting > 9 { 20.0 } else { 16.0 };
+            crate::app::workspaces::pip(scene, [right - pip_w, mid], workspace.waiting, colors);
+            right -= pip_w + 6.0;
+        } else if let Some(status) = workspace.status.filter(|s| s.priority() >= 2) {
+            let d = 7.0;
+            shape(
+                scene,
+                [right - d, mid - d * 0.5, d, d],
+                d * 0.5,
+                colors.status_color(status),
+                NONE,
+            );
+            right -= d + 6.0;
+        }
+    }
+    let text_x = tab_row_text_x(r);
+    scene.text(UiText {
+        rect: [text_x, y, (right - text_x).max(0.0), h],
+        text: workspace.name.clone(),
+        color: colors.sidebar_text,
+        size: TITLE_SIZE,
+        weight: true,
+        ellipsize_middle: true,
+        ..UiText::default()
+    });
+}
+
 fn draw_rail_item(
     scene: &mut UiScene,
     r: Rect,
@@ -298,7 +377,7 @@ fn draw_rail_item(
 }
 
 /// The selection lens's target in the sidebar: the active tab row, or the focused pane row.
-fn lens_target(state: &PanelsState, rows: &[(Rect, usize)]) -> Option<Rect> {
+pub(super) fn lens_target(state: &PanelsState, rows: &[(Rect, usize)]) -> Option<Rect> {
     rows.iter()
         .find_map(|&(r, index)| match state.navigator.get(index)? {
             NavigatorRow::Tab(tab) if tab.active && !state.rail_shown() && !tab.expanded => Some(r),
@@ -327,10 +406,19 @@ pub(in crate::app) fn draw_sidebar_with(
     // No edge line: the sidebar's tint and the pane cards' gap separate it from the panes.
     shape(scene, rect, 0.0, colors.sidebar, NONE);
     let layout = state.sidebar_view(rect);
+    // The list's heading names what its top level is: tabs, or workspaces with tabs in them.
+    let groups = state.tree_depth == TreeDepth::Workspaces && !state.rail_shown();
+    let heading = if groups { "Workspaces" } else { "Tabs" };
     let tabs = state
         .navigator
         .iter()
-        .filter(|row| matches!(row, NavigatorRow::Tab(_)))
+        .filter(|row| {
+            if groups {
+                matches!(row, NavigatorRow::Workspace(_))
+            } else {
+                matches!(row, NavigatorRow::Tab(_))
+            }
+        })
         .count();
     if !state.rail_shown() && !state.tabs_titlebar {
         // One segment in the sidebar tray ("Targets" joins it when that is approved).
@@ -338,7 +426,7 @@ pub(in crate::app) fn draw_sidebar_with(
         let count = tabs.to_string();
         let title_size = 12.0;
         let seg_w =
-            crate::app::kit::text_width_w("Tabs", title_size, crate::app::kit::Weight::Semibold)
+            crate::app::kit::text_width_w(heading, title_size, crate::app::kit::Weight::Semibold)
                 + 6.0
                 + crate::app::kit::text_width(&count, title_size - 0.5)
                 + 24.0
@@ -353,14 +441,14 @@ pub(in crate::app) fn draw_sidebar_with(
         );
         if let Some(&[ix, iy, _, ih]) = items.first() {
             let tabs_w = crate::app::kit::text_width_w(
-                "Tabs",
+                heading,
                 title_size,
                 crate::app::kit::Weight::Semibold,
             ) + 2.0;
             label(
                 scene,
                 [ix + 12.0, iy, tabs_w, ih],
-                "Tabs",
+                heading,
                 title_size,
                 colors.sidebar_text,
                 true,
@@ -420,6 +508,13 @@ pub(in crate::app) fn draw_sidebar_with(
             && state.keyboard_focus
             && state.sidebar_sel == index;
         match entry {
+            NavigatorRow::Workspace(workspace) => {
+                // Down while open, right while folded; it does not animate.
+                let turn = if workspace.expanded { 0.0 } else { -0.5 };
+                draw_workspace_header(
+                    scene, row_rect, workspace, keyed, pointer, colors, appearance, turn,
+                );
+            }
             NavigatorRow::Tab(tab) if state.rail_shown() => {
                 draw_rail_item(scene, row_rect, tab, keyed, pointer, colors, appearance);
             }
@@ -444,7 +539,10 @@ pub(in crate::app) fn draw_sidebar_with(
             }
         }
     }
-    state.slide_spans[1].set((rows_start, scene.len()));
+    // A workspace switch slides the old workspace's rows out and the new ones in; a list of
+    // every workspace stays where it is.
+    let rows_end = if groups { rows_start } else { scene.len() };
+    state.slide_spans[1].set((rows_start, rows_end));
     if let Some((rect, hidden)) = layout.more {
         super::rail_more_tile(scene, rect, hidden, colors);
     }

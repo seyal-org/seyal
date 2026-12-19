@@ -49,7 +49,7 @@ version = 1
 # right_panel_width = 310
 # Sidebar width in cells when expanded; dragging it narrower than the rail threshold switches to the rail (whole number 12 to 80)
 # sidebar_width = 41
-# Whether the sidebar lists the active tab's panes under it (panes), or only the tabs (tabs or workspaces) (one of workspaces, tabs, panes)
+# What the sidebar lists: the active workspace's tabs (tabs), those tabs with the active tab's panes under them (panes), or every workspace with its tabs nested under it (workspaces) (one of tabs, panes, workspaces)
 # sidebar_mode = "panes"
 # Horizontal sidebar padding in logical points (whole number 0 to 24)
 # sidebar_padding = 14

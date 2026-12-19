@@ -371,6 +371,35 @@ pub(super) fn draw_option_preview(out: &mut Out, key: &str, value: &Value, tile:
     let ink = mix(c.surface, c.text, 0.45);
     let soft = mix(c.surface, c.text, 0.22);
     match key {
+        "ui.sidebar_mode" if name == "workspaces" => {
+            // Two workspace groups, each a dot in its colour and a header, the first one open
+            // with its tabs nested under it.
+            out.shape([x + 8.0, y + 8.0, 34.0, h - 16.0], soft, [0; 4], 6.0, 0.0);
+            let mut top = y + 13.0;
+            for (group, tabs) in [(c.accent, 2), (mix(c.accent, c.text, 0.5), 0)] {
+                out.shape([x + 12.0, top, 5.0, 5.0], group, [0; 4], 2.5, 0.0);
+                out.shape([x + 20.0, top, 18.0, 5.0], ink, [0; 4], 2.5, 0.0);
+                top += 10.0;
+                for _ in 0..tabs {
+                    out.shape(
+                        [x + 18.0, top, 20.0, 4.0],
+                        mix(c.surface, c.text, 0.32),
+                        [0; 4],
+                        2.0,
+                        0.0,
+                    );
+                    top += 8.0;
+                }
+                top += 4.0;
+            }
+            out.shape(
+                [x + 48.0, y + 8.0, w - 56.0, h - 16.0],
+                c.surface,
+                soft,
+                6.0,
+                0.0,
+            );
+        }
         "ui.sidebar_mode" => {
             out.shape([x + 8.0, y + 8.0, 34.0, h - 16.0], soft, [0; 4], 6.0, 0.0);
             let depth = if name == "tabs" { 2 } else { 3 };
