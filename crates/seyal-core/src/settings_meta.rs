@@ -319,7 +319,7 @@ const META: &[Meta] = &[
     // interface: Motion
     m("term.animations", "interface", "Motion", "Animations", "Animate panes and popovers."),
     m("term.reduced_motion", "interface", "Motion", "Reduce motion", "Turn animations off. Seyal also follows the system setting."),
-    m("ui.sidebar_mode", "interface", "Sidebar", "Sidebar depth", "What the sidebar lists: the active workspace's tabs, those tabs with their panes, or every workspace with its tabs.").o(SIDEBAR_MODE).c(Control::Tiles).when("ui.tabs", &["sidebar"]),
+    m("ui.sidebar_mode", "interface", "Sidebar", "Sidebar depth", "Tabs only, tabs with their panes, or every workspace with its tabs.").o(SIDEBAR_MODE).c(Control::Tiles).when("ui.tabs", &["sidebar"]),
     m("ui.right_panel_width", "interface", "Sidebar", "Right panel width", "Width of the right panel.").u("points").hidden(),
     m("ui.sidebar_width", "interface", "Sidebar", "Sidebar width", "Width of the expanded sidebar.").u("cells").pts(SIDEBAR_POINTS_PER_CELL).hidden(),
     m("ui.sidebar_padding", "interface", "Sidebar", "Sidebar padding", "Space at the sides of the sidebar rows.").u("pt").hidden(),
