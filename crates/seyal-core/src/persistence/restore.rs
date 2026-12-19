@@ -199,7 +199,7 @@ fn session_number(session: &str) -> Option<u64> {
     session.strip_prefix('s')?.parse().ok()
 }
 
-fn deleted_through(rt: &Runtime) -> Result<u64, String> {
+fn deleted_through(rt: &Runtime) -> std::io::Result<u64> {
     let Some(path) = history_deleted_through(rt) else {
         return Ok(0);
     };
@@ -207,47 +207,49 @@ fn deleted_through(rt: &Runtime) -> Result<u64, String> {
         Ok(s) => s
             .trim()
             .parse()
-            .map_err(|_| "history deletion marker is corrupt".into()),
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
-        Err(e) => Err(format!("history deletion marker cannot be read: {e}")),
+        Err(e) => Err(e),
     }
 }
 
-/// Deletes saved text and durably suppresses automatic saves for every session ID issued so far.
-/// IDs are monotonic and never reused, including after restart (session-hwm).
-pub(crate) fn delete_saved_history(rt: &Runtime) -> Result<(), String> {
-    let _guard = rt
-        .more
-        .history_gate
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let max_assigned = rt.last_assigned_session_id();
-    rt.more
-        .history_epoch
-        .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-    let Some(marker) = history_deleted_through(rt) else {
-        return Ok(());
-    };
-    let prior = deleted_through(rt).map_err(|e| format!("cannot safely delete history: {e}"))?;
-    let through = prior.max(max_assigned);
-    write_durable(&marker, through.to_string().as_bytes()).map_err(|e| e.to_string())?;
-    if let Some(dir) = &rt.more.dir {
-        let history = dir.join("history");
-        if let Err(e) = std::fs::remove_dir_all(&history)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(e.to_string());
+impl Runtime {
+    /// Deletes saved text and durably suppresses automatic saves for every session ID issued so far.
+    /// IDs are monotonic and never reused, including after restart (session-hwm).
+    pub(crate) fn delete_saved_history(&self) -> std::io::Result<()> {
+        let _guard = self
+            .more
+            .history_gate
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let max_assigned = self.last_assigned_session_id();
+        self.more
+            .history_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        let Some(marker) = history_deleted_through(self) else {
+            return Ok(());
+        };
+        let prior = deleted_through(self)?;
+        let through = prior.max(max_assigned);
+        write_durable(&marker, through.to_string().as_bytes())?;
+        if let Some(dir) = &self.more.dir {
+            let history = dir.join("history");
+            if let Err(e) = std::fs::remove_dir_all(&history)
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(e);
+            }
+            if history.exists() {
+                return Err(std::io::Error::other(
+                    "saved history directory remains after deletion",
+                ));
+            }
+            if let Some(parent) = history.parent() {
+                std::fs::File::open(parent).and_then(|f| f.sync_all())?;
+            }
         }
-        if history.exists() {
-            return Err("saved history directory remains after deletion".into());
-        }
-        if let Some(parent) = history.parent() {
-            std::fs::File::open(parent)
-                .and_then(|f| f.sync_all())
-                .map_err(|e| e.to_string())?;
-        }
+        Ok(())
     }
-    Ok(())
 }
 
 /// Control characters (including ESC) never reach the emulator from stored text.
@@ -276,7 +278,7 @@ fn save_one(rt: &Arc<Runtime>, session: &str, explicit: bool) -> CallResult {
         .more
         .history_epoch
         .load(std::sync::atomic::Ordering::Acquire);
-    let through = deleted_through(rt).map_err(|e| err("io", e))?;
+    let through = deleted_through(rt).map_err(|e| err("io", e.to_string()))?;
     if !explicit && session_number(session).is_some_and(|n| n <= through) {
         return Err(err(
             "disabled",
@@ -312,9 +314,9 @@ fn save_one(rt: &Arc<Runtime>, session: &str, explicit: bool) -> CallResult {
         .load(std::sync::atomic::Ordering::Acquire)
         != epoch
     {
-        return Err(err("cancelled", "history changed during save"));
+        return Err(err("conflict", "history changed during save"));
     }
-    let through = deleted_through(rt).map_err(|e| err("io", e))?;
+    let through = deleted_through(rt).map_err(|e| err("io", e.to_string()))?;
     if !explicit && session_number(session).is_some_and(|n| n <= through) {
         return Err(err(
             "disabled",

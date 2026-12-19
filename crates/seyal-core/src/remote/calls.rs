@@ -319,6 +319,7 @@ impl Runtime {
                         finish: &finish,
                     };
                     copy::download_with_ops(&t, need(&p, "remote_path")?, &local, part, &o, &ops)
+                        .map_err(|e| e.to_string())
                 };
                 r.map_err(|e| {
                     let f = ssh::classify(&e);

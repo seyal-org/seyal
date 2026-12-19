@@ -247,8 +247,7 @@ impl Runtime {
                             }
                         }
                         "history" => {
-                            if let Err(e) = crate::persistence::restore::delete_saved_history(self)
-                            {
+                            if let Err(e) = self.delete_saved_history() {
                                 problems.push(format!("history: {e}"));
                             }
                         }

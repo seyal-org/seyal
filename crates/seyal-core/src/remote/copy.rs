@@ -220,40 +220,42 @@ pub fn download_with(
         discard: &|| std::fs::remove_file(part_path(local)).is_ok(),
         finish,
     };
-    download_with_ops(t, remote, local, f, o, &ops)
+    download_with_ops(t, remote, local, f, o, &ops).map_err(|e| e.to_string())
 }
 
-pub struct DownloadOps<'a> {
+pub(crate) struct DownloadOps<'a> {
     pub exists: &'a dyn Fn() -> bool,
     pub discard: &'a dyn Fn() -> bool,
     pub finish: &'a dyn Fn(&Path, &Path) -> std::io::Result<()>,
 }
 
-pub fn download_with_ops(
+pub(crate) fn download_with_ops(
     t: &dyn Transport,
     remote: &str,
     local: &Path,
     mut f: File,
     o: &Opts,
     ops: &DownloadOps<'_>,
-) -> R<Value> {
-    check_remote_path(remote)?;
+) -> std::io::Result<Value> {
+    use std::io::Error;
+    check_remote_path(remote).map_err(Error::other)?;
     if !o.overwrite && (ops.exists)() {
-        return Err(format!(
+        return Err(Error::other(format!(
             "{} exists; pass overwrite:true to replace it",
             local.display()
-        ));
+        )));
     }
-    let size =
-        remote_size(t, remote, o.timeout)?.ok_or_else(|| format!("{remote} is not a file"))?;
+    let size = remote_size(t, remote, o.timeout)
+        .map_err(Error::other)?
+        .ok_or_else(|| Error::other(format!("{remote} is not a file")))?;
     if size > MAX_FILE {
-        return Err(format!("file larger than {MAX_FILE} bytes"));
+        return Err(Error::other(format!("file larger than {MAX_FILE} bytes")));
     }
     let part = part_path(local);
-    let have = f.metadata().map_err(|e| e.to_string())?.len();
+    let have = f.metadata()?.len();
     let mut offset = if have > 0 && have <= size {
-        let (local_h, _) = hash_prefix(&mut f, Some(have)).map_err(|e| e.to_string())?;
-        if remote_hash(t, remote, Some(have), o.timeout)? == local_h {
+        let (local_h, _) = hash_prefix(&mut f, Some(have))?;
+        if remote_hash(t, remote, Some(have), o.timeout).map_err(Error::other)? == local_h {
             have
         } else {
             0
@@ -262,7 +264,7 @@ pub fn download_with_ops(
         0
     };
     if offset == 0 && have > 0 {
-        f.set_len(0).map_err(|e| e.to_string())?;
+        f.set_len(0)?;
     }
     let resumed_from = offset;
     let budget = o.max_bytes.unwrap_or(u64::MAX);
@@ -274,14 +276,16 @@ pub fn download_with_ops(
                 &format!("tail -c +{} {} | head -c {n}", offset + 1, quote(remote)),
                 None,
                 o.timeout,
-            )?,
+            )
+            .map_err(Error::other)?,
             "read",
-        )?;
+        )
+        .map_err(Error::other)?;
         if out.stdout.len() as u64 != n {
-            return Err("short read; retry to resume".into());
+            return Err(Error::other("short read; retry to resume"));
         }
-        f.seek(SeekFrom::End(0)).map_err(|e| e.to_string())?;
-        f.write_all(&out.stdout).map_err(|e| e.to_string())?;
+        f.seek(SeekFrom::End(0))?;
+        f.write_all(&out.stdout)?;
         offset += n;
         got += n;
     }
@@ -291,16 +295,16 @@ pub fn download_with_ops(
             "verified": false}),
         );
     }
-    f.flush().map_err(|e| e.to_string())?;
-    let (local_h, n) = hash_prefix(&mut f, None).map_err(|e| e.to_string())?;
-    if n != size || remote_hash(t, remote, None, o.timeout)? != local_h {
-        return Err(if (ops.discard)() {
-            "checksum mismatch; partial discarded".into()
+    f.flush()?;
+    let (local_h, n) = hash_prefix(&mut f, None)?;
+    if n != size || remote_hash(t, remote, None, o.timeout).map_err(Error::other)? != local_h {
+        return Err(Error::other(if (ops.discard)() {
+            "checksum mismatch; partial discarded"
         } else {
-            "checksum mismatch; partial retained because cleanup was refused".into()
-        });
+            "checksum mismatch; partial retained because cleanup was refused"
+        }));
     }
-    (ops.finish)(&part, local).map_err(|e| e.to_string())?;
+    (ops.finish)(&part, local)?;
     Ok(
         json!({"complete": true, "bytes": size, "total": size, "resumed_from": resumed_from,
         "sha256": local_h, "verified": true}),
