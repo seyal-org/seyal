@@ -231,6 +231,8 @@ impl Writer {
 
 pub(crate) struct Active {
     pub path: std::path::PathBuf,
+    pub parent: std::fs::File,
+    pub identity: (u64, u64),
     pub max: u64,
     pub redact: bool,
     pub progress: Arc<Mutex<Progress>>,
@@ -263,15 +265,21 @@ const INDEX_MAX: usize = 1000;
 
 /// Records a capture file in its directory's index so retention can find exactly the files
 /// capture created (and never anything else in that directory).
-pub(crate) fn index_add(dir: &std::path::Path, name: &str, at_ms: u64) -> std::io::Result<()> {
+pub(crate) fn index_add(
+    rt: &crate::runtime::Runtime,
+    parent: &std::fs::File,
+    dir: &std::path::Path,
+    name: &str,
+    at_ms: u64,
+) -> std::io::Result<()> {
     if name.contains(['\n', '\r']) {
         return Ok(());
     }
-    let mut entries = index_read(dir);
+    let mut entries = index_read(rt, parent, dir);
     entries.retain(|e| e.0 != name);
     entries.push((name.to_string(), at_ms));
     entries.drain(..entries.len().saturating_sub(INDEX_MAX));
-    index_write(dir, &entries)
+    index_write(rt, parent, dir, &entries)
 }
 
 /// An index entry must be one plain file name: no separator, no `.` or `..`, not the index. An
@@ -284,10 +292,18 @@ fn plain_name(n: &str) -> bool {
         && !n.contains(['\0', '/', '\\'])
 }
 
-pub(crate) fn index_read(dir: &std::path::Path) -> Vec<(String, u64)> {
-    let Ok(t) = std::fs::read_to_string(dir.join(INDEX)) else {
+pub(crate) fn index_read(
+    rt: &crate::runtime::Runtime,
+    parent: &std::fs::File,
+    dir: &std::path::Path,
+) -> Vec<(String, u64)> {
+    let Ok(mut f) = rt.read_named_held(parent, &dir.join(INDEX), INDEX) else {
         return vec![];
     };
+    let mut t = String::new();
+    if std::io::Read::read_to_string(&mut f, &mut t).is_err() {
+        return vec![];
+    }
     t.lines()
         .filter_map(|l| {
             let (ms, name) = l.split_once(' ')?;
@@ -297,24 +313,35 @@ pub(crate) fn index_read(dir: &std::path::Path) -> Vec<(String, u64)> {
         .collect()
 }
 
-fn index_write(dir: &std::path::Path, entries: &[(String, u64)]) -> std::io::Result<()> {
+fn index_write(
+    rt: &crate::runtime::Runtime,
+    parent: &std::fs::File,
+    dir: &std::path::Path,
+    entries: &[(String, u64)],
+) -> std::io::Result<()> {
     let body: String = entries
         .iter()
         .map(|(n, ms)| format!("{ms} {n}\n"))
         .collect();
-    crate::private::write(&dir.join(INDEX), body.as_bytes())
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+    let temp = format!("{INDEX}.tmp-{:x}-{:x}", std::process::id(), NEXT_TEMP.fetch_add(1, Ordering::Relaxed));
+    rt.atomic_write_held(parent, dir, &temp, INDEX, body.as_bytes())
+        .map_err(|e| std::io::Error::other(e.message))
 }
 
 /// Capture files in `dir` older than `max_age_ms` or beyond the newest `keep`, never in
 /// `active`. Only files recorded in the index qualify, and only regular files (not links).
 pub(crate) fn expired(
+    rt: &crate::runtime::Runtime,
+    parent: &std::fs::File,
     dir: &std::path::Path,
     keep: Option<usize>,
     max_age_ms: Option<u64>,
     now_ms: u64,
     active: &[std::path::PathBuf],
 ) -> Vec<String> {
-    let mut entries = index_read(dir);
+    let mut entries = index_read(rt, parent, dir);
     entries.sort_by_key(|e| e.1);
     let n = entries.len();
     entries
@@ -332,19 +359,20 @@ pub(crate) fn expired(
 /// Deletes `names` (regular files only) and drops them from the index; returns those removed.
 pub(crate) fn remove(
     rt: &crate::runtime::Runtime,
+    parent: &std::fs::File,
     dir: &std::path::Path,
     names: &[String],
 ) -> (Vec<String>, std::io::Result<()>) {
     let mut gone = vec![];
     for n in names {
-        // Through the directory descriptor, by plain name, never a store (see `unlink_in`).
-        if plain_name(n) && rt.unlink_in(dir, n) {
+        // Through the held directory descriptor, by plain name, never a store.
+        if plain_name(n) && rt.unlink_named_held(parent, &dir.join(n), n) {
             gone.push(n.clone());
         }
     }
-    let mut entries = index_read(dir);
+    let mut entries = index_read(rt, parent, dir);
     entries.retain(|e| !gone.contains(&e.0));
-    let r = index_write(dir, &entries);
+    let r = index_write(rt, parent, dir, &entries);
     (gone, r)
 }
 
