@@ -49,6 +49,8 @@ impl Ctl {
 pub(in crate::app) struct Setting {
     pub key: String,
     pub value: Value,
+    /// The value as stored; `value` differs for a placement setting (what its control shows).
+    pub raw: Value,
     pub default: Value,
     pub changed: bool,
     /// Saved to the TOML config file when changed from here.
@@ -76,6 +78,23 @@ pub(in crate::app) struct Setting {
     pub file_only: bool,
     /// Shown only while the named setting has one of these values (`None`: always).
     pub applies_when: Option<(String, Vec<Value>)>,
+    /// One control over several settings (see `Place`); empty for an ordinary setting.
+    pub placement: Vec<Place>,
+    /// Not listed on its own: edited through another row, or meant for other clients.
+    pub hidden: bool,
+    /// Points one step of a length takes on screen (0: shown as stored).
+    pub points_per_unit: f32,
+}
+
+/// One option of a control that edits several settings, as Core describes it.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::app) struct Place {
+    pub id: String,
+    pub label: String,
+    /// What choosing it writes.
+    pub sets: Vec<(String, Value)>,
+    /// The states it stands for: any one list whose pairs all hold.
+    pub matches: Vec<Vec<(String, Value)>>,
 }
 
 impl Setting {
@@ -207,6 +226,10 @@ impl Setting {
         match value {
             Value::Bool(true) => "On".into(),
             Value::Bool(false) => "Off".into(),
+            Value::Number(n) if self.points_per_unit > 0.0 => format!(
+                "{} points",
+                (n.as_f64().unwrap_or(0.0) * f64::from(self.points_per_unit)).round()
+            ),
             Value::Number(n) if self.unit.is_empty() => n.to_string(),
             Value::Number(n) if self.unit == "%" => format!("{n}%"),
             Value::Number(n) => format!("{n} {}", self.unit),
@@ -338,7 +361,46 @@ impl Model {
             .filter_map(parse_setting)
             .collect();
         settings.sort_by_key(|s| (s.section_order, s.order, s.key.clone()));
-        Self { settings }
+        let mut model = Self { settings };
+        model.derive_placements();
+        model
+    }
+
+    /// Gives a placement setting the options and current value its control shows: the option
+    /// whose state holds now, and "changed" when any setting it writes is changed. The stored
+    /// setting keeps its own value; this is only what the row displays.
+    fn derive_placements(&mut self) {
+        for i in 0..self.settings.len() {
+            if self.settings[i].placement.is_empty() {
+                continue;
+            }
+            let holds = |pairs: &[(String, Value)]| {
+                pairs.iter().all(|(k, v)| {
+                    self.settings
+                        .iter()
+                        .find(|s| &s.key == k)
+                        .is_some_and(|s| &s.raw == v)
+                })
+            };
+            let current = self.settings[i]
+                .placement
+                .iter()
+                .find(|p| p.matches.iter().any(|m| holds(m)))
+                .map(|p| Value::String(p.id.clone()));
+            let changed = self.settings[i]
+                .placement
+                .iter()
+                .flat_map(|p| p.sets.iter().map(|(k, _)| k))
+                .any(|k| self.settings.iter().any(|s| &s.key == k && s.changed));
+            let s = &mut self.settings[i];
+            s.options = s
+                .placement
+                .iter()
+                .map(|p| (Value::String(p.id.clone()), p.label.clone()))
+                .collect();
+            s.value = current.unwrap_or(Value::Null);
+            s.changed = changed;
+        }
     }
 
     /// Takes the current values from a list read without presentation. False when the list does
@@ -356,10 +418,12 @@ impl Model {
                 return false;
             };
             s.value = row["value"].clone();
+            s.raw = s.value.clone();
             s.changed = row["changed"] == true;
             s.portable = row["portable"] == true;
             seen += 1;
         }
+        self.derive_placements();
         seen == self.settings.len()
     }
 
@@ -558,6 +622,9 @@ impl Model {
 
     /// Whether the setting matters now: the setting it depends on has one of the values it needs.
     fn applies(&self, i: usize) -> bool {
+        if self.settings[i].hidden {
+            return false;
+        }
         match &self.settings[i].applies_when {
             Some((key, values)) => self
                 .settings
@@ -610,6 +677,28 @@ impl Model {
     }
 }
 
+fn pairs(v: &Value) -> Vec<(String, Value)> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| Some((p["key"].as_str()?.to_owned(), p["value"].clone())))
+        .collect()
+}
+
+fn parse_place(p: &Value) -> Option<Place> {
+    Some(Place {
+        id: p["id"].as_str()?.to_owned(),
+        label: p["label"].as_str()?.to_owned(),
+        sets: pairs(&p["sets"]),
+        matches: p["matches"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(pairs)
+            .collect(),
+    })
+}
+
 fn parse_setting(row: &Value) -> Option<Setting> {
     let p = &row["presentation"];
     let int_range = row["type"]["int"]
@@ -631,6 +720,7 @@ fn parse_setting(row: &Value) -> Option<Setting> {
     let mut setting = Setting {
         key: row["key"].as_str()?.to_owned(),
         value: row["value"].clone(),
+        raw: row["value"].clone(),
         default: row["default"].clone(),
         changed: row["changed"] == true,
         portable: row["portable"] == true,
@@ -651,6 +741,14 @@ fn parse_setting(row: &Value) -> Option<Setting> {
         group,
         range: int_range,
         file_only: p["file_only"] == true,
+        placement: p["placement"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(parse_place)
+            .collect(),
+        hidden: p["hidden"] == true,
+        points_per_unit: p["points_per_unit"].as_f64().unwrap_or(0.0) as f32,
         applies_when: p["applies_when"]["key"].as_str().map(|k| {
             (
                 k.to_owned(),

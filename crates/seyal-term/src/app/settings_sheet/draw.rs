@@ -806,10 +806,16 @@ pub(super) fn build_with(
             out.shape(r, tokens::hover(c.dark), [0; 4], 8.0, 0.0);
         }
         let icon = if narrow { 16.0 } else { 10.0 };
-        super::draw_extra::section_tile(
+        let ink = if selected {
+            c.text
+        } else {
+            mix(c.text, c.sidebar, 0.25)
+        };
+        super::draw_extra::section_icon(
             &mut out,
             [r[0] + icon * 0.5 + 2.0, r[1] + 5.0, 20.0, 20.0],
             &sec.id,
+            ink,
         );
         if !narrow {
             out.text(
@@ -919,17 +925,6 @@ pub(super) fn build_with(
             false,
         );
         top += 14.0;
-    }
-
-    // The Interface page keeps a live preview under the header while the cards scroll.
-    let on_interface = !searching
-        && sections
-            .get(sheet.section)
-            .is_some_and(|s| s.id == "interface");
-    if on_interface {
-        let h = 150.0;
-        super::draw_extra::draw_interface_preview(&mut out, sheet, [cx0, top, col_w, h]);
-        top += h + 4.0;
     }
 
     let snack = sheet.notice.is_some() || sheet.undo.is_some();
@@ -1177,7 +1172,7 @@ pub(super) fn build_with(
     let saves = if env.config_saves {
         "Changes apply at once. Visual settings save to your config file; the rest stay in Seyal's app data."
     } else {
-        "Changes apply at once. This window is not saving to a config file."
+        "Changes apply at once. This window does not save to a config file."
     };
     let names = [cx1 - 30.0, foot_y + 8.0, 30.0, 18.0];
     let label = "Setting names";
@@ -1194,16 +1189,19 @@ pub(super) fn build_with(
         base,
     );
     let note_w = (label_rect[0] - cx0 - 12.0).max(0.0);
-    if let Some(line) = wrap(saves, 11.0, note_w, 1).into_iter().next()
-        && note_w > 120.0
-    {
-        out.text(
-            [cx0 + 2.0, foot_y, note_w, FOOTER_H - 2.0],
-            &line,
-            c.muted,
-            11.0,
-            false,
-        );
+    // The note wraps to the strip (two lines at most) and is never cut short.
+    if note_w > 120.0 {
+        let lines = wrap(saves, 11.0, note_w, 2);
+        let top = foot_y + (FOOTER_H - 2.0 - lines.len() as f32 * 13.0) * 0.5;
+        for (i, line) in lines.iter().enumerate() {
+            out.text(
+                [cx0 + 2.0, top + i as f32 * 13.0, note_w, 13.0],
+                line,
+                c.muted,
+                11.0,
+                false,
+            );
+        }
     }
     out.notes.push(saves.to_owned());
 

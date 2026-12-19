@@ -7,7 +7,7 @@ use super::measure::{tw, wrap};
 use super::model::{Ctl, Preview};
 use super::{Popup, SettingsSheet, Target};
 use crate::app::appearance::{PaneSignals, Status, palette_sample};
-use crate::app::gpu::{UiRect, UiShadow, UiShape};
+use crate::app::gpu::{UiColor, UiRect, UiShape};
 use crate::app::tokens;
 
 pub(super) fn draw_signal_preview(out: &mut Out, rect: UiRect, value: &Value) {
@@ -126,40 +126,9 @@ pub(super) fn draw_signal_preview(out: &mut Out, rect: UiRect, value: &Value) {
     }
 }
 
-/// The small tinted tile of a navigator entry: its colour pair and an original glyph.
-pub(super) fn section_tile(out: &mut Out, rect: UiRect, id: &str) {
-    let (a, b) = match id {
-        "general" => ([0x97, 0xa2, 0xb6, 255], [0x6b, 0x77, 0x8c, 255]),
-        "interface" => ([0x36, 0x62, 0xe3, 255], [0x24, 0x47, 0xb8, 255]),
-        "themes" => ([0x88, 0x3a, 0xe1, 255], [0xca, 0x3a, 0x31, 255]),
-        "terminal" => ([0x4c, 0xa1, 0x54, 255], [0x1f, 0x5a, 0x2c, 255]),
-        "workspaces" => ([0x43, 0x92, 0x88, 255], [0x2a, 0x6a, 0x62, 255]),
-        "shortcuts" => ([0xb4, 0xbc, 0xcb, 255], [0x87, 0x93, 0xa8, 255]),
-        "agents" => ([0x88, 0x3a, 0xe1, 255], [0x36, 0x62, 0xe3, 255]),
-        "notifications" => ([0xcc, 0x7c, 0x2e, 255], [0xca, 0x3a, 0x31, 255]),
-        "privacy" => ([0x36, 0x62, 0xe3, 255], [0x43, 0x92, 0x88, 255]),
-        _ => ([0x97, 0xa2, 0xb6, 255], [0x5d, 0x6a, 0x80, 255]),
-    };
+/// The plain line icon of a navigator entry, drawn in `ink` with no tile behind it.
+pub(super) fn section_icon(out: &mut Out, rect: UiRect, id: &str, ink: UiColor) {
     let [x, y, w, _] = rect;
-    // The design system's tile: a two-stop gradient of the colour pair with a top gloss.
-    out.styled(UiShape {
-        rect,
-        fill: a,
-        fill_end: Some(b),
-        highlight: [255, 255, 255, 64],
-        radii: [7.0; 4],
-        shadows: [
-            UiShadow {
-                color: [0, 0, 0, 38],
-                offset: [0.0, 1.0],
-                blur: 1.0,
-                spread: 0.0,
-            },
-            UiShadow::default(),
-        ],
-        ..UiShape::default()
-    });
-    let ink = [255, 255, 255, 255];
     let u = w / 24.0;
     // Straight bars snap to whole device pixels so none is split across a pixel row.
     let bar = |out: &mut Out, bx: f32, by: f32, bw: f32, bh: f32| {
@@ -202,8 +171,8 @@ pub(super) fn section_tile(out: &mut Out, rect: UiRect, id: &str) {
         "themes" => {
             out.shape(
                 [x + 5.0 * u, y + 7.0 * u, 9.0 * u, 9.0 * u],
-                ink,
                 [0; 4],
+                ink,
                 4.5 * u,
                 0.0,
             );
@@ -222,8 +191,8 @@ pub(super) fn section_tile(out: &mut Out, rect: UiRect, id: &str) {
             for (gx, gy) in [(5.0, 5.0), (13.0, 5.0), (5.0, 13.0), (13.0, 13.0)] {
                 out.shape(
                     [x + gx * u, y + gy * u, 6.0 * u, 6.0 * u],
-                    ink,
                     [0; 4],
+                    ink,
                     1.8 * u,
                     0.0,
                 );
@@ -279,8 +248,8 @@ pub(super) fn section_tile(out: &mut Out, rect: UiRect, id: &str) {
         "notifications" => {
             out.shape(
                 [x + 7.0 * u, y + 5.0 * u, 10.0 * u, 11.0 * u],
-                ink,
                 [0; 4],
+                ink,
                 5.0 * u,
                 0.0,
             );
@@ -296,8 +265,8 @@ pub(super) fn section_tile(out: &mut Out, rect: UiRect, id: &str) {
         "privacy" => {
             out.shape(
                 [x + 6.0 * u, y + 10.0 * u, 12.0 * u, 9.0 * u],
-                ink,
                 [0; 4],
+                ink,
                 2.5 * u,
                 0.0,
             );
@@ -377,11 +346,7 @@ pub(super) fn draw_option_preview(out: &mut Out, key: &str, value: &Value, tile:
     match key {
         "ui.sidebar_mode" => {
             out.shape([x + 8.0, y + 8.0, 34.0, h - 16.0], soft, [0; 4], 6.0, 0.0);
-            let depth = match name {
-                "workspaces" => 1,
-                "tabs" => 2,
-                _ => 3,
-            };
+            let depth = if name == "tabs" { 2 } else { 3 };
             for i in 0..depth {
                 let indent = i as f32 * 4.0;
                 out.shape(
@@ -478,6 +443,18 @@ fn inside(x: f32, panel: UiRect, w: f32) -> f32 {
     x.min(panel[0] + panel[2] - w - 8.0).max(lo)
 }
 
+/// Top of a tooltip `h` tall: below `rect` when it fits, else above it, always inside `panel`.
+fn tooltip_y(rect: UiRect, h: f32, panel: UiRect) -> f32 {
+    let (lo, hi) = (panel[1] + 8.0, panel[1] + panel[3] - h - 8.0);
+    let below = rect[1] + rect[3] + 6.0;
+    let y = if below <= hi {
+        below
+    } else {
+        rect[1] - 6.0 - h
+    };
+    y.min(hi).max(lo)
+}
+
 /// A short tooltip beside `rect`, kept inside `panel`.
 pub(super) fn tooltip(out: &mut Out, rect: UiRect, text: &str, panel: UiRect) {
     let c = out.c;
@@ -490,7 +467,7 @@ pub(super) fn tooltip(out: &mut Out, rect: UiRect, text: &str, panel: UiRect) {
     let w = (lines.iter().map(|l| tw(l, 12.0)).fold(0.0, f32::max) + 20.0).min(room);
     let h = lines.len() as f32 * 17.0 + 14.0;
     let x = inside(rect[0] + rect[2] - w, panel, w);
-    let y = (rect[1] + rect[3] + 6.0).min(panel[1] + panel[3] - h - 8.0);
+    let y = tooltip_y(rect, h, panel);
     out.shape([x, y, w, h], c.text, [0; 4], 9.0, 10.0);
     for (i, l) in lines.iter().enumerate() {
         out.text(
@@ -521,145 +498,6 @@ fn text_of<'a>(sheet: &'a SettingsSheet, key: &str) -> &'a str {
 
 fn flag(sheet: &SettingsSheet, key: &str) -> bool {
     sheet.model.get(key).is_some_and(|s| s.is_on())
-}
-
-/// The window in miniature: sidebar, panes and a header, from the current interface settings.
-/// It sits under the page title so every change shows without scrolling.
-pub(super) fn draw_interface_preview(out: &mut Out, sheet: &SettingsSheet, rect: UiRect) {
-    let c = out.c;
-    out.shape(rect, c.surface, [0; 4], 16.0, 8.0);
-    out.text(
-        [rect[0] + 16.0, rect[1] + 8.0, 200.0, 18.0],
-        "Live preview",
-        c.muted,
-        10.5,
-        true,
-    );
-    let area = [
-        rect[0] + 12.0,
-        rect[1] + 28.0,
-        rect[2] - 24.0,
-        rect[3] - 40.0,
-    ];
-    let inset = (num(sheet, "ui.window_inset", 5.0) * 0.8).min(10.0);
-    let win = [area[0], area[1], area[2], area[3]];
-    out.shape(win, c.canvas, mix(c.canvas, c.text, 0.1), 10.0, 0.0);
-    // Sidebar: width and depth follow the settings.
-    let sidebar = text_of(sheet, "ui.sidebar");
-    let width_cells = num(sheet, "ui.sidebar_width", 32.0);
-    let sb_w = match sidebar {
-        "hidden" => 0.0,
-        "collapsed" => 22.0,
-        _ => (width_cells * 1.7).clamp(30.0, 110.0),
-    };
-    let pad = num(sheet, "ui.sidebar_padding", 7.0) * 0.6;
-    let spacing = (num(sheet, "ui.sidebar_spacing", 7.0) * 0.5).max(1.0);
-    if sb_w > 0.0 {
-        out.shape(
-            [win[0] + 1.0, win[1] + 1.0, sb_w, win[3] - 2.0],
-            c.sidebar,
-            [0; 4],
-            9.0,
-            0.0,
-        );
-        let rows = match text_of(sheet, "ui.sidebar_mode") {
-            "workspaces" => 3,
-            "tabs" => 5,
-            _ => 7,
-        };
-        let mut y = win[1] + 8.0;
-        for i in 0..rows {
-            if y + 6.0 > win[1] + win[3] - 6.0 {
-                break;
-            }
-            let indent = if i % 3 == 0 { 0.0 } else { 6.0 };
-            out.shape(
-                [
-                    win[0] + 4.0 + pad + indent,
-                    y,
-                    (sb_w - 8.0 - 2.0 * pad - indent).max(6.0),
-                    5.0,
-                ],
-                mix(c.sidebar, c.text, if i == 0 { 0.5 } else { 0.22 }),
-                [0; 4],
-                2.5,
-                0.0,
-            );
-            y += 5.0 + spacing;
-        }
-    }
-    // Two panes with the chosen radius, gap, padding and border.
-    let radius = num(sheet, "ui.pane_radius", 0.0) * 0.8;
-    let gap = (num(sheet, "ui.pane_gap", 2.0) * 0.8).max(1.0);
-    let border = num(sheet, "ui.border_width", 1.0).clamp(0.0, 4.0);
-    let px = win[0] + sb_w + 6.0 + inset;
-    let py = win[1] + 6.0 + inset;
-    let pw = win[2] - sb_w - 12.0 - 2.0 * inset;
-    let ph = win[3] - 12.0 - 2.0 * inset;
-    let each = (pw - gap) * 0.5;
-    let header = flag(sheet, "ui.show_pane_header");
-    let detail = text_of(sheet, "ui.pane_header");
-    let lines = match detail {
-        "minimal" => 1.0,
-        "compact" => 2.0,
-        _ => 3.0,
-    };
-    let inner_pad = num(sheet, "ui.pane_padding", 10.0) * 0.45;
-    for k in 0..2 {
-        let r = [px + k as f32 * (each + gap), py, each, ph];
-        let edge = if k == 0 {
-            c.text
-        } else {
-            mix(c.surface, c.text, 0.2)
-        };
-        out.shape(
-            r,
-            c.surface,
-            if border > 0.0 { edge } else { [0; 4] },
-            radius,
-            0.0,
-        );
-        let mut y = r[1] + 4.0;
-        if header {
-            let hh = 6.0 + lines * 6.5;
-            out.shape(
-                [r[0] + 1.0, r[1] + 1.0, r[2] - 2.0, hh],
-                c.pane_header,
-                [0; 4],
-                radius.min(6.0),
-                0.0,
-            );
-            for i in 0..(lines as usize) {
-                out.shape(
-                    [
-                        r[0] + 6.0,
-                        r[1] + 5.0 + i as f32 * 6.5,
-                        26.0 - i as f32 * 5.0,
-                        3.0,
-                    ],
-                    mix(c.pane_header, c.text, 0.45),
-                    [0; 4],
-                    1.5,
-                    0.0,
-                );
-            }
-            y = r[1] + hh + 4.0;
-        }
-        for i in 0..4 {
-            let cw = (r[2] - 2.0 * (4.0 + inner_pad) - i as f32 * 9.0).max(8.0);
-            if y + 3.0 > r[1] + r[3] - 3.0 {
-                break;
-            }
-            out.shape(
-                [r[0] + 4.0 + inner_pad, y, cw, 3.0],
-                mix(c.surface, c.text, 0.3),
-                [0; 4],
-                1.5,
-                0.0,
-            );
-            y += 8.0;
-        }
-    }
 }
 
 /// Live previews inside a page (terminal font, cursor, pane signals).
@@ -1213,7 +1051,16 @@ pub(super) fn centered(panel: UiRect, w: f32, h: f32) -> UiRect {
 
 #[cfg(test)]
 mod tooltip_tests {
-    use super::inside;
+    use super::{inside, tooltip_y};
+
+    #[test]
+    fn a_tooltip_stays_inside_the_panel_above_or_below() {
+        let panel = [0.0, 100.0, 400.0, 300.0];
+        assert_eq!(tooltip_y([0.0, 120.0, 50.0, 20.0], 40.0, panel), 146.0);
+        assert_eq!(tooltip_y([0.0, 360.0, 50.0, 20.0], 40.0, panel), 314.0);
+        // taller than the panel: pinned to the top margin, never above it
+        assert_eq!(tooltip_y([0.0, 200.0, 50.0, 20.0], 500.0, panel), 108.0);
+    }
 
     #[test]
     fn a_box_wider_than_the_panel_is_pinned_left_instead_of_panicking() {

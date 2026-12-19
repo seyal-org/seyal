@@ -213,7 +213,9 @@ fn entry(
             }
         }
         Some("background") => {
-            let owner = row["agent"].as_str().map(|o| plain(o, 48));
+            // Work an agent started belongs here. A plain process in a terminal does not: it is
+            // listed under Agents & processes and in Activity, not in the inbox.
+            let owner = row["agent"].as_str().map(|o| plain(o, 48))?;
             let label = plain(row["label"].as_str().unwrap_or(""), 120);
             InboxEntry {
                 group: Group::Working,
@@ -223,11 +225,7 @@ fn entry(
                     .filter(|p| !p.is_empty())
                     .map(|p| plain(p, 48))
                     .unwrap_or_else(|| label.split_whitespace().next().unwrap_or("").to_owned()),
-                detail: match (owner, row["foreground"] == true) {
-                    (Some(o), _) => format!("Running for {o}"),
-                    (None, true) => "Running in the terminal".to_owned(),
-                    (None, false) => "Running in the background".to_owned(),
-                },
+                detail: format!("Running for {owner}"),
                 title: label,
                 age: row["secs"].as_u64().map_or(String::new(), age_text),
                 state: "working",

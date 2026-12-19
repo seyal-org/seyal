@@ -8,7 +8,7 @@ description: Find blocked agents, finished work, and recent changes.
 Click the bell, or press **Cmd+Shift+B** (**Ctrl+Shift+B** on Linux and Windows), to open the inbox. The number on the bell is how many entries need you. The inbox has three groups:
 
 - **Needs you** lists requests, agents waiting for input and problems. A request has **Review**, which opens the full request where you can allow it, and **Reject**, which answers no at once. An agent has **Show**.
-- **Working** lists agents at work and background processes.
+- **Working** lists agents at work and the background work they started. A plain program running in a terminal is not listed here; find it under Agents & processes in the sidebar, or in the right panel's Activity.
 - **Done** lists agents that finished a turn, finished or failed. Finishing a turn needs a hook or a few seconds of observed work; see [how agent status works](/agents/).
 
 A long list scrolls by whole entries, and an empty inbox says "You're all caught up".

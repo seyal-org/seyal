@@ -1355,7 +1355,7 @@ fn inbox_rows() -> Vec<Value> {
     vec![
         json!({"agent":"done-one","state":"done","source":"claimed","state_secs":200,"workspace":"w1"}),
         json!({"agent":"busy","state":"working","source":"observed","state_secs":12}),
-        json!({"type":"background","bg":0,"label":"cargo test","secs":3}),
+        json!({"type":"background","bg":0,"label":"cargo test","agent":"busy","secs":3}),
         json!({"agent":"ask","state":"blocked","source":"observed","state_secs":4,
             "workspace":"w1","reported_message":"edit x"}),
         json!({"type":"request","request_id":"r1","kind":"Approval","headline":"Run it?",
@@ -1734,6 +1734,31 @@ fn a_program_in_front_of_a_pane_is_a_running_process_row() {
         ],
         &Default::default(),
     );
-    assert_eq!(entries[0].detail, "Running in the terminal");
+    // A plain process stays out of the inbox; work an agent started is listed.
+    assert!(entries.is_empty());
+    let entries = inbox_entries(
+        &[
+            json!({"type":"background","bg":0,"label":"sleep","program":"sleep",
+            "foreground":true,"agent":"helper","secs":7}),
+        ],
+        &Default::default(),
+    );
+    assert_eq!(entries[0].detail, "Running for helper");
     assert_eq!(entries[0].program, "sleep");
+}
+
+#[test]
+fn an_agent_on_an_unknown_program_gets_the_agent_glyph_not_the_run_tile() {
+    let mut state = PanelsState::new();
+    state.activity = parse_activity(&json!({"activity":{"agents":[
+        {"agent":"helper","state":"working","subagents":[]},
+        {"agent":"claude","state":"working","subagents":[]}],"background":[]}}));
+    let tile = |i: usize| agents::agent_tile(&state, &state.activity.agents[i]);
+    // Unknown: still an agent. A program the icon list names keeps its own tile.
+    assert_eq!(tile(0), ":agent");
+    assert_eq!(tile(1), "claude");
+    assert_eq!(
+        crate::app::process_manifest::icon_for(&tile(0)).glyph,
+        "agent"
+    );
 }

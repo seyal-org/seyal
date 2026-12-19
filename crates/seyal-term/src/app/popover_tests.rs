@@ -58,7 +58,7 @@ fn the_palette_lists_titles_descriptions_chips_and_the_footer() {
         "\u{2318}D",
         "Title tab.create",
         "Unavailable: There is only one tab.",
-        "Show advanced",
+        "Every action is a typed Core action",
         "open",
         "move",
     ] {
@@ -79,7 +79,7 @@ fn the_palette_lists_titles_descriptions_chips_and_the_footer() {
     app.filtered.clear();
     let texts = drawn(&app, 900.0, 600.0);
     assert!(!has(&texts, "open") && !has(&texts, "move"), "{texts:?}");
-    assert!(has(&texts, "Show advanced"));
+    assert!(has(&texts, "Every action is a typed Core action"));
 }
 
 #[test]
@@ -611,7 +611,7 @@ fn a_hint_on_the_lens_row_is_plain_text_at_85_percent_white_with_no_cap() {
 }
 
 #[test]
-fn the_footer_and_header_use_plain_keycaps_and_the_toggle_uses_the_accent() {
+fn the_footer_and_header_use_plain_keycaps_and_a_caption_replaces_the_advanced_switch() {
     let mut app = palette_with(actions(&["a"]));
     let colors = app.chrome_colors();
     let scene = palette_scene(&app);
@@ -631,24 +631,21 @@ fn the_footer_and_header_use_plain_keycaps_and_the_toggle_uses_the_accent() {
         .filter(|s| s.fill == tray && (s.rect[3] - 18.0).abs() < 0.01)
         .count();
     assert_eq!(caps, 3, "esc plus the two footer caps");
+    // The footer has a caption where the design has one, and no switch.
+    let drawn: Vec<String> = all_texts.iter().map(|t| t.text.clone()).collect();
+    assert!(has(&drawn, "Every action is a typed Core action"));
+    assert!(!has(&drawn, "Show advanced"));
     assert!(
         scene
             .shapes()
             .iter()
             .all(|s| s.fill_end != Some(colors.accent)),
-        "the switch is off"
+        "no switch"
     );
+    // Advanced commands stay one key away (Tab) and in the accessibility tree.
     app.palette_advanced = true;
-    let scene = palette_scene(&app);
-    assert!(
-        scene
-            .shapes()
-            .iter()
-            .any(|s| s.fill_end == Some(colors.accent)),
-        "the switch takes the accent gradient when on"
-    );
-    assert!(has(
-        &scene
+    assert!(!has(
+        &palette_scene(&app)
             .texts()
             .iter()
             .map(|t| t.text.clone())
@@ -760,14 +757,9 @@ fn the_workspace_dropdown_is_a_kit_popover_with_icons_and_hover_selection() {
     assert_eq!(panel.fill, crate::app::kit::surface_fill(colors));
     let texts: Vec<String> = scene.texts().iter().map(|t| t.text.clone()).collect();
     assert!(!has(&texts, "\u{2713}"), "the check is a drawn mark");
-    assert!(has(&texts, "Add Remote Host\u{2026}"));
-    // The remote icon is a monitor frame (13 x 9) beside that row, not a plus.
-    assert!(
-        scene
-            .shapes()
-            .iter()
-            .any(|s| s.rect[2] == 13.0 && s.rect[3] == 9.0)
-    );
+    // Adding a host lives in the connections popover and the palette, as in the design.
+    assert!(!has(&texts, "Add Remote Host\u{2026}"));
+    assert!(has(&texts, "New Workspace"));
     let d = crate::app::workspaces::Dropdown::new(&app, 1180.0, 740.0);
     assert_eq!(d.panel[2], 300.0);
     let at = d.rows[1].0;

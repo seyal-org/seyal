@@ -799,13 +799,24 @@ impl App {
             return;
         };
         let group = sheet.model.get(key).and_then(|s| s.group.clone());
+        // A placement row also resets the other settings its options write.
+        let together: Vec<String> = sheet
+            .model
+            .get(key)
+            .into_iter()
+            .flat_map(|s| {
+                s.placement
+                    .iter()
+                    .flat_map(|p| p.sets.iter().map(|(k, _)| k.clone()))
+            })
+            .collect();
         let ones: Vec<One> = sheet
             .model
             .settings
             .iter()
             .filter(|s| match &group {
                 Some(g) => s.group.as_ref().map(|x| &x.0) == Some(&g.0),
-                None => s.key == key,
+                None => s.key == key || together.contains(&s.key),
             })
             .map(|s| One {
                 key: s.key.clone(),
@@ -1310,6 +1321,22 @@ impl App {
                 }
             }
             Target::Option(key, i) => {
+                let placed = sheet
+                    .model
+                    .get(&key)
+                    .filter(|s| !s.placement.is_empty())
+                    .map(|s| s.placement.get(i).map(|p| p.sets.clone()));
+                if let Some(sets) = placed {
+                    // One control over several settings: each option writes its own typed changes.
+                    let (kind, from) = self.settings_option_anim(&key);
+                    self.settings_anim(kind, &key, from);
+                    for (k, v) in sets.into_iter().flatten() {
+                        if self.settings_set(&k, v) != Commit::Applied {
+                            break;
+                        }
+                    }
+                    return;
+                }
                 let value = sheet
                     .model
                     .get(&key)
@@ -1330,7 +1357,9 @@ impl App {
                 let (Some(range), Some(now)) = (s.range, s.value.as_i64()) else {
                     return;
                 };
-                let next = (now + i64::from(dir) * step_for(range)).clamp(range.0, range.1);
+                let next = (now + i64::from(dir) * step_for(range))
+                    .min(range.1)
+                    .max(range.0); // a reversed range must not panic
                 if next != now {
                     self.settings_anim("slider", &key, now as f32);
                     self.settings_set(&key, json!(next));
@@ -2061,7 +2090,9 @@ impl App {
             (step_for(range) / 10).max(1)
         };
         let raw = range.0 + (frac * span as f32).round() as i64;
-        let value = (range.0 + (raw - range.0 + snap / 2) / snap * snap).clamp(range.0, range.1);
+        let value = (range.0 + (raw - range.0 + snap / 2) / snap * snap)
+            .min(range.1)
+            .max(range.0); // a reversed range must not panic
         sheet.drag = Some((key.to_owned(), value));
         self.force_dirty = true;
         self.sync();

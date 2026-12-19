@@ -371,7 +371,7 @@ impl Runtime {
                 }
                 Ok(
                     json!({"state": self.setting_str("ui.sidebar"), "width": self.setting_int("ui.sidebar_width"),
-                    "text_size": self.setting_int("ui.text_size"), "swipe": self.setting_str("ui.swipe"), "rows": rows}),
+                    "text_size": self.setting_int("ui.text_size"), "rows": rows}),
                 )
             }
             "pane.zoom_toggle" => {

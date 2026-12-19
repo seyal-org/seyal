@@ -26,7 +26,9 @@ const REFRESH_HIDDEN: Duration = Duration::from_secs(10);
 const REFRESH_IDLE: Duration = Duration::from_secs(60);
 
 // Keep the width setting in cells for compatibility with saved preferences.
-const SIDEBAR_CELL_WIDTH: f32 = 174.0 / 28.0;
+/// Points one stored sidebar width step takes; Core's settings presentation carries the same
+/// number for display (a test in the settings window keeps them equal).
+pub(crate) const SIDEBAR_CELL_WIDTH: f32 = 174.0 / 28.0;
 const SIDEBAR_MIN_CELLS: f32 = 12.0;
 const SIDEBAR_MAX_CELLS: f32 = 80.0;
 /// The width a double click on the edge returns to (about 256 pt).

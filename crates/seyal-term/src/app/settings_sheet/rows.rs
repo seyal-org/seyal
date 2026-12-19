@@ -31,6 +31,8 @@ const TILE_H: f32 = 84.0;
 const CHIP_H: f32 = 26.0;
 const SLIDER_W: f32 = 150.0;
 const VALUE_W: f32 = 76.0;
+/// The narrowest a row's text column may get before its control moves under the text.
+const MIN_TEXT_W: f32 = 230.0;
 
 /// Where one row puts its pieces, relative to the row's top left corner.
 pub(super) struct RowLayout {
@@ -163,7 +165,8 @@ pub(super) fn row_layout(
     let has_copy = !ms[0].file_only;
     let changed = ms.iter().any(|s| s.changed && s.ctl != Ctl::ReadOnly);
     let slots = if has_copy { COPY_W } else { 0.0 } + if changed { RESET_W } else { 0.0 };
-    let inline = !stacked && inner - slots - cw - 16.0 >= 104.0;
+    // Beside the text only while the text keeps a readable column; else the control goes under it.
+    let inline = !stacked && inner - slots - cw - 16.0 >= MIN_TEXT_W;
     let text_w = if inline {
         inner - slots - cw - 16.0
     } else {

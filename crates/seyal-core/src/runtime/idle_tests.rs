@@ -81,3 +81,30 @@ fn an_agent_started_through_a_link_is_detected_by_its_link_name_and_dropped_with
     let _ = rt.shutdown(Duration::from_secs(5));
     let _ = crate::test_support::remove_own(&dir);
 }
+
+#[test]
+fn an_agent_started_on_a_known_program_is_not_detected_a_second_time() {
+    let rt = Runtime::new();
+    let dir = crate::test_support::unique_dir("autodetect-dup");
+    std::fs::create_dir_all(&dir).unwrap();
+    let link = dir.join("claude");
+    std::os::unix::fs::symlink("/bin/sleep", &link).unwrap();
+    rt.call(
+        "agent.start",
+        json!({"name": "helper", "kind": "custom", "argv": [link.to_str().unwrap(), "30"]}),
+    )
+    .expect("agent");
+    // Long enough for the program to exec under its known name and be seen from the foreground.
+    for _ in 0..15 {
+        sweep(&rt);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        rt.observed_agents.locked().is_empty(),
+        "the registered agent is the only record for its pane"
+    );
+    let names: Vec<String> = rt.agents.locked().keys().cloned().collect();
+    assert_eq!(names, ["helper"]);
+    let _ = rt.shutdown(Duration::from_secs(5));
+    let _ = crate::test_support::remove_own(&dir);
+}

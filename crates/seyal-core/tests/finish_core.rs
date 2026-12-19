@@ -4007,8 +4007,6 @@ fn sidebar_rows_follow_templates_and_interface_options_are_client_scoped_and_val
         ("ui.sidebar", json!("floating")),
         ("ui.sidebar_width", json!(3)),
         ("ui.text_size", json!(99)),
-        ("ui.swipe", json!("zoom")),
-        ("ui.pinch_zoom", json!("yes")),
     ] {
         assert_eq!(
             code(&r, "settings.set", json!({"key": k, "value": bad})),
@@ -4034,17 +4032,14 @@ fn sidebar_rows_follow_templates_and_interface_options_are_client_scoped_and_val
         12,
         "another client is unaffected"
     );
-    ok(
-        &r,
-        "settings.set",
-        json!({"key": "ui.swipe", "value": "tabs"}),
-    );
-    ok(
-        &r,
-        "settings.set",
-        json!({"key": "ui.pinch_zoom", "value": true}),
-    );
-    assert_eq!(ok(&r, "sidebar.rows", json!({}))["swipe"], "tabs");
+    // The gesture settings were removed: nothing read them.
+    for key in ["ui.swipe", "ui.pinch_zoom"] {
+        assert_eq!(
+            code(&r, "settings.get", json!({"key": key})),
+            "not_found",
+            "{key}"
+        );
+    }
     let options = ok(&r, "settings.list", json!({"section": "ui"}));
     let options = options.as_array().unwrap();
     assert!(options.iter().all(|option| option["section"] == "ui"));

@@ -101,10 +101,13 @@ fn every_registry_setting_is_reachable_and_sections_come_from_core() {
             }
         }
     }
-    // Every registry key is on exactly one page, in exactly one row.
+    // Every registry key is on exactly one page, in exactly one row, except the ones Core marks
+    // hidden: those are edited through another row or are for other clients.
     for r in rows {
         let key = r["key"].as_str().unwrap();
-        assert_eq!(shown.get(key), Some(&1), "{key} must be in exactly one row");
+        let hidden = r["presentation"]["hidden"] == true;
+        let want = if hidden { None } else { Some(&1) };
+        assert_eq!(shown.get(key), want, "{key} must be in exactly one row");
     }
     let advanced = sheet.model.section_items("advanced", &data);
     assert!(
@@ -166,6 +169,22 @@ fn segmented_stepper_and_select_controls_write_valid_values() {
     app.settings_activate(Target::ConsentAccept);
     assert!(sheet(&app).popup.is_none());
     assert_eq!(value(&app, "timeline.max_age_mins"), 360);
+}
+
+#[test]
+fn a_reversed_range_from_another_core_does_not_panic() {
+    let mut app = open();
+    goto(&mut app, "Agents");
+    let sheet = app.settings_sheet.as_mut().unwrap();
+    let s = sheet
+        .model
+        .settings
+        .iter_mut()
+        .find(|s| s.key == "agents.auto_tab_cap")
+        .unwrap();
+    s.range = Some((64, 0));
+    app.settings_activate(Target::Step("agents.auto_tab_cap".into(), 1));
+    app.settings_activate(Target::Step("agents.auto_tab_cap".into(), -1));
 }
 
 #[test]
@@ -324,7 +343,7 @@ fn the_page_footer_says_where_settings_are_saved_and_names_reveal_the_file_key()
     let all = texts(&app);
     assert!(
         all.iter()
-            .any(|t| t.contains("not saving to a config file")),
+            .any(|t| t.contains("does not save to a config file")),
         "{all:?}"
     );
     assert!(
@@ -2149,7 +2168,103 @@ fn a_description_wraps_to_two_lines_and_only_longer_text_is_cut() {
     let app = open();
     let all = texts(&app);
     assert!(
-        all.iter().any(|t| t.ends_with("fresh shells.")),
+        all.iter().any(|t| t.ends_with("service starts.")),
         "a two line description is whole: {all:?}"
     );
+}
+
+/// Page width of the narrowest sheet that still shows the navigator beside the page (a 610 pt
+/// window): the sheet's own `col_w` for that viewport.
+const NARROWEST_PAGE_W: f32 = 610.0 - super::draw::NAV_WIDTH - 40.0;
+
+#[test]
+fn every_setting_description_fits_in_two_lines_at_the_narrowest_sheet_width() {
+    let app = open();
+    let sheet = sheet(&app);
+    let data = model::PageData::default();
+    let mut cut = Vec::new();
+    for sec in sheet.model.sections() {
+        for item in sheet.model.section_items(&sec.id, &data) {
+            if let model::Item::Row(row) = item {
+                let layout = super::rows::row_layout(sheet, &row, NARROWEST_PAGE_W, true);
+                if layout.help_cut {
+                    cut.push(format!("{}: {}", row.title, row.help));
+                }
+            }
+        }
+    }
+    assert!(
+        cut.is_empty(),
+        "descriptions cut short:\n{}",
+        cut.join("\n")
+    );
+}
+
+#[test]
+fn the_footer_note_wraps_instead_of_being_cut_in_a_narrow_window() {
+    let mut app = open();
+    app.viewport_size = (610, 600);
+    app.setup_layout();
+    let all = texts(&app);
+    let note = "Changes apply at once. This window does not save to a config file.";
+    let at = all
+        .iter()
+        .position(|t| note.starts_with(t.as_str()) && t.starts_with("Changes"))
+        .expect("the footer note is drawn");
+    let mut shown = all[at].clone();
+    let mut next = at + 1;
+    while shown != note && next < all.len() {
+        shown = format!("{shown} {}", all[next]);
+        next += 1;
+    }
+    assert_eq!(
+        shown, note,
+        "the whole note, over at most two lines: {all:?}"
+    );
+    assert!(!all.iter().any(|t| t.ends_with('\u{2026}')));
+}
+
+#[test]
+fn tab_placement_is_one_three_way_control_over_ui_tabs_and_ui_sidebar() {
+    let mut app = open();
+    goto(&mut app, "Interface");
+    let place = |app: &App| sheet(app).model.get("ui.tabs").unwrap().options.clone();
+    let labels: Vec<String> = place(&app).into_iter().map(|(_, l)| l).collect();
+    assert_eq!(labels, ["Sidebar", "Rail", "Title bar"]);
+    let shown = |app: &App| sheet(app).model.get("ui.tabs").unwrap().value.clone();
+    assert_eq!(shown(&app), "sidebar");
+    app.settings_activate(Target::Option("ui.tabs".into(), 1));
+    assert_eq!(value(&app, "ui.tabs"), "sidebar");
+    assert_eq!(value(&app, "ui.sidebar"), "collapsed");
+    assert_eq!(shown(&app), "rail");
+    app.settings_activate(Target::Option("ui.tabs".into(), 2));
+    assert_eq!(value(&app, "ui.tabs"), "titlebar");
+    assert_eq!(shown(&app), "titlebar");
+    app.settings_activate(Target::Option("ui.tabs".into(), 0));
+    assert_eq!(value(&app, "ui.tabs"), "sidebar");
+    assert_eq!(value(&app, "ui.sidebar"), "expanded");
+    assert_eq!(shown(&app), "sidebar");
+    // A hidden sidebar has no tab list: the tabs are in the title bar.
+    app.call(
+        "settings.set",
+        json!({"key": "ui.sidebar", "value": "hidden"}),
+    );
+    app.settings_reload();
+    assert_eq!(shown(&app), "titlebar");
+    // Reset puts both settings back.
+    app.settings_activate(Target::Option("ui.tabs".into(), 1));
+    app.settings_reset("ui.tabs");
+    assert_eq!(value(&app, "ui.sidebar"), "expanded");
+    assert_eq!(value(&app, "ui.tabs"), "sidebar");
+}
+
+#[test]
+fn the_sidebar_width_is_shown_in_points_like_the_right_panel_width() {
+    let app = open();
+    let s = sheet(&app).model.get("ui.sidebar_width").unwrap();
+    // Stored in cells; shown in points, using the same step the sidebar itself uses.
+    let points = (41.0 * panel_ctl::SIDEBAR_CELL_WIDTH).round();
+    assert_eq!(s.display(&s.value), format!("{points} points"));
+    let r = sheet(&app).model.get("ui.right_panel_width").unwrap();
+    assert!(r.display(&r.value).ends_with("points"));
 }
