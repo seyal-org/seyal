@@ -597,8 +597,8 @@ impl Manifest {
                     s(a, "permission arg")?;
                 }
             }
-            if let Some(h) = &m.hooks {
-                validate_hooks(k, h)?;
+            if let Some(e) = m.hooks.as_ref().and_then(|h| validate_hooks(k, h)) {
+                return Err(e);
             }
         }
         Ok(())
@@ -614,7 +614,8 @@ fn plain(x: &str, dashes: bool) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || (dashes && c == '-'))
 }
 
-fn validate_hooks(k: &str, h: &HookProfile) -> Result<(), String> {
+/// The first problem with a kind's hook profile, if any.
+fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
     let path_ok = |c: &str| {
         !c.is_empty()
             && c.len() <= 64
@@ -625,21 +626,21 @@ fn validate_hooks(k: &str, h: &HookProfile) -> Result<(), String> {
                 .any(|ch| ch.is_control() || matches!(ch, '/' | '\\'))
     };
     if h.settings.is_empty() || h.settings.len() > 4 || !h.settings.iter().all(|c| path_ok(c)) {
-        return Err(format!(
+        return Some(format!(
             "{k}: hooks.settings is 1 to 4 plain names under the home directory (no '..' or separators)"
         ));
     }
     if h.events.is_empty() || h.events.len() > MAX_HOOK_EVENTS {
-        return Err(format!(
+        return Some(format!(
             "{k}: hooks.events takes 1 to {MAX_HOOK_EVENTS} entries"
         ));
     }
     if h.rules.len() > MAX_HOOK_RULES {
-        return Err(format!("{k}: hooks.rules takes at most {MAX_HOOK_RULES}"));
+        return Some(format!("{k}: hooks.rules takes at most {MAX_HOOK_RULES}"));
     }
     for (i, e) in h.events.iter().enumerate() {
         if !plain(&e.event, true) || h.events[..i].iter().any(|o| o.event == e.event) {
-            return Err(format!(
+            return Some(format!(
                 "{k}: hooks event {:?} must be a unique plain name",
                 e.event
             ));
@@ -655,7 +656,7 @@ fn validate_hooks(k: &str, h: &HookProfile) -> Result<(), String> {
                 | "subagent start"
                 | "subagent stop"
         ) {
-            return Err(format!(
+            return Some(format!(
                 "{k}/{}: hooks report is a state, `hook`, `subagent start` or `subagent stop`",
                 e.event
             ));
@@ -668,7 +669,7 @@ fn validate_hooks(k: &str, h: &HookProfile) -> Result<(), String> {
             .iter()
             .any(|e| e.event == r.event && e.report == "hook")
         {
-            return Err(format!(
+            return Some(format!(
                 "{k}: hooks rule for {:?} needs an event with report `hook`",
                 r.event
             ));
@@ -681,7 +682,7 @@ fn validate_hooks(k: &str, h: &HookProfile) -> Result<(), String> {
                     .iter()
                     .any(|v| v.len() > MAX_STR || v.chars().any(|c| c.is_control())))
         {
-            return Err(format!("{k}/{}: bad hooks `when`", r.event));
+            return Some(format!("{k}/{}: bad hooks `when`", r.event));
         }
         let fields_ok = match &r.out {
             HookOut::Blocked { detail, .. } => detail.as_deref().is_none_or(field),
@@ -694,13 +695,13 @@ fn validate_hooks(k: &str, h: &HookProfile) -> Result<(), String> {
             }
         };
         if !fields_ok {
-            return Err(format!(
+            return Some(format!(
                 "{k}/{}: bad payload field name in hooks out",
                 r.event
             ));
         }
     }
-    Ok(())
+    None
 }
 
 #[derive(Clone)]
