@@ -4,7 +4,6 @@ mod common;
 
 use serde_json::json;
 use seyal_core::runtime::Runtime;
-use std::path::PathBuf;
 
 #[test]
 fn core_info_reports_the_sandbox_probe_and_never_claims_managed_callers_are_isolated() {
@@ -72,12 +71,17 @@ fn setup_tells_the_user_the_integrations_are_not_isolated() {
         .args(["setup", "no-such-agent"])
         .output()
         .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
         text.contains("isolation:")
             && text.contains("not isolated from it")
             && text.contains(&format!(
-                "OS sandbox for isolation.run here: {status} ({mechanism})"
+                "OS sandbox for isolation.run children here: {status} ({mechanism})"
             )),
         "{text}"
     );
@@ -106,6 +110,8 @@ fn isolation_run_confines_child_to_reported_platform_mechanism() {
                 json!({"argv": ["/bin/readlink", "/proc/self/ns/net"], "network": false}),
             )
             .unwrap();
+        assert_eq!(run["isolated"], true);
+        assert_eq!(run["mechanism"], caps["mechanism"]);
         let id = run["job"].as_str().unwrap();
         let waited = rt
             .call("job.wait", json!({"job": id, "timeout_ms": 10000}))
@@ -133,9 +139,9 @@ fn isolation_run_confines_child_to_reported_platform_mechanism() {
         let ok_dir = std::fs::canonicalize(ok_dir).unwrap();
         let bad_dir = std::fs::canonicalize(bad_dir).unwrap();
         let script = format!(
-            "echo a > {}/f; echo b > {}/f",
-            ok_dir.display(),
-            bad_dir.display()
+            "echo a > \"{}\" && ! echo b > \"{}\"",
+            ok_dir.join("f").display(),
+            bad_dir.join("f").display()
         );
         let run = rt
             .call(
@@ -154,6 +160,6 @@ fn isolation_run_confines_child_to_reported_platform_mechanism() {
         assert!(ok_dir.join("f").exists(), "allowed path is writable");
         assert!(!bad_dir.join("f").exists(), "other paths are not");
         assert!(run["limits"].as_array().unwrap().len() >= 2);
-        let _ = PathBuf::from(root);
+        common::remove_own(&root).unwrap();
     }
 }
