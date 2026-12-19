@@ -127,8 +127,14 @@ fn a_quick_call_is_answered_while_a_long_wait_is_still_running() {
     let input = [tool(1, "seyal_agent_wait"), tool(2, "seyal_agent_list")].concat();
     serve_concurrent(&mut Cursor::new(input.into_bytes()), out, 4, factory).unwrap();
     let r = replies(&buf);
-    assert_eq!(ids(&r), [2, 1], "the quick reply comes first: {r:?}");
-    assert!(text(&r[1]).contains("\"released\": true"), "{r:?}");
+    // Both are answered. Which reply is written first is a race (the quick call releases the wait
+    // before it returns), so the proof is that the wait was released: handled one at a time it
+    // never would be.
+    let mut got = ids(&r);
+    got.sort_unstable();
+    assert_eq!(got, [1, 2], "{r:?}");
+    let wait = r.iter().find(|v| v["id"] == 1).unwrap();
+    assert!(text(wait).contains("\"released\": true"), "{r:?}");
 }
 
 #[test]

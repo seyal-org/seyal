@@ -521,6 +521,11 @@ impl Runtime {
     pub(crate) fn note_state(self: &Arc<Self>, name: &str, sid: &str, st: &str) {
         let fired = self.x_inner(|i| {
             let p = i.per.get_mut(name).filter(|p| p.session == sid)?;
+            // A screen not yet settled reads `unknown` for a moment between working and idle;
+            // that is not the end of the turn, and it must not hide the turn's end behind it.
+            if st == "unknown" && p.last_state.as_deref() == Some("working") {
+                return None;
+            }
             let prev = p.last_state.replace(st.to_string());
             let mut fired = None;
             if st == "working" {

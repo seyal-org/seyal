@@ -53,7 +53,7 @@ Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools availab
 
 ## Long waits and concurrent calls
 
-**Not in release 2026.12.16.** A long call such as `seyal_agent_wait` no longer holds up the calls behind it on the same stdio connection. The adapter works on up to 8 requests at once, each on its own connection to Seyal, and answers them in the order they finish. Match replies to requests by their JSON-RPC `id`. A client that waits for each reply still uses one connection. The grant applies to every one of these connections.
+**Not in release 2026.12.16.** A long call such as `seyal_agent_wait` no longer holds up the calls behind it on the same stdio connection. The adapter works on up to 8 requests at once, each on its own connection to Seyal, and answers them in the order they finish. Match replies to requests by their JSON-RPC `id`. A request that arrives while another is running first waits up to a quarter of a second for it, so quick calls sent back to back (create a pane, then read the layout) still run in order; only a call that takes longer is overtaken. A client that waits for each reply still uses one connection. The grant applies to every one of these connections.
 
 **Not in release 2026.12.16.** While 8 requests are already running, a ninth is refused at once with JSON-RPC error `-32000` ("8 requests are already running; wait for one to finish") rather than queued. Retry it after one finishes. `initialize` and `ping` are always answered.
 

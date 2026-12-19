@@ -125,6 +125,9 @@ pub fn serve_lines(
 /// to the daemon, so this also bounds the connections one adapter can open.
 pub const MAX_IN_FLIGHT: usize = 8;
 
+/// How long a request waits for the ones already running before it runs beside them.
+const CONCURRENCY_GRACE: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// One daemon call: an action name and its parameters.
 pub type CallFn = Box<dyn FnMut(&str, Value) -> Result<Value, String> + Send>;
 
@@ -196,6 +199,17 @@ where
                 }
                 continue;
             }
+            // A request that arrives while another is running gets the grace window to see it
+            // finish first, so a client that pipelines dependent calls (create, then look)
+            // keeps the order a serial server gave it. Only a call that outlasts the window is
+            // overtaken.
+            let grace_end = std::time::Instant::now() + CONCURRENCY_GRACE;
+            while in_flight.load(SeqCst) > 0
+                && std::time::Instant::now() < grace_end
+                && !failed.load(SeqCst)
+            {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
             if in_flight.load(SeqCst) >= max {
                 send(
                     json!({"jsonrpc":"2.0","id":msg["id"].clone(),"error":{"code":-32000,
@@ -217,13 +231,12 @@ where
                             }
                         };
                         let reply = handle(&msg, &mut *call).map(|r| bounded_reply(&msg, r));
-                        // Free the slot before answering: a client that sends its next request
-                        // as soon as it has this reply must find the slot free, or it would
-                        // start a second worker (and connection) it does not need.
-                        in_flight.fetch_sub(1, SeqCst);
+                        // Answer first, then free the slot: the next request, held back by the
+                        // grace window, must see this reply written before it starts.
                         if let Some(r) = reply {
                             send(r);
                         }
+                        in_flight.fetch_sub(1, SeqCst);
                     }
                 });
             }
