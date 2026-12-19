@@ -182,6 +182,8 @@ pub(crate) struct Meta {
 
 pub(crate) struct Queued {
     pub id: u64,
+    /// The grant it was queued under, checked again at delivery.
+    pub grant: Option<String>,
     pub text: String,
     pub queued_ms: u64,
     pub delivered_ms: Option<u64>,
