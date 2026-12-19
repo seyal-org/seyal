@@ -28,7 +28,7 @@ Protected: file edits to consent keys once the approved record exists (always, f
 Not protected (the OS user is the boundary):
 - A program that detaches itself on purpose (new session and a double fork, so no ancestor, terminal, session or group of the pane remains) is not recognised and keeps full scopes. Neither is a program started by launchd or another login (for example a submitted launchd job), cron, another user session, or malware running as the user.
 - Edits to `settings.json` itself (it holds the record) by a program that can write the state directory.
-- A key binding or a `[keys]` entry in the config file for an ordinary action (no `approve` or `admin` scope, not a settings, approval or access action) is allowed and runs with the pressing person's authority. A program that can write the config file can therefore plant `[keys]` chords for such actions, which only take effect when the person presses them. A `[keys]` entry cannot carry parameters. `keys.bind` with a `command` (a tab that runs a program) is now a person-only call, because `keys.*` writes refuse any token.
+- A key binding or a `[keys]` entry in the config file for an ordinary action (no `approve` or `admin` scope, not a settings, approval or access action) is allowed and runs with the pressing person's authority. A program that can write the config file can therefore plant `[keys]` chords for such actions, which only take effect when the person presses them. A `[keys]` entry cannot carry parameters. `keys.bind` with a `command` (a tab that runs a program) is now a person-only call, because `keys.*` writes refuse any token. The gate makes that check, so it also covers a binding sent to another host (`host.api`) or stored for later (`schedule.add`).
 - The window app (`seyal-term`) started from inside a Seyal pane, in service mode, is a pane descendant and is capped like any other. Start Seyal from Finder, the Dock or a terminal outside Seyal. The embedded app has no socket and is unaffected.
 - A plugin hook or action process, or any program Core starts that is neither a pane nor a job, is in neither tree and keeps today's behaviour.
 - With panes or jobs present, a failing `ps` caps every socket client, including the window; it recovers when `ps` does. With none, nothing is capped.
@@ -37,7 +37,7 @@ Not protected (the OS user is the boundary):
 
 ## Other file-based paths found (not changed here)
 
-- Agent manifests in the config directory define launch commands that `agent.start` runs.
+- Agent manifests define the launch commands, permission modes and prompt-answer keys that `agent.start_preset` and `agent.answer` use. They are loaded only by `agent.manifest_load` (none is read from the config directory) and held in memory. Since policy revision 9, loading one or rolling back needs the `approve` scope, which tokens and pane programs never hold.
 - Plugins need `plugin.activate` approval; unchanged.
 
 ## Cost

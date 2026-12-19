@@ -39,14 +39,14 @@ fn a_manifest_url_needs_the_approve_scope_so_a_token_cannot_aim_the_daemon_at_a_
             .call("agent.manifest_load", params.clone()))),
         "denied"
     );
-    // The other forms still work for it.
+    // Nor can it load one any other way: a manifest decides what a preset launches (#375).
     let r = with_caller(Some(token), || {
         rt.call(
             "agent.manifest_load",
             json!({"json": "{\"not\":\"a manifest\"}"}),
         )
     });
-    assert_ne!(code(r), "denied");
+    assert_eq!(code(r), "denied");
     // A person (approve scope): the request is made (it fails to connect here, not on the scope).
     let r = with_caller(Some(Caller::full()), || {
         rt.call("agent.manifest_load", params)

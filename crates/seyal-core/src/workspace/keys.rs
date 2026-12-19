@@ -520,19 +520,6 @@ impl Runtime {
             #[serde(default)]
             unavailable: bool,
         }
-        // A binding runs with the window's own authority when its key is pressed, so only a
-        // person (no token: the window, or the command line from a terminal) sets one up. A
-        // token, even one with `control`, could otherwise run actions its own limits forbid.
-        if matches!(
-            m,
-            "keys.bind" | "keys.unbind" | "keys.reset" | "keys.preset"
-        ) && crate::access::current().token.is_some()
-        {
-            return Err(err(
-                "denied",
-                "key bindings run with your own authority when you press the key, so they can only be changed by you, not by a token or an agent: change them in the Seyal window, or run seyalctl from a terminal outside Seyal",
-            ));
-        }
         if m != "keys.list"
             && m != "keys.conflicts"
             && let Some(r) = self.keymap_call(m, &p)
