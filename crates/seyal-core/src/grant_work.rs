@@ -37,7 +37,7 @@ impl Runtime {
     }
 
     /// Whether the grant `id` still stands: a live token of this policy revision, or the opt-in.
-    fn grant_alive(&self, id: &str) -> bool {
+    pub(crate) fn grant_alive(&self, id: &str) -> bool {
         if id == crate::profiles::OPT_IN_TOKEN {
             self.mcp_grant_enabled()
         } else {

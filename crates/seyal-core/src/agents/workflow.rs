@@ -308,6 +308,7 @@ impl Runtime {
         if crate::agents::ended(&v) {
             return Err(err("conflict", "agent has exited"));
         }
+        let grant = Self::grant_token();
         let r = self.x_per(name, &sid, |per| {
             if per.queue.iter().filter(|q| q.status == "queued").count() >= QUEUE_CAP {
                 return Err(err("limit", format!("at most {QUEUE_CAP} queued replies")));
@@ -316,6 +317,7 @@ impl Runtime {
             let id = per.next_queue;
             per.queue.push_back(Queued {
                 id,
+                grant,
                 text,
                 queued_ms: now_ms(),
                 delivered_ms: None,
@@ -374,6 +376,28 @@ impl Runtime {
                 continue;
             }
             remaining = true;
+            // A reply is only as alive as the grant it was queued under (checked outside the
+            // agent lock, before anything is typed).
+            let grants: Vec<String> = self.x_per(&n, &sid, |p| {
+                p.queue
+                    .iter()
+                    .filter(|q| q.status == "queued")
+                    .filter_map(|q| q.grant.clone())
+                    .collect()
+            });
+            let ended: Vec<String> = grants
+                .into_iter()
+                .filter(|g| !self.grant_alive(g))
+                .collect();
+            if !ended.is_empty() {
+                self.x_per(&n, &sid, |p| {
+                    p.queue
+                        .iter_mut()
+                        .filter(|q| q.status == "queued")
+                        .filter(|q| q.grant.as_ref().is_some_and(|g| ended.contains(g)))
+                        .for_each(|q| q.status = "dropped");
+                });
+            }
             let ready = crate::agents::ready(&v);
             let Ok(s) = self.get(&sid) else { continue };
             let human_busy = s.human_idle().is_some_and(|d| d < HUMAN_GRACE);

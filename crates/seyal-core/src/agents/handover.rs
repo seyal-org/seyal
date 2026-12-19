@@ -236,7 +236,8 @@ impl Runtime {
     }
 
     /// Writes `text` to `agent` once it is idle and no person is typing there. Gives up after
-    /// `secs`. With a task, the task records what happened.
+    /// `secs`, or when the grant that asked for it has ended. With a task, the task records what
+    /// happened.
     pub(crate) fn deliver_when_ready(
         self: &Arc<Self>,
         agent: &str,
@@ -246,6 +247,7 @@ impl Runtime {
         secs: u64,
     ) {
         let weak = Arc::downgrade(self);
+        let grant = Self::grant_token();
         let (agent, session, text) = (agent.to_string(), session.to_string(), text.to_string());
         self.life.spawn("seyal-handover", move |life| {
             let end = std::time::Instant::now() + Duration::from_secs(secs);
@@ -265,6 +267,10 @@ impl Runtime {
             };
             loop {
                 let Some(rt) = weak.upgrade() else { return };
+                if grant.as_ref().is_some_and(|g| !rt.grant_alive(g)) {
+                    mark(&rt, "undelivered", "refused");
+                    return;
+                }
                 let Ok((v, sid)) = rt.x_state_in_session(&agent, Some(&session)) else {
                     mark(&rt, "undelivered", "agent_gone");
                     return;

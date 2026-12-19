@@ -1,0 +1,324 @@
+//! The initiating caller survives every composed, queued, stored and remote path (F08, #27): one
+//! table of limits against one table of paths, with actions each path allows (so the caller's own
+//! limit is what refuses, not the path's ceiling), and work that waits for its moment stops with
+//! the grant it was made under.
+mod common;
+
+use std::{
+    path::Path,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use seyal_core::{
+    access::{self, Caller},
+    events::sched,
+    runtime::Runtime,
+};
+
+fn ok(rt: &Arc<Runtime>, m: &str, p: Value) -> Value {
+    rt.call(m, p)
+        .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
+}
+
+fn until(what: &str, mut f: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(30);
+    while !f() {
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// A session that echoes what is typed into it.
+fn echo(rt: &Arc<Runtime>) -> String {
+    ok(rt, "session.create", json!({"argv": ["/bin/cat"]}))["session"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn screen(rt: &Arc<Runtime>, session: &str) -> String {
+    ok(rt, "session.read", json!({"session": session})).to_string()
+}
+
+/// Every scope a composed call may use, and nothing else limiting it.
+fn low() -> Caller {
+    let mut c = Caller::full();
+    c.scopes = ["read", "input", "task", "control"]
+        .map(String::from)
+        .to_vec();
+    c
+}
+
+type Outcome = Result<(), String>;
+type Route = fn(&Arc<Runtime>, &Caller, &str, &str, Value) -> Outcome;
+
+fn code(r: Result<Value, seyal_core::proto::ErrorBody>) -> Outcome {
+    r.map(|_| ()).map_err(|e| e.code)
+}
+
+fn as_caller(
+    rt: &Arc<Runtime>,
+    c: &Caller,
+    m: &str,
+    p: Value,
+) -> Result<Value, seyal_core::proto::ErrorBody> {
+    access::with_caller(Some(c.clone()), || rt.call(m, p))
+}
+
+/// Each way one caller's request can reach `action`: `(name, whether it runs now, call)`.
+const PATHS: &[(&str, bool, Route)] = &[
+    ("direct", true, |rt, c, _, a, p| {
+        code(as_caller(rt, c, a, p))
+    }),
+    ("queued on the pool", true, |rt, c, _, a, p| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (rt2, a) = (rt.clone(), a.to_string());
+        access::with_caller(Some(c.clone()), || {
+            seyal_core::pool::submit(move || tx.send(code(rt2.call(&a, p))).unwrap()).unwrap()
+        });
+        rx.recv_timeout(Duration::from_secs(30)).unwrap()
+    }),
+    ("script.invoke", true, |rt, c, _, a, p| {
+        let v = as_caller(
+            rt,
+            c,
+            "script.invoke",
+            json!({"action": a, "params": p, "origin": "t"}),
+        )
+        .map_err(|e| e.code)?;
+        match v["error"]["code"].as_str() {
+            Some(code) => Err(code.into()),
+            None => Ok(()),
+        }
+    }),
+    ("flow.run step", true, |rt, c, _, a, p| {
+        let v = as_caller(
+            rt,
+            c,
+            "flow.run",
+            json!({"steps": [{"id": "s", "action": a, "params": p}]}),
+        )
+        .map_err(|e| e.code)?;
+        match v.pointer("/steps/0/error/code").and_then(Value::as_str) {
+            Some(code) => Err(code.into()),
+            None => Ok(()),
+        }
+    }),
+    ("stored work firing", true, |rt, c, _, a, p| {
+        code(sched::run_as(rt, &Some(c.clone()), a, p))
+    }),
+    ("schedule.add", false, |rt, c, _, a, p| {
+        code(as_caller(
+            rt,
+            c,
+            "schedule.add",
+            json!({"name": "t", "action": a, "params": p, "every_ms": 3_600_000}),
+        ))
+    }),
+    ("script.subscribe", false, |rt, c, _, a, p| {
+        code(as_caller(
+            rt,
+            c,
+            "script.subscribe",
+            json!({"name": "t", "kinds": ["session.created"], "action": a, "params": p}),
+        ))
+    }),
+    ("host.api", false, |rt, c, host, a, p| {
+        code(as_caller(
+            rt,
+            c,
+            "host.api",
+            json!({"host_id": host, "method": a, "params": p, "timeout_ms": 1500}),
+        ))
+    }),
+];
+
+#[test]
+fn no_path_lets_a_caller_past_its_scopes_targets_or_allowlist() {
+    common::stub_ssh();
+    let rt = Runtime::new();
+    let (mine, victim) = (echo(&rt), echo(&rt));
+    let host = ok(
+        &rt,
+        "host.add",
+        json!({"label": "h", "host": "stubhost-table"}),
+    )["host_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    let mut no_input = low();
+    no_input.scopes.retain(|s| s != "input");
+    let mut other_session = low();
+    other_session.sessions = Some(vec![mine.clone()]);
+    other_session.hosts = Some(vec![host.clone()]);
+    let mut listed = low();
+    listed.actions = Some(
+        [
+            "session.read",
+            "script.invoke",
+            "flow.run",
+            "schedule.add",
+            "script.subscribe",
+            "host.api",
+        ]
+        .map(String::from)
+        .to_vec(),
+    );
+    let limits = [
+        ("no input scope", no_input),
+        ("another session only", other_session),
+        ("action not listed", listed),
+    ];
+    for (limit, caller) in &limits {
+        for (path, _, run) in PATHS {
+            let p = json!({"session": victim, "text": "ESCAPED\n"});
+            assert_eq!(
+                run(&rt, caller, &host, "session.send_text", p),
+                Err("denied".into()),
+                "{limit} through {path}"
+            );
+        }
+    }
+    assert!(
+        !common::ssh_started("stubhost-table").exists(),
+        "a denied call reached the host"
+    );
+    assert_eq!(ok(&rt, "schedule.list", json!({})), json!([]));
+
+    // The same action through the same paths works for a caller that may do it, so each refusal
+    // above came from the caller's limit.
+    for (i, (path, now, run)) in PATHS.iter().enumerate() {
+        let mark = format!("allowed-{i}.");
+        let r = run(
+            &rt,
+            &low(),
+            &host,
+            "session.send_text",
+            json!({"session": victim, "text": format!("{mark}\n")}),
+        );
+        if *path == "host.api" {
+            // Nothing answers there; what matters is that it was sent.
+            assert_ne!(r, Err("denied".into()), "{path}");
+            assert!(common::ssh_started("stubhost-table").exists());
+            continue;
+        }
+        assert_eq!(r, Ok(()), "{path}");
+        if *now {
+            until(path, || screen(&rt, &victim).contains(&mark));
+        }
+    }
+    assert!(!screen(&rt, &victim).contains("ESCAPED"));
+}
+
+/// An agent that shows work until `go` exists, then waits for input and echoes it.
+fn busy_until(rt: &Arc<Runtime>, name: &str, go: &Path) {
+    let script = format!(
+        r#"printf 'thinking (esc to interrupt)\n'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\033[2J\033[H> \n'; while read l; do echo "GOT:$l"; done"#,
+        go.display()
+    );
+    ok(
+        rt,
+        "agent.start",
+        json!({"name": name, "kind": "claude", "argv": ["sh", "-c", script]}),
+    );
+    until("the agent to work", || {
+        ok(rt, "agent.get", json!({"agent": name}))["state"] == "working"
+    });
+}
+
+fn granted(rt: &Arc<Runtime>) -> (Caller, String) {
+    let t = ok(
+        rt,
+        "token.issue",
+        json!({"label": "g", "kind": "agent", "subject": "g", "scopes": ["read", "input", "task", "control"], "ttl_secs": 600}),
+    );
+    let id = t["token_id"].as_str().unwrap().to_string();
+    let mut c = low();
+    c.token = Some(id.clone());
+    (c, id)
+}
+
+#[test]
+fn a_queued_reply_is_dropped_when_the_grant_that_queued_it_ends() {
+    let rt = Runtime::new();
+    let go = common::unique_dir("queue").join("go");
+    busy_until(&rt, "q", &go);
+    let (gone, id) = granted(&rt);
+    let (live, _) = granted(&rt);
+    as_caller(
+        &rt,
+        &gone,
+        "agent.queue_reply",
+        json!({"agent": "q", "text": "from-revoked"}),
+    )
+    .unwrap();
+    as_caller(
+        &rt,
+        &live,
+        "agent.queue_reply",
+        json!({"agent": "q", "text": "from-live"}),
+    )
+    .unwrap();
+    ok(
+        &rt,
+        "agent.queue_reply",
+        json!({"agent": "q", "text": "from-person"}),
+    );
+    ok(&rt, "token.revoke", json!({"token_id": id}));
+    std::fs::write(&go, "").unwrap();
+    let text = || ok(&rt, "agent.read", json!({"agent": "q"}))["text"].to_string();
+    // Delivered in order, so the last one arriving means the first was decided.
+    until("the remaining replies", || {
+        text().contains("GOT:from-person")
+    });
+    assert!(text().contains("GOT:from-live"), "{}", text());
+    assert!(!text().contains("from-revoked"), "{}", text());
+    let items = ok(&rt, "agent.queue_list", json!({"agent": "q"}));
+    let status: Vec<&str> = items["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(status, ["dropped", "delivered", "delivered"]);
+}
+
+#[test]
+fn a_pending_handover_is_not_delivered_after_its_grant_ends() {
+    let rt = Runtime::new();
+    let go = common::unique_dir("handover").join("go");
+    busy_until(&rt, "to", &go);
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name": "from", "kind": "fake", "argv": ["sleep", "60"]}),
+    );
+    let (gone, id) = granted(&rt);
+    let (live, _) = granted(&rt);
+    let hand = |c: &Caller, task: &str| {
+        as_caller(
+            &rt,
+            c,
+            "agent.handover",
+            json!({"from": "from", "to": "to", "task": task}),
+        )
+        .unwrap()["task"]
+            .clone()
+    };
+    let refused = hand(&gone, "revoked-task");
+    let delivered = hand(&live, "live-task");
+    ok(&rt, "token.revoke", json!({"token_id": id}));
+    std::fs::write(&go, "").unwrap();
+    let delivery = |t: &Value| ok(&rt, "agent.handovers", json!({"task": t}))["delivery"].clone();
+    until("both handovers to settle", || {
+        delivery(&refused) != "queued" && delivery(&delivered) != "queued"
+    });
+    assert_eq!(delivery(&refused), "refused");
+    assert_eq!(delivery(&delivered), "delivered");
+    let text = ok(&rt, "agent.read", json!({"agent": "to"}))["text"].to_string();
+    assert!(!text.contains("revoked-task"), "{text}");
+}
