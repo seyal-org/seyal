@@ -106,7 +106,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `agents.spawn_max_children` | `4` | Most panes a tool inside a pane may start below it. More needs your approval. |
 | `agents.spawn_max_depth` | `2` | Deepest spawn tree a tool may create. Deeper needs your approval. |
 | `agent.human_grace_secs` | `3` | Automation waits this long after you last typed. |
-| `integrations.auto_register` | `true` | On start, register Seyal's tool server with the agent command-line tools you have installed. |
+| `integrations.auto_register` | `true` | On start, register Seyal's tool server with the agent command-line tools you have installed, only while `mcp.grant` is also on. (**Not in release 2026.12.16**) |
 | `integrations.auto_register_status` | `"Not run"` | What the latest automatic registration with the agent command-line tools reported. A record, not a preference. Seyal writes it; you cannot set it. |
 
 ### Notifications

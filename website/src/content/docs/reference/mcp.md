@@ -7,7 +7,7 @@ An MCP-compatible client can call Seyal actions through a stdio server. Start th
 
 ## Register the server
 
-The desktop app attempts registration with installed Claude Code and Codex clients at startup. For a manual setup, add an MCP server named `seyal` with **stdio** transport, the absolute path to the bundled executable, and one argument, `--mcp`. For a standard macOS install the executable is `/Applications/Seyal.app/Contents/MacOS/seyal-term`. Adjust it if the app lives elsewhere.
+The desktop app attempts registration with installed Claude Code and Codex clients at startup, but only while both `mcp.grant` (Settings > Agents > Integrate with installed agents) and `integrations.auto_register` are on; turning them on registers at the next start. (**Not in release 2026.12.16**) For a manual setup, add an MCP server named `seyal` with **stdio** transport, the absolute path to the bundled executable, and one argument, `--mcp`. For a standard macOS install the executable is `/Applications/Seyal.app/Contents/MacOS/seyal-term`. Adjust it if the app lives elsewhere.
 
 With [Seyal Core](/reference/headless/), configure the `seyal-mcp` executable with no arguments. Core can preview its built-in registration commands.
 

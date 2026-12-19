@@ -307,7 +307,7 @@ table or from the website's settings reference, or when a default differs.
 | `agents.spawn_max_children` | `4` | app data | Most panes, sessions and agents a tool inside a pane may start below it; more needs a person's approval |
 | `agents.spawn_max_depth` | `2` | app data | Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval |
 | `agent.human_grace_secs` | `3` | app data | Automation waits this long after a person last typed |
-| `integrations.auto_register` | `true` | app data | On start, register Seyal's MCP server with installed agent CLIs (Claude, Codex) |
+| `integrations.auto_register` | `true` | app data | On start, register Seyal's MCP server with installed agent CLIs (Claude, Codex), only while mcp.grant is also on |
 | `integrations.auto_register_status` | `"Not run"` | Seyal writes it | Latest automatic Claude and Codex MCP registration result (read only) |
 
 ### Notifications

@@ -612,7 +612,7 @@ pub const DEFS: &[Def] = &[
         key: "integrations.auto_register",
         kind: Kind::Bool,
         default: || json!(true),
-        description: "On start, register Seyal's MCP server with installed agent CLIs (Claude, Codex)",
+        description: "On start, register Seyal's MCP server with installed agent CLIs (Claude, Codex), only while mcp.grant is also on",
     },
     Def {
         key: "integrations.auto_register_status",

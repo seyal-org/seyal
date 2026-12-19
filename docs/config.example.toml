@@ -221,7 +221,7 @@ version = 1
 # paste_warning = "unsafe"
 
 [integrations]
-# On start, register Seyal's MCP server with installed agent CLIs (Claude, Codex) (true or false)
+# On start, register Seyal's MCP server with installed agent CLIs (Claude, Codex), only while mcp.grant is also on (true or false)
 # auto_register = true
 
 [update]
