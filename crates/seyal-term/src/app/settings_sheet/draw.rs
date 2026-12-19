@@ -450,7 +450,9 @@ fn control_width(s: &Setting, in_group: bool, fonts_label: &str) -> f32 {
             .map(|(_, l)| tw(l, 13.0))
             .fold(tw(&s.display(&s.value), 13.0), f32::max)
             + 48.0)
-            .clamp(130.0, 300.0),
+            // As wide as its longest choice measures in the face in use; the row keeps it
+            // within its own width.
+            .max(130.0),
         Ctl::Font => (tw(&format!("Aa  {fonts_label}"), 13.0) + 48.0).clamp(180.0, 260.0),
         Ctl::Stepper => 150.0,
         Ctl::Swatch if s.key == "ui.workspace_colors" => 4.0 * 36.0,
@@ -545,7 +547,7 @@ fn row_layout(sheet: &SettingsSheet, row: &Row, width: f32, config_saves: bool) 
         .collect();
     let widths: Vec<f32> = members
         .iter()
-        .map(|s| control_width(s, members.len() > 1, &sheet.font_label()))
+        .map(|s| control_width(s, members.len() > 1, &sheet.font_label()).min(width))
         .collect();
     let cw: f32 = widths.iter().map(|w| w + 10.0).sum();
     // Controls beside the text when the text keeps a readable column, else under it.
