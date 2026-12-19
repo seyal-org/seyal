@@ -14,3 +14,7 @@ For a vulnerability, use the [private reporting instructions](https://github.com
 The default runtime state directory is `~/.local/state/seyal-next`. The default configuration file is `~/.config/seyal/config.toml`. Seyal does not collect telemetry or analytics. The optional update check described in [Update Seyal](/help/updates/) makes one request to GitHub’s latest-release address (or the address you set in `update.release_source`), only when you ask or opt in. Commands, agents, plugins, hooks, browser sessions, and configured integrations can make network requests. See the [security and data reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/security.md).
 
 Check [troubleshooting](/help/troubleshooting/) and [updates](/help/updates/) for recovery steps.
+
+**Not in release 2026.12.16:** `app.diagnostics` applies built-in secret masking and configured `privacy.config` literals to crash records and reported GPU details. Crash records shorten home paths. Processes without a loaded privacy configuration omit panic payloads. Review the locally generated report before sharing it.
+
+**Not in release 2026.12.16:** Saved terminal history is off by default. When enabled, it keeps bounded, redacted logical lines from scrollback and screen; soft-wrapped display rows are joined before secret masking. `privacy.delete` removes saved history and suppresses automatic saves for sessions that already existed at deletion time, including across a live service handoff. A deliberate `history.save` can create a new snapshot for that session.

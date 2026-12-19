@@ -298,8 +298,8 @@ impl State {
             keys: Mutex::new(keys::Registry::load(dir.as_deref())),
             redact: Mutex::new({
                 let loaded = privacy::load(dir.as_deref());
-                crate::redact::set_panic_literals(loaded.clone());
-                loaded
+                crate::redact::set_panic_configuration(loaded.clone());
+                loaded.unwrap_or_default()
             }),
             host_seen: Mutex::new(HashMap::new()),
             clipboard: Mutex::new(None),

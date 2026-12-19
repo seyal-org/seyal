@@ -1,9 +1,10 @@
 //! Where file-reading actions may read, and where capture may write.
 //!
 //! Authorized roots are the directories an admin set with `files.roots`, plus the state
-//! directory. A path is canonicalized (symlinks resolved) before the check, and the canonical
-//! path is what callers open, so a symlink inside a root cannot lead outside it. With no roots
-//! set only the state directory is readable.
+//! directory. A path is canonicalized to identify its authorized root, then that root is opened
+//! from `/` by descriptor without following any component; the remaining names are walked below
+//! the held root descriptor without following links. With no roots set only the state directory
+//! is readable.
 
 use std::{
     ffi::OsStr,
@@ -31,6 +32,37 @@ fn open_at(dir: BorrowedFd<'_>, name: &OsStr, flags: i32, mode: u32) -> std::io:
     )?)
 }
 
+/// Opens an absolute directory from a stable `/` descriptor. Every component, including the
+/// configured root itself and its ancestors, is opened without following symlinks.
+fn open_absolute_dir(path: &Path) -> std::io::Result<OwnedFd> {
+    use rustix::fs::{Mode, OFlags, RawMode, open};
+    if !path.is_absolute() {
+        return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
+    }
+    let mut cur = open(
+        "/",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::from_bits_truncate(0 as RawMode),
+    )?;
+    for component in path.components() {
+        match component {
+            Component::RootDir => {}
+            Component::Normal(name) => {
+                cur = open_at(cur.as_fd(), name, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
+            }
+            _ => return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput)),
+        }
+    }
+    Ok(cur)
+}
+
+fn open_dir_below(root: &Path, rel: &Path) -> std::io::Result<File> {
+    if rel.as_os_str().is_empty() {
+        return open_absolute_dir(root).map(File::from);
+    }
+    open_below(root, rel, libc::O_RDONLY | libc::O_DIRECTORY, 0).map(File::from)
+}
+
 /// Opens `rel` below the directory `root`, one component at a time, each opened with
 /// `O_NOFOLLOW`: a symlink anywhere below the root (including one swapped in after the path was
 /// checked) fails the open instead of being followed out of the root. The last component is
@@ -43,7 +75,7 @@ fn open_below(root: &Path, rel: &Path, last_flags: i32, mode: u32) -> std::io::R
             _ => Err(std::io::Error::from(std::io::ErrorKind::InvalidInput)),
         })
         .collect::<Result<_, _>>()?;
-    let rootfd = File::open(root)?;
+    let rootfd = open_absolute_dir(root)?;
     let Some((last, dirs)) = comps.split_last() else {
         return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
     };
@@ -112,15 +144,6 @@ pub enum Create {
     AppendRead,
 }
 
-/// Opens a directory without following a final link.
-fn open_below_dir(dir: &Path) -> std::io::Result<File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(dir)
-}
-
 fn denied_race() -> ErrorBody {
     err(
         "denied",
@@ -156,6 +179,8 @@ const STORES: &[&str] = &[
     "service",
     // The one-writer lock (`statelock.rs`): replacing it lets a second runtime take the directory.
     "state.lock",
+    "crashes.jsonl",
+    "crashes.jsonl.tmp",
 ];
 
 /// Files in a state directory that Seyal itself reads and applies without being asked (the
@@ -196,6 +221,134 @@ fn store_name_refused(root: &Path, first: &str, second: Option<&str>, write: boo
 }
 
 impl Runtime {
+    pub(crate) fn unlink_held(&self, dir: &File, name: &str, expected: (u64, u64)) -> bool {
+        let mut c = Path::new(name).components();
+        if !matches!(c.next(), Some(Component::Normal(_))) || c.next().is_some() {
+            return false;
+        }
+        use rustix::fs::{AtFlags, FileType, statat, unlinkat};
+        let Ok(st) = statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) else {
+            return false;
+        };
+        if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
+            return false;
+        }
+        let Ok(fd) = open_at(
+            dir.as_fd(),
+            OsStr::new(name),
+            libc::O_RDONLY | libc::O_NONBLOCK,
+            0,
+        ) else {
+            return false;
+        };
+        let file = File::from(fd);
+        use std::os::unix::fs::MetadataExt;
+        let Ok(m) = file.metadata() else { return false };
+        if (m.dev(), m.ino()) != expected || self.refuse_writable_file(&file).is_err() {
+            return false;
+        }
+        unlinkat(dir, name, AtFlags::empty()).is_ok()
+    }
+
+    pub(crate) fn read_named_held(
+        &self,
+        dir: &File,
+        path: &Path,
+        name: &str,
+    ) -> Result<File, ErrorBody> {
+        self.refuse_state(path)?;
+        let fd = open_at(
+            dir.as_fd(),
+            OsStr::new(name),
+            libc::O_RDONLY | libc::O_NONBLOCK,
+            0,
+        )
+        .map_err(|e| err("io", e.to_string()))?;
+        let file = File::from(fd);
+        let metadata = file.metadata().map_err(|e| err("io", e.to_string()))?;
+        if !metadata.is_file() {
+            return Err(denied_race());
+        }
+        if std::os::unix::fs::MetadataExt::nlink(&metadata) > 1 {
+            return Err(err("denied", "the file has more than one hard link"));
+        }
+        self.refuse_store_file(&file)?;
+        Ok(file)
+    }
+
+    pub(crate) fn unlink_named_held(&self, dir: &File, path: &Path, name: &str) -> bool {
+        if self.refuse_state_write(path).is_err() {
+            return false;
+        }
+        use rustix::fs::{AtFlags, FileType, statat, unlinkat};
+        let Ok(st) = statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) else {
+            return false;
+        };
+        if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
+            return false;
+        }
+        let Ok(file) = self.read_named_held(dir, path, name) else {
+            return false;
+        };
+        self.refuse_writable_file(&file).is_ok() && unlinkat(dir, name, AtFlags::empty()).is_ok()
+    }
+
+    pub(crate) fn publish_held(
+        &self,
+        dir: &File,
+        part: &str,
+        target: &str,
+        identity: (u64, u64),
+        overwrite: bool,
+    ) -> Result<(), ErrorBody> {
+        use rustix::fs::{AtFlags, FileType, RenameFlags, renameat_with, statat};
+        fn valid(name: &str) -> bool {
+            let mut c = Path::new(name).components();
+            matches!(c.next(), Some(Component::Normal(_))) && c.next().is_none()
+        }
+        if !valid(part) || !valid(target) {
+            return Err(err("invalid_params", "names must be plain file names"));
+        }
+        let st = statat(dir, part, AtFlags::SYMLINK_NOFOLLOW)
+            .map_err(|e| err("denied", e.to_string()))?;
+        if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
+            return Err(denied_race());
+        }
+        let fd = open_at(
+            dir.as_fd(),
+            OsStr::new(part),
+            libc::O_RDONLY | libc::O_NONBLOCK,
+            0,
+        )
+        .map_err(|e| err("denied", e.to_string()))?;
+        let file = File::from(fd);
+        use std::os::unix::fs::MetadataExt;
+        let m = file.metadata().map_err(|e| err("io", e.to_string()))?;
+        if (m.dev(), m.ino()) != identity {
+            return Err(err("denied", "partial file changed during transfer"));
+        }
+        self.refuse_writable_file(&file)?;
+        match statat(dir, target, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(dst) => {
+                if FileType::from_raw_mode(dst.st_mode) != FileType::RegularFile {
+                    return Err(denied_race());
+                }
+                if !overwrite {
+                    return Err(err("conflict", "the destination already exists"));
+                }
+                self.refuse_writable_inode((dst.st_dev as u64, dst.st_ino))?;
+            }
+            Err(e) if std::io::Error::from(e).kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(err("denied", e.to_string())),
+        }
+        if overwrite {
+            renameat_with(dir, part, dir, target, RenameFlags::empty())
+        } else {
+            renameat_with(dir, part, dir, target, RenameFlags::NOREPLACE)
+        }
+        .map_err(|e| err("io", std::io::Error::from(e).to_string()))
+    }
+
     /// Canonical authorized roots: `files.roots` plus the state directory, minus Seyal's own
     /// stores inside it (see `refuse_state`).
     pub fn read_roots(&self) -> Vec<PathBuf> {
@@ -326,11 +479,16 @@ impl Runtime {
 
     pub(crate) fn refuse_writable_identity(&self, m: &std::fs::Metadata) -> Result<(), ErrorBody> {
         use std::os::unix::fs::MetadataExt;
-        self.refuse_store_identity(m)?;
+        self.refuse_writable_inode((m.dev(), m.ino()))
+    }
+
+    pub(crate) fn refuse_writable_inode(&self, identity: (u64, u64)) -> Result<(), ErrorBody> {
+        use std::os::unix::fs::MetadataExt;
+        self.refuse_store_inode(identity)?;
         for dir in self.protected_dirs() {
             for name in WATCHED {
                 if std::fs::symlink_metadata(dir.join(name))
-                    .is_ok_and(|sm| sm.dev() == m.dev() && sm.ino() == m.ino())
+                    .is_ok_and(|sm| (sm.dev(), sm.ino()) == identity)
                 {
                     return Err(err(
                         "denied",
@@ -345,10 +503,15 @@ impl Runtime {
     /// The same by metadata (a destination looked at without opening or following it).
     pub(crate) fn refuse_store_identity(&self, m: &std::fs::Metadata) -> Result<(), ErrorBody> {
         use std::os::unix::fs::MetadataExt;
+        self.refuse_store_inode((m.dev(), m.ino()))
+    }
+
+    fn refuse_store_inode(&self, identity: (u64, u64)) -> Result<(), ErrorBody> {
+        use std::os::unix::fs::MetadataExt;
         for dir in self.protected_dirs() {
             for name in STORES {
                 if std::fs::symlink_metadata(dir.join(name))
-                    .is_ok_and(|sm| sm.dev() == m.dev() && sm.ino() == m.ino())
+                    .is_ok_and(|sm| (sm.dev(), sm.ino()) == identity)
                 {
                     return Err(err(
                         "denied",
@@ -358,37 +521,6 @@ impl Runtime {
             }
         }
         Ok(())
-    }
-
-    /// Removes the regular file `name` from the directory `dir` through a held descriptor (no
-    /// path is joined, so a link swapped in cannot redirect it). `name` must be one plain file
-    /// name; Seyal's own stores are never removed. Returns whether it is gone.
-    pub(crate) fn unlink_in(&self, dir: &Path, name: &str) -> bool {
-        let one_name = {
-            let mut c = Path::new(name).components();
-            matches!(c.next(), Some(std::path::Component::Normal(_))) && c.next().is_none()
-        };
-        if !one_name || name.contains('\0') {
-            return false;
-        }
-        let Ok(canon) = std::fs::canonicalize(dir) else {
-            return false;
-        };
-        if self.refuse_state(&canon.join(name)).is_err() {
-            return false;
-        }
-        let Ok(held) = open_below_dir(&canon) else {
-            return false;
-        };
-        use rustix::fs::{AtFlags, FileType, statat, unlinkat};
-        let st = match statat(&held, name, AtFlags::SYMLINK_NOFOLLOW) {
-            Ok(st) => st,
-            Err(e) => return std::io::Error::from(e).kind() == std::io::ErrorKind::NotFound,
-        };
-        if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
-            return false;
-        }
-        unlinkat(&held, name, AtFlags::empty()).is_ok()
     }
 
     /// The canonical path of an existing `path` that lies inside an authorized root.
@@ -457,15 +589,10 @@ impl Runtime {
     pub fn open_dir_in(&self, path: &str, roots: &[PathBuf]) -> Result<File, ErrorBody> {
         let (root, rel) = Self::under(path, roots)?;
         self.refuse_state(&root.join(&rel))?;
-        if rel.as_os_str().is_empty() {
-            return File::open(&root).map_err(|e| err("io", e.to_string()));
-        }
-        open_below(&root, &rel, libc::O_RDONLY | libc::O_DIRECTORY, 0)
-            .map(File::from)
-            .map_err(|e| match e.raw_os_error() {
-                Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK) => denied_race(),
-                _ => err("io", e.to_string()),
-            })
+        open_dir_below(&root, &rel).map_err(|e| match e.raw_os_error() {
+            Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK) => denied_race(),
+            _ => err("io", e.to_string()),
+        })
     }
 
     /// The root `path` lies under and its remainder, from the canonical path.
@@ -486,20 +613,47 @@ impl Runtime {
         Ok((root.clone(), rel))
     }
 
+    /// Holds the canonical parent returned by `authorize_write`. Resolving the path again
+    /// here could change the directory whose protected names were checked.
+    pub(crate) fn hold_write_parent(&self, parent: &Path) -> Result<File, ErrorBody> {
+        self.refuse_state(parent)?;
+        if !self
+            .read_roots()
+            .iter()
+            .any(|root| parent.starts_with(root))
+        {
+            return Err(err("denied", "path is outside the authorized roots"));
+        }
+        open_absolute_dir(parent)
+            .map(File::from)
+            .map_err(|e| match e.raw_os_error() {
+                Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK) => denied_race(),
+                _ => err("io", e.to_string()),
+            })
+    }
+
     /// Opens (creating as `how` says) a regular file for writing inside an authorized root, with
     /// the same race resistance as `open_read`: the parent is walked with `O_NOFOLLOW` below the
     /// root and the name is opened with `O_NOFOLLOW`, mode 0600. An existing hard-linked file
     /// is refused.
     pub fn open_write(&self, path: &Path, how: Create) -> Result<File, ErrorBody> {
         let full = self.authorize_write(path)?;
-        self.refuse_state_write(&full)?;
-        let root = self
-            .read_roots()
-            .into_iter()
-            .filter(|r| full.starts_with(r))
-            .max_by_key(|r| r.as_os_str().len())
-            .ok_or_else(|| err("denied", "path is outside the authorized roots"))?;
-        let rel = full.strip_prefix(&root).unwrap_or(&full);
+        let parent = full
+            .parent()
+            .ok_or_else(|| err("invalid_params", "path must name a file"))?;
+        let held = self.hold_write_parent(parent)?;
+        self.open_write_held(&held, parent, full.file_name().unwrap_or_default(), how)
+    }
+
+    pub(crate) fn open_write_held(
+        &self,
+        held: &File,
+        parent: &Path,
+        name: &OsStr,
+        how: Create,
+    ) -> Result<File, ErrorBody> {
+        let path = parent.join(name);
+        self.refuse_state_write(&path)?;
         let flags = libc::O_CREAT
             | libc::O_NONBLOCK
             | match how {
@@ -510,7 +664,7 @@ impl Runtime {
                 Create::Append => libc::O_WRONLY | libc::O_APPEND,
                 Create::AppendRead => libc::O_RDWR | libc::O_APPEND,
             };
-        let fd = open_below(&root, rel, flags, 0o600).map_err(|e| match e.raw_os_error() {
+        let fd = open_at(held.as_fd(), name, flags, 0o600).map_err(|e| match e.raw_os_error() {
             Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK) => denied_race(),
             _ if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 err("conflict", "the file already exists")
@@ -542,18 +696,60 @@ impl Runtime {
         if from.parent() != Some(dir) {
             return Err(err("invalid_params", "rename stays within one directory"));
         }
-        // Both ends are judged as typed, and an existing destination by what it is on disk.
-        let canon_dir =
-            std::fs::canonicalize(dir).map_err(|_| err("not_found", "directory does not exist"))?;
+        // Open and hold the authorized parent before checking either entry. All entry checks and
+        // the rename then refer to this same directory, even if its path is replaced meanwhile.
+        let (root, rel) = Self::under(&dir.to_string_lossy(), &self.read_roots())?;
+        let canon_dir = root.join(&rel);
         self.refuse_state_write(&canon_dir.join(a))?;
         self.refuse_state_write(&canon_dir.join(b))?;
-        // By metadata, without following a link or opening anything: a FIFO there must not block.
-        if let Ok(dest) = std::fs::symlink_metadata(canon_dir.join(b)) {
-            self.refuse_writable_identity(&dest)?;
+        let held = open_dir_below(&root, &rel).map_err(|e| match e.raw_os_error() {
+            Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK) => denied_race(),
+            _ => err("io", e.to_string()),
+        })?;
+        // Inspect an existing destination relative to the held parent. Nonblocking open avoids
+        // hanging on a FIFO; O_NOFOLLOW means a link is never traversed. Errors other than a
+        // missing destination are refusals, never permission to replace an unchecked entry.
+        use rustix::fs::{AtFlags, FileType, statat};
+        match statat(&held, b, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(st) if FileType::from_raw_mode(st.st_mode) == FileType::RegularFile => {
+                self.refuse_writable_inode((st.st_dev as u64, st.st_ino))?;
+            }
+            Ok(_) => return Err(denied_race()),
+            Err(e) if std::io::Error::from(e).kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(err("denied", format!("rename destination refused: {e}"))),
         }
-        let held = self.open_dir_in(&dir.to_string_lossy(), &self.read_roots())?;
         rustix::fs::renameat(&held, a, &held, b)
             .map_err(|e| err("io", std::io::Error::from(e).to_string()))
+    }
+
+    pub(crate) fn atomic_write_held(
+        &self,
+        held: &File,
+        dir: &Path,
+        temp: &str,
+        target: &str,
+        bytes: &[u8],
+    ) -> Result<(), ErrorBody> {
+        self.refuse_state_write(&dir.join(temp))?;
+        self.refuse_state_write(&dir.join(target))?;
+        let fd = open_at(
+            held.as_fd(),
+            OsStr::new(temp),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
+            0o600,
+        )
+        .map_err(|e| err("io", e.to_string()))?;
+        let mut file = File::from(fd);
+        let result = (|| {
+            std::io::Write::write_all(&mut file, bytes).map_err(|e| err("io", e.to_string()))?;
+            file.sync_all().map_err(|e| err("io", e.to_string()))?;
+            rustix::fs::renameat(held, temp, held, target)
+                .map_err(|e| err("io", std::io::Error::from(e).to_string()))
+        })();
+        if result.is_err() {
+            let _ = rustix::fs::unlinkat(held, temp, rustix::fs::AtFlags::empty());
+        }
+        result
     }
 
     /// The path to create for `path`: its directory must exist inside an authorized root and the
@@ -581,5 +777,26 @@ impl Runtime {
             return Err(err("denied", "the target is a symlink"));
         }
         Ok(full)
+    }
+}
+
+#[cfg(test)]
+mod fs_confinement_tests {
+    use super::open_absolute_dir;
+    use std::{fs, os::unix::fs::symlink};
+
+    #[test]
+    fn absolute_root_walk_rejects_symlink_ancestors_and_opens_real_roots() {
+        let base =
+            fs::canonicalize(crate::test_support::unique_dir("fs-confinement-root")).unwrap();
+        let actual = base.join("actual");
+        let alias = base.join("alias");
+        fs::create_dir_all(actual.join("child")).unwrap();
+        symlink(&actual, &alias).unwrap();
+
+        assert!(open_absolute_dir(&actual).is_ok());
+        assert!(open_absolute_dir(&alias.join("child")).is_err());
+
+        crate::test_support::remove_own(&base).unwrap();
     }
 }

@@ -58,7 +58,7 @@ pub(crate) struct Consent {
 }
 
 impl Consent {
-    pub(crate) fn from_store(v: &Value) -> Consent {
+    pub(crate) fn from_store(v: &Value, had_store: bool) -> Consent {
         let pick = |name: &str| -> BTreeMap<String, Value> {
             v[name]
                 .as_object()
@@ -72,9 +72,13 @@ impl Consent {
                 .map(|(k, val)| (k.clone(), val.clone()))
                 .collect()
         };
+        let mut approved = pick("approved");
+        if had_store && !approved.get("mcp.grant").is_some_and(Value::is_boolean) {
+            approved.insert("mcp.grant".into(), json!(false));
+        }
         Consent {
             initialised: true,
-            approved: pick("approved"),
+            approved,
             denied: pick("denied"),
             ..Default::default()
         }
@@ -90,6 +94,9 @@ impl Consent {
                 let d = def(k)?;
                 let v = match stored.get(*k) {
                     Some(v) if had_store => v.clone(),
+                    // Existing installations predate the fresh-install MCP default. An
+                    // absent value there represented the old implicit opt-in choice: off.
+                    _ if *k == "mcp.grant" && had_store => json!(false),
                     _ => (d.default)(),
                 };
                 Some(((*k).to_owned(), v))

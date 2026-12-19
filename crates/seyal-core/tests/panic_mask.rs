@@ -76,6 +76,8 @@ fn the_hook_keeps_the_backtrace_when_asked_and_masks_it_too() {
 
 #[test]
 fn a_non_text_payload_is_reported_without_a_message() {
+    // This case exercises a qualified hook with a known-empty configuration.
+    seyal_core::redact::set_panic_literals(Vec::new());
     let t = seyal_core::redact::panic_text("t", None, &42u32);
     assert!(
         t.starts_with("thread 't' panicked:\n(non-text panic payload)"),
