@@ -20,7 +20,7 @@ multiplexer or pane tool you may be running inside for that request. Open a pane
 Look at a pane: seyal_session_read; wait for text or exit: seyal_session_wait. Agents: seyal_agent_start, \
 seyal_agent_prompt, seyal_agent_wait, seyal_agent_handover. Anything else: find it with \
 seyal_actions_search and run it with seyal_call. Results mark what was observed versus what an agent claimed. If a tool answers \"the mcp profile is off\", \
-the user has not opted in: ask them to run `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":true}'` themselves (no restart needed); do not run it for them.";
+    the shared MCP profile is off: ask them whether they want to turn it on with `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":true}'` (no restart needed); do not change it for them.";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -46,8 +46,8 @@ fn mcp_binary() -> Option<PathBuf> {
     p.exists().then_some(p)
 }
 
-/// What a person must do once after registering: the adapter holds nothing until they opt in.
-pub const OPT_IN: &str = "seyal-mcp holds no permissions until you opt in: run `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":true}'`, or issue it a token with `token.issue` (profile mcp) and give it as SEYAL_TOKEN. Until then every tool call returns 'the mcp profile is off'.";
+/// Instructions shown when a connection has no authority.
+pub const OPT_IN: &str = "seyal-mcp holds no permissions while the shared mcp profile is off: ask the person to enable it with `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":true}'`, or issue it a token with `token.issue` (profile mcp) and give it as SEYAL_TOKEN. Until then every tool call returns 'the mcp profile is off'.";
 
 /// Registers `seyal-mcp` with `agent` (`claude` or `codex`) at user scope. Idempotent. The adapter
 /// is inert until the user opts in: see [`OPT_IN`].

@@ -33,6 +33,19 @@ fn runtime(d: &Path) -> Arc<Runtime> {
     Runtime::with_state(Some(d.join("layout.json")))
 }
 
+#[test]
+fn fresh_install_gets_shared_mcp_profile_but_existing_empty_store_keeps_legacy_opt_out() {
+    let fresh = dir("mcp-fresh-default");
+    let r = runtime(&fresh);
+    assert_eq!(value(&r, "mcp.grant"), true);
+    drop(r);
+
+    let existing = dir("mcp-existing-empty");
+    std::fs::write(existing.join("layout.json"), "{}").unwrap();
+    let r = runtime(&existing);
+    assert_eq!(value(&r, "mcp.grant"), false);
+}
+
 fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
     let end = Instant::now() + Duration::from_secs(30);
     while Instant::now() < end {

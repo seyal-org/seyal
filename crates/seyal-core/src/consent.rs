@@ -90,6 +90,9 @@ impl Consent {
                 let d = def(k)?;
                 let v = match stored.get(*k) {
                     Some(v) if had_store => v.clone(),
+                    // Existing installations predate the fresh-install MCP default. An
+                    // absent value there represented the old implicit opt-in choice: off.
+                    _ if *k == "mcp.grant" && had_store => json!(false),
                     _ => (d.default)(),
                 };
                 Some(((*k).to_owned(), v))

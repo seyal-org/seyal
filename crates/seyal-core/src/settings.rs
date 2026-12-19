@@ -1,7 +1,7 @@
 //! Validated settings. Every setting is declared once (key, type, default, description) so the CLI,
 //! MCP and terminal settings UI all discover and validate the same way. Persisted as JSON.
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, path::{Path, PathBuf}, sync::Arc};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -590,8 +590,8 @@ pub const DEFS: &[Def] = &[
     Def {
         key: "mcp.grant",
         kind: Kind::Bool,
-        default: || json!(false),
-        description: "Opt in: let the MCP adapter hold the mcp profile. Off, an adapter without a token holds nothing",
+        default: || json!(true),
+        description: "Let an untokened MCP adapter hold the scoped mcp profile. Off, it holds nothing",
     },
     Def {
         key: "mcp.tools_allow",
@@ -893,8 +893,16 @@ pub struct Settings {
 /// On-disk schema of settings.json (0 was the bare map).
 pub const STORE_SCHEMA: u32 = 1;
 
+fn path_exists_or_unreadable(path: &Path) -> bool {
+    match std::fs::metadata(path) {
+        Ok(_) => true,
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 impl Settings {
-    pub fn load(file: Option<PathBuf>) -> Settings {
+    /// Loads settings using evidence captured before startup may create state files.
+    pub(crate) fn load_for_install(file: Option<PathBuf>, existing_install: bool) -> Settings {
         let mut s = Settings {
             values: BTreeMap::new(),
             file,
@@ -914,7 +922,7 @@ impl Settings {
             loaded = payload.unwrap_or_default();
         }
         let record = loaded.remove(crate::consent::STORE_KEY);
-        let had_store = s.file.is_some() && !loaded.is_empty() || record.is_some();
+        let had_store = existing_install || s.file.as_ref().is_some_and(|f| path_exists_or_unreadable(f)) || record.is_some();
         // Unknown or invalid stored values are dropped, never trusted.
         for (k, v) in loaded {
             if DEFS
@@ -933,6 +941,14 @@ impl Settings {
             Some(c) => crate::consent::Consent::from_store(&c),
             None => crate::consent::Consent::adopting(&s.values, had_store),
         };
+        // Consent is the effective value when an older store had no explicit setting. Pin it
+        // in the shared value map so `get` and runtime authorization cannot fall through to a
+        // newer default after restart.
+        if !s.values.contains_key("mcp.grant")
+            && let Some(v) = s.consent.approved.get("mcp.grant")
+        {
+            s.values.insert("mcp.grant".into(), v.clone());
+        }
         s
     }
 
