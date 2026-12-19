@@ -17,7 +17,7 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 | Close pane (idle: at once with undo; running: asks in the pane) | ⌘W | Ctrl+Shift+W |
 | Jump to the agent that wants you | ⌘J | Ctrl+Shift+J |
 | Action palette | ⌘⇧P | Ctrl+Shift+P |
-| Sidebar: full or compact rail | ⌘\ | Ctrl+Shift+\ |
+| Sidebar: full or rail | ⌘\ | Ctrl+Shift+\ |
 | Show or hide the sidebar | ⌘⌥\ | Ctrl+Alt+\ |
 | Right panel: changed files and diff / folder | ⌘⇧G / ⌘⇧O | Ctrl+Shift+G / Ctrl+Shift+O |
 | Full screen | ⌃⌘F | F11 (F11 also on macOS) |
@@ -117,6 +117,7 @@ workspace" (leader+`,`), so the window is not bound to it.
 - Agent-backed panes show the agent name, state and state source in the pane header. New blocked/done transitions use a system notification only while the window is unfocused; focused windows do not receive system notifications.
 - Hold the command key alone (Cmd on macOS, Ctrl+Shift elsewhere) for `ui.shortcut_hints_delay_ms` (450 ms) and a dark badge shows the chord on each sidebar tab row (⌘1–⌘9), rail item, title-bar tab, the toolbar buttons and the workspace button (its ⌥⌘ slot). The chords are read from the key table and from the user's own bindings of the same action; any other key, a click, a scroll or losing window focus cancels them, and they appear without animation. The workspace dropdown rows always show their ⌥⌘ quick slot (a new workspace takes the next free slot). `ui.shortcut_hints` turns it off.
 - Title-bar buttons (sidebar, notifications, right panel, new tab, all tabs) show a tooltip after 450 ms with the action and its chords, for example "Sidebar  ⌘\ compact, ⌥⌘\ hide". A sidebar tab row or title-bar tab resting under the pointer for `ui.tab_hover_delay_ms` (600 ms) shows a 250 pt card of its panes (tile, name, folder, status); leaving or clicking hides it.
+- The Keymap overlay lists each binding by the title the palette uses ("Go to Tab 1", "Split Pane Down"), with its chord as key caps in one right-hand column; the first row shown is selected and the list scrolls with the arrow keys. Search Panes lists every pane when nothing is typed and filters as you type; "No matching panes" appears only for a typed word that matches nothing.
 - A tab that was not renamed (`name_is_custom` false) is titled with its focused pane's folder name, in the sidebar, title bar, palette and accessibility tree alike; an explicit name always wins.
 - Every pane header has Split Right, Split Down, Zoom Pane or Restore Pane, and Close Pane. Hover over a button for its shortcut. Double-click the header to toggle zoom and return the pane to its previous tile.
 - Drag a tiled pane by its top border: the center target preview swaps panes; edge previews retile the existing pane beside the target without restarting either session.

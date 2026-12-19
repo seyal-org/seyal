@@ -34,11 +34,11 @@ fn row(scene: &mut UiScene, rect: UiRect, r: &Row, inner: [f32; 3], colors: &Col
     }
     let mid = rect[1] + 20.0;
     let tile = 24.0;
-    let name = if r.agent {
-        r.kind.as_deref().or(Some(r.label.as_str()))
-    } else {
-        Some(r.label.as_str())
-    };
+    // An agent's tile follows the one rule every surface uses; a program's is its own name.
+    let token = r.agent.then(|| {
+        crate::app::process_tile::agent_token(r.kind.as_deref().unwrap_or(r.label.as_str()))
+    });
+    let name = token.as_deref().or(Some(r.label.as_str()));
     crate::app::kit::glyph_tile(
         scene,
         [rect[0] + 12.0, mid - tile * 0.5],
@@ -58,7 +58,16 @@ fn row(scene: &mut UiScene, rect: UiRect, r: &Row, inner: [f32; 3], colors: &Col
         true,
     );
     let mut x = label_x + r.label.chars().count() as f32 * 7.6 + 8.0;
-    if let Some(kind) = r.kind.as_deref().filter(|_| r.agent) {
+    let chip = r.state.as_ref().map(|(word, tone)| {
+        let status = row_status(word, *tone);
+        (status, crate::app::chrome::status_pill_width(status))
+    });
+    // The kind goes first when the row is too narrow for name, kind and chip before the next column.
+    let kind = r.kind.as_deref().filter(|_| r.agent);
+    let kind_w = kind.map_or(0.0, |k| k.chars().count() as f32 * 6.6 + 10.0);
+    let room = inner[1] - 8.0;
+    let kind = kind.filter(|_| x + kind_w + chip.map_or(0.0, |(_, w)| w) <= room);
+    if let Some(kind) = kind {
         text(
             scene,
             [x, mid - 10.0, 90.0, 20.0],
@@ -67,11 +76,9 @@ fn row(scene: &mut UiScene, rect: UiRect, r: &Row, inner: [f32; 3], colors: &Col
             12.0,
             false,
         );
-        x += kind.chars().count() as f32 * 6.6 + 10.0;
+        x += kind_w;
     }
-    if let Some((word, tone)) = &r.state {
-        let status = row_status(word, *tone);
-        let width = crate::app::chrome::status_pill_width(status);
+    if let Some((status, width)) = chip.filter(|(_, w)| x + w <= room) {
         status_chip(scene, [x, mid - 12.0, width, 24.0], status, false, chrome);
     }
     text(

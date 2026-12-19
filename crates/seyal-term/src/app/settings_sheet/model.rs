@@ -232,6 +232,9 @@ impl Setting {
             ),
             Value::Number(n) if self.unit.is_empty() => n.to_string(),
             Value::Number(n) if self.unit == "%" => format!("{n}%"),
+            Value::Number(n) if self.unit == "s" && n.as_u64().is_some() => {
+                human_seconds(n.as_u64().unwrap_or(0))
+            }
             Value::Number(n) => format!("{n} {}", self.unit),
             Value::String(s) if s.is_empty() => "Default".into(),
             Value::String(s) => s.clone(),
@@ -248,6 +251,19 @@ impl Setting {
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
             .collect()
+    }
+}
+
+/// A length of time in whole seconds as a person says it: the largest unit that divides it evenly
+/// ("1 hour", "90 seconds").
+pub(super) fn human_seconds(secs: u64) -> String {
+    let plural = |n: u64, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+    match secs {
+        0 => "0 seconds".to_owned(),
+        s if s % 86_400 == 0 => plural(s / 86_400, "day"),
+        s if s % 3_600 == 0 => plural(s / 3_600, "hour"),
+        s if s % 60 == 0 => plural(s / 60, "minute"),
+        s => plural(s, "second"),
     }
 }
 
@@ -528,7 +544,13 @@ impl Model {
             }
         }
         for (title, rows) in cards {
-            items.push(Item::Card(title.clone()));
+            // A card of one row named as the card needs no second heading over it.
+            let heading = if rows.len() == 1 && rows[0].title == title {
+                String::new()
+            } else {
+                title.clone()
+            };
+            items.push(Item::Card(heading));
             for row in rows {
                 let key = self.settings[row.members[0]].key.clone();
                 items.push(Item::Row(row));

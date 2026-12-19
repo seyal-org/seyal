@@ -427,7 +427,7 @@ impl App {
     /// Opens the pane search overlay with an empty query.
     pub(super) fn open_pane_search(&mut self) {
         self.query.clear();
-        self.search_results.clear();
+        self.refresh_search_results();
         self.selected = 0;
         self.set_overlay(Overlay::Search);
     }
@@ -438,6 +438,8 @@ impl App {
             .as_array()
             .cloned()
             .unwrap_or_default();
+        let actions = self.call("actions.list", json!({"presentation": true}));
+        super::overlay_rows::name_bindings(&mut self.key_bindings, &actions);
         self.user_bindings = self.key_bindings.clone();
         self.key_conflicts = self.call("keys.conflicts", json!({}))["conflicts"]
             .as_array()

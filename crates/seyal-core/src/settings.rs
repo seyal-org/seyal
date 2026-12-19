@@ -111,7 +111,7 @@ pub const DEFS: &[Def] = &[
         key: "ui.sidebar",
         kind: Kind::Choice(&["hidden", "collapsed", "expanded"]),
         default: || json!("expanded"),
-        description: "The sidebar: hidden, a compact rail of tab tiles (`collapsed`), or full rows. Shown, it always lists agents and background processes below the tabs",
+        description: "The sidebar: hidden, a rail of tab tiles (`collapsed`), or full rows. Shown, it always lists agents and background processes below the tabs",
     },
     Def {
         key: "ui.tabs",

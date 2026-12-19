@@ -740,8 +740,12 @@ impl App {
         self.force_dirty = true;
     }
     pub(super) fn refresh_search_results(&mut self) {
+        // Nothing typed lists every pane, so the overlay is a way to jump before it is a search.
         if self.query.trim().is_empty() {
-            self.search_results.clear();
+            self.search_results = super::overlay_rows::all_pane_results(&self.last_layout);
+            self.selected = self
+                .selected
+                .min(self.search_results.len().saturating_sub(1));
             return;
         }
         let response = self.call("session.search", json!({"query":self.query,"limit":100}));
@@ -813,18 +817,6 @@ pub(super) fn pane_search_results(response: Value) -> Vec<Value> {
         .into_iter()
         .filter(|result| result["kind"] == "pane")
         .collect()
-}
-pub(super) fn search_preview(result: &Value, selected: bool) -> String {
-    format!(
-        "{} {} · {} · {}",
-        if selected { ">" } else { " " },
-        result["title"]
-            .as_str()
-            .or(result["name"].as_str())
-            .unwrap_or(""),
-        result["tab_name"].as_str().unwrap_or(""),
-        result["workspace_name"].as_str().unwrap_or("")
-    )
 }
 pub(super) fn parse_param_fields(spec: &str) -> Vec<ParamField> {
     let body = spec.trim().trim_start_matches('{').trim_end_matches('}');

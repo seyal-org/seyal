@@ -429,7 +429,28 @@ impl Out<'_> {
         size: f32,
     ) {
         if !typed.is_empty() {
-            self.text(rect, typed, color, size, false);
+            if !focused || self.outside(rect) {
+                self.text(rect, typed, color, size, false);
+                return;
+            }
+            // A focused field shows its caret after what was typed.
+            let color = self.faded(color);
+            let clip = self
+                .clip
+                .filter(|_| self.clipped(rect))
+                .map(|[t, b]| [rect[0], t, rect[2], b - t]);
+            if let Some(scene) = self.scene.as_deref_mut() {
+                scene.text(UiText {
+                    clip,
+                    rect,
+                    text: crate::app::text_safe::clean(typed),
+                    color,
+                    size,
+                    caret: true,
+                    caret_index: Some(typed.len()),
+                    ..Default::default()
+                });
+            }
             return;
         }
         if !focused {
@@ -704,6 +725,7 @@ fn page_items(sheet: &SettingsSheet, sections: &[Section]) -> Vec<Item> {
 
 fn item_height(sheet: &SettingsSheet, item: &Item, width: f32, config_saves: bool) -> f32 {
     match item {
+        Item::Card(title) if title.is_empty() => TITLE_H * 0.4,
         Item::Card(_) => TITLE_H,
         Item::Row(row) => row_layout(sheet, row, width, config_saves).height,
         Item::Action { help, .. } | Item::Link { help, .. } => plain_height(help, width),
@@ -1037,6 +1059,7 @@ pub(super) fn build_with(
         let body = !matches!(item, Item::Card(_) | Item::Note(_));
         if in_view || full {
             match item {
+                Item::Card(title) if title.is_empty() => {}
                 Item::Card(title) => {
                     out.text(
                         [cx0 + 2.0, y + 10.0, col_w, 18.0],
@@ -1512,6 +1535,20 @@ fn draw_row(
     let row_hover = out.hovered([x, y, w, h]) && base;
     let slots_top = y + layout.slots_y;
     let mut slot_x = x + layout.slots_x;
+    let slot_focus =
+        matches!(&out.focus, Target::Reset(k) | Target::CopyToml(k) if *k == first.key);
+    if (row_hover || slot_focus) && (any_changed || !first.file_only) {
+        // The buttons may overlap the end of the text column: they sit on the card's own fill.
+        let width =
+            if any_changed { RESET_W } else { 0.0 } + if first.file_only { 0.0 } else { COPY_W };
+        out.shape(
+            [slot_x - 4.0, slots_top - 1.0, width + 8.0, 24.0],
+            c.surface,
+            [0; 4],
+            6.0,
+            0.0,
+        );
+    }
     if any_changed {
         let dot = [x + 4.0, y + 11.0 + 5.0, 5.0, 5.0];
         out.shape(dot, c.accent, [0; 4], 2.5, 0.0);

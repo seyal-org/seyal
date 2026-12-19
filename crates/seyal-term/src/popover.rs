@@ -708,18 +708,25 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
         );
     }
     if empty {
+        let searched = !app.query.trim().is_empty();
         let (head, detail) = match app.overlay {
-            Overlay::Search => ("No matching panes", "Try a different word."),
+            Overlay::Search if searched => ("No matching panes", "Try a different word."),
+            Overlay::Search => ("No panes yet", "Open a terminal and it is listed here."),
             Overlay::Hints => (
                 "No visible URLs, paths or hashes",
                 "Hints appear for what is on screen.",
             ),
             _ => ("No key bindings", "Bindings you set show up here."),
         };
+        let tile = match app.overlay {
+            Overlay::Search => super::process_tile::TileKind::Process(None),
+            Overlay::Keymap => super::process_tile::TileKind::Action("command"),
+            _ => super::process_tile::TileKind::Notice,
+        };
         kit::empty_state(
             scene,
             panel.band(top, DROP_EMPTY),
-            super::process_tile::TileKind::Notice,
+            tile,
             head,
             detail,
             None,
@@ -728,26 +735,64 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
     }
     for (offset, item) in items.iter().skip(start).take(count).enumerate() {
         let rect = panel.band(top + offset as f32 * row, row);
-        let selected = offset == 0 && app.overlay != Overlay::Keymap;
-        let (title, hint, subtitle) = match app.overlay {
-            Overlay::Keymap => (
-                field(item, "action", "").to_owned(),
-                kit::format_chord(field(item, "chord", ""), cfg!(target_os = "macos")),
-                Some(if item["default"] == true {
-                    "default"
-                } else {
-                    "custom"
-                }),
-            ),
+        // The lens is on the first row shown: the list scrolls with the selection.
+        let state = if offset == 0 {
+            RowState::Selected
+        } else {
+            RowState::Normal
+        };
+        let tile_token = (app.overlay == Overlay::Search)
+            .then(|| app.panels.pane_tile(item["pane"].as_str().unwrap_or("")))
+            .flatten();
+        let (title, hint, subtitle, leading) = match app.overlay {
+            Overlay::Keymap => {
+                let named = field(item, "title", "");
+                let detail = field(item, "detail", "");
+                let custom = item["default"] != true;
+                (
+                    if named.is_empty() {
+                        field(item, "action", "").to_owned()
+                    } else {
+                        named.to_owned()
+                    },
+                    String::new(),
+                    match (detail.is_empty(), custom) {
+                        (true, false) => None,
+                        (true, true) => Some("custom".to_owned()),
+                        (false, false) => Some(detail.to_owned()),
+                        (false, true) => Some(format!("{detail} \u{b7} custom")),
+                    },
+                    kit::Leading::None,
+                )
+            }
             Overlay::Search => (
-                super::search_preview(item, false).trim_start().to_owned(),
+                // A pane with no title of its own is named for what runs in it.
+                Some(field(item, "title", "").trim())
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| tile_token.map(super::process_tile::program_name))
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| "Terminal".to_owned()),
                 String::new(),
-                None,
+                Some(
+                    [
+                        field(item, "tab_name", ""),
+                        field(item, "workspace_name", ""),
+                    ]
+                    .iter()
+                    .filter(|t| !t.is_empty())
+                    .copied()
+                    .collect::<Vec<_>>()
+                    .join(" \u{b7} "),
+                )
+                .filter(|t| !t.is_empty()),
+                kit::Leading::Tile(super::process_tile::TileKind::Process(tile_token)),
             ),
             _ => (
                 field(item, "text", "").to_owned(),
                 field(item, "kind", "hint").to_owned(),
                 None,
+                kit::Leading::None,
             ),
         };
         kit::menu_row(
@@ -755,14 +800,27 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
             rect,
             &RowSpec {
                 hint: Some(hint.as_str()).filter(|h| !h.is_empty()),
-                subtitle,
+                subtitle: subtitle.as_deref(),
+                leading,
                 ..RowSpec::new(&super::text_safe::clean(&title))
             },
-            if selected {
-                RowState::Selected
-            } else {
-                RowState::Normal
-            },
+            state,
+            colors.chrome,
+        );
+        if app.overlay == Overlay::Keymap {
+            keymap_caps(scene, rect, field(item, "chord", ""), state, colors);
+        }
+    }
+    if count > 0 {
+        // The thumb rides in the panel's margin, clear of the selected row's lens.
+        let [lx, ly, lw, lh] = panel.band(top, row * count as f32);
+        kit::scroll_affordance(
+            scene,
+            [lx, ly, lw + PAD, lh],
+            start,
+            count,
+            items.len(),
+            kit::surface_fill(colors.chrome),
             colors.chrome,
         );
     }
@@ -787,6 +845,37 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
             12.0,
             false,
         );
+    }
+}
+
+/// A binding's chord as one cap per step, right-aligned on the row so the keys line up in a
+/// column whatever the title is.
+fn keymap_caps(
+    scene: &mut UiScene,
+    rect: UiRect,
+    chord: &str,
+    state: super::kit::RowState,
+    colors: &Colors,
+) {
+    use super::kit::{CapSurface, RowState, format_chord, keycap, keycap_width};
+    let surface = if state == RowState::Selected {
+        CapSurface::OnPrimary
+    } else {
+        CapSurface::Plain
+    };
+    let mut right = rect[0] + rect[2] - 12.0;
+    for step in chord.split_whitespace().rev() {
+        let label = format_chord(step, cfg!(target_os = "macos"));
+        right -= keycap_width(&label);
+        keycap(
+            scene,
+            right,
+            rect[1] + rect[3] * 0.5,
+            &label,
+            surface,
+            colors.chrome,
+        );
+        right -= 4.0;
     }
 }
 

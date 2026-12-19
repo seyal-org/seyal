@@ -432,23 +432,28 @@ fn the_legacy_lists_show_their_rows_and_empty_states() {
     app.overlay = Overlay::Keymap;
     assert!(has(&drawn(&app, 900.0, 600.0), "No key bindings"));
     app.key_bindings = vec![
-        json!({"chord":"cmd+t","action":"tab.create","default":true}),
-        json!({"chord":"cmd+x","action":"pane.close","default":false}),
+        json!({"chord":"cmd+t","action":"tab.create","title":"New Tab","detail":"","default":true}),
+        json!({"chord":"cmd+x","action":"pane.close","title":"Close Pane","detail":"","default":false}),
     ];
     app.key_conflicts = vec![json!({"action":"pane.close","shadows_global":"quit"})];
     let texts = drawn(&app, 900.0, 600.0);
-    assert!(has(&texts, "tab.create") && has(&texts, "default"));
-    assert!(has(&texts, "pane.close") && has(&texts, "custom"));
+    // Each binding is named as the palette names it, never by its action id.
+    assert!(has(&texts, "New Tab") && !has(&texts, "tab.create"));
+    assert!(has(&texts, "Close Pane") && has(&texts, "custom"));
     assert!(has(&texts, "Conflict: pane.close shadows quit"));
 
     app.overlay = Overlay::Search;
+    // Nothing typed is not "no match": the overlay waits for panes to list.
+    assert!(!has(&drawn(&app, 900.0, 600.0), "No matching panes"));
+    app.query = "zzz".into();
     assert!(has(&drawn(&app, 900.0, 600.0), "No matching panes"));
+    app.query.clear();
     app.search_results = vec![
         json!({"kind":"pane","title":"build","pane":"p1","tab_name":"dev","workspace_name":"repo"}),
     ];
     let texts = drawn(&app, 900.0, 600.0);
     assert!(has(&texts, "Search Panes"));
-    assert!(has(&texts, "build · dev · repo"));
+    assert!(has(&texts, "build") && has(&texts, "dev \u{b7} repo"));
 
     app.overlay = Overlay::Hints;
     assert!(has(

@@ -200,10 +200,12 @@ impl Dialog {
             extra.push(format!("{} working now", self.working));
         }
         if self.waiting > 0 {
-            extra.push(format!(
-                "{} waiting for you (its request is denied)",
-                self.waiting
-            ));
+            let denied = if self.waiting == 1 {
+                "its request is denied"
+            } else {
+                "their requests are denied"
+            };
+            extra.push(format!("{} waiting for you ({denied})", self.waiting));
         }
         if !extra.is_empty() {
             first.push_str(&format!(", including {}", extra.join(" and ")));
@@ -292,8 +294,30 @@ pub(crate) fn running_count(running: &Value) -> usize {
 }
 
 /// The dialog for a `session.running` answer. `layout` is `layout.get`, to name where each item is;
+/// An agent kind as a person reads it: the generic "custom" kind is a custom agent.
+fn kind_label(kind: &str) -> String {
+    if kind == "custom" {
+        "custom agent".to_owned()
+    } else {
+        kind.to_owned()
+    }
+}
+
 /// `requests` is `attention.list`, to say what a waiting agent asked.
+#[cfg(test)]
 pub(crate) fn describe(verb: Verb, running: &Value, layout: &Value, requests: &Value) -> Dialog {
+    describe_with(verb, running, layout, requests, &|_| None)
+}
+
+/// `describe`, where `live_cwd` gives a pane's current folder when the client knows it better than
+/// the layout does.
+pub(crate) fn describe_with(
+    verb: Verb,
+    running: &Value,
+    layout: &Value,
+    requests: &Value,
+    live_cwd: &dyn Fn(&str) -> Option<String>,
+) -> Dialog {
     let model = &layout["model"];
     let empty = vec![];
     let workspaces = model["workspaces"].as_array().unwrap_or(&empty);
@@ -314,11 +338,17 @@ pub(crate) fn describe(verb: Verb, running: &Value, layout: &Value, requests: &V
         }
     };
     let folder = |pane: &Value| {
-        panes
-            .iter()
-            .find(|p| p["id"] == *pane)
-            .and_then(|p| p["cwd"].as_str())
-            .map(super::display_cwd)
+        let id = pane.as_str().unwrap_or("");
+        live_cwd(id)
+            .or_else(|| {
+                panes
+                    .iter()
+                    .find(|p| p["id"] == *pane)
+                    .and_then(|p| p["cwd"].as_str())
+                    .map(str::to_owned)
+            })
+            .filter(|cwd| !cwd.is_empty())
+            .map(|cwd| super::display_cwd(&cwd))
             .unwrap_or_default()
     };
     let asked = |agent: &Value| {
@@ -357,7 +387,7 @@ pub(crate) fn describe(verb: Verb, running: &Value, layout: &Value, requests: &V
                 rank,
                 Row {
                     label: item["agent"].as_str().unwrap_or("agent").to_owned(),
-                    kind: item["name"].as_str().map(str::to_owned),
+                    kind: item["name"].as_str().map(kind_label),
                     agent: true,
                     state: Some((text.to_owned(), tone)),
                     place: place(workspace, tab),
@@ -734,5 +764,20 @@ mod tests {
             narrow.keep_lines.len() > 1,
             "the note wraps in a narrow window"
         );
+    }
+
+    #[test]
+    fn several_waiting_agents_read_in_the_plural_and_a_custom_kind_in_words() {
+        let running = json!({"items":[
+            {"kind":"agent","agent":"a","name":"custom","state":"blocked","pane":"p1","tab":"t1","workspace":"w1"},
+            {"kind":"agent","agent":"b","name":"custom","state":"blocked","pane":"p9","tab":"t1","workspace":"w1"}]});
+        let d = describe_with(Verb::Quit, &running, &layout(), &json!([]), &|pane| {
+            (pane == "p9").then(|| "/live/dir".to_owned())
+        });
+        assert!(d.stop_lines()[0].contains("2 waiting for you (their requests are denied)"));
+        assert_eq!(d.rows[0].kind.as_deref(), Some("custom agent"));
+        // The layout's folder is the fallback; the live one wins where the client has it.
+        assert_eq!(d.rows[0].folder, "/work/api");
+        assert_eq!(d.rows[1].folder, "/live/dir");
     }
 }

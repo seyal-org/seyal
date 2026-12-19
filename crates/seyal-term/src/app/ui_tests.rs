@@ -31,12 +31,12 @@ fn click_selection_supports_word_line_and_shift_extend() {
 }
 
 #[test]
-fn search_preview_keeps_pane_identity_and_filters_non_panes() {
+fn pane_search_keeps_only_panes() {
     let results = pane_search_results(
         json!({"results":[{"kind":"pane","title":"build","pane":"p1","tab_name":"dev","workspace_name":"repo"},{"kind":"agent","agent":"builder"}]}),
     );
     assert_eq!(results.len(), 1);
-    assert_eq!(search_preview(&results[0], true), "> build · dev · repo");
+    assert_eq!(results[0]["title"], "build");
 }
 
 #[test]

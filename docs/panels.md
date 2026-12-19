@@ -63,9 +63,9 @@ window side; both have tests).
   height you dragged is kept as set (`ui.agents_height`; the default, 224, follows the content). On the
   rail the agents and then the processes are small tiles below the tabs, with a "+N" tile for what does
   not fit.
-- **Modes.** The sidebar is full, compact (the rail, `ui.sidebar = collapsed`) or hidden. Cmd+\ switches
-  full and compact (`panel.toggle {panel: compact}`); Cmd+Option+\ shows or hides it. The sidebar's
-  context menu has Collapse to Rail or Expand Sidebar. Settings calls the stored value `collapsed` Compact.
+- **Modes.** The sidebar is full, the rail (`ui.sidebar = collapsed`) or hidden. Cmd+\ switches
+  full and rail (`panel.toggle {panel: compact}`); Cmd+Option+\ shows or hides it. The sidebar's
+  context menu has Collapse to Rail or Expand Sidebar. Settings and the menus call the stored value `collapsed` Rail.
 - **Rename in place.** Double-click a tab, pane or workspace name to edit it where it is: Enter keeps the
   name, Escape cancels, a click elsewhere keeps it. The dialog stays for names that are not on screen
   (the rail). The Rename item of the context menu and the palette actions use the same field.
@@ -114,7 +114,7 @@ window side; both have tests).
   agent or its repository has changes.
 - **Narrow windows** never ignore a request. The terminal card keeps at least 320 pt after the gaps and margins around it. When both panels do not
   fit, they shrink toward their minimums first (the sidebar to 150 pt, the right panel to 240 pt); then the
-  full sidebar becomes the compact rail, with its agent and process tiles, when the rail, the right panel at its
+  full sidebar becomes the rail, with its agent and process tiles, when the rail, the right panel at its
   minimum and the terminal all fit; otherwise the panel you asked for last keeps its room and the other one
   steps aside (its setting is kept, and it returns when there is room or the other closes). Only the layout
   adapts; `ui.sidebar`, `ui.sidebar_width` and `ui.right_panel` are never rewritten.
