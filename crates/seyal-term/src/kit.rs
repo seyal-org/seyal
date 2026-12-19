@@ -623,22 +623,20 @@ pub(super) fn filter_field(
         tokens::text_tertiary(colors.dark),
     );
     let empty = query.is_empty() && preedit.is_empty();
-    scene.text(UiText {
+    let field = UiText {
         rect: [x + 36.0, y, (w - 48.0).max(0.0), h],
-        text: if empty {
-            placeholder.to_owned()
-        } else {
-            format!("{query}{preedit}")
-        },
-        color: if empty {
-            tokens::text_tertiary(colors.dark)
-        } else {
-            colors.text
-        },
+        text: format!("{query}{preedit}"),
+        color: colors.text,
         size: 13.5,
         caret: true,
         ..UiText::default()
-    });
+    };
+    if empty {
+        // The caret waits at the start; the placeholder sits after it, dimmed.
+        scene.caret_and_hint(field, placeholder, tokens::text_tertiary(colors.dark));
+    } else {
+        scene.text(field);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

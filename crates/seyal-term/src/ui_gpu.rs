@@ -109,6 +109,10 @@ pub(crate) enum Motion {
     Pulse,
 }
 
+/// How far a caret at the start of a text pushes what follows it, in points: the caret's width
+/// plus its gap (see `Raster::text`).
+pub(crate) const CARET_ADVANCE: f32 = 3.0;
+
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct UiText {
     pub rect: UiRect,
@@ -388,6 +392,32 @@ impl UiScene {
 
     pub(crate) fn text(&mut self, text: UiText) {
         self.push(Primitive::Text(text));
+    }
+
+    /// An empty text field's content: the caret at the start of `text.rect` (when `text.caret`)
+    /// and `hint` after it in `hint_color`, so the hint never reads as typed text. The hint is
+    /// drawn without a caret; every other property comes from `text`.
+    pub(crate) fn caret_and_hint(&mut self, text: UiText, hint: &str, hint_color: UiColor) {
+        let shift = CARET_ADVANCE.min(text.rect[2]);
+        if text.caret {
+            self.text(UiText {
+                text: String::new(),
+                ..text.clone()
+            });
+        }
+        self.text(UiText {
+            rect: [
+                text.rect[0] + shift,
+                text.rect[1],
+                text.rect[2] - shift,
+                text.rect[3],
+            ],
+            text: hint.to_owned(),
+            color: hint_color,
+            caret: false,
+            caret_index: None,
+            ..text
+        });
     }
 
     pub(crate) fn set_layer(&mut self, layer: UiLayer) {
@@ -1188,7 +1218,7 @@ impl UiRenderer {
 }
 
 const SHADER: &str = r#"
-struct View { size: vec4<f32>, timeline: vec4<f32>, popover: vec4<f32> };
+struct View { size: vec4<f32>, timeline: vec4<f32>, popover: vec4<f32>, backdrop: vec4<f32> };
 @group(0) @binding(0) var<uniform> view: View;
 @group(1) @binding(0) var coverage_atlas: texture_2d<f32>;
 @group(1) @binding(1) var color_atlas: texture_2d<f32>;
@@ -1221,6 +1251,7 @@ struct Out {
     @location(9) @interpolate(flat) fill_end: vec4<f32>,
     @location(10) @interpolate(flat) highlight: vec4<f32>,
     @location(11) @interpolate(flat) highlight_width: f32,
+    @location(12) @interpolate(flat) layer: u32,
 };
 
 @vertex fn vs_main(i: In, @builtin(vertex_index) index: u32) -> Out {
@@ -1262,6 +1293,7 @@ struct Out {
     o.highlight = i.highlight;
     o.highlight_width = i.style.w;
     o.kind = i.kind;
+    o.layer = i.layer;
     o.clock = view.timeline.w;
     // Static content entering with the tab swap fades in with the swap progress (see the cell
     // shader's `swap_fade`); every other frame it is opaque.
@@ -1269,6 +1301,27 @@ struct Out {
     let swap_fade = select(1.0, clamp(view.timeline.x, 0.0, 1.0), view.size.z > 0.5 && moving);
     o.opacity = select(swap_fade, overlay_opacity, i.layer != 0u);
     return o;
+}
+
+fn encode_srgb(c: f32) -> f32 {
+    return select(1.055 * pow(c, 1.0 / 2.4) - 0.055, c * 12.92, c <= 0.0031308);
+}
+
+fn decode_srgb(c: f32) -> f32 {
+    return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045);
+}
+
+// The alpha that makes a linear-light blend of `rgb` over a surface of luminance `back` land
+// where a blend of the encoded values would (what the design mockup, composited in sRGB, shows).
+// Opaque and clear fills are unchanged.
+fn srgb_alpha(rgb: vec3<f32>, a: f32, back: f32) -> f32 {
+    let src = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+    let gap = src - back;
+    if a >= 0.999 || a <= 0.0 || abs(gap) < 0.002 {
+        return a;
+    }
+    let want = decode_srgb(mix(encode_srgb(back), encode_srgb(src), a));
+    return clamp((want - back) / gap, 0.0, 1.0);
 }
 
 fn rounded_distance(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32 {
@@ -1341,14 +1394,15 @@ fn rounded_distance(p: vec2<f32>, half_size: vec2<f32>, radii: vec4<f32>) -> f32
         let fringe = max(0.001, max(pixel_step.x, pixel_step.y));
         let coverage = clamp(0.5 - d / fringe, 0.0, 1.0);
         let border_weight = coverage - clamp(0.5 - (d + i.style.x) / fringe, 0.0, 1.0);
-        let border_alpha = i.border.a * border_weight;
+        let back = select(view.backdrop.x, view.backdrop.y, i.layer != 0u);
+        let border_alpha = srgb_alpha(i.border.rgb, i.border.a, back) * border_weight;
         let t = clamp(i.local.y / (i.half_size.y * 2.0) + 0.5, 0.0, 1.0);
         let fill = mix(i.fill, i.fill_end, t);
-        let fill_alpha = fill.a * (coverage - border_alpha);
+        let fill_alpha = srgb_alpha(fill.rgb, fill.a, back) * (coverage - border_alpha);
         // The inner top light: a band one highlight-width inside the edge, fading down the sides.
         let band = clamp(0.5 - (d + i.highlight_width) / fringe, 0.0, 1.0);
         let top = smoothstep(0.0, i.half_size.y, -i.local.y);
-        let light = i.highlight.a * (coverage - band) * top;
+        let light = srgb_alpha(i.highlight.rgb, i.highlight.a, back) * (coverage - band) * top;
         var shadow_alpha = 0.0;
         if i.style.y > 0.0 && d > 0.0 {
             let distance = d / i.style.y;
@@ -1641,5 +1695,117 @@ mod shape_cache {
             cache.entry(k.clone(), || shape(&mut fonts, &k));
             assert!(cache.entries.len() <= ShapeCache::CAPACITY);
         }
+    }
+}
+
+#[cfg(test)]
+mod srgb_alpha_tests {
+    use super::*;
+
+    fn encode(c: f32) -> f32 {
+        if c <= 0.003_130_8 {
+            c * 12.92
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        }
+    }
+
+    /// The Rust twin of the shader's `srgb_alpha` (all values are linear luminance).
+    fn srgb_alpha(src: f32, alpha: f32, back: f32) -> f32 {
+        let gap = src - back;
+        if alpha >= 0.999 || alpha <= 0.0 || gap.abs() < 0.002 {
+            return alpha;
+        }
+        let want = srgb_to_linear_f(encode(back) + alpha * (encode(src) - encode(back)));
+        ((want - back) / gap).clamp(0.0, 1.0)
+    }
+
+    fn srgb_to_linear_f(v: f32) -> f32 {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    /// The channel value a linear-light blend with `alpha` of `src` over `back` encodes to.
+    fn linear_blend_byte(src: u8, alpha: f32, back: u8) -> f32 {
+        let (s, b) = (srgb_to_linear(src), srgb_to_linear(back));
+        encode(b + alpha * (s - b)) * 255.0
+    }
+
+    #[test]
+    fn a_white_wash_over_a_dark_popover_lands_where_an_srgb_blend_does() {
+        // The mockup composites white at 7% over (38, 39, 44) in sRGB: 38 + 0.07 * 217 = 53.
+        let back = srgb_to_linear(38);
+        let alpha = srgb_alpha(1.0, 0.07, back);
+        assert!(alpha < 0.07 / 2.0, "the linear alpha must be much lower: {alpha}");
+        let got = linear_blend_byte(255, alpha, 38);
+        assert!((got - 53.2).abs() < 1.0, "{got}");
+    }
+
+    #[test]
+    fn a_black_wash_over_a_light_surface_darkens_like_an_srgb_blend() {
+        let back = srgb_to_linear(241);
+        let alpha = srgb_alpha(0.0, 0.055, back);
+        let want = 241.0 * (1.0 - 0.055);
+        let got = linear_blend_byte(0, alpha, 241);
+        assert!(alpha > 0.055, "{alpha}");
+        assert!((got - want).abs() < 1.0, "{got} vs {want}");
+    }
+
+    #[test]
+    fn opaque_clear_and_same_luminance_fills_are_left_alone() {
+        assert_eq!(srgb_alpha(1.0, 1.0, 0.02), 1.0);
+        assert_eq!(srgb_alpha(1.0, 0.0, 0.02), 0.0);
+        assert_eq!(srgb_alpha(0.5, 0.3, 0.5), 0.3);
+    }
+
+    #[test]
+    fn the_shader_carries_the_same_correction() {
+        assert!(SHADER.contains("fn srgb_alpha("));
+        assert!(SHADER.contains("srgb_alpha(fill.rgb, fill.a, back)"));
+    }
+}
+
+#[cfg(test)]
+mod caret_hint_tests {
+    use super::*;
+
+    #[test]
+    fn the_caret_leads_an_empty_fields_hint() {
+        let mut scene = UiScene::default();
+        let text = UiText {
+            rect: [10.0, 4.0, 200.0, 30.0],
+            color: [255; 4],
+            size: 13.0,
+            caret: true,
+            ..UiText::default()
+        };
+        scene.caret_and_hint(text, "A name", [90, 90, 90, 255]);
+        let texts = scene.texts();
+        assert_eq!(texts.len(), 2);
+        let (caret, hint) = (texts[0], texts[1]);
+        assert!(caret.caret && caret.text.is_empty());
+        assert_eq!(caret.rect[0], 10.0, "the caret is at the start of the field");
+        assert!(!hint.caret && hint.text == "A name");
+        assert_eq!(hint.color, [90, 90, 90, 255]);
+        assert!(hint.rect[0] >= caret.rect[0] + CARET_ADVANCE);
+        assert_eq!(hint.rect[0] + hint.rect[2], caret.rect[0] + caret.rect[2]);
+    }
+
+    #[test]
+    fn an_unfocused_field_shows_the_hint_without_a_caret() {
+        let mut scene = UiScene::default();
+        let text = UiText {
+            rect: [0.0, 0.0, 100.0, 20.0],
+            color: [255; 4],
+            size: 13.0,
+            ..UiText::default()
+        };
+        scene.caret_and_hint(text, "hint", [1, 2, 3, 255]);
+        let texts = scene.texts();
+        assert_eq!(texts.len(), 1);
+        assert!(!texts[0].caret);
     }
 }

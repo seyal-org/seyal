@@ -71,6 +71,20 @@ struct ViewUniform {
     /// The popover surface's scale origin in device pixels (`.xy`), the unclamped spring progress
     /// of an opening one (`.z`) and 1 in `.w` for a dialog or the palette.
     popover: [f32; 4],
+    /// Linear luminance of what translucent UI fills usually sit on: the window (`.x`) and a
+    /// floating surface (`.y`). The UI shader uses it to composite fills as if blended in sRGB.
+    backdrop: [f32; 4],
+}
+
+/// The window and floating-surface luminances (linear light) behind translucent UI fills, from
+/// the terminal background that tells the finish apart.
+fn ui_backdrop(background: Rgb) -> [f32; 4] {
+    let luma = |[r, g, b, _]: UiColor| {
+        0.2126 * srgb_to_linear(r) + 0.7152 * srgb_to_linear(g) + 0.0722 * srgb_to_linear(b)
+    };
+    let dark = super::tokens::is_dark([background.0, background.1, background.2, 255]);
+    let window = luma([background.0, background.1, background.2, 255]);
+    [window, luma(super::tokens::popover_fill(dark)), 0.0, 0.0]
 }
 
 pub(crate) struct GpuPainter {
@@ -238,6 +252,7 @@ impl GpuPainter {
                 size: [1.0, 1.0, 0.0, 0.0],
                 timeline: [1.0, 1.0, 1.0, 0.0],
                 popover: [0.0; 4],
+                backdrop: [0.0; 4],
             }),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
@@ -544,6 +559,7 @@ impl GpuPainter {
                 size: [self.viewport.0, self.viewport.1, 0.0, 0.0],
                 timeline: [1.0, 1.0, 1.0, 0.0],
                 popover: [0.0; 4],
+                backdrop: [0.0; 4],
             }),
         );
         self.resize_storage(rows);
@@ -915,6 +931,7 @@ impl GpuPainter {
                     animation.popover_raw,
                     if animation.popover_drop { 1.0 } else { 0.0 },
                 ],
+                backdrop: ui_backdrop(screen.background),
             }),
         );
         if !self.ui.prepare(

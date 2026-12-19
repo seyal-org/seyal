@@ -268,26 +268,19 @@ fn input_box(
     } else {
         field.text.clone()
     };
-    // An empty box says what to type; the caret still sits at its start.
-    let hint = value
-        .is_empty()
-        .then_some(field.placeholder.as_deref())
-        .flatten();
-    paint_text(
-        scene,
-        UiText {
-            rect: inner,
-            text: hint.map_or(value, str::to_owned),
-            color: if hint.is_some() {
-                colors.muted
-            } else {
-                colors.primary
-            },
-            size: 14.0,
-            caret: focused,
-            ..Default::default()
-        },
-    );
+    // An empty box says what to type: the caret sits at its start with the hint after it.
+    let text = UiText {
+        rect: inner,
+        text: value.clone(),
+        color: colors.primary,
+        size: 14.0,
+        caret: focused,
+        ..Default::default()
+    };
+    match field.placeholder.as_deref().filter(|_| value.is_empty()) {
+        Some(hint) => scene.caret_and_hint(text, hint, colors.muted),
+        None => paint_text(scene, text),
+    }
 }
 
 fn small_button(scene: &mut UiScene, rect: UiRect, label: &str, focused: bool, colors: &Colors) {

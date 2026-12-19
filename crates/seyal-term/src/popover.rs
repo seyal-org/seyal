@@ -248,27 +248,19 @@ fn input(
     shape(scene, rect, colors.inset, colors.border, 8.0, 0.0);
     let label = inset(rect, GUTTER, 0.0);
     let value = format!("{query}{preedit}");
+    let field = UiText {
+        rect: label,
+        text: value.clone(),
+        color: colors.primary,
+        size: 14.0,
+        caret: true,
+        ..Default::default()
+    };
     if value.is_empty() {
-        text(
-            scene,
-            column(label, 5.0, label[2]),
-            placeholder,
-            colors.muted,
-            14.0,
-            false,
-        );
+        scene.caret_and_hint(field, placeholder, colors.muted);
+    } else {
+        paint_text(scene, field);
     }
-    paint_text(
-        scene,
-        UiText {
-            rect: label,
-            text: value,
-            color: colors.primary,
-            size: 14.0,
-            caret: true,
-            ..Default::default()
-        },
-    );
 }
 
 fn row_capacity(height: f32, fixed_height: f32, max_rows: usize) -> usize {
