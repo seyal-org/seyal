@@ -142,7 +142,7 @@ fn tool_tip(app: &App, tool: &Tool) -> Option<(&'static str, Option<String>)> {
         Tool::Sidebar => (
             "Sidebar",
             join(vec![
-                with("compact", Command::CompactSidebar),
+                with("rail", Command::CompactSidebar),
                 with("hide", Command::ToggleSidebar),
             ]),
         ),

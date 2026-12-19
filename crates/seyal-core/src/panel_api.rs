@@ -31,7 +31,7 @@ pub(crate) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "panel.toggle",
-        description: "Show or hide a panel of the window: the pane sidebar, the right panel, or its changes, files or activity view (on omitted flips it). `compact` switches the sidebar between its full form and the compact rail",
+        description: "Show or hide a panel of the window: the pane sidebar, the right panel, or its changes, files or activity view (on omitted flips it). `compact` switches the sidebar between its full form and the rail",
         scope: "control",
         params: "{panel:sidebar|compact|right|changes|files|activity, on?}",
     },

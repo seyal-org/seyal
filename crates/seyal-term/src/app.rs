@@ -118,6 +118,8 @@ mod notices;
 #[cfg(feature = "embedded")]
 #[path = "notify.rs"]
 mod notify;
+#[path = "app/overlay_rows.rs"]
+mod overlay_rows;
 #[path = "app/overlays.rs"]
 mod overlays;
 #[path = "palette.rs"]

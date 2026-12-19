@@ -52,11 +52,11 @@ fn settings_rows_carry_presentation_for_any_client() {
     assert_eq!(signals["presentation"]["options"][1]["label"], "Quiet");
     assert_eq!(signals["presentation"]["section"], "interface");
     assert_eq!(signals["presentation"]["card"], "Pane header");
-    // The stored name of the rail is `collapsed`; people read Compact.
+    // The stored name of the rail is `collapsed`; people read Rail.
     let sidebar = get("ui.sidebar");
     let options = sidebar["presentation"]["options"].as_array().unwrap();
     let pair = |i: usize| (options[i]["value"].clone(), options[i]["label"].clone());
-    assert_eq!(pair(1), (json!("collapsed"), json!("Compact")));
+    assert_eq!(pair(1), (json!("collapsed"), json!("Rail")));
     let snaps = get("timeline.snapshots");
     assert_eq!(snaps["presentation"]["label"], "Screen history");
     assert_eq!(snaps["presentation"]["consent"], true);

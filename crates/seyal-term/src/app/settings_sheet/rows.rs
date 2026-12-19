@@ -29,14 +29,19 @@ const TILE_W: f32 = 118.0;
 const TILE_GAP: f32 = 16.0;
 const TILE_H: f32 = 84.0;
 const CHIP_H: f32 = 26.0;
-const SLIDER_W: f32 = 130.0;
-const VALUE_W: f32 = 70.0;
+const SLIDER_W: f32 = 96.0;
+const VALUE_W: f32 = 80.0;
+/// The one control column of a row: the controls beside a row's text are right-aligned in it, so
+/// every such row has the same text column (the card width less this column and the gap).
+pub(super) const CTL_COL: f32 = 176.0;
 /// The narrowest a row's text column may get before its control moves under the text.
 const MIN_TEXT_W: f32 = 140.0;
 /// Gap between a row's text column and its control.
 const TEXT_GAP: f32 = 12.0;
+/// The width of a config-file-only row's copy button.
+const COPY_TOML_W: f32 = 92.0;
 /// A description beside its control wraps to this many lines; stacked full width, to two.
-const HELP_LINES_BESIDE: usize = 3;
+const HELP_LINES_BESIDE: usize = 4;
 const HELP_LINES_STACKED: usize = 2;
 
 /// Where one row puts its pieces, relative to the row's top left corner.
@@ -87,7 +92,7 @@ fn control_size(
     width: f32,
 ) -> (f32, f32, bool) {
     if s.file_only {
-        return (300.0, CTL_H, false);
+        return (CTL_COL, CTL_H, false);
     }
     match s.ctl {
         Ctl::Toggle => (38.0, 22.0, false),
@@ -98,7 +103,7 @@ fn control_size(
                 .map(|(_, l)| tw(l, 12.0) + SEGMENT_PAD)
                 .sum::<f32>()
                 + 4.0;
-            (w, CTL_H, w > 300.0)
+            (w, CTL_H, w > CTL_COL)
         }
         Ctl::Tiles => {
             let per = (((width + TILE_GAP) / (TILE_W + TILE_GAP)) as usize).max(1);
@@ -111,26 +116,27 @@ fn control_size(
                 .map(|(_, l)| tw(l, 12.0))
                 .fold(tw(&s.display_value(), 12.0), f32::max)
                 + 44.0)
-                .clamp(120.0, 260.0),
+                .clamp(120.0, CTL_COL),
             CTL_H,
             false,
         ),
         Ctl::Font => (
-            (tw(&sheet.font_label_for(&s.key), 12.0) + 48.0).clamp(160.0, 260.0),
+            (tw(&sheet.font_label_for(&s.key), 12.0) + 48.0).clamp(140.0, CTL_COL),
             CTL_H,
             false,
         ),
         Ctl::Slider => (SLIDER_W + VALUE_W, CTL_H, false),
         Ctl::Swatch if s.key == "ui.workspace_colors" => (4.0 * 36.0, 32.0, false),
         Ctl::Swatch if in_group => (28.0 + 8.0 + tw(&s.label, 13.0) + 14.0, 32.0, false),
-        Ctl::Swatch | Ctl::ColorWell => (180.0, CTL_H, false),
+        Ctl::Swatch | Ctl::ColorWell => (CTL_COL, CTL_H, false),
         Ctl::Chips => {
             let lines = chip_lines(&s.list(), width).len().max(1);
             (width, lines as f32 * (CHIP_H + 8.0), true)
         }
         Ctl::Record => (150.0, CTL_H, false),
+        // A file picker needs a name and a button side by side: wider than the column, so under the text.
         Ctl::File => (250.0, CTL_H, false),
-        Ctl::Text | Ctl::ReadOnly => (200.0, CTL_H, false),
+        Ctl::Text | Ctl::ReadOnly => (CTL_COL, CTL_H, false),
     }
 }
 
@@ -173,8 +179,9 @@ pub(super) fn row_layout(
     let has_copy = !ms[0].file_only;
     let changed = ms.iter().any(|s| s.changed && s.ctl != Ctl::ReadOnly);
     let slots = if has_copy { COPY_W } else { 0.0 } + if changed { RESET_W } else { 0.0 };
-    // Beside the text only while the text keeps a readable column; else the control goes under it.
-    let beside_w = inner - slots - (cw - 10.0) - TEXT_GAP;
+    // Beside the text, every row has the same text column: the card width less the control
+    // column. Reset and copy show over its right end while the row is hovered.
+    let beside_w = inner - CTL_COL - TEXT_GAP;
     // Beside the control only while the text keeps a readable column and its description fits
     // there; else the control goes under the text, where the description has the full width.
     let lay_text = |inline: bool| {
@@ -189,7 +196,7 @@ pub(super) fn row_layout(
         (text_w, title, help)
     };
     let cut = |help: &[String]| help.last().is_some_and(|l| l.ends_with('…'));
-    let mut inline = !stacked && beside_w >= MIN_TEXT_W;
+    let mut inline = !stacked && beside_w >= MIN_TEXT_W && cw - 10.0 <= CTL_COL;
     let (mut text_w, mut title, mut help) = lay_text(inline);
     if inline && cut(&help) {
         inline = false;
@@ -303,12 +310,13 @@ pub(super) fn draw_control(
     if s.file_only {
         // A long value (a word list) shows its start, cut to the box with an ellipsis.
         let shown = s.display(&s.value);
-        let shown = wrap(&shown, 12.5, r[2] - 126.0, 1)
+        let room = r[2] - COPY_TOML_W - 10.0;
+        let shown = wrap(&shown, 12.5, room, 1)
             .into_iter()
             .next()
             .unwrap_or_default();
         out.text_aligned(
-            [r[0], r[1], r[2] - 126.0, r[3]],
+            [r[0], r[1], room, r[3]],
             &shown,
             readable(c.muted, c.surface, c.text),
             12.5,
@@ -317,7 +325,7 @@ pub(super) fn draw_control(
         );
         grey_button(
             out,
-            [r[0] + r[2] - 116.0, r[1], 116.0, r[3]],
+            [r[0] + r[2] - COPY_TOML_W, r[1], COPY_TOML_W, r[3]],
             "Copy TOML",
             Target::CopyToml(s.key.clone()),
             &format!("Copy {} as a line for the config file", s.label),
@@ -391,6 +399,10 @@ pub(super) fn draw_control(
             } else {
                 s.display_value()
             };
+            let shown = wrap(&shown, 12.0, r[2] - 34.0, 1)
+                .into_iter()
+                .next()
+                .unwrap_or_default();
             out.shape(r, pill, [0; 4], 7.0, 0.0);
             out.text(
                 [r[0] + 10.0, r[1], r[2] - 32.0, r[3]],
@@ -664,12 +676,12 @@ fn draw_slider(out: &mut Out, sheet: &SettingsSheet, s: &Setting, r: UiRect, act
         ..UiShape::default()
     });
     out.text_aligned(
-        [r[0] + r[2] - value_w + 8.0, r[1], value_w - 8.0, r[3]],
+        [r[0] + r[2] - value_w, r[1], value_w, r[3]],
         &s.display(&json!(shown_value)),
         readable(c.muted, c.surface, c.text),
         12.0,
         false,
-        0,
+        2,
     );
     out.hit(
         track,

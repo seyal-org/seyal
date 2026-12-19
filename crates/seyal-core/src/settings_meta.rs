@@ -274,10 +274,10 @@ const SIDEBAR_MODE: &[(&str, &str)] = &[
     ("tabs", "Tabs only"),
     ("panes", "Tabs and panes"),
 ];
-/// `collapsed` is the stored name of the compact rail; configuration files keep working.
+/// `collapsed` is the stored name of the rail; configuration files keep working.
 const SIDEBAR_STATE: &[(&str, &str)] = &[
     ("hidden", "Hidden"),
-    ("collapsed", "Compact"),
+    ("collapsed", "Rail"),
     ("expanded", "Full"),
 ];
 /// Points one stored sidebar width step takes (the sidebar width is stored in cells of this size;
@@ -303,8 +303,8 @@ const META: &[Meta] = &[
     m("update.auto_check", "general", "Updates", "Check for updates", "Once a day, ask the release address if a newer Seyal exists. Nothing else is sent.").x("Once a day Seyal contacts the release address to ask whether a newer version exists. It sends nothing else. Turn it off to stop."),
     m("update.last_check_status", "general", "Updates", "Last update check", "Date of the latest automatic update check. A record, not a preference.").c(Control::ReadOnly),
     // interface: Sidebar
-    m("ui.tabs", "interface", "Tabs", "Tab placement", "Sidebar list, compact rail, or tabs in the title bar.").o(TAB_PLACEMENT).c(Control::Segmented).place(PLACEMENT),
-    m("ui.sidebar", "interface", "Tabs", "Sidebar", "Hidden, a compact rail, or full rows.").o(SIDEBAR_STATE).hidden(),
+    m("ui.tabs", "interface", "Tabs", "Tab placement", "Sidebar list, rail, or tabs in the title bar.").o(TAB_PLACEMENT).c(Control::Segmented).place(PLACEMENT),
+    m("ui.sidebar", "interface", "Tabs", "Sidebar", "Hidden, a rail, or full rows.").o(SIDEBAR_STATE).hidden(),
     m("ui.shortcut_hints", "interface", "Tabs", "Shortcut hints", "Hold the command key to show each shortcut on its tab, workspace or button."),
     m("ui.shortcut_hints_delay_ms", "interface", "Tabs", "Hint delay", "How long to hold the command key before the hints show.").u("ms"),
     m("ui.tab_hover_delay_ms", "interface", "Tabs", "Tab preview delay", "How long to rest on a tab before a card lists its panes.").u("ms"),
@@ -404,7 +404,7 @@ const META: &[Meta] = &[
     m("integrations.auto_register", "agents", "Tool server", "Register with agent tools", "On start, register Seyal's tool server with the agent tools you have installed."),
     m("integrations.auto_register_status", "agents", "Tool server", "Last tool registration", "What the latest automatic registration reported. A record, not a preference.").c(Control::ReadOnly),
     // agents: Agent state and hooks
-    m("agent.report_ttl_secs", "agents", "Agent state and hooks", "How long an agent's own report counts", "How long what an agent reports about itself outranks what Seyal sees. Typical: 120 seconds.").u("s"),
+    m("agent.report_ttl_secs", "agents", "Agent state and hooks", "How long an agent's own report counts", "How long what an agent reports about itself outranks what Seyal sees. Typical: 2 minutes.").u("s"),
     m("agent.wait_max_secs", "agents", "Agent state and hooks", "Longest an approval keeps an agent waiting", "After this long with no answer, an agent stops showing as waiting. Typical: 15 minutes.").u("s"),
     m("agent.hook_post_tool", "agents", "Agent state and hooks", "Clear answered approvals sooner", "Clears answered approvals at once. Costs one extra process per tool call."),
     m("agents.detect_interval_ms", "agents", "Agent state and hooks", "How often to look for agents", "How often Seyal checks for newly started agents. 0 turns automatic detection off. Typical: 1000 ms.").u("ms"),
@@ -440,7 +440,7 @@ const META: &[Meta] = &[
     m("timeline.pane_bytes", "advanced", "Timeline limits", "History memory per pane", "The most memory one pane's history may use. The oldest saved screens go first. Typical: 4 MB.").c(Control::Select).o(BYTES_PANE),
     m("timeline.total_bytes", "advanced", "Timeline limits", "History memory, all panes", "The most memory all saved history may use. The oldest goes first. Typical: 32 MB.").c(Control::Select).o(BYTES_TOTAL),
     // advanced: Remote and jobs
-    m("remote.stale_secs", "advanced", "Remote and jobs", "Mark a remote host stale after", "A remote host not heard from for this long is shown as stale. Typical: 60 seconds.").u("s"),
+    m("remote.stale_secs", "advanced", "Remote and jobs", "Mark a remote host stale after", "A remote host not heard from for this long is shown as stale. Typical: 1 minute.").u("s"),
     m("jobs.retention_secs", "advanced", "Remote and jobs", "Keep finished jobs for", "How long a finished job and its log are kept. A job can set its own time. Typical: 1 hour.").u("s"),
     // advanced: Configuration file only
     m("update.release_source", "advanced", "Configuration file only", "Update address", "The https address Seyal checks for newer releases. Empty uses the project's GitHub releases.").f(),

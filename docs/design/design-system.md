@@ -128,7 +128,7 @@ Each component lists its states: default, hover, selected, keyboard focus, disab
 | `slow` | 450 ms | ease-out | toast progress, first-run reveals |
 | `swap` | 260 ms | ease-out | incoming cards after a tab or workspace switch (rise 5 pt plus fade) |
 
-The sidebar selection lens glides between rows (`mid`, spring), and the sidebar and right panel widths ease over `mid` while the panes beside them snap to the final layout (the panels are drawn at the eased width). Also built: selection lenses for title-bar tabs, segments and menu, palette and dropdown rows glide (`mid` spring; the menu lens 150 ms); popovers scale from 95% about their top-left while they fade; the undo toast slides 14 pt in over 500 ms and 8 pt out over 200 ms on Dismiss; the workspace chevron turns over as the dropdown opens; a workspace switch slides the old tabs out and the new ones in over `swap` (260 ms); side panels cut their content to the easing width and fade with it; a new pane grows from 97% and fades in over 420 ms (`born`); the sidebar content fades in over `fast` when it changes between the list and the rail; a needs-you ring pulses three times, never continuously. Not built: hover-revealed header controls, press scale, `tin`, `tipin`, inbox slide-out, the exit scale of `popout`.
+The sidebar selection lens glides between rows (`mid`, spring), and the sidebar and right panel widths ease over `mid` while the panes beside them snap to the final layout (the panels are drawn at the eased width). Also built: selection lenses for title-bar tabs, segments and menu, palette and dropdown rows glide (`mid` spring; the menu lens 150 ms); popovers scale from 95% about their top-left while they fade; the undo toast slides 14 pt in over 500 ms and 8 pt out over 200 ms on Dismiss; the workspace chevron turns over as the dropdown opens; a workspace switch slides the old tabs out and the new ones in over `swap` (260 ms); side panels cut their content to the easing width and fade with it; a new pane grows from 97% and fades in over 420 ms (`born`); the sidebar content fades in over `fast` when it changes between the list and the rail; a needs-you ring pulses three times, never continuously; pane header controls fade and slide in on hover (160 ms); the title-bar tab tray drops in (`tin`, 350 ms); tooltips rise in (`tipin`, 140 ms); an inbox entry slides out (200 ms); buttons scale to 96% while pressed; popovers leave in 120 ms (`popout`). Every motion in this table is built.
 
 Snapshot scripts accept `{"advance_ms": N}`: the next capture shows every running animation N ms after it started, deterministically.
 
@@ -143,12 +143,13 @@ Rules:
 | Setting | Values | Default |
 |---|---|---|
 | `ui.tabs` | `sidebar`, `titlebar` | `sidebar` |
-| `ui.sidebar` | `expanded`, `collapsed` (the rail, shown as Rail or Compact), `hidden` | `expanded` |
+| `ui.sidebar` | `expanded`, `collapsed` (the rail, shown as Rail), `hidden` | `expanded` |
 | `ui.sidebar_width` | 12–80 cells of 174/28 pt (about 75–497 pt); dragging below the rail threshold collapses to the rail, and double-clicking the edge resets the width | 41 cells (about 256 pt) |
 | `ui.tab_hover_delay_ms` | delay before the tab preview card | 600 |
 
 - Settings has one **Tab placement** control, Sidebar, Rail or Title bar, that writes `ui.tabs` and `ui.sidebar` together; it has no live preview.
-- With `ui.tabs = titlebar` and the sidebar hidden, tabs are title-bar capsules. ⌘\ cycles expanded → rail → hidden.
+- Settings rows put the control beside the text in one fixed 176 pt control column, right-aligned (sliders put their value at the same right edge), so every such row has the same text column; only a control wider than the column (chips, tiles, a long segmented control) goes under its text. Durations read in words ("1 hour").
+- With `ui.tabs = titlebar` and the sidebar hidden, tabs are title-bar capsules. ⌘\ switches between the full sidebar and the rail; ⌥⌘\ hides or shows it.
 - Workspaces live in the title-bar dropdown, and the sidebar lists the active workspace's tabs.
 - Narrow windows: the terminal keeps 320 pt. Panels shrink to their minimums, then the full sidebar becomes the rail, then the panel asked for last wins and the other steps aside (settings are kept).
 - Existing shortcuts are unchanged: ⌘T, ⌘W, ⌘1–9, ⌥⌘1–9, ⌘D, ⇧⌘D, ⇧⌘P, ⌘J, ⌘,.

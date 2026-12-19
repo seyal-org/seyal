@@ -209,7 +209,7 @@ impl App {
             .rt
             .call("attention.list", json!({}))
             .unwrap_or_default();
-        let mut dialog = quit::describe(quit::Verb::Quit, &running, &self.last_layout, &requests);
+        let mut dialog = self.describe_quit(quit::Verb::Quit, &running, &requests);
         dialog.focus = quit::Focus::Stop;
         self.quit = Some(dialog);
         if self.overlay == Overlay::Quit {

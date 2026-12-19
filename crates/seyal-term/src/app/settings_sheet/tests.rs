@@ -2200,7 +2200,7 @@ const SHEET_PAGE_W: f32 = 620.0 - super::draw::NAV_WIDTH - 40.0;
 const NARROWEST_PAGE_W: f32 = 610.0 - super::draw::NAV_WIDTH - 40.0;
 
 #[test]
-fn every_setting_description_fits_beside_its_control_in_three_lines_or_stacked_in_two() {
+fn every_setting_description_fits_beside_its_control_in_four_lines_or_stacked_in_two() {
     let app = open();
     let sheet = sheet(&app);
     let data = model::PageData::default();
@@ -2211,7 +2211,7 @@ fn every_setting_description_fits_beside_its_control_in_three_lines_or_stacked_i
             for item in sheet.model.section_items(&sec.id, &data) {
                 if let model::Item::Row(row) = item {
                     let layout = super::rows::row_layout(sheet, &row, width, true);
-                    let limit = if layout.inline { 3 } else { 2 };
+                    let limit = if layout.inline { 4 } else { 2 };
                     beside += usize::from(layout.inline);
                     if layout.help_cut || layout.help.len() > limit {
                         cut.push(format!("{width}: {}: {}", row.title, row.help));
@@ -2226,6 +2226,54 @@ fn every_setting_description_fits_beside_its_control_in_three_lines_or_stacked_i
         "descriptions cut short:\n{}",
         cut.join("\n")
     );
+}
+
+#[test]
+fn every_row_beside_its_control_has_the_same_text_column_and_right_edge() {
+    let app = open();
+    let sheet = sheet(&app);
+    let data = model::PageData::default();
+    let mut seen = 0;
+    for sec in sheet.model.sections() {
+        for item in sheet.model.section_items(&sec.id, &data) {
+            if let model::Item::Row(row) = item {
+                let layout = super::rows::row_layout(sheet, &row, SHEET_PAGE_W, true);
+                if layout.inline && layout.controls.len() == 1 {
+                    seen += 1;
+                    let expect =
+                        SHEET_PAGE_W - 2.0 * super::rows::PAD_X - super::rows::CTL_COL - 12.0;
+                    assert!(
+                        (layout.text_w - expect).abs() < 0.01,
+                        "{}: text column {} not {expect}",
+                        row.title,
+                        layout.text_w
+                    );
+                    let c = layout.controls[0];
+                    assert!(
+                        (c[0] + c[2] - (SHEET_PAGE_W - super::rows::PAD_X)).abs() < 0.01,
+                        "{}: control ends at {}",
+                        row.title,
+                        c[0] + c[2]
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        seen > 10,
+        "{seen} single-control rows sit beside their text"
+    );
+}
+
+#[test]
+fn durations_read_in_the_largest_whole_unit() {
+    use super::model::human_seconds;
+    assert_eq!(human_seconds(10), "10 seconds");
+    assert_eq!(human_seconds(60), "1 minute");
+    assert_eq!(human_seconds(90), "90 seconds");
+    assert_eq!(human_seconds(3600), "1 hour");
+    assert_eq!(human_seconds(7200), "2 hours");
+    assert_eq!(human_seconds(86_400), "1 day");
 }
 
 #[test]

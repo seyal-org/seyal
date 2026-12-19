@@ -26,6 +26,8 @@ const SECTION: f32 = kit::CAPTION_HEIGHT;
 const FOOT: f32 = 40.0;
 /// The list's padding inside the surface and its tallest extent (rows and captions).
 const LIST_PAD: f32 = 6.0;
+/// The room a scrolling list keeps for its thumb, right of the rows.
+const THUMB_LANE: f32 = 7.0;
 const LIST_MAX: f32 = 380.0;
 /// The text-only "Nothing here yet" note above the popular rows.
 const NOTICE: f32 = 64.0;
@@ -161,6 +163,13 @@ pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
     let room = (room_total - HEAD - FOOT - 2.0 * LIST_PAD - note_h).clamp(ROW, LIST_MAX);
     let all = lines(app);
     let first = first_line(&all, app.selected, room);
+    // A list that scrolls gives its thumb a lane: the rows end short of it, so the selected row
+    // and its glow never touch it.
+    let lane = if all.iter().map(Line::height).sum::<f32>() > room {
+        THUMB_LANE
+    } else {
+        0.0
+    };
     let list_top = top + HEAD + LIST_PAD + note_h;
     let mut y = list_top;
     let mut rows = Vec::new();
@@ -177,7 +186,7 @@ pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
         if used + needs > room {
             break;
         }
-        let rect = [x + LIST_PAD, y, w - 2.0 * LIST_PAD, line.height()];
+        let rect = [x + LIST_PAD, y, w - 2.0 * LIST_PAD - lane, line.height()];
         match line {
             Line::Section(name) => sections.push((name.clone(), rect)),
             Line::Row(i) => rows.push((*i, rect)),
@@ -206,7 +215,7 @@ pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
         note,
         notice: (note != Note::None).then_some([x, top + HEAD + LIST_PAD, w, note_h]),
         include_button,
-        viewport: [x + LIST_PAD, list_top, w - 2.0 * LIST_PAD, used],
+        viewport: [x + LIST_PAD, list_top, w - 2.0 * LIST_PAD - lane, used],
         first_line: first,
         total_lines: all.len(),
         rows,
@@ -451,11 +460,12 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             chrome,
         );
     }
-    // The thumb rides in the margin right of the rows, so it never covers the selected row.
+    // The thumb rides in the margin right of the rows, against the panel's edge, so it clears the
+    // selected row and its glow (the kit draws it 3 pt in from the rect's right edge).
     let [vx, vy, vw, vh] = l.viewport;
     kit::scroll_affordance(
         scene,
-        [vx, vy, vw + LIST_PAD, vh],
+        [vx, vy, vw + LIST_PAD + THUMB_LANE + 1.0, vh],
         l.first_line,
         l.rows.len() + l.sections.len(),
         l.total_lines,
