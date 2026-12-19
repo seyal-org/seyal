@@ -63,7 +63,7 @@ fn record(role: &str, location: Option<&str>, thread: Option<&str>, message: &st
         "at_ms": at_ms,
         "version": env!("CARGO_PKG_VERSION"),
         "role": role,
-        "thread": thread,
+        "thread": thread.map(clean),
         "location": location.map(clean),
         "message": message,
     })
@@ -110,8 +110,7 @@ fn read_records(path: &Path) -> Vec<Value> {
 
 fn redact_json_strings(rt: &Runtime, value: Value) -> Value {
     match value {
-        Value::String(s) => serde_json::from_str(&rt.redact_text(&json!(s).to_string()))
-            .unwrap_or_else(|_| json!(rt.redact_text(&s))),
+        Value::String(s) => json!(rt.redact_text(&s)),
         Value::Array(items) => Value::Array(
             items
                 .into_iter()
@@ -121,7 +120,7 @@ fn redact_json_strings(rt: &Runtime, value: Value) -> Value {
         Value::Object(items) => Value::Object(
             items
                 .into_iter()
-                .map(|(key, value)| (key, redact_json_strings(rt, value)))
+                .map(|(key, value)| (rt.redact_text(&key), redact_json_strings(rt, value)))
                 .collect(),
         ),
         other => other,
@@ -223,7 +222,7 @@ mod tests {
             json!({"redact": ["CUSTOM_EXPORT_MARKER"]}),
         )
         .unwrap();
-        let path = temp("export");
+        let path = crash_file();
         let entry = record(
             "window",
             Some("src/CUSTOM_EXPORT_MARKER.rs:4"),

@@ -123,6 +123,8 @@ pub fn panic_text(thread: &str, place: Option<(&str, u32)>, payload: &dyn std::a
         .or_else(|| payload.downcast_ref::<String>().cloned())
         .unwrap_or_else(|| "(non-text panic payload)".into());
     let at = place.map_or(String::new(), |(f, l)| format!(" at {f}:{l}"));
+    let thread = scrub_panic_text(thread);
+    let at = scrub_panic_text(&at);
     let mut out = format!(
         "thread '{thread}' panicked{at}:\n{}",
         scrub_panic_text(&msg)

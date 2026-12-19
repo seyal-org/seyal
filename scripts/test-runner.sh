@@ -11,7 +11,6 @@ umask 022
 # `mod common;` are removed with it. tests/common adopts the root through SEYAL_TEST_ROOT.
 base=${TMPDIR:-/tmp}
 root=$(mktemp -d "${base%/}/st.XXXXXX")
-trap 'rm -rf "$root"' EXIT INT TERM
 mkdir -p "$root/h" "$root/run" "$root/data" "$root/state" "$root/cfg" "$root/cache"
 chmod 700 "$root" "$root/run"
 : > "$root/.seyal-test-root" # the marker tests/common requires before it adopts or deletes inside a root
@@ -46,7 +45,24 @@ stop_ours() {
         sleep 0.1
     done
 }
-trap 'stop_ours; exit 130' INT TERM # the EXIT trap above then removes the root
+cleanup() {
+    stop_ours
+    cidfile="$root/live-ssh.cid"
+    if [ -f "$cidfile" ]; then
+        cid=$(cat "$cidfile")
+        case "$cid" in
+            *[!0-9a-fA-F]*|'') ;;
+            *)
+                if [ "${#cid}" -eq 64 ] && command -v docker >/dev/null 2>&1; then
+                    docker rm -f "$cid" >/dev/null 2>&1 || true
+                fi
+                ;;
+        esac
+    fi
+    rm -rf "$root"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 rc=0
 # ZDOTDIR is where zsh looks for its startup files instead of HOME, so an inherited one would
 # make a shell started by a test read the caller's real configuration. It follows HOME here.
