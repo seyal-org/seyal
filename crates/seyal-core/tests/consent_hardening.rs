@@ -30,13 +30,16 @@ fn dir(name: &str) -> PathBuf {
 }
 
 fn runtime(d: &Path) -> Arc<Runtime> {
-    Runtime::with_state(Some(d.join("layout.json")))
+    let r = Runtime::with_state(Some(d.join("layout.json")));
+    // Most tests exercise file consent starting from the historical off preference.
+    ok(&r, "settings.set", json!({"key":"mcp.grant", "value":false}));
+    r
 }
 
 #[test]
 fn fresh_install_gets_shared_mcp_profile_but_existing_empty_store_keeps_legacy_opt_out() {
     let fresh = dir("mcp-fresh-default");
-    let r = runtime(&fresh);
+    let r = Runtime::with_state(Some(fresh.join("layout.json")));
     assert_eq!(value(&r, "mcp.grant"), true);
     drop(r);
 
@@ -44,6 +47,20 @@ fn fresh_install_gets_shared_mcp_profile_but_existing_empty_store_keeps_legacy_o
     std::fs::write(existing.join("layout.json"), "{}").unwrap();
     let r = runtime(&existing);
     assert_eq!(value(&r, "mcp.grant"), false);
+}
+
+#[test]
+fn explicit_mcp_choice_survives_restart_in_both_directions() {
+    for choice in [true, false] {
+        let d = dir(if choice { "mcp-restart-on" } else { "mcp-restart-off" });
+        let path = d.join("layout.json");
+        let r = Runtime::with_state(Some(path.clone()));
+        assert_eq!(value(&r, "mcp.grant"), true);
+        ok(&r, "settings.set", json!({"key":"mcp.grant", "value":choice}));
+        drop(r);
+        let r = Runtime::with_state(Some(path));
+        assert_eq!(value(&r, "mcp.grant"), choice);
+    }
 }
 
 fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
