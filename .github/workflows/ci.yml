@@ -41,8 +41,6 @@ jobs:
       - run: cargo clippy --release --locked -p seyal-term --features latency-bench --all-targets -- -D warnings
       - run: cargo clippy --release --locked -p seyal-term --features latency-bench --bins -- -D warnings -D unreachable_pub
       - run: scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins
-      # Timing budgets run alone: the parallel run above shares the cores with them.
-      - run: scripts/test.sh --release --locked -p seyal-term --bin seyal-term -- --ignored --exact app::settings_sheet::tests::layout_tests::opening_switching_pages_changing_a_value_and_drawing_stay_inside_their_budgets
       - run: scripts/test.sh --release --locked -p seyal-term --features latency-bench --bin seyal-latency-bench
 
   docs:

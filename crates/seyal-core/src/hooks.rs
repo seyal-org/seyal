@@ -572,7 +572,9 @@ impl Runtime {
             .unwrap_or(false);
         let install = m == "hooks.install";
         let mut result = run(&home()?, &a, install, post_tool)?;
-        if let Some(warning) = install_warning(install, crate::pane_env::cli_path().as_deref()) {
+        if let Some(warning) =
+            install_warning(install, crate::platform::process::cli_path().as_deref())
+        {
             result["warning"] = json!(warning);
         }
         Ok(result)

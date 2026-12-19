@@ -610,10 +610,11 @@ fn ms(since: std::time::Instant) -> f64 {
 /// Time budgets for the paths a click and a frame take, with every row of the registry loaded.
 /// The numbers are printed so a run shows how far under the budget it is (`--nocapture`).
 /// Wall-clock budgets mean nothing while the hundreds of other tests in this binary share the
-/// cores, so it runs on its own: `scripts/test.sh fast` and `full` (`make test`, `make test-full`)
-/// and CI run it in a pass of its own after the rest.
+/// cores, so it runs on its own, after the rest, in `scripts/test.sh fast` and `full`
+/// (`make test`, `make test-full`). Like Core's timing benchmark, the budgets are for a reference
+/// machine: hosted CI runners are left out (one took 13 ms for a page switch, the budget is 8).
 #[test]
-#[ignore = "timing budgets: run alone by scripts/test.sh fast and full, and by CI"]
+#[ignore = "reference-machine timing budgets: run alone by scripts/test.sh fast and full"]
 fn opening_switching_pages_changing_a_value_and_drawing_stay_inside_their_budgets() {
     let t = std::time::Instant::now();
     let mut app = open();

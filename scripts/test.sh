@@ -30,7 +30,8 @@ summary() {
     fi
 }
 trap summary EXIT
-# Timing budgets that only mean something with the cores to themselves run alone, after the rest.
+# Reference-machine timing budgets that only mean something with the cores to themselves run alone,
+# after the rest (not in `hosted`, like the Core benchmark).
 solo="-p seyal-term --bin seyal-term -- --ignored --exact app::settings_sheet::tests::layout_tests::opening_switching_pages_changing_a_value_and_drawing_stay_inside_their_budgets"
 case "${1:-full}" in
 fast)
