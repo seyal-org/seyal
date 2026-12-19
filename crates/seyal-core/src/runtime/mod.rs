@@ -108,6 +108,8 @@ pub struct Runtime {
     pub(crate) requests: Mutex<crate::requests::Requests>,
     pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
     pub(crate) pane_spawn_serial: Mutex<()>,
+    /// Programs being started that are not yet recorded (`pane_peer::Starting`).
+    pub(crate) starting: crate::pane_peer::Starting,
     pub(crate) approvals: Mutex<crate::approvals::Approvals>,
     pub(crate) request_cv: std::sync::Condvar,
     pub(crate) plugins: Mutex<crate::plugins::Plugins>,
@@ -232,6 +234,11 @@ pub fn screen_text(s: &Screen) -> String {
 }
 
 impl Runtime {
+    /// Highest session id issued in this process. Used to define the privacy-delete boundary.
+    pub(crate) fn last_assigned_session_id(&self) -> u64 {
+        self.next.lock().unwrap_or_else(|e| e.into_inner()).next
+    }
+
     /// Installs a cheap notification called by sessions after publishing output.
     pub fn set_session_wake(&self, wake: impl Fn() + Send + Sync + 'static) {
         *self.session_wake.locked() = Some(Arc::new(wake));
@@ -316,6 +323,23 @@ impl Runtime {
         let settings_file = state_file
             .as_ref()
             .map(|f| f.with_file_name("settings.json"));
+        // Capture durable installation evidence before persistence/settings startup can write
+        // new files. Existing layouts keep the pre-F09 implicit MCP opt-out.
+        let path_is_existing_or_unreadable = |f: &std::path::Path| match std::fs::metadata(f) {
+            Ok(_) => true,
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        };
+        let existing_install = state_file
+            .as_ref()
+            .is_some_and(|f| path_is_existing_or_unreadable(f))
+            || settings_file
+                .as_ref()
+                .is_some_and(|f| path_is_existing_or_unreadable(f))
+            || state_dir.as_ref().is_some_and(|d| {
+                [LAYOUT_ID_MARK, SESSION_HWM]
+                    .iter()
+                    .any(|mark| path_is_existing_or_unreadable(&d.join(mark)))
+            });
         let loaded = crate::persistence::persist::load(state_file.as_deref());
         let (mut model, revision, status) = (loaded.model, loaded.revision, loaded.status);
         // Ids of panes, tabs and workspaces are never issued twice, even when the layout file was
@@ -362,7 +386,7 @@ impl Runtime {
             // limited to s5 must not reach a later, different s5.
             .max(hwm);
         let work = crate::work::Store::load(work_dir);
-        let settings = crate::settings::Settings::load(settings_file);
+        let settings = crate::settings::Settings::load_for_install(settings_file, existing_install);
         let rt = Arc::new(Runtime {
             life: lifecycle::Lifecycle::new(),
             extension_actions: Mutex::new(Default::default()),
@@ -385,6 +409,7 @@ impl Runtime {
                 "pane_tree",
             ),
             pane_spawn_serial: Mutex::default(),
+            starting: Default::default(),
             approvals: Mutex::new(Default::default()),
             request_cv: std::sync::Condvar::new(),
             plugins: Mutex::new(Default::default()),

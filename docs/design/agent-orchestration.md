@@ -33,6 +33,11 @@ deadline_secs?, delivery_timeout_secs?}` → `{task, to, run, driver, created, d
 - `after` (AGT-074): the task waits (`waiting`) until those tasks are `done`, then is delivered;
   if one ends otherwise it becomes `dependency_failed`. The plan proceeds even if the orchestrator's
   own turn ended. `context.results` attaches those tasks' results (bounded, labelled, untrusted).
+  `done` alone is not verified acceptance. For the proposed team experiment, a required evidence
+  gate checks exact accepted attempt/result/input/target before preparing or delivering a gated
+  successor; a failed, stale, absent or uncertain check blocks it. An explicit corrected follow-up
+  and new evidence binding can make it eligible using the same task owner, not a second scheduler.
+  This does not change ordinary ungated `after` behavior or add an alpha requirement.
 - `verify` (AGT-075): after the child's turn settles, Seyal runs the command in the child's
   worktree through the evidence gate (AGT-032), bound to the exact tree; the result reports
   `verify: {passed, exit, output_tail, tree}`; a failure keeps the task `done` with
@@ -175,12 +180,17 @@ results, check it, and summarize."
 ```
 t1 = agent.task {new:{kind:"codex", placement:"split"}, task:"task 1", verify:{command:"make test"}}
 t2 = agent.task {new:{kind:"claude", placement:"split"}, task:"task 2"}
-t3 = agent.task {new:{kind:"codex", placement:"split"}, task:"task 3", after:[t1,t2],
-                 context:{results:[t1,t2]}}
-agent.await {tasks:[t1,t2,t3], mode:"all"} → pending … (loop) → t1 done, verified:false
-agent.task {thread:t1, task:"tests fail: <output tail>; fix and finish"}   (same pane, same context)
-agent.await {tasks:[t1b,t3]} → done; agent.reply {task:t3} → full text → orchestrator summarizes
+agent.await {tasks:[t1,t2], mode:"all"} → pending … (loop) → t1 done, verified:false; t2 done
+t1b = agent.task {thread:t1, task:"tests fail: <output tail>; fix and finish",
+                  verify:{command:"make test"}}   (same pane, same context)
+agent.await {tasks:[t1b]} → done, verified:true on current candidate
+# Only now submit task 3 using the accepted corrected result; do not attach t1.
+t3 = agent.task {new:{kind:"codex", placement:"split"}, task:"task 3", after:[t1b,t2],
+                 context:{results:[t1b,t2]}}
+agent.await {tasks:[t3]} → done; agent.reply {task:t3} → full text → orchestrator summarizes
 ```
+This example uses explicit caller verification before submission; an optional team recipe would enforce the same readiness condition in Core before dispatch, without relying on the lead to obey instructions. If the accepted candidate changes, the gate must revalidate; no automatic correction or retry.
+
 Every step is visible: three panes with live state dots, the run tree with tasks and their
 dependency, the timeline, changes per child, and the export afterwards.
 
@@ -212,15 +222,6 @@ the same run, await any/all with pending, deadline, subtree cancel order, budget
 `approval_required`, deadlock refusal, restart persistence and ACP resume, `close: when_clean`
 keeps a dirty child, wake only when idle and never with the body, pane-token-only orchestrator.
 
-## Proposed experiment: profile-driven agent workflows (post-Foundation; not a delivery gate)
-Customer problem: long, mixed-purpose agent conversations lose focus, mix planning and implementation assumptions, and let authors evaluate their own code. More agents are not automatically better: repeated context ingestion, coordination, model spend and worktree conflicts can outweigh gains. Validate against a single-agent baseline before committing to a new feature. Existing #164 owns profile design, #89 owns the lead/worker qualification; reuse the existing task/dependency/evidence machinery (#273/#288/#289). No new issue, scheduler, mandatory assistant, hardcoded professional role, or Foundation/alpha requirement.
+## Proposed post-Foundation experiment: portable agent teams and optional workflows
 
-Three independent concepts: (1) user-selected experience profile (developer, platform ops, data, mixed etc.; preferences, not inferred job or authority); (2) agent launch profile (harness, version, credential reference, capabilities); (3) versioned workflow recipe (role instructions, input/output contracts, dependency edges, approval boundaries, concurrency/deadline/attempt limits, selection of eligible configured harnesses). Workflow recipes are declarative, reviewable, local, opt-in; preview exact roles/targets/permissions before starting. Any eligible existing lead agent or user/client can drive the recipe; Core enforces deterministic task readiness and safety without its own LLM. Do not duplicate user/native task runners or external specification tools: use their artifacts via selected handoff.
-
-Illustrative developer workflow: intake/objective + exact repo/base SHA → lead scopes work → architecture/spec only for substantial changes → implementation in designated worktree → tests and independent QA/review using clean context against exact candidate SHA + acceptance criteria → human triage of conflicts/corrections → explicit authorization for draft PR creation using existing ship actions. No auto-merge. Lead owns synthesis, not final authorization. For trivial repair one agent plus deterministic tests may suffice; enable extra roles for risk/complexity, not a fixed five-agent roster. Separate writable trees or explicit serialized handoff; test and review results invalidated on changed candidate SHA, no blind parallel merge. Independent reviewer receives spec, diff and tests, not implementer's self-assessment or private transcript. Roles may use the same harness with separate sessions; do not imply logical independence guarantees correctness. Names and CLI verbs are illustrative, not frozen API.
-
-Handoff packet: task/objective, approved spec/constraints, repo identity and base/candidate SHA, exact owned files/worktree, dependency results with source labels, relevant artifact references/digests, acceptance criteria, remaining unknowns; only selected bounded content crosses; no credentials, hidden history, private reasoning, unbounded logs or instructions interpreted from worker output. Fresh session per independent stage, resume same session for bounded follow-up when appropriate; checkpoint progress independently of model context. If token/context usage is unavailable show unknown and enforce process/task limits instead. A failed check blocks advancement until an explicit correction and rerun on exact tree; no implicit retries, speculative side effects, permission widening or fallback to an unapproved provider. Persist run state, approvals and artifact lineage; cancel/close only owned tasks, preserve dirty work and disclose partial outcomes.
-
-Other validation scenarios (not shipping commitments): platform/SRE investigation (read-only evidence collector, diagnosis, proposed remediation, reviewer; explicit change approval; no autonomous production actions), data engineering (schema/quality checks, transform author, independent validator; no sensitive data exports), security review (scoped inventory, analysis, evidence verification, human remediation approval). Use the same recipe primitives and profile settings, no role-specific runtime code. Scale roles down for simple tasks and keep terminal-only usage unchanged.
-
-Experiment: comparable seeded tasks, same harness/model, explicit budgets and success criteria; compare normal single-agent flow, fresh-context sequential stages, then parallel specialists only where tasks are independent. Record verified acceptance, regression/security findings, time, human interventions, context/token usage when observable, resource impact and cost estimates labelled, not assumed. Include failure, conflicting edits, stale evidence, restart, cancellation and permission denial. No new Foundation benchmark scenarios or thresholds. Proceed only if repeatable developer benefit exceeds overhead; otherwise use existing manual/lead workflows. References: [Anthropic long-running harnesses](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents), [orchestrator-workers and evaluator patterns](https://www.anthropic.com/research/building-effective-agents), [GitHub Spec Kit](https://github.github.io/spec-kit/). These are evidence for the experiment, not dependencies.
+[Portable agent teams](agent-teams.md) refines the optional experiment introduced in #389, not the accepted task contract above. The team definition is independent of profession, experience preference and agent launch profile: arbitrary role descriptions, local member bindings and bounded activation. A person or any eligible agent can coordinate ad hoc work; a repeatable recipe is optional. No mandatory manager, hardcoded stage or second runtime. Reuse ADR-0007's task/dependency/result/evidence/approval model, not a new scheduler. Compare single-agent work with independently scoped fresh-context or concurrent tasks only when justified. The prior developer sequence is one illustrative validation scenario, not the product requirement. #164 owns proposed design, #170 portability feasibility, #89 existing lead/worker qualification and optional later experiment; existing alpha and Foundation gates are unchanged. See the proposal for context, authority, import/export, lifecycle, interoperability, evaluation and open decisions.

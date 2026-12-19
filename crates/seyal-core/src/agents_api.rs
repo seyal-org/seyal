@@ -170,7 +170,9 @@ impl Runtime {
         Ok((sid, report))
     }
 
-    /// (state, source, text, session, wait, report_ended) for an agent right now. `report_ended`:
+    /// (state, source, text, session, wait, report_ended, exited) for an agent right now.
+    /// `exited`: whether the process had exited in the snapshot the state was judged from, so a
+    /// caller never pairs this state with a later look at the process. `report_ended`:
     /// the agent's report no longer holds because of what the pane shows (see `report_in_force`). `agent.state` is emitted when
     /// the pair (state, wait kind) changes, so a client sees approval turn into a question.
     #[allow(clippy::type_complexity)]
@@ -178,7 +180,8 @@ impl Runtime {
         &self,
         name: &str,
         expected: Option<&str>,
-    ) -> Result<(State, Source, String, String, Option<Value>, bool), crate::proto::ErrorBody> {
+    ) -> Result<(State, Source, String, String, Option<Value>, bool, bool), crate::proto::ErrorBody>
+    {
         let (sid, report) = self.agent_session_report(name, expected)?;
         let session = self.get(&sid)?;
         let snap = session.snapshot();
@@ -254,7 +257,7 @@ impl Runtime {
                 json!({"agent": name, "state": st, "wait": wait}),
             );
         }
-        Ok((st, src, text, sid, wait, ended))
+        Ok((st, src, text, sid, wait, ended, snap.exited))
     }
 
     /// What the pane header's status reads of each agent in a pane, and nothing else: the
@@ -300,7 +303,7 @@ impl Runtime {
         with_text: bool,
         expected: Option<&str>,
     ) -> CallResult {
-        let (st, src, text, sid, wait, ended) = self.agent_state(name, expected)?;
+        let (st, src, text, sid, wait, ended, exited) = self.agent_state(name, expected)?;
         let a = self.agents.locked();
         let ag = a
             .get(name)
@@ -332,8 +335,9 @@ impl Runtime {
                 "wait": r.wait.as_ref().map(|w| w.to_json(r.at.elapsed().as_millis() as u64))}),
             None => Value::Null,
         };
-        v["process"] =
-            json!({"exited": self.get(&sid).map(|s| s.snapshot().exited).unwrap_or(true)});
+        // From the same snapshot as the state: a process that exits while this view is built
+        // shows on the next look, never as `exited` beside a state that predates the exit.
+        v["process"] = json!({ "exited": exited });
         if with_text {
             v["text"] = json!(text);
         }
@@ -342,7 +346,7 @@ impl Runtime {
 
     pub(crate) fn prompt_session(self: &Arc<Self>, p: Value, expected: Option<&str>) -> CallResult {
         let a: Prompt = params(p)?;
-        let (_, _, _, sid, _, _) = self.agent_state(&a.agent, expected)?;
+        let (_, _, _, sid, ..) = self.agent_state(&a.agent, expected)?;
         let s = self.get(&sid)?;
         if !a.force && s.human_idle().is_some_and(|d| d < HUMAN_GRACE) {
             return Err(err(
@@ -685,7 +689,7 @@ impl Runtime {
             "agent.interrupt" => {
                 // Escape is what coding agents treat as "stop the current turn"; hard=true sends Ctrl-C.
                 let a: Interrupt = params(p)?;
-                let (_, _, _, sid, _, _) = self.agent_state(&a.agent, None)?;
+                let (_, _, _, sid, ..) = self.agent_state(&a.agent, None)?;
                 self.interrupt_session(&sid, a.hard)?;
                 Ok(Value::Null)
             }

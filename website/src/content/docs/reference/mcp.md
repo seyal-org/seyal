@@ -35,15 +35,15 @@ Review the actions, targets, and expiration before repeating the request with `"
 
 A client launched inside a Seyal pane can inherit `SEYAL_PANE_TOKEN`. Its pane grant can restrict the targets available to that client. A token bound to a connection is checked for expiry and revocation.
 
-### Enable the shared profile
+### Shared profile
 
-For a trusted local setup, a person can opt in on the running service.
+On fresh installations, untokened local adapters receive the shared `mcp` profile by default. Existing installations keep their prior choice. A person can disable or re-enable the shared profile on the running service.
 
 ```sh
 seyal --ctl settings.set '{"key":"mcp.grant","value":true}'
 ```
 
-The shared profile can permit reading, terminal input, task actions, and session control. Terminal execution runs under your local user account. Set `SEYAL_SCOPES=read` in a client's server environment to narrow that client's connection. A scope setting cannot expand an issued grant.
+The shared profile permits reading, terminal input, task actions, and session control. It does not grant approval authority, secret access, clipboard access, or remote-host targets. Terminal execution runs under your local user account. Set `SEYAL_SCOPES=read` in a client's server environment to narrow that client's connection. A scope setting cannot expand an issued grant.
 
 ## Discover tools and verify
 

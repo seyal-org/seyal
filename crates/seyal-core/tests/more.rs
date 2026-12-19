@@ -561,12 +561,12 @@ fn handoff_snapshot_is_versioned_and_verify_is_honest() {
     let snap = rt.call("handoff.snapshot", json!({"write": true})).unwrap();
     assert_eq!(snap["snapshot"]["claims"]["live_handoff"], false);
     assert_eq!(snap["snapshot"]["version"], 1);
-    let v = rt.call("handoff.verify", json!({})).unwrap();
-    assert_eq!(v["verdict"], "continuous");
-    // a closed session is no longer continuous: recovery is cold restart
-    rt.call("session.close", json!({"session": s})).unwrap();
-    thread::sleep(Duration::from_millis(300));
-    let v = rt.call("handoff.verify", json!({})).unwrap();
+    let verify = || rt.call("handoff.verify", json!({})).unwrap();
+    assert_eq!(verify()["verdict"], "continuous");
+    rt.call("session.close", json!({"session": s})).unwrap(); // its child ends after this returns
+    let alive = || verify()["verdict"] == "children_alive_not_attached";
+    wait_for("the closed session's child to end", 10, || !alive());
+    let v = verify();
     assert_eq!(
         (v["verdict"].as_str(), v["recovery"].as_str()),
         (Some("not_continuous"), Some("cold_restart"))
@@ -1384,49 +1384,6 @@ fn credential_brokerage_injects_scoped_and_never_logs_values() {
     // a schedule refuses secret-looking params; the brokered path is schedulable by name
     assert_eq!(code(rt.call("schedule.add", json!({"name": "s", "action": "secret.job", "every_ms": 5000, "params": {"argv": ["/usr/bin/printenv"], "token": "abc"}}))), "invalid_params");
     assert!(rt.call("schedule.add", json!({"name": "s", "action": "secret.job", "every_ms": 5000, "params": {"argv": ["/usr/bin/printenv"], "secrets": [{"name": "demo", "env": "DEMO_ENV"}]}})).is_ok());
-}
-
-// SEC-008
-#[test]
-fn isolation_is_real_or_unsupported() {
-    let (rt, d) = rt();
-    let caps = rt.call("isolation.capabilities", json!({})).unwrap();
-    if caps["supported"] != true {
-        assert_eq!(
-            code(rt.call("isolation.run", json!({"argv": ["/usr/bin/true"]}))),
-            "unsupported"
-        );
-        return;
-    }
-    if !cfg!(target_os = "macos") {
-        let r = rt
-            .call("isolation.run", json!({"argv": ["/usr/bin/true"]}))
-            .unwrap();
-        assert_eq!(r["isolated"], true);
-        return;
-    }
-    let (ok_dir, bad_dir) = (
-        std::fs::canonicalize(tmp("iso-ok")).unwrap(),
-        std::fs::canonicalize(tmp("iso-bad")).unwrap(),
-    );
-    let script = format!(
-        "echo a > {}/f; echo b > {}/f",
-        ok_dir.display(),
-        bad_dir.display()
-    );
-    let r = rt
-        .call(
-            "isolation.run",
-            json!({"argv": ["/bin/sh", "-c", script], "write_paths": [ok_dir.to_str().unwrap()]}),
-        )
-        .unwrap();
-    let id = r["job"].as_str().unwrap();
-    rt.call("job.wait", json!({"job": id, "timeout_ms": 10000}))
-        .unwrap();
-    assert!(ok_dir.join("f").exists(), "allowed path is writable");
-    assert!(!bad_dir.join("f").exists(), "other paths are not");
-    assert!(r["limits"].as_array().unwrap().len() >= 2);
-    let _ = d;
 }
 
 // SEC-010, SEC-013

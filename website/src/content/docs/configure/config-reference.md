@@ -123,7 +123,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `timeline.max_age_mins` | `60` | Older state changes and screens are deleted automatically. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
 | `update.last_check_status` | `""` | Date of the latest automatic update check. A record, not a preference. Seyal writes it; you cannot set it. |
 | `update.auto_check` | `false` | Once a day, ask the release address whether a newer Seyal exists. It sends nothing else. Only you can change it: a program needs your approval. |
-| `mcp.grant` | `false` | Allow the tool server to offer agents Seyal's actions. Off, agents cannot drive Seyal. Only you can change it: a program needs your approval. |
+| `mcp.grant` | `true` | Allow an untokened local adapter the scoped MCP profile. Fresh installs default on; existing installations keep their approved choice. Off, agents cannot drive Seyal. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
 | `clipboard.remote_write` | `false` | Allow clipboard writes that come from a remote host. |
 
 ### Keyboard

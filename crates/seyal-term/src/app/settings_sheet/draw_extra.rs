@@ -55,8 +55,18 @@ pub(super) fn draw_signal_preview(out: &mut Out, rect: UiRect, value: &Value) {
         ),
         ("tests", "Failed", Status::Failed, "2 failed"),
     ];
-    let cw = ((rect[2] - 32.0 - 24.0) / 3.0).min(230.0);
-    for (i, (pane, word, status, body)) in cards.iter().enumerate() {
+    // As many cards as fit with their text whole (a narrow window shows the first ones), up to
+    // 230 wide each, 12 apart, inside 16 of padding.
+    let need = cards
+        .iter()
+        .map(|(pane, word, _, body)| {
+            (tw(&format!("{pane}  {word}"), 12.5) + 36.0).max(tw(body, 12.0) + 20.0)
+        })
+        .fold(0.0, f32::max);
+    let fits = |n: usize| n as f32 * need + (n - 1) as f32 * 12.0 + 32.0 <= rect[2];
+    let shown = (1..=cards.len()).rev().find(|&n| fits(n)).unwrap_or(1);
+    let cw = ((rect[2] - 32.0 - (shown - 1) as f32 * 12.0) / shown as f32).min(230.0);
+    for (i, (pane, word, status, body)) in cards.iter().take(shown).enumerate() {
         let x = rect[0] + 16.0 + i as f32 * (cw + 12.0);
         let y = rect[1] + 38.0;
         let card = [x, y, cw, 64.0];
