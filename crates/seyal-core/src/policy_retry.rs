@@ -9,7 +9,8 @@ use super::policy::Idempotency;
 
 /// `Repeatable` tells a client to send the call again after a lost reply, so it holds only when a
 /// second identical call leaves what the first one left. An action that steps, toggles, appends,
-/// swaps, types or starts something is `Once`, however small the effect.
+/// swaps, types or starts something is `Once`, however small the effect, and so is one that records
+/// who acted and when: the repeat writes a new time over the first.
 pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
     (
         Idempotency::Safe,
@@ -220,7 +221,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "agent.close",
             "agent.focus",
             "agent.label",
-            "agent.mark_unread",
+            "agent.mail_ack",
             "agent.release",
             "agent.rename",
             "agents.mode",
@@ -242,7 +243,6 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "copymode.enter",
             "copymode.select",
             "dispatch.policy",
-            "fan.select",
             "files.roots",
             "forward.close",
             "git.trust",
@@ -347,6 +347,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "agent.mail_send",
             "agent.manifest_load",
             "agent.manifest_rollback",
+            "agent.mark_unread",
             "agent.meta",
             "agent.prompt",
             "agent.queue_reply",
@@ -410,6 +411,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "dispatch.report_outcome",
             "dispatch.resume",
             "dispatch.tick",
+            "fan.select",
             "fan.start",
             "fan.verify",
             "flow.run",
@@ -657,6 +659,7 @@ pub(super) const RUNS_TO_END: &[&str] = &[
     "agent.interrupt",
     "agent.keys",
     "agent.label",
+    "agent.mail_ack",
     "agent.mail_grant",
     "agent.mail_policy",
     "agent.mail_send",

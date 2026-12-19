@@ -73,8 +73,8 @@ impl Runtime {
         {
             return denied(format!("{method} needs scope {scope}"));
         }
-        // A pane with no agent record gets one, as it would for pane.report.
-        let me = self.register_pane_agent(pane, session);
+        // Asking creates nothing; `Runtime::call` makes the record once the call is allowed.
+        let me = self.pane_agent_name(pane, session);
         match method {
             "agent.start" | "agent.handover" => {
                 let start = if method == "agent.handover" {

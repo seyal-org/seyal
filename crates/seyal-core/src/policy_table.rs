@@ -222,6 +222,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "agent.delegation_result",
             "agent.focus",
             "agent.label",
+            "agent.mail_ack",
             "agent.mail_send",
             "agent.mark_unread",
             "agent.meta",

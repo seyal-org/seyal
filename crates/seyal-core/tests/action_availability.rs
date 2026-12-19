@@ -296,3 +296,33 @@ fn a_pane_token_is_not_offered_a_target_the_search_names_outside_its_reach() {
         "needs_context"
     );
 }
+
+/// Looking up what may run is a read: it must not make the pane an agent. Acting does.
+#[test]
+fn searching_or_asking_the_gate_registers_no_agent() {
+    let rt = Runtime::new();
+    let w = ok(&rt, "workspace.create", json!({"name": "w"}))["workspace"].clone();
+    let t = ok(
+        &rt,
+        "tab.create",
+        json!({"workspace": w, "argv": ["/bin/sleep", "60"]}),
+    );
+    let mut c = scoped(&["read", "input", "spawn"]);
+    c.sessions = ids(t["session"].as_str().unwrap());
+    c.panes = ids(t["pane"].as_str().unwrap());
+    let agents = || ok(&rt, "agent.list", json!({})).as_array().unwrap().len();
+    assert_eq!(agents(), 0);
+    let me = json!(format!("pane-{}", t["pane"].as_str().unwrap()));
+    for name in [&json!("stranger"), &me] {
+        rows(&rt, &c, &json!({"agent": name}));
+        let _ = rt.gate(&c, "agent.close", &json!({"agent": name}));
+        assert_eq!(agents(), 0, "{name}");
+    }
+    // The name the record will get is already its own.
+    let own = json!({"agent": me});
+    rt.gate(&c, "agent.get", &own).unwrap();
+    let got =
+        seyal_core::access::with_caller(Some(c.clone()), || rt.call("agent.get", own)).unwrap();
+    assert_eq!(got["agent"], me, "{got}");
+    assert_eq!(agents(), 1);
+}

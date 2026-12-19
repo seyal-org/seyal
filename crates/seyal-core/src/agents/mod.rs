@@ -87,6 +87,7 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.queue_list",
     "agent.mail_send",
     "agent.mail_read",
+    "agent.mail_ack",
     "agent.mail_policy",
     "agent.mail_grant",
     "fan.start",

@@ -366,3 +366,88 @@ fn a_resent_answer_types_again_while_the_prompt_is_still_showing() {
         Idempotency::Once
     );
 }
+
+/// A client that never got the reply asks again, so reading must not move past what it lost.
+#[test]
+fn mail_whose_reply_was_lost_is_read_again_until_its_ids_are_acknowledged() {
+    let rt = Runtime::new();
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name": "m", "kind": "fake", "argv": ["sleep", "60"]}),
+    );
+    for body in ["one", "two", "three"] {
+        ok(&rt, "agent.mail_send", json!({"to": "m", "body": body}));
+    }
+    let batch = || {
+        let r = ok(
+            &rt,
+            "agent.mail_read",
+            json!({"agent": "m", "unread_only": true, "limit": 2}),
+        );
+        let list = r["messages"].as_array().unwrap().clone();
+        let bodies: Vec<String> = list
+            .iter()
+            .map(|x| x["body"].as_str().unwrap().into())
+            .collect();
+        let ids: Vec<Value> = list.iter().map(|x| x["id"].clone()).collect();
+        (bodies, ids)
+    };
+    let (lost, _) = batch();
+    assert_eq!(lost, ["one", "two"]);
+    let (bodies, ids) = batch();
+    assert_eq!(bodies, lost, "the retry skipped what the client never got");
+    let ack = || {
+        ok(
+            &rt,
+            "agent.mail_ack",
+            json!({"agent": "m", "ids": ids.clone()}),
+        )["marked"]
+            .clone()
+    };
+    assert_eq!(ack(), 2);
+    // A lost acknowledgement sent again does not reach the next message.
+    assert_eq!(ack(), 0);
+    assert_eq!(batch().0, ["three"]);
+    let e = rt
+        .call("agent.mail_read", json!({"agent": "m", "mark_seen": true}))
+        .unwrap_err();
+    assert!(
+        e.code == "invalid_params" && e.message.contains("agent.mail_ack"),
+        "{e:?}"
+    );
+    for ids in [json!([]), json!(["1"]), json!([-1]), Value::Null] {
+        let e = rt
+            .call("agent.mail_ack", json!({"agent": "m", "ids": ids}))
+            .unwrap_err();
+        assert_eq!(e.code, "invalid_params");
+    }
+}
+
+/// A record of who acted and when is written again by a repeat, and announced again.
+#[test]
+fn marking_unread_twice_records_and_announces_it_twice() {
+    let rt = Runtime::new();
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name": "u", "kind": "fake", "argv": ["sleep", "60"]}),
+    );
+    let mark = || {
+        ok(&rt, "agent.mark_unread", json!({"agent": "u", "by": "me"}))["at_ms"]
+            .as_u64()
+            .unwrap()
+    };
+    let first = mark();
+    std::thread::sleep(Duration::from_millis(5));
+    assert!(mark() > first);
+    let events = ok(&rt, "events.poll", json!({"after": 0})).to_string();
+    assert_eq!(events.matches("agent.marked_unread").count(), 2, "{events}");
+    for a in ["agent.mark_unread", "agent.settle", "fan.select"] {
+        assert_eq!(
+            policy::of_name(a).unwrap().idempotency,
+            Idempotency::Once,
+            "{a}"
+        );
+    }
+}

@@ -113,6 +113,7 @@ fn every_action_is_registered_with_a_scope() {
         "agent.queue_list",
         "agent.mail_send",
         "agent.mail_read",
+        "agent.mail_ack",
         "agent.mail_policy",
         "agent.mail_grant",
         "fan.start",
@@ -1191,7 +1192,13 @@ fn mail_is_verified_bounded_granted_and_wake_never_pastes_the_body() {
     assert_eq!(m["messages"].as_array().unwrap().len(), 2);
     assert_eq!(m["messages"][0]["body"], "hi there");
     assert_eq!(m["messages"][0]["untrusted"], true);
-    ok(&r, "agent.mail_read", json!({"agent": "mb"}));
+    let ids: Vec<Value> = m["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["id"].clone())
+        .collect();
+    ok(&r, "agent.mail_ack", json!({"agent": "mb", "ids": ids}));
     assert_eq!(
         ok(
             &r,
