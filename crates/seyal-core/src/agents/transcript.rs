@@ -414,11 +414,14 @@ mod tests {
     fn a_fifo_is_refused_at_once() {
         let h = Home::new("fifo");
         let fifo = h.0.join(".claude/projects/p/pipe.jsonl");
-        let made = std::process::Command::new("mkfifo")
-            .arg(&fifo)
-            .status()
-            .unwrap();
-        assert!(made.success(), "mkfifo");
+        let made = crate::childenv::run_bounded(
+            &["mkfifo", fifo.to_str().unwrap()],
+            None,
+            std::time::Duration::from_secs(5),
+            4096,
+        )
+        .expect("mkfifo starts");
+        assert_eq!(made.code, Some(0), "mkfifo: {}", made.out);
         // Nothing has the other end open: opening it for reading blocking would hang forever.
         assert_eq!(
             read_claude(&h, fifo.to_str().unwrap(), 1),
