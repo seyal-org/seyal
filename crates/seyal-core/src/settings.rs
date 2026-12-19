@@ -114,6 +114,12 @@ pub const DEFS: &[Def] = &[
         description: "The sidebar: hidden, a rail of tab tiles (`collapsed`), or full rows. Shown, it always lists agents and background processes below the tabs",
     },
     Def {
+        key: "ui.project_markers",
+        kind: Kind::Text,
+        default: || json!(".git,.hg,.jj,.svn"),
+        description: "File or folder names (comma-separated) that mark the root of a project: a tab nobody renamed is named after the nearest folder above its shell that holds one. Empty uses the default",
+    },
+    Def {
         key: "ui.tabs",
         kind: Kind::Choice(&["sidebar", "titlebar"]),
         default: || json!("sidebar"),

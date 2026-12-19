@@ -156,11 +156,33 @@ fn tool_tip(app: &App, tool: &Tool) -> Option<(&'static str, Option<String>)> {
         ),
         Tool::NewTab => ("New tab", chord(Command::NewTab)),
         Tool::Sessions => ("All tabs", None),
+        Tool::RailEmpty => ("No agents or processes running", None),
+        Tool::RailHost => ("Host and connections", None),
         _ => return None,
     })
 }
 
 impl App {
+    /// Where a tooltip's control is: in the title bar, or one of the rail's two tiles.
+    fn tip_rect(
+        &self,
+        toolbar: &Toolbar,
+        geometry: &scene::Geometry,
+        tool: &Tool,
+    ) -> Option<[f32; 4]> {
+        match tool {
+            Tool::RailEmpty | Tool::RailHost => {
+                let layout = self.panels.sidebar_view(geometry.left_panel?);
+                if matches!(tool, Tool::RailHost) {
+                    Some(layout.host)
+                } else {
+                    layout.agents.empty
+                }
+            }
+            _ => toolbar_rect(toolbar, tool),
+        }
+    }
+
     /// The shortcut for a default-key command as it is written for display: the chord the person
     /// bound to the same action when there is one, else the default chord of the key table.
     pub(super) fn command_chord(&self, command: Command) -> Option<String> {
@@ -222,6 +244,21 @@ impl App {
                 Some(tool) if tool_tip(self, tool).is_some() => (Some(tool.clone()), None),
                 _ => (None, None),
             };
+        }
+        if self.panels.rail_shown()
+            && let Some(rect) = geometry.left_panel.filter(|rect| contains(*rect, point))
+        {
+            let layout = self.panels.sidebar_view(rect);
+            if layout.host[2] > 0.0 && contains(layout.host, point) {
+                return (Some(Tool::RailHost), None);
+            }
+            if layout
+                .agents
+                .empty
+                .is_some_and(|tile| contains(tile, point))
+            {
+                return (Some(Tool::RailEmpty), None);
+            }
         }
         let tab = geometry
             .left_panel
@@ -304,11 +341,16 @@ impl App {
             }
         }
         if let Some(tool) = self.hints.tip.shown()
-            && let Some(rect) = toolbar_rect(toolbar, tool)
+            && let Some(rect) = self.tip_rect(toolbar, geometry, tool)
             && let Some((text, chord)) = tool_tip(self, tool)
         {
             let start = scene.len();
-            let at = [rect[0], rect[1] + rect[3] + 6.0];
+            // The rail's tiles sit at the window's edge: their tip opens beside them.
+            let at = if matches!(tool, Tool::RailEmpty | Tool::RailHost) {
+                [rect[0] + rect[2] + 8.0, rect[1] + (rect[3] - 25.5) * 0.5]
+            } else {
+                [rect[0], rect[1] + rect[3] + 6.0]
+            };
             kit::tooltip(scene, at, text, chord.as_deref(), geometry.viewport);
             // `tipin`: 140 ms ease, rising 3 pt while it fades in.
             if let Some(age) = self

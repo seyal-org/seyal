@@ -64,6 +64,8 @@ pub(crate) const TIP: Duration = Duration::from_millis(140);
 pub(crate) const TRAY: Duration = Duration::from_millis(350);
 /// Pane header controls fade and slide in over 160 ms.
 pub(crate) const CONTROLS: Duration = Duration::from_millis(160);
+/// The pane header's grab handle cross-fades with the program tile over 120 ms.
+pub(crate) const HANDLE: Duration = Duration::from_millis(120);
 /// An inbox entry slides out over 200 ms.
 pub(crate) const SLIDE_OUT: Duration = Duration::from_millis(200);
 /// A toast arrives over 500 ms on the spring (the design's `tst`).

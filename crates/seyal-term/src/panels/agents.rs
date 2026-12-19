@@ -506,9 +506,21 @@ pub(in crate::app) fn draw_agents(
             rail_more_tile(scene, rect, hidden, colors);
         }
         if let Some(rect) = layout.empty {
-            // Nothing runs: a faint tile marks where agents will appear.
-            shape(scene, rect, 9.0, tokens::tray(colors.dark), NONE);
-            icon(scene, [rect[0] + 16.0, rect[1] + 16.0], Icon::Overflow, t3);
+            // Nothing runs: a faint tile with a quiet glyph marks where agents will appear. It
+            // says so on hover ("No agents or processes running") and to a screen reader.
+            let hot = contains(rect, pointer);
+            shape(
+                scene,
+                rect,
+                9.0,
+                if hot {
+                    tokens::row_hover(colors.dark)
+                } else {
+                    tokens::tray(colors.dark)
+                },
+                NONE,
+            );
+            icon(scene, [rect[0] + 16.0, rect[1] + 16.0], Icon::Idle, t2);
         }
         return;
     }

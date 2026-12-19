@@ -149,6 +149,8 @@ mod panels;
 mod param_cache;
 #[path = "paste_card.rs"]
 mod paste_card;
+#[path = "place.rs"]
+mod place;
 #[path = "popover.rs"]
 mod popover;
 #[path = "process_glyph.rs"]
@@ -520,9 +522,9 @@ struct App {
     /// The `ui.font` setting: the interface face list, or `system`.
     ui_font: String,
     /// The first title-bar tab a wheel scroll chose, with the tab that was active then.
-    tab_strip_scroll: Option<(usize, String)>,
+    /// Where the title-bar tab strip is scrolled to, and the animation toward it.
+    tab_strip: tabstrip::StripScroll,
     /// Wheel travel over the title-bar tabs not yet worth a whole tab.
-    tab_strip_wheel: f32,
     /// The first row the tab-overflow dropdown shows (the list scrolls by whole rows).
     overflow_first: usize,
     /// Saved hosts, what is connecting, and the Connections list position.
@@ -677,6 +679,8 @@ struct App {
     inbox_leaving: Option<(panels::InboxEntry, [f32; 4], Instant)>,
     /// Per pane: whether its header controls are showing and since when (their fade and slide).
     header_reveal: std::cell::RefCell<std::collections::HashMap<String, (bool, Instant)>>,
+    /// The same per pane for the header's grab handle (the program tile turning into four arrows).
+    handle_reveal: std::cell::RefCell<std::collections::HashMap<String, (bool, Instant)>>,
     /// Selection lenses (title-bar tab, segment, menu row) gliding to their rows.
     lens_glides: HashMap<(LensKind, usize), motion::RectTween>,
     /// Where the popover layer scales from, in device pixels.
@@ -849,8 +853,7 @@ impl App {
             font_size: 14.0,
             font_family: "monospace".into(),
             ui_font: "system".into(),
-            tab_strip_scroll: None,
-            tab_strip_wheel: 0.0,
+            tab_strip: tabstrip::StripScroll::default(),
             overflow_first: 0,
             conn: connections::State::default(),
             overflow_wheel: 0.0,
@@ -960,6 +963,7 @@ impl App {
             tray_at: None,
             inbox_leaving: None,
             header_reveal: Default::default(),
+            handle_reveal: Default::default(),
             lens_glides: HashMap::new(),
             popover_origin: [0.0; 2],
             right_panel_tween: None,
@@ -1601,14 +1605,7 @@ impl App {
 }
 
 fn display_cwd(path: &str) -> String {
-    if let Some(relative) = tabstrip::home_relative_path(path) {
-        return if relative.as_os_str().is_empty() {
-            "~".into()
-        } else {
-            format!("~/{}", relative.display())
-        };
-    }
-    path.to_owned()
+    tabstrip::tilde_path(path)
 }
 
 /// Where a pane's terminal text sits, in physical pixels of the window.

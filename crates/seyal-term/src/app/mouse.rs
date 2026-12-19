@@ -69,9 +69,21 @@ impl App {
         };
         self.force_dirty |= toolbar_changed
             || self.header_control_at(old) != self.header_control_at(new)
+            || self.header_handle_at(old) != self.header_handle_at(new)
             || self.panel_contains(old)
             || self.panel_contains(new)
             || self.overlay == Overlay::WorkspaceMenu;
+    }
+    /// The pane whose header handle (its leading tile) is under `point`: the part of a header
+    /// that says "grab here to move this pane". The whole header starts the same drag.
+    pub(super) fn header_handle_at(&self, point: Point) -> Option<String> {
+        if self.overlay != Overlay::None {
+            return None;
+        }
+        let (view, geometry, local) = self.pane_at(point)?;
+        chrome::header_handle(geometry.header)
+            .filter(|rect| contains(*rect, local))
+            .map(|_| view.pane.clone())
     }
     pub(super) fn divider_at_pointer(&self) -> Option<DividerHit> {
         if self.overlay != Overlay::None {
@@ -242,6 +254,8 @@ impl App {
             Tool::NewTab => self.new_tab(),
             // The same palette the menu's Command Palette item and its shortcut open.
             Tool::Jump => self.open_palette_list(""),
+            // Tooltip targets of the rail: never in the bar, so never hit there.
+            Tool::RailEmpty | Tool::RailHost => return false,
             Tool::TabClose(id) => self.confirm_action("tab.close", "tab", id),
             Tool::Tab(id) => {
                 let target = accessibility::NavigationTarget::Tab(id.clone());
@@ -358,6 +372,10 @@ impl App {
         if !self.pane_drag_moved {
             return;
         }
+        if let Some(window) = &self.window {
+            // A closed hand for as long as the pane is carried.
+            window.set_cursor(winit::window::CursorIcon::Grabbing);
+        }
         let geometry = self.geometry();
         self.drop_preview = if point[1] < TITLE_HEIGHT {
             match Toolbar::new(self, geometry.viewport[2]).hit(point) {
@@ -382,6 +400,9 @@ impl App {
             return;
         };
         let from_content = std::mem::take(&mut self.content_drag);
+        if let Some(window) = &self.window {
+            window.set_cursor(winit::window::CursorIcon::Default);
+        }
         if !self.pane_drag_moved {
             self.pane_drag_start = None;
             self.drop_preview = None;
@@ -647,6 +668,10 @@ impl App {
             let icon = match axis {
                 Some(DividerAxis::Vertical) => winit::window::CursorIcon::ColResize,
                 Some(DividerAxis::Horizontal) => winit::window::CursorIcon::RowResize,
+                // An open hand over the header's handle: grab it to move the pane.
+                None if self.header_handle_at(self.logical_pointer()).is_some() => {
+                    winit::window::CursorIcon::Grab
+                }
                 None => winit::window::CursorIcon::Default,
             };
             window.set_cursor(icon);
@@ -916,8 +941,9 @@ impl App {
         true
     }
 
-    /// A wheel or trackpad scroll over the title-bar tabs moves the strip by whole tabs; true
-    /// when the pointer was over the strip (the scroll is not for anything else).
+    /// A wheel or trackpad scroll over the title-bar tabs slides the strip sideways; true when
+    /// the pointer was over the strip (the scroll is not for anything else). A trackpad moves
+    /// it under the fingers; a wheel step glides.
     pub(super) fn scroll_title_tabs(&mut self, delta: MouseScrollDelta) -> bool {
         if self.overlay != Overlay::None || !super::chrome::tabs_in_titlebar(self) {
             return false;
@@ -928,32 +954,35 @@ impl App {
         if !toolbar.tray().is_some_and(|tray| contains(tray, point)) {
             return false;
         }
-        let Some((first, count, total)) = toolbar.tab_window() else {
+        let Some(strip) = toolbar.strip() else {
             return true;
         };
-        // Either axis scrolls the strip: the larger one counts. Points of travel per tab.
-        const PER_TAB: f32 = 36.0;
-        let travel = match delta {
-            MouseScrollDelta::LineDelta(x, y) => -(if x.abs() > y.abs() { x } else { y }) * PER_TAB,
+        let max = strip.max_offset();
+        // Either axis scrolls the strip: the larger one counts.
+        const PER_LINE: f32 = 48.0;
+        let (travel, smooth) = match delta {
+            MouseScrollDelta::LineDelta(x, y) => {
+                (-(if x.abs() > y.abs() { x } else { y }) * PER_LINE, false)
+            }
             MouseScrollDelta::PixelDelta(p) => {
                 let (x, y) = (p.x as f32, p.y as f32);
-                -(if x.abs() > y.abs() { x } else { y }) / self.scale
+                (-(if x.abs() > y.abs() { x } else { y }) / self.scale, true)
             }
         };
-        if !travel.is_finite() || total <= count {
+        if !travel.is_finite() || max <= 0.0 {
             return true;
         }
-        self.tab_strip_wheel += travel;
-        let steps = (self.tab_strip_wheel / PER_TAB).trunc();
-        if steps != 0.0 {
-            self.tab_strip_wheel -= steps * PER_TAB;
-            let to = (first as i64 + steps as i64).clamp(0, (total - count) as i64) as usize;
-            if to != first {
-                self.tab_strip_scroll = Some((to, self.tab.clone()));
-                self.force_dirty = true;
-                self.sync();
-            }
+        let now = Instant::now();
+        if smooth {
+            let at = (strip.offset + travel).clamp(0.0, max);
+            self.tab_strip.jump_to(at, now);
+        } else {
+            let at = (self.tab_strip.target() + travel).clamp(0.0, max);
+            let motion = self.motion_allowed();
+            self.tab_strip.go_to(at, now, motion);
         }
+        self.force_dirty = true;
+        self.sync();
         true
     }
 

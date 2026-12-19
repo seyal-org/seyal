@@ -70,14 +70,19 @@ impl TabEntry {
     }
 }
 
+/// The pane a tab is read from: its focused pane, else its first.
+fn lead_pane<'a>(tab: &'a serde_json::Value, leaves: &'a [String]) -> Option<&'a str> {
+    tab["focus"]
+        .as_str()
+        .filter(|focus| leaves.iter().any(|leaf| leaf == focus))
+        .or_else(|| leaves.first().map(String::as_str))
+}
+
 /// The tilde-abbreviated working directory of the tab's focused pane.
 pub(super) fn directory_of(app: &App, tab: &serde_json::Value) -> Option<String> {
     let mut leaves = Vec::new();
     tabstrip::collect(&tab["root"], &mut leaves);
-    let lead = tab["focus"]
-        .as_str()
-        .filter(|focus| leaves.iter().any(|leaf| leaf == focus))
-        .or_else(|| leaves.first().map(String::as_str))?;
+    let lead = lead_pane(tab, &leaves)?;
     app.panels
         .pane_metadata(lead)
         .and_then(|row| row.cwd.as_deref())
@@ -91,10 +96,28 @@ pub(super) fn directory_of(app: &App, tab: &serde_json::Value) -> Option<String>
         .map(tabstrip::tilde_path)
 }
 
-/// The title a tab shows everywhere: its name, or for a tab nobody renamed its focused pane's
-/// folder.
+/// The folder an unrenamed tab is named after: the project of its focused pane (the nearest
+/// ancestor with a project marker, found by Core) when there is one, else the folder the pane
+/// is in.
+fn naming_dir_of(app: &App, tab: &serde_json::Value) -> Option<String> {
+    let mut leaves = Vec::new();
+    tabstrip::collect(&tab["root"], &mut leaves);
+    let lead = lead_pane(tab, &leaves)?;
+    let row = app.panels.pane_metadata(lead);
+    let cwd = row.and_then(|row| row.cwd.as_deref()).or_else(|| {
+        app.last_layout["model"]["panes"]
+            .as_array()?
+            .iter()
+            .find(|pane| pane["id"] == lead)?["cwd"]
+            .as_str()
+    });
+    tabstrip::naming_dir(row.and_then(|row| row.project.as_deref()), cwd).map(str::to_owned)
+}
+
+/// The title a tab shows everywhere: its name, or for a tab nobody renamed its project (else
+/// its focused pane's folder).
 pub(super) fn title_of(app: &App, tab: &serde_json::Value, index: usize) -> String {
-    tabstrip::tab_title_in(tab, index, directory_of(app, tab).as_deref())
+    tabstrip::tab_title_in(tab, index, naming_dir_of(app, tab).as_deref())
 }
 
 /// The tabs of the active workspace, or of every workspace with `all`, in layout order.

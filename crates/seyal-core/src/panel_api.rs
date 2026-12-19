@@ -21,6 +21,7 @@ use crate::{
 };
 
 mod process;
+pub(crate) mod project;
 
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
@@ -270,6 +271,7 @@ impl Runtime {
         let table = snapshot.as_ref().map(|rows| rows.as_slice());
         let members = std::cell::OnceCell::new();
         let mut repositories = HashMap::new();
+        let markers = self.setting_str("ui.project_markers");
         let mut rows = Vec::with_capacity(pane_ids.len());
         for (pane, tab_id, tab_name, workspace) in pane_ids {
             let Some(t) = by_pane.get(pane.as_str()) else {
@@ -289,8 +291,9 @@ impl Runtime {
             let cwd = verified
                 .clone()
                 .or_else(|| t["cwd"].as_str().map(String::from));
-            let repo = if let Some(path) =
-                verified.filter(|_| active_workspace.as_deref() == Some(workspace.as_str()))
+            let verified_dir = verified.clone();
+            let active_pane = active_workspace.as_deref() == Some(workspace.as_str());
+            let repo = if let Some(path) = verified.filter(|_| active_pane)
             {
                 repositories
                     .entry(path.clone())
@@ -299,6 +302,12 @@ impl Runtime {
             } else {
                 None
             };
+            // The project the pane works in: the nearest marker folder above the verified
+            // directory, local panes of the active workspace only (a remote pane's files are not
+            // on this machine, and what a shell reports is not trusted to pick one).
+            let project = verified_dir.as_deref().filter(|_| active_pane).and_then(|path| {
+                project::cached_project_root(Path::new(path), &markers)
+            });
             let folder = cwd
                 .as_deref()
                 .and_then(|c| Path::new(c).file_name())
@@ -312,6 +321,7 @@ impl Runtime {
                 "tab": tab_id, "tab_name": tab_name,
                 "title": t["title"], "cwd": cwd, "folder": folder,
                 "repo": repo.as_ref().map(|(r, _)| r.display().to_string()),
+                "project": project.as_ref().map(|p| p.display().to_string()),
                 "branch": repo.as_ref().map(|(_, b)| b), "focused": focus.as_deref() == Some(pane.as_str()),
                 "agent": agent});
             if let Some(host) = remote_host {

@@ -6,6 +6,13 @@ pub(super) const NEEDS_PULSE: Duration = Duration::from_millis(3750);
 /// How far below its place a tab's cards start when the tab is switched to, in points.
 const TAB_SWAP_RISE: f32 = 5.0;
 
+/// The rail's empty tile as a screen reader sees it, and as a tooltip says it.
+const A11Y_RAIL_EMPTY: u64 = 0x7801_0100;
+pub(super) const RAIL_EMPTY_TEXT: &str = "No agents or processes running";
+
+/// Room kept beside the active tab when the strip scrolls it into view.
+const FOLLOW_MARGIN: f32 = 14.0;
+
 /// The empty state of a workspace with no tabs.
 const EMPTY_TITLE: &str = "No tabs in this workspace";
 const EMPTY_DETAIL: &str = "Open a terminal to start working here.";
@@ -15,29 +22,41 @@ impl App {
     /// How far a pane's header controls have faded in (0 hidden, 1 shown): `wanted` is whether
     /// they should show now, and a change of mind restarts the 160 ms fade from the other end.
     pub(super) fn controls_reveal(&self, pane: &str, wanted: bool) -> f32 {
+        self.reveal(&self.header_reveal, pane, wanted, motion::CONTROLS)
+    }
+
+    /// How far the header's grab handle has faded in over the program tile (0 tile, 1 arrows).
+    pub(super) fn handle_reveal(&self, pane: &str, wanted: bool) -> f32 {
+        self.reveal(&self.handle_reveal, pane, wanted, motion::HANDLE)
+    }
+
+    fn reveal(
+        &self,
+        map: &std::cell::RefCell<HashMap<String, (bool, Instant)>>,
+        pane: &str,
+        wanted: bool,
+        span: Duration,
+    ) -> f32 {
         if !self.motion_allowed() {
             return if wanted { 1.0 } else { 0.0 };
         }
-        let mut map = self.header_reveal.borrow_mut();
+        let mut map = map.borrow_mut();
         let now = Instant::now();
-        let entry = map
-            .entry(pane.to_owned())
-            .or_insert((wanted, now - motion::CONTROLS));
+        let entry = map.entry(pane.to_owned()).or_insert((wanted, now - span));
         if entry.0 != wanted {
             // Resume from where the other direction had got to, not from a jump.
-            let was = Self::reveal_at(*entry, now);
+            let was = Self::reveal_at(*entry, now, span);
             *entry = (
                 wanted,
-                now - motion::CONTROLS.mul_f32(if wanted { was } else { 1.0 - was }),
+                now - span.mul_f32(if wanted { was } else { 1.0 - was }),
             );
         }
-        Self::reveal_at(*entry, now)
+        Self::reveal_at(*entry, now, span)
     }
 
-    fn reveal_at((shown, since): (bool, Instant), now: Instant) -> f32 {
-        let t = (now.saturating_duration_since(since).as_secs_f32()
-            / motion::CONTROLS.as_secs_f32())
-        .clamp(0.0, 1.0);
+    fn reveal_at((shown, since): (bool, Instant), now: Instant, span: Duration) -> f32 {
+        let t = (now.saturating_duration_since(since).as_secs_f32() / span.as_secs_f32())
+            .clamp(0.0, 1.0);
         let eased = motion::Curve::EASE_OUT.at(t);
         if shown { eased } else { 1.0 - eased }
     }
@@ -51,6 +70,11 @@ impl App {
             .borrow()
             .values()
             .any(|(_, since)| now.saturating_duration_since(*since) < motion::CONTROLS)
+            || self
+                .handle_reveal
+                .borrow()
+                .values()
+                .any(|(_, since)| now.saturating_duration_since(*since) < motion::HANDLE)
             || self
                 .tray_at
                 .is_some_and(|at| now.saturating_duration_since(at) < motion::TRAY)
@@ -73,6 +97,7 @@ impl App {
             || self
                 .popover_transition
                 .is_some_and(|(started, opening)| started.elapsed() < self.popover_span(opening))
+            || self.tab_strip.moving(now)
     }
 
     /// Whether this tick must rebuild the scene for a clock-driven animation: true for every
@@ -106,6 +131,7 @@ impl App {
             || self.toast_fading(Instant::now())
             || self.focus_ring_moving(Instant::now())
             || self.sidebar_lens_moving(Instant::now())
+            || self.tab_strip.moving(Instant::now())
             || self.ws_sliding(Instant::now())
             || self.settings_animating()
     }
@@ -272,6 +298,37 @@ impl App {
         self.force_dirty = true;
         self.sync();
     }
+    /// Brings the active title-bar tab into view when it, the number of tabs or the strip's width
+    /// changed: a tab chosen by key, click or a new tab never waits out of sight. A wheel scroll
+    /// in between is left alone.
+    fn follow_active_tab(&mut self) {
+        if !chrome::tabs_in_titlebar(self) {
+            return;
+        }
+        let count = active_workspace_tabs(&self.last_layout).len();
+        let width = self.geometry().viewport[2];
+        let toolbar = Toolbar::new(self, width);
+        let Some(strip) = toolbar.strip() else {
+            return;
+        };
+        if !self.tab_strip.follow_due(&self.tab, count, strip.view[2]) {
+            return;
+        }
+        let Some(&(start, each)) = strip.spans.get(strip.active) else {
+            return;
+        };
+        let target = tabstrip::reveal_offset(
+            self.tab_strip.target(),
+            start,
+            each,
+            strip.view[2],
+            FOLLOW_MARGIN,
+        )
+        .min(strip.max_offset());
+        let motion = self.motion_allowed();
+        self.tab_strip.go_to(target, Instant::now(), motion);
+    }
+
     pub(super) fn sync(&mut self) {
         self.profiler.sync_begin();
         let window = self.window.clone();
@@ -308,6 +365,7 @@ impl App {
         if current_generations == self.generation && !self.force_dirty && !retry_images {
             return;
         }
+        self.follow_active_tab();
         let mut images = Vec::new();
         let mut images_pending = false;
         let (width, height) = self.viewport_size;
@@ -1090,6 +1148,17 @@ impl App {
         {
             panel_nodes.push(self.accessible_host_chip());
         }
+        if let Some(rect) = geometry.left_panel
+            && self.panels.rail_shown()
+            && self.panels.sidebar_view(rect).agents.empty.is_some()
+        {
+            // The rail's quiet tile has no text: say what it stands for.
+            panel_nodes.push(panels::AccessiblePanel {
+                id: A11Y_RAIL_EMPTY - 1,
+                label: "Agents and processes".into(),
+                rows: vec![(A11Y_RAIL_EMPTY, RAIL_EMPTY_TEXT.into(), false)],
+            });
+        }
         if geometry.left_panel.is_some() {
             panel_nodes.insert(0, ids.navigation_panel(&self.panels, self.appearance));
         } else {
@@ -1541,6 +1610,7 @@ impl App {
     /// rest, and without motion every lens is at its target.
     fn glide_lenses(&mut self, scene: &mut UiScene, now: Instant) {
         let motion_ok = self.motion_allowed();
+        let strip_scrolling = self.tab_strip.scrolling(now);
         let mut previous = std::mem::take(&mut self.lens_glides);
         let mut seen = HashMap::new();
         let mut counts: HashMap<LensKind, usize> = HashMap::new();
@@ -1556,7 +1626,9 @@ impl App {
                 LensKind::Menu => (motion::MENU_LENS, motion::Curve::EASE_OUT),
                 _ => (motion::MID, motion::Curve::SPRING),
             };
-            tween.retarget(rect, now, duration, curve, motion_ok);
+            // A tab lens stays on its capsule while the strip scrolls under it.
+            let follows = kind == LensKind::Tabs && strip_scrolling;
+            tween.retarget(rect, now, duration, curve, motion_ok && !follows);
             let at = tween.at(now);
             seen.insert(key, tween);
             at

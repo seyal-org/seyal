@@ -683,7 +683,16 @@ fn many_tabs_keep_a_minimum_width_and_overflow_into_a_list() {
     let toolbar = Toolbar::new(&app, 900.0);
     let slots = toolbar.tab_slots();
     assert!(slots.len() < 40 && !slots.is_empty());
-    assert!(slots.iter().all(|(r, _)| r[2] >= tabstrip::TAB_MIN_WIDTH));
+    // Every capsule holds its minimum along the strip; only an edge one is cut where it shows.
+    let strip = toolbar.strip().expect("a strip");
+    assert_eq!(strip.spans.len(), 40);
+    assert!(
+        strip
+            .spans
+            .iter()
+            .all(|(_, w)| *w >= tabstrip::TAB_MIN_WIDTH - 0.01)
+    );
+    assert!(strip.max_offset() > 0.0, "the strip scrolls");
     // The "+" and "\u{22ef}" buttons follow the tray, outside it.
     let tray = toolbar.tray().expect("a tray");
     let more = toolbar.sessions_button().expect("the overflow button");
@@ -728,9 +737,9 @@ fn seven_tabs_fit_at_1180_in_content_sized_capsules_without_overflow() {
         widths.iter().any(|w| (w - widths[0]).abs() > 1.0),
         "capsules follow their content, not one equal width: {widths:?}"
     );
-    // The active capsule is at least as wide as its name.
-    assert!(widths[2] >= kit::text_width("a-much-longer-tab-name", 13.0));
-    assert!(widths.iter().all(|w| *w >= tabstrip::TAB_MIN_WIDTH));
+    // The active capsule keeps room for its close button, and none is narrower than its minimum.
+    assert!(widths[2] >= tabstrip::TAB_MIN_ACTIVE - 0.01);
+    assert!(widths.iter().all(|w| *w >= tabstrip::TAB_MIN_WIDTH - 0.01));
 }
 
 #[test]
@@ -1617,6 +1626,7 @@ fn tile_row(process: &str, cwd: &str, argv: &str) -> panels::PaneRow {
         folder: "f".into(),
         cwd: Some(cwd.into()),
         repo: None,
+        project: None,
         branch: None,
         focused: true,
         agent: None,
