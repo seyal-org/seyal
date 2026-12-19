@@ -222,7 +222,15 @@ impl Runtime {
                     .as_ref()
                     .is_none_or(|r| !interactive_shell(&r.args))
             {
-                found = Some(label(child, child_row.as_ref()));
+                // A shell given a command (`sh -c "sleep 30"`) is only a wrapper unless it
+                // replaced itself with that command: name what it is running.
+                let inner = tree.as_ref().zip(child_row.as_ref()).and_then(|(t, r)| {
+                    t.running_under(child, &r.args, is_shell)
+                });
+                found = Some(match inner {
+                    Some(r) => label(r.pid, Some(&r)),
+                    None => label(child, child_row.as_ref()),
+                });
             }
             // 2. A program holding the terminal in front of the shell.
             if found.is_none()
@@ -278,12 +286,17 @@ impl Runtime {
 /// script operand, or with `-i`. A shell started with a command (`sh -c "a; b"`) or a script is
 /// the program the pane runs, not an idle prompt.
 fn interactive_shell(args: &str) -> bool {
+    interactive_shell_by(args, is_shell)
+}
+
+/// [`interactive_shell`] with the test for a shell name given.
+fn interactive_shell_by(args: &str, known: impl Fn(&str) -> bool) -> bool {
     let mut words = args.split_whitespace();
     let name = words
         .next()
         .map(|w| w.trim_start_matches('-').rsplit('/').next().unwrap_or(w))
         .unwrap_or("");
-    if !is_shell(name) {
+    if !known(name) {
         return false;
     }
     let (mut command, mut interactive, mut operand) = (false, false, false);
@@ -304,6 +317,10 @@ mod tests {
 
     #[test]
     fn a_shell_with_a_command_or_a_script_is_not_an_interactive_prompt() {
+        // A fixed list of shell names, so the result does not depend on the shells this
+        // machine happens to have installed.
+        let known = |n: &str| matches!(n, "sh" | "bash" | "zsh");
+        let interactive_shell = |a: &str| interactive_shell_by(a, known);
         for idle in ["/bin/sh", "-zsh", "bash -i", "sh -i", "/bin/bash --norc"] {
             assert!(interactive_shell(idle), "{idle}");
         }

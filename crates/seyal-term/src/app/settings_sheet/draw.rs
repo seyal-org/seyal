@@ -928,9 +928,13 @@ pub(super) fn build_with(
         }
     });
     let foot_y = bottom + 1.0;
+    // The toggle's label is as wide as it measures in the face in use (at least the 140 the
+    // footer was laid out for), so a wider system face never cuts it.
+    const NAMES: &str = "Show setting names";
+    let names_w = tw(NAMES, 13.0).ceil().max(140.0);
     // Stops short of the "Reset all…" button and wraps onto up to three lines, so the whole
     // sentence shows at any window width.
-    let mut notice_w = cx1 - cx0 - 330.0;
+    let mut notice_w = cx1 - cx0 - 330.0 - (names_w - 140.0);
     if sheet.undo.is_some() {
         let undo = [cx0 + notice_w - 70.0, foot_y + 10.0, 70.0, 32.0];
         out.button(undo, "Undo", Target::Undo, false, base);
@@ -953,18 +957,23 @@ pub(super) fn build_with(
         toggle,
         sheet.show_names,
         Target::Names,
-        "Show setting names",
+        NAMES,
         base,
     );
     out.text_aligned(
-        [toggle[0] - 150.0, foot_y, 140.0, FOOT - 1.0],
-        "Show setting names",
+        [toggle[0] - 10.0 - names_w, foot_y, names_w, FOOT - 1.0],
+        NAMES,
         c.text,
         13.0,
         false,
         2,
     );
-    let reset_all = [toggle[0] - 150.0 - 120.0, foot_y + 10.0, 110.0, 32.0];
+    let reset_all = [
+        toggle[0] - 10.0 - names_w - 120.0,
+        foot_y + 10.0,
+        110.0,
+        32.0,
+    ];
     // Nothing to reset: the button is shown but not available.
     let anything = sheet
         .model
