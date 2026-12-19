@@ -121,7 +121,10 @@ pub(crate) fn set_panic_configuration(list: Option<Vec<String>>) {
 }
 
 pub fn panic_literals_loaded() -> bool {
-    PANIC_LITERALS.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    PANIC_LITERALS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some()
 }
 
 /// The text of a panic as the daemon prints it: thread, place and message, with the message passed

@@ -35,7 +35,7 @@ fn open_at(dir: BorrowedFd<'_>, name: &OsStr, flags: i32, mode: u32) -> std::io:
 /// Opens an absolute directory from a stable `/` descriptor. Every component, including the
 /// configured root itself and its ancestors, is opened without following symlinks.
 fn open_absolute_dir(path: &Path) -> std::io::Result<OwnedFd> {
-    use rustix::fs::{open, Mode, OFlags, RawMode};
+    use rustix::fs::{Mode, OFlags, RawMode, open};
     if !path.is_absolute() {
         return Err(std::io::Error::from(std::io::ErrorKind::InvalidInput));
     }
@@ -221,12 +221,7 @@ fn store_name_refused(root: &Path, first: &str, second: Option<&str>, write: boo
 }
 
 impl Runtime {
-    pub(crate) fn unlink_held(
-        &self,
-        dir: &File,
-        name: &str,
-        expected: (u64, u64),
-    ) -> bool {
+    pub(crate) fn unlink_held(&self, dir: &File, name: &str, expected: (u64, u64)) -> bool {
         let mut c = Path::new(name).components();
         if !matches!(c.next(), Some(Component::Normal(_))) || c.next().is_some() {
             return false;
@@ -238,8 +233,12 @@ impl Runtime {
         if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
             return false;
         }
-        let Ok(fd) = open_at(dir.as_fd(), OsStr::new(name), libc::O_RDONLY | libc::O_NONBLOCK, 0)
-        else {
+        let Ok(fd) = open_at(
+            dir.as_fd(),
+            OsStr::new(name),
+            libc::O_RDONLY | libc::O_NONBLOCK,
+            0,
+        ) else {
             return false;
         };
         let file = File::from(fd);
@@ -251,10 +250,20 @@ impl Runtime {
         unlinkat(dir, name, AtFlags::empty()).is_ok()
     }
 
-    pub(crate) fn read_named_held(&self, dir: &File, path: &Path, name: &str) -> Result<File, ErrorBody> {
+    pub(crate) fn read_named_held(
+        &self,
+        dir: &File,
+        path: &Path,
+        name: &str,
+    ) -> Result<File, ErrorBody> {
         self.refuse_state(path)?;
-        let fd = open_at(dir.as_fd(), OsStr::new(name), libc::O_RDONLY | libc::O_NONBLOCK, 0)
-            .map_err(|e| err("io", e.to_string()))?;
+        let fd = open_at(
+            dir.as_fd(),
+            OsStr::new(name),
+            libc::O_RDONLY | libc::O_NONBLOCK,
+            0,
+        )
+        .map_err(|e| err("io", e.to_string()))?;
         let file = File::from(fd);
         let metadata = file.metadata().map_err(|e| err("io", e.to_string()))?;
         if !metadata.is_file() {
@@ -272,11 +281,16 @@ impl Runtime {
             return false;
         }
         use rustix::fs::{AtFlags, FileType, statat, unlinkat};
-        let Ok(st) = statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) else { return false };
-        if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile { return false; }
-        let Ok(file) = self.read_named_held(dir, path, name) else { return false };
-        self.refuse_writable_file(&file).is_ok()
-            && unlinkat(dir, name, AtFlags::empty()).is_ok()
+        let Ok(st) = statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) else {
+            return false;
+        };
+        if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
+            return false;
+        }
+        let Ok(file) = self.read_named_held(dir, path, name) else {
+            return false;
+        };
+        self.refuse_writable_file(&file).is_ok() && unlinkat(dir, name, AtFlags::empty()).is_ok()
     }
 
     pub(crate) fn publish_held(
@@ -300,8 +314,13 @@ impl Runtime {
         if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile {
             return Err(denied_race());
         }
-        let fd = open_at(dir.as_fd(), OsStr::new(part), libc::O_RDONLY | libc::O_NONBLOCK, 0)
-            .map_err(|e| err("denied", e.to_string()))?;
+        let fd = open_at(
+            dir.as_fd(),
+            OsStr::new(part),
+            libc::O_RDONLY | libc::O_NONBLOCK,
+            0,
+        )
+        .map_err(|e| err("denied", e.to_string()))?;
         let file = File::from(fd);
         use std::os::unix::fs::MetadataExt;
         let m = file.metadata().map_err(|e| err("io", e.to_string()))?;
@@ -570,11 +589,10 @@ impl Runtime {
     pub fn open_dir_in(&self, path: &str, roots: &[PathBuf]) -> Result<File, ErrorBody> {
         let (root, rel) = Self::under(path, roots)?;
         self.refuse_state(&root.join(&rel))?;
-        open_dir_below(&root, &rel)
-            .map_err(|e| match e.raw_os_error() {
-                Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK) => denied_race(),
-                _ => err("io", e.to_string()),
-            })
+        open_dir_below(&root, &rel).map_err(|e| match e.raw_os_error() {
+            Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK) => denied_race(),
+            _ => err("io", e.to_string()),
+        })
     }
 
     /// The root `path` lies under and its remainder, from the canonical path.
@@ -599,13 +617,19 @@ impl Runtime {
     /// here could change the directory whose protected names were checked.
     pub(crate) fn hold_write_parent(&self, parent: &Path) -> Result<File, ErrorBody> {
         self.refuse_state(parent)?;
-        if !self.read_roots().iter().any(|root| parent.starts_with(root)) {
+        if !self
+            .read_roots()
+            .iter()
+            .any(|root| parent.starts_with(root))
+        {
             return Err(err("denied", "path is outside the authorized roots"));
         }
-        open_absolute_dir(parent).map(File::from).map_err(|e| match e.raw_os_error() {
-            Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK) => denied_race(),
-            _ => err("io", e.to_string()),
-        })
+        open_absolute_dir(parent)
+            .map(File::from)
+            .map_err(|e| match e.raw_os_error() {
+                Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK) => denied_race(),
+                _ => err("io", e.to_string()),
+            })
     }
 
     /// Opens (creating as `how` says) a regular file for writing inside an authorized root, with
@@ -614,7 +638,9 @@ impl Runtime {
     /// is refused.
     pub fn open_write(&self, path: &Path, how: Create) -> Result<File, ErrorBody> {
         let full = self.authorize_write(path)?;
-        let parent = full.parent().ok_or_else(|| err("invalid_params", "path must name a file"))?;
+        let parent = full
+            .parent()
+            .ok_or_else(|| err("invalid_params", "path must name a file"))?;
         let held = self.hold_write_parent(parent)?;
         self.open_write_held(&held, parent, full.file_name().unwrap_or_default(), how)
     }
@@ -761,8 +787,8 @@ mod fs_confinement_tests {
 
     #[test]
     fn absolute_root_walk_rejects_symlink_ancestors_and_opens_real_roots() {
-        let base = fs::canonicalize(crate::test_support::unique_dir("fs-confinement-root"))
-            .unwrap();
+        let base =
+            fs::canonicalize(crate::test_support::unique_dir("fs-confinement-root")).unwrap();
         let actual = base.join("actual");
         let alias = base.join("alias");
         fs::create_dir_all(actual.join("child")).unwrap();

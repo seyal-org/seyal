@@ -327,10 +327,16 @@ impl Runtime {
             Ok(_) => true,
             Err(e) => e.kind() != std::io::ErrorKind::NotFound,
         };
-        let existing_install = state_file.as_ref().is_some_and(|f| path_is_existing_or_unreadable(f))
-            || settings_file.as_ref().is_some_and(|f| path_is_existing_or_unreadable(f))
+        let existing_install = state_file
+            .as_ref()
+            .is_some_and(|f| path_is_existing_or_unreadable(f))
+            || settings_file
+                .as_ref()
+                .is_some_and(|f| path_is_existing_or_unreadable(f))
             || state_dir.as_ref().is_some_and(|d| {
-                [LAYOUT_ID_MARK, SESSION_HWM].iter().any(|mark| path_is_existing_or_unreadable(&d.join(mark)))
+                [LAYOUT_ID_MARK, SESSION_HWM]
+                    .iter()
+                    .any(|mark| path_is_existing_or_unreadable(&d.join(mark)))
             });
         let loaded = crate::persistence::persist::load(state_file.as_deref());
         let (mut model, revision, status) = (loaded.model, loaded.revision, loaded.status);

@@ -325,7 +325,11 @@ fn index_write(
         .collect();
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
-    let temp = format!("{INDEX}.tmp-{:x}-{:x}", std::process::id(), NEXT_TEMP.fetch_add(1, Ordering::Relaxed));
+    let temp = format!(
+        "{INDEX}.tmp-{:x}-{:x}",
+        std::process::id(),
+        NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+    );
     rt.atomic_write_held(parent, dir, &temp, INDEX, body.as_bytes())
         .map_err(|e| std::io::Error::other(e.message))
 }

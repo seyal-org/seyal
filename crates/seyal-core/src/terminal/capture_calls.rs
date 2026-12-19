@@ -254,17 +254,20 @@ impl Runtime {
                     }
                     None => vec![],
                 };
-                let name = path.file_name().ok_or_else(|| err("invalid_params", "path must name a file"))?;
-                let f = self.open_write_held(
-                    &parent,
-                    &dir,
-                    name,
-                    if p["overwrite"].as_bool().unwrap_or(false) {
-                        crate::roots::Create::Truncate
-                    } else {
-                        crate::roots::Create::New
-                    },
-                )
+                let name = path
+                    .file_name()
+                    .ok_or_else(|| err("invalid_params", "path must name a file"))?;
+                let f = self
+                    .open_write_held(
+                        &parent,
+                        &dir,
+                        name,
+                        if p["overwrite"].as_bool().unwrap_or(false) {
+                            crate::roots::Create::Truncate
+                        } else {
+                            crate::roots::Create::New
+                        },
+                    )
                     .map_err(|e| {
                         if e.code == "conflict" {
                             err(
@@ -336,11 +339,7 @@ impl Runtime {
                 };
                 let deleted = p["delete"].as_bool().unwrap_or(false)
                     && a.path.file_name().is_some_and(|name| {
-                        self.unlink_held(
-                            &a.parent,
-                            &name.to_string_lossy(),
-                            a.identity,
-                        )
+                        self.unlink_held(&a.parent, &name.to_string_lossy(), a.identity)
                     });
                 self.emit("capture.stopped", json!({"session": id, "bytes": bytes}));
                 Ok(
@@ -413,7 +412,15 @@ impl Runtime {
             .values()
             .map(|a| a.path.clone())
             .collect();
-        let names = capture::expired(self, parent, dir, keep, age, crate::agents::now_ms(), &active);
+        let names = capture::expired(
+            self,
+            parent,
+            dir,
+            keep,
+            age,
+            crate::agents::now_ms(),
+            &active,
+        );
         let (gone, r) = capture::remove(self, parent, dir, &names);
         self.st.note_side_write("capture_index", &r);
         gone

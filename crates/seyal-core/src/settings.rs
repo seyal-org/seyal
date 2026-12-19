@@ -1,7 +1,11 @@
 //! Validated settings. Every setting is declared once (key, type, default, description) so the CLI,
 //! MCP and terminal settings UI all discover and validate the same way. Persisted as JSON.
 
-use std::{collections::BTreeMap, path::{Path, PathBuf}, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -928,7 +932,11 @@ impl Settings {
             loaded = payload.unwrap_or_default();
         }
         let record = loaded.remove(crate::consent::STORE_KEY);
-        let had_store = existing_install || s.file.as_ref().is_some_and(|f| path_exists_or_unreadable(f)) || record.is_some();
+        let had_store = existing_install
+            || s.file
+                .as_ref()
+                .is_some_and(|f| path_exists_or_unreadable(f))
+            || record.is_some();
         // Unknown or invalid stored values are dropped, never trusted.
         for (k, v) in loaded {
             if DEFS
@@ -965,19 +973,35 @@ impl Settings {
         {
             return Some((v.clone(), "client"));
         }
-        Some(match self.values.get(key).or_else(|| {
-            if key == "mcp.grant" { self.consent.approved.get(key) } else { None }
-        }) {
-            Some(v) => (v.clone(), "shared"),
-            None => ((d.default)(), "default"),
-        })
+        Some(
+            match self.values.get(key).or_else(|| {
+                if key == "mcp.grant" {
+                    self.consent.approved.get(key)
+                } else {
+                    None
+                }
+            }) {
+                Some(v) => (v.clone(), "shared"),
+                None => ((d.default)(), "default"),
+            },
+        )
     }
 
     pub fn get(&self, key: &str) -> Option<Value> {
         let d = DEFS.iter().find(|d| d.key == key)?;
-        Some(self.values.get(key).cloned().or_else(|| {
-            if key == "mcp.grant" { self.consent.approved.get(key).cloned() } else { None }
-        }).unwrap_or_else(d.default))
+        Some(
+            self.values
+                .get(key)
+                .cloned()
+                .or_else(|| {
+                    if key == "mcp.grant" {
+                        self.consent.approved.get(key).cloned()
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_else(d.default),
+        )
     }
 
     /// Records a change for the writer and returns its number (`Runtime::flush_settings` writes
