@@ -31,7 +31,7 @@ pub struct Resolved {
 }
 
 /// A conversation id is passed as one argument and must never read as an option.
-pub fn resume_id_ok(id: &str) -> bool {
+pub(crate) fn resume_id_ok(id: &str) -> bool {
     !id.is_empty()
         && !id.starts_with('-')
         && id.len() <= 128
@@ -41,7 +41,7 @@ pub fn resume_id_ok(id: &str) -> bool {
 }
 
 /// Argv bounds shared by every launch path.
-pub fn check_argv(argv: &[String]) -> Result<(), ErrorBody> {
+pub(crate) fn check_argv(argv: &[String]) -> Result<(), ErrorBody> {
     if argv.is_empty() {
         return Err(err("invalid_params", "argv is empty"));
     }
