@@ -403,7 +403,9 @@ pub(in crate::app) fn draw_sidebar_with(
         let Some(entry) = state.navigator.get(index) else {
             continue;
         };
-        let keyed = state.focus == Some(PanelFocus::Sidebar) && state.sidebar_sel == index;
+        let keyed = state.focus == Some(PanelFocus::Sidebar)
+            && state.keyboard_focus
+            && state.sidebar_sel == index;
         match entry {
             NavigatorRow::Tab(tab) if state.rail_shown() => {
                 draw_rail_item(scene, row_rect, tab, keyed, pointer, colors, appearance);

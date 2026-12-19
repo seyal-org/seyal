@@ -759,6 +759,7 @@ impl App {
             return;
         }
         self.read_panel_settings();
+        self.panels.keyboard_focus = false;
         self.panels.focus = match (on, which) {
             (true, "sidebar") if take_focus => Some(PanelFocus::Sidebar),
             (true, "changes" | "files" | "activity" | "right") if take_focus => {
@@ -1339,7 +1340,10 @@ impl App {
                 Some(SidebarHit::AgentsHeader) => self.toggle_agents_section(),
                 Some(SidebarHit::AgentsDivider) => {}
                 Some(SidebarHit::Host) => self.toggle_connections(),
-                _ => self.panels.focus = Some(PanelFocus::Sidebar),
+                _ => {
+                    self.panels.focus = Some(PanelFocus::Sidebar);
+                    self.panels.keyboard_focus = false;
+                }
             }
             self.force_dirty = true;
             self.sync();
@@ -1350,6 +1354,7 @@ impl App {
         {
             let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
             self.panels.focus = Some(PanelFocus::Right);
+            self.panels.keyboard_focus = false;
             match right_hit(&layout, point) {
                 Some(RightHit::Tab(RightMode::Changes)) => self.set_panel("changes", true, true),
                 Some(RightHit::Tab(RightMode::Files)) => self.set_panel("files", true, true),
@@ -1644,6 +1649,7 @@ impl App {
             }
         }
         self.clamp_panel_scroll();
+        self.panels.keyboard_focus = used && self.panels.focus.is_some();
         self.force_dirty = true;
         self.sync();
         used

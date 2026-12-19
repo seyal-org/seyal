@@ -487,6 +487,10 @@ impl GpuPainter {
         line_height: f32,
     ) {
         self.resolved_family = choose_font_family(&family, &fallback, self.font_system.db());
+        self.ui.set_mono_family(
+            (!self.resolved_family.is_empty() && self.resolved_family != "monospace")
+                .then(|| self.resolved_family.clone()),
+        );
         self.font_style_italic = italic;
         self.ligatures = ligatures;
         self.line_height = line_height.clamp(0.8, 2.0);

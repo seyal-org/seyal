@@ -441,6 +441,7 @@ fn text(scene: &mut UiScene, rect: Rect, text: &str, size: f32, color: UiColor, 
             align_right: style.right,
             ellipsize_middle: style.middle,
             ellipsize_start: style.start,
+            mono: style.mono,
             ..UiText::default()
         });
     }
@@ -453,6 +454,8 @@ struct TextStyle {
     right: bool,
     middle: bool,
     start: bool,
+    /// The terminal's font (code and diff lines).
+    mono: bool,
 }
 
 fn t2(colors: ChromeColors) -> UiColor {
@@ -688,7 +691,7 @@ fn draw_changes(
         empty(scene, layout, title, detail, colors);
         return;
     }
-    let keyed = state.focus == Some(PanelFocus::Right);
+    let keyed = state.focus == Some(PanelFocus::Right) && state.keyboard_focus;
     let visible = layout.list_rows();
     let shown = changes.files.len().saturating_sub(state.first).min(visible);
     let mut ring = None;
@@ -743,8 +746,16 @@ fn draw_diff(scene: &mut UiScene, layout: &RightLayout, state: &PanelsState, col
     let Some(file) = state.selected_file() else {
         return;
     };
+    let lines = diff_lines(&state.changes.diff, &file.path);
+    // The tray fits its content: the path row, the lines it shows and a little padding below,
+    // never taller than the room under the list.
+    let rows = layout.diff_rows();
+    let shown = lines.len().saturating_sub(state.diff_first).min(rows);
+    let cut = state.changes.truncated && state.diff_first + rows >= lines.len();
+    let wanted = DIFF_HEAD + (shown.max(1) + usize::from(cut)) as f32 * DIFF_LINE + 8.0;
+    let tray = [body[0], body[1], body[2], wanted.min(body[3])];
     scene.shape(UiShape {
-        rect: body,
+        rect: tray,
         fill: tokens::tray(colors.dark),
         border_width: Some(0.0),
         radii: [DIFF_RADIUS; 4],
@@ -778,7 +789,6 @@ fn draw_diff(scene: &mut UiScene, layout: &RightLayout, state: &PanelsState, col
             ..TextStyle::default()
         },
     );
-    let lines = diff_lines(&state.changes.diff, &file.path);
     if lines.is_empty() {
         text(
             scene,
@@ -795,7 +805,6 @@ fn draw_diff(scene: &mut UiScene, layout: &RightLayout, state: &PanelsState, col
         );
         return;
     }
-    let rows = layout.diff_rows();
     for (i, (kind, line)) in lines.iter().skip(state.diff_first).take(rows).enumerate() {
         let r = [
             body[0],
@@ -818,15 +827,18 @@ fn draw_diff(scene: &mut UiScene, layout: &RightLayout, state: &PanelsState, col
             line,
             11.5,
             diff_text(*kind, colors),
-            TextStyle::default(),
+            TextStyle {
+                mono: true,
+                ..TextStyle::default()
+            },
         );
     }
-    if state.changes.truncated && state.diff_first + rows >= lines.len() {
+    if cut {
         text(
             scene,
             [
                 body[0] + 10.0,
-                body[1] + body[3] - 22.0,
+                tray[1] + DIFF_HEAD + shown as f32 * DIFF_LINE + 1.0,
                 body[2] - 20.0,
                 16.0,
             ],
@@ -906,7 +918,7 @@ fn draw_files(
         kit::HeaderStyle::Group,
         colors,
     );
-    let keyed = state.focus == Some(PanelFocus::Right);
+    let keyed = state.focus == Some(PanelFocus::Right) && state.keyboard_focus;
     let parent = usize::from(files.has_parent());
     let visible = layout.list_rows();
     let last = files.row_count().min(files.first + visible);
@@ -1122,7 +1134,7 @@ fn draw_activity(
         );
         return;
     }
-    let keyed = state.focus == Some(PanelFocus::Right);
+    let keyed = state.focus == Some(PanelFocus::Right) && state.keyboard_focus;
     let first = state.act_first.min(items.len().saturating_sub(1));
     let window = act_window(&items, first, layout.list[3]);
     let mut ring = None;

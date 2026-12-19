@@ -125,6 +125,8 @@ pub(crate) struct UiText {
     pub medium: bool,
     pub align_right: bool,
     pub align_center: bool,
+    /// Draw in the terminal's font (code, diffs) instead of the interface face.
+    pub mono: bool,
     pub caret: bool,
     pub caret_index: Option<usize>,
     /// Approval text: the renderer must not cut it. When the face is wider than the layout
@@ -796,6 +798,8 @@ struct Raster<'a> {
     fonts: &'a mut cosmic_text::FontSystem,
     swash: &'a mut cosmic_text::SwashCache,
     family: Option<&'a str>,
+    /// The terminal font for `UiText::mono` (None: the generic monospace face).
+    mono_family: Option<&'a str>,
     optical: &'a mut OpticalSizes,
     shapes: &'a mut ShapeCache,
     retry_atlas: bool,
@@ -844,13 +848,14 @@ impl Raster<'_> {
             &text.text[..end]
         };
         // A variable face is drawn at the optical size of this text (its logical point size).
-        let (optical_family, optical_size) = if self.family.is_some() {
+        let (optical_family, optical_size) = if self.family.is_some() && !text.mono {
             self.optical.resolve(self.fonts, text.size)
         } else {
             (None, 0)
         };
         let attrs = Attrs::new()
             .family(match (&optical_family, self.family) {
+                _ if text.mono => self.mono_family.map_or(Family::Monospace, Family::Name),
                 (Some(name), _) => Family::Name(name),
                 (None, Some(name)) => Family::Name(name),
                 (None, None) => Family::SansSerif,
@@ -873,6 +878,7 @@ impl Raster<'_> {
             width_bits: width.to_bits(),
             weight: ui_weight(text).0,
             optical_size,
+            mono: text.mono,
             ellipsize_middle: text.ellipsize_middle,
             ellipsize_start: text.ellipsize_start,
         };
@@ -1007,6 +1013,7 @@ struct ShapeKey {
     weight: u16,
     /// The optical size of a variable face (0: none), which scale and point size both feed.
     optical_size: u32,
+    mono: bool,
     ellipsize_middle: bool,
     ellipsize_start: bool,
 }
@@ -1082,6 +1089,8 @@ fn char_at_byte(line: &str, start: usize) -> char {
 pub(super) struct UiRenderer {
     pipeline: wgpu::RenderPipeline,
     family: Option<String>,
+    /// The terminal font, for `UiText::mono`.
+    mono_family: Option<String>,
     optical: OpticalSizes,
     shapes: ShapeCache,
     underlay: SceneBuffer,
@@ -1139,6 +1148,7 @@ impl UiRenderer {
             pipeline,
             optical: OpticalSizes::new(family.as_deref().unwrap_or_default()),
             family,
+            mono_family: None,
             shapes: ShapeCache::default(),
             underlay: SceneBuffer::default(),
             foreground: SceneBuffer::default(),
@@ -1158,6 +1168,16 @@ impl UiRenderer {
         if self.family != family {
             self.optical = OpticalSizes::new(family.as_deref().unwrap_or_default());
             self.family = family;
+            self.shapes = ShapeCache::default();
+            self.underlay.generation = None;
+            self.foreground.generation = None;
+        }
+    }
+
+    /// Draws `UiText::mono` text with `family` from now on (None: the generic monospace face).
+    pub(super) fn set_mono_family(&mut self, family: Option<String>) {
+        if self.mono_family != family {
+            self.mono_family = family;
             self.shapes = ShapeCache::default();
             self.underlay.generation = None;
             self.foreground.generation = None;
@@ -1194,6 +1214,7 @@ impl UiRenderer {
             fonts,
             swash,
             family: self.family.as_deref(),
+            mono_family: self.mono_family.as_deref(),
             optical: &mut self.optical,
             shapes: &mut self.shapes,
             retry_atlas,
@@ -1598,6 +1619,7 @@ mod shape_cache {
                 Weight::NORMAL.0
             },
             optical_size: 0,
+            mono: false,
             ellipsize_middle: middle,
             ellipsize_start: false,
         }

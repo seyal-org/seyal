@@ -992,6 +992,9 @@ pub(super) struct PanelsState {
     pub diff_first: usize,
     pub files: FilesView,
     pub focus: Option<PanelFocus>,
+    /// The keyboard has moved the selection since the panel took focus: only then is a focus
+    /// ring drawn on the selected row (a click or a shortcut that opens a panel shows none).
+    pub keyboard_focus: bool,
     /// A changes request is on its way for this repository.
     pub loading: Option<String>,
     pub refreshed: Option<std::time::Instant>,
@@ -1049,6 +1052,7 @@ impl PanelsState {
             diff_first: 0,
             files: FilesView::default(),
             focus: None,
+            keyboard_focus: false,
             loading: None,
             refreshed: None,
             refreshing: false,
