@@ -901,6 +901,12 @@ fn path_exists_or_unreadable(path: &Path) -> bool {
 }
 
 impl Settings {
+    /// Load a settings store, treating any durable store file as an existing installation.
+    pub fn load(file: Option<PathBuf>) -> Settings {
+        let existing = file.as_ref().is_some_and(|f| path_exists_or_unreadable(f));
+        Self::load_for_install(file, existing)
+    }
+
     /// Loads settings using evidence captured before startup may create state files.
     pub(crate) fn load_for_install(file: Option<PathBuf>, existing_install: bool) -> Settings {
         let mut s = Settings {
@@ -938,7 +944,7 @@ impl Settings {
         // store from before the record existed (it holds values, no record) adopts the
         // consent values it already stores, once.
         s.consent = match record {
-            Some(c) => crate::consent::Consent::from_store(&c),
+            Some(c) => crate::consent::Consent::from_store(&c, had_store),
             None => crate::consent::Consent::adopting(&s.values, had_store),
         };
         // Consent is the effective value when an older store had no explicit setting. Pin it
@@ -961,7 +967,9 @@ impl Settings {
         {
             return Some((v.clone(), "client"));
         }
-        Some(match self.values.get(key) {
+        Some(match self.values.get(key).or_else(|| {
+            if key == "mcp.grant" { self.consent.approved.get(key) } else { None }
+        }) {
             Some(v) => (v.clone(), "shared"),
             None => ((d.default)(), "default"),
         })
@@ -969,7 +977,9 @@ impl Settings {
 
     pub fn get(&self, key: &str) -> Option<Value> {
         let d = DEFS.iter().find(|d| d.key == key)?;
-        Some(self.values.get(key).cloned().unwrap_or_else(d.default))
+        Some(self.values.get(key).cloned().or_else(|| {
+            if key == "mcp.grant" { self.consent.approved.get(key).cloned() } else { None }
+        }).unwrap_or_else(d.default))
     }
 
     /// Records a change for the writer and returns its number (`Runtime::flush_settings` writes

@@ -55,7 +55,8 @@ fn code(c: &mut Client, m: &str, p: Value) -> String {
 }
 
 fn legacy_mcp_off(rt: &Arc<Runtime>) {
-    rt.call("settings.set", json!({"key":"mcp.grant", "value":false})).unwrap();
+    rt.call("settings.set", json!({"key":"mcp.grant", "value":false}))
+        .unwrap();
 }
 
 #[test]
@@ -263,12 +264,42 @@ fn no_default_all_scope_grant_exists_for_any_integration() {
     assert_eq!(info["caller"]["mcp_grant"], true);
     let sock = serve(rt.clone());
     let mut adapter = Client::connect(&sock).unwrap();
-    assert_eq!(code(&mut adapter, "core.restrict", json!({"profile":"mcp"})), "ok");
+    assert_eq!(
+        code(&mut adapter, "core.restrict", json!({"profile":"mcp"})),
+        "ok"
+    );
+    let caller = adapter.call("core.info", json!({})).unwrap()["caller"].clone();
+    let mut scopes = caller["scopes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    scopes.sort_unstable();
+    assert_eq!(scopes, ["control", "input", "read", "task"]);
     assert_eq!(code(&mut adapter, "session.list", json!({})), "ok");
-    assert_eq!(code(&mut adapter, "settings.set", json!({"key":"mcp.grant", "value":false})), "denied");
-    assert_ne!(code(&mut adapter, "host.status", json!({})), "ok");
-    assert_eq!(code(&mut adapter, "token.issue", json!({"label":"x", "kind":"agent", "subject":"x", "scopes":["read"], "ttl_secs":60})), "denied");
-    rt.call("settings.set", json!({"key":"mcp.grant", "value":false})).unwrap();
+    assert_eq!(
+        code(
+            &mut adapter,
+            "settings.set",
+            json!({"key":"mcp.grant", "value":false})
+        ),
+        "denied"
+    );
+    assert_eq!(
+        code(&mut adapter, "host.status", json!({"host":"remote"})),
+        "denied"
+    );
+    assert_eq!(
+        code(
+            &mut adapter,
+            "token.issue",
+            json!({"label":"x", "kind":"agent", "subject":"x", "scopes":["read"], "ttl_secs":60})
+        ),
+        "denied"
+    );
+    rt.call("settings.set", json!({"key":"mcp.grant", "value":false}))
+        .unwrap();
     assert_eq!(code(&mut adapter, "session.list", json!({})), "auth_failed");
 }
 
