@@ -835,7 +835,16 @@ pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f
         return;
     }
     if app.overlay == Overlay::Settings {
+        // The sheet floats over the dimmed window and opens and closes like the palette.
         scene.start_overlay();
+        shape(
+            scene,
+            [0.0, 0.0, width, height],
+            super::tokens::scrim(app.chrome_colors().dark),
+            CLEAR,
+            0.0,
+            0.0,
+        );
         scene.start_popover();
         app.draw_settings(scene);
         return;

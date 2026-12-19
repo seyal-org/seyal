@@ -308,6 +308,9 @@ const META: &[Meta] = &[
     m("ui.shortcut_hints", "interface", "Tabs", "Shortcut hints", "Hold the command key to show each shortcut on its tab, workspace or button."),
     m("ui.shortcut_hints_delay_ms", "interface", "Tabs", "Hint delay", "How long to hold the command key before the hints show.").u("ms"),
     m("ui.tab_hover_delay_ms", "interface", "Tabs", "Tab preview delay", "How long to rest on a tab before a card lists its panes.").u("ms"),
+    // interface: Motion
+    m("term.animations", "interface", "Motion", "Animations", "Animate panes and popovers."),
+    m("term.reduced_motion", "interface", "Motion", "Reduce motion", "Turn animations off. Seyal also follows the system setting."),
     m("ui.sidebar_mode", "interface", "Sidebar", "Sidebar depth", "Whether the sidebar lists the active tab's panes under it.").o(SIDEBAR_MODE).c(Control::Tiles).when("ui.tabs", &["sidebar"]),
     m("ui.right_panel_width", "interface", "Sidebar", "Right panel width", "Width of the right panel.").u("points"),
     m("ui.sidebar_width", "interface", "Sidebar", "Sidebar width", "Width of the expanded sidebar.").u("cells").pts(SIDEBAR_POINTS_PER_CELL),
@@ -334,9 +337,6 @@ const META: &[Meta] = &[
     m("ui.corner_radius", "interface", "Panes", "Control corner radius", "Roundness of selections and controls.").u("pt"),
     m("ui.font", "interface", "Panes", "Interface font", "The font for menus, labels and tabs. System, or family names separated by commas.").c(Control::Font),
     m("ui.text_size", "interface", "Panes", "Interface text size", "Size of sidebar, tabs and dialogs. Does not change terminal text.").u("pt"),
-    // interface: Motion
-    m("term.animations", "interface", "Motion", "Animations", "Animate panes and popovers."),
-    m("term.reduced_motion", "interface", "Motion", "Reduce motion", "Turn animations off. Seyal also follows the system setting."),
     // interface: Pointer
     m("term.focus_follows_pointer", "interface", "Pointer", "Focus follows pointer", "Focus the pane under the pointer when it moves."),
     // themes: Appearance

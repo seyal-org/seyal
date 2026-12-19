@@ -27,10 +27,26 @@ const RAIL_WIDTH: f32 = 56.0;
 /// The strip under the page: where settings are saved, and the names switch.
 const FOOTER_H: f32 = 34.0;
 const NAV_ROW: f32 = 30.0;
+/// The floating sheet of the approved design: 620 x 600 pt, 64 pt below the top of the window.
+/// A smaller window gets the sheet that fits, `SHEET_MARGIN` from every edge.
+const SHEET_W: f32 = 620.0;
+const SHEET_H: f32 = 600.0;
+const SHEET_TOP: f32 = 64.0;
+const SHEET_MARGIN: f32 = 16.0;
+/// Space around the page: the title and cards sit 20 pt from the hairline and from the edge.
+const PAGE_PAD_X: f32 = 20.0;
+const PAGE_PAD_TOP: f32 = 18.0;
 const NAV_PITCH: f32 = 32.0;
-/// The navigator starts below the window's own buttons (close, minimise, zoom), which sit over
-/// the top-left corner of a window whose content runs under its title bar.
-const NAV_TOP: f32 = 40.0;
+/// The navigator's top padding.
+const NAV_TOP: f32 = 16.0;
+
+/// Where the sheet stands in a window of `size`: centred, and shrunk to fit a small window.
+pub(super) fn sheet_rect(size: [f32; 2]) -> UiRect {
+    let w = SHEET_W.min((size[0] - 2.0 * SHEET_MARGIN).max(0.0));
+    let h = SHEET_H.min((size[1] - 2.0 * SHEET_MARGIN).max(0.0));
+    let y = SHEET_TOP.min(size[1] - h - SHEET_MARGIN).max(SHEET_MARGIN);
+    [((size[0] - w) * 0.5).round(), y, w, h]
+}
 
 /// What a screen reader is told a control is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -679,10 +695,10 @@ pub(super) fn build_with(
     // Every secondary text on the sheet reads at 4.5:1 or better on every palette.
     let mut c = env.chrome;
     c.muted = caption_color(&c);
-    let [vw, vh] = env.size;
+    let panel = sheet_rect(env.size);
+    let [ox, oy, vw, vh] = panel;
     let narrow = vw < NARROW;
     let nav_w = if narrow { RAIL_WIDTH } else { NAV_WIDTH };
-    let panel = [0.0, 0.0, vw, vh];
     let mut out = Out {
         scene,
         hits: Vec::new(),
@@ -705,12 +721,14 @@ pub(super) fn build_with(
         rings: sheet.keyboard_focus,
     };
     let base = !out.modal;
-    // The window is the whole viewport: page, then navigator.
-    out.shape(panel, c.canvas, [0; 4], 0.0, 0.0);
-    out.shape([0.0, 0.0, nav_w, vh], c.sidebar, [0; 4], 0.0, 0.0);
+    // The sheet floats over the dimmed window: one surface, the navigator and the page divided by
+    // a hairline.
+    if let Some(scene) = out.scene.as_deref_mut() {
+        crate::app::kit::popover_surface(scene, panel, crate::app::kit::Radius::Dialog, c);
+    }
     out.shape(
-        [nav_w - 1.0, 0.0, 1.0, vh],
-        mix(c.sidebar, c.text, 0.1),
+        [ox + nav_w - 1.0, oy, 1.0, vh],
+        tokens::line(c.dark),
         [0; 4],
         0.0,
         0.0,
@@ -722,15 +740,15 @@ pub(super) fn build_with(
     // Search field: top of the navigator (in the page header when the navigator is a rail).
     let search = if narrow {
         [
-            RAIL_WIDTH + 12.0,
-            NAV_TOP + 30.0,
+            ox + RAIL_WIDTH + 12.0,
+            oy + PAGE_PAD_TOP + 30.0,
             (vw - RAIL_WIDTH - 24.0).max(120.0),
             28.0,
         ]
     } else {
-        [10.0, NAV_TOP, nav_w - 20.0, 28.0]
+        [ox + 10.0, oy + NAV_TOP, nav_w - 20.0, 28.0]
     };
-    let search_bg = if narrow { c.canvas } else { c.sidebar };
+    let search_bg = crate::app::kit::surface_fill(c);
     out.shape(
         search,
         mix(search_bg, c.text, 0.07),
@@ -775,11 +793,7 @@ pub(super) fn build_with(
 
     // Sections, with a small gap between clusters and a selection that slides.
     let mut ys: Vec<f32> = Vec::new();
-    let mut sy = if narrow {
-        NAV_TOP + 4.0
-    } else {
-        NAV_TOP + 40.0
-    };
+    let mut sy = oy + if narrow { NAV_TOP } else { NAV_TOP + 40.0 };
     for (i, sec) in sections.iter().enumerate() {
         if i > 0 && sections[i - 1].cluster != sec.cluster {
             sy += 10.0;
@@ -787,8 +801,8 @@ pub(super) fn build_with(
         ys.push(sy);
         sy += NAV_PITCH;
     }
-    let row_x = if narrow { 8.0 } else { 10.0 };
-    let row_w = nav_w - 2.0 * row_x;
+    let row_x = ox + if narrow { 8.0 } else { 10.0 };
+    let row_w = nav_w - 2.0 * (row_x - ox);
     if !searching && let Some(&y_now) = ys.get(sheet.section) {
         let y = match out.anim("nav", "selection") {
             Some((from, t)) => {
@@ -843,11 +857,10 @@ pub(super) fn build_with(
 
     // Page header: the title at the left; back, forward and close as flat small buttons at the
     // right of the same row.
-    let col_w = (vw - nav_w - 40.0).clamp(260.0, 580.0);
-    let cx0 = nav_w + ((vw - nav_w) - col_w).max(40.0) * 0.5;
-    let cx0 = cx0.min(vw - col_w - 12.0).max(nav_w + 12.0);
+    let col_w = (vw - nav_w - 2.0 * PAGE_PAD_X).max(120.0);
+    let cx0 = ox + nav_w + PAGE_PAD_X;
     let cx1 = cx0 + col_w;
-    let title_y = NAV_TOP - 2.0;
+    let title_y = oy + PAGE_PAD_TOP;
     let can_back = sheet.cursor > 0;
     let can_fwd = sheet.cursor + 1 < sheet.history.len();
     let close = [cx1 - 24.0, title_y + 2.0, 24.0, 24.0];
@@ -928,7 +941,7 @@ pub(super) fn build_with(
     }
 
     let snack = sheet.notice.is_some() || sheet.undo.is_some();
-    let bottom = vh - FOOTER_H - if snack { 48.0 } else { 0.0 };
+    let bottom = oy + vh - FOOTER_H - if snack { 48.0 } else { 0.0 };
     let items = page_items(sheet, &sections);
     let heights: Vec<f32> = items
         .iter()
@@ -1159,7 +1172,7 @@ pub(super) fn build_with(
         let mut ink = mix(c.surface, c.text, 0.45);
         ink[3] = (200.0 * (1.0 - t)) as u8;
         out.shape(
-            [(cx1 + 6.0).min(vw - 8.0), ty, 4.0, thumb_h],
+            [(cx1 + 6.0).min(ox + vw - 8.0), ty, 4.0, thumb_h],
             ink,
             [0; 4],
             2.0,
@@ -1168,7 +1181,14 @@ pub(super) fn build_with(
     }
 
     // The strip under the page: where changes are saved, and the switch for setting names.
-    let foot_y = vh - FOOTER_H;
+    let foot_y = oy + vh - FOOTER_H;
+    out.shape(
+        [ox + nav_w, foot_y, vw - nav_w, 1.0],
+        tokens::line(c.dark),
+        [0; 4],
+        0.0,
+        0.0,
+    );
     let saves = if env.config_saves {
         "Changes apply at once. Visual settings save to your config file; the rest stay in Seyal's app data."
     } else {
@@ -1207,7 +1227,7 @@ pub(super) fn build_with(
 
     // Notice and Undo float over the bottom of the page.
     if snack {
-        let bar = [cx0, vh - FOOTER_H - 44.0, col_w, 40.0];
+        let bar = [cx0, oy + vh - FOOTER_H - 44.0, col_w, 40.0];
         out.shape(bar, c.surface, mix(c.surface, c.text, 0.1), 20.0, 12.0);
         let mut text_w = bar[2] - 28.0;
         if sheet.undo.is_some() {
@@ -1319,7 +1339,7 @@ fn draw_binding(
         .position(|x| x.chord == b.chord && x.context == b.context && x.action == b.action)
         .unwrap_or(0);
     let recording = sheet.recording_binding(index);
-    let w = rect[2] - 2.0 * PAD_X - 190.0;
+    let w = rect[2] - 2.0 * PAD_X - 140.0;
     out.text(
         [rect[0] + PAD_X, rect[1], w, rect[3]],
         &b.title,
@@ -1328,9 +1348,9 @@ fn draw_binding(
         false,
     );
     let button = [
-        rect[0] + rect[2] - PAD_X - 180.0,
+        rect[0] + rect[2] - PAD_X - 130.0,
         rect[1] + (rect[3] - CTL_H) * 0.5,
-        180.0,
+        130.0,
         CTL_H,
     ];
     let label = if recording {

@@ -21,12 +21,8 @@ impl App {
             self.attention_focused = false;
             self.attention_query.clear();
             self.attention_shown_at = None;
-            // The settings view fills the window: it is shown and removed whole, never scaled.
             if self.motion_allowed()
-                && !matches!(
-                    self.overlay,
-                    Overlay::None | Overlay::WorkspaceMenu | Overlay::Settings
-                )
+                && !matches!(self.overlay, Overlay::None | Overlay::WorkspaceMenu)
             {
                 self.popover_transition = Some((Instant::now(), false));
             } else {
@@ -39,7 +35,7 @@ impl App {
                 self.attention_shown_at = Some(Instant::now());
             }
             self.popover_transition = (self.motion_allowed()
-                && !matches!(next, Overlay::WorkspaceMenu | Overlay::Settings))
+                && !matches!(next, Overlay::WorkspaceMenu))
             .then_some((Instant::now(), true));
         }
         self.force_dirty = true;

@@ -773,6 +773,9 @@ impl ApplicationHandler<UserEvent> for App {
             {
                 let closing = self.popover_transition.is_some_and(|(_, opening)| !opening);
                 if closing {
+                    if self.overlay == Overlay::Settings {
+                        self.settings_sheet = None;
+                    }
                     self.overlay = Overlay::None;
                 }
                 self.popover_transition = None;
