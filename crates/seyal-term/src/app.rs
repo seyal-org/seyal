@@ -318,6 +318,8 @@ enum UserEvent {
     ActionComplete(String, Value),
     /// A palette search finished on its worker.
     PaletteReady,
+    /// The settings window's page data (shortcuts, agent programs) arrived on its worker.
+    SettingsReady,
     /// Open the folder chooser for this form field.
     ChooseFolder(usize),
     LayoutReady(u64, Option<Value>),

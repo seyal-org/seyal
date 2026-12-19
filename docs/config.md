@@ -13,7 +13,7 @@ last good settings. The runtime polls the file every 2 s and applies it only whe
 or with `settings.set`, lasts until the service restarts or the file changes; after either, every entry the file holds is applied again.
 No action opens the file in an editor: `config.path` prints where it is.
 
-Thirteen size, count and timing limits are file only: the Settings window does not show them (`presentation.file_only` in `settings.list`); they are listed at the end of the table below.
+The Settings window has ten pages (General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents & integrations, Notifications, Privacy, Advanced). Some settings are config-file only (`presentation.file_only` in `settings.list`; the list is in the "Config file only" paragraph below): the window lists them under Advanced > "Configuration file only" with a button that copies the TOML line, and search finds them.
 
 Where a setting lives: the 54 **portable** settings (`portable: true` in `settings.get`: every `ui.*` setting and the 19 `term.*`
 settings `font_family`, `font_size`, `font_style`, `font_fallback`, `font_fallbacks`, `font_ligatures`, `line_height`, `theme`,
@@ -30,7 +30,7 @@ redaction patterns (`privacy.config`), work records and history.
 control kind, option labels, unit, group, `consent`, `readonly` for records the program writes, `file_only`). The whole presented list is about 75 KB and fits one reply; `offset` and `limit` take a page if wanted (no total or cursor: a page shorter than `limit` is the last). The `section` filter matches the key's first part (`ui`, `term`), while `presentation.section` is the window's section; free-text `query` matches labels and help, and colour/color alike. These come from `settings_meta.rs`, so any client draws the same
 settings window. A setting with no entry there appears in Advanced with its registry description as help.
 
-**Config file only.** Resource limits a person rarely tunes carry `file_only:true` in `presentation`, and the settings window does not list them (nor find them by search). They remain ordinary settings: `settings.get/set`, the tool server, `config.example.toml` and the config file all still use the same keys. In the file: `term.scrollback_bytes`, `timeline.pane_bytes`, `timeline.total_bytes`, `timeline.snapshot_interval_secs`, `mux.minimum_pane_cells`, `activity.max_items`, `browser.max_instances`, `agents.detect_interval_ms`, `agent.report_ttl_secs`, `agent.wait_max_secs`, `jobs.retention_secs`, `remote.stale_secs` and `term.bell_min_interval_ms` (config file only).
+**Config file only.** Settings a person edits as text carry `file_only:true` in `presentation`; the window shows their value in Advanced > "Configuration file only" and copies the TOML line, and search finds them. They are `update.release_source`, `ui.sidebar_row`, `term.title_template`, `mux.column_presets`, `term.font_fallback`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. Every other setting, including the size, count and timing limits, is a control in the window (a dropdown of preset sizes, or a slider). All of them remain ordinary settings for `settings.get/set`, the tool server and the file. Core also presents `section_summary`, `section_cluster`, `card` and `choices_from` (a discovered list: shells, sounds, browsers) for clients.
 
 `seyal-term --ctl config init | check | print [--changed] | path | reload` (`check` exits 1 on problems; init/check/path
 work with no app running). Actions: `config.init/check/print/path/issues/reload`. Term shows the first problem as a note.
@@ -328,22 +328,22 @@ table or from the website's settings reference, or when a default differs.
 | `update.release_source` | `""` | app data | https address of the latest-release document the update check reads. Empty uses the project's GitHub releases (see docs/config.md) (needs consent: a person must change it) |
 | `core.restore` | `"on"` | app data | Recreate the saved layout with new shells when the daemon starts |
 
-### Config file only
+### Limits
 
-The Settings window does not show these. Set them in the config file.
+The Settings window shows these as sliders or dropdowns of preset sizes (Terminal, Workspaces, Notifications, Agents & integrations and Advanced pages).
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `activity.max_items` | `100` | not shown in the window | Most agents and most background items activity.state reports |
-| `agent.report_ttl_secs` | `120` | not shown in the window | How long a reported agent state overrides observation |
-| `agent.wait_max_secs` | `900` | not shown in the window | The longest a reported approval or question keeps an agent blocked when no hook reports it answered |
-| `agents.detect_interval_ms` | `1000` | not shown in the window | How often the supervisor checks for auto-detectable agents; 0 disables detection |
-| `browser.max_instances` | `4` | not shown in the window | Most agent browsers open at once |
-| `jobs.retention_secs` | `3600` | not shown in the window | How long a finished job and its log are kept (a job may override) |
-| `mux.minimum_pane_cells` | `8` | not shown in the window | Minimum width and height for pane resize operations |
-| `remote.stale_secs` | `60` | not shown in the window | A remote host not heard from for this long is reported stale |
-| `term.bell_min_interval_ms` | `1000` | not shown in the window | Minimum gap between bell announcements per session |
-| `term.scrollback_bytes` | `10000000` | not shown in the window | Scrollback limit per pane in bytes |
-| `timeline.pane_bytes` | `4194304` | not shown in the window | Most memory one pane's timeline may use in bytes, counting the last screen it holds (estimated) and its state segments; the oldest snapshots go first (needs consent: a person must change it) |
-| `timeline.snapshot_interval_secs` | `10` | not shown in the window | Fewest seconds between two interval snapshots of one pane (needs consent: a person must change it) |
-| `timeline.total_bytes` | `33554432` | not shown in the window | Most memory all timelines together may use in bytes, counted the same way; the oldest snapshots go first, then held screens, then old segments (each pane keeps one) (needs consent: a person must change it) |
+| `activity.max_items` | `100` | app data | Most agents and most background items activity.state reports |
+| `agent.report_ttl_secs` | `120` | app data | How long a reported agent state overrides observation |
+| `agent.wait_max_secs` | `900` | app data | The longest a reported approval or question keeps an agent blocked when no hook reports it answered |
+| `agents.detect_interval_ms` | `1000` | app data | How often the supervisor checks for auto-detectable agents; 0 disables detection |
+| `browser.max_instances` | `4` | app data | Most agent browsers open at once |
+| `jobs.retention_secs` | `3600` | app data | How long a finished job and its log are kept (a job may override) |
+| `mux.minimum_pane_cells` | `8` | app data | Minimum width and height for pane resize operations |
+| `remote.stale_secs` | `60` | app data | A remote host not heard from for this long is reported stale |
+| `term.bell_min_interval_ms` | `1000` | app data | Minimum gap between bell announcements per session |
+| `term.scrollback_bytes` | `10000000` | app data | Scrollback limit per pane in bytes |
+| `timeline.pane_bytes` | `4194304` | app data | Most memory one pane's timeline may use in bytes, counting the last screen it holds (estimated) and its state segments; the oldest snapshots go first (needs consent: a person must change it) |
+| `timeline.snapshot_interval_secs` | `10` | app data | Fewest seconds between two interval snapshots of one pane (needs consent: a person must change it) |
+| `timeline.total_bytes` | `33554432` | app data | Most memory all timelines together may use in bytes, counted the same way; the oldest snapshots go first, then held screens, then old segments (each pane keeps one) (needs consent: a person must change it) |

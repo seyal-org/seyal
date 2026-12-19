@@ -50,14 +50,20 @@ fn settings_rows_carry_presentation_for_any_client() {
     let signals = get("ui.pane_signals");
     assert_eq!(signals["presentation"]["control"], "segmented");
     assert_eq!(signals["presentation"]["options"][1]["label"], "Quiet");
-    assert_eq!(signals["presentation"]["section"], "agents");
+    assert_eq!(signals["presentation"]["section"], "interface");
+    assert_eq!(signals["presentation"]["card"], "Pane header");
     let snaps = get("timeline.snapshots");
     assert_eq!(snaps["presentation"]["label"], "Screen history");
     assert_eq!(snaps["presentation"]["consent"], true);
-    let raw = get("term.scrollback_bytes");
-    // A resource limit is still a setting (get, set, tools, docs); clients leave it out of
-    // their window because it is marked file only.
+    // A template or list with no good control is still a setting (get, set, tools, docs);
+    // clients list it under Advanced, Configuration file only, and offer to reveal its key.
+    let raw = get("term.title_template");
     assert_eq!(raw["presentation"]["file_only"], true);
+    assert_eq!(raw["presentation"]["card"], "Configuration file only");
+    // Memory sizes are presets in the window.
+    let mem = get("term.scrollback_bytes");
+    assert_eq!(mem["presentation"]["file_only"], false);
+    assert_eq!(mem["presentation"]["control"], "select");
     assert_eq!(get("ui.pane_signals")["presentation"]["file_only"], false);
     // Search matches labels and help, not only keys and descriptions.
     let by_label = ok(

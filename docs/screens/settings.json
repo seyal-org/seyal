@@ -1,0 +1,13 @@
+[
+ {"settings_open":""},
+ {"action":"settings.set","params":{"key":"ui.appearance","value":"light"}},
+ {"snapshot":"settings-general.png"},
+ {"settings_section":"Interface"},
+ {"snapshot":"settings-interface.png"},
+ {"settings_section":"Themes"},
+ {"snapshot":"settings-themes.png"},
+ {"settings_section":"Terminal"},
+ {"snapshot":"settings-terminal.png"},
+ {"settings_section":"Shortcuts"},
+ {"snapshot":"settings-shortcuts.png"}
+]

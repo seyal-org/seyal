@@ -78,8 +78,7 @@ not run; use another chord. Whether Start Dictation and Emoji & Symbols work wit
 ## Settings window
 
 On macOS, **Seyal > Settings…** in the app menu and the **Settings…** palette entry open the Settings sheet (elsewhere only the palette entry does; there is no icon in the top bar). It lists every Core setting
-except the resource limits that are config file only (`file_only` in `docs/config.md`; they stay ordinary settings for
-`settings.get`/`settings.set` and the config file) (sections, labels, help and controls come from the registry), applies changes at once, and shows for each where it is
+on one of ten pages: General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents & integrations, Notifications, Privacy and Advanced (sections, cards, labels, help and controls come from the registry). The settings that only suit a text file sit in Advanced under "Configuration file only", each with a Copy TOML button (`file_only` in `docs/config.md`). Changes apply at once, and each row shows where it is
 saved. Tab and Shift+Tab move between controls, Space or Enter presses, arrows move between a section's options, Esc
 closes a popup, then clears the search, then closes the sheet. No default key opens it: ⌘, is already "previous
 workspace" (leader+`,`), so the window is not bound to it.
