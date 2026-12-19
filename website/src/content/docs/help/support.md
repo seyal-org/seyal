@@ -15,6 +15,6 @@ The default runtime state directory is `~/.local/state/seyal-next`. The default 
 
 Check [troubleshooting](/help/troubleshooting/) and [updates](/help/updates/) for recovery steps.
 
-Diagnostics shared for a bug report are generated locally with `app.diagnostics`. Crash records and attached-window GPU details use built-in secret masking and configured `privacy.config` literals; home paths in crash records are shortened. Masking is best effort, so read the report before sharing it.
+**Not in release 2026.12.16:** `app.diagnostics` applies built-in secret masking and configured `privacy.config` literals to crash records and reported GPU details. Crash records shorten home paths. Processes without a loaded privacy configuration omit panic payloads. Review the locally generated report before sharing it.
 
 **Not in release 2026.12.16:** Saved terminal history is off by default. When enabled, it keeps bounded, redacted logical lines from scrollback and screen; soft-wrapped display rows are joined before secret masking. `privacy.delete` removes saved history and suppresses automatic saves for sessions that already existed at deletion time, including across a live service handoff. A deliberate `history.save` can create a new snapshot for that session.
