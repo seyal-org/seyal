@@ -193,7 +193,8 @@ fn with_toasts_off_nothing_opens_by_itself_but_the_mark_and_the_centre_still_sho
             .iter()
             .filter(|r| r["type"] == "notice")
             .count(),
-        2
+        1,
+        "only the problem; feedback is not kept"
     );
     // It opens when the person asks (the bell row).
     app.open_bell();
@@ -220,8 +221,7 @@ fn an_error_persists_until_dismissed_and_is_announced() {
     assert!(app.last_announcement.contains("No such pane."));
     let popups = app.popup_layout();
     assert_eq!(popups.len(), 1);
-    // Minutes later it is still there; a confirmation (not `all`) never showed.
-    app.confirm("Saved");
+    // Minutes later it is still there.
     let later = Instant::now() + Duration::from_secs(600);
     assert_eq!(app.notices.popups(app.toast_mode, later).len(), 1);
     // The code is behind Details, not the headline.
@@ -232,18 +232,21 @@ fn an_error_persists_until_dismissed_and_is_announced() {
     app.move_pointer((f64::from(r[0] + 3.0), f64::from(r[1] + 3.0)));
     assert!(app.popup_click());
     assert!(app.popup_layout().is_empty());
-    assert_eq!(app.notices.recent().count(), 2);
+    assert_eq!(app.notices.recent().count(), 1);
 }
 
 #[test]
-fn confirmations_pop_up_and_fade_only_when_toasts_are_all() {
+fn feedback_pops_up_under_important_and_all_fades_and_is_never_kept() {
     let mut app = fresh();
     app.confirm("Saved");
-    assert!(app.popup_layout().is_empty(), "important: errors only");
+    assert_eq!(app.popup_layout().len(), 1, "important shows feedback too");
     app.toast_mode = notices::Mode::All;
     assert_eq!(app.popup_layout().len(), 1);
     let soon = Instant::now() + Duration::from_secs(notices::CONFIRMATION_SECS + 1);
     assert!(app.notices.popups(notices::Mode::All, soon).is_empty());
+    app.toast_mode = notices::Mode::Off;
+    assert!(app.popup_layout().is_empty(), "off shows nothing");
+    assert_eq!(app.notices.recent().count(), 0, "not in the centre");
 }
 
 #[test]
@@ -523,16 +526,6 @@ fn a_request_announcement_survives_terminal_output() {
 }
 
 #[test]
-fn toasts_off_silences_system_notifications_from_the_window_too() {
-    let mut app = fresh();
-    app.window_focused = false;
-    app.toast_mode = notices::Mode::Important;
-    assert!(app.system_notification_wanted(Some("working"), "blocked"));
-    app.toast_mode = notices::Mode::Off;
-    assert!(!app.system_notification_wanted(Some("working"), "blocked"));
-}
-
-#[test]
 fn another_overlay_replacing_a_paste_prompt_cancels_it() {
     let mut app = fresh();
     app.pending_paste = Some(("s1".into(), "echo a\necho b\n".into()));
@@ -595,8 +588,375 @@ fn the_badge_and_the_centre_header_agree_with_more_than_a_page_of_requests() {
     assert_eq!(app.pending_total, 25);
     let badge = app.attention_count();
     assert_eq!(badge, 25);
-    assert_eq!(
-        crate::app::panels::bell_title(badge),
-        format!("Needs you · {badge}")
+}
+
+// ------------------------------------------------------------------ the inbox
+
+use super::panels::Act;
+
+fn press_in_inbox(app: &mut App, index: usize, act: Act) {
+    app.inbox_act(index, act);
+}
+
+fn entry_of(app: &App, id: &str) -> (usize, super::panels::InboxEntry) {
+    app.inbox_entries()
+        .into_iter()
+        .enumerate()
+        .find(|(_, e)| app.panels.bell[e.source]["request_id"] == id)
+        .expect("the request is in the inbox")
+}
+
+#[test]
+fn an_approval_is_a_needs_you_entry_with_review_reject_and_show_buttons() {
+    let mut app = fresh();
+    let id = approval(&app);
+    app.reload_pending(false);
+    app.open_bell();
+    let (_, entry) = entry_of(&app, &id);
+    assert_eq!(entry.group, super::panels::Group::NeedsYou);
+    assert_eq!(entry.acts[0], Act::Review);
+    assert_eq!(entry.acts[1], Act::Reject);
+    assert_eq!(app.attention_count(), 1, "the badge is the Needs-you count");
+}
+
+#[test]
+fn reject_in_the_inbox_answers_no_through_the_request_action_and_leaves_the_inbox_open() {
+    let mut app = fresh();
+    let id = approval(&app);
+    app.reload_pending(false);
+    app.open_bell();
+    let (index, _) = entry_of(&app, &id);
+    press_in_inbox(&mut app, index, Act::Reject);
+    assert_eq!(status(&app, &id), "answered");
+    assert_eq!(answer_of(&app, &id), json!(false));
+    assert!(
+        app.overlay == Overlay::Bell,
+        "the inbox stays for the next entry"
     );
+    assert!(
+        app.inbox_entries().is_empty(),
+        "the answered request left the list"
+    );
+    assert_eq!(app.attention_count(), 0);
+}
+
+#[test]
+fn review_in_the_inbox_opens_the_whole_card_and_answers_nothing() {
+    // The inbox shows a headline only; Allow is answered where all of the request is shown, so
+    // a button here can never approve something that was not read.
+    let mut app = fresh();
+    let id = approval(&app);
+    app.reload_pending(false);
+    app.open_bell();
+    let (index, _) = entry_of(&app, &id);
+    press_in_inbox(&mut app, index, Act::Review);
+    assert_eq!(app.overlay, Overlay::Attention);
+    assert_eq!(status(&app, &id), "pending");
+    assert_eq!(app.eligible_request().unwrap()["id"], id.as_str());
+}
+
+#[test]
+fn the_inbox_opens_walks_and_rejects_with_the_keyboard_alone() {
+    let mut app = fresh();
+    let id = approval(&app);
+    app.reload_pending(false);
+    // The chord that opens it.
+    app.run_command(keys::Command::ToggleInbox);
+    assert!(app.overlay == Overlay::Bell);
+    assert_eq!(app.selected, 0);
+    // Right moves to the second button (Reject); Enter presses it.
+    app.bell_key(&WinitKey::Named(NamedKey::ArrowRight));
+    assert_eq!(app.inbox_act, 1);
+    app.bell_key(&WinitKey::Named(NamedKey::Enter));
+    assert_eq!(answer_of(&app, &id), json!(false));
+    // The same chord closes it.
+    app.run_command(keys::Command::ToggleInbox);
+    assert!(app.overlay == Overlay::None || app.popover_transition.is_some());
+}
+
+#[test]
+fn an_error_clears_from_the_inbox_and_the_empty_inbox_says_so() {
+    let mut app = fresh();
+    app.toast("Something failed");
+    app.open_bell();
+    let entries = app.inbox_entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].group, super::panels::Group::NeedsYou);
+    assert_eq!(app.attention_count(), 1);
+    app.inbox_act(0, Act::Clear);
+    assert!(app.inbox_entries().is_empty());
+    assert_eq!(app.attention_count(), 0);
+}
+
+#[test]
+fn inbox_entries_are_in_the_accessibility_tree_with_a_name_a_role_and_an_action() {
+    use super::accessibility::{A11Y_INBOX, AccessibilityIds};
+    use accesskit::{Action, Role};
+    let mut app = fresh();
+    let id = approval(&app);
+    app.reload_pending(false);
+    app.open_bell();
+    let geometry = app.geometry();
+    let tree = app.accessible_tree(&mut AccessibilityIds::default(), &[], &geometry);
+    let list = tree
+        .nodes
+        .iter()
+        .find(|(n, _)| n.0 == A11Y_INBOX)
+        .map(|(_, node)| node)
+        .expect("the inbox list");
+    assert_eq!(list.role(), Role::List);
+    assert!(list.label().unwrap().contains("1 need you"));
+    let rows: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter(|(n, _)| n.0 > A11Y_INBOX && n.0 < A11Y_INBOX + 0x1000)
+        .collect();
+    assert_eq!(
+        rows.len(),
+        2,
+        "Review as the row, then Reject (no pane: no Show)"
+    );
+    let first = &rows[0].1;
+    assert_eq!(first.role(), Role::ListItem);
+    assert!(first.label().unwrap().starts_with("Needs you: Approval"));
+    assert!(first.label().unwrap().contains("Press to review"));
+    assert!(first.supports_action(Action::Click));
+    assert!(rows[1].1.label().unwrap().starts_with("Reject:"));
+    // Pressing the Reject row answers no, as the mouse does.
+    app.accessible_inbox_click(0, 1);
+    assert_eq!(answer_of(&app, &id), json!(false));
+}
+
+// ---------------------------------------------------------------------- toasts
+
+fn waiting(agent: &str) -> notices::Who {
+    notices::Who {
+        agent: agent.into(),
+        program: "claude".into(),
+        workspace: "seyal".into(),
+        tab: "agent".into(),
+        news: notices::News::Request,
+    }
+}
+
+#[test]
+fn an_attention_toast_has_a_tile_a_title_the_place_and_jump_and_later_buttons() {
+    let mut app = fresh();
+    app.notices
+        .push_attention(waiting("a"), "approve an edit", Instant::now());
+    let popups = app.popup_layout();
+    assert_eq!(popups.len(), 1);
+    let p = &popups[0];
+    assert!(p.attention);
+    assert_eq!(p.title, "Agent needs input");
+    assert_eq!(p.program, "claude");
+    assert_eq!(
+        p.rows.join(" "),
+        "seyal \u{203a} agent \u{b7} approve an edit"
+    );
+    assert_eq!(p.layout.rect[2], 330.0, "the kit's toast width");
+    let jump = p.jump.expect("Jump");
+    assert!(
+        jump[0] < p.dismiss[0],
+        "Jump is the primary, first button; Later follows"
+    );
+    assert!(p.details.is_none());
+    // The toast is not a notice of the inbox: the agent's own row is.
+    assert_eq!(app.notices.recent().count(), 0);
+    assert_eq!(app.notices.open_errors(), 0);
+}
+
+#[test]
+fn later_dismisses_the_toast_and_jump_goes_to_that_toasts_own_agent() {
+    let mut app = fresh();
+    let started = |app: &App, name: &str| {
+        app.call(
+            "agent.start",
+            json!({"name":name,"kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"tab"}),
+        )["pane"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let a = started(&app, "a");
+    let b = started(&app, "b");
+    // Both wait; the toast of `a` is pressed while `b` is first in line for the jump key.
+    app.call("agent.report", json!({"agent":"a","state":"blocked"}));
+    app.call("agent.report", json!({"agent":"b","state":"blocked"}));
+    app.notices
+        .push_attention(waiting("b"), "approve an edit", Instant::now());
+    let later = app.popup_layout()[0].dismiss;
+    app.move_pointer((f64::from(later[0] + 3.0), f64::from(later[1] + 3.0)));
+    assert!(app.popup_click());
+    assert!(app.popup_layout().is_empty(), "Later closes it");
+
+    app.notices
+        .push_attention(waiting("a"), "approve an edit", Instant::now());
+    let jump = app.popup_layout()[0].jump.unwrap();
+    app.move_pointer((f64::from(jump[0] + 3.0), f64::from(jump[1] + 3.0)));
+    assert!(app.popup_click());
+    assert!(app.popup_layout().is_empty(), "Jump closes it too");
+    // Core's own focus: the active tab's focused pane.
+    let tabs = app.call("tab.list", json!({}));
+    let focus = tabs
+        .as_array()
+        .and_then(|t| t.iter().find(|t| t["active"] == true))
+        .map(|t| t["focus"].clone());
+    assert_eq!(focus, Some(json!(a)), "not {b}, whichever waits next");
+    assert_eq!(app.notices.recent().count(), 0, "no notice came of it");
+}
+
+#[test]
+fn a_toast_goes_when_its_agent_no_longer_waits_and_stays_when_toasts_are_off() {
+    let mut app = fresh();
+    let old = Instant::now() - Duration::from_secs(30);
+    app.notices.push_attention(waiting("a"), "x", old);
+    app.notices.settle_attention(&["a".to_owned()]);
+    assert_eq!(app.popup_layout().len(), 1);
+    app.notices.settle_attention(&[]);
+    assert!(app.popup_layout().is_empty());
+    // A toast younger than the grace stays whatever the list says.
+    app.notices
+        .push_attention(waiting("a"), "x", Instant::now());
+    app.notices.settle_attention(&[]);
+    assert_eq!(app.popup_layout().len(), 1);
+    app.toast_mode = notices::Mode::Off;
+    assert!(app.popup_layout().is_empty(), "off shows no toast");
+}
+
+fn alert(kind: &str, agent: &str) -> Value {
+    json!({"id": "n1", "kind": kind, "agent": agent, "request": null,
+        "channel": "in_app", "line": format!("{agent} {kind}")})
+}
+
+#[test]
+fn an_in_app_alert_toasts_by_kind_and_ui_toasts() {
+    let mut app = fresh();
+    app.toast_mode = notices::Mode::Important;
+    app.on_alert(&alert("request", "a"));
+    app.on_alert(&alert("failed", "b"));
+    app.on_alert(&alert("turn", "c"));
+    app.on_alert(&alert("done", "d"));
+    let titles: Vec<String> = app.popup_layout().iter().map(|p| p.title.clone()).collect();
+    assert_eq!(
+        titles,
+        ["Agent failed", "Agent needs input"],
+        "important: needs you and failed (newest first), not a finish"
+    );
+    app.toast_mode = notices::Mode::All;
+    assert_eq!(
+        app.popup_layout().len(),
+        3,
+        "all adds the finishes (three at most are up)"
+    );
+    let finished: Vec<_> = app
+        .notices
+        .popups(notices::Mode::All, Instant::now())
+        .into_iter()
+        .map(|n| n.text.clone())
+        .collect();
+    assert!(finished.iter().any(|t| t == "Finished"));
+    app.toast_mode = notices::Mode::Off;
+    assert!(app.popup_layout().is_empty());
+    // Nothing of it is in the notification centre.
+    assert_eq!(app.notices.recent().count(), 0);
+}
+
+#[test]
+fn a_finished_toast_fades_and_a_request_alert_or_other_channel_raises_none() {
+    let mut app = fresh();
+    app.toast_mode = notices::Mode::All;
+    app.on_alert(&alert("turn", "c"));
+    let soon = Instant::now() + Duration::from_secs(notices::FINISHED_SECS + 1);
+    assert!(app.notices.popups(notices::Mode::All, soon).is_empty());
+    assert!(
+        app.notices
+            .next_fade(notices::Mode::All, Instant::now())
+            .is_some(),
+        "the window redraws when it fades"
+    );
+    let mut quiet = alert("failed", "x");
+    quiet["channel"] = json!("system");
+    app.on_alert(&quiet);
+    let mut approval = alert("request", "y");
+    approval["request"] = json!("r1");
+    app.on_alert(&approval);
+    assert_eq!(app.popup_layout().len(), 1, "only the finished one");
+}
+
+#[test]
+fn three_jump_presses_with_nothing_waiting_leave_the_inbox_empty_and_show_one_notice() {
+    let mut app = fresh();
+    app.toast_mode = notices::Mode::Important;
+    for _ in 0..3 {
+        app.run_command(keys::Command::JumpToAttention);
+    }
+    // The key answers on screen under the default setting: one toast, counted.
+    let popups = app.popup_layout();
+    assert_eq!(popups.len(), 1);
+    assert!(popups[0].body.ends_with("\u{d7}3"), "{}", popups[0].body);
+    // And nothing of it reaches the inbox, the centre or the unseen count.
+    assert_eq!(app.notices.recent().count(), 0);
+    assert_eq!(app.centre_rows().len(), 0);
+    app.open_bell();
+    assert!(app.inbox_entries().is_empty());
+}
+
+#[test]
+fn toasts_stay_clear_of_the_pane_close_strip() {
+    let mut app = fresh();
+    app.notices
+        .push_attention(waiting("a"), "approve an edit", Instant::now());
+    let workspace = app.geometry().workspace;
+    // A strip across the whole pane area, as in a small pane: no toast may touch it.
+    let strip = Some([workspace[0], workspace[1], workspace[2], workspace[3]]);
+    let laid = notices::clear_of(
+        notices::layout_popups(
+            workspace,
+            0.0,
+            &app.notices.popups(app.toast_mode, Instant::now()),
+        ),
+        strip,
+    );
+    assert!(laid.is_empty());
+    // A strip along the top leaves the stack where it is.
+    let top = Some([workspace[0], workspace[1], workspace[2], 120.0]);
+    let kept = notices::clear_of(
+        notices::layout_popups(
+            workspace,
+            0.0,
+            &app.notices.popups(app.toast_mode, Instant::now()),
+        ),
+        top,
+    );
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].rect[1] >= 120.0);
+}
+
+// ---------------------------------------------------------------------- motion
+
+#[test]
+fn the_inbox_popover_animates_only_when_motion_is_allowed_and_settles() {
+    let mut app = fresh();
+    app.reduced_motion = true;
+    app.open_bell();
+    assert!(
+        app.popover_transition.is_none(),
+        "reduced motion: it simply appears"
+    );
+    app.set_overlay(Overlay::None);
+    assert!(app.overlay == Overlay::None && app.popover_transition.is_none());
+
+    app.reduced_motion = false;
+    app.animations = true;
+    app.os_reduced_motion = false;
+    app.os_high_contrast = false;
+    app.open_bell();
+    assert!(
+        app.popover_transition.is_some_and(|(_, opening)| opening),
+        "with motion it opens over its short transition"
+    );
+    // Settled, nothing asks for another frame.
+    app.popover_transition = None;
+    assert!(app.popover_transition.is_none());
 }

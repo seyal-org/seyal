@@ -42,15 +42,15 @@ impl Status {
         }
     }
 
-    fn word(self) -> &'static str {
+    pub(super) fn word(self) -> &'static str {
         match self {
             Self::Working => "Working",
             Self::AwaitingInput => "Needs input",
-            Self::Approval => "Awaiting approval",
+            Self::Approval => "Approval",
             Self::Background(_) => "Waiting on background",
             Self::Running => "Running",
             Self::Succeeded => "Succeeded",
-            Self::Completed => "Completed",
+            Self::Completed => "Done",
             Self::Failed => "Failed",
             Self::Idle => "Idle",
         }
@@ -77,8 +77,8 @@ impl Status {
 pub(super) enum PaneSignals {
     /// Only the status in the header.
     Classic,
-    /// Also an edge and header tint for a pane that needs you or failed, and a top line while
-    /// it works. Nothing moves.
+    /// Also an edge on a pane that needs you or failed, and a 1 pt top line while it works on an
+    /// unfocused pane. Nothing moves.
     #[default]
     Quiet,
     /// Quiet plus a halo around a pane that needs you or failed, a pulse on the one that needs
@@ -117,12 +117,12 @@ impl Default for Metrics {
     fn default() -> Self {
         Self {
             text_size: 12.0,
-            pane_padding: 10.0,
-            pane_gap: 2.0,
+            pane_padding: 18.0,
+            pane_gap: 10.0,
             window_inset: 5.0,
             border: 1.0,
             radius: 5.0,
-            pane_radius: 0.0,
+            pane_radius: 14.0,
         }
     }
 }
@@ -142,13 +142,16 @@ pub(super) struct Appearance {
     aurora: bool,
     accent: Option<UiColor>,
     workspaces: [UiColor; 4],
-    statuses: [UiColor; 5],
+    /// A status colour the person set; `None` keeps the finish's default (`STATUS_LIGHT`/`STATUS_DARK`).
+    statuses: [Option<UiColor>; 5],
     pub metrics: Metrics,
     pub header: HeaderDensity,
     pub show_header: bool,
     pub show_cwd: bool,
     pub show_process: bool,
     pub show_process_icon: bool,
+    /// A shell at its prompt takes the tile of its folder's project.
+    pub process_icons_context: bool,
     pub show_status: bool,
     pub signals: PaneSignals,
 }
@@ -161,13 +164,14 @@ impl Default for Appearance {
             aurora: false,
             accent: None,
             workspaces: [0x3662e3, 0x439288, 0xca3a31, 0x883ae1].map(color),
-            statuses: [0x3662e3, 0xcc7c2e, 0x4ca154, 0xca3a31, 0x97a2b6].map(color),
+            statuses: [None; 5],
             metrics: Metrics::default(),
             header: HeaderDensity::Minimal,
             show_header: true,
             show_cwd: true,
             show_process: true,
-            show_process_icon: false,
+            show_process_icon: true,
+            process_icons_context: true,
             show_status: true,
             signals: PaneSignals::Quiet,
         }
@@ -220,10 +224,16 @@ impl Appearance {
             aurora: text("ui.dark_palette") == Some("aurora"),
             accent: text("ui.accent").and_then(hex_color),
             workspaces,
+            // Only a colour the person set counts: the core's own defaults stand in for "unset",
+            // so each finish keeps its readable default (`STATUS_LIGHT` / `STATUS_DARK`).
             statuses: std::array::from_fn(|i| {
-                text(statuses[i])
-                    .and_then(hex_color)
-                    .unwrap_or(defaults.statuses[i])
+                let entry = settings
+                    .as_array()?
+                    .iter()
+                    .find(|entry| entry["key"] == statuses[i])?;
+                (entry["source"] != "default")
+                    .then(|| entry["value"].as_str().and_then(hex_color))
+                    .flatten()
             }),
             metrics: Metrics {
                 text_size: number("ui.text_size", defaults.metrics.text_size),
@@ -243,6 +253,10 @@ impl Appearance {
             show_cwd: enabled("ui.show_pane_cwd", defaults.show_cwd),
             show_process: enabled("ui.show_process", defaults.show_process),
             show_process_icon: enabled("ui.show_process_icon", defaults.show_process_icon),
+            process_icons_context: enabled(
+                "ui.process_icons_context",
+                defaults.process_icons_context,
+            ),
             show_status: enabled("ui.show_pane_status", defaults.show_status),
             signals: match text("ui.pane_signals") {
                 Some("classic") => PaneSignals::Classic,
@@ -252,23 +266,7 @@ impl Appearance {
         }
     }
 
-    pub(super) fn header_lines(self) -> usize {
-        match self.header {
-            HeaderDensity::Minimal => 0,
-            HeaderDensity::Compact => {
-                usize::from(self.show_cwd || self.show_process || self.show_status)
-            }
-            HeaderDensity::Detailed => {
-                usize::from(self.show_cwd) + usize::from(self.show_process || self.show_status)
-            }
-        }
-    }
-
-    pub(super) fn header_detail_height(self) -> f32 {
-        self.metrics.text_size + 3.0
-    }
-
-    pub(super) fn colors(self, os_dark: bool, high_contrast: bool) -> ChromeColors {
+    pub(super) fn colors(self, os_dark: bool, _high_contrast: bool) -> ChromeColors {
         let dark = match self.mode {
             Mode::System => os_dark,
             Mode::Light => false,
@@ -281,11 +279,20 @@ impl Appearance {
             (true, _, true) => AURORA,
         };
         let accent = self.accent.unwrap_or(palette.accent);
-        let selection = if self.accent.is_some() {
-            tint(palette.sidebar, accent, if dark { 28 } else { 13 })
-        } else {
-            palette.selection
-        };
+        let defaults = if dark { STATUS_DARK } else { STATUS_LIGHT };
+        let statuses: [UiColor; 5] =
+            std::array::from_fn(|i| self.statuses[i].unwrap_or_else(|| color(defaults[i])));
+        // A chip's label ink: the default per finish, or the person's own colour (which
+        // `ChromeColors::status_ink` then nudges until it reads).
+        let status_inks: [UiColor; 5] = std::array::from_fn(|i| {
+            self.statuses[i].unwrap_or_else(|| {
+                color(if dark {
+                    STATUS_DARK[i]
+                } else {
+                    STATUS_INK_LIGHT[i]
+                })
+            })
+        });
         ChromeColors {
             dark,
             canvas: palette.canvas,
@@ -297,22 +304,27 @@ impl Appearance {
             sidebar: palette.sidebar,
             sidebar_text: palette.sidebar_text,
             sidebar_muted: palette.sidebar_muted,
-            selection,
-            workspace_selection: if self.accent.is_some() {
-                tint(palette.sidebar, accent, if dark { 20 } else { 10 })
-            } else {
-                palette.workspace_selection
-            },
             accent,
-            danger: self.statuses[3],
-            focus: if high_contrast || self.accent.is_some() {
-                accent
-            } else {
-                palette.focus
-            },
+            // A margin over 4.5 so a surface a shade darker (the dialog's choice card) still reads.
+            danger: super::tokens::readable(
+                statuses[3],
+                &[
+                    palette.canvas,
+                    palette.sidebar,
+                    palette.surface,
+                    super::tokens::popover_fill(dark),
+                    super::tokens::composite(
+                        super::tokens::field(dark),
+                        super::tokens::popover_fill(dark),
+                    ),
+                ],
+                4.6,
+            ),
+            danger_fill: self.statuses[3].unwrap_or_else(|| color(DANGER_FILL)),
             pane_header: palette.pane_header,
             workspaces: self.workspaces,
-            statuses: self.statuses,
+            statuses,
+            status_inks,
             metrics: self.metrics,
         }
     }
@@ -330,33 +342,49 @@ pub(super) struct ChromeColors {
     pub sidebar: UiColor,
     pub sidebar_text: UiColor,
     pub sidebar_muted: UiColor,
-    pub selection: UiColor,
-    pub workspace_selection: UiColor,
     pub accent: UiColor,
+    /// The danger ink: red text and marks on the finish's surfaces.
     pub danger: UiColor,
-    pub focus: UiColor,
+    /// The destructive fill behind white text.
+    pub danger_fill: UiColor,
     pub pane_header: UiColor,
     workspaces: [UiColor; 4],
     statuses: [UiColor; 5],
+    status_inks: [UiColor; 5],
     pub metrics: Metrics,
 }
 
 impl ChromeColors {
+    /// These colours for content drawn on a card of fill `body`: when the card is darker or
+    /// lighter than the finish, the ink, edge and surfaces come from the matching finish, so the
+    /// text and icons on it always read.
+    pub(super) fn on_card(self, body: UiColor) -> Self {
+        let dark = super::tokens::is_dark(body);
+        if dark == self.dark {
+            return self;
+        }
+        let palette = if dark { &GRAPHITE } else { &LIGHT };
+        Self {
+            dark,
+            canvas: body,
+            surface: body,
+            border: palette.border,
+            text: palette.text,
+            muted: palette.muted,
+            pane_header: body,
+            ..self
+        }
+    }
+
     pub(super) fn workspace_color(self, index: usize) -> UiColor {
         self.workspaces[index % self.workspaces.len()]
     }
 
     /// The pane card edge colour. A pane that needs you or failed shows that state (unless
-    /// signals are Classic); otherwise focus is a brighter neutral edge. Every edge is drawn at
-    /// the same single border width, so the header and the body read as one hairline; a focused
-    /// pane that shows a state keeps focus visible with [`Self::focus_line`]. Workspace colour
-    /// lives on tabs and the sidebar.
-    pub(super) fn pane_edge(
-        self,
-        status: Option<Status>,
-        focused: bool,
-        signals: PaneSignals,
-    ) -> UiColor {
+    /// signals are Classic); every other edge is the plain border. Every edge is drawn at the
+    /// same single border width, so the header and the body read as one hairline. Focus is the
+    /// accent ring drawn around the card, outside this edge, so it never hides a state.
+    pub(super) fn pane_edge(self, status: Option<Status>, signals: PaneSignals) -> UiColor {
         match status {
             Some(status) if status.needs_you() && signals != PaneSignals::Classic => {
                 self.status_color(Status::AwaitingInput)
@@ -364,54 +392,43 @@ impl ChromeColors {
             Some(Status::Failed) if signals != PaneSignals::Classic => {
                 self.status_color(Status::Failed)
             }
-            _ if focused => self.text,
             _ => self.border,
         }
     }
 
-    /// The neutral line just inside the edge of a focused pane whose edge already shows a state,
-    /// at the same single width, so focus never depends on colour or weight.
-    pub(super) fn focus_line(
-        self,
-        status: Option<Status>,
-        focused: bool,
-        signals: PaneSignals,
-    ) -> Option<UiColor> {
-        (focused && self.pane_edge(status, false, signals) != self.border).then_some(self.text)
+    /// The ink of a status chip's word: readable (4.5:1) on the chip's tint over every chrome
+    /// surface. The dot, ring and edge keep the brighter [`Self::status_color`].
+    pub(super) fn status_ink(self, status: Status) -> UiColor {
+        let base = self.status_color(status);
+        let ink = self.status_inks[Self::status_index(status)];
+        let tints: Vec<UiColor> = [
+            self.canvas,
+            self.sidebar,
+            self.surface,
+            self.pane_header,
+            self.bar,
+        ]
+        .iter()
+        .map(|surface| chip_tint_over(*surface, base, self.dark))
+        .collect();
+        super::tokens::readable(ink, &tints, 4.5)
     }
 
-    /// The pane header fill: tinted toward the state colour for a pane that needs you or failed.
-    pub(super) fn pane_header_fill(self, status: Option<Status>, signals: PaneSignals) -> UiColor {
+    fn status_index(status: Status) -> usize {
         match status {
-            Some(status) if status.needs_you() && signals != PaneSignals::Classic => tint(
-                self.pane_header,
-                self.status_color(Status::AwaitingInput),
-                16,
-            ),
-            Some(Status::Failed) if signals != PaneSignals::Classic => {
-                tint(self.pane_header, self.status_color(Status::Failed), 16)
-            }
-            _ => self.pane_header,
-        }
-    }
-
-    pub(super) fn workspace_border(self, workspace: UiColor, focused: bool) -> UiColor {
-        if focused {
-            workspace
-        } else {
-            tint(self.border, workspace, if self.dark { 39 } else { 26 })
-        }
-    }
-
-    pub(super) fn status_color(self, status: Status) -> UiColor {
-        self.statuses[match status {
             Status::Working => 0,
             Status::AwaitingInput | Status::Approval => 1,
             Status::Running | Status::Succeeded | Status::Completed => 2,
             Status::Failed => 3,
-            Status::Idle => 4,
-            Status::Background(_) => return self.background_mark(),
-        }]
+            Status::Idle | Status::Background(_) => 4,
+        }
+    }
+
+    pub(super) fn status_color(self, status: Status) -> UiColor {
+        if let Status::Background(_) = status {
+            return self.background_mark();
+        }
+        self.statuses[Self::status_index(status)]
     }
 
     /// The colour of the background-work ring and dots: the idle colour, darkened or lightened
@@ -427,6 +444,19 @@ impl ChromeColors {
     }
 }
 
+/// The five colours a palette tile shows: canvas, sidebar, surface, text and accent. `None` for a
+/// name that is not a window palette.
+pub(super) fn palette_sample(name: &str) -> Option<[UiColor; 5]> {
+    let p = match name {
+        "light" => &LIGHT,
+        "sand" => &SAND,
+        "graphite" => &GRAPHITE,
+        "aurora" => &AURORA,
+        _ => return None,
+    };
+    Some([p.canvas, p.sidebar, p.surface, p.text, p.accent])
+}
+
 struct Palette {
     canvas: UiColor,
     bar: UiColor,
@@ -437,45 +467,55 @@ struct Palette {
     sidebar: UiColor,
     sidebar_text: UiColor,
     sidebar_muted: UiColor,
-    selection: UiColor,
-    workspace_selection: UiColor,
     accent: UiColor,
-    focus: UiColor,
     pane_header: UiColor,
 }
 
+/// The status colours (working, needs you, running, failed, idle) for dots, rings, edges and
+/// chip tints on the light finishes, and the brighter set that reads on the dark ones. One
+/// source for every surface; a colour the person sets wins on both finishes.
+const STATUS_LIGHT: [u32; 5] = [0x3662e3, 0xe08a1e, 0x2fa14a, 0xd9453b, 0x97a2b6];
+const STATUS_DARK: [u32; 5] = [0x82a6ff, 0xffb246, 0x5fd07a, 0xff857a, 0xa8b1c4];
+/// Chip label inks on the light finishes: darker than the dot so the word reads at 4.5:1 on its
+/// tint. The dark finishes use [`STATUS_DARK`] itself.
+const STATUS_INK_LIGHT: [u32; 5] = [0x2a4fc4, 0x85500a, 0x1d6b2f, 0xa82019, 0x566073];
+/// The destructive fill behind white text (both finishes).
+const DANGER_FILL: u32 = 0xc8392f;
+
+/// The status chip's tint over `surface`: the status colour at 16 % (dark) or 14 % (light).
+pub(super) fn chip_tint_over(surface: UiColor, base: UiColor, dark: bool) -> UiColor {
+    let a = if dark { 40 } else { 36 };
+    tint(surface, base, a * 100 / 255 + 1)
+}
+
+/// Porcelain: the default light finish (design system §2).
 const LIGHT: Palette = Palette {
-    canvas: color(0xf2f4f8),
-    bar: color(0xeaedf2),
+    canvas: color(0xf1f1f4),
+    bar: color(0xf1f1f4),
     surface: color(0xffffff),
-    border: color(0xd9dfe7),
-    text: color(0x293447),
-    muted: color(0x515e74),
-    sidebar: color(0xf2f4f8),
-    sidebar_text: color(0x0d0d0d),
-    sidebar_muted: color(0x485367),
-    selection: color(0xdee7f8),
-    workspace_selection: color(0xe2e9f6),
-    accent: color(0x3662e3),
-    focus: color(0x6f94e6),
-    pane_header: color(0xf5f7fa),
+    border: color(0xe3e3e8),
+    text: color(0x1c1c1f),
+    muted: color(0x5e5e66),
+    sidebar: color(0xf1f1f4),
+    sidebar_text: color(0x1c1c1f),
+    sidebar_muted: color(0x5e5e66),
+    accent: color(0x2f6bff),
+    pane_header: color(0xffffff),
 };
 
+/// Graphite: the default dark finish (design system §2).
 const GRAPHITE: Palette = Palette {
-    canvas: color(0x242a33),
-    bar: color(0x242a33),
-    surface: color(0x191c22),
-    border: color(0x373a41),
-    text: color(0xe7edf6),
-    muted: color(0xb7c3d6),
-    sidebar: color(0x242a33),
-    sidebar_text: color(0xe7edf6),
-    sidebar_muted: color(0xb7c3d6),
-    selection: color(0x38455d),
-    workspace_selection: color(0x323e50),
-    accent: color(0x8aa9f9),
-    focus: color(0x8aa9f9),
-    pane_header: color(0x222730),
+    canvas: color(0x17181b),
+    bar: color(0x17181b),
+    surface: color(0x1d1e22),
+    border: color(0x2c2d32),
+    text: color(0xececf0),
+    muted: color(0xa8a9b1),
+    sidebar: color(0x17181b),
+    sidebar_text: color(0xececf0),
+    sidebar_muted: color(0xa8a9b1),
+    accent: color(0x4b82ff),
+    pane_header: color(0x1d1e22),
 };
 
 const SAND: Palette = Palette {
@@ -488,10 +528,7 @@ const SAND: Palette = Palette {
     sidebar: color(0xefeae1),
     sidebar_text: color(0x4f463c),
     sidebar_muted: color(0x716454),
-    selection: color(0xe7dac5),
-    workspace_selection: color(0xebe1d1),
     accent: color(0xa85923),
-    focus: color(0xa85923),
     pane_header: color(0xfffcf6),
 };
 
@@ -505,10 +542,7 @@ const AURORA: Palette = Palette {
     sidebar: color(0x1e2b3a),
     sidebar_text: color(0xd9e4ee),
     sidebar_muted: color(0xa4b5c7),
-    selection: color(0x2c474c),
-    workspace_selection: color(0x294046),
     accent: color(0x68d1bf),
-    focus: color(0x68d1bf),
     pane_header: color(0x192535),
 };
 
@@ -535,7 +569,7 @@ fn luminance(c: UiColor) -> f32 {
 }
 
 /// WCAG contrast ratio of two colours.
-fn contrast(a: UiColor, b: UiColor) -> f32 {
+pub(super) fn contrast(a: UiColor, b: UiColor) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
@@ -552,25 +586,16 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn pane_edges_show_urgent_state_and_a_neutral_focus_that_does_not_depend_on_colour() {
+    fn pane_edges_show_urgent_state_and_leave_focus_to_the_ring() {
         let colors = Appearance::default().colors(true, false);
         let quiet = PaneSignals::Quiet;
-        // Unfocused and quiet: the plain border.
-        assert_eq!(colors.pane_edge(None, false, quiet), colors.border);
-        // Focus is the text colour: visible without any hue, and never a heavier stroke.
-        assert_eq!(colors.pane_edge(None, true, quiet), colors.text);
-        // A pane that needs you or failed shows that state, focused or not.
+        assert_eq!(colors.pane_edge(None, quiet), colors.border);
+        // A pane that needs you or failed shows that state.
         let amber = colors.status_color(Status::AwaitingInput);
+        assert_eq!(colors.pane_edge(Some(Status::Approval), quiet), amber);
+        assert_eq!(colors.pane_edge(Some(Status::AwaitingInput), quiet), amber);
         assert_eq!(
-            colors.pane_edge(Some(Status::Approval), false, quiet),
-            amber
-        );
-        assert_eq!(
-            colors.pane_edge(Some(Status::AwaitingInput), true, quiet),
-            amber
-        );
-        assert_eq!(
-            colors.pane_edge(Some(Status::Failed), false, quiet),
+            colors.pane_edge(Some(Status::Failed), quiet),
             colors.status_color(Status::Failed)
         );
         // Working, done and idle never recolour the edge.
@@ -580,57 +605,21 @@ mod tests {
             Status::Succeeded,
             Status::Idle,
         ] {
-            assert_eq!(colors.pane_edge(Some(status), false, quiet), colors.border);
+            assert_eq!(colors.pane_edge(Some(status), quiet), colors.border);
         }
         // Full shows the same edges as Quiet.
         let full = PaneSignals::Full;
         assert_eq!(
-            colors.pane_edge(Some(Status::Failed), false, full),
+            colors.pane_edge(Some(Status::Failed), full),
             colors.status_color(Status::Failed)
         );
-        assert_eq!(colors.pane_edge(Some(Status::Approval), true, full), amber);
-        assert_eq!(colors.pane_edge(None, true, full), colors.text);
-        assert_eq!(
-            colors.pane_edge(Some(Status::Working), false, full),
-            colors.border
-        );
-        // A focused pane that shows a state keeps a neutral line inside it; others have none.
-        for signals in [quiet, full] {
-            assert_eq!(
-                colors.focus_line(Some(Status::Failed), true, signals),
-                Some(colors.text)
-            );
-            assert_eq!(
-                colors.focus_line(Some(Status::Failed), false, signals),
-                None
-            );
-            assert_eq!(colors.focus_line(None, true, signals), None);
-            assert_eq!(
-                colors.focus_line(Some(Status::Working), true, signals),
-                None
-            );
-        }
-        assert_eq!(
-            colors.focus_line(Some(Status::Failed), true, PaneSignals::Classic),
-            None
-        );
+        assert_eq!(colors.pane_edge(Some(Status::Approval), full), amber);
+        assert_eq!(colors.pane_edge(Some(Status::Working), full), colors.border);
         // Classic keeps every edge neutral.
         let classic = PaneSignals::Classic;
         assert_eq!(
-            colors.pane_edge(Some(Status::Failed), false, classic),
+            colors.pane_edge(Some(Status::Failed), classic),
             colors.border
-        );
-        assert_eq!(
-            colors.pane_header_fill(Some(Status::Failed), classic),
-            colors.pane_header
-        );
-        assert_ne!(
-            colors.pane_header_fill(Some(Status::Failed), quiet),
-            colors.pane_header
-        );
-        assert_eq!(
-            colors.pane_header_fill(Some(Status::Working), quiet),
-            colors.pane_header
         );
     }
 
@@ -654,8 +643,8 @@ mod tests {
     #[test]
     fn appearance_follows_the_system_and_explicit_presets_and_accents_take_precedence() {
         let defaults = Appearance::default();
-        assert_eq!(defaults.colors(false, false).sidebar, color(0xf2f4f8));
-        assert_eq!(defaults.colors(true, false).surface, color(0x191c22));
+        assert_eq!(defaults.colors(false, false).sidebar, color(0xf1f1f4));
+        assert_eq!(defaults.colors(true, false).surface, color(0x1d1e22));
         let configured = Appearance::from_settings(&json!([
             {"key": "ui.appearance", "value": "light"},
             {"key": "ui.light_palette", "value": "sand"},
@@ -667,8 +656,6 @@ mod tests {
         assert!(!colors.dark);
         assert_eq!(colors.surface, color(0xfffcf6));
         assert_eq!(colors.accent, color(0xab1234));
-        assert_ne!(colors.selection, SAND.selection);
-        assert_ne!(colors.workspace_selection, SAND.workspace_selection);
         assert_eq!(colors.sidebar_text, SAND.sidebar_text);
         assert_eq!(colors.sidebar_muted, SAND.sidebar_muted);
         assert_eq!(colors.workspace_color(5), color(0x223344));
@@ -721,3 +708,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "contrast_tests.rs"]
+mod contrast_tests;

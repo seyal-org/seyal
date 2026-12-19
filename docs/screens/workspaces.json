@@ -1,0 +1,8 @@
+[
+  {"action":"workspace.create","params":{"name":"shy-valley"}},
+  {"action":"workspace.create","params":{"name":"sunlit-canyon"}},
+  {"wait_ms":200},
+  {"key":"Workspaces"},
+  {"wait_ms":200},
+  {"snapshot":"docs/screens/29-workspaces.png"}
+]

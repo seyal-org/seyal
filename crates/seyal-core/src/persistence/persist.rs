@@ -216,6 +216,7 @@ pub fn load(file: Option<&Path>) -> Loaded {
         l.status.recovered_from = Some(prev_path(f));
     }
     l.model.clamp_text();
+    l.model.heal_floats();
     l
 }
 

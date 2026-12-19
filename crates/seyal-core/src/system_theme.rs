@@ -1,4 +1,4 @@
-//! Following the theme the user already chose (`term.theme = "auto"`): the terminal config they
+//! Following the theme the user already chose (`term.theme = "terminal_config"`): the terminal config they
 //! already use (its `theme = light:X,dark:Y`, its theme files and colour lines), else the
 //! operating system's light or dark appearance. Reading is bounded and read-only; a missing or
 //! unreadable file just means there is nothing to follow.

@@ -291,7 +291,7 @@ fn typed_and_composed_text_never_reach_the_program_while_its_strip_asks() {
 }
 
 #[test]
-fn a_click_elsewhere_keeps_and_passes_through_and_keys_for_another_pane_go_there() {
+fn a_click_on_the_scrim_keeps_and_is_used_up_and_keys_for_another_pane_go_there() {
     let (mut app, busy, idle) = app_with_panes();
     app.request_pane_close(&busy);
     assert!(app.strip.is_some());
@@ -300,10 +300,10 @@ fn a_click_elsewhere_keeps_and_passes_through_and_keys_for_another_pane_go_there
     assert!(!app.strip_has_keys());
     app.focused = busy.clone();
     assert!(app.strip_has_keys());
-    // A click outside the strip counts as Keep and is not used up.
+    // A click on the scrim counts as Cancel and is used up: the dialog is modal.
     app.pointer = (5.0, 5.0);
     let used = app.strip_click();
-    assert!(!used, "the click goes on to what it hit");
+    assert!(used, "the scrim takes the click");
     assert!(app.strip.is_none());
 }
 
@@ -333,4 +333,22 @@ fn a_pane_that_is_not_on_screen_asks_with_the_card() {
     app.request_pane_close(&busy);
     assert!(app.strip.is_none());
     assert!(app.overlay == Overlay::Confirm);
+}
+
+#[test]
+fn the_strip_names_an_agent_pane_by_its_agent_not_its_folder() {
+    let (mut app, _, _) = app_with_panes();
+    let agent = app.call(
+        "agent.start",
+        json!({"name":"bob","kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"tab"}),
+    );
+    let pane = agent["pane"].as_str().expect("pane").to_owned();
+    app.refresh_layout();
+    app.refresh_agent_status();
+    let facts = app.close_facts(&pane).expect("facts");
+    assert_eq!(facts.name, "bob", "not the folder the pane is in");
+    // A title the person gave it comes first.
+    app.call("pane.title", json!({"pane": pane, "title": "review"}));
+    app.refresh_layout();
+    assert_eq!(app.close_facts(&pane).expect("facts").name, "review");
 }

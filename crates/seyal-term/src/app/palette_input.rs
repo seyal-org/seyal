@@ -180,8 +180,31 @@ impl App {
         if !query.is_empty() {
             rows.extend(self.local_palette_rows(&query));
         }
+        // The row named by what was typed comes first; sections follow their best row.
+        rows.sort_by_key(|row| super::palette::title_rank(row, &query));
         let (mut rows, empty_state) =
             palette_rows::arrange(rows, &query, &self.palette_recent, self.palette_advanced);
+        // Commands share one caption; Recent and Advanced keep theirs, and a tab keeps "Tabs".
+        for row in &mut rows {
+            let section = row["section"].as_str().unwrap_or("");
+            if !matches!(section, "Recent" | "Popular" | "Advanced" | "Tabs" | "More") {
+                row["section"] = json!(palette_rows::ACTION_SECTION);
+            }
+        }
+        if query.is_empty() {
+            // With nothing typed the palette is a jump list first: every tab of every
+            // workspace, then the actions.
+            let mut all: Vec<Value> = tab_jump::tabs(self, true)
+                .iter()
+                .map(palette_rows::jump_row)
+                .map(|mut row| {
+                    row["section"] = json!(palette_rows::JUMP_SECTION);
+                    row
+                })
+                .collect();
+            all.append(&mut rows);
+            rows = all;
+        }
         let left = self.palette_matches.saturating_sub(self.palette_raw.len());
         if left > 0 && !empty_state {
             rows.push(palette_rows::more_row(left));
@@ -258,7 +281,7 @@ impl App {
             if let Some(id) = tab["id"].as_str() {
                 ctx.tabs.push(Choice::new(
                     id,
-                    panels::plain(&tabstrip::tab_title(tab, i), 60),
+                    panels::plain(&super::tab_jump::title_of(self, tab, i), 60),
                 ));
             }
         }
@@ -295,7 +318,10 @@ impl App {
             return self.palette_more();
         }
         let name = row["name"].as_str().unwrap_or("").to_owned();
-        palette_rows::remember(&mut self.palette_recent, palette_rows::key_of(&row));
+        // A jump is not a command to repeat: only commands are remembered under Recent.
+        if !row["tab"].is_object() {
+            palette_rows::remember(&mut self.palette_recent, palette_rows::key_of(&row));
+        }
         self.start_palette_action(name, &row, true);
     }
 
@@ -438,6 +464,17 @@ impl App {
             && let Some(found) = Self::row_in_search(&fetched["search"], &name)
         {
             full["args"] = found["args"].clone();
+            // A row opened by id alone has no words of its own yet: take the registry's.
+            if full["title"].as_str().is_none_or(|t| t == name) {
+                for key in ["title", "description", "submit", "labels", "hints"] {
+                    full[key] = found[key].clone();
+                }
+                for key in ["form", "fields", "require", "preset"] {
+                    if full[key].is_null() {
+                        full[key] = found[key].clone();
+                    }
+                }
+            }
         }
         let row = &full;
         let mut form = form_build::generic(row, &ctx);
@@ -742,9 +779,7 @@ impl App {
                 self.selected = index;
                 self.run_palette_entry(index);
             }
-            Some(
-                super::popover::PaletteHit::Advanced | super::popover::PaletteHit::IncludeAdvanced,
-            ) => self.toggle_palette_advanced(),
+            Some(super::popover::PaletteHit::IncludeAdvanced) => self.toggle_palette_advanced(),
             None => return false,
         }
         self.force_dirty = true;

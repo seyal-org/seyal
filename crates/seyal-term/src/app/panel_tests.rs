@@ -326,7 +326,7 @@ fn the_palette_lists_every_tab_and_agent_as_an_action() {
         .unwrap();
     assert_eq!(tab["run"]["action"], "tab.activate");
     assert_eq!(tab["run"]["params"]["tab"], tabs[1].as_str());
-    // A query lists them next to Core's rows; an empty query leaves the list to Core.
+    // A query lists them next to Core's rows.
     app.query = "go to tab".into();
     app.refilter_now();
     assert!(
@@ -334,9 +334,23 @@ fn the_palette_lists_every_tab_and_agent_as_an_action() {
             .iter()
             .any(|row| row["name"] == "Go to Tab: t1")
     );
+    // An empty query puts every tab first, as jump rows, before the actions; nothing else is a
+    // local `run` row.
     app.query.clear();
     app.refilter_now();
-    assert!(app.filtered.iter().all(|row| !row["run"].is_object()));
+    let jumps: Vec<_> = app
+        .filtered
+        .iter()
+        .take_while(|row| row["tab"].is_object())
+        .collect();
+    assert_eq!(jumps.len(), 2, "{:?}", app.filtered);
+    assert!(jumps.iter().all(|row| row["section"] == "Tabs"));
+    assert!(
+        app.filtered
+            .iter()
+            .skip(2)
+            .all(|row| !row["tab"].is_object() && !row["run"].is_object())
+    );
 }
 
 #[test]
@@ -356,26 +370,28 @@ fn the_bell_lists_blocked_agents_first_and_jumping_focuses_one() {
     app.call("agent.report", json!({"agent":"finished","state":"done"}));
     app.call("agent.report", json!({"agent":"waiting","state":"blocked"}));
     app.refresh_agent_status();
-    // Only panes' agents count towards the badge (blocked and done, not working), plus
-    // unanswered requests.
-    assert_eq!(app.attention_count(), 2);
+    // The badge counts what needs the person: a waiting agent, plus unanswered requests. An
+    // agent that works or finished does not.
+    assert_eq!(app.attention_count(), 1);
     app.pending_total = 5;
-    assert_eq!(app.attention_count(), 7);
+    assert_eq!(app.attention_count(), 6);
     app.pending_total = 0;
     let names: Vec<String> = app
         .bell_items()
         .iter()
         .map(|a| a["agent"].as_str().unwrap_or("").to_owned())
         .collect();
-    assert_eq!(names, ["waiting", "finished"]);
+    assert_eq!(names, ["waiting", "idle-one", "finished"]);
 
     app.open_bell();
     assert!(app.overlay == Overlay::Bell);
-    assert_eq!(app.panels.bell.len(), 2);
+    assert_eq!(app.panels.bell.len(), 3);
     assert_eq!(app.selected, 0);
     app.bell_key(&WinitKey::Named(NamedKey::ArrowDown));
     app.bell_key(&WinitKey::Named(NamedKey::ArrowDown));
-    assert_eq!(app.selected, 1, "the selection stops at the last row");
+    app.bell_key(&WinitKey::Named(NamedKey::ArrowDown));
+    assert_eq!(app.selected, 2, "the selection stops at the last row");
+    app.bell_key(&WinitKey::Named(NamedKey::ArrowUp));
     app.bell_key(&WinitKey::Named(NamedKey::ArrowUp));
     assert_eq!(app.selected, 0);
     app.bell_key(&WinitKey::Named(NamedKey::ArrowUp));
@@ -399,11 +415,6 @@ fn the_bell_lists_blocked_agents_first_and_jumping_focuses_one() {
 
 #[test]
 fn a_failed_agent_counts_for_the_bell_after_the_blocked_ones() {
-    assert!(should_notify_agent_transition(
-        Some("working"),
-        "failed",
-        false
-    ));
     let (mut app, _) = app_with_real_tabs(1);
     for name in ["broken", "waiting"] {
         app.call(
@@ -414,7 +425,11 @@ fn a_failed_agent_counts_for_the_bell_after_the_blocked_ones() {
     app.call("agent.report", json!({"agent":"broken","state":"failed"}));
     app.call("agent.report", json!({"agent":"waiting","state":"blocked"}));
     app.refresh_agent_status();
-    assert_eq!(app.attention_count(), 2);
+    assert_eq!(
+        app.attention_count(),
+        1,
+        "a failed agent is Done or Failed, not Needs you"
+    );
     let names: Vec<String> = app
         .bell_items()
         .iter()
@@ -424,11 +439,11 @@ fn a_failed_agent_counts_for_the_bell_after_the_blocked_ones() {
 }
 
 #[test]
-fn clicking_the_sidebar_focuses_panes_adds_a_workspace_and_takes_the_keyboard() {
+fn clicking_the_sidebar_focuses_panes_adds_a_tab_and_takes_the_keyboard() {
     let mut app = panel_app(1);
     assert_eq!(app.panels.rows.len(), 2);
     let rect = app.geometry().left_panel.expect("a sidebar");
-    let (layout, _) = app.panels.activity_view(rect);
+    let layout = app.panels.sidebar_view(rect);
     assert!(app.panel_contains(point_in(rect).into_logical()));
 
     // A pane row focuses its pane (workspace rows in the tree collapse or expand instead).
@@ -444,20 +459,16 @@ fn clicking_the_sidebar_focuses_panes_adds_a_workspace_and_takes_the_keyboard() 
     assert!(app.panel_click_at_pointer());
     assert_eq!(app.focused, want);
 
-    // The add button creates a workspace.
-    let workspaces = |app: &App| {
-        app.last_layout["model"]["workspaces"]
-            .as_array()
-            .map_or(0, Vec::len)
-    };
-    let before = workspaces(&app);
+    // The add button creates a tab in the same workspace.
+    let tabs = |app: &App| active_workspace_tabs(&app.last_layout).len();
+    let before = tabs(&app);
     app.pointer = point_in(layout.add);
     assert!(app.panel_click_at_pointer());
     app.refresh_layout();
-    assert_eq!(workspaces(&app), before + 1);
+    assert_eq!(tabs(&app), before + 1);
 
     let rect = app.geometry().left_panel.unwrap();
-    let (layout, _) = app.panels.activity_view(rect);
+    let layout = app.panels.sidebar_view(rect);
 
     // Blank sidebar space takes the keyboard for the sidebar.
     app.panels.focus = None;
@@ -675,31 +686,8 @@ fn signal_motion_is_bounded_and_needs_full_signals_and_allowed_motion() {
     assert_eq!(app.signal_clock(), 0.0);
 }
 
-/// The point on a workspace row's body (right of the chevron, left of the count).
-fn workspace_row_body(app: &App, id: &str) -> (f64, f64) {
-    let rect = app.geometry().left_panel.expect("a sidebar");
-    let (layout, _) = app.panels.activity_view(rect);
-    let (row, _) = layout
-        .rows
-        .iter()
-        .find(|(_, i)| matches!(app.panels.navigator.get(*i), Some(NavigatorRow::Workspace(w)) if w.id == id))
-        .expect("a visible workspace row");
-    (f64::from(row[0] + 60.0), f64::from(row[1] + row[3] / 2.0))
-}
-
-fn workspace_state(app: &App, id: &str) -> (bool, bool) {
-    app.panels
-        .navigator
-        .iter()
-        .find_map(|row| match row {
-            NavigatorRow::Workspace(w) if w.id == id => Some((w.active, w.expanded)),
-            _ => None,
-        })
-        .expect("workspace row")
-}
-
 #[test]
-fn clicking_a_workspace_row_selects_and_expands_it_and_a_second_click_folds_it() {
+fn the_sidebar_lists_only_the_active_workspaces_tabs() {
     let mut app = panel_app(0);
     let first = app.workspace.clone();
     let second = app.call("workspace.create", json!({"name":"Second"}))["workspace"]
@@ -712,102 +700,26 @@ fn clicking_a_workspace_row_selects_and_expands_it_and_a_second_click_folds_it()
     );
     app.refresh_layout();
     app.refresh_panels();
-    assert_eq!(workspace_state(&app, &first), (true, true));
-    assert_eq!(workspace_state(&app, &second), (false, false));
-
-    // A different workspace is selected and opened by a click on its body.
-    app.last_row_click = None;
-    app.pointer = workspace_row_body(&app, &second);
-    assert!(app.panel_click_at_pointer());
+    let listed = |app: &App| {
+        app.panels
+            .navigator
+            .iter()
+            .filter_map(|row| match row {
+                NavigatorRow::Tab(t) => Some(t.workspace.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    app.call("workspace.activate", json!({"workspace":second}));
     app.refresh_layout();
     app.refresh_panels();
-    assert_eq!(app.workspace, second);
-    assert_eq!(workspace_state(&app, &second), (true, true));
-
-    // Clicking the selected, open workspace folds it; clicking again opens it.
-    app.last_row_click = None;
-    app.pointer = workspace_row_body(&app, &second);
-    assert!(app.panel_click_at_pointer());
+    assert!(!listed(&app).is_empty());
+    assert!(listed(&app).iter().all(|workspace| *workspace == second));
+    app.call("workspace.activate", json!({"workspace":first}));
     app.refresh_layout();
     app.refresh_panels();
-    assert_eq!(workspace_state(&app, &second), (true, false));
-    app.last_row_click = None;
-    app.pointer = workspace_row_body(&app, &second);
-    assert!(app.panel_click_at_pointer());
-    app.refresh_layout();
-    app.refresh_panels();
-    assert_eq!(workspace_state(&app, &second), (true, true));
-
-    // Fold the selected workspace; a click on the other, folded one then selects and opens it in
-    // one click.
-    app.last_row_click = None;
-    app.pointer = workspace_row_body(&app, &second);
-    assert!(app.panel_click_at_pointer());
-    app.refresh_layout();
-    app.refresh_panels();
-    assert_eq!(workspace_state(&app, &second), (true, false));
-    app.last_row_click = None;
-    app.pointer = workspace_row_body(&app, &first);
-    assert!(app.panel_click_at_pointer());
-    app.refresh_layout();
-    app.refresh_panels();
-    assert_eq!(app.workspace, first);
-    assert_eq!(workspace_state(&app, &first), (true, true));
-    // Whatever the row did, the keyboard goes to the terminal pane it selected.
-    assert_eq!(app.panels.focus, None);
-
-    // A second click within a double click does not undo the first.
-    app.last_row_click = None;
-    app.pointer = workspace_row_body(&app, &second);
-    assert!(app.panel_click_at_pointer());
-    app.refresh_layout();
-    app.refresh_panels();
-    assert_eq!(workspace_state(&app, &second), (true, true));
-    assert!(app.panel_click_at_pointer());
-    app.refresh_layout();
-    app.refresh_panels();
-    assert_eq!(
-        workspace_state(&app, &second),
-        (true, true),
-        "a double click opens once"
-    );
-    assert_eq!(app.panels.focus, None);
-}
-
-#[test]
-fn the_chevron_of_another_workspace_opens_it_without_selecting_it() {
-    let mut app = panel_app(0);
-    let first = app.workspace.clone();
-    let second = app.call("workspace.create", json!({"name":"Second"}))["workspace"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    app.call(
-        "tab.create",
-        json!({"workspace":second, "argv":["/bin/sh","-i"]}),
-    );
-    app.refresh_layout();
-    app.refresh_panels();
-    assert_eq!(workspace_state(&app, &second), (false, false));
-    let rect = app.geometry().left_panel.expect("a sidebar");
-    let (layout, _) = app.panels.activity_view(rect);
-    let (row, _) = layout
-        .rows
-        .iter()
-        .find(|(_, i)| matches!(app.panels.navigator.get(*i), Some(NavigatorRow::Workspace(w)) if w.id == second))
-        .copied()
-        .expect("the other workspace's row");
-    let chevron =
-        panels::workspace_row_layout(row, 1, app.panels.sidebar_metrics.text, true).disclosure;
-    app.pointer = point_in(chevron);
-    assert!(app.panel_click_at_pointer());
-    app.refresh_layout();
-    app.refresh_panels();
-    assert_eq!(workspace_state(&app, &second), (false, true));
-    assert_eq!(
-        app.workspace, first,
-        "the chevron does not change the selection"
-    );
+    assert!(!listed(&app).is_empty());
+    assert!(listed(&app).iter().all(|workspace| *workspace == first));
 }
 
 #[test]
@@ -816,6 +728,8 @@ fn clicking_a_tab_row_selects_and_expands_it_and_a_second_click_folds_it() {
     app.viewport_size = (1280, 760);
     app.cell = (8.0, 16.0);
     app.scale = 1.0;
+    // Only a tab with several panes opens and folds.
+    super::ui_tests::split_tabs(&mut app, &tabs);
     app.settings();
     app.refresh_panels();
     let tab_state = |app: &App, id: &str| {
@@ -826,7 +740,7 @@ fn clicking_a_tab_row_selects_and_expands_it_and_a_second_click_folds_it() {
     };
     let body = |app: &App, id: &str| {
         let rect = app.geometry().left_panel.expect("a sidebar");
-        let (layout, _) = app.panels.activity_view(rect);
+        let layout = app.panels.sidebar_view(rect);
         let (row, _) = *layout
             .rows
             .iter()
@@ -844,16 +758,19 @@ fn clicking_a_tab_row_selects_and_expands_it_and_a_second_click_folds_it() {
         .cloned();
     let other = other.expect("an inactive, folded tab");
     app.last_row_click = None;
+    app.last_name_click = None;
     app.pointer = body(&app, &other);
     assert!(app.panel_click_at_pointer());
     settle(&mut app);
     assert_eq!(tab_state(&app, &other), Some((true, true)));
     app.last_row_click = None;
+    app.last_name_click = None;
     app.pointer = body(&app, &other);
     assert!(app.panel_click_at_pointer());
     settle(&mut app);
     assert_eq!(tab_state(&app, &other), Some((true, false)));
     app.last_row_click = None;
+    app.last_name_click = None;
     app.pointer = body(&app, &other);
     assert!(app.panel_click_at_pointer());
     settle(&mut app);
@@ -947,4 +864,148 @@ fn a_trackpad_moves_a_panel_list_as_far_as_the_fingers_move() {
     finger(&mut app, point_in(layout.body), -four_lines);
     assert_eq!(app.panels.diff_first, 4);
     assert_eq!(app.panels.first, 0, "the list moved with the diff");
+}
+
+#[test]
+fn workspace_groups_switch_workspaces_activate_tabs_and_fold_through_core_actions() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (1280, 760);
+    app.cell = (8.0, 16.0);
+    app.scale = 1.0;
+    let first = app.workspace.clone();
+    let second = app.call("workspace.create", json!({"name":"Second"}))["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tabs: Vec<String> = (0..2)
+        .map(|i| {
+            app.call(
+                "tab.create",
+                json!({"workspace":second,"name":format!("s{i}"),"argv":["/bin/sh","-c","sleep 30"]}),
+            )["tab"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    app.call("workspace.activate", json!({"workspace":first}));
+    app.call(
+        "settings.set",
+        json!({"key":"ui.sidebar_mode","value":"workspaces"}),
+    );
+    app.settings();
+    app.refresh_layout();
+    app.refresh_panels();
+    let settle = |app: &mut App| {
+        app.refresh_layout();
+        app.refresh_panels();
+    };
+    let header = |app: &App, id: &str| {
+        app.panels.navigator.iter().find_map(|row| match row {
+            NavigatorRow::Workspace(w) if w.id == id => Some((w.active, w.expanded)),
+            _ => None,
+        })
+    };
+    let point = |app: &App, x_from_right: Option<f32>, find: &dyn Fn(&NavigatorRow) -> bool| {
+        let rect = app.geometry().left_panel.expect("a sidebar");
+        let layout = app.panels.sidebar_view(rect);
+        let (row, _) = *layout
+            .rows
+            .iter()
+            .find(|(_, i)| app.panels.navigator.get(*i).is_some_and(find))
+            .expect("a visible row");
+        let x = x_from_right.map_or(row[0] + 90.0, |dx| row[0] + row[2] - dx);
+        (f64::from(x), f64::from(row[1] + row[3] / 2.0))
+    };
+    let active_workspace = |app: &App| {
+        let model = &app.last_layout["model"];
+        let at = model["active_workspace"].as_u64().unwrap() as usize;
+        model["workspaces"][at]["id"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(header(&app, &first), Some((true, true)));
+    assert_eq!(header(&app, &second), Some((false, false)));
+
+    // A click on another workspace's header runs `workspace.activate` and opens its group.
+    app.last_row_click = None;
+    app.pointer = point(
+        &app,
+        None,
+        &|r| matches!(r, NavigatorRow::Workspace(w) if w.id == second),
+    );
+    assert!(app.panel_click_at_pointer());
+    settle(&mut app);
+    assert_eq!(active_workspace(&app), second);
+    assert_eq!(header(&app, &second), Some((true, true)));
+    assert!(
+        app.panels
+            .navigator
+            .iter()
+            .any(|r| matches!(r, NavigatorRow::Tab(t) if t.id == tabs[0]))
+    );
+
+    // A click on a nested tab runs `tab.activate`.
+    let inactive = app
+        .panels
+        .navigator
+        .iter()
+        .find_map(|r| match r {
+            NavigatorRow::Tab(t) if t.workspace == second && !t.active => Some(t.id.clone()),
+            _ => None,
+        })
+        .expect("an inactive tab in the group");
+    app.last_row_click = None;
+    app.last_name_click = None;
+    app.pointer = point(
+        &app,
+        None,
+        &|r| matches!(r, NavigatorRow::Tab(t) if t.id == inactive),
+    );
+    assert!(app.panel_click_at_pointer());
+    settle(&mut app);
+    assert!(
+        app.panels
+            .navigator
+            .iter()
+            .any(|r| matches!(r, NavigatorRow::Tab(t) if t.id == inactive && t.active))
+    );
+
+    // The workspace left behind is folded. Its disclosure opens and folds the group
+    // (`workspace.collapse`) without switching to it.
+    assert_eq!(header(&app, &first), Some((false, false)));
+    for open in [true, false] {
+        app.last_row_click = None;
+        app.pointer = point(
+            &app,
+            Some(8.0),
+            &|r| matches!(r, NavigatorRow::Workspace(w) if w.id == first),
+        );
+        assert!(app.panel_click_at_pointer());
+        settle(&mut app);
+        assert_eq!(active_workspace(&app), second);
+        assert_eq!(header(&app, &first), Some((false, open)));
+    }
+    // Clicking the active header folds it, and again opens it.
+    for open in [false, true] {
+        app.last_row_click = None;
+        app.pointer = point(
+            &app,
+            None,
+            &|r| matches!(r, NavigatorRow::Workspace(w) if w.id == second),
+        );
+        assert!(app.panel_click_at_pointer());
+        settle(&mut app);
+        assert_eq!(header(&app, &second), Some((true, open)));
+    }
+    // Left and right fold and open the selected group from the keyboard.
+    let at = app
+        .panels
+        .navigator
+        .iter()
+        .position(|r| matches!(r, NavigatorRow::Workspace(w) if w.id == second))
+        .unwrap();
+    app.panels.focus = Some(panels::PanelFocus::Sidebar);
+    app.panels.sidebar_sel = at;
+    assert!(key(&mut app, NamedKey::ArrowLeft));
+    settle(&mut app);
+    assert_eq!(header(&app, &second), Some((true, false)));
 }

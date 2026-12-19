@@ -2,7 +2,7 @@
 
 use super::super::{
     App,
-    panels::{ACT_LINE, DIFF_LINE, LIST_ROW, right_layout},
+    panels::{ACT_ROW, DIFF_LINE, LIST_ROW, RightMode, right_layout},
     scene::contains,
 };
 
@@ -15,15 +15,7 @@ impl App {
         if let Some(rect) = geometry.left_panel
             && contains(rect, point)
         {
-            let (layout, shown, _) = self.panels.activity_view_full(rect);
-            if !shown.is_empty()
-                && contains(
-                    [rect[0], layout.activity[1], rect[2], layout.activity[3]],
-                    point,
-                )
-            {
-                return ACT_LINE;
-            }
+            let layout = self.panels.sidebar_view(rect);
             // The row under the pointer: its height plus the gap to the next (the rows are
             // laid out on one pitch, so this is also how far the list moves per row).
             let rows = layout.rows.as_slice();
@@ -35,7 +27,7 @@ impl App {
                 Some(i) if i + 1 < rows.len() => (rows[i + 1].0[1] - rows[i].0[1]).abs().max(1.0),
                 Some(i) if i > 0 => (rows[i].0[1] - rows[i - 1].0[1]).abs().max(1.0),
                 Some(i) => rows[i].0[3].max(1.0),
-                None => ACT_LINE,
+                None => 32.0,
             };
         }
         if let Some(rect) = geometry.right_panel
@@ -44,6 +36,8 @@ impl App {
             let layout = right_layout(rect, self.panels.mode, self.panels.list_len());
             return if contains(layout.body, point) {
                 DIFF_LINE
+            } else if layout.mode == RightMode::Activity {
+                ACT_ROW
             } else {
                 LIST_ROW
             };

@@ -15,3 +15,9 @@ The config file is not an authority source for consent. A config-only `mcp.grant
 ## Rationale
 
 A person who installs an MCP client and Seyal can use their normal local workflows immediately, while the profile still limits Seyal's managed action surface and preserves a clear off switch. The same-user boundary remains: this profile is not OS process isolation and does not constrain arbitrary same-user programs.
+
+## In the window
+
+Settings > Agents shows the preference as one switch, "Integrate with installed agents", with a line naming the agents detected on the machine. The switch reads and writes `mcp.grant` through the same `settings.set` action, so it is subject to the same consent rules as any other client; per-agent detail stays in the config file. Turning it off disconnects shared-profile adapters at their next call. The MCP server's instructions tell an agent that sees "the mcp profile is off" to ask the person whether to turn it on, never to change it itself.
+
+Registration with installed clients at startup (`integrations.auto_register`) runs only while `mcp.grant` is on; switching the integration on takes effect for registration at the next start (`seyalctl setup` registers at once). Registration never changes the preference.

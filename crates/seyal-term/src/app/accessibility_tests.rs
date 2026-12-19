@@ -5,7 +5,8 @@ fn accessible_test_pane(screen: Screen) -> AccessiblePane {
     AccessiblePane {
         id: "pane-1".into(),
         screen: Arc::new(screen),
-        header: [10.0, 20.0, 350.0, 29.0],
+        header: [10.0, 20.0, 350.0, 42.0],
+        pop_out: None,
         zoomed: false,
         title: "Shell".into(),
         tab: "Terminal".into(),
@@ -399,10 +400,10 @@ fn safe_text_returns_plain_text_unchanged_and_bounds_the_work_for_huge_input() {
 }
 
 #[test]
-fn workspace_navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
+fn navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
     let mut state = panels::PanelsState::new();
-    let mut layout = json!({"model":{"active_workspace":0,"panes":[{"id":"p1"}],"workspaces":[
-        {"id":"w1","name":"Build","tabs":[{"id":"t1","name":"Build jobs","root":{"pane":"p1"}}]},
+    let mut layout = json!({"model":{"active_workspace":0,"panes":[{"id":"p1"},{"id":"p2"}],"workspaces":[
+        {"id":"w1","name":"Build","tabs":[{"id":"t1","name":"Build jobs","root":{"type":"split","a":{"pane":"p1"},"b":{"pane":"p2"}}}]},
         {"id":"w2","name":"Deploy","tabs":[{"id":"t2","name":"Deployment"}]}
     ]}});
     state.navigator = panels::navigator_rows(
@@ -413,10 +414,16 @@ fn workspace_navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
     );
     let mut ids = AccessibilityIds::default();
     let nav = ids.navigation_panel(&state, Appearance::default());
-    let workspace_node = NodeId(
+    assert!(
+        !nav.rows
+            .iter()
+            .any(|(_, text, _)| text.starts_with("Workspace")),
+        "workspaces are in the title-bar dropdown, not the sidebar"
+    );
+    let tab_node = NodeId(
         nav.rows
             .iter()
-            .find(|(_, text, _)| text == "Workspace Deploy, collapsed")
+            .find(|(_, text, _)| text == "Tab Build jobs, expanded, 2 panes")
             .unwrap()
             .0,
     );
@@ -460,8 +467,22 @@ fn workspace_navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
         Some(NavigationTarget::Pane("p1".into()))
     );
 
+    // Folding the tab keeps its node and drops the pane's.
+    layout["model"]["workspaces"][0]["tabs"][0]["collapsed"] = json!(true);
+    state.navigator = panels::navigator_rows(
+        &layout,
+        &[],
+        panels::TreeDepth::Panes,
+        &mut Default::default(),
+    );
+    let nav = ids.navigation_panel(&state, Appearance::default());
+    assert!(nav.rows.iter().any(|(id, text, selected)| *id == tab_node.0
+        && text == "Tab Build jobs, collapsed, 2 panes"
+        && *selected));
+    assert_eq!(ids.navigation_target(nav_pane_node), None);
+
+    // The other workspace's tab replaces it when that workspace is shown.
     layout["model"]["active_workspace"] = json!(1);
-    layout["model"]["workspaces"][0]["collapsed"] = json!(true);
     state.navigator = panels::navigator_rows(
         &layout,
         &[],
@@ -472,48 +493,93 @@ fn workspace_navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
     assert!(
         nav.rows
             .iter()
-            .any(|(id, text, selected)| *id == workspace_node.0
-                && text == "Workspace Deploy, expanded"
-                && *selected)
+            .any(|(_, text, selected)| text == "Tab Deployment" && *selected)
     );
-    assert_eq!(
-        ids.navigation_target(workspace_node),
-        Some(NavigationTarget::Workspace("w2".into()))
-    );
-    assert_eq!(ids.navigation_target(nav_pane_node), None);
+    assert_eq!(ids.navigation_target(tab_node), None);
 }
 
 #[test]
-fn a_workspace_row_names_the_states_its_dots_show() {
+fn a_tab_row_names_its_program_and_status_in_words() {
     let mut state = panels::PanelsState::new();
-    let layout = json!({"model":{"active_workspace":0,"panes":[],"workspaces":[
-        {"id":"w1","name":"Build","tabs":[{"id":"t1","name":"Jobs"}]}
+    let layout = json!({"model":{"active_workspace":0,"panes":[{"id":"p1"}],"workspaces":[
+        {"id":"w1","name":"Build","tabs":[{"id":"t1","name":"Jobs","root":{"pane":"p1"},"focus":"p1"}]}
     ]}});
+    let rows = panels::pane_rows(&json!({"rows":[{
+        "pane":"p1","tab":"t1","workspace":"w1","process":"claude",
+        "agent":{"agent":"a","state":"blocked"},
+        "process_status":"awaiting_input","process_status_source":"agent_report"}]}));
     state.navigator = panels::navigator_rows(
         &layout,
-        &[],
-        panels::TreeDepth::Panes,
+        &rows,
+        panels::TreeDepth::Tabs,
         &mut Default::default(),
     );
-    if let Some(panels::NavigatorRow::Workspace(w)) = state.navigator.first_mut() {
-        use crate::app::appearance::Status;
-        w.states = vec![Status::AwaitingInput, Status::Failed, Status::Working];
-    }
     let mut ids = AccessibilityIds::default();
     let nav = ids.navigation_panel(&state, Appearance::default());
     assert!(
         nav.rows
             .iter()
-            .any(|(_, text, _)| text == "Workspace Build, expanded, needs you, failed, working")
+            .any(|(_, text, _)| text == "Tab Jobs, claude, Needs input"),
+        "{:?}",
+        nav.rows
     );
-    // Hidden status hides them from the label too.
+    // Hidden status hides it from the label too.
     let mut hidden = Appearance::default();
     hidden.show_status = false;
     let nav = ids.navigation_panel(&state, hidden);
     assert!(
         nav.rows
             .iter()
-            .any(|(_, text, _)| text == "Workspace Build, expanded")
+            .any(|(_, text, _)| text == "Tab Jobs, claude")
+    );
+}
+
+#[test]
+fn workspace_group_headers_and_their_tabs_are_named_and_target_core_rows() {
+    let mut state = panels::PanelsState::new();
+    state.tree_depth = panels::TreeDepth::Workspaces;
+    let layout = json!({"model":{"active_workspace":1,"panes":[{"id":"p1"},{"id":"p2"}],"workspaces":[
+        {"id":"w1","name":"Build","tabs":[{"id":"t1","name":"Jobs","root":{"pane":"p1"},"focus":"p1"}]},
+        {"id":"w2","name":"Deploy","tabs":[{"id":"t2","name":"Release","root":{"pane":"p2"},"focus":"p2"}]}
+    ]}});
+    let rows = panels::pane_rows(&json!({"rows":[{
+        "pane":"p1","tab":"t1","workspace":"w1","process":"claude",
+        "agent":{"agent":"a","state":"blocked"},
+        "process_status":"awaiting_input","process_status_source":"agent_report"}]}));
+    state.workspace_names = [("w1", "Build"), ("w2", "Deploy")]
+        .into_iter()
+        .map(|(a, b)| (a.to_owned(), b.to_owned()))
+        .collect();
+    state.navigator = panels::navigator_rows(
+        &layout,
+        &rows,
+        panels::TreeDepth::Workspaces,
+        &mut Default::default(),
+    );
+    let mut ids = AccessibilityIds::default();
+    let nav = ids.navigation_panel(&state, Appearance::default());
+    let texts: Vec<(&str, bool)> = nav
+        .rows
+        .iter()
+        .map(|(_, text, selected)| (text.as_str(), *selected))
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            ("New tab", false),
+            ("Workspace Build, collapsed, 1 tab, 1 need you", false),
+            ("Workspace Deploy, expanded, 1 tab", true),
+            ("Tab Release, in Deploy", true),
+        ]
+    );
+    let header = NodeId(nav.rows[1].0);
+    assert_eq!(
+        ids.navigation_target(header),
+        Some(NavigationTarget::Workspace("w1".into()))
+    );
+    assert_eq!(
+        ids.navigation_target(NodeId(nav.rows[3].0)),
+        Some(NavigationTarget::Tab("t2".into()))
     );
 }
 
@@ -666,7 +732,8 @@ fn every_accessibility_id_base_is_distinct_and_leaves_room_for_its_rows() {
         ("navigation", A11Y_NAVIGATION, 0x100_0000),
         ("card", A11Y_CARD, 4096),
         ("settings", A11Y_SETTINGS_FIRST, 0x20_0000),
-        ("popups", A11Y_POPUPS, 16),
+        ("popups", A11Y_POPUPS, 32),
+        ("inbox", A11Y_INBOX, 4 * 64 + 8),
         ("confirmation body", A11Y_CONFIRM_BODY, 0x1000),
         ("palette form", A11Y_FORM, 0x1_0000),
     ];

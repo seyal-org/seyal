@@ -51,6 +51,30 @@ description = "Fill the tab with this pane, or restore the split."
 group = "Panes"
 visibility = "primary"
 
+["pane.float_toggle"]
+title = "Pop Out Pane"
+description = "Float this pane above the tiling, or dock it back."
+group = "Panes"
+visibility = "primary"
+
+["pane.float"]
+title = "Pop Out Pane (Set)"
+description = "Float a specific pane above the tiling."
+group = "Panes"
+visibility = "automation"
+
+["pane.dock"]
+title = "Dock Floating Pane"
+description = "Return a floating pane to its place in the tiling."
+group = "Panes"
+visibility = "automation"
+
+["pane.float_rect"]
+title = "Move or Resize Floating Pane"
+description = "Set where the floating pane sits, as fractions of the tab."
+group = "Panes"
+visibility = "automation"
+
 ["pane.zoom"]
 title = "Zoom Pane (Set)"
 description = "Zoom or unzoom a specific pane."
@@ -419,6 +443,7 @@ title = "Clear Terminal"
 description = "Clear the screen and scrollback of this pane."
 group = "Terminal"
 visibility = "primary"
+consequence = "The screen and scrollback of this pane are erased. The running program keeps running."
 
 ["session.reset"]
 title = "Reset Terminal"
@@ -590,6 +615,10 @@ title = "Add Remote Host…"
 description = "Save a host you connect to."
 group = "Connections"
 visibility = "primary"
+submit = "Add Host"
+fields = ["user", "port"]
+labels = { host = "Host", label = "Name", user = "User", port = "Port" }
+hints = { host = "user@example.com or an ssh alias", label = "A name to recognise it by", user = "Defaults to your ssh config", port = "22" }
 
 ["host.connect"]
 title = "Connect to Host…"
@@ -620,6 +649,7 @@ title = "Forward a Port…"
 description = "Reach a remote port from this computer."
 group = "Connections"
 visibility = "advanced"
+submit = "Open Forward"
 
 ["forward.close"]
 title = "Stop Port Forward"
@@ -638,6 +668,7 @@ title = "Reset Settings…"
 description = "Return one setting, a section, or all settings to defaults."
 group = "Settings"
 visibility = "primary"
+consequence = "The chosen settings return to their defaults and your config file is rewritten without them."
 
 ["settings.list"]
 title = "All Settings"
@@ -890,3 +921,17 @@ title = "Agent Presets"
 description = "Show the agents found here and their modes."
 group = "Advanced tools"
 visibility = "automation"
+
+["dispatch.policy"]
+title = "Set Dispatch Policy…"
+description = "Choose whether queued tasks start on their own."
+group = "Agents"
+visibility = "advanced"
+consequence = "Seyal may start queued agent tasks by itself under this policy. It never answers approvals."
+
+["bridge.install"]
+title = "Install Bridge…"
+description = "Write a bridge descriptor file you name."
+group = "Advanced tools"
+visibility = "advanced"
+consequence = "A bridge descriptor is written to the file you named. The previous file is kept as a backup."

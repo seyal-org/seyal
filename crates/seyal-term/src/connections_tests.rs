@@ -1,0 +1,290 @@
+use super::*;
+use serde_json::json;
+
+/// A synthetic `host.list`: one host in each state Core can report.
+fn fixture() -> Value {
+    json!([
+        {"host_id":"h1","label":"alpha","host":"alpha.example","user":"me","state":"connected","transport":"ssh"},
+        {"host_id":"h2","label":"beta","host":"beta.example","user":"me","state":"failed","transport":"ssh",
+         "error":{"code":"connection_dropped","message":"the managed connection ended","retry_safe":false}},
+        {"host_id":"h3","label":"gamma","host":"gamma.example","state":"failed","transport":"ssh",
+         "error":{"code":"host_key","message":"Host key verification failed.","retry_safe":false}},
+        {"host_id":"h4","label":"delta","host":"delta.example","user":"me","state":"disconnected","transport":"ssh"},
+        {"host_id":"h5","label":"eps","host":"eps.example","state":"auth_failed","transport":"ssh",
+         "error":{"code":"auth_failed","message":"denied"}}
+    ])
+}
+
+fn app() -> App {
+    let mut app = App::with_runtime(None, super::super::Runtime::new());
+    app.conn.hosts = parse_hosts(&fixture());
+    app
+}
+
+#[test]
+fn core_states_map_to_the_words_the_interface_uses() {
+    let hosts = parse_hosts(&fixture());
+    let links: Vec<_> = hosts.iter().map(|h| h.link).collect();
+    assert_eq!(
+        links,
+        [
+            Link::Connected,
+            Link::Lost,
+            Link::KeyRejected,
+            Link::Saved,
+            Link::Failed
+        ]
+    );
+    assert_eq!(hosts[0].destination, "me@alpha.example");
+    assert_eq!(hosts[2].destination, "gamma.example");
+    assert_eq!(
+        hosts[2].reason.as_deref(),
+        Some("Host key unknown or changed")
+    );
+    assert_eq!(hosts[1].reason.as_deref(), Some("The connection was lost"));
+}
+
+#[test]
+fn live_hosts_are_listed_before_saved_ones_and_this_mac_leads() {
+    let app = app();
+    let all = items(&app);
+    let names: Vec<_> = all.iter().map(|i| i.label.as_str()).collect();
+    assert_eq!(names[0], LOCAL_HOST);
+    assert_eq!(
+        &names[1..3],
+        ["alpha", "beta"],
+        "connected and lost are live"
+    );
+    assert_eq!(&names[3..], ["gamma", "delta", "eps"]);
+}
+
+#[test]
+fn the_filter_matches_names_and_destinations() {
+    let mut app = app();
+    app.query = "DELTA".into();
+    assert_eq!(items(&app).len(), 1);
+    app.query = "me@".into();
+    assert_eq!(items(&app).len(), 3, "alpha, beta and delta have a user");
+    app.query = "zzz".into();
+    assert!(items(&app).is_empty());
+}
+
+#[test]
+fn a_lost_transport_offers_reconnect_without_force() {
+    let app = app();
+    let lost = items(&app)
+        .into_iter()
+        .find(|i| i.link == Link::Lost)
+        .unwrap();
+    assert_eq!(lost.actions(), [Action::Reconnect]);
+    let (name, params) = host_call(&lost, Action::Reconnect).unwrap();
+    assert_eq!(name, "host.connect");
+    assert_eq!(
+        params,
+        json!({"host_id": "h2"}),
+        "no force: nothing was refused"
+    );
+    assert!(lost.subtitle.starts_with("The connection was lost"));
+}
+
+#[test]
+fn a_rejected_host_key_shows_its_reason_and_only_an_explicit_retry_forces() {
+    let app = app();
+    let item = items(&app)
+        .into_iter()
+        .find(|i| i.link == Link::KeyRejected)
+        .unwrap();
+    assert!(
+        item.subtitle.starts_with("Host key unknown or changed"),
+        "{}",
+        item.subtitle
+    );
+    // The only way forward is Retry; there is no "trust" action anywhere.
+    assert_eq!(item.actions(), [Action::Retry]);
+    let (_, params) = host_call(&item, Action::Retry).unwrap();
+    assert_eq!(params["force"], true);
+    assert!(host_call(&item, Action::Connect).is_some_and(|(_, p)| p.get("force").is_none()));
+}
+
+#[test]
+fn rows_offer_focus_only_when_a_pane_runs_there() {
+    let mut app = app();
+    let alpha = |app: &App| items(app).into_iter().find(|i| i.label == "alpha").unwrap();
+    assert_eq!(alpha(&app).actions(), [Action::OpenPane]);
+    let mut row = crate::app::panels::pane_rows(&json!({"rows":[
+        {"pane":"p1","title":"t","host":"me@alpha.example"}]}));
+    assert_eq!(row[0].host.as_deref(), Some("me@alpha.example"));
+    app.panels.rows.append(&mut row);
+    assert_eq!(alpha(&app).actions(), [Action::Focus, Action::OpenPane]);
+    assert_eq!(alpha(&app).panes, ["p1"]);
+}
+
+#[test]
+fn a_connect_in_flight_shows_connecting_and_offers_nothing() {
+    let mut app = app();
+    app.conn.connecting.insert("h4".into());
+    let item = items(&app)
+        .into_iter()
+        .find(|i| i.label == "delta")
+        .unwrap();
+    assert_eq!(item.link, Link::Connecting);
+    assert!(item.actions().is_empty());
+}
+
+#[test]
+fn the_chip_names_this_mac_or_the_focused_panes_host() {
+    let mut app = app();
+    assert_eq!(app.host_chip().link, Some(Link::Local));
+    assert!(app.host_chip().label.ends_with("local"));
+    let mut rows = crate::app::panels::pane_rows(&json!({"rows":[
+        {"pane":"p1","title":"t","focused":true,"host":"gamma.example"}]}));
+    app.panels.rows.append(&mut rows);
+    let chip = app.host_chip();
+    assert_eq!(chip.link, Some(Link::KeyRejected));
+    assert_eq!(chip.label, "gamma \u{b7} host key rejected");
+    // A destination that is not a saved host has a name and no state.
+    app.panels.rows[0].host = Some("other.example".into());
+    assert_eq!(app.host_chip().link, None);
+}
+
+#[test]
+fn the_popover_opens_selects_and_runs_with_the_keyboard() {
+    let mut app = app();
+    app.viewport_size = (1180, 740);
+    app.toggle_connections();
+    app.conn.hosts = parse_hosts(&fixture());
+    assert_eq!(app.overlay, Overlay::Connections);
+    let count = app.connection_row_count();
+    assert_eq!(count, 8, "this Mac, five hosts, Add Host and Open SSH Pane");
+    // Down to the lost host, Enter asks for a reconnect and keeps the popover open.
+    app.selected = 2;
+    assert_eq!(
+        app.selected_connection_target(),
+        Some(Target::Run {
+            id: Some("h2".into()),
+            action: Action::Reconnect
+        })
+    );
+    app.selected = 6;
+    assert_eq!(app.selected_connection_target(), Some(Target::AddHost));
+    app.selected = 7;
+    assert_eq!(app.selected_connection_target(), Some(Target::SshPane));
+}
+
+#[test]
+fn geometry_hits_rows_actions_and_add_host() {
+    let mut app = app();
+    app.viewport_size = (1180, 740);
+    app.toggle_connections();
+    app.conn.hosts = parse_hosts(&fixture());
+    let pop = Popover::new(&app, 1180.0, 740.0);
+    assert!(pop.panel[1] >= super::super::scene::TITLE_HEIGHT);
+    let Some(Entry::Row { rect, actions, .. }) = pop
+        .entries
+        .iter()
+        .find(|e| matches!(e, Entry::Row { index: 2, .. }))
+    else {
+        panic!("the lost host's row is shown");
+    };
+    let (button, action) = actions[0];
+    assert_eq!(action, Action::Reconnect);
+    let point = [button[0] + 2.0, button[1] + 2.0];
+    assert!(super::super::scene::contains(*rect, point));
+    assert_eq!(
+        pop.hit(point),
+        Some(Target::Run {
+            id: Some("h2".into()),
+            action: Action::Reconnect
+        })
+    );
+    let add = pop.add;
+    assert_eq!(pop.hit([add[0] + 4.0, add[1] + 4.0]), Some(Target::AddHost));
+    let ssh = pop.ssh;
+    assert_eq!(pop.hit([ssh[0] + 4.0, ssh[1] + 4.0]), Some(Target::SshPane));
+    assert_eq!(
+        pop.row_at([add[0] + 4.0, add[1] + 4.0]),
+        Some(pop.items.len())
+    );
+}
+
+#[test]
+fn the_mouse_reaches_every_action_of_a_row_and_a_press_elsewhere_runs_the_first() {
+    let mut app = app();
+    app.viewport_size = (1180, 740);
+    app.toggle_connections();
+    app.conn.hosts = parse_hosts(&fixture());
+    let pop = Popover::new(&app, 1180.0, 740.0);
+    let mut multi = 0;
+    for entry in &pop.entries {
+        let Entry::Row {
+            rect,
+            index,
+            actions,
+        } = entry
+        else {
+            continue;
+        };
+        if actions.len() < 2 {
+            continue;
+        }
+        multi += 1;
+        let id = pop.items[*index].id.clone();
+        for (slot, action) in actions {
+            let point = [slot[0] + slot[2] * 0.5, slot[1] + slot[3] * 0.5];
+            assert_eq!(
+                pop.hit(point),
+                Some(Target::Run {
+                    id: id.clone(),
+                    action: *action
+                })
+            );
+        }
+        let left = [rect[0] + 20.0, rect[1] + rect[3] * 0.5];
+        assert_eq!(
+            pop.hit(left),
+            Some(Target::Run {
+                id,
+                action: actions[0].1
+            })
+        );
+    }
+    assert!(multi > 0, "the fixture has a row with two actions");
+}
+
+#[test]
+fn no_saved_hosts_shows_the_empty_state_with_add_host() {
+    let mut app = App::with_runtime(None, super::super::Runtime::new());
+    app.viewport_size = (1180, 740);
+    app.toggle_connections();
+    let pop = Popover::new(&app, 1180.0, 740.0);
+    let empty = pop
+        .entries
+        .iter()
+        .find_map(|e| match e {
+            Entry::Empty(rect, true) => Some(*rect),
+            _ => None,
+        })
+        .expect("an empty state");
+    let button = kit::empty_state_button(empty, EMPTY_DETAIL, "Add Host\u{2026}");
+    assert_eq!(
+        pop.hit([button[0] + 4.0, button[1] + 4.0]),
+        Some(Target::AddHost)
+    );
+}
+
+#[test]
+fn the_screen_reader_gets_each_row_its_actions_and_add_host() {
+    let app = app();
+    let panel = app.accessible_connections();
+    assert_eq!(panel.label, "Connections");
+    assert!(
+        panel
+            .rows
+            .iter()
+            .any(|(_, t, _)| t.contains("gamma") && t.contains("Host key rejected"))
+    );
+    assert!(panel.rows.iter().any(|(_, t, _)| t == "Reconnect: beta"));
+    assert!(panel.rows.iter().any(|(_, t, _)| t == "Add Host"));
+    let ids: HashSet<_> = panel.rows.iter().map(|(id, _, _)| *id).collect();
+    assert_eq!(ids.len(), panel.rows.len(), "node ids are unique");
+}

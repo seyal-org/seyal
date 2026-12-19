@@ -82,6 +82,39 @@ pub fn resolve(
     Err(tried)
 }
 
+/// Every browser the default candidates find on this machine, in candidate order, without
+/// repeats. For a list the person chooses from; `find` still picks the first.
+pub fn installed(
+    path: &std::ffi::OsStr,
+    home: Option<&Path>,
+    exists: impl Fn(&Path) -> bool,
+) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    let named = DEFAULT_NAMES
+        .iter()
+        .filter_map(|n| lookup(n, path, &exists));
+    let placed = DEFAULT_PATHS
+        .iter()
+        .filter_map(|raw| match (raw.strip_prefix("~/"), home) {
+            (Some(rest), Some(h)) => Some(h.join(rest)),
+            (Some(_), None) => None,
+            (None, _) => Some(PathBuf::from(raw)),
+        });
+    for p in named.chain(placed.filter(|p| exists(p))) {
+        if !found.contains(&p) {
+            found.push(p);
+        }
+    }
+    found
+}
+
+/// [`installed`] over the real PATH, home directory and file system.
+pub fn installed_here() -> Vec<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    installed(&path, home.as_deref(), is_executable)
+}
+
 fn lookup(name: &str, path: &std::ffi::OsStr, exists: &impl Fn(&Path) -> bool) -> Option<PathBuf> {
     if name.contains('/') {
         let p = PathBuf::from(name);
@@ -114,6 +147,23 @@ mod tests {
             resolve("", "", path, None, has).unwrap(),
             PathBuf::from("/bin/chromium")
         );
+    }
+
+    #[test]
+    fn lists_every_browser_that_exists_once() {
+        let has = |p: &Path| {
+            matches!(
+                p.to_str(),
+                Some(
+                    "/bin/chromium"
+                        | "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+                )
+            )
+        };
+        let found = installed(std::ffi::OsStr::new("/bin"), None, has);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0], PathBuf::from("/bin/chromium"));
+        assert!(installed(std::ffi::OsStr::new("/bin"), None, |_| false).is_empty());
     }
 
     #[test]

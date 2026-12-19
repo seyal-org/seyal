@@ -20,10 +20,10 @@ Press **Cmd+Shift+P** on macOS or **Ctrl+Shift+P** on Linux and type the command
 | To change | Search the palette for |
 | --- | --- |
 | App appearance | **Appearance: System**, **Appearance: Light**, or **Appearance: Dark** |
-| App palette | **Palette: Light**, **Palette: Sand**, **Palette: Graphite**, or **Palette: Aurora** |
-| Terminal colors | **Terminal Theme: Follow System and Config**, **Terminal Theme: Light**, **Terminal Theme: Dark**, or **Terminal Theme: Shell Defaults** |
+| Theme | **Palette: Light**, **Palette: Sand**, **Palette: Graphite**, or **Palette: Aurora** |
+| Terminal colors back on the theme | **Terminal Colours: Match the App Theme** |
 
-The app palette colors the sidebar, tabs, and pane headers. Light and Sand are available in light appearance. Graphite and Aurora are available in dark appearance. The terminal theme controls the colors used inside the terminal, independently of the app palette.
+One theme colors the whole app: the sidebar, tabs, pane cards and the colors inside the terminal. Light (Porcelain) and Sand are the themes for light appearance; Graphite and Aurora are the themes for dark appearance. To keep different terminal colors on purpose, set `term.theme` in the config file (see the [settings reference](/configure/config-reference/)); Settings › Themes then says so and offers **Use theme colours**.
 
 ## Keep your Mac awake
 
@@ -58,7 +58,6 @@ pane_gap = 2
 
 [term]
 font_size = 15
-theme = "auto"
 
 [keys]
 split_right = "cmd+d"

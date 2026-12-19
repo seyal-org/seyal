@@ -34,6 +34,42 @@ fn texts(app: &App) -> Vec<String> {
     scene.texts().iter().map(|t| t.text.clone()).collect()
 }
 
+/// Every text the page draws as it is scrolled from top to bottom (the sheet is a fixed size, so
+/// a page is taller than what shows at once).
+fn page_texts(app: &mut App) -> Vec<String> {
+    let items = app.settings_built().unwrap().heights.len();
+    let mut all = Vec::new();
+    for scroll in 0..=items {
+        app.settings_sheet.as_mut().unwrap().scroll = scroll;
+        all.extend(texts(app));
+    }
+    app.settings_sheet.as_mut().unwrap().scroll = 0;
+    all
+}
+
+/// Scrolls the page so the control with this target is wholly in view.
+fn reveal(app: &mut App, target: &Target) {
+    let sheet = app.settings_sheet.as_ref().unwrap();
+    let full = super::draw::build_with(sheet, &app.settings_env(), None, true);
+    let hit = full
+        .tree
+        .iter()
+        .find(|h| &h.target == target)
+        .unwrap_or_else(|| panic!("no control {target:?} on this page"));
+    let top = (hit.rect[1] - full.rows_top - 48.0).max(0.0);
+    let (item, px) = super::draw::position_of(&full.heights, top);
+    let sheet = app.settings_sheet.as_mut().unwrap();
+    sheet.scroll = item;
+    sheet.scroll_px = px;
+}
+
+fn scroll_to_end(app: &mut App) {
+    let last = app.settings_built().unwrap().last_item;
+    let sheet = app.settings_sheet.as_mut().unwrap();
+    sheet.scroll = last;
+    sheet.scroll_px = 0.0;
+}
+
 fn key(app: &mut App, named: NamedKey) {
     app.settings_key(&WinitKey::Named(named), None, false);
 }
@@ -42,49 +78,61 @@ fn key(app: &mut App, named: NamedKey) {
 fn every_registry_setting_is_reachable_and_sections_come_from_core() {
     let app = open();
     let rows = app.call("settings.list", json!({"presentation": true}));
-    // Every setting is in the window, unless Core marks it as set in the config file only.
-    let rows: Vec<&Value> = rows
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|r| r["presentation"]["file_only"] != true)
-        .collect();
+    let rows = rows.as_array().unwrap();
     let all = app.call("settings.list", json!({}));
-    assert!(
-        rows.len() < all.as_array().unwrap().len(),
-        "some are file only"
-    );
+    assert_eq!(rows.len(), all.as_array().unwrap().len());
     let sheet = sheet(&app);
+    // Config-file-only settings are in the window too, under Advanced.
     assert_eq!(sheet.model.settings.len(), rows.len());
     let sections = sheet.model.sections();
-    let labels: Vec<&str> = sections.iter().map(|s| s.1.as_str()).collect();
+    let labels: Vec<&str> = sections.iter().map(|s| s.label.as_str()).collect();
     assert_eq!(
         labels,
         [
-            "Appearance",
+            "General",
+            "Interface",
+            "Themes",
             "Terminal",
-            "Workspaces & tabs",
-            "Agents & attention",
+            "Workspaces",
+            "Shortcuts",
+            "Agents",
+            "Browser",
             "Notifications",
-            "Privacy & recording",
-            "Keyboard",
+            "Privacy",
             "Advanced"
         ]
     );
-    let mut shown = 0;
-    for (id, _) in &sections {
-        for item in sheet.model.section_items(id) {
+    let data = model::PageData::default();
+    let mut shown = std::collections::BTreeMap::<String, usize>::new();
+    for sec in &sections {
+        for item in sheet.model.section_items(&sec.id, &data) {
             if let model::Item::Row(row) = item {
-                shown += row.members.len();
+                for &m in &row.members {
+                    *shown
+                        .entry(sheet.model.settings[m].key.clone())
+                        .or_default() += 1;
+                }
             }
         }
     }
-    assert_eq!(shown, rows.len(), "every setting is in exactly one row");
-    let advanced = sheet.model.section_items("advanced");
+    // Every registry key is on exactly one page, in exactly one row, except the ones Core marks
+    // hidden: those are edited through another row or are for other clients.
+    for r in rows {
+        let key = r["key"].as_str().unwrap();
+        let hidden = r["presentation"]["hidden"] == true;
+        let want = if hidden { None } else { Some(&1) };
+        assert_eq!(shown.get(key), want, "{key} must be in exactly one row");
+    }
+    let advanced = sheet.model.section_items("advanced", &data);
     assert!(
         advanced
             .iter()
-            .any(|i| matches!(i, model::Item::Heading(h) if h == "Agent browser"))
+            .any(|i| matches!(i, model::Item::Card(t) if t == "Configuration file only"))
+    );
+    assert!(
+        advanced
+            .iter()
+            .any(|i| matches!(i, model::Item::Card(t) if t == "Timeline limits"))
     );
 }
 
@@ -96,7 +144,16 @@ fn a_toggle_applies_immediately_shows_changed_and_resets_with_a_typed_action() {
     app.settings_activate(Target::Toggle("term.cursor_blink".into()));
     assert_eq!(value(&app, "term.cursor_blink"), false);
     assert!(sheet(&app).model.get("term.cursor_blink").unwrap().changed);
-    assert!(texts(&app).iter().any(|t| t == "Changed"));
+    reveal(&mut app, &Target::Toggle("term.cursor_blink".into()));
+    // A changed row has no "Changed" line or Reset word in the rows (a dot marks it, and Reset
+    // shows on hover or focus), yet Reset stays reachable for the keyboard and a screen reader.
+    assert!(!texts(&app).iter().any(|t| t.starts_with("Changed")));
+    assert!(!texts(&app).iter().any(|t| t == "Reset"));
+    let hits = super::draw::build_with(sheet(&app), &app.settings_env(), None, true).hits;
+    assert!(
+        hits.iter()
+            .any(|h| h.target == Target::Reset("term.cursor_blink".into()))
+    );
     app.settings_activate(Target::Reset("term.cursor_blink".into()));
     assert_eq!(value(&app, "term.cursor_blink"), true);
     assert!(!sheet(&app).model.get("term.cursor_blink").unwrap().changed);
@@ -105,9 +162,10 @@ fn a_toggle_applies_immediately_shows_changed_and_resets_with_a_typed_action() {
 #[test]
 fn segmented_stepper_and_select_controls_write_valid_values() {
     let mut app = open();
-    goto(&mut app, "Agents & attention");
+    goto(&mut app, "Interface");
     app.settings_activate(Target::Option("ui.pane_signals".into(), 2));
     assert_eq!(value(&app, "ui.pane_signals"), "full");
+    goto(&mut app, "Agents");
     app.settings_activate(Target::Step("agents.auto_tab_cap".into(), 1));
     assert_eq!(value(&app, "agents.auto_tab_cap"), 5);
     // The range ends are respected: no step leaves 0..=64.
@@ -115,7 +173,7 @@ fn segmented_stepper_and_select_controls_write_valid_values() {
         app.settings_activate(Target::Step("agents.auto_tab_cap".into(), 1));
     }
     assert_eq!(value(&app, "agents.auto_tab_cap"), 64);
-    goto(&mut app, "Privacy & recording");
+    goto(&mut app, "Privacy");
     app.settings_activate(Target::Select("timeline.max_age_mins".into()));
     assert!(matches!(sheet(&app).popup, Some(Popup::Select { .. })));
     key(&mut app, NamedKey::ArrowDown);
@@ -128,9 +186,25 @@ fn segmented_stepper_and_select_controls_write_valid_values() {
 }
 
 #[test]
+fn a_reversed_range_from_another_core_does_not_panic() {
+    let mut app = open();
+    goto(&mut app, "Agents");
+    let sheet = app.settings_sheet.as_mut().unwrap();
+    let s = sheet
+        .model
+        .settings
+        .iter_mut()
+        .find(|s| s.key == "agents.auto_tab_cap")
+        .unwrap();
+    s.range = Some((64, 0));
+    app.settings_activate(Target::Step("agents.auto_tab_cap".into(), 1));
+    app.settings_activate(Target::Step("agents.auto_tab_cap".into(), -1));
+}
+
+#[test]
 fn screen_history_is_off_and_needs_a_confirmation_that_says_what_it_does() {
     let mut app = open();
-    goto(&mut app, "Privacy & recording");
+    goto(&mut app, "Privacy");
     assert_eq!(value(&app, "timeline.snapshots"), false);
     assert!(
         texts(&app)
@@ -255,6 +329,8 @@ fn colours_are_picked_from_swatches_and_a_bad_hex_changes_nothing() {
 #[test]
 fn status_colours_show_a_word_and_a_shape_not_only_a_colour() {
     let mut app = open();
+    goto(&mut app, "Themes");
+    reveal(&mut app, &Target::Swatch("ui.status_failed".into(), 0));
     let words = texts(&app);
     for word in ["Working", "Needs you", "Done", "Failed", "Idle"] {
         assert!(words.iter().any(|t| t == word), "{word} is labelled");
@@ -268,24 +344,34 @@ fn status_colours_show_a_word_and_a_shape_not_only_a_colour() {
     app.settings_activate(Target::Chip(0));
     assert_eq!(value(&app, "ui.status_failed"), "#3662e3");
     app.settings_activate(Target::Reset("ui.status_working".into()));
-    assert_eq!(value(&app, "ui.status_failed"), "#ca3a31");
+    assert_eq!(value(&app, "ui.status_failed"), "#d9453b");
 }
 
 #[test]
-fn each_setting_says_honestly_where_it_is_saved_and_names_reveal_the_file_key() {
+fn the_page_footer_says_where_settings_are_saved_and_names_reveal_the_file_key() {
     let mut app = open();
-    // In a capture or test no config file is written, and the window says so.
-    let all = texts(&app).join("\n");
-    assert!(all.contains("This session only"));
-    goto(&mut app, "Agents & attention");
+    goto(&mut app, "Terminal");
+    reveal(&mut app, &Target::Toggle("term.cursor_blink".into()));
+    // In a capture or test no config file is written, and the one footer line says so; no row
+    // repeats it.
+    // The note wraps to the footer strip: read it as one line.
+    let all = texts(&app);
     assert!(
-        texts(&app)
-            .iter()
-            .any(|t| t == "Saved in Seyal's app data, not your config file")
+        all.join(" ").contains("does not save to a config file"),
+        "{all:?}"
     );
-    assert!(!texts(&app).iter().any(|t| t.contains("[ui] pane_signals")));
+    assert!(
+        !all.iter()
+            .any(|t| t.contains("Saved in") || t.contains("This session only"))
+    );
+    assert!(!all.iter().any(|t| t.ends_with("more below")));
+    assert!(!all.iter().any(|t| t.contains("[term] cursor_blink")));
     app.settings_activate(Target::Names);
+    goto(&mut app, "Interface");
+    reveal(&mut app, &Target::Option("ui.pane_signals".into(), 0));
     assert!(texts(&app).iter().any(|t| t.contains("[ui] pane_signals")));
+    app.settings_activate(Target::Names);
+    assert!(!texts(&app).iter().any(|t| t.contains("[ui] pane_signals")));
 }
 
 #[test]
@@ -293,7 +379,7 @@ fn the_keyboard_reaches_every_control_and_activates_the_focused_one() {
     let mut app = open();
     goto(&mut app, "Terminal");
     app.settings_activate(Target::Search);
-    let hits = app.settings_hits();
+    let hits = super::draw::build_with(sheet(&app), &app.settings_env(), None, true).hits;
     assert!(hits.len() > 20);
     assert_eq!(hits[0].target, Target::Search);
     app.settings_key(&WinitKey::Named(NamedKey::Tab), None, false);
@@ -324,7 +410,8 @@ fn the_keyboard_reaches_every_control_and_activates_the_focused_one() {
 #[test]
 fn a_click_on_a_control_runs_it_and_a_click_outside_closes_the_sheet() {
     let mut app = open();
-    goto(&mut app, "Agents & attention");
+    goto(&mut app, "Interface");
+    reveal(&mut app, &Target::Option("ui.pane_signals".into(), 2));
     let hit = app
         .settings_hits()
         .into_iter()
@@ -336,7 +423,16 @@ fn a_click_on_a_control_runs_it_and_a_click_outside_closes_the_sheet() {
     );
     app.left_press();
     assert_eq!(value(&app, "ui.pane_signals"), "full");
-    app.pointer = (2.0, 2.0);
+    // The window fills the viewport, so the close button is how it goes away by pointer.
+    let close = app
+        .settings_hits()
+        .into_iter()
+        .find(|h| h.target == Target::Close)
+        .expect("close");
+    app.pointer = (
+        f64::from(close.rect[0] + close.rect[2] / 2.0),
+        f64::from(close.rect[1] + close.rect[3] / 2.0),
+    );
     app.left_press();
     assert!(!app.settings_open());
 }
@@ -346,6 +442,7 @@ fn controls_have_names_roles_and_states_for_assistive_technology() {
     let mut app = open();
     goto(&mut app, "Terminal");
     app.settings_activate(Target::Toggle("term.cursor_blink".into()));
+    reveal(&mut app, &Target::Toggle("term.cursor_blink".into()));
     let hits = app.settings_hits();
     let by = |label: &str| {
         hits.iter()
@@ -357,6 +454,13 @@ fn controls_have_names_roles_and_states_for_assistive_technology() {
     assert_eq!(by("Terminal").kind, HitKind::Tab);
     assert_eq!(by("Terminal").checked, Some(true));
     assert_eq!(by("Search settings").kind, HitKind::TextInput);
+    reveal(&mut app, &Target::Option("term.cursor_style".into(), 0));
+    let hits = app.settings_hits();
+    let by = |label: &str| {
+        hits.iter()
+            .find(|h| h.label == label)
+            .unwrap_or_else(|| panic!("{label}"))
+    };
     assert_eq!(by("Block").kind, HitKind::Radio);
     assert_eq!(by("Block").checked, Some(true));
     assert!(
@@ -416,7 +520,7 @@ fn a_text_setting_commits_on_enter_and_cancels_on_escape() {
 #[test]
 fn the_sheet_scrolls_whole_rows_and_the_keyboard_follows_into_hidden_rows() {
     let mut app = open();
-    goto(&mut app, "Workspaces & tabs");
+    goto(&mut app, "Interface");
     let first = app
         .settings_hits()
         .into_iter()
@@ -476,7 +580,7 @@ fn press_with(app: &mut App, mods: ModifiersState, letter: &str) {
 #[test]
 fn resetting_a_consent_setting_whose_default_is_on_asks_first() {
     let mut app = open();
-    goto(&mut app, "Privacy & recording");
+    goto(&mut app, "Privacy");
     assert_eq!(value(&app, "timeline.states"), true, "on by default");
     app.settings_activate(Target::Toggle("timeline.states".into()));
     assert_eq!(
@@ -512,7 +616,7 @@ fn every_reset_can_be_undone_and_a_group_says_how_many_it_changed() {
         Some("Restored the settings you reset.")
     );
 
-    goto(&mut app, "Appearance");
+    goto(&mut app, "Interface");
     app.settings_activate(Target::Swatch("ui.status_failed".into(), 0));
     app.settings_activate(Target::Chip(0));
     let changed = value(&app, "ui.status_failed");
@@ -576,17 +680,18 @@ fn command_chords_never_type_and_keep_their_meaning() {
 #[test]
 fn reset_all_is_unavailable_when_nothing_changed() {
     let mut app = open();
-    assert!(
-        !app.settings_hits()
-            .iter()
-            .any(|h| h.target == Target::ResetAll)
-    );
+    let reset_all = Target::Config(model::ConfigAction::ResetAll);
+    let enabled = |app: &App| {
+        let (tree, _) = app.settings_tree();
+        tree.iter()
+            .any(|h| h.target == Target::Config(model::ConfigAction::ResetAll) && !h.disabled)
+    };
+    scroll_to_end(&mut app);
+    assert!(!enabled(&app));
     app.settings_activate(Target::Toggle("term.cursor_blink".into()));
-    assert!(
-        app.settings_hits()
-            .iter()
-            .any(|h| h.target == Target::ResetAll)
-    );
+    scroll_to_end(&mut app);
+    assert!(enabled(&app));
+    let _ = reset_all;
 }
 
 #[test]
@@ -616,8 +721,6 @@ fn secondary_text_reads_at_four_and_a_half_to_one_on_every_palette() {
             super::draw::contrast(caption, c.surface) >= 4.5,
             "caption {name}"
         );
-        let (fill, ink) = super::draw::badge_colors(&c);
-        assert!(super::draw::contrast(ink, fill) >= 4.5, "badge {name}");
         let reset = super::draw::readable(c.accent, c.surface, c.text);
         assert!(
             super::draw::contrast(reset, c.surface) >= 4.5,
@@ -657,7 +760,7 @@ fn a_popup_over_the_settings_sheet_has_its_own_node_ids_and_its_row_changes_no_s
 #[test]
 fn consent_text_and_notices_are_in_the_accessibility_tree() {
     let mut app = open();
-    goto(&mut app, "Privacy & recording");
+    goto(&mut app, "Privacy");
     // The warning is the description of its switch.
     let (hits, _) = app.settings_tree();
     let switch = hits
@@ -727,7 +830,7 @@ fn config_write_child() {
     app.setup_layout();
     app.open_settings(None);
     assert!(!app.snapshot_mode && app.saves_portable_preferences("settings.set"));
-    goto(&mut app, "Agents & attention");
+    goto(&mut app, "Agents");
     app.settings_activate(Target::Option("ui.pane_signals".into(), 2));
     assert_eq!(value(&app, "ui.pane_signals"), "full");
 }
@@ -757,7 +860,7 @@ fn moving_the_pointer_asks_for_a_frame_only_when_the_hovered_control_changes() {
 #[test]
 fn a_reset_notice_says_what_the_setting_is_now_and_never_points_at_a_missing_switch() {
     let mut app = open();
-    goto(&mut app, "Privacy & recording");
+    goto(&mut app, "Privacy");
     app.settings_activate(Target::Toggle("timeline.states".into()));
     app.settings_activate(Target::Reset("timeline.states".into()));
     app.settings_activate(Target::ConsentAccept);
@@ -814,7 +917,7 @@ fn a_pasted_line_is_cut_to_the_room_in_the_field_and_loses_hidden_characters() {
     app.settings_text("a\u{202E}b\u{200B}c\u{2066}d\u{FEFF}");
     assert_eq!(sheet(&app).query, "abcd");
     // The colour field holds seven characters at most.
-    goto(&mut app, "Appearance");
+    goto(&mut app, "Interface");
     app.settings_activate(Target::Swatch("ui.workspace_colors".into(), 0));
     app.settings_text("#123456789abcdef");
     match &sheet(&app).popup {
@@ -825,17 +928,18 @@ fn a_pasted_line_is_cut_to_the_room_in_the_field_and_loses_hidden_characters() {
 
 #[test]
 fn reset_all_looks_and_is_disabled_when_nothing_changed() {
-    let app = open();
+    let mut app = open();
+    scroll_to_end(&mut app);
     let (tree, _) = app.settings_tree();
     let b = tree.iter().find(|h| h.label == "Reset all…").unwrap();
     assert!(b.disabled && b.description.contains("Unavailable"));
     assert!(
         !app.settings_hits()
             .iter()
-            .any(|h| h.target == Target::ResetAll)
+            .any(|h| h.target == Target::Config(model::ConfigAction::ResetAll))
     );
-    let mut app = app;
     app.settings_activate(Target::Toggle("term.cursor_blink".into()));
+    scroll_to_end(&mut app);
     let (tree, _) = app.settings_tree();
     assert!(
         !tree
@@ -846,6 +950,7 @@ fn reset_all_looks_and_is_disabled_when_nothing_changed() {
     );
     // And the accessibility node says so.
     let mut app = open();
+    scroll_to_end(&mut app);
     let (hits, _) = app.settings_tree();
     let mut ids = accessibility::AccessibilityIds::default();
     let update = accessibility::accessibility_tree(
@@ -915,7 +1020,7 @@ fn sheet_blank_x(app: &App) -> f32 {
 #[test]
 fn a_value_that_matches_no_option_is_shown_as_custom() {
     let mut app = open();
-    goto(&mut app, "Privacy & recording");
+    goto(&mut app, "Privacy");
     app.rt
         .call(
             "settings.set",
@@ -965,7 +1070,7 @@ fn read_only_records_are_text_and_consent_keys_in_advanced_ask_first() {
 #[test]
 fn undoing_a_group_reset_restores_every_member() {
     let mut app = open();
-    goto(&mut app, "Appearance");
+    goto(&mut app, "Interface");
     let keys = [
         "ui.status_working",
         "ui.status_waiting",
@@ -996,7 +1101,7 @@ fn undoing_a_group_reset_restores_every_member() {
 #[test]
 fn consent_settings_that_are_not_switches_ask_before_a_reset_too() {
     let mut app = open();
-    goto(&mut app, "Privacy & recording");
+    goto(&mut app, "Privacy");
     let (key, other) = ("timeline.scope", json!("all"));
     app.rt
         .call("settings.set", json!({"key": key, "value": other}))
@@ -1031,7 +1136,7 @@ fn a_notice_keeps_the_case_of_the_new_value() {
 fn command_w_never_hides_a_refused_edit_or_a_pending_card() {
     // Core refuses the value: the sheet stays open with the field and the message.
     let mut app = open();
-    goto(&mut app, "Keyboard");
+    goto(&mut app, "Shortcuts");
     let key = sheet(&app)
         .model
         .settings
@@ -1103,7 +1208,7 @@ fn multibyte_text_never_panics_or_splits_a_character_in_any_field() {
             assert!(e.len() <= 1024, "{sample}");
             app.settings_key(&WinitKey::Named(NamedKey::Escape), None, false);
             // Colour field: from empty and with a few characters already in it.
-            goto(&mut app, "Appearance");
+            goto(&mut app, "Interface");
             for pre in ["", "#", "#12"] {
                 app.settings_activate(Target::Swatch("ui.workspace_colors".into(), 0));
                 for _ in 0..10 {
@@ -1161,7 +1266,7 @@ fn no_row_or_part_of_a_row_overlaps_another_on_any_page_or_size() {
             "the Keyboard page needs bindings to list"
         );
         let sections = sheet(&app).model.sections();
-        for (index, (_, label)) in sections.iter().enumerate() {
+        for (index, label) in sections.iter().map(|s| &s.label).enumerate() {
             for names in [false, true] {
                 app.settings_activate(Target::Section(index));
                 app.settings_sheet.as_mut().unwrap().show_names = names;
@@ -1220,225 +1325,69 @@ fn no_row_or_part_of_a_row_overlaps_another_on_any_page_or_size() {
 }
 
 #[test]
-fn file_only_settings_are_not_listed_or_found_but_still_exist() {
+fn config_file_only_settings_are_listed_in_advanced_found_by_search_and_copyable() {
     let mut app = open();
-    assert!(sheet(&app).model.get("timeline.pane_bytes").is_none());
-    assert!(sheet(&app).model.get("ui.pane_signals").is_some());
-    assert_eq!(value(&app, "timeline.pane_bytes"), 4_194_304);
-    for query in ["pane bytes", "history memory", "scrollback"] {
+    let keys = [
+        "update.release_source",
+        "ui.sidebar_row",
+        "term.title_template",
+        "mux.column_presets",
+        "agents.wrappers",
+        "activity.ignore",
+        "mcp.tools_allow",
+        "mcp.tools_deny",
+        "browser.extra_args",
+        "browser.allowed_schemes",
+        "term.theme_mode",
+        "term.theme_light",
+        "term.theme_dark",
+    ];
+    for key in keys {
+        let s = sheet(&app)
+            .model
+            .get(key)
+            .unwrap_or_else(|| panic!("{key}"));
+        assert!(s.file_only, "{key}");
+        assert_eq!(s.card, "Configuration file only", "{key}");
+    }
+    // The memory sizes are choices in the window now.
+    assert!(
+        !sheet(&app)
+            .model
+            .get("timeline.pane_bytes")
+            .unwrap()
+            .file_only
+    );
+    for query in [
+        "pane_bytes",
+        "history memory",
+        "scrollback",
+        "title_template",
+    ] {
         app.settings_sheet.as_mut().unwrap().query = query.to_owned();
         app.settings_search();
         let sheet = sheet(&app);
+        assert!(!sheet.results.is_empty(), "{query}");
         assert!(
             sheet.results.iter().all(|k| sheet.model.get(k).is_some()),
             "{query}: {:?}",
             sheet.results
         );
-        assert!(
-            !sheet.results.iter().any(|k| k.ends_with("_bytes")),
-            "{query}"
-        );
     }
-}
-
-fn finger(app: &mut App, physical_dy: f64) {
-    use winit::dpi::PhysicalPosition;
-    use winit::event::{MouseScrollDelta, TouchPhase};
-    app.wheel_phased(
-        MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, physical_dy)),
-        TouchPhase::Moved,
+    // A config-file-only row offers to copy its key, and the line it copies is real TOML.
+    goto(&mut app, "Advanced");
+    let toml = sheet(&app).model.get("term.title_template").unwrap().toml();
+    assert_eq!(toml, "[term]\ntitle_template = \"{title}\"");
+    app.settings_activate(Target::CopyToml("term.title_template".into()));
+    assert_eq!(sheet(&app).copied.as_deref(), Some(toml.as_str()));
+    assert!(
+        sheet(&app)
+            .notice
+            .as_deref()
+            .unwrap()
+            .contains("title_template")
     );
 }
 
-/// How far the content has moved from the top, in logical points.
-fn content_offset(app: &App) -> f32 {
-    let built = app.settings_built().expect("sheet");
-    let sheet = sheet(app);
-    built.heights[..sheet.scroll].iter().sum::<f32>() + sheet.scroll_px
-}
-
-#[test]
-fn the_sheet_follows_the_fingers_exactly_in_physical_pixels() {
-    let mut app = open();
-    app.scale = 2.0;
-    app.viewport_size = (2600, 1640);
-    app.cell = (16.0, 34.0);
-    app.setup_layout();
-    goto(&mut app, "Keyboard");
-    let built = app.settings_built().unwrap();
-    let total: f32 = built.heights.iter().sum();
-    let max = total - built.rows_h;
-    assert!(max > 100.0, "the Keyboard page is longer than the window");
-    assert_eq!(content_offset(&app), 0.0);
-    // Fingers up 60 physical pixels (natural scrolling gives a negative delta): the content
-    // moves 30 points toward its end, at scale 2.
-    finger(&mut app, -60.0);
-    assert!((content_offset(&app) - 30.0).abs() < 0.01);
-    // Many small events add up to the same distance as one.
-    for _ in 0..10 {
-        finger(&mut app, -6.0);
-    }
-    assert!((content_offset(&app) - 60.0).abs() < 0.01);
-    // The other way moves it back by the same distance.
-    finger(&mut app, 40.0);
-    assert!((content_offset(&app) - 40.0).abs() < 0.01);
-    // A notched wheel moves one row-equivalent (a cell, 17 points) a notch.
-    app.wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0));
-    assert!((content_offset(&app) - 57.0).abs() < 0.01);
-    // Clamped at both ends.
-    finger(&mut app, 100_000.0);
-    assert_eq!(content_offset(&app), 0.0);
-    finger(&mut app, -1_000_000.0);
-    assert!((content_offset(&app) - max).abs() < 0.01);
-    // Reaching the end shows the last item whole, and no control outside the area is reachable.
-    let built = app.settings_built().unwrap();
-    for hit in built.hits.iter().filter(|h| h.target.in_rows()) {
-        assert!(hit.rect[1] + hit.rect[3] <= built.rows_area[1] + built.rows_area[3] + 0.5);
-    }
-    // Non-finite deltas change nothing.
-    let before = content_offset(&app);
-    finger(&mut app, f64::NAN);
-    assert_eq!(content_offset(&app), before);
-}
-
-/// Every control of every page can be reached with Tab and with Shift+Tab, at a large and a small
-/// window, with and without the setting names, and with the arrow keys moving between. A control
-/// counts as reached only when it has focus and is wholly in view at that moment, and focus
-/// never falls back to the first control because the page moved.
-#[test]
-fn tab_and_shift_tab_reach_every_control_of_every_page_wholly_in_view() {
-    let tab = |app: &mut App, back: bool| {
-        app.settings_key(&WinitKey::Named(NamedKey::Tab), None, back);
-    };
-    for size in [(1300u32, 820u32), (900, 600)] {
-        for names in [false, true] {
-            let mut app = open();
-            app.viewport_size = size;
-            app.setup_layout();
-            app.settings_sheet.as_mut().unwrap().show_names = names;
-            let sections = sheet(&app).model.sections();
-            for (index, (_, label)) in sections.iter().enumerate() {
-                app.settings_activate(Target::Section(index));
-                let full = |app: &App| {
-                    super::draw::build_with(sheet(app), &app.settings_env(), None, true).hits
-                };
-                let order: Vec<Target> = full(&app).into_iter().map(|h| h.target).collect();
-                let expected: Vec<&Target> = order.iter().filter(|t| t.in_rows()).collect();
-                for back in [false, true] {
-                    let place = format!("{label} at {size:?}, names {names}, back {back}");
-                    app.settings_sheet.as_mut().unwrap().scroll = 0;
-                    app.settings_sheet.as_mut().unwrap().scroll_px = 0.0;
-                    app.settings_sheet.as_mut().unwrap().focus = Target::Section(index);
-                    let mut reached: Vec<Target> = Vec::new();
-                    let mut at = order.iter().position(|t| *t == Target::Section(index));
-                    for _ in 0..order.len() + 2 {
-                        tab(&mut app, back);
-                        let focus = sheet(&app).focus.clone();
-                        let want = at.map(|i| {
-                            (i as i32 + if back { -1 } else { 1 }).rem_euclid(order.len() as i32)
-                                as usize
-                        });
-                        assert_eq!(
-                            order.iter().position(|t| *t == focus),
-                            want,
-                            "{place}: focus left the tab order"
-                        );
-                        at = want;
-                        let built = app.settings_built().unwrap();
-                        assert!(
-                            built.hits.iter().any(|h| h.target == focus),
-                            "{place}: {focus:?} has focus but is not wholly in view"
-                        );
-                        if focus.in_rows() && !reached.contains(&focus) {
-                            reached.push(focus);
-                        }
-                    }
-                    let missed: Vec<&&Target> =
-                        expected.iter().filter(|t| !reached.contains(t)).collect();
-                    assert!(missed.is_empty(), "{place}: never reached {missed:?}");
-                }
-                // Arrow keys scroll, and the focus stays on a control that can be seen.
-                let first = expected.first().map(|t| (*t).clone());
-                if let Some(first) = first {
-                    app.settings_sheet.as_mut().unwrap().focus = first;
-                    for key in [NamedKey::ArrowDown, NamedKey::ArrowUp] {
-                        for _ in 0..order.len() {
-                            app.settings_key(&WinitKey::Named(key), None, false);
-                            let focus = sheet(&app).focus.clone();
-                            if focus.in_rows() {
-                                let built = app.settings_built().unwrap();
-                                assert!(
-                                    built.hits.iter().any(|h| h.target == focus),
-                                    "{label} at {size:?}, names {names}: {key:?} left {focus:?} off screen"
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Real glyph widths of the system UI face, to check that text fits its box. `None` when the
-/// machine has no usable face (the check is then skipped and says so).
-fn glyph_table() -> Option<Vec<f32>> {
-    crate::app::gpu::measure_system_ui_glyphs()
-}
-
-/// No text on any page is wider than the box it is drawn in (a renderer cuts such text with an
-/// ellipsis), at a large and a small window.
-#[test]
-fn no_text_on_any_page_is_wider_than_its_box() {
-    // The system's face when there is one; otherwise the estimate the layout itself falls back
-    // to (so the check still runs on a machine with no fonts). Another test in the same process
-    // may already have recorded glyph widths for the layout to use; then the layout's own
-    // measure is the one to hold the boxes to.
-    let recorded = crate::app::approval::glyph_px('m', 13.0).is_some();
-    let table = glyph_table();
-    let width = |s: &str, size: f32| -> f32 {
-        if recorded {
-            return super::measure::tw(s, size);
-        }
-        s.chars()
-            .map(|c| match &table {
-                Some(table) if (' '..='~').contains(&c) => {
-                    table[(c as u32 - ' ' as u32) as usize] * size
-                }
-                _ => size * 0.6,
-            })
-            .sum()
-    };
-    for size in [(1300u32, 820u32), (900, 600)] {
-        let mut app = open();
-        app.viewport_size = size;
-        app.setup_layout();
-        let sections = sheet(&app).model.sections();
-        for (index, (_, label)) in sections.iter().enumerate() {
-            app.settings_activate(Target::Section(index));
-            let items = app.settings_built().unwrap().heights.len();
-            for names in [false, true] {
-                app.settings_sheet.as_mut().unwrap().show_names = names;
-                for scroll in 0..=items {
-                    app.settings_sheet.as_mut().unwrap().scroll = scroll;
-                    let mut scene = UiScene::default();
-                    app.draw_settings(&mut scene);
-                    for t in scene.texts() {
-                        assert!(
-                            !t.text.contains('\u{2026}') || t.text == "Reset all\u{2026}",
-                            "{label} at {size:?}: {:?} is cut with an ellipsis",
-                            t.text
-                        );
-                        let wide = width(&t.text, t.size);
-                        assert!(
-                            wide <= t.rect[2] + 0.5,
-                            "{label} at {size:?}: {:?} is {wide:.1} wide in a {:.1} box",
-                            t.text,
-                            t.rect[2]
-                        );
-                    }
-                }
-            }
-        }
-    }
-}
+#[path = "tests/layout_tests.rs"]
+mod layout_tests;

@@ -106,3 +106,21 @@ pub(crate) fn foreground_executable(pid: u32, group: u32) -> Option<String> {
 pub(crate) fn foreground_executable(_pid: u32, _group: u32) -> Option<String> {
     None
 }
+
+/// Absolute path of the command-line client: `SEYAL_CLI` when the daemon was started with one
+/// (the app that embeds the runtime sets it), else a `seyalctl` next to this program.
+pub(crate) fn cli_path() -> Option<String> {
+    let given = std::env::var_os("SEYAL_CLI").map(std::path::PathBuf::from);
+    if let Some(p) = given.filter(|p| p.is_absolute() && p.is_file()) {
+        return p.to_str().map(String::from);
+    }
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    // Test and bench binaries live one level down (`deps/`).
+    [Some(dir), dir.parent()]
+        .into_iter()
+        .flatten()
+        .map(|d| d.join("seyalctl"))
+        .find(|p| p.is_file())
+        .and_then(|p| p.to_str().map(String::from))
+}

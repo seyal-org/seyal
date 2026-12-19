@@ -48,21 +48,6 @@ struct Notice {
     notice: String,
 }
 
-/// Whether a command name is a shell: any entry of the system's list of login shells, or the
-/// user's own login shell (discovered, not a list of ours).
-fn is_shell(name: &str) -> bool {
-    let base = |p: &str| p.rsplit('/').next().unwrap_or(p).to_owned();
-    if base(&crate::pty::login_shell()) == name {
-        return true;
-    }
-    std::fs::read_to_string("/etc/shells").is_ok_and(|t| {
-        t.lines()
-            .map(str::trim)
-            .filter(|l| l.starts_with('/'))
-            .any(|l| base(l) == name)
-    })
-}
-
 fn valid_notice(name: &str) -> bool {
     (1..=32).contains(&name.len())
         && name
@@ -220,14 +205,13 @@ impl Runtime {
             if !session.is_login_shell()
                 && child_row
                     .as_ref()
-                    .is_none_or(|r| !interactive_shell(&r.args))
+                    .is_none_or(|r| !crate::activity::interactive_shell(&r.args))
             {
                 // A shell given a command (`sh -c "sleep 30"`) is only a wrapper unless it
                 // replaced itself with that command: name what it is running.
-                let inner = tree
-                    .as_ref()
-                    .zip(child_row.as_ref())
-                    .and_then(|(t, r)| t.running_under(child, &r.args, shell_wrapper));
+                let inner = tree.as_ref().zip(child_row.as_ref()).and_then(|(t, r)| {
+                    t.running_under(child, &r.args, crate::activity::shell_wrapper)
+                });
                 found = Some(match inner {
                     Some(r) => label(r.pid, Some(&r)),
                     None => label(child, child_row.as_ref()),
@@ -283,53 +267,6 @@ impl Runtime {
     }
 }
 
-/// Whether a command line is an interactive shell: a shell with no command to run (`-c`) and no
-/// script operand, or with `-i`. A shell started with a command (`sh -c "a; b"`) or a script is
-/// the program the pane runs, not an idle prompt.
-fn interactive_shell(args: &str) -> bool {
-    interactive_shell_by(args, is_shell)
-}
-
-/// [`interactive_shell`] with the test for a shell name given.
-fn interactive_shell_by(args: &str, known: impl Fn(&str) -> bool) -> bool {
-    shell_flags(args, known)
-        .is_some_and(|(command, interactive, operand)| !command && (interactive || !operand))
-}
-
-/// Whether a command line is a shell given a command to run (`sh -c "cmd"`) and not asked to be
-/// interactive: a wrapper whose own children are what it runs. A script (`bash build.sh`) is the
-/// program itself and is not followed.
-fn shell_wrapper(args: &str) -> bool {
-    shell_wrapper_by(args, is_shell)
-}
-
-/// [`shell_wrapper`] with the test for a shell name given.
-fn shell_wrapper_by(args: &str, known: impl Fn(&str) -> bool) -> bool {
-    shell_flags(args, known).is_some_and(|(command, interactive, _)| command && !interactive)
-}
-
-/// (has `-c`, has `-i`, has an operand) of a shell's command line; None when it is not a shell.
-fn shell_flags(args: &str, known: impl Fn(&str) -> bool) -> Option<(bool, bool, bool)> {
-    let mut words = args.split_whitespace();
-    let name = words
-        .next()
-        .map(|w| w.trim_start_matches('-').rsplit('/').next().unwrap_or(w))
-        .unwrap_or("");
-    if !known(name) {
-        return None;
-    }
-    let (mut command, mut interactive, mut operand) = (false, false, false);
-    for w in words {
-        if let Some(flags) = w.strip_prefix('-').filter(|f| !f.starts_with('-')) {
-            command |= flags.contains('c');
-            interactive |= flags.contains('i');
-        } else if !w.starts_with("--") {
-            operand = true;
-        }
-    }
-    Some((command, interactive, operand))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,7 +276,7 @@ mod tests {
         // A fixed list of shell names, so the result does not depend on the shells this
         // machine happens to have installed.
         let known = |n: &str| matches!(n, "sh" | "bash" | "zsh");
-        let interactive_shell = |a: &str| interactive_shell_by(a, known);
+        let interactive_shell = |a: &str| crate::activity::interactive_shell_by(a, known);
         for idle in ["/bin/sh", "-zsh", "bash -i", "sh -i", "/bin/bash --norc"] {
             assert!(interactive_shell(idle), "{idle}");
         }
@@ -358,7 +295,10 @@ mod tests {
     fn only_a_shell_given_a_command_is_a_wrapper() {
         let known = |n: &str| matches!(n, "sh" | "bash" | "zsh");
         for wrapper in ["/bin/sh -c sleep 30", "bash -lc make", "sh -ec ls"] {
-            assert!(shell_wrapper_by(wrapper, known), "{wrapper}");
+            assert!(
+                crate::activity::shell_wrapper_by(wrapper, known),
+                "{wrapper}"
+            );
         }
         for not in [
             "bash build.sh",
@@ -368,7 +308,7 @@ mod tests {
             "node -c x",
             "make",
         ] {
-            assert!(!shell_wrapper_by(not, known), "{not}");
+            assert!(!crate::activity::shell_wrapper_by(not, known), "{not}");
         }
     }
 

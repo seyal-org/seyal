@@ -2,57 +2,19 @@ use super::compose::animation_progress;
 use super::*;
 
 #[test]
-fn agent_notifications_only_fire_for_new_blocked_or_done_states_when_unfocused() {
-    assert!(should_notify_agent_transition(
-        Some("working"),
-        "blocked",
-        false
-    ));
-    assert!(!should_notify_agent_transition(
-        Some("blocked"),
-        "blocked",
-        false
-    ));
-    assert!(!should_notify_agent_transition(
-        Some("working"),
-        "done",
-        true
-    ));
-    assert!(!should_notify_agent_transition(
-        Some("idle"),
-        "working",
-        false
-    ));
-}
-
-#[test]
-fn work_popover_labels_managed_jobs_and_observed_changes() {
-    assert_eq!(
-        work_inbox_line(&json!({"group":"blocked","kind":"agent","title":"review"})),
-        "Inbox blocked · review [agent]"
-    );
-    assert_eq!(
-        work_job_line(&json!({"job":"j1","state":"failed","exit":2})),
-        "Managed job failed · j1 · exit 2"
-    );
-    assert_eq!(
-        work_change_line(&json!(["src/main.rs", "M"])),
-        "M src/main.rs"
-    );
-}
-
-#[test]
 fn multifocus_copy_targets_only_selected_visible_panes() {
     let views = vec![
         PaneView {
             pane: "p1".into(),
             session: "s1".into(),
             rect: [0.0, 0.0, 0.5, 1.0],
+            floating: false,
         },
         PaneView {
             pane: "p2".into(),
             session: "s2".into(),
             rect: [0.5, 0.0, 0.5, 1.0],
+            floating: false,
         },
     ];
     let layout = json!({"model":{"panes":[{"id":"p2","selected":true}]}});
@@ -71,12 +33,12 @@ fn click_selection_supports_word_line_and_shift_extend() {
 }
 
 #[test]
-fn search_preview_keeps_pane_identity_and_filters_non_panes() {
+fn pane_search_keeps_only_panes() {
     let results = pane_search_results(
         json!({"results":[{"kind":"pane","title":"build","pane":"p1","tab_name":"dev","workspace_name":"repo"},{"kind":"agent","agent":"builder"}]}),
     );
     assert_eq!(results.len(), 1);
-    assert_eq!(search_preview(&results[0], true), "> build · dev · repo");
+    assert_eq!(results[0]["title"], "build");
 }
 
 #[test]
@@ -339,12 +301,13 @@ fn logical_hit_testing_matches_padded_card_at_two_scales() {
             ((1080.0 * scale) as u32, (675.0 * scale) as u32),
             scale,
             cell,
-            false,
         );
         let pane = geometry.pane(rect);
         let header_y = scene::GRID_TOP + 16.0;
-        assert!(contains(pane.card, [541.0, header_y]));
-        assert!(!contains(pane.card, [540.0, header_y]));
+        // The card starts half the gap past the seam.
+        let left = 540.0 + Appearance::default().metrics.pane_gap * 0.5;
+        assert!(contains(pane.card, [left + 1.0, header_y]));
+        assert!(!contains(pane.card, [left - 1.0, header_y]));
         assert_eq!(
             geometry.terminal_cell(
                 &pane,
@@ -362,17 +325,19 @@ fn logical_hit_testing_matches_padded_card_at_two_scales() {
 
 #[test]
 fn divider_hit_testing_detects_vertical_and_horizontal_seams() {
-    let geometry = Geometry::new((1080, 675), 1.0, (8.0, 18.0), false);
+    let geometry = Geometry::new((1080, 675), 1.0, (8.0, 18.0));
     let mut views = vec![
         PaneView {
             pane: "one".into(),
             session: "s1".into(),
             rect: [0.0, 0.0, 0.5, 1.0],
+            floating: false,
         },
         PaneView {
             pane: "two".into(),
             session: "s2".into(),
             rect: [0.5, 0.0, 0.5, 1.0],
+            floating: false,
         },
     ];
     assert_eq!(
@@ -419,13 +384,6 @@ fn palette_filters_action_name_and_description_case_insensitively() {
     assert!(action_matches(&item, "new pane"));
     assert!(action_matches(&item, "PANE.SPLIT"));
     assert!(!action_matches(&item, "workspace"));
-}
-
-#[test]
-fn palette_selection_scrolls_into_visible_window() {
-    assert_eq!(palette_window(20, 0, 5), (0, 5));
-    assert_eq!(palette_window(20, 10, 5), (6, 5));
-    assert_eq!(palette_window(3, 10, 5), (0, 3));
 }
 
 #[test]
@@ -578,27 +536,6 @@ fn restoring_persisted_panes_allocates_fresh_distinct_sessions() {
 }
 
 #[test]
-fn leader_shortcut_keys_are_stable() {
-    assert_eq!(shortcut_action("d"), Some(("pane.split", "right")));
-    assert_eq!(shortcut_action("s"), Some(("pane.split", "down")));
-    assert_eq!(shortcut_action("w"), Some(("pane.close", "")));
-    assert_eq!(
-        shortcut_action("h"),
-        Some(("pane.focus_directional", "left"))
-    );
-    assert_eq!(shortcut_action("b"), Some(("pane.balance", "")));
-    assert_eq!(shortcut_action("r"), Some(("pane.rotate_split", "")));
-    assert_eq!(shortcut_action("p"), Some(("pane.reopen", "")));
-    assert_eq!(shortcut_action("x"), Some(("pane.swap", "")));
-    assert_eq!(shortcut_action("m"), Some(("layout.master_stack", "")));
-    assert_eq!(shortcut_action("v"), Some(("pane.multifocus", "")));
-    assert_eq!(shortcut_action("u"), Some(("pane.close_others", "")));
-    assert_eq!(shortcut_action("="), Some(("pane.resize", "")));
-    assert_eq!(shortcut_action("q"), Some(("pane.reorder", "")));
-    assert_eq!(shortcut_action("?"), None);
-}
-
-#[test]
 fn links_are_scheme_limited() {
     use super::links::{Link, classify};
     assert_eq!(classify("https://example.invalid/a"), Link::Web);
@@ -691,28 +628,33 @@ pub(super) fn app_with_tabs(count: usize) -> App {
         .collect();
     app.last_layout = json!({"model":{"active_workspace":0,"workspaces":[{"id":"w1","name":"Work","tabs":tabs}],"panes":[]}});
     app.tab = "t0".into();
+    // Most tests drive the tabs in the title bar; the sidebar placement says so explicitly.
+    app.panels.tabs_titlebar = true;
     app
 }
 
 #[test]
-fn the_top_bar_is_slim_and_the_tab_strip_sits_above_the_panes() {
-    const { assert!(scene::TITLE_HEIGHT <= 36.0) };
-    let app = app_with_tabs(2);
+fn the_title_bar_is_54_points_and_the_grid_starts_right_under_it() {
+    // The design system's title bar (`docs/design/design-system.md` §3).
+    assert_eq!(scene::TITLE_HEIGHT, 54.0);
+    let mut app = app_with_tabs(2);
+    app.panels.tabs_titlebar = false;
     let toolbar = Toolbar::new(&app, 1200.0);
     // Controls live in the bar: nothing opens a workspace list from it.
     assert!(
-        !(0..1200).any(|x| matches!(toolbar.hit([x as f32, 17.0]), Some(Tool::Sessions))),
+        !(0..1200).any(|x| matches!(toolbar.hit([x as f32, 27.0]), Some(Tool::Sessions))),
         "the workspace dropdown is gone"
     );
     let geometry = app.geometry();
-    let [x, y, w, h] = geometry.tab_strip();
-    assert_eq!(y, scene::TABS_TOP);
-    assert_eq!(y + h, geometry.workspace[1]);
+    // No row of tabs under the title bar: the grid starts right below it.
+    assert_eq!(geometry.workspace[1], scene::TITLE_HEIGHT);
     assert_eq!(geometry.left_panel.unwrap()[1], scene::TITLE_HEIGHT);
-    for (rect, _) in toolbar.tab_slots() {
-        assert_eq!(rect[1], y);
-        assert_eq!(rect[3], h);
-        assert!(rect[0] >= x && rect[0] + rect[2] <= x + w);
+    // With the tabs in the sidebar the bar has none; in the title bar they are capsules in it.
+    assert!(toolbar.tab_slots().is_empty());
+    let titlebar = app_with_tabs(2);
+    assert_eq!(Toolbar::new(&titlebar, 1200.0).tab_slots().len(), 2);
+    for (rect, _) in Toolbar::new(&titlebar, 1200.0).tab_slots() {
+        assert!(rect[1] >= 0.0 && rect[1] + rect[3] <= scene::TITLE_HEIGHT);
     }
 }
 
@@ -745,12 +687,80 @@ fn many_tabs_keep_a_minimum_width_and_overflow_into_a_list() {
     let toolbar = Toolbar::new(&app, 900.0);
     let slots = toolbar.tab_slots();
     assert!(slots.len() < 40 && !slots.is_empty());
-    assert!(slots.iter().all(|(r, _)| r[2] >= tabstrip::TAB_MIN_WIDTH));
-    let last = slots[slots.len() - 1].0;
-    assert!(matches!(
-        toolbar.hit([last[0] + last[2] + 15.0, last[1] + last[3] / 2.0]),
-        Some(Tool::Sessions)
-    ));
+    // Every capsule holds its minimum along the strip; only an edge one is cut where it shows.
+    let strip = toolbar.strip().expect("a strip");
+    assert_eq!(strip.spans.len(), 40);
+    assert!(
+        strip
+            .spans
+            .iter()
+            .all(|(_, w)| *w >= tabstrip::TAB_MIN_WIDTH - 0.01)
+    );
+    assert!(strip.max_offset() > 0.0, "the strip scrolls");
+    // The "+" and "\u{22ef}" buttons follow the tray, outside it.
+    let tray = toolbar.tray().expect("a tray");
+    let more = toolbar.sessions_button().expect("the overflow button");
+    assert!(more[0] >= tray[0] + tray[2], "outside the tray");
+    let centre = |r: Rect| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
+    assert!(matches!(toolbar.hit(centre(more)), Some(Tool::Sessions)));
+    let add = (0..900)
+        .map(|x| [x as f32, 27.0])
+        .find(|p| matches!(toolbar.hit(*p), Some(Tool::NewTab)))
+        .expect("the new-tab button");
+    assert!(add[0] >= tray[0] + tray[2] && add[0] < more[0]);
+}
+
+#[test]
+fn seven_tabs_fit_at_1180_in_content_sized_capsules_without_overflow() {
+    let mut app = app_with_tabs(7);
+    let names = [
+        "dev",
+        "agent",
+        "a-much-longer-tab-name",
+        "logs",
+        "bench",
+        "web",
+        "deploy",
+    ];
+    let tabs: Vec<Value> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            json!({"id":format!("t{i}"),"name":n,"name_is_custom":true,
+                "root":{"pane":format!("p{i}")}})
+        })
+        .collect();
+    app.last_layout = json!({"model":{"active_workspace":0,"workspaces":[{"id":"w1","name":"Work","tabs":tabs}],"panes":[]}});
+    app.tab = "t2".into();
+    let toolbar = Toolbar::new(&app, 1180.0);
+    let slots = toolbar.tab_slots();
+    assert_eq!(slots.len(), 7, "all seven fit");
+    assert!(toolbar.sessions_button().is_none(), "no overflow button");
+    let widths: Vec<f32> = slots.iter().map(|(r, _)| r[2]).collect();
+    assert!(
+        widths.iter().any(|w| (w - widths[0]).abs() > 1.0),
+        "capsules follow their content, not one equal width: {widths:?}"
+    );
+    // The active capsule keeps room for its close button, and none is narrower than its minimum.
+    assert!(widths[2] >= tabstrip::TAB_MIN_ACTIVE - 0.01);
+    assert!(widths.iter().all(|w| *w >= tabstrip::TAB_MIN_WIDTH - 0.01));
+}
+
+#[test]
+fn the_title_bar_has_the_jump_field_in_either_tab_placement() {
+    for titlebar in [true, false] {
+        let mut app = app_with_tabs(3);
+        app.panels.tabs_titlebar = titlebar;
+        let width = 1180.0;
+        let mut scene = UiScene::default();
+        let toolbar = Toolbar::new(&app, width);
+        assert!(toolbar.has_jump(), "titlebar={titlebar}");
+        toolbar.draw(&mut scene, &app, width, app.chrome_colors());
+        assert!(
+            scene.texts().iter().any(|t| t.text == "Jump to anything"),
+            "titlebar={titlebar}"
+        );
+    }
 }
 
 #[test]
@@ -822,11 +832,32 @@ pub(super) fn app_with_real_tabs(count: usize) -> (App, Vec<String>) {
     (app, tabs)
 }
 
+/// The tab's focused pane (its only one, for a tab that is not split).
 pub(super) fn pane_of_tab(app: &App, tab: &str) -> Option<String> {
-    active_workspace_tabs(&app.last_layout)
+    let tab = active_workspace_tabs(&app.last_layout)
         .iter()
-        .find(|t| t["id"] == tab)
-        .and_then(|t| t["root"]["pane"].as_str().map(str::to_owned))
+        .find(|t| t["id"] == tab)?
+        .clone();
+    let mut panes = Vec::new();
+    tabstrip::collect(&tab["root"], &mut panes);
+    tab["focus"]
+        .as_str()
+        .filter(|focus| panes.iter().any(|p| p == focus))
+        .map(str::to_owned)
+        .or_else(|| panes.first().cloned())
+}
+
+/// Splits every tab's pane in two, so each tab has panes to list under it.
+pub(super) fn split_tabs(app: &mut App, tabs: &[String]) {
+    for tab in tabs {
+        let pane = pane_of_tab(app, tab).expect("a pane");
+        app.call(
+            "pane.split",
+            json!({"pane":pane,"dir":"right","argv":["/bin/sh","-c","sleep 30"]}),
+        );
+        app.refresh_layout();
+    }
+    app.refresh_panels();
 }
 
 #[test]
@@ -835,18 +866,27 @@ fn new_workspaces_get_available_default_names_and_start_with_a_terminal() {
     app.snapshot_mode = true;
     app.new_workspace();
     assert!(app.overlay == Overlay::None);
-    assert_eq!(app.active_workspace_name(), "Workspace");
+    // Core generated an adjective-noun name; no prompt asked for one.
+    let first = app.active_workspace_name();
+    assert!(first.contains('-') && first != "Workspace", "{first}");
     assert_eq!(active_workspace_tabs(&app.last_layout).len(), 1);
     app.start_palette_action("workspace.create".into(), &json!({}), true);
-    assert_eq!(app.active_workspace_name(), "Workspace 2");
+    let second = app.active_workspace_name();
+    assert!(second.contains('-') && second != first, "{first} {second}");
     assert_eq!(active_workspace_tabs(&app.last_layout).len(), 1);
     assert!(app.pending_action.is_none());
+    // Create with a typed filter keeps the typed name.
+    app.run_workspace_target(workspaces::Target::Create("deploy".into()));
+    app.refresh_layout();
+    assert_eq!(app.active_workspace_name(), "deploy");
+    assert_eq!(active_workspace_tabs(&app.last_layout).len(), 1);
 }
 
 #[test]
-fn sidebar_expands_independent_workspaces_and_reveals_a_pane_directly() {
+fn sidebar_lists_the_active_workspaces_tabs_and_reveals_a_pane_directly() {
     let (mut app, tabs) = app_with_real_tabs(2);
     app.viewport_size = (1200, 720);
+    split_tabs(&mut app, &tabs);
     let first = app.workspace.clone();
     let second = app.call("workspace.create", json!({"name":"W"}))["workspace"]
         .as_str()
@@ -857,24 +897,41 @@ fn sidebar_expands_independent_workspaces_and_reveals_a_pane_directly() {
         json!({"workspace":second, "argv":["/bin/sh","-i"]}),
     );
     app.action("workspace.activate", json!({"workspace":second}));
-    let other_pane = app.focused.clone();
+    assert_eq!(
+        app.panels.navigator_len(),
+        1,
+        "one single-pane tab, no pane rows: the other workspace's tabs are not listed"
+    );
+    app.action("workspace.activate", json!({"workspace":first}));
+    let tab_rows = |app: &App| -> Vec<usize> {
+        (0..app.panels.navigator_len())
+            .filter(|i| matches!(app.panels.navigator[*i], panels::NavigatorRow::Tab(_)))
+            .collect()
+    };
+    assert_eq!(tab_rows(&app).len(), 2);
+    assert_eq!(
+        app.panels.navigator_len(),
+        4,
+        "two tabs, and the panes of the active one only"
+    );
+    let inactive_tab = tabs.iter().find(|t| **t != app.tab).unwrap().clone();
+    let inactive_row = (0..app.panels.navigator_len())
+        .find(|i| matches!(&app.panels.navigator[*i], panels::NavigatorRow::Tab(t) if t.id == inactive_tab))
+        .unwrap();
 
     app.panels.focus = Some(panels::PanelFocus::Sidebar);
     assert!(app.panel_key(&WinitKey::Named(NamedKey::Home)));
-    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowRight)));
-    assert_eq!(app.workspace, second);
-    assert_eq!(app.focused, other_pane);
-    assert_eq!(
-        app.panels.navigator_len(),
-        6,
-        "both workspaces are open while only the active tab is expanded"
-    );
     assert_eq!(app.panels.sidebar_sel, 0);
-    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
-    assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
+    for _ in 0..inactive_row {
+        assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
+    }
     assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowRight)));
+    assert_eq!(app.panels.navigator_len(), 6, "its panes are listed now");
     assert!(app.panel_key(&WinitKey::Named(NamedKey::ArrowDown)));
-    let pane = app.last_layout["model"]["workspaces"][0]["tabs"][1]["root"]["pane"].clone();
+    let panels::NavigatorRow::Pane(selected) = &app.panels.navigator[app.panels.sidebar_sel] else {
+        panic!("a pane row is selected");
+    };
+    let pane = selected.id.clone();
     app.action("pane.title", json!({"pane":pane,"title":"Build log"}));
     assert!(matches!(
         &app.panels.navigator[app.panels.sidebar_sel],
@@ -884,24 +941,25 @@ fn sidebar_expands_independent_workspaces_and_reveals_a_pane_directly() {
     let rect = app.geometry().left_panel.unwrap();
     let target = app
         .panels
-        .activity_view(rect)
-        .0
+        .sidebar_view(rect)
         .rows
         .iter()
-        .find(|(_, i)| *i == 3)
+        .find(|(_, i)| *i == inactive_row)
         .unwrap()
         .0;
-    app.pointer = (f64::from(target[0] + 4.0), f64::from(target[1] + 4.0));
+    app.pointer = (f64::from(target[0] + 60.0), f64::from(target[1] + 4.0));
     assert!(app.panel_click_at_pointer());
     assert_eq!(app.workspace, first);
-    assert_eq!(app.tab, tabs[1]);
-    assert_eq!(Some(app.focused.clone()), pane_of_tab(&app, &tabs[1]));
+    assert_eq!(app.tab, inactive_tab);
+    assert_eq!(Some(app.focused.clone()), pane_of_tab(&app, &inactive_tab));
 
-    let add = app.panels.activity_view(rect).0.add;
+    // The header's + opens a new tab in the same workspace.
+    let add = app.panels.sidebar_view(rect).add;
     app.pointer = (f64::from(add[0] + 4.0), f64::from(add[1] + 4.0));
     assert!(app.panel_click_at_pointer());
-    assert_eq!(app.active_workspace_name(), "Workspace");
-    assert!(app.pending_action.is_none());
+    app.refresh_layout();
+    assert_eq!(app.workspace, first);
+    assert_eq!(active_workspace_tabs(&app.last_layout).len(), 3);
 }
 
 #[test]
@@ -916,18 +974,21 @@ fn workspace_context_menu_targets_an_inactive_workspace_with_the_same_name() {
         .to_owned();
     app.refresh_layout();
 
+    // The workspace menu is on the rows of the title-bar dropdown.
     let open = |app: &mut App| {
-        let rect = app.geometry().left_panel.unwrap();
-        let (layout, _) = app.panels.activity_view(rect);
-        let (row, _) = layout.rows.iter().find(|(_, index)| {
-            matches!(&app.panels.navigator[*index], panels::NavigatorRow::Workspace(w) if w.id == inactive)
-        }).unwrap();
+        app.toggle_workspaces();
+        assert!(app.overlay == Overlay::Workspaces);
+        let [_, _, w, h] = app.geometry().viewport;
+        let dropdown = workspaces::Dropdown::new(app, w, h);
+        let target = workspaces::Target::Workspace(inactive.clone());
+        let (row, _, _) = dropdown.rows.iter().find(|(_, t, _)| *t == target).unwrap();
         app.pointer = (f64::from(row[0] + 2.0), f64::from(row[1] + 2.0));
         app.open_workspace_row_menu();
         assert!(app.overlay == Overlay::WorkspaceMenu);
     };
 
     open(&mut app);
+    app.menu_lens = true;
     app.workspace_menu_key(&WinitKey::Named(NamedKey::Enter));
     assert_eq!(app.param_values["workspace"], inactive);
     app.query = "2026".into();
@@ -936,8 +997,21 @@ fn workspace_context_menu_targets_an_inactive_workspace_with_the_same_name() {
     assert_eq!(app.active_workspace_name(), "W");
 
     open(&mut app);
-    app.workspace_menu_key(&WinitKey::Named(NamedKey::ArrowDown));
-    app.workspace_menu_key(&WinitKey::Named(NamedKey::ArrowDown));
+    let close = app
+        .panels
+        .workspace_menu
+        .as_ref()
+        .unwrap()
+        .actions
+        .iter()
+        .position(|action| *action == panels::SidebarMenuAction::CloseWorkspace)
+        .unwrap();
+    // Up from the first item wraps to the last, which is Close Workspace.
+    assert_eq!(
+        close,
+        app.panels.workspace_menu.as_ref().unwrap().actions.len() - 1
+    );
+    app.workspace_menu_key(&WinitKey::Named(NamedKey::ArrowUp));
     app.workspace_menu_key(&WinitKey::Named(NamedKey::Enter));
     let card = app.confirm.as_ref().unwrap();
     assert_eq!(card.subject, "2026");
@@ -954,7 +1028,7 @@ fn workspace_context_menu_targets_an_inactive_workspace_with_the_same_name() {
         .iter()
         .position(|action| *action == panels::SidebarMenuAction::CloseWorkspace)
         .unwrap();
-    let delete = panels::workspace_menu_layout(menu.anchor, w, h, &menu.actions).1[choice];
+    let delete = panels::workspace_menu_layout(menu.anchor, w, h, menu).items[choice];
     app.pointer = (f64::from(delete[0] + 2.0), f64::from(delete[1] + 2.0));
     app.left_press();
     assert!(app.overlay == Overlay::Confirm);
@@ -974,6 +1048,7 @@ fn workspace_context_menu_targets_an_inactive_workspace_with_the_same_name() {
 fn pane_context_menu_renames_the_clicked_pane_without_switching_workspaces() {
     let (mut app, tabs) = app_with_real_tabs(2);
     app.viewport_size = (1200, 720);
+    split_tabs(&mut app, &tabs);
     app.action("tab.activate", json!({"tab":tabs[0]}));
     app.action(
         "workspace.collapse",
@@ -982,14 +1057,14 @@ fn pane_context_menu_renames_the_clicked_pane_without_switching_workspaces() {
     let focused = app.focused.clone();
     let target = pane_of_tab(&app, &tabs[1]).unwrap();
     let geometry = app.geometry().left_panel.unwrap();
-    let layout = app.panels.activity_view(geometry).0;
+    let layout = app.panels.sidebar_view(geometry);
     let (rect, _) = layout.rows.iter().find(|(_, index)| {
         matches!(&app.panels.navigator[*index], panels::NavigatorRow::Pane(p) if p.id == target)
     }).unwrap();
     app.pointer = (f64::from(rect[0] + 4.0), f64::from(rect[1] + 4.0));
-    app.set_overlay(Overlay::Work);
+    app.set_overlay(Overlay::Keymap);
     app.open_workspace_row_menu();
-    assert!(app.overlay == Overlay::Work);
+    assert!(app.overlay == Overlay::Keymap);
     app.animations = false;
     app.set_overlay(Overlay::None);
     app.open_workspace_row_menu();
@@ -998,6 +1073,10 @@ fn pane_context_menu_renames_the_clicked_pane_without_switching_workspaces() {
         app.panels.workspace_menu.as_ref().unwrap().actions,
         [panels::SidebarMenuAction::RenamePane]
     );
+    // A menu opened with the pointer shows no lens: the first key shows it, the next acts.
+    assert!(!app.menu_lens);
+    app.workspace_menu_key(&WinitKey::Named(NamedKey::Enter));
+    assert!(app.overlay == Overlay::WorkspaceMenu && app.menu_lens);
     app.workspace_menu_key(&WinitKey::Named(NamedKey::Enter));
     assert_eq!(app.sidebar_rename_labels(), ("Rename Pane", "Pane name"));
     app.workspace_rename_text("Build logs");
@@ -1037,9 +1116,15 @@ fn workspace_context_menu_includes_id_and_only_a_configured_directory() {
         app.panels.workspace_menu.as_ref().unwrap().actions,
         [
             RenameWorkspace,
-            ChangeWorkspaceColor,
+            CopyWorkspaceId,
+            Color(0),
+            Color(1),
+            Color(2),
+            Color(3),
+            Color(4),
+            Color(5),
+            CustomColor,
             CloseWorkspace,
-            CopyWorkspaceId
         ]
     );
     app.finish_workspace_menu(None);
@@ -1057,10 +1142,16 @@ fn workspace_context_menu_includes_id_and_only_a_configured_directory() {
         app.panels.workspace_menu.as_ref().unwrap().actions,
         [
             RenameWorkspace,
-            ChangeWorkspaceColor,
-            CloseWorkspace,
+            RevealDirectory,
             CopyWorkspaceId,
-            RevealDirectory
+            Color(0),
+            Color(1),
+            Color(2),
+            Color(3),
+            Color(4),
+            Color(5),
+            CustomColor,
+            CloseWorkspace,
         ]
     );
 }
@@ -1090,6 +1181,8 @@ fn rename_dialog_buttons_cancel_or_commit_the_current_name() {
         app.left_press();
     };
     app.rename_workspace_prompt();
+    // The dialog is what shows when the name is not edited in place.
+    app.inline_rename = None;
     assert!(app.renaming_sidebar_item());
     assert_eq!(app.query, "W");
     app.workspace_rename_text("Draft");
@@ -1111,6 +1204,8 @@ fn rename_dialog_buttons_cancel_or_commit_the_current_name() {
     assert_eq!(app.active_workspace_name(), "W");
 
     app.rename_workspace_prompt();
+    // The dialog is what shows when the name is not edited in place.
+    app.inline_rename = None;
     app.workspace_rename_key(&WinitKey::Named(NamedKey::Backspace));
     click(&mut app, layout.buttons[1]);
     assert!(
@@ -1124,365 +1219,152 @@ fn rename_dialog_buttons_cancel_or_commit_the_current_name() {
     assert_eq!(app.active_workspace_name(), "Renamed");
 }
 
-use seyal_core::runtime::Runtime;
+#[path = "ui_tests/requests.rs"]
+mod requests;
 
-fn app_with_requests(list: serde_json::Value) -> App {
-    let mut app = App::with_runtime(None, Runtime::new());
-    app.snapshot_mode = true;
-    app.pending_requests = list.as_array().cloned().unwrap_or_default();
-    app.attention_focused = true;
-    app.attention_shown_at = Some(Instant::now() - Duration::from_secs(60));
-    app
-}
-
-/// A key that answers the request first in line, at `at`: what the key handler asks.
-fn y_at(app: &App, at: Instant) -> Option<bool> {
-    approval_answer("y", true, app.attention_focused, app.attention_shown_at, at)
+/// The control rectangles of a pane header that has something drawn in them.
+fn drawn_controls(app: &App, view: &PaneView) -> usize {
+    let colors = app.chrome_colors();
+    let header = app.geometry().pane(view.rect).header;
+    let mut scene = gpu::UiScene::default();
+    chrome::header(
+        &mut scene,
+        app,
+        view,
+        header,
+        chrome::HeaderText {
+            title: "shell",
+            ..Default::default()
+        },
+        colors,
+    );
+    let shapes = scene.shapes();
+    chrome::header_buttons(header, false)
+        .filter(|([x, y, w, h], _)| {
+            shapes.iter().any(|s| {
+                s.rect[0] >= *x - 1.0
+                    && s.rect[1] >= *y - 1.0
+                    && s.rect[0] + s.rect[2] <= x + w + 1.0
+                    && s.rect[1] + s.rect[3] <= y + h + 1.0
+            })
+        })
+        .count()
 }
 
 #[test]
-fn answering_a_prompt_or_a_pick_restarts_the_wait_for_the_approval_behind_it() {
-    // Type ahead: `y` right after the Enter that answered a prompt must not approve the next one.
-    for kind in ["prompt", "pick"] {
-        let mut app = app_with_requests(json!([
-            {"id":"q1","kind":kind,"status":"pending"},
-            {"id":"a1","kind":"approve","status":"pending"}
-        ]));
-        app.drop_request("q1");
-        assert_eq!(app.eligible_request().unwrap()["id"], "a1");
-        assert_eq!(y_at(&app, Instant::now()), None, "{kind}: an immediate y");
-        assert_eq!(
-            y_at(&app, Instant::now() + Duration::from_millis(600)),
-            Some(true)
-        );
-    }
-}
-
-#[test]
-fn reloading_the_list_restarts_the_wait_when_another_request_comes_to_the_front() {
-    // Leader+A and the attention button clear the dismissed set and reload the list.
-    let mut app = app_with_requests(json!([{"id":"a1","kind":"approve","status":"pending"}]));
-    app.dismissed_approvals.insert("a1".into());
-    app.pending_requests = vec![
-        json!({"id":"a1","kind":"approve","status":"pending"}),
-        json!({"id":"a2","kind":"approve","status":"pending"}),
+fn header_controls_are_drawn_only_on_the_focused_and_the_hovered_pane() {
+    let mut app = app_with_tabs(1);
+    app.views = vec![
+        PaneView {
+            pane: "p0".into(),
+            session: "s0".into(),
+            rect: [0.0, 0.0, 0.5, 1.0],
+            floating: false,
+        },
+        PaneView {
+            pane: "p1".into(),
+            session: "s1".into(),
+            rect: [0.5, 0.0, 0.5, 1.0],
+            floating: false,
+        },
     ];
-    // a2 is first in line while a1 stays dismissed; clearing the dismissal brings a1 forward.
-    assert_eq!(app.eligible_request().unwrap()["id"], "a2");
-    app.attention_shown_at = Some(Instant::now() - Duration::from_secs(60));
-    app.replace_pending(|a| a.dismissed_approvals.clear());
-    assert_eq!(app.eligible_request().unwrap()["id"], "a1");
-    assert_eq!(y_at(&app, Instant::now()), None);
-    // The same request staying in front keeps its time.
-    app.attention_shown_at = Some(Instant::now() - Duration::from_secs(60));
-    app.replace_pending(|a| {
-        a.pending_requests
-            .push(json!({"id":"a3","kind":"approve","status":"pending"}))
-    });
-    assert_eq!(y_at(&app, Instant::now()), Some(true));
-}
-
-#[test]
-fn what_was_selected_or_typed_for_one_request_never_reaches_the_next() {
-    // (a) pick A answered with Enter, then Enter again (a second press or a key repeat): B is in
-    // front with A's highlighted option, and must neither keep it nor answer at once.
-    let mut app = app_with_requests(json!([
-        {"id":"p1","kind":"pick","options":["x","y","z"],"status":"pending"},
-        {"id":"p2","kind":"pick","options":["x","y","z"],"status":"pending"}
-    ]));
-    app.selected = 2;
-    app.drop_request("p1");
-    assert_eq!(app.eligible_request().unwrap()["id"], "p2");
-    assert_eq!(
-        app.selected, 0,
-        "A's highlighted option does not carry over"
+    app.viewport_size = (1200, 720);
+    app.scale = 1.0;
+    app.focused = "p0".into();
+    // Without motion the controls are there or not; the fade has its own test.
+    app.reduced_motion = true;
+    // The pointer is over the title bar: only the focused pane shows its controls.
+    app.pointer = (600.0, 10.0);
+    assert_eq!(drawn_controls(&app, &app.views[0].clone()), 4);
+    assert_eq!(drawn_controls(&app, &app.views[1].clone()), 0);
+    // Hovering the other pane shows its controls too; the focused one keeps them.
+    let second = app.geometry().pane(app.views[1].rect).card;
+    app.pointer = (
+        f64::from(second[0] + second[2] * 0.5),
+        f64::from(second[1] + second[3] * 0.5),
     );
-    let now = Instant::now();
-    assert!(
-        !answer_enabled(false, true, app.attention_shown_at, now),
-        "the first Enter on B"
-    );
-    assert!(
-        !answer_enabled(true, true, Some(now - Duration::from_secs(60)), now),
-        "a key repeat"
-    );
-    assert!(answer_enabled(
-        false,
-        true,
-        app.attention_shown_at,
-        now + Duration::from_millis(600)
-    ));
-    // (b) text typed into prompt A, then A is answered elsewhere and a refresh brings prompt B
-    // to the front: the text is dropped, not submitted to B.
-    let mut app = app_with_requests(json!([
-        {"id":"q1","kind":"prompt","status":"pending"},
-        {"id":"q2","kind":"prompt","status":"pending"}
-    ]));
-    app.attention_query = "typed for q1".into();
-    app.replace_pending(|a| a.pending_requests.retain(|r| r["id"] != "q1"));
-    assert_eq!(app.eligible_request().unwrap()["id"], "q2");
-    assert!(app.attention_query.is_empty());
-    assert!(!answer_enabled(
-        false,
-        true,
-        app.attention_shown_at,
-        Instant::now()
-    ));
-    // The same request staying in front keeps what was typed.
-    app.attention_query = "typed for q2".into();
-    app.replace_pending(|a| {
-        a.pending_requests
-            .push(json!({"id":"q3","kind":"prompt","status":"pending"}))
-    });
-    assert_eq!(app.attention_query, "typed for q2");
-}
-
-#[test]
-fn escape_and_a_script_refresh_go_through_the_same_mutation_point() {
-    let mut app = app_with_requests(json!([
-        {"id":"a1","kind":"approve","status":"pending"},
-        {"id":"a2","kind":"approve","status":"pending"}
-    ]));
-    // Escape dismisses a1: a2 comes to the front and starts its own wait.
-    app.replace_pending(|a| {
-        a.dismissed_approvals.insert("a1".into());
-    });
-    assert_eq!(app.eligible_request().unwrap()["id"], "a2");
-    assert_eq!(y_at(&app, Instant::now()), None);
-}
-
-#[test]
-fn an_approval_can_be_answered_only_after_a_frame_showed_it_for_the_wait_and_closing_forgets_it() {
-    let mut app = app_with_requests(json!([{"id":"a1","kind":"approve","status":"pending"}]));
-    let now = Instant::now();
-    // Never drawn: not answerable, whatever the timers say.
-    assert!(!app.drawn_long_enough("a1", now + Duration::from_secs(60)));
-    *app.drawn_approval.borrow_mut() = Some(("a1".into(), now));
-    assert!(
-        !app.drawn_long_enough("a1", now + Duration::from_millis(100)),
-        "the wait runs from the first frame"
-    );
-    assert!(app.drawn_long_enough("a1", now + Duration::from_millis(600)));
-    assert!(
-        !app.drawn_long_enough("a2", now + Duration::from_secs(60)),
-        "another request was not drawn"
-    );
-    // Closing the popover forgets what was drawn: a reopened one must be drawn again.
-    app.set_overlay(Overlay::Attention);
-    app.set_overlay(Overlay::None);
-    assert!(app.drawn_approval.borrow().is_none());
-}
-
-#[test]
-fn a_frame_whose_approval_text_was_cut_by_the_renderer_cannot_be_answered() {
-    let app = app_with_requests(json!([{"id":"a1","kind":"approve","status":"pending"}]));
-    let now = Instant::now();
-    *app.drawn_approval.borrow_mut() = Some(("a1".into(), now));
-    app.note_frame_clipped(false);
-    assert!(app.drawn_long_enough("a1", now + Duration::from_secs(60)));
-    app.note_frame_clipped(true);
-    assert!(!app.drawn_long_enough("a1", now + Duration::from_secs(60)));
-}
-
-// ---- listings through the window's local backend (F19) ------------------------------------
-
-fn app_with_pending_requests(n: usize) -> (App, Arc<Runtime>) {
-    let rt = Runtime::new();
-    let detail = "d".repeat(16_000);
-    for i in 0..n {
-        rt.call(
-            "request.create",
-            json!({"kind": "approve", "title": format!("r{i}"), "detail": detail}),
-        )
-        .unwrap();
+    assert_eq!(drawn_controls(&app, &app.views[1].clone()), 4);
+    assert_eq!(drawn_controls(&app, &app.views[0].clone()), 4);
+    // Hidden or not, every pane keeps its four hit targets.
+    for view in &app.views {
+        let header = app.geometry().pane(view.rect).header;
+        assert_eq!(chrome::header_buttons(header, false).count(), 4);
     }
-    (App::with_runtime(None, rt.clone()), rt)
 }
 
-/// 100 pending requests with the largest detail are 1.6 MB: the window still reads them (a page at
-/// a time), shows one with its detail whole, and counts them all on the badge.
-#[test]
-fn the_window_reads_many_large_pending_requests_and_counts_them_all() {
-    let (mut app, _rt) = app_with_pending_requests(100);
-    app.refresh_pending();
-    assert!(!app.pending_requests.is_empty(), "no request was read");
-    assert_eq!(app.pending_total, 100);
-    assert!(app.attention_count() >= 100);
-    let shown = app.eligible_request().expect("one to show");
-    assert_eq!(shown["detail"].as_str().unwrap().len(), 16_000);
-}
-
-/// Dismissing every request on the first page must not hide the ones behind it.
-#[test]
-fn dismissed_requests_do_not_hide_the_pages_behind_them() {
-    let (mut app, _rt) = app_with_pending_requests(100);
-    app.refresh_pending();
-    let first_page: Vec<String> = app
-        .pending_requests
-        .iter()
-        .map(|r| r["id"].as_str().unwrap().to_string())
-        .collect();
-    assert!(first_page.len() < 100);
-    app.dismissed_approvals.extend(first_page.iter().cloned());
-    app.refresh_pending();
-    let next = app
-        .eligible_request()
-        .expect("a request behind the dismissed page");
-    assert!(!first_page.contains(&next["id"].as_str().unwrap().to_string()));
-}
-
-/// The work overlay asks for the 30 inbox rows it shows; with a full store the unpaged call would
-/// be `too_large` and the overlay would claim there is nothing.
-#[test]
-fn the_work_overlay_shows_its_rows_with_a_full_task_store() {
-    let rt = Runtime::new();
-    for i in 0..4096 {
-        let t = rt
-            .call(
-                "task.create",
-                json!({"title": format!("t{i}"), "prompt": "p".repeat(200)}),
-            )
-            .unwrap();
-        rt.call(
-            "task.block",
-            json!({"id": t["id"], "reason": "waiting", "actor": "me"}),
-        )
-        .unwrap();
+fn tile_row(process: &str, cwd: &str, argv: &str) -> panels::PaneRow {
+    panels::PaneRow {
+        pane: "p1".into(),
+        tab: "t1".into(),
+        workspace: "w1".into(),
+        title: "t".into(),
+        folder: "f".into(),
+        cwd: Some(cwd.into()),
+        repo: None,
+        project: None,
+        branch: None,
+        focused: true,
+        agent: None,
+        process: Some(process.into()),
+        argv: panels::Argv(argv.split_whitespace().map(str::to_owned).collect()),
+        tile: None,
+        status: None,
+        status_source: None,
+        wait: None,
+        host: None,
     }
-    let mut app = App::with_runtime(None, rt);
-    app.work_page = 0;
-    app.refresh_work_page();
-    let inbox = app
-        .work_rows
-        .iter()
-        .filter(|r| !r.contains("No recent inbox"))
-        .count();
-    assert_eq!(inbox, 30, "{:?}", app.work_rows);
 }
 
-/// The local backend answers like the socket: an oversized reply is the typed `too_large` (the
-/// window's `call` shows it as an error value), not an unbounded in-process answer.
 #[test]
-fn the_local_backend_applies_the_reply_class() {
-    let rt = Runtime::new();
-    for i in 0..2000 {
-        rt.call(
-            "task.create",
-            json!({"title": format!("t{i}"), "prompt": "p".repeat(200)}),
-        )
-        .unwrap();
-    }
-    let app = App::with_runtime(None, rt);
-    let e = app.rt.call("task.list", json!({})).unwrap_err();
-    assert_eq!(e.code, "too_large");
-}
-
-/// A layout that cannot be read is not an empty one: no workspace is created over it.
-#[test]
-fn an_unreadable_layout_creates_nothing_and_says_so() {
-    let rt = Runtime::new();
-    let mut app = App::with_runtime(None, rt.clone());
-    rt.shutdown(Duration::from_secs(2));
-    app.workspace = "keep".into();
-    app.setup_layout();
-    assert_eq!(app.workspace, "keep");
-    // The notice stays (it is not a two-second toast) and names the remedy.
-    let notice = app.layout_notice.clone().expect("a notice");
-    assert!(notice.contains("Could not read the layout"), "{notice}");
-    assert!(
-        notice.contains("restart") && notice.contains("layout.json"),
-        "{notice}"
-    );
-}
-
-/// The snapshot driver fills in the focused pane for `pane.*` steps that declare one and leaves
-/// `pane.reopen` (which takes none) alone.
-#[test]
-fn the_snapshot_driver_adds_the_pane_only_where_an_action_takes_one() {
+fn a_shell_takes_its_tile_from_the_folder_and_a_launcher_from_what_it_runs() {
+    let dir = crate::test_support::unique_dir("retile");
+    std::fs::create_dir_all(dir.join(".git")).unwrap();
+    std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+    let cwd = dir.to_str().unwrap();
     let mut app = App::with_runtime(None, Runtime::new());
-    app.focused = "p9".into();
-    let mut reopen = json!({});
-    snapshot_cli::default_pane(&app, "pane.reopen", &mut reopen);
-    assert!(reopen.get("pane").is_none(), "{reopen}");
-    let mut focus = json!({});
-    snapshot_cli::default_pane(&app, "pane.focus", &mut focus);
-    assert_eq!(focus["pane"], "p9");
-    let mut given = json!({"pane": "p1"});
-    snapshot_cli::default_pane(&app, "pane.focus", &mut given);
-    assert_eq!(given["pane"], "p1", "a pane the script names is kept");
-    let mut other = json!({});
-    snapshot_cli::default_pane(&app, "session.list", &mut other);
-    assert!(other.get("pane").is_none());
-}
-
-/// 120 approvals whose details are the largest allowed and four bytes a character: a page holds
-/// only a few of them, so the first 110 dismissed ones span far more pages than any fixed page
-/// count would cover. The window must still find the first one it can show, and count them all.
-#[test]
-fn dismissing_many_large_approvals_never_hides_the_rest() {
-    let rt = Runtime::new();
-    let detail = "\u{1D11E}".repeat(16_000);
-    let mut ids = vec![];
-    for i in 0..120 {
-        let r = rt
-            .call(
-                "request.create",
-                json!({"kind": "approve", "title": format!("r{i}"), "detail": detail}),
-            )
-            .unwrap();
-        ids.push(r["id"].as_str().unwrap().to_string());
-    }
-    let mut app = App::with_runtime(None, rt);
-    app.dismissed_approvals.extend(ids[..110].iter().cloned());
-    app.refresh_pending();
-    let shown = app.eligible_request().expect("one of the last ten");
-    assert!(ids[110..].contains(&shown["id"].as_str().unwrap().to_string()));
-    assert_eq!(app.pending_total, 120);
-    assert!(app.attention_count() >= 120);
-}
-
-/// Answering a request here lowers the badge at once (the next read confirms it).
-#[test]
-fn answering_a_request_lowers_the_badge_count() {
-    let (mut app, _rt) = app_with_pending_requests(30);
-    app.refresh_pending();
-    assert_eq!(app.pending_total, 30);
-    let id = app.pending_requests[0]["id"].as_str().unwrap().to_string();
-    app.drop_request(&id);
-    assert_eq!(app.pending_total, 29);
-    // A request that was not in the list changes nothing.
-    app.drop_request("nope");
-    assert_eq!(app.pending_total, 29);
-}
-
-/// The window's reload paths (Leader+A, the attention button, answering) read through the same
-/// paging: 100 large requests still show approvals, none of them fails as `too_large`.
-#[test]
-fn reloading_and_replacing_the_pending_list_still_shows_approvals_when_the_store_is_large() {
-    let (mut app, _rt) = app_with_pending_requests(100);
-    app.reload_pending(true);
-    assert!(
-        !app.pending_requests.is_empty(),
-        "nothing to approve: the list read failed"
+    app.appearance.process_icons_context = true;
+    let mut rows = vec![
+        tile_row("-zsh", cwd, ""),
+        tile_row("ssh", cwd, "ssh host"),
+        tile_row("uv", cwd, "uv run --token *** pytest"),
+        tile_row("zsh", "relative/path", ""),
+        tile_row("htop", cwd, "htop"),
+    ];
+    assert!(app.retile(&mut rows));
+    let tiles: Vec<_> = rows.iter().map(|row| row.tile.as_deref()).collect();
+    assert_eq!(
+        tiles,
+        [
+            Some(":build"),
+            Some("ssh"),
+            Some("pytest"),
+            Some("zsh"),
+            Some("htop")
+        ],
+        "only a shell at its prompt follows its folder"
     );
-    assert_eq!(app.pending_total, 100);
-    let first = app.eligible_request().expect("one to show")["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    // Answer it through the same helper the key handler uses: the next one comes up, with its
-    // own wait, and the reload that follows keeps working.
-    app.attention_shown_at = Some(Instant::now() - Duration::from_secs(60));
-    app.drop_request(&first);
-    assert_ne!(app.eligible_request().unwrap()["id"], first.as_str());
-    assert!(!answer_enabled(
-        false,
-        true,
-        app.attention_shown_at,
-        Instant::now()
-    ));
-    app.replace_pending(|a| a.refresh_pending());
-    assert!(!app.pending_requests.is_empty());
-    app.reload_pending(false);
-    assert!(app.eligible_request().is_some());
+    assert!(!app.retile(&mut rows), "a second pass changes nothing");
+    // The setting turns it off; the subtitle's process is Core's word either way.
+    app.appearance.process_icons_context = false;
+    app.retile(&mut rows);
+    assert_eq!(rows[0].tile.as_deref(), Some("zsh"));
+    assert_eq!(rows[0].process.as_deref(), Some("-zsh"));
+    crate::test_support::remove_own(&dir).unwrap();
+}
+
+#[test]
+fn a_command_line_stays_out_of_debug_prints() {
+    let mut app = App::with_runtime(None, Runtime::new());
+    let mut rows = vec![tile_row(
+        "uv",
+        "/nonexistent-seyal-dir",
+        "uv run --token *** secret-tool --password=***",
+    )];
+    app.retile(&mut rows);
+    assert_eq!(rows[0].tile.as_deref(), Some("secret-tool"));
+    let debug = format!("{:?}", rows[0]);
+    assert!(
+        !debug.contains("--token") && !debug.contains("--password"),
+        "{debug}"
+    );
 }

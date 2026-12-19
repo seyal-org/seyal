@@ -1,0 +1,152 @@
+use super::*;
+use serde_json::json;
+
+impl App {
+    pub(super) fn refresh_agent_status(&mut self) {
+        let Some(proxy) = self.proxy.clone() else {
+            let handovers = self.call("agent.handovers", json!({}));
+            let agents = self.call("agent.list", json!({}));
+            self.apply_agents(handovers, agents);
+            return;
+        };
+        if self.agents_pending {
+            self.agents_dirty = true;
+            return;
+        }
+        self.agents_pending = true;
+        let rt = self.rt.clone();
+        std::thread::spawn(move || {
+            let handovers = rt
+                .call_background("agent.handovers", json!({}))
+                .unwrap_or_default();
+            let agents = rt
+                .call_background("agent.list", json!({}))
+                .unwrap_or_default();
+            let _ = proxy.send_event(UserEvent::AgentsReady(handovers, agents));
+        });
+    }
+
+    /// Tells Core which tab this window is showing (nothing while it is not in front), so its
+    /// alert policy stays quiet about what the person is looking at and marks it seen. Called
+    /// when it may have changed; one call only when it did.
+    pub(super) fn report_attention_focus(&mut self) {
+        let looking = (self.window_focused && !self.tab.is_empty()).then(|| self.tab.clone());
+        if self.alert_focus.as_ref() == Some(&looking) {
+            return;
+        }
+        self.alert_focus = Some(looking.clone());
+        let mut params = json!({"client": format!("term-{}", std::process::id())});
+        if let Some(tab) = looking {
+            params["tab"] = json!(tab);
+        }
+        let _ = self.rt.call("alert.focus", params);
+    }
+
+    /// One alert from Core (`alert.new`): the one path agent news takes to a person. Core has
+    /// already applied mute, sub-agent, focus and repeat rules and `notify.channel`; this window
+    /// shows what is left. `in_app` raises a toast (`ui.toasts` decides which kinds show); with a
+    /// service, the service sends system notifications, and only a window running its own
+    /// runtime sends them here.
+    pub(super) fn on_alert(&mut self, alert: &Value) {
+        match alert["channel"].as_str() {
+            Some("in_app") => self.toast_alert(alert),
+            // Only an embedded runtime sends system notifications from the window; a
+            // service-only build always has the service send them.
+            #[cfg(feature = "embedded")]
+            Some("system") if !self.rt.is_remote() => {
+                notify::show_alert(alert);
+            }
+            _ => {}
+        }
+    }
+
+    /// A toast for an alert about an agent. An approval request has its own card.
+    fn toast_alert(&mut self, alert: &Value) {
+        let (Some(name), true) = (alert["agent"].as_str(), alert["request"].is_null()) else {
+            return;
+        };
+        let news = match alert["kind"].as_str() {
+            Some("request") => notices::News::Request,
+            Some("failed") => notices::News::Failed,
+            Some("done" | "turn") => notices::News::Finished,
+            _ => return,
+        };
+        let agent = self.call("agent.get", json!({"agent": name}));
+        let ws = agent["workspace"]
+            .as_str()
+            .and_then(|id| self.panels.workspace_names.get(id))
+            .cloned()
+            .unwrap_or_default();
+        let reported = agent["reported_message"].as_str().filter(|m| !m.is_empty());
+        let message = match news {
+            notices::News::Request => reported
+                .map(str::to_owned)
+                .or_else(|| agent_ui::Wait::parse(&agent["wait"]).map(|w| w.headline()))
+                .unwrap_or_else(|| "Waiting for you".to_owned()),
+            notices::News::Failed => {
+                reported.map_or_else(|| "Failed".to_owned(), |m| format!("Failed: {m}"))
+            }
+            notices::News::Finished if alert["kind"] == "turn" => "Finished its turn".to_owned(),
+            notices::News::Finished => "Finished".to_owned(),
+        };
+        self.notices.push_attention(
+            notices::Who {
+                agent: name.to_owned(),
+                // The tile its sidebar row shows (its pane's), else its kind.
+                program: agent["pane"]
+                    .as_str()
+                    .and_then(|pane| self.panels.pane_tile(pane))
+                    .or_else(|| agent["kind"].as_str())
+                    .unwrap_or("")
+                    .to_owned(),
+                workspace: text_safe::clean(&ws),
+                tab: text_safe::clean(agent["tab"]["name"].as_str().unwrap_or("")),
+                news,
+            },
+            &text_safe::clean(&message),
+            Instant::now(),
+        );
+        self.force_dirty = true;
+    }
+
+    /// Withdraws the toast of an agent that no longer waits.
+    fn settle_waiting_toasts(&mut self, agents: &Value) {
+        let waiting: Vec<String> = agents
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|a| a["state"] == "blocked")
+            .filter_map(|a| a["agent"].as_str().map(str::to_owned))
+            .collect();
+        self.notices.settle_attention(&waiting);
+    }
+
+    pub(super) fn apply_agents(&mut self, handovers: Value, agents: Value) {
+        self.settle_waiting_toasts(&agents);
+        self.agent_status.clear();
+        self.panels.live.clear();
+        self.panels.live_wait.clear();
+        self.handovers = handovers;
+        self.panels.act_agents = panels::act_agents(&agents);
+        self.agents = agents;
+        for agent in self.agents.as_array().into_iter().flatten() {
+            if let Some(pane) = agent["pane"].as_str() {
+                self.panels.live.insert(
+                    pane.to_owned(),
+                    agent["state"].as_str().unwrap_or("unknown").to_owned(),
+                );
+                if let Some(wait) = agent_ui::Wait::parse(&agent["wait"]) {
+                    self.panels.live_wait.insert(pane.to_owned(), wait);
+                }
+                self.agent_status.insert(
+                    pane.to_owned(),
+                    (
+                        agent["agent"].as_str().unwrap_or("agent").to_owned(),
+                        agent["state"].as_str().unwrap_or("unknown").to_owned(),
+                        agent["source"].as_str().unwrap_or("unknown").to_owned(),
+                    ),
+                );
+            }
+        }
+    }
+}

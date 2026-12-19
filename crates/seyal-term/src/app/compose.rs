@@ -1,39 +1,278 @@
 use super::*;
 
+/// Three cycles of the needs-you pulse (1.25 s each).
+pub(super) const NEEDS_PULSE: Duration = Duration::from_millis(3750);
+
+/// How far below its place a tab's cards start when the tab is switched to, in points.
+const TAB_SWAP_RISE: f32 = 5.0;
+
+/// The rail's empty tile as a screen reader sees it, and as a tooltip says it.
+const A11Y_RAIL_EMPTY: u64 = 0x7801_0100;
+pub(super) const RAIL_EMPTY_TEXT: &str = "No agents or processes running";
+
+/// Room kept beside the active tab when the strip scrolls it into view.
+const FOLLOW_MARGIN: f32 = 14.0;
+
+/// The empty state of a workspace with no tabs.
+const EMPTY_TITLE: &str = "No tabs in this workspace";
+const EMPTY_DETAIL: &str = "Open a terminal to start working here.";
+const EMPTY_BUTTON: &str = "New Tab";
+
 impl App {
+    /// How far a pane's header controls have faded in (0 hidden, 1 shown): `wanted` is whether
+    /// they should show now, and a change of mind restarts the 160 ms fade from the other end.
+    pub(super) fn controls_reveal(&self, pane: &str, wanted: bool) -> f32 {
+        self.reveal(&self.header_reveal, pane, wanted, motion::CONTROLS)
+    }
+
+    /// How far the header's grab handle has faded in over the program tile (0 tile, 1 arrows).
+    pub(super) fn handle_reveal(&self, pane: &str, wanted: bool) -> f32 {
+        self.reveal(&self.handle_reveal, pane, wanted, motion::HANDLE)
+    }
+
+    fn reveal(
+        &self,
+        map: &std::cell::RefCell<HashMap<String, (bool, Instant)>>,
+        pane: &str,
+        wanted: bool,
+        span: Duration,
+    ) -> f32 {
+        if !self.motion_allowed() {
+            return if wanted { 1.0 } else { 0.0 };
+        }
+        let mut map = map.borrow_mut();
+        let now = Instant::now();
+        let entry = map.entry(pane.to_owned()).or_insert((wanted, now - span));
+        if entry.0 != wanted {
+            // Resume from where the other direction had got to, not from a jump.
+            let was = Self::reveal_at(*entry, now, span);
+            *entry = (
+                wanted,
+                now - span.mul_f32(if wanted { was } else { 1.0 - was }),
+            );
+        }
+        Self::reveal_at(*entry, now, span)
+    }
+
+    fn reveal_at((shown, since): (bool, Instant), now: Instant, span: Duration) -> f32 {
+        let t = (now.saturating_duration_since(since).as_secs_f32() / span.as_secs_f32())
+            .clamp(0.0, 1.0);
+        let eased = motion::Curve::EASE_OUT.at(t);
+        if shown { eased } else { 1.0 - eased }
+    }
+
+    /// True while a header's controls are fading or a tray, a tooltip or a toast is arriving.
+    fn small_motion(&self, now: Instant) -> bool {
+        if !self.motion_allowed() {
+            return false;
+        }
+        self.header_reveal
+            .borrow()
+            .values()
+            .any(|(_, since)| now.saturating_duration_since(*since) < motion::CONTROLS)
+            || self
+                .handle_reveal
+                .borrow()
+                .values()
+                .any(|(_, since)| now.saturating_duration_since(*since) < motion::HANDLE)
+            || self
+                .tray_at
+                .is_some_and(|at| now.saturating_duration_since(at) < motion::TRAY)
+            || self.hints.tip.arriving(now, motion::TIP).is_some()
+            || self
+                .inbox_leaving
+                .as_ref()
+                .is_some_and(|(_, _, at)| now.saturating_duration_since(*at) < motion::SLIDE_OUT)
+    }
+
+    /// True while an animation that is built into the scene from the clock is running: the
+    /// header controls, the tab tray, a tooltip, an inbox row leaving, a dialog dropping in, or a
+    /// popover's chevron. The GPU does not move these; the scene must be rebuilt for each frame.
+    fn scene_motion(&self, now: Instant) -> bool {
+        self.small_motion(now)
+            || self
+                .strip
+                .as_ref()
+                .is_some_and(|s| self.motion_allowed() && s.opened.elapsed() < motion::DROP)
+            || self
+                .popover_transition
+                .is_some_and(|(started, opening)| started.elapsed() < self.popover_span(opening))
+            || self.tab_strip.moving(now)
+    }
+
+    /// Whether this tick must rebuild the scene for a clock-driven animation: true for every
+    /// frame it runs and once more when it has ended (that frame draws it at rest). Idle, and
+    /// with motion off, it is false.
+    pub(super) fn scene_motion_frame(&mut self, now: Instant) -> bool {
+        if self.scene_motion(now) {
+            self.scene_motion_settled = false;
+            true
+        } else {
+            !std::mem::replace(&mut self.scene_motion_settled, true)
+        }
+    }
+
     pub(super) fn active_transition(&self) -> bool {
         let pane = self
             .transition
             .as_ref()
-            .is_some_and(|(t, _)| t.elapsed() < Duration::from_millis(150));
+            .is_some_and(|(t, _)| t.elapsed() < self.pane_duration());
         let popover = self
             .popover_transition
             .as_ref()
-            .is_some_and(|(t, _)| t.elapsed() < Duration::from_millis(150));
-        pane || popover || self.toast_fading(Instant::now())
+            .is_some_and(|(t, opening)| t.elapsed() < self.popover_span(*opening));
+        let strip = self
+            .strip
+            .as_ref()
+            .is_some_and(|s| self.motion_allowed() && s.opened.elapsed() < motion::DROP);
+        pane || popover
+            || strip
+            || self.small_motion(Instant::now())
+            || self.toast_fading(Instant::now())
+            || self.focus_ring_moving(Instant::now())
+            || self.sidebar_lens_moving(Instant::now())
+            || self.tab_strip.moving(Instant::now())
+            || self.ws_sliding(Instant::now())
+            || self.settings_animating()
+    }
+    /// The terminal area while the active workspace has no tabs, where its empty state stands.
+    pub(super) fn empty_workspace_rect(&self) -> Option<Rect> {
+        (self.views.is_empty() && !self.workspace.is_empty()).then(|| self.geometry().workspace)
+    }
+    /// The empty state's "New Tab" button: the same `tab.create` as the + control.
+    pub(super) fn empty_workspace_button(&self) -> Option<Rect> {
+        self.empty_workspace_rect()
+            .map(|rect| kit::empty_state_button(rect, EMPTY_DETAIL, EMPTY_BUTTON))
+    }
+    /// True while the tab strip slides after a workspace switch. The slide is built into the
+    /// scene from the clock, so every frame it runs needs a scene rebuild.
+    pub(super) fn ws_sliding(&self, now: Instant) -> bool {
+        self.ws_slide
+            .is_some_and(|(at, _)| now.saturating_duration_since(at) < motion::SWAP)
+    }
+    /// True from a workspace switch until the frame that draws the slide at rest: the scene
+    /// must be rebuilt for each frame of the slide and once more when it ends.
+    pub(super) fn ws_slide_pending(&self) -> bool {
+        self.ws_slide.is_some()
+    }
+    /// True while a tab's cards are entering after a tab or workspace switch.
+    pub(super) fn entering_tab(&self) -> bool {
+        self.tab_swap.is_some()
+            && self.transition.as_ref().map(|(started, _)| *started) == self.tab_swap
+    }
+    /// The panes born in the running transition (empty unless one is running).
+    fn born_panes(&self) -> &[String] {
+        match (&self.born, &self.transition) {
+            (Some((at, panes)), Some((started, _))) if at == started => panes,
+            _ => &[],
+        }
+    }
+    /// True while content fades in with the pane transform: a swapped-to tab or a born pane.
+    pub(super) fn fading_in(&self) -> bool {
+        self.entering_tab() || !self.born_panes().is_empty()
+    }
+    /// How long the running pane transition lasts: the swap for a tab switch, the born grow
+    /// for a new pane, else `fast`.
+    pub(super) fn pane_duration(&self) -> Duration {
+        if self.entering_tab() {
+            motion::SWAP
+        } else if !self.born_panes().is_empty() {
+            motion::BORN
+        } else {
+            motion::FAST
+        }
     }
     pub(super) fn pane_progress(&self, now: Instant) -> f32 {
+        let (entering, born) = (self.entering_tab(), !self.born_panes().is_empty());
+        let duration = self.pane_duration();
         self.transition.as_ref().map_or(1.0, |(started, _)| {
-            animation_progress(*started, now, Duration::from_millis(150))
+            if entering {
+                motion::swap_progress(*started, now)
+            } else if born {
+                motion::born_progress(*started, now)
+            } else {
+                animation_progress(*started, now, duration)
+            }
         })
     }
+    /// True while the open overlay is a dialog, the palette or a sheet (`drop`: it falls into
+    /// place from its centre), false for a popover or menu hanging from a control (`popin`).
+    pub(super) fn popover_drop(&self) -> bool {
+        let inline_rename = self.overlay == Overlay::Palette && self.renaming_sidebar_item();
+        !inline_rename
+            && !matches!(
+                self.overlay,
+                Overlay::WorkspaceMenu
+                    | Overlay::Bell
+                    | Overlay::Workspaces
+                    | Overlay::Connections
+                    | Overlay::Sessions
+            )
+    }
+    /// How long a popover takes to appear (240 ms, a dialog 300 ms, both on the spring) or to
+    /// leave (120 ms). Without motion it is instant.
+    pub(super) fn popover_span(&self, opening: bool) -> Duration {
+        if !self.motion_allowed() {
+            Duration::ZERO
+        } else if !opening {
+            motion::POPOUT
+        } else if self.popover_drop() {
+            motion::DROP
+        } else {
+            motion::POP
+        }
+    }
+    /// The popover's progress, 0 to 1 and eased, and whether it is opening.
     pub(super) fn popover_progress(&self, now: Instant) -> (f32, bool) {
+        let (raw, opening) = self.popover_raw_progress(now);
+        (raw.clamp(0.0, 1.0), opening)
+    }
+    /// The same before clamping: an opening surface rides the spring and overshoots a little.
+    pub(super) fn popover_raw_progress(&self, now: Instant) -> (f32, bool) {
         self.popover_transition
             .map_or((1.0, true), |(started, opening)| {
-                (
-                    animation_progress(started, now, Duration::from_millis(150)),
-                    opening,
-                )
+                let span = self.popover_span(opening);
+                let t = if span.is_zero() {
+                    1.0
+                } else {
+                    now.saturating_duration_since(started).as_secs_f32() / span.as_secs_f32()
+                };
+                let eased = if opening {
+                    motion::Curve::SPRING.at(t)
+                } else {
+                    motion::Curve::EASE_OUT.at(t)
+                };
+                (eased, opening)
             })
     }
     pub(super) fn pane_transform(&self, view: &PaneView, pane: &PaneGeometry) -> [f32; 5] {
+        let entering_tab = self.entering_tab();
+        let born = self.born_panes().contains(&view.pane);
         self.transition
             .as_ref()
             .and_then(|(_, old)| old.get(&view.pane))
-            .map_or([0.0, 0.0, 1.0, 1.0, 1.0], |&old| {
-                let from = self.geometry().pane(old).card;
-                rect_transform(pane.card, from, self.scale, self.scale)
-            })
+            .map_or_else(
+                || {
+                    if born {
+                        // A new pane grows from 97% of its size about its centre.
+                        let [x, y, w, h] = pane.card;
+                        let from = [x + w * 0.015, y + h * 0.015, w * 0.97, h * 0.97];
+                        rect_transform(pane.card, from, self.scale, self.scale)
+                    } else if entering_tab {
+                        // A tab just switched to: its cards rise into place from a few points
+                        // below, on the pane transform the GPU interpolates.
+                        let mut from = pane.card;
+                        from[1] += TAB_SWAP_RISE;
+                        rect_transform(pane.card, from, self.scale, self.scale)
+                    } else {
+                        [0.0, 0.0, 1.0, 1.0, 1.0]
+                    }
+                },
+                |&old| {
+                    let from = self.geometry().pane(old).card;
+                    rect_transform(pane.card, from, self.scale, self.scale)
+                },
+            )
     }
     pub(super) fn resize(&mut self, s: winit::dpi::PhysicalSize<u32>, scale: f32) {
         if s.width == 0 || s.height == 0 {
@@ -42,6 +281,7 @@ impl App {
         self.scale = scale;
         self.viewport_size = (s.width, s.height);
         if let Some(g) = &mut self.gpu {
+            g.painter.set_ui_font(&self.ui_font);
             g.painter.set_font_size(self.font_size);
             g.painter.set_font_options(
                 self.font_family.clone(),
@@ -58,6 +298,37 @@ impl App {
         self.force_dirty = true;
         self.sync();
     }
+    /// Brings the active title-bar tab into view when it, the number of tabs or the strip's width
+    /// changed: a tab chosen by key, click or a new tab never waits out of sight. A wheel scroll
+    /// in between is left alone.
+    fn follow_active_tab(&mut self) {
+        if !chrome::tabs_in_titlebar(self) {
+            return;
+        }
+        let count = active_workspace_tabs(&self.last_layout).len();
+        let width = self.geometry().viewport[2];
+        let toolbar = Toolbar::new(self, width);
+        let Some(strip) = toolbar.strip() else {
+            return;
+        };
+        if !self.tab_strip.follow_due(&self.tab, count, strip.view[2]) {
+            return;
+        }
+        let Some(&(start, each)) = strip.spans.get(strip.active) else {
+            return;
+        };
+        let target = tabstrip::reveal_offset(
+            self.tab_strip.target(),
+            start,
+            each,
+            strip.view[2],
+            FOLLOW_MARGIN,
+        )
+        .min(strip.max_offset());
+        let motion = self.motion_allowed();
+        self.tab_strip.go_to(target, Instant::now(), motion);
+    }
+
     pub(super) fn sync(&mut self) {
         self.profiler.sync_begin();
         let window = self.window.clone();
@@ -68,6 +339,7 @@ impl App {
             self.rt.follow(shown);
         }
         self.publish_window_state();
+        self.report_attention_focus();
         #[cfg(target_os = "macos")]
         self.refresh_menu();
         let restarts = self.rt.restarts();
@@ -93,6 +365,7 @@ impl App {
         if current_generations == self.generation && !self.force_dirty && !retry_images {
             return;
         }
+        self.follow_active_tab();
         let mut images = Vec::new();
         let mut images_pending = false;
         let (width, height) = self.viewport_size;
@@ -119,6 +392,7 @@ impl App {
         let rows = viewport_rows.min(storage_limit);
         let storage_clipped = rows != viewport_rows;
         let blank = Cell::default();
+        let blank_cell = blank.clone();
         s.rows = vec![vec![blank.clone(); cols]; rows];
         let mut gs = Vec::new();
         let mut accessible_panes = Vec::new();
@@ -132,7 +406,14 @@ impl App {
             .iter()
             .enumerate()
             .find(|(_, tab)| tab["id"] == self.tab.as_str())
-            .map_or_else(String::new, |(index, tab)| tabstrip::tab_title(tab, index));
+            .map_or_else(String::new, |(index, tab)| {
+                super::tab_jump::title_of(self, tab, index)
+            });
+        let mut focused_card = None;
+        let mut float_card: Option<[f32; 4]> = None;
+        // An unfocused pane's cursor: a hollow cell, as the focused pane's would be if it lost
+        // the focus. Drawn over the text in the chrome layer, so it costs no cell instance.
+        let mut hollow_cursors: Vec<([f32; 4], [f32; 4], bool)> = Vec::new();
         for view in &self.views {
             let Some((screen, generation)) = self.rt.screen(&view.session) else {
                 continue;
@@ -147,7 +428,43 @@ impl App {
             }
             let snap = ScreenSnap { screen, generation };
             gs.push((view.session.clone(), snap.generation));
-            let pane = geometry.pane(view.rect);
+            let pane = geometry.view(view);
+            if view.pane == self.focused && self.views.len() > 1 {
+                focused_card = Some(pane.card);
+            }
+            if view.floating {
+                // The card covers whatever tiles lie under it: their cells go. Around it, up to
+                // the reach of its shadow and focus ring, only blank cells go (an opaque blank
+                // cell would hide both), so the tiles' text stays.
+                const HALO: f32 = 40.0;
+                let cover = pane.card;
+                float_card = Some(cover);
+                let cells = |origin: f32, length: f32, cell: f32, count: usize| {
+                    let start = ((origin - HALO) * self.scale / cell).floor().max(0.0) as usize;
+                    let end = ((origin + length + HALO) * self.scale / cell)
+                        .ceil()
+                        .max(0.0) as usize;
+                    (start.min(count)..end.min(count)).collect::<Vec<_>>()
+                };
+                let (cw_pt, ch_pt) = (self.cell.0 / self.scale, self.cell.1 / self.scale);
+                for yy in cells(cover[1], cover[3], self.cell.1, rows) {
+                    for xx in cells(cover[0], cover[2], self.cell.0, cols) {
+                        let (left, top) = (xx as f32 * cw_pt, yy as f32 * ch_pt);
+                        let under = left < cover[0] + cover[2]
+                            && left + cw_pt > cover[0]
+                            && top < cover[1] + cover[3]
+                            && top + ch_pt > cover[1];
+                        let cell = &s.rows[yy][xx];
+                        let blank = cell.text.trim().is_empty() && cell.bg == s.background;
+                        if under || blank {
+                            let at = yy * cols + xx;
+                            s.rows[yy][xx] = blank_cell.clone();
+                            cell_transforms[at] = identity;
+                            cell_offsets[at] = None;
+                        }
+                    }
+                }
+            }
             let [x, y] = pane.slot;
             let [cw, ch] = pane.size;
             let pane_transform = self.pane_transform(view, &pane);
@@ -160,22 +477,26 @@ impl App {
             underlay.set_pane_transform(motion);
             let metadata = self.panels.pane_metadata(&view.pane);
             let process = metadata.and_then(|row| row.process.as_deref());
+            let tile = metadata.and_then(|row| row.tile.as_deref());
             let status = metadata.and_then(panels::PaneRow::agent_status);
             let edge_status = status.filter(|_| self.appearance.show_status);
+            let card_body = chrome::rgb(if snap.screen.rows.is_empty() {
+                self.current_theme.background
+            } else {
+                snap.screen.background
+            });
+            let header_colors = colors.on_card(card_body);
             chrome::card(
                 &mut underlay,
                 pane.card,
                 colors,
-                chrome::rgb(if snap.screen.rows.is_empty() {
-                    self.current_theme.background
+                card_body,
+                Some(colors.pane_edge(edge_status, self.appearance.signals)),
+                if view.floating {
+                    super::tokens::Elevation::Floating
                 } else {
-                    snap.screen.background
-                }),
-                Some(colors.pane_edge(
-                    edge_status,
-                    view.pane == self.focused,
-                    self.appearance.signals,
-                )),
+                    super::tokens::Elevation::Card
+                },
             );
             let model_pane = self.last_layout["model"]["panes"]
                 .as_array()
@@ -195,17 +516,34 @@ impl App {
                 id: view.pane.clone(),
                 screen: Arc::clone(&snap.screen),
                 header: pane.header,
+                pop_out: self.pop_out_state(&view.pane),
                 zoomed: self.zoomed(&view.pane),
                 title: title.to_owned(),
                 tab: active_tab_title.clone(),
-                process_description: metadata.and_then(|row| {
-                    row.process_description(
-                        self.appearance.show_process,
-                        self.appearance.show_status,
-                    )
-                }),
+                process_description: {
+                    let process = metadata.and_then(|row| {
+                        row.process_description(
+                            self.appearance.show_process,
+                            self.appearance.show_status,
+                        )
+                    });
+                    match self.pane_location(metadata) {
+                        Some(place) => {
+                            let at = match place.link {
+                                Some(link) => format!("Runs on {}, {}", place.label, link.word()),
+                                None => format!("Runs on {}", place.label),
+                            };
+                            Some(match process {
+                                Some(process) => format!("{process}. {at}"),
+                                None => at,
+                            })
+                        }
+                        None => process,
+                    }
+                },
             });
             let cwd = cwd.map(display_cwd).filter(|path| path != title);
+            let location = self.pane_location(metadata);
             chrome::header(
                 &mut underlay,
                 self,
@@ -215,18 +553,21 @@ impl App {
                     title,
                     cwd: cwd.as_deref(),
                     process,
+                    tile,
                     status,
+                    location: location.as_ref(),
                 },
-                colors,
+                header_colors,
             );
-            if let Some(line) = colors.focus_line(
+            let pulsing = self.needs_pulsing(&view.pane, edge_status, Instant::now());
+            chrome::signal_halo_pulsing(
+                &mut underlay,
+                self,
+                pane.card,
                 edge_status,
-                view.pane == self.focused,
-                self.appearance.signals,
-            ) {
-                chrome::focus_line(&mut underlay, pane.card, colors, line);
-            }
-            chrome::signal_halo(&mut underlay, self, pane.card, edge_status, colors);
+                colors,
+                pulsing,
+            );
             if self.appearance.show_header && self.broadcasting(&view.pane) {
                 chrome::broadcast_badge(&mut underlay, pane.header, colors);
             }
@@ -307,11 +648,28 @@ impl App {
                     })
                 });
                 cursor_transform = pane_transform;
-                s.cursor_blink = self.cursor_blink_setting;
-                s.cursor_style = self.cursor_style;
+                // What the focused terminal reports: the settings' shape and blink, or what its
+                // program asked for with DECSCUSR while that is active.
+                s.cursor_blink = snap.screen.cursor_blink;
+                s.cursor_style = snap.screen.cursor_style;
                 s.title = snap.screen.title.clone();
+            } else if let Some(cursor) = snap.screen.cursor
+                && usize::from(cursor.x) < cw
+                && usize::from(cursor.y) < ch
+            {
+                hollow_cursors.push((
+                    [
+                        pane.content[0] + f32::from(cursor.x) * self.cell.0 / self.scale,
+                        pane.content[1] + f32::from(cursor.y) * self.cell.1 / self.scale,
+                        self.cell.0 / self.scale,
+                        self.cell.1 / self.scale,
+                    ],
+                    motion,
+                    view.floating,
+                ));
             }
         }
+        self.draw_focus_ring(&mut underlay, focused_card, colors);
         if let Some(cursor) = s.cursor.filter(|_| self.overlay == Overlay::None) {
             let start = usize::from(cursor.y) * cols + usize::from(cursor.x);
             for (offset, ch) in self.preedit.chars().take(cursor_extent).enumerate() {
@@ -319,8 +677,28 @@ impl App {
                 s.rows[index / cols][index % cols].text = ch.to_string();
             }
         }
+        self.panels.slide_spans = Default::default();
         let toolbar = Toolbar::new(self, logical_width);
         toolbar.draw(&mut chrome, self, logical_width, colors);
+        if self.overlay == Overlay::None {
+            for (rect, motion, on_card) in hollow_cursors {
+                // A cursor under the floating card is hidden by it.
+                if float_card.is_some_and(|card| {
+                    rect[0] < card[0] + card[2]
+                        && rect[0] + rect[2] > card[0]
+                        && rect[1] < card[1] + card[3]
+                        && rect[1] + rect[3] > card[1]
+                }) && !on_card
+                {
+                    continue;
+                }
+                let mut ink = colors.accent;
+                ink[3] = 210;
+                chrome.set_pane_transform(motion);
+                chrome::shape(&mut chrome, rect, 2.0, [0; 4], ink);
+            }
+            chrome.set_pane_transform([0.0, 0.0, 1.0, 1.0]);
+        }
         if let Some((axis, position)) = self.resize_preview {
             let [x, y, w, h] = geometry.workspace;
             let line = match axis {
@@ -335,7 +713,7 @@ impl App {
             let [r, g, b, _] = colors.accent;
             chrome::shape(
                 &mut chrome,
-                geometry.pane(view.rect).card,
+                geometry.view(view).card,
                 8.0,
                 [r, g, b, 40],
                 colors.accent,
@@ -344,7 +722,7 @@ impl App {
         if let Some((target, edge)) = &self.drop_preview
             && let Some(view) = self.views.iter().find(|view| &view.pane == target)
         {
-            let rect = pane_drop_indicator(geometry.pane(view.rect).card, edge);
+            let rect = pane_drop_indicator(geometry.view(view).card, edge);
             let [r, g, b, _] = colors.accent;
             chrome::shape(&mut chrome, rect, 8.0, [r, g, b, 57], colors.accent);
         }
@@ -356,7 +734,7 @@ impl App {
             let [r, g, b, _] = colors.accent;
             chrome::shape(
                 &mut chrome,
-                geometry.tab_strip(),
+                [0.0, 0.0, geometry.viewport[2], super::scene::TITLE_HEIGHT],
                 0.0,
                 [r, g, b, 40],
                 colors.accent,
@@ -395,7 +773,7 @@ impl App {
         if let Some(link) = &self.hover_link
             && let Some(view) = self.views.iter().find(|v| v.session == link.session)
         {
-            let pane = geometry.pane(view.rect);
+            let pane = geometry.view(view);
             for &(x, y, len) in &link.spans {
                 let r = geometry.span_rect(&pane, x, y, len);
                 chrome::shape(
@@ -413,7 +791,7 @@ impl App {
             if let Some((row, start, len)) = find.hit
                 && let Some(view) = self.views.iter().find(|v| v.session == find.session)
             {
-                let pane = geometry.pane(view.rect);
+                let pane = geometry.view(view);
                 let r = geometry.span_rect(&pane, start, row, len.max(1));
                 let [cr, cg, cb, _] = colors.accent;
                 chrome::shape(&mut chrome, r, 2.0, [cr, cg, cb, 70], colors.accent);
@@ -427,22 +805,98 @@ impl App {
                 find.case_sensitive,
             );
         }
-        if let Some(sidebar) = geometry.sidebar {
-            draw_activity_sidebar(self, &mut chrome, sidebar, &self.agents);
-        }
         let pointer = self.logical_pointer();
-        if let Some(rect) = geometry.left_panel {
-            panels::draw_sidebar(
+        // The panels' widths ease (300 ms) while the layout beside them has already snapped:
+        // the sidebar and the right panel are drawn at the animated width, never the panes.
+        let (now, motion_ok) = (Instant::now(), self.motion_allowed());
+        let dragging = self.sidebar_drag.is_some() || self.right_drag.is_some();
+        let left = Self::glide_panel(
+            &mut self.left_panel_tween,
+            geometry.left_panel,
+            now,
+            motion_ok && !dragging,
+        );
+        let right = Self::glide_panel(
+            &mut self.right_panel_tween,
+            geometry.right_panel,
+            now,
+            motion_ok && !dragging,
+        );
+        let widths_moving = self.panel_widths_moving(now);
+        for (full, layout) in self
+            .panel_full
+            .iter_mut()
+            .zip([geometry.left_panel, geometry.right_panel])
+        {
+            if let Some(rect) = layout {
+                *full = rect[2];
+            }
+        }
+        let panel_full = self.panel_full;
+        if let Some(rect) = left {
+            let lens = &mut self.sidebar_lens;
+            // While the width eases the rows move every frame: the lens follows them exactly.
+            let lens_motion = motion_ok && !widths_moving;
+            let mut glide = |target: Option<[f32; 4]>| {
+                let target = target?;
+                let tween = lens.get_or_insert_with(|| motion::RectTween::rest(target, now));
+                tween.retarget(target, now, motion::MID, motion::Curve::SPRING, lens_motion);
+                Some(tween.at(now))
+            };
+            let start = chrome.len();
+            panels::draw_sidebar_with(
                 &mut chrome,
                 rect,
                 &self.panels,
                 pointer,
                 colors,
                 &self.appearance,
+                Some(&mut glide),
             );
+            // Changing between the full list and the rail fades the new content in over the
+            // sidebar's surface (the first command), while the width eases.
+            if self.sidebar_rail != Some(self.panels.rail_shown()) {
+                if self.sidebar_rail.is_some() && motion_ok {
+                    self.sidebar_mode_at = Some(now);
+                }
+                self.sidebar_rail = Some(self.panels.rail_shown());
+            }
+            if let Some(at) = self.sidebar_mode_at {
+                let t =
+                    now.saturating_duration_since(at).as_secs_f32() / motion::FAST.as_secs_f32();
+                if t >= 1.0 {
+                    self.sidebar_mode_at = None;
+                } else {
+                    chrome.fade_from(start + 1, motion::Curve::EASE_OUT.at(t));
+                }
+            }
+            let host = self.panels.sidebar_view(rect).host;
+            super::connections::draw_chip(
+                &mut chrome,
+                host,
+                &self.host_chip(),
+                self.panels.rail_shown(),
+                self.overlay == Overlay::Connections
+                    || (self.overlay == Overlay::None && super::scene::contains(host, pointer)),
+                colors,
+            );
+            fade_with_width(&mut chrome, start, rect, panel_full[0]);
         }
-        if let Some(rect) = geometry.right_panel {
+        if let Some(rect) = right {
+            let start = chrome.len();
             panels::draw_right(&mut chrome, rect, &self.panels, pointer, colors);
+            fade_with_width(&mut chrome, start, rect, panel_full[1]);
+        }
+        if let Some(rect) = self.empty_workspace_rect() {
+            kit::empty_state(
+                &mut chrome,
+                rect,
+                process_tile::TileKind::Process(None),
+                EMPTY_TITLE,
+                EMPTY_DETAIL,
+                Some((EMPTY_BUTTON, kit::ButtonKind::Secondary)),
+                colors,
+            );
         }
         agent_ui::draw_cards(
             &mut chrome,
@@ -478,12 +932,21 @@ impl App {
             chrome::banner(&mut chrome, geometry.workspace, colors, message);
         }
         popover::draw_pane_close(self, &mut chrome, &geometry);
-        panels::draw_popups(&mut chrome, &self.popup_layout(), colors);
-        if !matches!(self.overlay, Overlay::None | Overlay::Work) {
+        panels::draw_popups(
+            &mut chrome,
+            &self.popup_layout(),
+            pointer,
+            colors,
+            Instant::now(),
+            self.motion_allowed(),
+        );
+        self.draw_hints(&mut chrome, &toolbar, &geometry, colors);
+        if self.overlay != Overlay::None {
             s.cursor = None;
             draw_overlay(self, &mut chrome, logical_width, logical_height);
         } else if self.pane_drag.is_none()
             && self.resize_drag.is_none()
+            && self.float_drag.is_none()
             && self.pane_progress(Instant::now()) >= 1.0
             && let Some((pane, rect, control)) = self.header_control_at(self.logical_pointer())
         {
@@ -492,7 +955,7 @@ impl App {
                 rect,
                 &format!(
                     "{}  ·  {}",
-                    control.label(self.zoomed(pane)),
+                    control.label_for(self.zoomed(pane), self.floating_pane() == Some(pane)),
                     control.shortcut()
                 ),
                 geometry.viewport,
@@ -542,6 +1005,25 @@ impl App {
                 &self.cell_transforms,
                 &cell_transforms,
             );
+            self.glide_lenses(&mut chrome, Instant::now());
+            self.slide_workspace_tabs(&mut chrome, Instant::now());
+            let viewport = [
+                self.viewport_size.0 as f32 / self.scale,
+                self.viewport_size.1 as f32 / self.scale,
+            ];
+            self.popover_origin = chrome
+                .popover_origin(
+                    viewport,
+                    if self.popover_drop() {
+                        gpu::Anchor::Center
+                    } else if self.overlay == Overlay::Connections {
+                        gpu::Anchor::BottomLeft
+                    } else {
+                        gpu::Anchor::TopLeft
+                    },
+                )
+                .map_or([0.0; 2], |[x, y]| [x * self.scale, y * self.scale]);
+            self.sidebar_lens_settled = !self.sidebar_lens_moving(Instant::now());
             if let Some(g) = &mut self.gpu {
                 g.painter.set_underlay(&underlay, self.scale);
                 g.painter.set_ui(&chrome, self.scale);
@@ -671,11 +1153,8 @@ impl App {
                     .join(". ");
                 (text, laid.controls)
             });
-        let mut panel_nodes = panels::accessible_panels(
-            &self.panels,
-            geometry.left_panel.is_some(),
-            geometry.right_panel.is_some(),
-        );
+        let mut panel_nodes =
+            panels::accessible_panels(&self.panels, geometry.right_panel.is_some());
         // Pop-ups that are up: one row each (press it to dismiss), so a reader can reach them.
         let popups = self.popup_layout();
         if !popups.is_empty() {
@@ -685,18 +1164,54 @@ impl App {
                 rows: popups
                     .iter()
                     .enumerate()
-                    .map(|(i, p)| {
-                        (
+                    .flat_map(|(i, p)| {
+                        let first = (
                             accessibility::A11Y_POPUPS + 1 + i as u64,
                             format!(
-                                "{}{} Press to dismiss.",
-                                if p.error { "Problem. " } else { "" },
-                                p.rows.join(" ")
+                                "{}. {} Press to {}.",
+                                p.title,
+                                p.rows.join(" "),
+                                if p.attention {
+                                    "close it for later"
+                                } else {
+                                    "dismiss"
+                                }
                             ),
                             false,
-                        )
+                        );
+                        let jump = p.jump.map(|_| {
+                            (
+                                accessibility::A11Y_POPUPS + 9 + i as u64,
+                                format!("Jump to the agent: {}", p.rows.join(" ")),
+                                false,
+                            )
+                        });
+                        std::iter::once(first).chain(jump)
                     })
                     .collect(),
+            });
+        }
+        if self.overlay == Overlay::Bell {
+            panel_nodes.push(self.accessible_inbox());
+        }
+        if self.overlay == Overlay::Connections {
+            panel_nodes.push(self.accessible_connections());
+        }
+        if geometry
+            .left_panel
+            .is_some_and(|rect| self.panels.sidebar_view(rect).host[2] > 0.0)
+        {
+            panel_nodes.push(self.accessible_host_chip());
+        }
+        if let Some(rect) = geometry.left_panel
+            && self.panels.rail_shown()
+            && self.panels.sidebar_view(rect).agents.empty.is_some()
+        {
+            // The rail's quiet tile has no text: say what it stands for.
+            panel_nodes.push(panels::AccessiblePanel {
+                id: A11Y_RAIL_EMPTY - 1,
+                label: "Agents and processes".into(),
+                rows: vec![(A11Y_RAIL_EMPTY, RAIL_EMPTY_TEXT.into(), false)],
             });
         }
         if geometry.left_panel.is_some() {
@@ -711,7 +1226,7 @@ impl App {
                 let selected = tab["id"] == self.tab.as_str();
                 Some(AccessibleTab {
                     key: tab["id"].as_str()?.to_owned(),
-                    label: tabstrip::tab_title(tab, index),
+                    label: super::tab_jump::title_of(self, tab, index),
                     selected,
                     status: self
                         .panels
@@ -833,12 +1348,30 @@ impl App {
         painter.set_underlay(&self.underlay, self.scale);
         painter.set_ui(&self.chrome, self.scale);
         painter.set_images(&self.images);
-        painter.upload_rows_positioned(
+        painter.upload_rows_positioned_animated(
             screen,
             &(0..screen.rows.len()).collect::<Vec<_>>(),
             &self.cell_offsets,
+            &self.cell_transforms,
         );
-        painter.render_snapshot(self.viewport_size, screen)
+        let now = Instant::now();
+        let (popover_progress, popover_opening) = self.popover_progress(now);
+        let (popover_raw, _) = self.popover_raw_progress(now);
+        painter.render_snapshot_animated(
+            self.viewport_size,
+            screen,
+            FrameAnimation {
+                cursor_transform: self.cursor_transform,
+                pane_progress: self.pane_progress(now),
+                popover_progress,
+                popover_opening,
+                swap_fade: self.fading_in(),
+                popover_origin: self.popover_origin,
+                popover_raw,
+                popover_drop: self.popover_drop(),
+                clock: 0.0,
+            },
+        )
     }
     /// A frame whose approval text the renderer had to cut did not show the request in full:
     /// forget it, so it cannot be answered from that frame (the refusal text explains where to
@@ -854,7 +1387,11 @@ impl App {
         let now = Instant::now();
         let pane_progress = self.pane_progress(now);
         let (popover_progress, popover_opening) = self.popover_progress(now);
+        let (popover_raw, _) = self.popover_raw_progress(now);
+        let popover_drop = self.popover_drop();
         let clock = self.signal_clock();
+        let swap_fade = self.fading_in();
+        let popover_origin = self.popover_origin;
         let mut clipped = false;
         if let (Some(w), Some(g), Some(s)) = (&self.window, &mut self.gpu, &self.screen) {
             match g.draw_animated(
@@ -866,6 +1403,10 @@ impl App {
                     pane_progress,
                     popover_progress,
                     popover_opening,
+                    swap_fade,
+                    popover_origin,
+                    popover_raw,
+                    popover_drop,
                     clock,
                 },
                 &mut self.profiler,
@@ -935,50 +1476,6 @@ pub(super) fn pane_images(
     }
     pending
 }
-pub(super) fn animation_progress(start: Instant, now: Instant, duration: Duration) -> f32 {
-    if duration.is_zero() {
-        return 1.0;
-    }
-    let t = (now.saturating_duration_since(start).as_secs_f32() / duration.as_secs_f32())
-        .clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-pub(super) fn rect_transform(
-    target: [f32; 4],
-    animated: [f32; 4],
-    width: f32,
-    height: f32,
-) -> [f32; 5] {
-    let sx = (animated[2] / target[2].max(0.0001)).clamp(0.1, 10.0);
-    let sy = (animated[3] / target[3].max(0.0001)).clamp(0.1, 10.0);
-    [
-        (animated[0] - target[0] * sx) * width,
-        (animated[1] - target[1] * sy) * height,
-        sx,
-        sy,
-        1.0,
-    ]
-}
-
-pub(super) fn resize_terminal(
-    mut call: impl FnMut(&str, Value) -> backend::CallResult,
-    params: Value,
-) -> bool {
-    let mut reply = call("session.resize", params.clone());
-    if reply.as_ref().is_err_and(|error| error.code == "resize_denied")
-        && let Some(client) = params["client"].as_str()
-        && let Ok(sessions) = call("session.list", json!({}))
-        && let Some(owner) = sessions.as_array().into_iter().flatten()
-            .find(|session| session["session"] == params["session"])
-            .filter(|session| session["guarded_resize_owner"] == true)
-            .and_then(|session| session["resize_owner"].as_str())
-        && !owner.starts_with(backend::WINDOW_CLIENT_PREFIX)
-        && call("session.resize_owner", json!({
-            "session": params["session"], "client": client, "takeover": true, "expected_owner": owner,
-        })).is_ok()
-    {
-        reply = call("session.resize", params);
-    }
-    // A different window owns the terminal. Only window focus can explicitly take it over.
-    reply.is_ok() || reply.is_err_and(|error| error.code == "resize_denied")
-}
+pub(super) use super::compose_motion::{
+    animation_progress, fade_with_width, rect_transform, resize_terminal,
+};

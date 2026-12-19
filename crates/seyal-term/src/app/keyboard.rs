@@ -422,31 +422,37 @@ pub(super) fn window_mode_action(key: &WinitKey) -> Option<&'static str> {
         _ => None,
     }
 }
-#[cfg(test)]
-pub(super) fn shortcut_action(key: &str) -> Option<(&'static str, &'static str)> {
-    match key.to_ascii_lowercase().as_str() {
-        "d" => Some(("pane.split", "right")),
-        "s" => Some(("pane.split", "down")),
-        "w" => Some(("pane.close", "")),
-        "h" => Some(("pane.focus_directional", "left")),
-        "j" => Some(("pane.focus_directional", "down")),
-        "k" => Some(("pane.focus_directional", "up")),
-        "l" => Some(("pane.focus_directional", "right")),
-        "b" => Some(("pane.balance", "")),
-        "r" => Some(("pane.rotate_split", "")),
-        "p" => Some(("pane.reopen", "")),
-        "x" => Some(("pane.swap", "")),
-        "m" => Some(("layout.master_stack", "")),
-        "c" => Some(("layout.columns", "")),
-        "v" => Some(("pane.multifocus", "")),
-        "u" => Some(("pane.close_others", "")),
-        "e" => Some(("pane.terminate", "")),
-        "=" => Some(("pane.resize", "")),
-        "+" => Some(("pane.resize_percent", "")),
-        "q" => Some(("pane.reorder", "")),
-        "i" => Some(("pane.move", "")),
-        "a" => Some(("tab.reorder", "")),
-        _ => None,
+
+impl App {
+    /// Opens the pane search overlay with an empty query.
+    pub(super) fn open_pane_search(&mut self) {
+        self.query.clear();
+        self.refresh_search_results();
+        self.selected = 0;
+        self.set_overlay(Overlay::Search);
+    }
+
+    /// Opens the key bindings overlay with the current bindings and their conflicts.
+    pub(super) fn open_keymap(&mut self) {
+        self.key_bindings = self.call("keys.list", json!({}))["bindings"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let actions = self.call("actions.list", json!({"presentation": true}));
+        super::overlay_rows::name_bindings(&mut self.key_bindings, &actions);
+        self.user_bindings = self.key_bindings.clone();
+        self.key_conflicts = self.call("keys.conflicts", json!({}))["conflicts"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        self.selected = 0;
+        self.set_overlay(Overlay::Keymap);
+    }
+
+    /// Opens the hints overlay for what is on screen.
+    pub(super) fn open_hints(&mut self) {
+        self.refresh_hint_results();
+        self.set_overlay(Overlay::Hints);
     }
 }
 
@@ -463,7 +469,7 @@ impl App {
             self.last_typed_at = Some(Instant::now());
         }
         if self.popover_transition.is_some_and(|(started, opening)| {
-            !opening && started.elapsed() < Duration::from_millis(150)
+            !opening && started.elapsed() < self.popover_span(false)
         }) {
             self.overlay = Overlay::None;
             self.popover_transition = None;
@@ -487,6 +493,10 @@ impl App {
             return;
         }
         if self.settings_open() {
+            if self.settings_recording() {
+                self.settings_record_key(&key);
+                return;
+            }
             let chord = self.modifiers.super_key()
                 || (self.modifiers.control_key() && !self.modifiers.alt_key());
             if chord && let WinitKey::Character(_) = &key {
@@ -505,7 +515,7 @@ impl App {
             self.find_key(&key, base);
             return;
         }
-        if matches!(self.overlay, Overlay::None | Overlay::Work)
+        if self.overlay == Overlay::None
             && !self.copy_mode
             && !self.window_mode
             && self.pending_paste.is_none()
@@ -558,6 +568,7 @@ impl App {
         {
             self.query.clear();
             self.selected = 0;
+            self.overflow_first = 0;
             self.set_overlay(Overlay::Sessions);
             self.sync();
             return;
@@ -588,8 +599,7 @@ impl App {
         }
         if palette_leader && matches!(key,WinitKey::Character(ref c) if c.eq_ignore_ascii_case("h"))
         {
-            self.refresh_hint_results();
-            self.set_overlay(Overlay::Hints);
+            self.open_hints();
             self.force_dirty = true;
             self.sync();
             return;
@@ -675,36 +685,6 @@ impl App {
                     }
                 }
             }
-        }
-        if self.overlay == Overlay::Work {
-            match key {
-                WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
-                WinitKey::Named(NamedKey::ArrowDown) => {
-                    self.selected = (self.selected + 1).min(self.work_rows.len().saturating_sub(1))
-                }
-                WinitKey::Named(NamedKey::ArrowUp) => {
-                    self.selected = self.selected.saturating_sub(1)
-                }
-                WinitKey::Named(NamedKey::ArrowLeft) => {
-                    self.work_page = (self.work_page + 2) % 3;
-                    self.selected = 0;
-                    self.refresh_work_page();
-                }
-                WinitKey::Named(NamedKey::ArrowRight) => {
-                    self.work_page = (self.work_page + 1) % 3;
-                    self.selected = 0;
-                    self.refresh_work_page();
-                }
-                WinitKey::Named(NamedKey::Enter) if self.work_page == 1 => {
-                    self.work_page = 2;
-                    self.selected = 0;
-                    self.refresh_work_page();
-                }
-                _ => {}
-            }
-            self.force_dirty = true;
-            self.sync();
-            return;
         }
         if self.overlay == Overlay::Search {
             match key {
@@ -794,40 +774,89 @@ impl App {
             self.sync();
             return;
         }
-        if self.overlay == Overlay::Sessions {
-            let tabs = filtered_session_tabs(self);
+        if self.overlay == Overlay::Connections {
+            self.connections_key(&key, input.text.as_deref());
+            return;
+        }
+        if self.overlay == Overlay::Workspaces {
+            let count = self.workspace_row_count();
             match key {
                 WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
                 WinitKey::Named(NamedKey::ArrowDown) => {
-                    self.selected = (self.selected + 1).min(tabs.len().saturating_sub(1));
+                    self.selected = (self.selected + 1).min(count.saturating_sub(1));
                 }
                 WinitKey::Named(NamedKey::ArrowUp) => {
-                    self.selected = self.selected.saturating_sub(1)
+                    self.selected = self.selected.saturating_sub(1);
                 }
                 WinitKey::Named(NamedKey::Enter) => {
-                    if let Some(id) = tabs.get(self.selected).and_then(|tab| tab["id"].as_str()) {
-                        self.activate_tab(id);
+                    if let Some(target) = self.selected_workspace_target() {
+                        self.run_workspace_target(target);
                     }
                 }
                 WinitKey::Named(NamedKey::Backspace) => {
                     self.query.pop();
                     self.selected = 0;
                 }
+                // A plain key press reaches the window as a key event carrying its text (the
+                // platform sends a commit only for composed text), so the filter takes it here.
+                WinitKey::Character(_)
+                    if !self.modifiers.control_key()
+                        && !self.modifiers.super_key()
+                        && !self.modifiers.alt_key() =>
+                {
+                    if let Some(text) = input.text.as_deref().filter(|t| !t.is_empty()) {
+                        self.query.push_str(text);
+                        self.selected = 0;
+                    }
+                }
+                WinitKey::Named(NamedKey::Space) if input.text.is_some() => {
+                    self.query.push(' ');
+                    self.selected = 0;
+                }
+                _ => {}
+            }
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
+        if self.overlay == Overlay::Sessions {
+            let tabs = filtered_session_tabs(self);
+            match key {
+                WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
+                WinitKey::Named(NamedKey::ArrowDown) => {
+                    self.selected = (self.selected + 1).min(tabs.len().saturating_sub(1));
+                    self.overflow_follow_selection();
+                }
+                WinitKey::Named(NamedKey::ArrowUp) => {
+                    self.selected = self.selected.saturating_sub(1);
+                    self.overflow_follow_selection();
+                }
+                WinitKey::Named(NamedKey::Enter) => {
+                    if let Some(tab) = tabs.get(self.selected) {
+                        self.activate_tab(&tab.id);
+                    }
+                }
+                WinitKey::Named(NamedKey::Backspace) => {
+                    self.query.pop();
+                    self.selected = 0;
+                    self.overflow_first = 0;
+                }
                 WinitKey::Character(ref text) if self.modifiers.super_key() || leader => {
-                    if text.eq_ignore_ascii_case("n") {
+                    if text.eq_ignore_ascii_case("n") || text.eq_ignore_ascii_case("t") {
                         self.new_tab();
                     } else if let Some(index) = text
                         .parse::<usize>()
                         .ok()
                         .filter(|index| (1..=9).contains(index))
-                        && let Some(id) = tabs.get(index - 1).and_then(|tab| tab["id"].as_str())
+                        && let Some(tab) = tabs.get(index - 1)
                     {
-                        self.activate_tab(id);
+                        self.activate_tab(&tab.id);
                     }
                 }
                 WinitKey::Character(ref text) if !self.modifiers.control_key() => {
                     self.query.push_str(text);
                     self.selected = 0;
+                    self.overflow_first = 0;
                 }
                 _ => {}
             }
@@ -856,6 +885,17 @@ impl App {
             return;
         }
         if self.overlay == Overlay::Bell {
+            // The chord that opens the inbox closes it.
+            if base.is_some_and(|base| {
+                keys::command(
+                    cfg!(target_os = "macos"),
+                    commands::mods_of(self.modifiers),
+                    base,
+                ) == Some(keys::Command::ToggleInbox)
+            }) {
+                self.show_notifications();
+                return;
+            }
             self.bell_key(&key);
             return;
         }
@@ -1018,31 +1058,9 @@ impl App {
                     "b" => self.action("pane.balance", json!({"tab":self.tab})),
                     "r" => self.action("pane.rotate_split", json!({"pane":self.focused})),
                     "p" => self.action("pane.reopen", json!({})),
-                    "0" => {
-                        self.work_page = 0;
-                        self.selected = 0;
-                        self.refresh_work_page();
-                        self.set_overlay(Overlay::Work);
-                    }
-                    "/" => {
-                        self.query.clear();
-                        self.search_results.clear();
-                        self.selected = 0;
-                        self.set_overlay(Overlay::Search);
-                    }
-                    "?" => {
-                        self.key_bindings = self.call("keys.list", json!({}))["bindings"]
-                            .as_array()
-                            .cloned()
-                            .unwrap_or_default();
-                        self.user_bindings = self.key_bindings.clone();
-                        self.key_conflicts = self.call("keys.conflicts", json!({}))["conflicts"]
-                            .as_array()
-                            .cloned()
-                            .unwrap_or_default();
-                        self.selected = 0;
-                        self.set_overlay(Overlay::Keymap);
-                    }
+                    "0" => self.toggle_panel("activity"),
+                    "/" => self.open_pane_search(),
+                    "?" => self.open_keymap(),
                     "m" => self.open_palette_for("layout.master_stack"),
                     "c" => self.open_palette_for("layout.columns"),
                     "x" => self.open_palette_for("pane.swap"),
@@ -1186,7 +1204,7 @@ impl App {
             return;
         }
         if self.popover_transition.is_some_and(|(started, opening)| {
-            !opening && started.elapsed() < Duration::from_millis(150)
+            !opening && started.elapsed() < self.popover_span(false)
         }) {
             self.overlay = Overlay::None;
             self.popover_transition = None;
@@ -1242,9 +1260,13 @@ impl App {
             }
             self.force_dirty = true;
             self.sync();
-        } else if self.overlay == Overlay::Sessions {
+        } else if matches!(
+            self.overlay,
+            Overlay::Sessions | Overlay::Workspaces | Overlay::Connections
+        ) {
             self.query.push_str(&t);
             self.selected = 0;
+            self.overflow_first = 0;
             self.force_dirty = true;
             self.sync();
         } else if !self.copy_mode

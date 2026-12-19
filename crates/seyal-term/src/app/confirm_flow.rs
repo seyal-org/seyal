@@ -26,6 +26,10 @@ impl App {
         if name == "worktree.remove" {
             self.worktree_removed(&reply);
         }
+        // Without an event loop the answer arrives here, not as `ActionComplete`.
+        if name == "remote.session" && reply.get("error").is_none() {
+            self.ssh_session_opened(&reply);
+        }
     }
 
     /// This action's typed schema (parameters and declared types) with the registry's
@@ -34,8 +38,13 @@ impl App {
         // Asked on demand: a card opens rarely, and the window keeps no copy of the list.
         let listed = self
             .rt
-            .call("actions.list", json!({}))
-            .map(|v| v["actions"].as_array().cloned().unwrap_or_default())
+            .call("actions.list", json!({"presentation": true}))
+            .map(|v| {
+                v.as_array()
+                    .or(v["actions"].as_array())
+                    .cloned()
+                    .unwrap_or_default()
+            })
             .unwrap_or_default();
         let list_entry = confirm_generic::entry(&listed, name).cloned();
         self.rt
@@ -47,6 +56,14 @@ impl App {
                     && let Some(d) = list_entry.as_ref().map(|e| e["description"].clone())
                 {
                     m["description"] = d;
+                }
+                // What confirming does is the catalogue's sentence for the action.
+                if let Some(c) = list_entry
+                    .as_ref()
+                    .map(|e| e["presentation"]["consequence"].clone())
+                    .filter(Value::is_string)
+                {
+                    m["consequence"] = c;
                 }
                 m
             })
@@ -154,6 +171,10 @@ impl App {
             params: card.accepted_params(),
             action: card.action.clone(),
             toast: None,
+            program: None,
+            hint: None,
+            keep_text: None,
+            opened: Instant::now(),
         }
     }
 
@@ -188,7 +209,7 @@ impl App {
             .rt
             .call("attention.list", json!({}))
             .unwrap_or_default();
-        let mut dialog = quit::describe(quit::Verb::Quit, &running, &self.last_layout, &requests);
+        let mut dialog = self.describe_quit(quit::Verb::Quit, &running, &requests);
         dialog.focus = quit::Focus::Stop;
         self.quit = Some(dialog);
         if self.overlay == Overlay::Quit {

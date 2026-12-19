@@ -64,7 +64,8 @@ fn the_icon_and_the_app_menu_count_who_needs_you_the_same_way() {
     assert_eq!(icon.blocked_agents, menu.blocked_agents);
     assert_eq!(icon.blocked_agents, 1);
     assert_eq!(icon.needs_you, app.attention_count());
-    assert_eq!(icon.needs_you, 2);
+    // A finished agent is in the inbox's Done group, not on the needs-you count.
+    assert_eq!(icon.needs_you, 1);
 }
 
 #[test]

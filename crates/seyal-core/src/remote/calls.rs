@@ -177,8 +177,10 @@ impl Runtime {
                 if prof.managed_control && was_up && !self.master_alive(&prof) {
                     // The connection died under us: forwards are gone with it; close our records.
                     self.drop_forwards(&prof.id, None);
-                    self.set_conn(&prof.id, Conn::Down);
-                    self.emit("host.state", json!({"host_id": prof.id, "state": "disconnected", "reason": "connection_lost"}));
+                    // A connection that was up and is gone is a lost transport, not a clean
+                    // disconnect: it stays a typed failure (`connection_dropped`) until the
+                    // person reconnects, so a client cannot show it as merely saved.
+                    self.note_fail(&prof.id, Fail::Dropped, "the managed connection ended");
                 }
                 Ok(self.host_view(&prof))
             }

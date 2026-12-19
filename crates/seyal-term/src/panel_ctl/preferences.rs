@@ -6,21 +6,19 @@ pub(super) fn appearance_palette_entries(
     portable_themes: bool,
 ) -> impl Iterator<Item = Value> {
     [
+        ("Sidebar: Tabs Only", "ui.sidebar_mode", json!("tabs")),
         (
-            "Sidebar: Workspaces Only",
+            "Sidebar: Tabs and Panes",
             "ui.sidebar_mode",
-            json!("workspaces"),
+            json!("panes"),
         ),
         (
             "Sidebar: Workspaces and Tabs",
             "ui.sidebar_mode",
-            json!("tabs"),
+            json!("workspaces"),
         ),
-        (
-            "Sidebar: Workspaces, Tabs and Panes",
-            "ui.sidebar_mode",
-            json!("panes"),
-        ),
+        ("Tabs: In the Sidebar", "ui.tabs", json!("sidebar")),
+        ("Tabs: In the Title Bar", "ui.tabs", json!("titlebar")),
         ("Appearance: System", "ui.appearance", json!("system")),
         ("Appearance: Light", "ui.appearance", json!("light")),
         ("Appearance: Dark", "ui.appearance", json!("dark")),
@@ -28,30 +26,24 @@ pub(super) fn appearance_palette_entries(
         ("Palette: Sand", "ui.light_palette", json!("sand")),
         ("Palette: Graphite", "ui.dark_palette", json!("graphite")),
         ("Palette: Aurora", "ui.dark_palette", json!("aurora")),
+        // One theme colours the whole app; this undoes a terminal-colours override.
         (
-            "Terminal Theme: Follow System and Config",
+            "Terminal Colours: Match the App Theme",
             "term.theme",
-            json!("auto"),
-        ),
-        ("Terminal Theme: Light", "term.theme", json!("light")),
-        ("Terminal Theme: Dark", "term.theme", json!("dark")),
-        (
-            "Terminal Theme: Shell Defaults",
-            "term.theme",
-            json!("shell"),
+            json!("app"),
         ),
         (
-            "Pane Headers: Single Line",
+            "Pane Headers: Folder",
             "ui.pane_header",
             json!("minimal"),
         ),
         (
-            "Pane Headers: Two Lines",
+            "Pane Headers: Program",
             "ui.pane_header",
             json!("compact"),
         ),
         (
-            "Pane Headers: Three Lines",
+            "Pane Headers: Folder and Program",
             "ui.pane_header",
             json!("detailed"),
         ),

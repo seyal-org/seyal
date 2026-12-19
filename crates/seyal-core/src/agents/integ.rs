@@ -446,10 +446,35 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     match m {
         "integration.inventory" => {
             let versions = p["versions"] == true;
-            let items: Vec<Value> = KINDS
+            // The built-in list, extended by every kind the active detection manifest names
+            // (a user's manifest adds agents here with a launch command or process name).
+            let manifest = rt.x_inner(|i| i.manifest.active.clone());
+            let mut kinds: Vec<String> = KINDS.iter().map(|k| (*k).to_owned()).collect();
+            let mut extra: Vec<&String> = manifest
+                .manifest
+                .kinds
+                .iter()
+                .filter(|(k, km)| {
+                    k.as_str() != "generic"
+                        && !kinds.contains(k)
+                        && !(km.command.is_empty() && km.process_names.is_empty())
+                })
+                .map(|(k, _)| k)
+                .collect();
+            extra.sort();
+            kinds.extend(extra.into_iter().cloned());
+            let items: Vec<Value> = kinds
                 .iter()
                 .map(|k| {
-                    let exe = crate::agent::command_for(k).and_then(|c| find_on_path(c[0]));
+                    let k = k.as_str();
+                    let program = crate::agent::command_for(k)
+                        .map(|c| c[0].to_owned())
+                        .or_else(|| {
+                            manifest.manifest.kinds.get(k).and_then(|km| {
+                                km.command.first().or(km.process_names.first()).cloned()
+                            })
+                        });
+                    let exe = program.as_deref().and_then(find_on_path);
                     let version = exe.as_ref().filter(|_| versions).and_then(|e| run_bounded(&[e, "--version"], None, Duration::from_secs(3), 4096)).map(|r| clip(r.out.lines().next().unwrap_or("").trim(), 100));
                     json!({"kind": k, "installed": exe.is_some(), "path": exe, "version": version, "version_source": version.as_ref().map(|_| "observed: --version output"),
                         "resume": crate::agent::resume_command(k, "x").is_some(), "hook_snippet": snippet(k).is_some(),

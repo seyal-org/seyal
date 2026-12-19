@@ -7,6 +7,23 @@ description: Use SSH from a pane or work with a configured SSH host.
 
 Use your usual SSH command in a pane. Closing the Seyal window leaves the local shell running as long as its service stays up. If the SSH connection itself ends, reconnect and use whatever persistence your remote shell provides.
 
+## See your connections
+
+The footer of the sidebar has a host chip: **This Mac · local**, or the host the focused pane runs on, with a state dot. Click it, or press ⌘⇧K (Ctrl+Shift+K), to open **Connections**. It lists this Mac and your saved hosts, live ones first, each with its `user@host · ssh` line and a state:
+
+| State | Meaning | What the row offers |
+|---|---|---|
+| Connected | The managed connection is up | **Focus** (switch to a pane on that host, when one is open) and **Open Pane** |
+| Connecting | You asked for a connection and it has not answered | nothing until it does |
+| Lost | The connection was up and its transport is gone | **Reconnect** |
+| Host key rejected | The host key is unknown or changed. Nothing was trusted | **Retry** |
+| Failed | Sign-in, network or timeout failure, with the reason | **Retry** |
+| Saved | Saved, not connected | **Open Pane** and **Connect** |
+
+Left and Right choose among a row's actions, Enter runs the chosen one, and typing filters the list. Each row shows a state dot, its name and `user@host · ssh · state`, and one action word at the right. **Add Host…** opens the same form as the palette's Add Remote Host, and **Open SSH Pane Here…** asks for a host and opens an ssh session in a pane beside the focused one (the `remote.session` action). A pane that runs on another host shows its host's name and state beside the title. That state is the saved host's managed connection, not this pane's own ssh process; a pane running a plain `ssh` command is not marked, because Seyal cannot tell where it goes.
+
+**Retry** never trusts a key. It asks again, and the same failure comes back until you have verified the key and added it to `known_hosts` yourself (below).
+
 ## Work with a saved host
 
 Save the SSH hostname and account you already use. Replace the example values with your own:
@@ -37,7 +54,7 @@ seyal --ctl host.status '{"host_id":"HOST_ID"}'
 
 `host.check` reports each step separately: `link`, `host_trust`, `authentication` and `platform`. On a machine without the remote Seyal runtime the last item, `seyald_installed`, is false and the overall `ok` is false. The earlier steps can all be true, and a plain SSH shell works. Seyal does not install anything on the remote machine.
 
-`host.status` shows `connected`, `disconnected` or `failed` (with an `error` that says why) and whether the information is stale. When you finish, `seyal --ctl host.disconnect '{"host_id":"HOST_ID"}'` closes the managed connection and its forwards.
+`host.status` shows `connected`, `disconnected` or `failed` (with an `error` that says why) and whether the information is stale. A connection that was up and whose managed transport has ended reports `failed` with the error code `connection_dropped`; `host.connect` brings it back without `force`. When you finish, `seyal --ctl host.disconnect '{"host_id":"HOST_ID"}'` closes the managed connection and its forwards.
 
 ### Known limit
 

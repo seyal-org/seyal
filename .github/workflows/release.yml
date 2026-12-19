@@ -59,6 +59,9 @@ jobs:
           xcrun --show-sdk-version
           SEYAL_BUNDLE_VERSION="${RELEASE_TAG#v}" make bundle
           test "$(lipo -archs target/Seyal.app/Contents/MacOS/seyal-term)" = arm64
+          # Agent hooks run seyalctl from beside the app binary: a bundle without it never reports.
+          test -x target/Seyal.app/Contents/MacOS/seyalctl
+          test "$(lipo -archs target/Seyal.app/Contents/MacOS/seyalctl)" = arm64
 
       - name: Package and verify the app
         run: |
@@ -69,6 +72,7 @@ jobs:
           ditto -c -k --keepParent target/Seyal.app "$archive"
           ditto -x -k "$archive" "$work"
           codesign --verify --strict "$work/Seyal.app"
+          test -x "$work/Seyal.app/Contents/MacOS/seyalctl"
           python3 -I scripts/homebrew-cask.py "$archive" > dist/seyal.rb
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

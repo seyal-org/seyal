@@ -6,49 +6,59 @@
 use super::agent_ui::{Dot, Wait, WaitKind, state_text};
 use super::appearance::Status;
 use super::{
-    chrome::{ChromeColors, label, name_label, shape},
-    gpu::{UiColor, UiScene},
+    chrome::{ChromeColors, label, shape},
+    gpu::{UiColor, UiScene, UiText},
     scene::{Point, Rect, contains},
 };
 use serde_json::{Value, json};
 
-/// Windows narrower than this have no sidebar; narrower than `RIGHT_MIN_WINDOW`, no right panel.
 #[path = "panels/draw.rs"]
-mod draw;
+pub(super) mod draw;
 #[path = "panels/navigator.rs"]
 mod navigator;
+#[path = "panels/right.rs"]
+mod right;
+pub(super) use right::{
+    ACT_ROW, ActRow, DIFF_LINE, LIST_ROW, RightHit, act_agents, act_hit, act_keep_visible,
+    right_hit, right_layout,
+};
 #[path = "panels/sidebar_layout.rs"]
 mod sidebar_layout;
-pub(super) use navigator::{NavigatorRow, TreeDepth, WorkspaceRow, navigator_rows};
+pub(super) use navigator::{NavigatorRow, TreeDepth, navigator_rows};
 #[cfg(test)]
 use sidebar_layout::sidebar_layout;
-pub(super) use sidebar_layout::{
-    ACT_LINE, ROW_ICON_X, SidebarHit, SidebarMetrics, sidebar_hit, workspace_row_layout,
-};
-use sidebar_layout::{SidebarLayout, sidebar_layout_with};
+#[cfg(test)]
+use sidebar_layout::sidebar_layout_with;
+pub(super) use sidebar_layout::{SidebarHit, SidebarMetrics, sidebar_hit};
+use sidebar_layout::{SidebarLayout, sidebar_layout_shaped};
+#[path = "panels/agents.rs"]
+mod agents;
 #[path = "panels/bell.rs"]
 mod bell;
+pub(super) use agents::{
+    AGENTS_DEFAULT, AgentsLayout, Item as AgentItem, draw_agents, rail_more_tile,
+};
 #[cfg(test)]
 #[path = "panels/tests.rs"]
 mod tests;
 #[cfg(test)]
-pub(in crate::app) use self::bell::bell_title;
+use self::bell::age_text;
+pub(in crate::app) use self::bell::{
+    Act, BELL_MAX_ROWS, InboxEntry, InboxView, draw_inbox, draw_popups, entries as inbox_entries,
+    inbox_first, inbox_layout, inbox_wheel,
+};
 #[cfg(test)]
-use self::bell::{BELL_MAX_ROWS, age_text};
-pub(in crate::app) use self::bell::{bell_layout, draw_bell, draw_popups};
-use self::draw::*;
-pub(super) use self::draw::{draw_right, draw_sidebar, draw_workspace_menu};
-use super::agent_ui::draw_dot;
-pub(super) const SIDEBAR_MIN_WINDOW: f32 = 700.0;
-pub(super) const RIGHT_MIN_WINDOW: f32 = 980.0;
+pub(in crate::app) use self::bell::{Group, Tile};
+pub(super) use self::draw::{draw_sidebar_with, draw_workspace_menu};
+pub(super) use self::right::draw_right;
 const NONE: UiColor = [0; 4];
 
-const SIDEBAR_DEPTH_INSET: f32 = 8.0;
-const SIDEBAR_CHEVRON: f32 = 10.0;
-const SIDEBAR_FOOTER: f32 = 21.0;
-pub(super) const TAB_DISCLOSURE_END: f32 = 21.0 + SIDEBAR_DEPTH_INSET;
-pub(crate) const LIST_ROW: f32 = 22.0;
-pub(crate) const DIFF_LINE: f32 = 15.0;
+/// How far nested pane rows sit in from their tab row.
+const SIDEBAR_CHILD_INSET: f32 = 24.0;
+/// The rail's width, and the width below which dragging the sidebar snaps to it: the narrowest
+/// full sidebar, where its rows (title, chip, footer) and the section header still fit.
+pub(super) const RAIL_WIDTH: f32 = 80.0;
+pub(super) const RAIL_SNAP: f32 = SIDEBAR_MIN_WIDTH;
 const MAX_DIFF_LINES: usize = 4000;
 const MAX_LINE_CHARS: usize = 400;
 const MAX_ENTRIES: usize = 500;
@@ -61,6 +71,7 @@ pub(super) enum RightPref {
     Auto,
     Changes,
     Files,
+    Activity,
     Hidden,
 }
 
@@ -69,8 +80,10 @@ impl RightPref {
         match value {
             "changes" => Self::Changes,
             "files" => Self::Files,
+            "activity" => Self::Activity,
             "hidden" => Self::Hidden,
-            _ => Self::Auto,
+            "auto" => Self::Auto,
+            _ => Self::Hidden,
         }
     }
 }
@@ -79,27 +92,147 @@ impl RightPref {
 pub(super) enum RightMode {
     Changes,
     Files,
+    Activity,
 }
 
-/// Widths the panels take from the window (0 = not shown).
+/// Widths the panels take from the window (0 = not shown). `rail` is true when the sidebar is
+/// the compact rail only because the window is too narrow for the full one.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct PanelPlan {
     pub left: f32,
     pub right: f32,
+    pub rail: bool,
 }
 
-pub(super) fn plan(window_width: f32, sidebar: bool, right: bool, sidebar_width: f32) -> PanelPlan {
-    PanelPlan {
-        left: if sidebar && window_width >= SIDEBAR_MIN_WINDOW {
-            sidebar_width.min(window_width * 0.45)
-        } else {
-            0.0
-        },
-        right: if right && window_width >= RIGHT_MIN_WINDOW {
-            (window_width * 0.30).clamp(280.0, 360.0)
-        } else {
-            0.0
-        },
+/// What the person wants shown, and which panel they asked for last.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PanelAsk {
+    pub sidebar: bool,
+    /// The sidebar is the rail by setting.
+    pub rail: bool,
+    pub sidebar_width: f32,
+    pub right: bool,
+    pub right_width: f32,
+    pub right_min: f32,
+    /// The right panel was the last one asked for; it wins a squeeze.
+    pub right_first: bool,
+    /// What the terminal card loses to gaps and margins (see [`CardPad`]).
+    pub pad: CardPad,
+}
+
+/// The points between the window and the terminal card that the terminal minimum does not
+/// count: the gap inside the grid, the margin at a window edge with no panel, and the gap and
+/// margin beside the right panel.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct CardPad {
+    pub grid_gap: f32,
+    pub edge: f32,
+    pub right_gap: f32,
+}
+
+impl CardPad {
+    fn total(self, left: bool, right: bool) -> f32 {
+        self.grid_gap
+            + if left { 0.0 } else { self.edge }
+            + if right { self.right_gap } else { self.edge }
+    }
+}
+
+/// The least room the terminal keeps, in points.
+pub(super) const MIN_TERMINAL: f32 = 320.0;
+/// The narrowest full sidebar (below it the sidebar is the rail): the "Agents & processes"
+/// header with its count and chevron, a tab row with its chip, and the host footer fit in it.
+pub(super) const SIDEBAR_MIN_WIDTH: f32 = 210.0;
+
+/// Lays the panels out in a window. The settings are wanted widths, never rewritten: the layout
+/// shrinks the panels toward their minimums first, then turns the full sidebar into the rail,
+/// then lets the panel asked for last keep its room and the other one yield. An asked-for panel
+/// is never dropped for a fixed window width.
+pub(super) fn plan(window_width: f32, ask: PanelAsk) -> PanelPlan {
+    // The terminal card keeps MIN_TERMINAL after the gaps and margins its neighbours take.
+    let room_for = |left: bool, right: bool| {
+        (window_width - MIN_TERMINAL - ask.pad.total(left, right)).max(0.0)
+    };
+    let left_want = if !ask.sidebar {
+        0.0
+    } else if ask.rail {
+        RAIL_WIDTH
+    } else {
+        ask.sidebar_width.min(window_width * 0.45)
+    };
+    let left_min = if ask.rail {
+        RAIL_WIDTH
+    } else {
+        SIDEBAR_MIN_WIDTH.min(left_want)
+    };
+    let right_want = if ask.right { ask.right_width } else { 0.0 };
+    let right_min = ask.right_min.min(right_want);
+    let shrunk = |left_want: f32, left_min: f32| {
+        let room = room_for(left_want > 0.0, right_want > 0.0);
+        if left_want + right_want <= room {
+            return Some((left_want, right_want));
+        }
+        if left_min + right_min > room {
+            return None;
+        }
+        // The sidebar gives first, then the right panel.
+        let left = (room - right_want).clamp(left_min, left_want);
+        let right = (room - left).clamp(right_min, right_want);
+        Some((left, right))
+    };
+    if let Some((left, right)) = shrunk(left_want, left_min) {
+        return PanelPlan {
+            left,
+            right,
+            rail: false,
+        };
+    }
+    // The full sidebar steps down to the rail (agent and process tiles stay reachable) when the
+    // rail, the right panel at its minimum and the terminal all fit.
+    if ask.sidebar
+        && !ask.rail
+        && let Some((left, right)) = shrunk(RAIL_WIDTH, RAIL_WIDTH)
+    {
+        return PanelPlan {
+            left,
+            right,
+            rail: true,
+        };
+    }
+    // Still short: the panel asked for last keeps its room, the other one yields.
+    if ask.right && (ask.right_first || !ask.sidebar) {
+        let room = room_for(false, true);
+        let right = right_want.min(room.max(right_min.min(window_width * 0.6)));
+        return PanelPlan {
+            left: 0.0,
+            right,
+            rail: false,
+        };
+    }
+    if !ask.sidebar {
+        return PanelPlan::default();
+    }
+    let room = room_for(true, false);
+    if left_want <= room || ask.rail {
+        return PanelPlan {
+            left: left_want,
+            right: 0.0,
+            rail: false,
+        };
+    }
+    let full = left_want.min(room);
+    if full >= left_min && !ask.rail {
+        PanelPlan {
+            left: full,
+            right: 0.0,
+            rail: false,
+        }
+    } else {
+        PanelPlan {
+            left: RAIL_WIDTH,
+            right: 0.0,
+            rail: true,
+        }
     }
 }
 
@@ -107,7 +240,7 @@ pub(super) fn plan(window_width: f32, sidebar: bool, right: bool, sidebar_width:
 pub(super) fn right_visible(pref: RightPref, has_agent: bool, has_changes: bool) -> bool {
     match pref {
         RightPref::Hidden => false,
-        RightPref::Changes | RightPref::Files => true,
+        RightPref::Changes | RightPref::Files | RightPref::Activity => true,
         RightPref::Auto => has_agent || has_changes,
     }
 }
@@ -121,6 +254,20 @@ pub(super) struct AgentChip {
     pub message: Option<String>,
 }
 
+/// A foreground command line, kept out of every `Debug` print.
+#[derive(Clone, Default, PartialEq)]
+pub(super) struct Argv(pub Vec<String>);
+
+impl std::fmt::Debug for Argv {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Argv({} words)", self.0.len())
+    }
+}
+
+/// Most words and characters per word taken from a foreground command line.
+const ARGV_WORDS: usize = 8;
+const ARGV_WORD_CHARS: usize = 64;
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PaneRow {
     pub pane: String,
@@ -130,14 +277,24 @@ pub(super) struct PaneRow {
     pub folder: String,
     pub cwd: Option<String>,
     pub repo: Option<String>,
+    /// The project folder Core found above the pane's directory (its `ui.project_markers`).
+    pub project: Option<String>,
     pub branch: Option<String>,
     pub focused: bool,
     pub agent: Option<AgentChip>,
     pub process: Option<String>,
+    /// The first words of the foreground command line, only to see what a launcher runs. Core
+    /// bounds and masks them; they are never drawn, spoken or logged.
+    pub argv: Argv,
+    /// What the tile stands for (a program name, or `:glyph` for the folder a shell is in), set
+    /// by `App::retile` when rows arrive; `process` when unset.
+    pub tile: Option<String>,
     pub status: Option<Status>,
     pub status_source: Option<String>,
     /// Why the agent waits, when Core said (approval, input or background work).
     pub wait: Option<Wait>,
+    /// The ssh destination the pane's session runs on, when Core says it is not this machine.
+    pub host: Option<String>,
 }
 
 impl PaneRow {
@@ -224,6 +381,7 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 workspace: opt(&row["workspace"], 64).unwrap_or_default(),
                 cwd: opt(&row["cwd"], 4096),
                 repo: opt(&row["repo"], 4096),
+                project: opt(&row["project"], 4096),
                 branch: opt(&row["branch"], 80),
                 focused: row["focused"] == true,
                 pane,
@@ -231,6 +389,16 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 folder,
                 agent,
                 process: opt(&row["process"], 128),
+                argv: Argv(
+                    row["process_argv"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|word| opt(word, ARGV_WORD_CHARS))
+                        .take(ARGV_WORDS)
+                        .collect(),
+                ),
+                tile: None,
                 status: {
                     // The count of tasks comes from the agent's wait, not the status word.
                     let count = wait
@@ -253,6 +421,7 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 },
                 status_source: opt(&row["process_status_source"], 32),
                 wait,
+                host: opt(&row["host"], 255),
             })
         })
         .collect()
@@ -292,6 +461,10 @@ pub(super) struct AgentNode {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct BgItem {
     pub label: String,
+    /// The program's name, for its tile.
+    pub program: String,
+    /// In front of its shell (the pane's running program), not left behind a prompt.
+    pub foreground: bool,
     pub owner: Option<String>,
     pub secs: u64,
     pub place: Option<Place>,
@@ -308,14 +481,6 @@ pub(super) struct Activity {
 }
 
 impl Activity {
-    /// The dot of an agent by its pane, if the list knows it.
-    pub(crate) fn dot_of_pane(&self, pane: &str) -> Option<Dot> {
-        self.agents
-            .iter()
-            .find(|a| a.place.as_ref().is_some_and(|p| p.pane == pane))
-            .map(|a| a.dot)
-    }
-
     /// Whether the agent on `pane` finished and has not been looked at.
     pub(crate) fn unseen_pane(&self, pane: &str) -> bool {
         self.agents
@@ -380,6 +545,8 @@ pub(super) fn parse_activity(state: &Value) -> Activity {
         .flatten()
         .map(|x| BgItem {
             label: plain(x["label"].as_str().unwrap_or(""), 160),
+            program: plain(x["program"].as_str().unwrap_or(""), 48),
+            foreground: x["foreground"].as_bool().unwrap_or(false),
             owner: opt(&x["agent"], 48),
             secs: x["secs"].as_u64().unwrap_or(0),
             place: place(x),
@@ -393,216 +560,6 @@ pub(super) fn parse_activity(state: &Value) -> Activity {
         active_workspace: opt(&a["active"]["workspace"], 64).unwrap_or_default(),
         active_tab: opt(&a["active"]["tab"], 64).unwrap_or_default(),
     }
-}
-
-/// A line of the activity block.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum ActLine {
-    /// `agents` picks the section; `alert` counts agents that need the person.
-    Header {
-        agents: bool,
-        count: usize,
-        open: bool,
-        alert: usize,
-    },
-    Agent {
-        name: String,
-        message: Option<String>,
-        dot: Dot,
-        depth: u8,
-        place: Option<Place>,
-    },
-    /// A subagent; a click goes to the agent that runs it.
-    Sub { kind: String, place: Option<Place> },
-    Bg {
-        label: String,
-        owner: Option<String>,
-        secs: u64,
-        place: Option<Place>,
-    },
-    /// The tail of a section that has more items than fit: `rest` are below the window, `page`
-    /// is how far a click scrolls.
-    More {
-        agents: bool,
-        rest: usize,
-        page: usize,
-    },
-}
-
-/// What a click on a line does.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum ActClick {
-    /// Open or close a section (true = Agents).
-    Toggle(bool),
-    Goto(Place),
-    /// Scroll a section's window by a page (`wrap`: back to its top).
-    Scroll {
-        agents: bool,
-        page: usize,
-        wrap: bool,
-    },
-}
-
-impl ActLine {
-    pub(crate) fn click(&self) -> Option<ActClick> {
-        match self {
-            ActLine::Header { agents, .. } => Some(ActClick::Toggle(*agents)),
-            ActLine::Agent { place, .. }
-            | ActLine::Sub { place, .. }
-            | ActLine::Bg { place, .. } => place.clone().map(ActClick::Goto),
-            ActLine::More { agents, rest, page } => Some(ActClick::Scroll {
-                agents: *agents,
-                page: *page,
-                wrap: *rest == 0,
-            }),
-        }
-    }
-}
-
-/// All the lines of a section's items (headers excluded), agents nested under their parent and
-/// subagents under their agent.
-fn agent_items(act: &Activity) -> Vec<ActLine> {
-    let mut out = vec![];
-    let mut order: Vec<(&AgentNode, u8)> = vec![];
-    let known = |n: &str| act.agents.iter().any(|g| g.name == n);
-    let mut stack: Vec<(&AgentNode, u8)> = act
-        .agents
-        .iter()
-        .filter(|g| g.parent.as_deref().is_none_or(|p| !known(p)))
-        .rev()
-        .map(|g| (g, 0))
-        .collect();
-    while let Some((g, d)) = stack.pop() {
-        if order.iter().any(|(o, _)| o.name == g.name) {
-            continue;
-        }
-        order.push((g, d));
-        for c in act
-            .agents
-            .iter()
-            .filter(|c| c.parent.as_deref() == Some(g.name.as_str()))
-            .rev()
-        {
-            stack.push((c, (d + 1).min(3)));
-        }
-    }
-    for (g, d) in order {
-        out.push(ActLine::Agent {
-            name: g.title.clone(),
-            message: g.message.clone(),
-            dot: g.dot,
-            depth: d,
-            place: g.place.clone(),
-        });
-        out.extend(g.subagents.iter().map(|s| ActLine::Sub {
-            kind: s.clone(),
-            place: g.place.clone(),
-        }));
-    }
-    out
-}
-
-/// One section cut to `budget` lines: its items from `first`, then a "+N more" line when the
-/// rest does not fit. Returns the lines and the largest useful `first`.
-fn section_window(
-    mut items: Vec<ActLine>,
-    agents: bool,
-    budget: usize,
-    first: usize,
-) -> (Vec<ActLine>, usize) {
-    if items.len() <= budget {
-        return (items, 0);
-    }
-    if budget == 0 {
-        return (vec![], 0);
-    }
-    if budget == 1 {
-        let max = items.len() - 1;
-        return (vec![items.swap_remove(first.min(max))], max);
-    }
-    let page = budget - 1;
-    let max = items.len() - page;
-    let start = first.min(max);
-    let mut shown: Vec<ActLine> = items.drain(start..start + page).collect();
-    shown.push(ActLine::More {
-        agents,
-        rest: max - start,
-        page: page.max(1),
-    });
-    (shown, max)
-}
-
-/// Agents then background work in `fit` lines. When everything fits, all of it; otherwise both
-/// headers stay and each section shows a window of its items (from `first[section]`) ending in a
-/// "+N more" line that scrolls it. Also returns the largest `first` of each section.
-pub(super) fn activity_window(
-    act: &Activity,
-    agents_open: bool,
-    bg_open: bool,
-    fit: usize,
-    first: [usize; 2],
-) -> (Vec<ActLine>, [usize; 2]) {
-    let head_a = ActLine::Header {
-        agents: true,
-        count: act.agents.len(),
-        open: agents_open,
-        alert: act.blocked,
-    };
-    let head_b = ActLine::Header {
-        agents: false,
-        count: act.background.len(),
-        open: bg_open,
-        alert: 0,
-    };
-    let items_a = if agents_open {
-        agent_items(act)
-    } else {
-        vec![]
-    };
-    let items_b: Vec<ActLine> = if bg_open {
-        act.background
-            .iter()
-            .map(|b| ActLine::Bg {
-                label: b.label.clone(),
-                owner: b.owner.clone(),
-                secs: b.secs,
-                place: b.place.clone(),
-            })
-            .collect()
-    } else {
-        vec![]
-    };
-    let (na, nb) = (items_a.len(), items_b.len());
-    if 2 + na + nb <= fit {
-        let mut out = vec![head_a];
-        out.extend(items_a);
-        out.push(head_b);
-        out.extend(items_b);
-        return (out, [0, 0]);
-    }
-    if fit < 2 {
-        return (vec![head_a, head_b].into_iter().take(fit).collect(), [0, 0]);
-    }
-    let avail = fit - 2;
-    let a = na.min(avail.saturating_sub(nb.min(avail / 2)));
-    let b = nb.min(avail - a);
-    let (lines_a, max_a) = section_window(items_a, true, a, first[0]);
-    let (lines_b, max_b) = section_window(items_b, false, b, first[1]);
-    let mut out = vec![head_a];
-    out.extend(lines_a);
-    out.push(head_b);
-    out.extend(lines_b);
-    (out, [max_a, max_b])
-}
-
-/// The section (0 agents, 1 background) the line at `index` belongs to.
-pub(super) fn section_of(lines: &[ActLine], index: usize) -> usize {
-    let headers = lines
-        .iter()
-        .take(index + 1)
-        .filter(|l| matches!(l, ActLine::Header { .. }))
-        .count();
-    usize::from(headers > 1)
 }
 
 pub(super) fn evidence_text(source: &str) -> &'static str {
@@ -660,7 +617,6 @@ pub(super) fn parse_changes(repo: &str, value: &Value) -> Changes {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DiffKind {
-    Meta,
     Add,
     Del,
     Hunk,
@@ -689,7 +645,8 @@ pub(super) fn diff_lines(diff: &str, file: &str) -> Vec<(DiffKind, String)> {
             in_hunk = true;
             DiffKind::Hunk
         } else if !in_hunk {
-            DiffKind::Meta
+            // The `diff --git`, `index`, `---` and `+++` lines say nothing the header does not.
+            continue;
         } else if line.starts_with('+') {
             DiffKind::Add
         } else if line.starts_with('-') {
@@ -792,25 +749,91 @@ pub(super) fn keep_visible(first: usize, selected: usize, visible: usize, len: u
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SidebarMenuAction {
     RenameWorkspace,
-    ChangeWorkspaceColor,
+    /// One orb of the colour row: the nth swatch of [`swatch_color`].
+    Color(u8),
+    /// The hex entry, for a colour the orbs do not offer.
+    CustomColor,
     CloseWorkspace,
     CopyWorkspaceId,
     RevealDirectory,
     RenameTab,
     RenamePane,
+    MoveTabsToTitleBar,
+    MoveTabsToSidebar,
+    NewTab,
+    CollapseToRail,
+    ExpandSidebar,
+}
+
+/// How many orbs the workspace menu's colour row has.
+pub(super) const SWATCHES: u8 = 6;
+
+/// The nth workspace swatch: the four default workspace colours, then two more.
+pub(super) fn swatch_color(index: u8, colors: ChromeColors) -> UiColor {
+    match index {
+        0..=3 => colors.workspace_color(usize::from(index)),
+        4 => [217, 139, 31, 255],
+        _ => [47, 158, 87, 255],
+    }
+}
+
+/// `#rrggbb`, how a workspace colour is stored.
+pub(super) fn color_hex(color: UiColor) -> String {
+    format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2])
 }
 
 impl SidebarMenuAction {
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::RenameWorkspace => "Rename Workspace…",
-            Self::ChangeWorkspaceColor => "Change Color…",
+            Self::Color(0) => "Color Blue",
+            Self::Color(1) => "Color Teal",
+            Self::Color(2) => "Color Red",
+            Self::Color(3) => "Color Purple",
+            Self::Color(4) => "Color Amber",
+            Self::Color(_) => "Color Green",
+            Self::CustomColor => "Custom Color…",
             Self::CloseWorkspace => "Close Workspace…",
             Self::CopyWorkspaceId => "Copy Workspace ID",
             Self::RevealDirectory if cfg!(target_os = "macos") => "Show in Finder",
             Self::RevealDirectory => "Show in File Manager",
             Self::RenameTab => "Rename Tab…",
             Self::RenamePane => "Rename Pane…",
+            Self::MoveTabsToTitleBar => "Move Tabs to Title Bar",
+            Self::MoveTabsToSidebar => "Move Tabs to Sidebar",
+            Self::NewTab => "New Tab",
+            Self::CollapseToRail => "Collapse to Rail",
+            Self::ExpandSidebar => "Expand Sidebar",
+        }
+    }
+
+    /// Items of one group sit together; a rule separates groups.
+    pub(super) fn group(self) -> u8 {
+        match self {
+            Self::RenameWorkspace | Self::RevealDirectory | Self::CopyWorkspaceId => 0,
+            Self::Color(_) | Self::CustomColor => 1,
+            Self::CloseWorkspace => 2,
+            Self::RenameTab | Self::RenamePane | Self::NewTab => 0,
+            Self::MoveTabsToTitleBar
+            | Self::MoveTabsToSidebar
+            | Self::CollapseToRail
+            | Self::ExpandSidebar => 1,
+        }
+    }
+
+    pub(super) fn destructive(self) -> bool {
+        self == Self::CloseWorkspace
+    }
+
+    /// The default chord shown beside the item, as Core writes it.
+    pub(super) fn chord(self) -> Option<&'static str> {
+        let mac = cfg!(target_os = "macos");
+        match self {
+            Self::NewTab => Some(if mac { "cmd+t" } else { "ctrl+shift+t" }),
+            Self::CollapseToRail | Self::ExpandSidebar => {
+                Some(if mac { "cmd+\\" } else { "ctrl+shift+\\" })
+            }
+            _ => None,
         }
     }
 }
@@ -819,148 +842,98 @@ pub(super) struct SidebarMenu {
     pub target: super::accessibility::NavigationTarget,
     pub anchor: Point,
     pub actions: Vec<SidebarMenuAction>,
+    /// The workspace the menu is about: its colour and name, for the caption.
+    pub caption: Option<(UiColor, String)>,
+    /// Which swatch is the workspace's colour now (it gets the ring).
+    pub current_color: Option<u8>,
 }
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct MenuLayout {
+    pub frame: Rect,
+    pub caption: Option<Rect>,
+    /// The "Change Color" caption above the swatch row.
+    pub color_caption: Option<Rect>,
+    /// One rect per action. The orbs of the colour row are small and share one row.
+    pub items: Vec<Rect>,
+    /// The tops of the rules (each [`kit::RULE_HEIGHT`] tall).
+    pub rules: Vec<f32>,
+}
+
+const MENU_WIDTH: f32 = 236.0;
+const ORB: f32 = 22.0;
+const ORB_PITCH: f32 = 31.0;
 
 pub(super) fn workspace_menu_layout(
     anchor: Point,
     width: f32,
     height: f32,
-    actions: &[SidebarMenuAction],
-) -> (Rect, Vec<Rect>) {
-    let w = 210.0_f32.min(width);
-    let mut top = 5.0_f32;
-    let offsets: Vec<_> = actions
-        .iter()
-        .map(|action| {
-            if matches!(
-                action,
-                SidebarMenuAction::CloseWorkspace | SidebarMenuAction::CopyWorkspaceId
-            ) {
-                top += 8.0;
+    menu: &SidebarMenu,
+) -> MenuLayout {
+    use crate::app::kit;
+    let pad = kit::SURFACE_PADDING;
+    let w = MENU_WIDTH.min(width);
+    let mut top = pad;
+    let caption_top = top;
+    if menu.caption.is_some() {
+        top += kit::CAPTION_HEIGHT;
+    }
+    let mut rules = Vec::new();
+    let mut offsets: Vec<f32> = Vec::new();
+    let mut previous: Option<SidebarMenuAction> = None;
+    let mut row_top = top;
+    let mut color_caption_top = None;
+    for &action in &menu.actions {
+        let same_row = matches!(
+            (previous, action),
+            (
+                Some(SidebarMenuAction::Color(_)),
+                SidebarMenuAction::Color(_)
+            )
+        );
+        if !same_row {
+            if previous.is_some_and(|p| p.group() != action.group()) {
+                rules.push(top);
+                top += kit::RULE_HEIGHT;
             }
-            let y = top;
-            top += 30.0;
-            y
-        })
-        .collect();
-    let h = (top + 5.0).min(height);
-    let scale = h / (top + 5.0);
+            if action == SidebarMenuAction::Color(0) {
+                color_caption_top = Some(top);
+                top += kit::CAPTION_HEIGHT;
+            }
+            row_top = top;
+            top += kit::ROW_MENU;
+        }
+        offsets.push(row_top);
+        previous = Some(action);
+    }
+    let h = (top + pad).min(height);
     let x = anchor[0].clamp(0.0, (width - w).max(0.0));
     let y = anchor[1].clamp(0.0, (height - h).max(0.0));
-    (
-        [x, y, w, h],
-        offsets
-            .into_iter()
-            .map(|offset| [x + 5.0, y + offset * scale, w - 10.0, 30.0 * scale])
-            .collect(),
-    )
-}
-
-/// Rectangle of line `i` of the activity block.
-pub(super) fn act_line_rect(layout: &SidebarLayout, i: usize) -> Rect {
-    let [x, y, w, _] = layout.activity;
-    [x, y + i as f32 * ACT_LINE, w, ACT_LINE - 2.0]
-}
-
-/// The lines of the block that are really on screen with their rectangles: what is drawn and
-/// what can be hit are the same set (a block without height has none).
-pub(super) fn visible_act_lines(
-    layout: &SidebarLayout,
-    count: usize,
-) -> impl Iterator<Item = (usize, Rect)> + '_ {
-    let bottom = layout.activity[1] + layout.activity[3] + 0.5;
-    (0..count)
-        .map(|i| (i, act_line_rect(layout, i)))
-        .filter(move |(_, r)| r[1] + r[3] <= bottom)
-}
-
-/// The line under `point` and what clicking it does.
-pub(super) fn activity_hit(
-    layout: &SidebarLayout,
-    lines: &[ActLine],
-    point: Point,
-) -> Option<ActClick> {
-    visible_act_lines(layout, lines.len())
-        .find(|(_, r)| contains(*r, point))
-        .and_then(|(i, _)| lines[i].click())
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct RightLayout {
-    pub tabs: [(Rect, RightMode); 2],
-    pub close: Rect,
-    pub title: Rect,
-    /// Where the rows of the list go (changed files, or directory entries).
-    pub list: Rect,
-    /// Where the diff of the selected file goes (empty in the files view).
-    pub body: Rect,
-}
-
-impl RightLayout {
-    pub(crate) fn list_rows(&self) -> usize {
-        (self.list[3] / LIST_ROW).floor().max(0.0) as usize
+    let items = menu
+        .actions
+        .iter()
+        .zip(&offsets)
+        .map(|(action, &offset)| match action {
+            SidebarMenuAction::Color(n) => [
+                x + pad + 12.0 + f32::from(*n) * ORB_PITCH,
+                y + offset + (kit::ROW_MENU - ORB) * 0.5,
+                ORB,
+                ORB,
+            ],
+            _ => [x + pad, y + offset, w - 2.0 * pad, kit::ROW_MENU],
+        })
+        .collect();
+    MenuLayout {
+        frame: [x, y, w, h],
+        caption: menu
+            .caption
+            .as_ref()
+            .map(|_| [x + pad, y + caption_top, w - 2.0 * pad, kit::CAPTION_HEIGHT]),
+        color_caption: color_caption_top
+            .map(|top| [x + pad, y + top, w - 2.0 * pad, kit::CAPTION_HEIGHT]),
+        items,
+        rules: rules.into_iter().map(|r| y + r).collect(),
     }
-
-    pub(crate) fn diff_rows(&self) -> usize {
-        ((self.body[3] - 24.0) / DIFF_LINE).floor().max(0.0) as usize
-    }
-}
-
-pub(super) fn right_layout(rect: Rect, mode: RightMode, wanted: usize) -> RightLayout {
-    let [x, y, w, h] = rect;
-    let pad = 8.0;
-    let inner = (w - 2.0 * pad).max(0.0);
-    let tab_w = 74.0_f32.min(inner * 0.4);
-    let tabs = [
-        ([x + pad, y + 8.0, tab_w, 26.0], RightMode::Changes),
-        (
-            [x + pad + tab_w + 4.0, y + 8.0, tab_w, 26.0],
-            RightMode::Files,
-        ),
-    ];
-    let close = [x + w - pad - 24.0, y + 8.0, 24.0, 26.0];
-    let title = [x + pad, y + 40.0, inner, 20.0];
-    let area_top = y + 64.0;
-    let area_h = (h - 64.0 - 8.0).max(0.0);
-    let (list_h, body_h) = match mode {
-        RightMode::Files => (area_h, 0.0),
-        RightMode::Changes => {
-            let most = ((area_h * 0.38) / LIST_ROW).floor().max(2.0);
-            let rows = (wanted as f32).clamp(2.0, most);
-            let list = (rows * LIST_ROW).min(area_h);
-            (list, (area_h - list - 6.0).max(0.0))
-        }
-    };
-    RightLayout {
-        tabs,
-        close,
-        title,
-        list: [x + pad, area_top, inner, list_h],
-        body: [x + pad, area_top + list_h + 6.0, inner, body_h],
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum RightHit {
-    Tab(RightMode),
-    Close,
-    /// Row `n` of the visible list (not yet offset by scrolling).
-    Row(usize),
-    Body,
-}
-
-pub(super) fn right_hit(layout: &RightLayout, point: Point) -> Option<RightHit> {
-    if let Some((_, mode)) = layout.tabs.iter().find(|(r, _)| contains(*r, point)) {
-        return Some(RightHit::Tab(*mode));
-    }
-    if contains(layout.close, point) {
-        return Some(RightHit::Close);
-    }
-    if contains(layout.list, point) {
-        let row = ((point[1] - layout.list[1]) / LIST_ROW) as usize;
-        return Some(RightHit::Row(row));
-    }
-    contains(layout.body, point).then_some(RightHit::Body)
 }
 
 // ------------------------------------------------------------------ state
@@ -998,22 +971,50 @@ impl FilesView {
 
 pub(super) struct PanelsState {
     pub sidebar_on: bool,
+    /// `ui.sidebar` is `collapsed`: the narrow rail of tab tiles.
+    pub rail: bool,
+    /// The window is too narrow for the full sidebar, so the rail is shown (the setting is kept).
+    pub rail_fit: std::cell::Cell<bool>,
+    /// Where the title-bar tab capsules and the sidebar's rows were drawn in the scene last
+    /// frame (`start..end`), so a workspace switch can slide them.
+    pub slide_spans: [std::cell::Cell<(usize, usize)>; 2],
+    /// The right panel was the last panel the person asked for; it wins a squeeze.
+    pub right_first: bool,
+    /// `ui.tabs` is `titlebar`.
+    pub tabs_titlebar: bool,
+    /// The agents and processes section is folded to its header.
+    pub agents_collapsed: bool,
+    /// The open section's height; the person drags it with the divider.
+    pub agents_height: f32,
+    /// The first entry of the section that is scrolled into view.
+    pub agents_first: usize,
+    /// A divider drag: where the pointer pressed and the section's height then.
+    pub agents_drag: Option<(f32, f32)>,
     pub tree_depth: TreeDepth,
     pub sidebar_width: f32,
     pub sidebar_metrics: SidebarMetrics,
     pub tab_disclosure: std::collections::HashMap<String, bool>,
     pub workspace_menu: Option<SidebarMenu>,
     pub pref: RightPref,
+    /// The right panel's wanted width in points (`ui.right_panel_width`).
+    pub right_width: f32,
     pub mode: RightMode,
     pub rows: Vec<PaneRow>,
     pane_indices: std::collections::HashMap<String, usize>,
     tab_statuses: std::collections::HashMap<String, Status>,
+    /// The tile token of each tab's focused pane, for the tab tiles.
+    tab_processes: std::collections::HashMap<String, String>,
+    /// The program each tab's focused pane runs, for subtitles and search.
+    tab_programs: std::collections::HashMap<String, String>,
+    /// Workspace names by id, for naming where an agent runs.
+    pub workspace_names: std::collections::HashMap<String, String>,
     pub navigator: Vec<NavigatorRow>,
     pub activity: Activity,
-    pub agents_open: bool,
-    pub bg_open: bool,
-    /// First shown item of the Agents and of the Background section.
-    pub act_first: [usize; 2],
+    /// The agents of `agent.list` as Activity rows (the right panel's Activity segment).
+    pub act_agents: Vec<ActRow>,
+    /// First item of the Activity list shown, and the selected row (agents, then background).
+    pub act_first: usize,
+    pub act_sel: usize,
     /// Live state of the agent on each pane (the activity list lags behind it).
     pub live: std::collections::HashMap<String, String>,
     /// Why the live agent on a pane waits, when Core said.
@@ -1028,6 +1029,9 @@ pub(super) struct PanelsState {
     pub diff_first: usize,
     pub files: FilesView,
     pub focus: Option<PanelFocus>,
+    /// The keyboard has moved the selection since the panel took focus: only then is a focus
+    /// ring drawn on the selected row (a click or a shortcut that opens a panel shows none).
+    pub keyboard_focus: bool,
     /// A changes request is on its way for this repository.
     pub loading: Option<String>,
     pub refreshed: Option<std::time::Instant>,
@@ -1046,21 +1050,34 @@ impl PanelsState {
     pub(crate) fn new() -> Self {
         Self {
             sidebar_on: true,
+            rail: false,
+            rail_fit: std::cell::Cell::new(false),
+            slide_spans: Default::default(),
+            right_first: false,
+            tabs_titlebar: false,
+            agents_collapsed: false,
+            agents_height: AGENTS_DEFAULT,
+            agents_first: 0,
+            agents_drag: None,
             tree_depth: TreeDepth::Panes,
-            sidebar_width: 199.0,
+            sidebar_width: 255.0,
             sidebar_metrics: SidebarMetrics::default(),
             tab_disclosure: Default::default(),
             workspace_menu: None,
-            pref: RightPref::Auto,
+            pref: RightPref::Hidden,
+            right_width: 310.0,
             mode: RightMode::Changes,
             rows: Vec::new(),
             pane_indices: Default::default(),
             tab_statuses: Default::default(),
+            tab_processes: Default::default(),
+            tab_programs: Default::default(),
+            workspace_names: Default::default(),
             navigator: Vec::new(),
             activity: Activity::default(),
-            agents_open: true,
-            bg_open: true,
-            act_first: [0, 0],
+            act_agents: Vec::new(),
+            act_first: 0,
+            act_sel: 0,
             live: Default::default(),
             live_wait: Default::default(),
             seen_pane: None,
@@ -1072,6 +1089,7 @@ impl PanelsState {
             diff_first: 0,
             files: FilesView::default(),
             focus: None,
+            keyboard_focus: false,
             loading: None,
             refreshed: None,
             refreshing: false,
@@ -1084,18 +1102,6 @@ impl PanelsState {
         }
     }
 
-    /// The dot of the agent on `pane`: its live state with the unseen flag of the activity list.
-    pub(crate) fn dot_for(&self, pane: &str) -> Option<Dot> {
-        match self.live.get(pane) {
-            Some(state) => Some(Dot::with_wait(
-                state,
-                self.activity.unseen_pane(pane),
-                self.live_wait.get(pane),
-            )),
-            None => self.activity.dot_of_pane(pane),
-        }
-    }
-
     pub(super) fn navigator_len(&self) -> usize {
         self.navigator.len()
     }
@@ -1103,8 +1109,20 @@ impl PanelsState {
     pub(super) fn replace_pane_rows(&mut self, rows: Vec<PaneRow>) {
         self.pane_indices.clear();
         self.tab_statuses.clear();
+        self.tab_processes.clear();
+        self.tab_programs.clear();
         for (index, row) in rows.iter().enumerate() {
             self.pane_indices.insert(row.pane.clone(), index);
+            if let Some(tile) = row.tile.as_ref().or(row.process.as_ref())
+                && (row.focused || !self.tab_processes.contains_key(&row.tab))
+            {
+                self.tab_processes.insert(row.tab.clone(), tile.clone());
+            }
+            if let Some(process) = row.process.as_ref()
+                && (row.focused || !self.tab_programs.contains_key(&row.tab))
+            {
+                self.tab_programs.insert(row.tab.clone(), process.clone());
+            }
             if let Some(status) = row.agent_status() {
                 let current = self.tab_statuses.entry(row.tab.clone()).or_insert(status);
                 if current.priority() <= status.priority() {
@@ -1121,15 +1139,39 @@ impl PanelsState {
             .and_then(|&index| self.rows.get(index))
     }
 
+    /// The tile token of a pane, as its sidebar row resolves it: the retiled token, else the
+    /// foreground program. An agent in the inbox or a toast shows the same glyph and hue.
+    pub(super) fn pane_tile(&self, pane: &str) -> Option<&str> {
+        let row = self.pane_metadata(pane)?;
+        row.tile.as_deref().or(row.process.as_deref())
+    }
+
+    /// The name of workspace `id`, when it is known and not empty.
+    pub(super) fn workspace_name(&self, id: &str) -> Option<&str> {
+        self.workspace_names
+            .get(id)
+            .map(String::as_str)
+            .filter(|name| !name.is_empty())
+    }
+
     pub(super) fn tab_status(&self, tab: &str) -> Option<Status> {
         self.tab_statuses.get(tab).copied()
+    }
+
+    pub(super) fn tab_tile(&self, tab: &str) -> Option<&str> {
+        self.tab_processes.get(tab).map(String::as_str)
+    }
+
+    /// The program the tab's focused pane is running, as Core names it (not the resolved tile).
+    pub(super) fn tab_process(&self, tab: &str) -> Option<&str> {
+        self.tab_programs.get(tab).map(String::as_str)
     }
 
     pub(super) fn navigator_focus(&self) -> usize {
         self.navigator
             .iter()
             .rposition(|row| match row {
-                NavigatorRow::Workspace(workspace) => workspace.active,
+                NavigatorRow::Workspace(_) => false,
                 NavigatorRow::Tab(tab) => tab.active,
                 NavigatorRow::Pane(pane) => pane.focused,
             })
@@ -1137,7 +1179,7 @@ impl PanelsState {
     }
 
     pub(super) fn pane_directory_at(&self, rect: Rect, pointer: Point) -> Option<(Rect, &str)> {
-        let layout = self.activity_view(rect).0;
+        let layout = self.sidebar_view(rect);
         let &(row, index) = layout
             .rows
             .iter()
@@ -1148,93 +1190,71 @@ impl PanelsState {
         }
     }
 
-    pub(super) fn workspace_detail(&self, workspace: &WorkspaceRow) -> Option<String> {
-        let pane = workspace
-            .focused_pane
-            .as_deref()
-            .and_then(|id| self.pane_metadata(id));
-        let directory = pane
-            .and_then(|row| row.cwd.as_deref())
-            .or(workspace.directory.as_deref())?;
-        let directory = if super::tabstrip::is_home_path(directory) {
-            "Home".into()
-        } else {
-            shorten_path(&super::display_cwd(directory), 48)
-        };
-        Some(match pane.and_then(|row| row.branch.as_deref()) {
-            Some(branch) => format!("{directory} · {branch}"),
-            None => directory,
-        })
+    /// Scrolls the tab list, if it must, so row `selected` shows. A pane row that has to scroll
+    /// into view from above brings its tab row with it when both fit, so the tab's panes are
+    /// never shown without their tab.
+    pub(super) fn keep_sidebar_visible(&mut self, selected: usize, visible: usize) {
+        let len = self.navigator_len();
+        let mut first = keep_visible(self.sidebar_first, selected, visible, len);
+        if first > 0
+            && selected >= first
+            && let Some(owner) = self.owning_row(selected)
+            && owner < first
+            && selected < owner + visible
+        {
+            first = owner;
+        }
+        self.sidebar_first = first;
     }
 
-    /// The workspace row that owns navigator row `index`, when that row is not itself one.
-    fn owning_workspace(&self, index: usize) -> Option<usize> {
+    /// The row that navigator row `index` is nested under: a pane's tab, or a tab's workspace
+    /// header when the list has them.
+    pub(super) fn owning_row(&self, index: usize) -> Option<usize> {
+        let parent = |row: &NavigatorRow| match self.navigator.get(index) {
+            Some(NavigatorRow::Pane(_)) => matches!(row, NavigatorRow::Tab(_)),
+            Some(NavigatorRow::Tab(_)) => matches!(row, NavigatorRow::Workspace(_)),
+            _ => false,
+        };
         if matches!(self.navigator.get(index)?, NavigatorRow::Workspace(_)) {
             return None;
         }
-        self.navigator[..index]
-            .iter()
-            .rposition(|row| matches!(row, NavigatorRow::Workspace(_)))
+        self.navigator[..index].iter().rposition(parent)
     }
 
-    /// The sidebar layout and the activity lines that fit in it.
-    pub(crate) fn activity_view(&self, rect: Rect) -> (SidebarLayout, Vec<ActLine>) {
-        let (layout, lines, _) = self.activity_view_full(rect);
-        (layout, lines)
+    /// Whether navigator row `index` is a workspace group header.
+    pub(super) fn is_group(&self, index: usize) -> bool {
+        matches!(self.navigator.get(index), Some(NavigatorRow::Workspace(_)))
     }
 
-    /// As `activity_view`, with the largest scroll offset of each section.
-    pub(crate) fn activity_view_full(
-        &self,
-        rect: Rect,
-    ) -> (SidebarLayout, Vec<ActLine>, [usize; 2]) {
-        let [x, y, width, height] = rect;
-        let height = if self.tree_depth == TreeDepth::Workspaces {
-            (height - SIDEBAR_FOOTER).max(0.0)
-        } else {
-            height
-        };
-        let (agents, bg) = (self.agents_open, self.bg_open);
-        let hide_background = self.activity.background.is_empty();
-        let show_activity = !self.activity.agents.is_empty() || !hide_background;
+    /// The sidebar's layout: the tab list on top and the agents and processes section pinned
+    /// under it. With the tabs in the title bar the section is the whole sidebar.
+    pub(crate) fn sidebar_view(&self, rect: Rect) -> SidebarLayout {
         let metrics = SidebarMetrics {
-            overview: self.tree_depth == TreeDepth::Workspaces,
+            rail: self.rail_shown(),
             ..self.sidebar_metrics
         };
-        let layout = sidebar_layout_with(
-            [x, y, width, height],
-            self.navigator_len(),
+        // The host chip is the footer: the rest of the sidebar is the tab list and the section.
+        let (rect, host) = sidebar_layout::split_footer(rect, self.rail_shown());
+        let (tabs, section) = self.agents_split(rect);
+        let titlebar = self.tabs_titlebar;
+        let mut layout = sidebar_layout_shaped(
+            tabs,
+            if titlebar { 0 } else { self.navigator_len() },
             self.sidebar_first,
-            show_activity,
             metrics,
-            &|index| self.owning_workspace(index),
+            &sidebar_layout::RowShape {
+                owner: &|index| self.owning_row(index),
+                group: &|index| self.is_group(index),
+            },
         );
-        let fit = (layout.activity[3] / ACT_LINE).floor() as usize;
-        if fit == 0 {
-            return (layout, Vec::new(), [0, 0]);
+        if titlebar {
+            // No tab list: no "+" and no heading.
+            layout.add = [0.0; 4];
+            layout.header = [0.0; 4];
         }
-        let (mut lines, max) = activity_window(
-            &self.activity,
-            agents,
-            bg,
-            fit + usize::from(hide_background),
-            self.act_first,
-        );
-        if hide_background {
-            lines.retain(|line| !matches!(line, ActLine::Header { agents: false, .. }));
-        }
-        for line in &mut lines {
-            if let ActLine::Agent {
-                dot,
-                place: Some(p),
-                ..
-            } = line
-                && let Some(live) = self.dot_for(&p.pane)
-            {
-                *dot = live;
-            }
-        }
-        (layout.pinned(lines.len()), lines, max)
+        layout.agents = self.agents_layout(section);
+        layout.host = host;
+        layout
     }
 
     pub(crate) fn focused_row(&self) -> Option<&PaneRow> {
@@ -1250,7 +1270,13 @@ impl PanelsState {
         match self.mode {
             RightMode::Changes => self.changes.files.len(),
             RightMode::Files => self.files.row_count(),
+            RightMode::Activity => self.act_agents.len() + self.activity.background.len(),
         }
+    }
+
+    /// The rail is what is drawn: by setting, or because the window is too narrow.
+    pub(crate) fn rail_shown(&self) -> bool {
+        self.rail || self.rail_fit.get()
     }
 
     pub(crate) fn right_shown(&self) -> bool {
@@ -1259,18 +1285,8 @@ impl PanelsState {
     }
 }
 
-/// How long something has been running: "42s", "5m", "2h".
-fn run_text(secs: u64) -> String {
-    match secs {
-        0..=59 => format!("{secs}s"),
-        60..=3599 => format!("{}m", secs / 60),
-        _ => format!("{}h", secs / 3600),
-    }
-}
-
 // ------------------------------------------------------------ accessibility
 
-const A11Y_ACTIVITY: u64 = 0x7000_4000;
 const A11Y_RIGHT: u64 = 0x7000_8000;
 
 /// The one rule for "needs you": agents waiting, requests nobody answered, errors not cleared.
@@ -1298,55 +1314,6 @@ fn status_word(status: char) -> &'static str {
     }
 }
 
-/// How long, said in words for a screen reader.
-fn spoken_duration(secs: u64) -> String {
-    let (n, unit) = match secs {
-        0..=59 => (secs, "second"),
-        60..=3599 => (secs / 60, "minute"),
-        _ => (secs / 3600, "hour"),
-    };
-    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
-}
-
-/// Every activity row (not only the ones that fit on screen) with its spoken name and where a
-/// click on it goes.
-pub(super) fn accessible_activity(act: &Activity) -> Vec<(String, Option<Place>)> {
-    let mut out = vec![];
-    for g in &act.agents {
-        out.push((
-            match &g.message {
-                Some(message) => format!("Agents: {}, {}, {message}", g.title, g.dot.word()),
-                None => format!("Agents: {}, {}", g.title, g.dot.word()),
-            },
-            g.place.clone(),
-        ));
-        for kind in &g.subagents {
-            out.push((
-                format!("Agents: {}, subagent {kind}", g.title),
-                g.place.clone(),
-            ));
-        }
-    }
-    for b in &act.background {
-        out.push((
-            format!(
-                "Background: {}, running {}",
-                b.label,
-                spoken_duration(b.secs)
-            ),
-            b.place.clone(),
-        ));
-    }
-    out
-}
-
-/// The activity row a node id names, if it is one.
-pub(super) fn activity_row_of(id: u64) -> Option<usize> {
-    id.checked_sub(A11Y_ACTIVITY + 1)
-        .filter(|n| *n < 0x3fff)
-        .map(|n| n as usize)
-}
-
 /// The actions that take the person to `place`, in order: its workspace (when not the active
 /// one), its tab (when not the shown one), then the pane itself, made visible even when another
 /// pane is zoomed over it.
@@ -1366,27 +1333,8 @@ pub(super) fn goto_actions(
     out
 }
 
-pub(super) fn accessible_panels(
-    state: &PanelsState,
-    left: bool,
-    right: bool,
-) -> Vec<AccessiblePanel> {
+pub(super) fn accessible_panels(state: &PanelsState, right: bool) -> Vec<AccessiblePanel> {
     let mut out = Vec::new();
-    if left {
-        let activity: Vec<_> = accessible_activity(&state.activity)
-            .into_iter()
-            .enumerate()
-            .take(0x3fff)
-            .map(|(i, (text, _))| (A11Y_ACTIVITY + 1 + i as u64, text, false))
-            .collect();
-        if !activity.is_empty() {
-            out.push(AccessiblePanel {
-                id: A11Y_ACTIVITY,
-                label: "Activity".into(),
-                rows: activity,
-            });
-        }
-    }
     if right {
         let (label, rows) = match state.mode {
             RightMode::Changes => (
@@ -1424,6 +1372,25 @@ pub(super) fn accessible_panels(
                 }));
                 ("Files", rows)
             }
+            RightMode::Activity => (
+                "Activity",
+                state
+                    .act_rows()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, row)| {
+                        let status = row
+                            .chip
+                            .as_ref()
+                            .map_or(String::new(), |c| format!(", {}", c.0));
+                        (
+                            A11Y_RIGHT + 1 + i as u64,
+                            format!("{}{status}, {}", row.name, row.sub),
+                            i == state.act_sel,
+                        )
+                    })
+                    .collect(),
+            ),
         };
         out.push(AccessiblePanel {
             id: A11Y_RIGHT,
