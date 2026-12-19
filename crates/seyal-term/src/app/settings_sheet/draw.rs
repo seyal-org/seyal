@@ -433,6 +433,14 @@ fn colors_of(value: &Value, slots: usize) -> Vec<String> {
     v
 }
 
+/// What a read-only setting shows: its recorded text, or that nothing is recorded yet.
+fn read_only_text(s: &Setting) -> String {
+    match s.value.as_str() {
+        Some("") | None => "Not recorded yet".to_owned(),
+        Some(text) => text.to_owned(),
+    }
+}
+
 /// Width of the controls of one member.
 fn control_width(s: &Setting, in_group: bool, fonts_label: &str) -> f32 {
     match s.ctl {
@@ -458,7 +466,10 @@ fn control_width(s: &Setting, in_group: bool, fonts_label: &str) -> f32 {
         Ctl::Swatch if s.key == "ui.workspace_colors" => 4.0 * 36.0,
         Ctl::Swatch if in_group => 28.0 + 8.0 + tw(&s.label, 13.0) + 14.0,
         Ctl::Swatch => 36.0 + 140.0,
-        Ctl::Text | Ctl::ReadOnly => 240.0,
+        // Wide enough for the value as it reads (the field pads it by 12 on each side), and at
+        // least 240; the row keeps it within its own width.
+        Ctl::Text => (tw(&s.display(&s.value), 13.0) + 24.0).max(240.0),
+        Ctl::ReadOnly => tw(&read_only_text(s), 13.0).max(240.0),
     }
 }
 
@@ -1407,11 +1418,7 @@ fn draw_control(
             );
         }
         Ctl::ReadOnly => {
-            let shown = match s.value.as_str() {
-                Some("") | None => "Not recorded yet".to_owned(),
-                Some(text) => text.to_owned(),
-            };
-            out.text_aligned(r, &shown, c.muted, 13.0, false, 2);
+            out.text_aligned(r, &read_only_text(s), c.muted, 13.0, false, 2);
         }
         Ctl::Text => {
             let editing = sheet
