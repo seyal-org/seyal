@@ -45,7 +45,11 @@ pub fn check_argv(argv: &[String]) -> Result<(), ErrorBody> {
     if argv.is_empty() {
         return Err(err("invalid_params", "argv is empty"));
     }
-    if argv.len() > MAX_ARGS || argv.iter().any(|a| a.len() > MAX_ARG_BYTES || a.contains('\0')) {
+    if argv.len() > MAX_ARGS
+        || argv
+            .iter()
+            .any(|a| a.len() > MAX_ARG_BYTES || a.contains('\0'))
+    {
         return Err(err(
             "invalid_params",
             "argv: at most 64 arguments of 4096 bytes, no NUL",
@@ -65,7 +69,10 @@ impl Loaded {
     /// The argv that resumes conversation `id` for `kind`, if the kind declares a resume form
     /// and the id is acceptable.
     pub fn resume_argv(&self, kind: &str, id: &str) -> Option<Vec<String>> {
-        let prefix = self.kind(kind).map(|k| &k.resume).filter(|r| !r.is_empty())?;
+        let prefix = self
+            .kind(kind)
+            .map(|k| &k.resume)
+            .filter(|r| !r.is_empty())?;
         resume_id_ok(id).then(|| prefix.iter().cloned().chain([id.to_string()]).collect())
     }
 
@@ -87,10 +94,7 @@ impl Loaded {
             }
             (Some(id), None) => Resolved {
                 argv: self.resume_argv(kind, id).ok_or_else(|| {
-                    err(
-                        "unsupported",
-                        "cannot resume this kind or id; start fresh",
-                    )
+                    err("unsupported", "cannot resume this kind or id; start fresh")
                 })?,
                 origin: Origin::Resume,
             },
@@ -101,7 +105,9 @@ impl Loaded {
             (None, None) => Resolved {
                 argv: self
                     .launch_command(kind)
-                    .ok_or_else(|| err("invalid_params", format!("unknown kind {kind}; give argv")))?
+                    .ok_or_else(|| {
+                        err("invalid_params", format!("unknown kind {kind}; give argv"))
+                    })?
                     .to_vec(),
                 origin: Origin::Kind,
             },
@@ -152,7 +158,10 @@ mod tests {
     #[test]
     fn built_in_resume_forms_match_the_recorded_ones() {
         let l = loaded();
-        assert_eq!(l.resume_argv("claude", "abc-123").unwrap(), s(&["claude", "--resume", "abc-123"]));
+        assert_eq!(
+            l.resume_argv("claude", "abc-123").unwrap(),
+            s(&["claude", "--resume", "abc-123"])
+        );
         assert_eq!(l.resume_argv("codex", "x").unwrap()[1], "resume");
         assert!(l.resume_argv("pi", "x").is_none());
         assert!(l.resume_argv("claude", "--evil").is_none());
@@ -162,7 +171,9 @@ mod tests {
     #[test]
     fn every_built_in_launch_command_is_its_own_name() {
         let l = loaded();
-        for k in ["claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot"] {
+        for k in [
+            "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot",
+        ] {
             assert_eq!(l.launch_command(k).unwrap(), s(&[k]).as_slice(), "{k}");
         }
         assert!(l.launch_command("generic").is_none());
@@ -178,18 +189,34 @@ mod tests {
         let r = l.resolve_launch("zeta", Some(&own), None).unwrap();
         assert_eq!((r.argv, r.origin), (own.clone(), Origin::Explicit));
         let r = l.resolve_launch("codex", None, Some("id1")).unwrap();
-        assert_eq!((r.argv, r.origin), (s(&["codex", "resume", "id1"]), Origin::Resume));
+        assert_eq!(
+            (r.argv, r.origin),
+            (s(&["codex", "resume", "id1"]), Origin::Resume)
+        );
     }
 
     #[test]
     fn nothing_is_guessed() {
         let l = loaded();
-        assert_eq!(l.resolve_launch("zeta", None, None).unwrap_err().code, "invalid_params");
-        assert_eq!(l.resolve_launch("pi", None, Some("x")).unwrap_err().code, "unsupported");
-        assert_eq!(l.resolve_launch("claude", None, Some("--evil")).unwrap_err().code, "unsupported");
+        assert_eq!(
+            l.resolve_launch("zeta", None, None).unwrap_err().code,
+            "invalid_params"
+        );
+        assert_eq!(
+            l.resolve_launch("pi", None, Some("x")).unwrap_err().code,
+            "unsupported"
+        );
+        assert_eq!(
+            l.resolve_launch("claude", None, Some("--evil"))
+                .unwrap_err()
+                .code,
+            "unsupported"
+        );
         let own = s(&["x"]);
         assert_eq!(
-            l.resolve_launch("claude", Some(&own), Some("id")).unwrap_err().code,
+            l.resolve_launch("claude", Some(&own), Some("id"))
+                .unwrap_err()
+                .code,
             "invalid_params"
         );
         let nul = s(&["a\0b"]);

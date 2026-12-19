@@ -450,7 +450,9 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 .iter()
                 .filter(|(_, k)| !k.command.is_empty())
                 .collect();
-            kinds.sort_by_key(|(n, k)| (if k.order == 0 { u32::MAX } else { k.order }, (*n).clone()));
+            kinds.sort_by_key(|(n, k)| {
+                (if k.order == 0 { u32::MAX } else { k.order }, (*n).clone())
+            });
             let items: Vec<Value> = kinds
                 .into_iter()
                 .map(|(k, km)| {

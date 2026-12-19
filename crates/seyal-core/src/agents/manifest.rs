@@ -326,10 +326,14 @@ impl Manifest {
                 s(x, "string")?;
             }
             if m.command.len() > MAX_ARGV || m.resume.len() > MAX_ARGV {
-                return Err(format!("{k}: command and resume take at most {MAX_ARGV} arguments"));
+                return Err(format!(
+                    "{k}: command and resume take at most {MAX_ARGV} arguments"
+                ));
             }
             if m.resume.iter().any(|a| a.contains("{}")) {
-                return Err(format!("{k}: resume is a prefix; the id is appended, no {{}}"));
+                return Err(format!(
+                    "{k}: resume is a prefix; the id is appended, no {{}}"
+                ));
             }
             for rule in &m.rules {
                 s(&rule.id, "rule id")?;

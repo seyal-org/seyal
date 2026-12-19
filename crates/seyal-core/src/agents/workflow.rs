@@ -700,10 +700,11 @@ impl Runtime {
             .ok_or("no attempt")?;
         let inner: Vec<String> = match argv {
             Some(v) => v,
-            None => self
-                .launch_for(&kind, None, None)
-                .map_err(|e| format!("{}: {}", e.code, e.message))?
-                .argv,
+            None => {
+                self.launch_for(&kind, None, None)
+                    .map_err(|e| format!("{}: {}", e.code, e.message))?
+                    .argv
+            }
         };
         // Each attempt runs inside its own worktree.
         let mut wrapped: Vec<String> = vec![
