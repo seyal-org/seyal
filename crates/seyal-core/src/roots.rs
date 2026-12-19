@@ -595,6 +595,19 @@ impl Runtime {
         Ok((root.clone(), rel))
     }
 
+    /// Holds the canonical parent returned by `authorize_write`. Resolving the path again
+    /// here could change the directory whose protected names were checked.
+    pub(crate) fn hold_write_parent(&self, parent: &Path) -> Result<File, ErrorBody> {
+        self.refuse_state(parent)?;
+        if !self.read_roots().iter().any(|root| parent.starts_with(root)) {
+            return Err(err("denied", "path is outside the authorized roots"));
+        }
+        open_absolute_dir(parent).map(File::from).map_err(|e| match e.raw_os_error() {
+            Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK) => denied_race(),
+            _ => err("io", e.to_string()),
+        })
+    }
+
     /// Opens (creating as `how` says) a regular file for writing inside an authorized root, with
     /// the same race resistance as `open_read`: the parent is walked with `O_NOFOLLOW` below the
     /// root and the name is opened with `O_NOFOLLOW`, mode 0600. An existing hard-linked file
@@ -602,7 +615,7 @@ impl Runtime {
     pub fn open_write(&self, path: &Path, how: Create) -> Result<File, ErrorBody> {
         let full = self.authorize_write(path)?;
         let parent = full.parent().ok_or_else(|| err("invalid_params", "path must name a file"))?;
-        let held = self.open_dir_in(&parent.to_string_lossy(), &self.read_roots())?;
+        let held = self.hold_write_parent(parent)?;
         self.open_write_held(&held, parent, full.file_name().unwrap_or_default(), how)
     }
 

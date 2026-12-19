@@ -277,7 +277,7 @@ impl Runtime {
                 } else {
                     let local = self.authorize_write(Path::new(local))?;
                     let parent_path = local.parent().ok_or_else(|| err("invalid_params", "local_path must name a file"))?;
-                    let parent = self.open_dir_in(&parent_path.to_string_lossy(), &self.read_roots())?;
+                    let parent = self.hold_write_parent(parent_path)?;
                     let target = local.file_name().ok_or_else(|| err("invalid_params", "local_path must name a file"))?.to_string_lossy().into_owned();
                     let part_path = copy::part_path(&local);
                     let part_os = part_path

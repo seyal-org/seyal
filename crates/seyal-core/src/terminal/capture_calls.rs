@@ -237,6 +237,7 @@ impl Runtime {
                     .clamp(1, 256 * 1024 * 1024);
                 let redact = p["redact"].as_bool().unwrap_or(false);
                 let dir = path.parent().map(PathBuf::from).unwrap_or_default();
+                let parent = self.hold_write_parent(&dir)?;
                 let pruned = match p["retention"].as_object() {
                     Some(r) => {
                         let keep = r.get("keep").and_then(|v| v.as_u64()).map(|k| k as usize);
@@ -249,11 +250,10 @@ impl Runtime {
                         }
                         // Leave room for the file about to be created.
                         let keep = keep.map(|k| k.saturating_sub(1));
-                        self.prune_captures(&dir, keep, age)
+                        self.prune_captures(&parent, &dir, keep, age)
                     }
                     None => vec![],
                 };
-                let parent = self.open_dir_in(&dir.to_string_lossy(), &self.read_roots())?;
                 let name = path.file_name().ok_or_else(|| err("invalid_params", "path must name a file"))?;
                 let f = self.open_write_held(
                     &parent,
@@ -363,8 +363,8 @@ impl Runtime {
                     .parent()
                     .map(PathBuf::from)
                     .unwrap_or_default();
+                let parent = self.hold_write_parent(&dir)?;
                 if p["confirm"] != true {
-                    let parent = self.open_dir_in(&dir.to_string_lossy(), &self.read_roots())?;
                     let active: Vec<PathBuf> = self
                         .sx
                         .captures
@@ -385,7 +385,7 @@ impl Runtime {
                         json!({"dir": dir, "deleted": [], "would_delete": would, "needs": "repeat with confirm:true"}),
                     );
                 }
-                let gone = self.prune_captures(&dir, keep, age);
+                let gone = self.prune_captures(&parent, &dir, keep, age);
                 Ok(json!({"dir": dir, "deleted": gone}))
             }
             _ => {
@@ -399,8 +399,9 @@ impl Runtime {
     }
 
     /// Deletes expired capture files in `dir` (never one being written); returns their names.
-    pub(crate) fn prune_captures(
+    fn prune_captures(
         &self,
+        parent: &std::fs::File,
         dir: &std::path::Path,
         keep: Option<usize>,
         age: Option<u64>,
@@ -412,15 +413,8 @@ impl Runtime {
             .values()
             .map(|a| a.path.clone())
             .collect();
-        let parent = match self.open_dir_in(&dir.to_string_lossy(), &self.read_roots()) {
-            Ok(parent) => parent,
-            Err(e) => {
-                self.st.note_side_write("capture_index", &Err(std::io::Error::other(e.message)));
-                return vec![];
-            }
-        };
-        let names = capture::expired(self, &parent, dir, keep, age, crate::agents::now_ms(), &active);
-        let (gone, r) = capture::remove(self, &parent, dir, &names);
+        let names = capture::expired(self, parent, dir, keep, age, crate::agents::now_ms(), &active);
+        let (gone, r) = capture::remove(self, parent, dir, &names);
         self.st.note_side_write("capture_index", &r);
         gone
     }
