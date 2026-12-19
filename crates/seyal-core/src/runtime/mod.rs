@@ -232,6 +232,11 @@ pub fn screen_text(s: &Screen) -> String {
 }
 
 impl Runtime {
+    /// Highest session id issued in this process. Used to define the privacy-delete boundary.
+    pub(crate) fn last_assigned_session_id(&self) -> u64 {
+        self.next.lock().unwrap_or_else(|e| e.into_inner()).next
+    }
+
     /// Installs a cheap notification called by sessions after publishing output.
     pub fn set_session_wake(&self, wake: impl Fn() + Send + Sync + 'static) {
         *self.session_wake.locked() = Some(Arc::new(wake));

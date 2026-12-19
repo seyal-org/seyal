@@ -46,8 +46,10 @@ pub(super) fn record_panics(role: &'static str) {
             .location()
             .map(|l| format!("{}:{}", l.file(), l.line()));
         let thread = std::thread::current().name().map(str::to_owned);
-        let entry = record(role, location.as_deref(), thread.as_deref(), &message);
-        let _ = append(&crash_file(), &entry, MAX_RECORDS);
+        if seyal_core::redact::panic_literals_loaded() {
+            let entry = record(role, location.as_deref(), thread.as_deref(), &message);
+            let _ = append(&crash_file(), &entry, MAX_RECORDS);
+        }
         previous(info);
     }));
 }
@@ -245,6 +247,71 @@ mod tests {
             "{exported}"
         );
         let _ = crate::test_support::remove_own(path.parent().unwrap());
+    }
+
+    #[test]
+    fn panic_hook_subprocess_masks_stderr_and_persisted_record() {
+        const MARKER: &str = "PANIC-HOOK-CUSTOM-MARKER-82f1";
+        const CHILD: &str = "SEYAL_DIAGNOSTICS_PANIC_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            if std::env::var_os(CHILD).as_deref() == Some(std::ffi::OsStr::new("omit")) {
+                seyal_core::redact::install_panic_hook();
+                panic!("unconfigured diagnostic payload {MARKER}");
+            }
+            let dir = std::env::var_os("SEYAL_TEST_ROOT").unwrap();
+            // Runtime::default_state_file reads this private per-test location.
+            let state = PathBuf::from(dir).join("panic-state");
+            std::fs::create_dir_all(&state).unwrap();
+            unsafe { std::env::set_var("SEYAL_STATE_DIR", state) };
+            seyal_core::redact::set_panic_literals(vec![MARKER.into()]);
+            seyal_core::redact::install_panic_hook();
+            record_panics("subprocess-test");
+            panic!("diagnostic payload {MARKER}");
+        }
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "app::diagnostics::tests::panic_hook_subprocess_masks_stderr_and_persisted_record",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success(),
+            "child panic test unexpectedly passed"
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !stderr.contains(MARKER),
+            "raw marker reached stderr: {stderr}"
+        );
+        assert!(
+            stderr.contains("***"),
+            "redacted panic missing from stderr: {stderr}"
+        );
+        let root = crate::test_support::root();
+        let path = root.join("panic-state").join(FILE);
+        let records = read_records(&path);
+        assert_eq!(records.len(), 1, "{records:?}");
+        assert!(!records[0].to_string().contains(MARKER), "{records:?}");
+        assert!(records[0]["message"].as_str().unwrap().contains("***"));
+        let _ = crate::test_support::remove_own(path.parent().unwrap());
+        let omitted = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "app::diagnostics::tests::panic_hook_subprocess_masks_stderr_and_persisted_record",
+                "--nocapture",
+            ])
+            .env(CHILD, "omit")
+            .output()
+            .unwrap();
+        let omitted_stderr = String::from_utf8_lossy(&omitted.stderr);
+        assert!(!omitted_stderr.contains(MARKER), "{omitted_stderr}");
+        assert!(
+            omitted_stderr.contains("payload and backtrace omitted"),
+            "{omitted_stderr}"
+        );
     }
 
     #[test]

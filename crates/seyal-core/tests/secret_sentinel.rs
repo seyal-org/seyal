@@ -421,6 +421,115 @@ fn retention_expiry_and_deletion_remove_data_from_disk_and_exports() {
 }
 
 #[test]
+fn deleted_history_stays_gone_after_reopen_but_new_sessions_can_autosave() {
+    let (rt, state) = setup("history-reopen");
+    rt.call("history.policy", json!({"enabled": true, "max_lines": 5}))
+        .unwrap();
+    let sid = rt
+        .call(
+            "session.create",
+            json!({"argv": ["/bin/sh", "-c", "echo old-history; sleep 20"]}),
+        )
+        .unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    until("old history output", || {
+        rt.call("session.read", json!({"session": sid}))
+            .ok()
+            .and_then(|v| {
+                v["text"]
+                    .as_str()
+                    .map(|s| s.contains("old-history"))
+                    .filter(|v| *v)
+            })
+    });
+    rt.call("history.save", json!({"session": sid})).unwrap();
+    rt.call(
+        "privacy.delete",
+        json!({"what": ["history"], "confirm": "delete"}),
+    )
+    .unwrap();
+    drop(rt);
+    let reopened = Runtime::with_state(Some(state.join("layout.json")));
+    assert_eq!(
+        reopened
+            .call("history.get", json!({"session": sid}))
+            .unwrap_err()
+            .code,
+        "not_found"
+    );
+    let fresh = reopened
+        .call(
+            "session.create",
+            json!({"argv": ["/bin/sh", "-c", "echo new-history; sleep 20"]}),
+        )
+        .unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    until("new history output", || {
+        reopened
+            .call("session.read", json!({"session": fresh}))
+            .ok()
+            .and_then(|v| {
+                v["text"]
+                    .as_str()
+                    .map(|s| s.contains("new-history"))
+                    .filter(|v| *v)
+            })
+    });
+    seyal_core::persistence::restore::save_all(&reopened);
+    assert!(
+        reopened
+            .call("history.get", json!({"session": fresh}))
+            .is_ok(),
+        "new session was incorrectly suppressed"
+    );
+}
+
+#[test]
+fn corrupt_history_watermark_fails_closed_and_reports_incomplete_delete() {
+    let (rt, state) = setup("history-corrupt-watermark");
+    rt.call("history.policy", json!({"enabled": true, "max_lines": 5}))
+        .unwrap();
+    let sid = rt
+        .call(
+            "session.create",
+            json!({"argv": ["/bin/sh", "-c", "echo retained; sleep 20"]}),
+        )
+        .unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    until("history output", || {
+        rt.call("session.read", json!({"session": sid}))
+            .ok()
+            .and_then(|v| {
+                v["text"]
+                    .as_str()
+                    .map(|s| s.contains("retained"))
+                    .filter(|v| *v)
+            })
+    });
+    rt.call("history.save", json!({"session": sid})).unwrap();
+    fs::write(state.join("more/history-deleted-through"), "corrupt").unwrap();
+    let deleted = rt
+        .call(
+            "privacy.delete",
+            json!({"what": ["history"], "confirm": "delete"}),
+        )
+        .unwrap();
+    assert_eq!(deleted["complete"], false, "{deleted}");
+    assert!(
+        !deleted["failed"].as_array().unwrap().is_empty(),
+        "{deleted}"
+    );
+    assert!(rt.call("history.get", json!({"session": sid})).is_ok());
+    assert!(rt.call("history.save", json!({"session": sid})).is_err());
+}
+
+#[test]
 fn patterns_are_long_enough_overlap_safely_and_mask_hostile_text_in_bounded_time() {
     let (rt, _state) = setup("patterns");
     // One to three ASCII letters would mangle ordinary words everywhere: refused, typed.
