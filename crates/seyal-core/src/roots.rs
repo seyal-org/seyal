@@ -317,7 +317,7 @@ impl Runtime {
                 if !overwrite {
                     return Err(err("conflict", "the destination already exists"));
                 }
-                self.refuse_writable_inode((dst.st_dev as u64, dst.st_ino as u64))?;
+                self.refuse_writable_inode((dst.st_dev as u64, dst.st_ino))?;
             }
             Err(e) if std::io::Error::from(e).kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(err("denied", e.to_string())),
@@ -601,14 +601,20 @@ impl Runtime {
     /// is refused.
     pub fn open_write(&self, path: &Path, how: Create) -> Result<File, ErrorBody> {
         let full = self.authorize_write(path)?;
-        self.refuse_state_write(&full)?;
-        let root = self
-            .read_roots()
-            .into_iter()
-            .filter(|r| full.starts_with(r))
-            .max_by_key(|r| r.as_os_str().len())
-            .ok_or_else(|| err("denied", "path is outside the authorized roots"))?;
-        let rel = full.strip_prefix(&root).unwrap_or(&full);
+        let parent = full.parent().ok_or_else(|| err("invalid_params", "path must name a file"))?;
+        let held = self.open_dir_in(&parent.to_string_lossy(), &self.read_roots())?;
+        self.open_write_held(&held, parent, full.file_name().unwrap_or_default(), how)
+    }
+
+    pub(crate) fn open_write_held(
+        &self,
+        held: &File,
+        parent: &Path,
+        name: &OsStr,
+        how: Create,
+    ) -> Result<File, ErrorBody> {
+        let path = parent.join(name);
+        self.refuse_state_write(&path)?;
         let flags = libc::O_CREAT
             | libc::O_NONBLOCK
             | match how {
@@ -619,7 +625,7 @@ impl Runtime {
                 Create::Append => libc::O_WRONLY | libc::O_APPEND,
                 Create::AppendRead => libc::O_RDWR | libc::O_APPEND,
             };
-        let fd = open_below(&root, rel, flags, 0o600).map_err(|e| match e.raw_os_error() {
+        let fd = open_at(held.as_fd(), name, flags, 0o600).map_err(|e| match e.raw_os_error() {
             Some(libc::ELOOP | libc::ENOTDIR | libc::EMLINK) => denied_race(),
             _ if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 err("conflict", "the file already exists")
@@ -667,7 +673,7 @@ impl Runtime {
         use rustix::fs::{AtFlags, FileType, statat};
         match statat(&held, b, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(st) if FileType::from_raw_mode(st.st_mode) == FileType::RegularFile => {
-                self.refuse_writable_inode((st.st_dev as u64, st.st_ino as u64))?;
+                self.refuse_writable_inode((st.st_dev as u64, st.st_ino))?;
             }
             Ok(_) => return Err(denied_race()),
             Err(e) if std::io::Error::from(e).kind() == std::io::ErrorKind::NotFound => {}
