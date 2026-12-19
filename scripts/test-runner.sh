@@ -72,7 +72,6 @@ HOME="$root/h" ZDOTDIR="$root/h" TMPDIR="$root" SEYAL_TEST_ROOT="$root" XDG_RUNT
 XDG_STATE_HOME="$root/state" XDG_CONFIG_HOME="$root/cfg" XDG_CACHE_HOME="$root/cache" \
 SEYAL_STATE_DIR="$root/state" SEYAL_SOCKET="$root/run/core.sock" \
     "$@" || rc=$?
-stop_ours
 # Tests that returned early because a tool or service is missing record a line through
 # common::skipped. cargo hides passing output, so say it here and append to $SEYAL_SKIP_LOG
 # (set by scripts/test.sh) for the run-wide count.

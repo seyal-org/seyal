@@ -96,7 +96,7 @@ pub(crate) fn redact_line(line: &str) -> String {
 /// The patterns `privacy.config` names, for the panic hook (a process-wide copy: the hook cannot
 /// reach a runtime). Kept current by the runtime that owns the configuration; with several
 /// runtimes in one process the last to change its patterns wins.
-static PANIC_LITERALS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+static PANIC_LITERALS: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
 
 /// Masks a process-level diagnostic with the last runtime's configured patterns. If that
 /// configuration is unavailable, built-in credential masking still applies.
@@ -105,18 +105,28 @@ pub fn scrub_panic_text(text: &str) -> String {
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .clone();
+    let Some(literals) = literals else {
+        return redact(text);
+    };
     mask_literals(&redact(text), &literals, "***")
 }
 
 /// Sets the configured redaction patterns the panic hook masks besides the built-in shapes.
 pub fn set_panic_literals(list: Vec<String>) {
-    *PANIC_LITERALS.lock().unwrap_or_else(|e| e.into_inner()) = list;
+    *PANIC_LITERALS.lock().unwrap_or_else(|e| e.into_inner()) = Some(list);
+}
+
+pub fn panic_literals_loaded() -> bool {
+    PANIC_LITERALS.lock().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
 /// The text of a panic as the daemon prints it: thread, place and message, with the message passed
 /// through [`redact`] and the configured patterns (a panic message can carry a credential someone
 /// formatted into it), then the backtrace when `RUST_BACKTRACE` asks for one.
 pub fn panic_text(thread: &str, place: Option<(&str, u32)>, payload: &dyn std::any::Any) -> String {
+    if !panic_literals_loaded() {
+        return "thread '<omitted>' panicked: (payload and backtrace omitted; local redaction configuration unavailable)".into();
+    }
     let msg = payload
         .downcast_ref::<&str>()
         .map(|s| s.to_string())

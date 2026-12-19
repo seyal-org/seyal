@@ -205,7 +205,21 @@ fn deleted_through(rt: &Runtime) -> Result<u64, String> {
 /// Deletes saved text and durably suppresses automatic saves for every session ID issued so far.
 /// IDs are monotonic and never reused, including after restart (session-hwm).
 pub(crate) fn delete_saved_history(rt: &Runtime) -> Result<(), String> {
-    let max_live = rt.sessions.locked().keys().filter_map(|s| session_number(s)).max().unwrap_or(0);
+    let max_live = rt
+        .sessions
+        .locked()
+        .keys()
+        .filter_map(|s| session_number(s))
+        .max()
+        .unwrap_or(0)
+        .max(
+            rt.state_file
+                .as_ref()
+                .and_then(|p| p.parent())
+                .and_then(|d| std::fs::read_to_string(d.join("session-hwm")).ok())
+                .and_then(|s| s.trim().parse().ok())
+                .unwrap_or(0),
+        );
     let _guard = rt.more.history_gate.lock().unwrap_or_else(|e| e.into_inner());
     rt.more.history_epoch.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     let Some(marker) = history_deleted_through(rt) else { return Ok(()); };
