@@ -28,6 +28,7 @@ pub mod discover;
 pub mod dispatch;
 mod handover;
 pub mod integ;
+pub(crate) mod launch;
 pub(crate) mod lifecycle;
 pub mod manifest;
 mod meta;
@@ -520,6 +521,11 @@ impl Runtime {
     pub(crate) fn note_state(self: &Arc<Self>, name: &str, sid: &str, st: &str) {
         let fired = self.x_inner(|i| {
             let p = i.per.get_mut(name).filter(|p| p.session == sid)?;
+            // A screen not yet settled reads `unknown` for a moment between working and idle;
+            // that is not the end of the turn, and it must not hide the turn's end behind it.
+            if st == "unknown" && p.last_state.as_deref() == Some("working") {
+                return None;
+            }
             let prev = p.last_state.replace(st.to_string());
             let mut fired = None;
             if st == "working" {
@@ -772,19 +778,20 @@ impl Runtime {
                 .filter_map(|x| x.as_str().map(String::from))
                 .collect()
         });
-        let launch: Option<Vec<String>> = match (&explicit, p["resume"].is_null()) {
-            (Some(v), _) if !v.is_empty() => Some(v.clone()),
-            (_, true) => crate::agent::command_for(p["kind"].as_str().unwrap_or(""))
-                .map(|c| c.iter().map(|s| s.to_string()).collect()),
-            _ => None,
+        // Resolved once, here, and handed on as the argv to run: what is checked is what starts.
+        // A kind that cannot be resolved (no command, no argv) is left to `agent.start`, which
+        // reports it; a resume request that cannot be resolved fails here, before anything runs.
+        let kind_name = p["kind"].as_str().unwrap_or("").to_string();
+        let resume = p["resume"].as_str().map(String::from);
+        if !p["resume"].is_null() && resume.is_none() {
+            return Err(err("invalid_params", "resume must be a string"));
+        }
+        let launch = match self.launch_for(&kind_name, explicit.as_deref(), resume.as_deref()) {
+            Ok(r) => Some(r.argv),
+            Err(e) if resume.is_none() && e.code == "invalid_params" && explicit.is_none() => None,
+            Err(e) => return Err(e),
         };
         if let Some(argv) = &launch {
-            if argv.len() > 64 || argv.iter().any(|a| a.len() > 4096 || a.contains('\0')) {
-                return Err(err(
-                    "invalid_params",
-                    "argv: at most 64 arguments of 4096 bytes, no NUL",
-                ));
-            }
             if !executable_on_path(&argv[0]) {
                 return Err(err(
                     "not_installed",
@@ -793,6 +800,10 @@ impl Runtime {
                         sanitize(&argv[0], 100, false)
                     ),
                 ));
+            }
+            p["argv"] = json!(argv);
+            if let Some(o) = p.as_object_mut() {
+                o.remove("resume");
             }
         }
         let ready_wait = p["wait_ready"].as_bool().unwrap_or(false);

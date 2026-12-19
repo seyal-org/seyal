@@ -145,12 +145,20 @@ impl ApplicationHandler<UserEvent> for App {
                                 _ => None,
                             })
                             .collect::<Vec<_>>();
-                        let status = if newly_registered {
-                            "Connected Claude and Codex to Seyal".to_owned()
-                        } else if failures.is_empty() {
-                            "Claude and Codex are already connected or not installed".to_owned()
-                        } else {
+                        let registered = outcomes
+                            .iter()
+                            .filter(|(_, outcome)| {
+                                *outcome == seyal_core::integrations::Outcome::Registered
+                            })
+                            .map(|(agent, _)| agent.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let status = if !failures.is_empty() {
                             failures.join("; ").chars().take(1000).collect()
+                        } else if newly_registered {
+                            format!("Connected {registered} to Seyal")
+                        } else {
+                            "No installed agent needed connecting".to_owned()
                         };
                         let _ = proxy.send_event(UserEvent::IntegrationFinished {
                             newly_registered,
@@ -330,11 +338,11 @@ impl ApplicationHandler<UserEvent> for App {
                 let _ = self.rt.call(
                     "settings.set",
                     json!({
-                        "key":"integrations.auto_register_status", "value":status
+                        "key":"integrations.auto_register_status", "value":status.clone()
                     }),
                 );
                 if newly_registered {
-                    self.confirm("Connected Claude and Codex to Seyal");
+                    self.confirm(status);
                 }
                 self.force_dirty = true;
                 self.sync();

@@ -171,6 +171,7 @@ The Settings window does not show these. Set them in the config file.
 | --- | --- | --- |
 | `activity.max_items` | `100` | The most agents and background programs listed at once. Typical: 100. |
 | `agent.report_ttl_secs` | `120` | How long what an agent reports about itself outranks what Seyal sees. Typical: 120 seconds. |
+| `agent.settle_ms` | `1500` | When an agent's screen shows no text Seyal recognises, it counts as idle only after it has stopped changing for this long; until then its state is unknown, so a busy agent drawing its own timer is not taken for finished. Typical: 1500 ms. (Not in release 2026.12.16) |
 | `agent.wait_max_secs` | `900` | If an agent asks for approval or asks a question and nothing reports an answer, Seyal stops showing it as waiting after this long. Typical: 15 minutes. (Not in release 2026.12.16) |
 | `agents.detect_interval_ms` | `1000` | How often Seyal checks for newly started agents. 0 turns automatic detection off. Typical: 1000 ms. |
 | `browser.max_instances` | `4` | How many agent browsers may be open together. Typical: 4. |

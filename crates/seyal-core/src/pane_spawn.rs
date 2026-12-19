@@ -109,6 +109,14 @@ impl Tree {
         })
     }
 
+    /// The live session directly above `session` in the spawn tree, if it has one.
+    pub(crate) fn parent_of(&self, session: &str) -> Option<&str> {
+        self.children
+            .get(session)
+            .filter(|child| !child.closed)
+            .map(|child| child.parent.as_str())
+    }
+
     pub(crate) fn owns(&self, owner: &str, session: &str) -> bool {
         self.children
             .get(session)

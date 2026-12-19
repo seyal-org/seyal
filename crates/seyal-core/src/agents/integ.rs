@@ -83,9 +83,9 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "thread.get",
-        description: "Conversation entries of an agent with their source labels; the raw session is untouched",
+        description: "Conversation entries of an agent with their source labels; the raw session is untouched. role keeps only prompts, replies, edits or commands. A child agent may read only its direct parent's last reply (role:reply, limit:1); a parent may read its descendants",
         scope: "read",
-        params: "{agent, limit?}",
+        params: "{agent, limit?, role?}",
     },
     ActionSpec {
         name: "thread.recap",
@@ -111,11 +111,8 @@ pub fn handles(m: &str) -> bool {
     SPECS.iter().any(|s| s.name == m)
 }
 
-const MARK: &str = "# seyal-report";
+pub(crate) const MARK: &str = "# seyal-report";
 const MAX_THREAD: usize = 500;
-const KINDS: &[&str] = &[
-    "claude", "codex", "gemini", "opencode", "amp", "pi", "droid", "copilot",
-];
 const CAPS: &[(&str, &str)] = &[
     ("prompt", "agent.prompt"),
     (
@@ -289,6 +286,23 @@ fn snippet(kind: &str) -> Option<Value> {
     }
 }
 
+/// What a kind's manifest `hooks` profile would install, for `integration.hook_snippet`
+/// (`hooks.install` applies it): the `hooks` object of its settings file.
+fn profile_snippet(rt: &Arc<Runtime>, kind: &str) -> Option<Value> {
+    let profile = rt.x_inner(|i| i.manifest.active.kind(kind).and_then(|k| k.hooks.clone()))?;
+    let doc = crate::hooks::merge(&json!({}), kind, &profile, true, true).ok()?;
+    let events: Vec<(&str, &str)> = profile
+        .events
+        .iter()
+        .map(|e| (e.event.as_str(), e.report.as_str()))
+        .collect();
+    Some(
+        json!({"kind": kind, "format": "json", "target_hint": format!("~/{}", profile.settings.join("/")),
+        "content": doc, "events": events, "verified": false,
+        "needs_approval": "yes: hooks.install with confirm applies it (the diff is shown first), or paste it yourself"}),
+    )
+}
+
 const TOML_BEGIN: &str = "# seyal-managed:begin";
 const TOML_END: &str = "# seyal-managed:end";
 
@@ -446,13 +460,24 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     match m {
         "integration.inventory" => {
             let versions = p["versions"] == true;
-            let items: Vec<Value> = KINDS
+            let active = rt.x_inner(|i| i.manifest.active.clone());
+            let mut kinds: Vec<(&String, &crate::agents::manifest::KindManifest)> = active
+                .manifest
+                .kinds
                 .iter()
-                .map(|k| {
-                    let exe = crate::agent::command_for(k).and_then(|c| find_on_path(c[0]));
+                .filter(|(_, k)| !k.command.is_empty())
+                .collect();
+            kinds.sort_by_key(|(n, k)| {
+                (if k.order == 0 { u32::MAX } else { k.order }, (*n).clone())
+            });
+            let items: Vec<Value> = kinds
+                .into_iter()
+                .map(|(k, km)| {
+                    let k = k.as_str();
+                    let exe = find_on_path(&km.command[0]);
                     let version = exe.as_ref().filter(|_| versions).and_then(|e| run_bounded(&[e, "--version"], None, Duration::from_secs(3), 4096)).map(|r| clip(r.out.lines().next().unwrap_or("").trim(), 100));
                     json!({"kind": k, "installed": exe.is_some(), "path": exe, "version": version, "version_source": version.as_ref().map(|_| "observed: --version output"),
-                        "resume": crate::agent::resume_command(k, "x").is_some(), "hook_snippet": snippet(k).is_some(),
+                        "resume": !km.resume.is_empty(), "hook_snippet": snippet(k).is_some() || km.hooks.is_some(),
                         "qualified": false, "structured_state": "only through the report channel if the harness is configured to send it (claimed)"})
                 })
                 .collect();
@@ -460,14 +485,18 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 json!({"harnesses": items, "note": "installed is a PATH lookup; qualified:false everywhere until each harness is exercised. No universal structured state is claimed."}),
             )
         }
-        "integration.hook_snippet" => snippet(str_arg(&p, "kind")?)
-            .ok_or_else(|| err("unsupported", "no snippet for that kind")),
+        "integration.hook_snippet" => {
+            let kind = str_arg(&p, "kind")?;
+            snippet(kind)
+                .or_else(|| profile_snippet(rt, kind))
+                .ok_or_else(|| err("unsupported", "no snippet for that kind"))
+        }
         "integration.hook_install" => {
             let kind = str_arg(&p, "kind")?;
             if !matches!(kind, "claude" | "codex") {
                 return Err(err(
                     "unsupported",
-                    "automatic install exists for claude (JSON settings) and codex (TOML notify); use integration.hook_snippet for others",
+                    "automatic install here exists for claude (JSON settings) and codex (TOML notify); a kind whose manifest entry has a `hooks` profile installs with hooks.install, and integration.hook_snippet shows what any kind would get",
                 ));
             }
             let path = str_arg(&p, "path")?;
@@ -497,6 +526,15 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 return Err(err(
                     "refused",
                     "unexpected settings layout; it was not touched",
+                ));
+            }
+            if install
+                && existed
+                && std::fs::read_to_string(pp).is_ok_and(|t| t.contains(crate::hooks::MARK))
+            {
+                return Err(err(
+                    "refused",
+                    "this file already has hooks from `seyal agent hooks`, and a second set would report every event twice; uninstall those first, then install here. The file was not touched",
                 ));
             }
             let before = doc.clone();
@@ -611,7 +649,16 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let a = str_arg(&p, "agent")?;
             let lim = p["limit"].as_u64().unwrap_or(100).min(MAX_THREAD as u64) as usize;
             let g = rt.more.live.locked();
-            let t = g.threads.get(a).cloned().unwrap_or_default();
+            let mut t = g.threads.get(a).cloned().unwrap_or_default();
+            if let Some(role) = p["role"].as_str() {
+                if !matches!(role, "prompt" | "reply" | "edit" | "command") {
+                    return Err(err(
+                        "invalid_params",
+                        "role is prompt, reply, edit or command",
+                    ));
+                }
+                t.retain(|e| e["role"] == role);
+            }
             let skip = t.len().saturating_sub(lim);
             Ok(
                 json!({"agent": a, "entries": t.into_iter().skip(skip).collect::<Vec<_>>(), "raw_session": "unchanged; read it with agent.read or attach",

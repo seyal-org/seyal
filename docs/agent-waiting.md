@@ -24,7 +24,18 @@
   32 bytes and a count up to 10000.
 - `agent.state` is emitted when the pair (state, wait kind) changes, so approval turning into a
   question is announced. `state` stays as it was for clients that ignore `wait`.
-- `agent.wait` is unchanged: `idle` with background work still counts as settled.
+- `agent.wait` is unchanged in what it answers: `idle` with background work still counts as settled. It now wakes as soon as the first agent's screen changes instead of at the next 100 ms tick (the tick remains for reports and the settle window), and `agent.read_reply` labels its text `source: screen` and adds the agent's own `reported_message`, bounded to 1000 characters, when a hook or report carried one.
+- A screen that shows no work or prompt text Seyal recognises is not taken for idle at once: a busy
+  agent can draw a spinner or timer made of words Seyal does not know. Such a screen reads
+  `unknown` until it has stood still for `agent.settle_ms` (default 1500, range 200 to 30000),
+  then `idle`. `unknown` is not ready and not finished: `agent.wait` (default targets), prompt
+  delivery and handover wait for it. A screen that keeps changing never settles. A state the agent
+  reports itself (`idle` from a hook) is not delayed by this.
+- `agent.prompt` with `wait` ends on this turn's own evidence. An `idle` or `failed` report that
+  arrives after the prompt was sent, before the turn has shown any work (a `working` or `blocked`
+  report, or work on the screen), may be the previous turn's late `Stop` and is ignored for the
+  wait. Once work is seen, the next idle report or a settled screen ends it. `outcome` still says
+  only what was observed, not that the task succeeded.
 - Any report expires after the report TTL (120 s by default), so a crashed agent does not show
   "working" for ever. A pending approval or question lasts longer, up to the ceiling
   `agent.wait_max_secs` (default 900, range 60 to 86400), because a person may take minutes to
@@ -114,7 +125,7 @@ fields refused. `confidence` defaults to `medium`.
 ## Hooks
 
 `hooks.install claude|codex` (see [config](config.md)) installs hooks that run
-`$SEYAL_CLI agent hook <kind> <event>`. The hook's JSON arrives on stdin (at most 64 KiB) and a
+`$SEYAL_CLI agent hook <kind> <event>`. The hook's JSON arrives on stdin (at most 1 MiB) and a
 table in `crates/seyal-core/src/hooks.rs` maps it. An event with no row changes nothing.
 
 | agent | event | result |
@@ -129,6 +140,9 @@ table in `crates/seyal-core/src/hooks.rs` maps it. An event with no row changes 
 | claude, codex | `PermissionRequest` | blocked, approval (`detail` = `tool_name`) |
 | claude | `Stop` with unfinished `background_tasks` | idle, background (count, types) |
 | claude, codex | `Stop` otherwise | idle |
+
+Claude's `Stop` also carries `last_assistant_message`. It is sent as `reply` on `pane.report`/`agent.report` (only with idle, done or failed), masked and cut to 8 KiB, kept as a `reported` `reply` entry of the agent's thread, returned as `reply` by an `agent.prompt` wait that ends on that report. It is the agent's own claim about its turn. A report's `message` is masked and cut to 1000 bytes.
+
 | claude, codex | `PostToolUse` (only with `agent.hook_post_tool`) | working |
 | claude, codex | `Interrupt` (the user ends a turn; no `Stop` follows) | idle |
 | claude, codex | `SessionEnd` (the agent quits to the shell) | idle |

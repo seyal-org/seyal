@@ -82,8 +82,24 @@ pub fn read_line_bounded(
     )))
 }
 
+/// A reply over its limit is replaced by an error the agent can act on.
+fn bounded_reply(msg: &Value, r: Value) -> Value {
+    if r.to_string().len() > MAX_REPLY_LINE_BYTES {
+        json!({"jsonrpc":"2.0","id":msg.get("id").cloned(),"error":{"code":-32603,
+            "message": format!("the reply is over {MAX_REPLY_LINE_BYTES} bytes; ask for less")}})
+    } else {
+        r
+    }
+}
+
+fn too_long(skipped: usize) -> Value {
+    json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,
+        "message": format!("request line is {skipped} bytes; the limit is {MAX_LINE_BYTES}")}})
+}
+
 /// Serves JSON-RPC lines from `input` to `output` until the input ends. A line over
 /// [`MAX_LINE_BYTES`] gets one error reply (id null) and the next line is read normally.
+/// Requests are handled one at a time, in order; see [`serve_concurrent`] for the adapter.
 pub fn serve_lines(
     input: &mut impl std::io::BufRead,
     output: &mut impl std::io::Write,
@@ -91,18 +107,9 @@ pub fn serve_lines(
 ) -> std::io::Result<()> {
     while let Some(line) = read_line_bounded(input, MAX_LINE_BYTES)? {
         let reply = match line {
-            Line::TooLong { skipped } => Some(json!({"jsonrpc":"2.0","id":null,"error":{"code":-32600,
-                "message": format!("request line is {skipped} bytes; the limit is {MAX_LINE_BYTES}")}})),
+            Line::TooLong { skipped } => Some(too_long(skipped)),
             Line::Text(text) => match serde_json::from_str::<Value>(&text) {
-                Ok(msg) => handle(&msg, call).map(|r| {
-                    // A reply over its limit is replaced by an error the agent can act on.
-                    if r.to_string().len() > MAX_REPLY_LINE_BYTES {
-                        json!({"jsonrpc":"2.0","id":msg.get("id").cloned(),"error":{"code":-32603,
-                            "message": format!("the reply is over {MAX_REPLY_LINE_BYTES} bytes; ask for less")}})
-                    } else {
-                        r
-                    }
-                }),
+                Ok(msg) => handle(&msg, call).map(|r| bounded_reply(&msg, r)),
                 Err(_) => None,
             },
         };
@@ -112,6 +119,139 @@ pub fn serve_lines(
         }
     }
     Ok(())
+}
+
+/// Most requests the adapter works on at once. Each running request holds its own connection
+/// to the daemon, so this also bounds the connections one adapter can open.
+pub const MAX_IN_FLIGHT: usize = 8;
+
+/// How long a request waits for the ones already running before it runs beside them.
+const CONCURRENCY_GRACE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// One daemon call: an action name and its parameters.
+pub type CallFn = Box<dyn FnMut(&str, Value) -> Result<Value, String> + Send>;
+
+/// Like [`serve_lines`], but a request that talks to the daemon does not hold up the ones behind
+/// it. `initialize`, `ping` and notifications are answered on the reading thread. Every other
+/// request goes to a worker that owns its own `make_call()` connection, so a long `agent.wait` on
+/// one cannot delay a quick `agent.read` on the next. Workers are started only as concurrent
+/// requests need them, so a client that waits for each reply uses one connection, as before.
+///
+/// Replies are written one whole line at a time, in the order they finish; JSON-RPC ids match
+/// them to requests. At most `workers` (capped at [`MAX_IN_FLIGHT`]) requests are in flight; one
+/// more is answered at once with an error instead of waiting behind them. At the end of input
+/// the requests already accepted finish and are answered before this returns.
+pub fn serve_concurrent<W, F>(
+    input: &mut impl std::io::BufRead,
+    output: W,
+    workers: usize,
+    make_call: F,
+) -> std::io::Result<()>
+where
+    W: std::io::Write + Send,
+    F: Fn() -> CallFn + Sync,
+{
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+        mpsc,
+    };
+    let max = workers.clamp(1, MAX_IN_FLIGHT);
+    let out = Mutex::new((output, None::<std::io::Error>));
+    let failed = AtomicBool::new(false);
+    let in_flight = AtomicUsize::new(0);
+    // Writes one reply line whole; the first write error is kept and stops the reader.
+    let send = |reply: Value| {
+        let mut g = out.lock().unwrap_or_else(|e| e.into_inner());
+        if g.1.is_some() {
+            return;
+        }
+        let r = writeln!(g.0, "{reply}").and_then(|()| g.0.flush());
+        if let Err(e) = r {
+            g.1 = Some(e);
+            failed.store(true, SeqCst);
+        }
+    };
+    let (tx, rx) = mpsc::channel::<Value>();
+    let rx = Mutex::new(rx);
+    std::thread::scope(|scope| -> std::io::Result<()> {
+        let mut started = 0usize;
+        let mut no_call = |_: &str, _: Value| -> Result<Value, String> {
+            Err("this request does not use the daemon".into())
+        };
+        while !failed.load(SeqCst)
+            && let Some(line) = read_line_bounded(input, MAX_LINE_BYTES)?
+        {
+            let text = match line {
+                Line::TooLong { skipped } => {
+                    send(too_long(skipped));
+                    continue;
+                }
+                Line::Text(t) => t,
+            };
+            let Ok(msg) = serde_json::from_str::<Value>(&text) else {
+                continue;
+            };
+            let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+            if msg.get("id").is_none() || matches!(method, "initialize" | "ping") {
+                if let Some(r) = handle(&msg, &mut no_call) {
+                    send(bounded_reply(&msg, r));
+                }
+                continue;
+            }
+            // A request that arrives while another is running gets the grace window to see it
+            // finish first, so a client that pipelines dependent calls (create, then look)
+            // keeps the order a serial server gave it. Only a call that outlasts the window is
+            // overtaken.
+            let grace_end = std::time::Instant::now() + CONCURRENCY_GRACE;
+            while in_flight.load(SeqCst) > 0
+                && std::time::Instant::now() < grace_end
+                && !failed.load(SeqCst)
+            {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            if in_flight.load(SeqCst) >= max {
+                send(
+                    json!({"jsonrpc":"2.0","id":msg["id"].clone(),"error":{"code":-32000,
+                    "message": format!("{max} requests are already running; wait for one to finish")}}),
+                );
+                continue;
+            }
+            let now = in_flight.fetch_add(1, SeqCst) + 1;
+            if now > started {
+                started += 1;
+                scope.spawn(|| {
+                    let mut call = make_call();
+                    loop {
+                        let msg = {
+                            let g = rx.lock().unwrap_or_else(|e| e.into_inner());
+                            match g.recv() {
+                                Ok(m) => m,
+                                Err(_) => return,
+                            }
+                        };
+                        let reply = handle(&msg, &mut *call).map(|r| bounded_reply(&msg, r));
+                        // Answer first, then free the slot: the next request, held back by the
+                        // grace window, must see this reply written before it starts.
+                        if let Some(r) = reply {
+                            send(r);
+                        }
+                        in_flight.fetch_sub(1, SeqCst);
+                    }
+                });
+            }
+            if tx.send(msg).is_err() {
+                in_flight.fetch_sub(1, SeqCst);
+            }
+        }
+        // End of input: let the workers drain what was accepted, then stop.
+        drop(tx);
+        Ok(())
+    })?;
+    match out.into_inner().unwrap_or_else(|e| e.into_inner()).1 {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]

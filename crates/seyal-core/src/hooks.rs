@@ -1,13 +1,16 @@
 //! Agent hook installer: `hooks.install` / `hooks.uninstall` add or remove the hooks that make
 //! an agent CLI report its state to Seyal (`$SEYAL_CLI agent report <state>`), in the agent's own
-//! settings file (`~/.claude/settings.json`, `~/.codex/hooks.json`). Nothing is written without
+//! settings file (named by the kind's manifest `hooks` profile; `~/.claude/settings.json` and
+//! `~/.codex/hooks.json` for the built-in ones). Nothing is written without
 //! `confirm`; without it the change is shown as a diff. The first edit keeps a `.before-seyal`
 //! copy, installing twice changes nothing (and an older install of ours is upgraded in place),
 //! and uninstall removes only entries carrying our marker.
 //!
 //! Events that need the hook's JSON (`$SEYAL_CLI agent hook <kind> <event>`) are mapped by the
-//! `RULES` table below: which payload value means an approval, a question or background work.
-//! Only what the agent's own event says is claimed; an event with no row changes nothing.
+//! kind's `hooks` profile in the agent manifest (`agents::manifest`): which payload value means an
+//! approval, a question or background work. Only what the agent's own event says is claimed; an
+//! event with no rule changes nothing. Where each agent's settings file is and which events get a
+//! hook is the same profile, so a kind with a manifest entry needs no Rust here.
 
 use std::path::{Path, PathBuf};
 
@@ -16,207 +19,31 @@ use serde_json::{Value, json};
 
 use crate::{
     agent::{State, WaitKind},
+    agents::manifest::{HookOut, HookProfile, HookWait},
     proto::ErrorBody,
     runtime::{CallResult, Runtime, err, params},
 };
 
 /// Ends every command we write; how an entry is recognised as ours.
-const MARK: &str = "# seyal-hook";
+pub(crate) const MARK: &str = "# seyal-hook";
 const MAX_FILE: u64 = 4 * 1024 * 1024;
 
 /// What an installed event runs: `report <state>`, `subagent start|stop`, or `hook`, which maps
-/// the event's JSON with `RULES`.
+/// the event's JSON with the profile's rules.
 const HOOK: &str = "hook";
 
 /// The event installed only when `agent.hook_post_tool` is on: it runs a process after every tool
 /// call, so it is opt-in. It is the precise signal that a permission request was answered.
 const OPT_IN: &str = "PostToolUse";
 
-/// One agent kind's hook data: its settings file under the home directory and the events that
-/// report (event name, what to report: a state, `subagent start|stop`, or `hook`). Supporting
-/// another agent kind is a row here, not new code.
-struct Kind {
-    agent: &'static str,
-    settings: &'static [&'static str],
-    events: &'static [(&'static str, &'static str)],
-}
-
-const KINDS: &[Kind] = &[
-    Kind {
-        agent: "claude",
-        settings: &[".claude", "settings.json"],
-        events: &[
-            ("UserPromptSubmit", "working"),
-            ("Notification", HOOK),
-            ("PermissionRequest", HOOK),
-            ("Stop", HOOK),
-            ("Interrupt", HOOK),
-            ("SessionEnd", HOOK),
-            ("PostToolUse", HOOK),
-            ("StopFailure", HOOK),
-            ("PermissionDenied", HOOK),
-            ("SubagentStart", "subagent start"),
-            ("SubagentStop", "subagent stop"),
-        ],
-    },
-    Kind {
-        agent: "codex",
-        settings: &[".codex", "hooks.json"],
-        events: &[
-            ("UserPromptSubmit", "working"),
-            ("PermissionRequest", HOOK),
-            ("Stop", HOOK),
-            ("Interrupt", HOOK),
-            ("SessionEnd", HOOK),
-            ("PostToolUse", HOOK),
-        ],
-    },
-];
-
-/// What a rule makes of the pane's agent.
-#[derive(Clone, Copy)]
-enum Out {
-    /// Blocked, waiting for this kind of answer. `detail` names the payload field to show.
-    Blocked(WaitKind, Option<&'static str>),
-    /// The agent is working again (a question was answered).
-    Working,
-    /// The turn ended in an error. The first of these payload fields that holds text is the
-    /// `detail` (masked and cut to the usual bound when the report is validated).
-    Failed(&'static [&'static str]),
-    /// The turn is over. With `background`, the payload field listing tasks that may still run.
-    Idle { background: Option<&'static str> },
-}
-
-/// One row of the event table: the agent kind, its hook event, optionally the payload field and
-/// the values of it that select this row, and the outcome. Adding an agent's event is a row.
-/// Codex has no question or background event, so it has no such rows and never claims them.
-struct Rule {
-    agent: &'static str,
-    event: &'static str,
-    when: Option<(&'static str, &'static [&'static str])>,
-    out: Out,
-}
-
-const RULES: &[Rule] = &[
-    Rule {
-        agent: "claude",
-        event: "Notification",
-        when: Some(("notification_type", &["permission_prompt"])),
-        out: Out::Blocked(WaitKind::Approval, None),
-    },
-    Rule {
-        agent: "claude",
-        event: "Notification",
-        when: Some((
-            "notification_type",
-            &["elicitation_dialog", "elicitation_url_dialog"],
-        )),
-        out: Out::Blocked(WaitKind::Input, None),
-    },
-    // A dialog was answered or dismissed: the agent carries on.
-    Rule {
-        agent: "claude",
-        event: "Notification",
-        when: Some((
-            "notification_type",
-            &["elicitation_response", "elicitation_complete"],
-        )),
-        out: Out::Working,
-    },
-    // The turn is over and the agent waits for the next prompt.
-    Rule {
-        agent: "claude",
-        event: "Notification",
-        when: Some(("notification_type", &["idle_prompt"])),
-        out: Out::Idle { background: None },
-    },
-    Rule {
-        agent: "claude",
-        event: "PermissionRequest",
-        when: None,
-        out: Out::Blocked(WaitKind::Approval, Some("tool_name")),
-    },
-    Rule {
-        agent: "claude",
-        event: "Stop",
-        when: None,
-        out: Out::Idle {
-            background: Some("background_tasks"),
-        },
-    },
-    // Opt-in (`OPT_IN`): a tool ran, so any approval for it was answered and the agent works.
-    Rule {
-        agent: "claude",
-        event: "PostToolUse",
-        when: None,
-        out: Out::Working,
-    },
-    Rule {
-        agent: "codex",
-        event: "PostToolUse",
-        when: None,
-        out: Out::Working,
-    },
-    // Claude only: a turn that ends on an API error sends no `Stop` (it is a failure, with the
-    // error as its detail), and an auto-mode denial means
-    // no dialog is coming: the agent carries on with the refusal.
-    Rule {
-        agent: "claude",
-        event: "StopFailure",
-        when: None,
-        out: Out::Failed(&["error_details", "error"]),
-    },
-    Rule {
-        agent: "claude",
-        event: "PermissionDenied",
-        when: None,
-        out: Out::Working,
-    },
-    // A user interrupt ends the turn without a Stop, and the session ending leaves the pane at
-    // its shell: either way nothing is pending any more.
-    Rule {
-        agent: "claude",
-        event: "Interrupt",
-        when: None,
-        out: Out::Idle { background: None },
-    },
-    Rule {
-        agent: "claude",
-        event: "SessionEnd",
-        when: None,
-        out: Out::Idle { background: None },
-    },
-    Rule {
-        agent: "codex",
-        event: "Interrupt",
-        when: None,
-        out: Out::Idle { background: None },
-    },
-    Rule {
-        agent: "codex",
-        event: "SessionEnd",
-        when: None,
-        out: Out::Idle { background: None },
-    },
-    Rule {
-        agent: "codex",
-        event: "PermissionRequest",
-        when: None,
-        out: Out::Blocked(WaitKind::Approval, Some("tool_name")),
-    },
-    Rule {
-        agent: "codex",
-        event: "Stop",
-        when: None,
-        out: Out::Idle { background: None },
-    },
-];
-
 /// The state a hook event reports, with its wait (the `wait` of `pane.report`).
 #[derive(Debug, PartialEq)]
 pub struct Mapped {
     pub state: State,
     pub wait: Option<Value>,
+    /// What the agent said ended its turn, when the event carries it: cut to 8 KiB here (the
+    /// daemon masks it).
+    pub reply: Option<String>,
 }
 
 /// Task statuses that mean the task is over, so it is not background work.
@@ -235,44 +62,53 @@ const TERMINAL: &[&str] = &[
     "finished",
 ];
 
-/// What the event `event` of `agent` with this JSON `payload` reports; `None` when no row
+/// What the event `event` with this JSON `payload` reports under `profile`; `None` when no row
 /// matches (the event is not one we know, or a notification type that says nothing about state).
-pub fn map_event(agent: &str, event: &str, payload: &Value) -> Option<Mapped> {
-    let rule = RULES.iter().find(|r| {
-        r.agent == agent
-            && r.event == event
-            && r.when.is_none_or(|(field, values)| {
-                payload[field].as_str().is_some_and(|v| values.contains(&v))
+pub fn map_event(profile: &HookProfile, event: &str, payload: &Value) -> Option<Mapped> {
+    let rule = profile.rules.iter().find(|r| {
+        r.event == event
+            && r.when.as_ref().is_none_or(|w| {
+                payload[w.field.as_str()]
+                    .as_str()
+                    .is_some_and(|v| w.values.iter().any(|x| x == v))
             })
     })?;
-    Some(match rule.out {
-        Out::Working => Mapped {
+    let field = |f: &str| payload[f].as_str();
+    Some(match &rule.out {
+        HookOut::Working => Mapped {
             state: State::Working,
             wait: None,
+            reply: None,
         },
-        Out::Blocked(kind, detail) => Mapped {
+        HookOut::Blocked { wait, detail } => Mapped {
             state: State::Blocked,
             wait: Some(wait_json(
-                kind,
-                detail.and_then(|f| payload[f].as_str()),
+                match wait {
+                    HookWait::Approval => WaitKind::Approval,
+                    HookWait::Input => WaitKind::Input,
+                },
+                detail.as_deref().and_then(field),
                 None,
             )),
+            reply: None,
         },
-        Out::Failed(fields) => {
+        HookOut::Failed { fields } => {
             // A payload can be large and the report is one bounded frame: cut it here (the
             // daemon masks and cuts it to the shown bound when it validates the report).
             let text: Option<String> = fields
                 .iter()
-                .filter_map(|f| payload[*f].as_str())
+                .filter_map(|f| field(f))
                 .find(|t| !t.trim().is_empty())
                 .map(|t| t.chars().take(1024).collect());
             Mapped {
                 state: State::Failed,
                 wait: Some(wait_json(WaitKind::Error, text.as_deref(), None)),
+                reply: None,
             }
         }
-        Out::Idle { background } => {
+        HookOut::Idle { background, reply } => {
             let tasks: Vec<&Value> = background
+                .as_deref()
                 .and_then(|f| payload[f].as_array())
                 .into_iter()
                 .flatten()
@@ -298,9 +134,62 @@ pub fn map_event(agent: &str, event: &str, payload: &Value) -> Option<Mapped> {
                         Some(json!({"count": tasks.len(), "types": types})),
                     )
                 }),
+                reply: reply
+                    .as_deref()
+                    .and_then(field)
+                    .filter(|t| !t.trim().is_empty())
+                    .map(|t| crate::platform::clip(t, 8192)),
             }
         }
     })
+}
+
+/// The most payload fields, listed tasks, and text a hook's JSON is cut to before it is sent on.
+const MAX_FIELDS: usize = 32;
+const MAX_TASKS: usize = 32;
+const MAX_TEXT: usize = 8192;
+const MAX_TASK_TEXT: usize = 256;
+
+/// The part of a hook's JSON a profile can read, bounded: top-level string fields (cut to 8 KiB)
+/// and lists of objects (at most 32, keeping only their short `type`, `status`, `description` and
+/// `summary` strings), at most 32 fields. Nothing else of a payload (tool input, transcripts) is
+/// carried on. The hook process cuts it before sending and the daemon cuts it again on receipt.
+pub fn bound_fields(payload: &Value) -> Value {
+    let mut out = serde_json::Map::new();
+    for (k, v) in payload.as_object().into_iter().flatten() {
+        if out.len() >= MAX_FIELDS {
+            break;
+        }
+        match v {
+            Value::String(t) if k.len() <= 64 => {
+                out.insert(k.clone(), json!(crate::platform::clip(t, MAX_TEXT)));
+            }
+            Value::Array(list) if k.len() <= 64 => {
+                let tasks: Vec<Value> = list
+                    .iter()
+                    .filter_map(Value::as_object)
+                    .take(MAX_TASKS)
+                    .map(|o| {
+                        let keep = ["type", "status", "description", "summary"];
+                        let m: serde_json::Map<String, Value> = keep
+                            .iter()
+                            .filter_map(|f| {
+                                let t = o.get(*f)?.as_str()?;
+                                Some((
+                                    f.to_string(),
+                                    json!(crate::platform::clip(t, MAX_TASK_TEXT)),
+                                ))
+                            })
+                            .collect();
+                        Value::Object(m)
+                    })
+                    .collect();
+                out.insert(k.clone(), Value::Array(tasks));
+            }
+            _ => {}
+        }
+    }
+    Value::Object(out)
 }
 
 /// A hook event is a precise statement of what happened, so its confidence is high.
@@ -315,19 +204,12 @@ fn wait_json(kind: WaitKind, detail: Option<&str>, background: Option<Value>) ->
     w
 }
 
-fn events(agent: &str) -> Option<&'static [(&'static str, &'static str)]> {
-    KINDS.iter().find(|k| k.agent == agent).map(|k| k.events)
-}
-
-/// Whether `agent` is a kind with hook data here.
-pub fn is_kind(agent: &str) -> bool {
-    KINDS.iter().any(|k| k.agent == agent)
-}
-
 /// The settings file of an agent under `home`.
-pub fn target(agent: &str, home: &Path) -> Option<PathBuf> {
-    let k = KINDS.iter().find(|k| k.agent == agent)?;
-    Some(k.settings.iter().fold(home.to_path_buf(), |p, s| p.join(s)))
+pub fn target(profile: &HookProfile, home: &Path) -> PathBuf {
+    profile
+        .settings
+        .iter()
+        .fold(home.to_path_buf(), |p, s| p.join(s))
 }
 
 /// `what` is a reported state, `subagent start|stop` (the hook's JSON on stdin names it) or
@@ -355,8 +237,13 @@ fn is_ours(entry: &Value) -> bool {
 ///
 /// `post_tool` says whether the opt-in `PostToolUse` entry is wanted: installing without it
 /// removes one that an earlier install with it left.
-pub fn merge(doc: &Value, agent: &str, install: bool, post_tool: bool) -> Result<Value, String> {
-    let evs = events(agent).ok_or("agent is claude or codex")?;
+pub fn merge(
+    doc: &Value,
+    agent: &str,
+    profile: &HookProfile,
+    install: bool,
+    post_tool: bool,
+) -> Result<Value, String> {
     let mut out = doc.clone();
     let Some(root) = out.as_object_mut() else {
         return Err("the file is not a JSON object".into());
@@ -370,8 +257,9 @@ pub fn merge(doc: &Value, agent: &str, install: bool, post_tool: bool) -> Result
         .or_insert_with(|| json!({}))
         .as_object_mut()
         .ok_or_else(|| "\"hooks\" is not an object".to_string())?;
-    for (event, what) in evs {
-        if hooks.get(*event).is_some_and(|l| !l.is_array()) {
+    for e in &profile.events {
+        let (event, what) = (e.event.as_str(), e.report.as_str());
+        if hooks.get(event).is_some_and(|l| !l.is_array()) {
             return Err(format!("hooks.{event} is not a list"));
         }
         let list = hooks
@@ -381,7 +269,7 @@ pub fn merge(doc: &Value, agent: &str, install: bool, post_tool: bool) -> Result
             .ok_or_else(|| format!("hooks.{event} is not a list"))?;
         let ours = json!({"hooks": [{"type": "command", "command": command(agent, event, what)}]});
         let at = list.iter().position(is_ours);
-        let wanted = install && (post_tool || *event != OPT_IN);
+        let wanted = install && (post_tool || event != OPT_IN);
         match (wanted, at) {
             (true, Some(i)) => list[i] = ours,
             (true, None) => list.push(ours),
@@ -395,7 +283,7 @@ pub fn merge(doc: &Value, agent: &str, install: bool, post_tool: bool) -> Result
             list.retain(|e| !is_ours(e));
         }
         if list.is_empty() && !wanted {
-            hooks.remove(*event);
+            hooks.remove(event);
         }
     }
     if hooks.is_empty()
@@ -472,9 +360,20 @@ fn home() -> Result<PathBuf, ErrorBody> {
         .ok_or_else(|| err("invalid_state", "HOME is not set"))
 }
 
-fn run(home: &Path, a: &A, install: bool, post_tool: bool) -> CallResult {
-    let file =
-        target(&a.agent, home).ok_or_else(|| err("invalid_params", "agent is claude or codex"))?;
+fn run(
+    home: &Path,
+    profile: Option<&HookProfile>,
+    a: &A,
+    install: bool,
+    post_tool: bool,
+) -> CallResult {
+    let profile = profile.ok_or_else(|| {
+        err(
+            "invalid_params",
+            "that agent kind has no hook profile; add `hooks` to its manifest entry",
+        )
+    })?;
+    let file = target(profile, home);
     let existed = file.exists();
     let before_text = if existed {
         if std::fs::metadata(&file)
@@ -493,6 +392,12 @@ fn run(home: &Path, a: &A, install: bool, post_tool: bool) -> CallResult {
     } else {
         String::new()
     };
+    if install && before_text.contains(crate::agents::integ::MARK) {
+        return Err(err(
+            "refused",
+            "this file already has report hooks from integration.hook_install, and a second set would report every event twice; uninstall those first (integration.hook_install with op:uninstall), then install here. The file was not touched",
+        ));
+    }
     let doc: Value = if before_text.trim().is_empty() {
         json!({})
     } else {
@@ -503,7 +408,7 @@ fn run(home: &Path, a: &A, install: bool, post_tool: bool) -> CallResult {
             )
         })?
     };
-    let merged = merge(&doc, &a.agent, install, post_tool)
+    let merged = merge(&doc, &a.agent, profile, install, post_tool)
         .map_err(|m| err("refused", format!("{m}; the file was not touched")))?;
     let would_change = merged != doc;
     let after_text = serde_json::to_string_pretty(&merged).unwrap_or_default() + "\n";
@@ -560,7 +465,19 @@ impl Runtime {
             .get("agent.hook_post_tool")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
-        run(&home()?, &a, m == "hooks.install", post_tool)
+        let profile = self.x_inner(|i| {
+            i.manifest
+                .active
+                .kind(&a.agent)
+                .and_then(|k| k.hooks.clone())
+        });
+        run(
+            &home()?,
+            profile.as_ref(),
+            &a,
+            m == "hooks.install",
+            post_tool,
+        )
     }
 }
 
@@ -575,30 +492,44 @@ mod tests {
         d
     }
 
-    fn go(home: &Path, agent: &str, install: bool, confirm: bool) -> Value {
-        go_with(home, agent, install, confirm, false)
+    /// A built-in kind's hook profile (what the manifest ships); `None` for any other name.
+    fn prof(agent: &str) -> Option<HookProfile> {
+        crate::agents::manifest::Manifest::builtin()
+            .kinds
+            .get(agent)
+            .and_then(|k| k.hooks.clone())
     }
 
-    fn go_with(home: &Path, agent: &str, install: bool, confirm: bool, post_tool: bool) -> Value {
+    fn call(home: &Path, agent: &str, confirm: bool, install: bool, post: bool) -> CallResult {
         run(
             home,
+            prof(agent).as_ref(),
             &A {
                 agent: agent.into(),
                 confirm,
             },
             install,
-            post_tool,
+            post,
         )
-        .unwrap()
+    }
+
+    fn go(home: &Path, agent: &str, install: bool, confirm: bool) -> Value {
+        go_with(home, agent, install, confirm, false)
+    }
+
+    fn go_with(home: &Path, agent: &str, install: bool, confirm: bool, post_tool: bool) -> Value {
+        call(home, agent, confirm, install, post_tool).unwrap()
     }
 
     fn map(agent: &str, event: &str, payload: Value) -> Option<(State, Option<Value>)> {
-        map_event(agent, event, &payload).map(|m| (m.state, m.wait))
+        prof(agent)
+            .and_then(|p| map_event(&p, event, &payload))
+            .map(|m| (m.state, m.wait))
     }
 
     #[test]
     fn the_notification_hook_does_not_report_every_notification_as_blocked() {
-        let doc = merge(&json!({}), "claude", true, false).unwrap();
+        let doc = merge(&json!({}), "claude", &prof("claude").unwrap(), true, false).unwrap();
         let cmd = doc["hooks"]["Notification"][0]["hooks"][0]["command"]
             .as_str()
             .unwrap();
@@ -720,17 +651,16 @@ mod tests {
             Some((State::Idle, None))
         );
         assert_eq!(map("codex", "Notification", tasks), None);
-        assert!(
-            RULES
-                .iter()
-                .filter(|r| r.agent == "codex")
-                .all(|r| matches!(
-                    r.out,
-                    Out::Blocked(WaitKind::Approval, _)
-                        | Out::Idle { background: None }
-                        | Out::Working
-                ))
-        );
+        assert!(prof("codex").unwrap().rules.iter().all(|r| matches!(
+            r.out,
+            HookOut::Blocked {
+                wait: HookWait::Approval,
+                ..
+            } | HookOut::Idle {
+                background: None,
+                reply: None,
+            } | HookOut::Working
+        )));
         // Claude-only events: rows for claude, none for codex.
         assert_eq!(
             map("claude", "StopFailure", json!({})),
@@ -752,8 +682,8 @@ mod tests {
     #[test]
     fn a_stop_failure_carries_its_error_text_bounded() {
         let detail = |p: Value| {
-            map_event("claude", "StopFailure", &p)
-                .and_then(|m| m.wait)
+            map("claude", "StopFailure", p)
+                .and_then(|m| m.1)
                 .and_then(|w| w["detail"].as_str().map(String::from))
         };
         assert_eq!(
@@ -768,6 +698,44 @@ mod tests {
         assert_eq!(detail(json!({"error_details": 7})), None);
         let long = detail(json!({"error_details": "x".repeat(60_000)})).unwrap();
         assert_eq!(long.len(), 1024);
+    }
+
+    #[test]
+    fn a_stop_event_carries_what_the_agent_said_bounded() {
+        let (claude, codex) = ("claude", "codex");
+        let said = |agent: &str, payload: Value| {
+            map_event(&prof(agent).unwrap(), "Stop", &payload)
+                .unwrap()
+                .reply
+        };
+        assert_eq!(
+            said(claude, json!({"last_assistant_message": "done: 3 files"})).as_deref(),
+            Some("done: 3 files")
+        );
+        let long = "é".repeat(20_000);
+        let cut = said(claude, json!({"last_assistant_message": long})).unwrap();
+        assert!(cut.len() <= 8192 && cut.chars().all(|c| c == 'é'));
+        assert_eq!(said(claude, json!({"last_assistant_message": 7})), None);
+        assert_eq!(said(claude, json!({"last_assistant_message": "  "})), None);
+        assert_eq!(said(claude, json!({})), None);
+        // Codex is not claimed to send it.
+        assert_eq!(said(codex, json!({"last_assistant_message": "x"})), None);
+    }
+
+    #[test]
+    fn a_second_installer_is_refused_where_the_other_one_already_reports() {
+        let claude = "claude";
+        let h = tmp("twice");
+        let f = target(&prof(claude).unwrap(), &h);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        let theirs = format!(
+            "{{\"hooks\":{{\"Stop\":[{{\"hooks\":[{{\"type\":\"command\",\"command\":\"true {}\"}}]}}]}}}}",
+            crate::agents::integ::MARK
+        );
+        std::fs::write(&f, &theirs).unwrap();
+        let e = call(&h, claude, true, true, false).unwrap_err();
+        assert_eq!(e.code, "refused");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), theirs);
     }
 
     #[test]
@@ -852,45 +820,16 @@ mod tests {
         let f = h.join(".claude/settings.json");
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
         std::fs::write(&f, "{ not json").unwrap();
-        let e = run(
-            &h,
-            &A {
-                agent: "claude".into(),
-                confirm: true,
-            },
-            true,
-            false,
-        )
-        .unwrap_err();
+        let e = call(&h, "claude", true, true, false).unwrap_err();
         assert_eq!(e.code, "refused");
         assert_eq!(std::fs::read_to_string(&f).unwrap(), "{ not json");
         std::fs::write(&f, r#"{"hooks": {"Stop": "oops"}}"#).unwrap();
         assert_eq!(
-            run(
-                &h,
-                &A {
-                    agent: "claude".into(),
-                    confirm: true
-                },
-                true,
-                false
-            )
-            .unwrap_err()
-            .code,
+            call(&h, "claude", true, true, false).unwrap_err().code,
             "refused"
         );
         assert_eq!(
-            run(
-                &h,
-                &A {
-                    agent: "vim".into(),
-                    confirm: true
-                },
-                true,
-                false
-            )
-            .unwrap_err()
-            .code,
+            call(&h, "vim", true, true, false).unwrap_err().code,
             "invalid_params"
         );
     }
@@ -899,7 +838,7 @@ mod tests {
     fn the_post_tool_hook_is_installed_only_on_request_and_follows_the_setting() {
         for agent in ["claude", "codex"] {
             let h = tmp(&format!("pt-{agent}"));
-            let f = target(agent, &h).unwrap();
+            let f = target(&prof(agent).unwrap(), &h);
             let read = || serde_json::from_slice::<Value>(&std::fs::read(&f).unwrap()).unwrap();
             let mine = |d: &Value| {
                 d["hooks"]["PostToolUse"][0]["hooks"][0]["command"]
@@ -956,7 +895,7 @@ mod tests {
     fn reinstalling_upgrades_an_old_install_in_place_and_uninstall_stays_clean() {
         for agent in ["claude", "codex"] {
             let h = tmp(&format!("up-{agent}"));
-            let f = target(agent, &h).unwrap();
+            let f = target(&prof(agent).unwrap(), &h);
             std::fs::create_dir_all(f.parent().unwrap()).unwrap();
             let mut old = old_install(agent);
             old["hooks"]["Stop"].as_array_mut().unwrap().insert(
@@ -996,6 +935,45 @@ mod tests {
                 "{agent}"
             );
         }
+    }
+
+    #[test]
+    fn the_shipped_profiles_are_valid_and_forwarded_fields_are_bounded() {
+        crate::agents::manifest::Manifest::builtin()
+            .validate()
+            .unwrap();
+        let mut p = serde_json::Map::new();
+        for i in 0..100 {
+            p.insert(format!("a{i:03}"), json!("x"));
+        }
+        p.insert("zlong".into(), json!("é".repeat(20_000)));
+        p.insert("num".into(), json!(7));
+        let kept = bound_fields(&Value::Object(p));
+        assert_eq!(kept.as_object().unwrap().len(), MAX_FIELDS);
+        assert_eq!(kept["a000"], "x");
+        assert!(kept.get("num").is_none() && kept.get("zlong").is_none());
+        let tasks: Vec<Value> = (0..100)
+            .map(|_| json!({"type": "t", "status": "running", "tool_input": "secret", "description": "d".repeat(999)}))
+            .collect();
+        let kept = bound_fields(
+            &json!({"background_tasks": tasks, "last_assistant_message": "é".repeat(20_000)}),
+        );
+        let list = kept["background_tasks"].as_array().unwrap();
+        assert_eq!(list.len(), MAX_TASKS);
+        assert!(list[0].get("tool_input").is_none());
+        assert!(list[0]["description"].as_str().unwrap().len() <= MAX_TASK_TEXT);
+        assert!(kept["last_assistant_message"].as_str().unwrap().len() <= MAX_TEXT);
+        assert_eq!(bound_fields(&Value::Null), json!({}));
+        // What was forwarded maps like the original payload did.
+        let m = map_event(
+            &prof("claude").unwrap(),
+            "Stop",
+            &bound_fields(
+                &json!({"background_tasks": [{"type": "bash", "status": "running", "x": 1}]}),
+            ),
+        )
+        .unwrap();
+        assert_eq!(m.wait.unwrap()["background"]["count"], 1);
     }
 
     #[test]

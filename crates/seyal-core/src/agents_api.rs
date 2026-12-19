@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use crate::{
     agent::{
-        Agent, Lifetime, Limits, Report, Source, State, WaitIn, command_for, exit_failure, observe,
-        resolve, resolve_at, resume_command, valid_name, wait_for,
+        Agent, Lifetime, Limits, Report, Source, State, WaitIn, exit_failure, observe, resolve,
+        resolve_at, settle_idle, valid_name, wait_for,
     },
     engine::api::{Key, KeyPress, Mods},
     runtime::{CallResult, Runtime, err, params, screen_text},
@@ -82,6 +82,11 @@ struct Interrupt {
     #[serde(default)]
     hard: bool,
 }
+/// Longest status message kept from a report, in bytes.
+const REPORT_MESSAGE_MAX: usize = 1000;
+/// Longest turn reply kept from a report, in bytes.
+const REPLY_MAX: usize = 8192;
+
 #[derive(Deserialize)]
 struct Rep {
     agent: String,
@@ -90,6 +95,8 @@ struct Rep {
     #[serde(default)]
     seq: u64,
     provider_session: Option<String>,
+    /// What the agent said ended its turn; only with idle, done or failed.
+    reply: Option<String>,
     /// Why the agent waits: an approval or a question with `blocked`, background work with `idle`.
     wait: Option<WaitIn>,
 }
@@ -111,6 +118,12 @@ fn report_in_force(
 }
 
 impl Runtime {
+    /// How long a screen that matches nothing must stand still before it reads idle
+    /// (`agent.settle_ms`).
+    pub(crate) fn settle_window(&self) -> Duration {
+        Duration::from_millis(self.setting_int("agent.settle_ms").clamp(200, 30_000) as u64)
+    }
+
     /// How long reports last now: the report TTL and the ceiling for a pending approval.
     pub(crate) fn report_limits(&self) -> Limits {
         let secs = self.setting_int("agent.wait_max_secs").clamp(60, 86_400) as u64;
@@ -181,7 +194,7 @@ impl Runtime {
         let snap = session.snapshot();
         let text = screen_text(&snap.screen);
         let (now, lim) = (Instant::now(), self.report_limits());
-        let observed = observe(&text);
+        let observed = settle_idle(observe(&text), session.quiet_for(), self.settle_window());
         let identity = report.as_ref().map(|r| (r.at, r.seq));
         let (report, ended) = report_in_force(
             session.shell_at_prompt(),
@@ -384,10 +397,18 @@ impl Runtime {
         let end = submitted_at + crate::pool::wait(a.timeout_ms, 120_000);
         let start_by = end.min(submitted_at + START_WINDOW);
         let mut started = false;
+        // This turn has shown work: a working or blocked report after the submission, or work on
+        // the screen after it. Before that, an idle or failed report may be the previous turn's
+        // late `Stop` and is not this turn's completion.
+        let mut turn_reported = false;
+        let mut work_on_screen = false;
         loop {
             self.poll_report(&a.agent, Some(&sid))?;
             let (_, report) = self.agent_session_report(&a.agent, Some(&sid))?;
             let report = report.filter(|r| r.at >= submitted_at);
+            turn_reported |= report
+                .as_ref()
+                .is_some_and(|r| matches!(r.state, State::Working | State::Blocked));
             let snap = s.snapshot();
             let text = screen_text(&snap.screen);
             // A direct PTY echo may itself contain a word from the state detector.
@@ -399,6 +420,8 @@ impl Runtime {
             } else {
                 observe(&text)
             };
+            work_on_screen |= snap.generation > before.generation
+                && matches!(observed, State::Working | State::Blocked);
             let (report, _) = report_in_force(
                 s.shell_at_prompt(),
                 report,
@@ -406,7 +429,14 @@ impl Runtime {
                 snap.generation,
                 Instant::now(),
             );
-            let (st, src) = resolve(report.as_ref(), observed, snap.exited, self.report_limits());
+            let report = report.filter(|r| {
+                !matches!(r.state, State::Idle | State::Failed)
+                    || turn_reported
+                    || (work_on_screen && observed != State::Working)
+            });
+            // An unrecognised screen is idle only once it has stood still (agent.settle_ms).
+            let settled = settle_idle(observed, s.quiet_for(), self.settle_window());
+            let (st, src) = resolve(report.as_ref(), settled, snap.exited, self.report_limits());
             let fresh_observation =
                 snap.generation > previous_generation && observed != previous_observed;
             previous_generation = snap.generation;
@@ -435,11 +465,18 @@ impl Runtime {
                 None
             };
             if let Some(outcome) = outcome {
-                return Ok(
-                    json!({"sent": true, "started": started, "state": st, "source": src,
+                let mut done = json!({"sent": true, "started": started, "state": st, "source": src,
                     "timed_out": outcome == "stalled_working", "outcome": outcome, "text": text,
-                    "note": "outcome describes observed activity only; it does not say the task succeeded"}),
-                );
+                    "note": "outcome describes observed activity only; it does not say the task succeeded"});
+                // What the agent itself said ended this turn, when the report that ended it
+                // carried it (a claim: it is labelled as reported).
+                if outcome == "settled_after_activity"
+                    && src == Source::Reported
+                    && let Some(reply) = report.as_ref().and_then(|r| r.reply.clone())
+                {
+                    done["reply"] = json!({"text": reply, "source": "reported"});
+                }
+                return Ok(done);
             }
             let deadline = if started { end } else { start_by };
             s.wait_change(
@@ -486,28 +523,16 @@ impl Runtime {
                 {
                     return Err(err("not_found", format!("no parent agent {parent}")));
                 }
-                let argv = match (a.argv, command_for(&a.kind)) {
-                    _ if a.resume.is_some() => {
-                        resume_command(&a.kind, a.resume.as_deref().unwrap_or_default())
-                            .ok_or_else(|| {
-                                err(
-                                    "invalid_params",
-                                    "cannot resume this kind or id; start fresh",
-                                )
-                            })?
-                    }
-                    (Some(v), _) if !v.is_empty() => v,
-                    (_, Some(c)) => c.iter().map(|s| s.to_string()).collect(),
-                    _ => {
-                        return Err(err(
-                            "invalid_params",
-                            format!("unknown kind {}; give argv", a.kind),
-                        ));
-                    }
-                };
+                let argv = self
+                    .launch_for(&a.kind, a.argv.as_deref(), a.resume.as_deref())?
+                    .argv;
                 let placed = self.place_agent(&a.name, &argv, &a.place)?;
                 let (sid, pane) = (placed.session, placed.pane);
                 let now = Instant::now();
+                // Detection may have recorded this program between its start and here. The one
+                // that was started on purpose is the record; the guess goes. Read before the
+                // agents lock is taken: detection takes these two locks in the other order.
+                let detected = self.observed_agents.locked().get(&sid).cloned();
                 // Re-check the name where we insert; a concurrent start loses and cleans up.
                 let mut agents = self.agents.locked();
                 if agents.contains_key(&a.name) {
@@ -521,13 +546,18 @@ impl Runtime {
                     }
                     return Err(err("conflict", format!("agent {} already exists", a.name)));
                 }
+                let replaced = detected
+                    .filter(|n| agents.get(n).is_some_and(|x| x.session == sid))
+                    .inspect(|n| {
+                        agents.remove(n);
+                    });
                 agents.insert(
                     a.name.clone(),
                     Agent {
                         name: a.name.clone(),
                         kind: a.kind,
                         pane,
-                        session: sid,
+                        session: sid.clone(),
                         parent: a.parent,
                         role: a.role,
                         lifetime: a.lifetime,
@@ -541,6 +571,13 @@ impl Runtime {
                     },
                 );
                 drop(agents); // agent_json takes the same lock
+                if let Some(n) = replaced {
+                    self.observed_agents.locked().remove(&sid);
+                    self.emit(
+                        "agent.removed",
+                        json!({"agent": n, "source": "observed", "replaced_by": a.name}),
+                    );
+                }
                 self.emit("agent.started", json!({"agent": a.name}));
                 let session = self.agents.locked().get(&a.name).map(|x| x.session.clone());
                 self.note_owned("agent", &a.name, session);
@@ -564,6 +601,23 @@ impl Runtime {
             }
             "agent.report" => {
                 let a: Rep = params(p)?;
+                if a.reply.is_some()
+                    && !matches!(a.state, State::Idle | State::Done | State::Failed)
+                {
+                    return Err(err(
+                        "invalid_params",
+                        "reply goes with idle, done or failed: it is what ended the turn",
+                    ));
+                }
+                // The status line and the reply are claims: masked, then bounded, before they
+                // are kept or shown.
+                let message = a
+                    .message
+                    .map(|m| crate::platform::clip(&self.scrub_text(&m), REPORT_MESSAGE_MAX));
+                let reply = a
+                    .reply
+                    .map(|r| crate::platform::clip(&self.scrub_text(&r), REPLY_MAX))
+                    .filter(|r| !r.trim().is_empty());
                 // Masked and bounded before it is kept or shown.
                 let wait = a
                     .wait
@@ -586,14 +640,18 @@ impl Runtime {
                 let screen_gen = self.get(&sid).map(|s| s.generation()).unwrap_or(0);
                 x.report = Some(Report {
                     state: a.state,
-                    message: a.message,
+                    message,
                     seq: a.seq,
                     at: Instant::now(),
                     wait,
                     screen_gen,
                     set_aside: false,
+                    reply: reply.clone(),
                 });
                 drop(ag);
+                if let Some(text) = &reply {
+                    crate::agents::integ::thread_push(self, &a.agent, "reported", "reply", text);
+                }
                 // A turn that starts and ends between two samples still counts.
                 self.note_reported(&a.agent, &sid, a.state);
                 Ok(json!({"applied": true}))
@@ -617,6 +675,15 @@ impl Runtime {
                 let end = begun + crate::pool::wait(a.timeout_ms, 120_000);
                 let mut first = true;
                 loop {
+                    // Taken before the states are read, so a change while they are computed
+                    // wakes the next wait at once instead of after the tick.
+                    let watch = targets
+                        .first()
+                        .and_then(|(_, sid)| self.get(sid).ok())
+                        .map(|s| {
+                            let g = s.snapshot().generation;
+                            (s, g)
+                        });
                     let mut states = vec![];
                     for (name, sid) in &targets {
                         let (st, ..) = self.agent_state(name, Some(sid))?;
@@ -643,7 +710,15 @@ impl Runtime {
                         );
                     }
                     first = false;
-                    std::thread::sleep(left.min(Duration::from_millis(100)));
+                    // A screen change wakes the wait at once; the tick still covers what no
+                    // screen change announces (a report, the settle window, other agents).
+                    let tick = left.min(Duration::from_millis(100));
+                    match &watch {
+                        Some((session, g)) if !session.has_exited() => {
+                            session.wait_change(*g, tick);
+                        }
+                        _ => std::thread::sleep(tick),
+                    }
                 }
             }
             "agent.interrupt" => {
@@ -706,10 +781,7 @@ impl Runtime {
                                 continue;
                             }
                             // Common shell prompts
-                            if line.ends_with("> ")
-                                || line.ends_with("$ ")
-                                || line.ends_with("# ")
-                                || line.contains("standin-ready")
+                            if line.ends_with("> ") || line.ends_with("$ ") || line.ends_with("# ")
                             {
                                 reply_start = i + 1;
                                 break;
@@ -719,12 +791,27 @@ impl Runtime {
                         let reply_text = lines[reply_start..].join("\n");
                         let reply_len = reply_text.len();
 
+                        // What the agent itself said about its turn (a hook or report message),
+                        // bounded; the text below is only what the screen showed.
+                        let reported = self
+                            .call("agent.get", json!({"agent": a.agent}))
+                            .ok()
+                            .and_then(|v| v["reported_message"].as_str().map(str::to_owned))
+                            .map(|m| m.chars().take(1000).collect::<String>());
+                        let text = if reply_len > 10000 {
+                            // Cut on a character boundary: a byte index inside one would panic.
+                            let cut = (0..=10000)
+                                .rev()
+                                .find(|i| reply_text.is_char_boundary(*i))
+                                .unwrap_or(0);
+                            format!("{}...[truncated]", &reply_text[..cut])
+                        } else {
+                            reply_text
+                        };
                         Ok(json!({
-                            "text": if reply_len > 10000 {
-                                format!("{}...[truncated]", &reply_text[..10000])
-                            } else {
-                                reply_text
-                            },
+                            "text": text,
+                            "source": "screen",
+                            "reported_message": reported,
                             "lines": lines[reply_start..].len(),
                             "truncated": reply_len > 10000
                         }))

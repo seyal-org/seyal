@@ -15,6 +15,10 @@ use super::{now_ms, sha_hex};
 const MAX_KINDS: usize = 64;
 const MAX_RULES: usize = 64;
 const MAX_STR: usize = 256;
+const MAX_ARGV: usize = 16;
+const MAX_HOOK_EVENTS: usize = 32;
+const MAX_HOOK_RULES: usize = 64;
+const MAX_HOOK_VALUES: usize = 16;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Rule {
@@ -50,6 +54,74 @@ pub struct Perm {
     pub weakens: bool,
 }
 
+/// What a blocked hook rule waits for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HookWait {
+    Approval,
+    Input,
+}
+
+/// An event the agent's own settings file gets a hook for, and what that hook runs: `report` is a
+/// state name (`working`, `idle`, `blocked`, `done`, `failed`), `subagent start`, `subagent stop`,
+/// or `hook` (the event's JSON is mapped by the profile's rules).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookEvent {
+    pub event: String,
+    pub report: String,
+}
+
+/// Selects a rule by one payload field: its string value is one of `values`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookWhen {
+    pub field: String,
+    pub values: Vec<String>,
+}
+
+/// What a rule makes of the pane's agent. Payload fields are named, never carried whole.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum HookOut {
+    /// Blocked, waiting for this kind of answer; `detail` names the payload field to show.
+    Blocked {
+        wait: HookWait,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+    },
+    /// The agent is working again.
+    Working,
+    /// The turn ended in an error: the first of these fields that holds text is the detail.
+    Failed { fields: Vec<String> },
+    /// The turn is over. `background` names the field listing tasks that may still run, `reply`
+    /// the field holding what the agent said.
+    Idle {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        background: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply: Option<String>,
+    },
+}
+
+/// One row of the event table: the first row for `event` whose `when` holds is the outcome.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookRule {
+    pub event: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<HookWhen>,
+    pub out: HookOut,
+}
+
+/// How an agent kind reports through its own hooks: where its settings file is (path components
+/// under the home directory), which events get a hook, and how an event's JSON maps to a state.
+/// An event with no rule changes nothing. A kind with no profile has no hook installer.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookProfile {
+    pub settings: Vec<String>,
+    pub events: Vec<HookEvent>,
+    #[serde(default)]
+    pub rules: Vec<HookRule>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct KindManifest {
     /// Process basenames that identify this agent in the process tree.
@@ -65,6 +137,24 @@ pub struct KindManifest {
     pub queue: bool,
     #[serde(default)]
     pub command: Vec<String>,
+    /// Launch argv prefix that resumes a provider conversation; the conversation id is appended
+    /// as the last argument. Empty means this kind has no verified resume form (never guessed).
+    #[serde(default)]
+    pub resume: Vec<String>,
+    /// Arguments (after the program) that list this agent's registered MCP servers. Empty means
+    /// Seyal does not register itself with this kind.
+    #[serde(default)]
+    pub mcp_list: Vec<String>,
+    /// Arguments (after the program) that register an MCP server; `{name}` is the server name and
+    /// the last argument separates the server's own command, which is appended.
+    #[serde(default)]
+    pub mcp_add: Vec<String>,
+    /// Keep this kind out of `agent.presets` (it only has a launch command, no preset options).
+    #[serde(default)]
+    pub hide_presets: bool,
+    /// Position in listings such as `integration.inventory`; 0 sorts last, ties by name.
+    #[serde(default)]
+    pub order: u32,
     #[serde(default)]
     pub models: Vec<String>,
     #[serde(default)]
@@ -77,6 +167,9 @@ pub struct KindManifest {
     pub permissions: Vec<Perm>,
     #[serde(default)]
     pub default_permission: Option<String>,
+    /// How this kind's hooks are installed and read; `None` means no hook installer for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hooks: Option<HookProfile>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -105,6 +198,137 @@ fn perm(name: &str, args: &[&str], weakens: bool) -> Perm {
         name: name.into(),
         args: args.iter().map(|s| s.to_string()).collect(),
         weakens,
+    }
+}
+
+fn he(event: &str, report: &str) -> HookEvent {
+    HookEvent {
+        event: event.into(),
+        report: report.into(),
+    }
+}
+
+fn hr(event: &str, when: Option<(&str, &[&str])>, out: HookOut) -> HookRule {
+    HookRule {
+        event: event.into(),
+        when: when.map(|(field, values)| HookWhen {
+            field: field.into(),
+            values: values.iter().map(|v| v.to_string()).collect(),
+        }),
+        out,
+    }
+}
+
+fn blocked(wait: HookWait, detail: Option<&str>) -> HookOut {
+    HookOut::Blocked {
+        wait,
+        detail: detail.map(String::from),
+    }
+}
+
+fn idle(background: Option<&str>, reply: Option<&str>) -> HookOut {
+    HookOut::Idle {
+        background: background.map(String::from),
+        reply: reply.map(String::from),
+    }
+}
+
+fn path(parts: &[&str]) -> Vec<String> {
+    parts.iter().map(|s| s.to_string()).collect()
+}
+
+/// The first agent's hook data. Claude only: a turn that ends on an API error sends no `Stop` (it
+/// is a failure, with the error as its detail), an auto-mode denial means no dialog is coming, a
+/// question has its own notification types, and a stop may list background tasks.
+fn hooks_claude() -> HookProfile {
+    use HookWait::{Approval, Input};
+    let n = "Notification";
+    let ty = "notification_type";
+    HookProfile {
+        settings: path(&[".claude", "settings.json"]),
+        events: vec![
+            he("UserPromptSubmit", "working"),
+            he(n, "hook"),
+            he("PermissionRequest", "hook"),
+            he("Stop", "hook"),
+            he("Interrupt", "hook"),
+            he("SessionEnd", "hook"),
+            he("PostToolUse", "hook"),
+            he("StopFailure", "hook"),
+            he("PermissionDenied", "hook"),
+            he("SubagentStart", "subagent start"),
+            he("SubagentStop", "subagent stop"),
+        ],
+        rules: vec![
+            hr(
+                n,
+                Some((ty, &["permission_prompt"])),
+                blocked(Approval, None),
+            ),
+            hr(
+                n,
+                Some((ty, &["elicitation_dialog", "elicitation_url_dialog"])),
+                blocked(Input, None),
+            ),
+            // A dialog was answered or dismissed: the agent carries on.
+            hr(
+                n,
+                Some((ty, &["elicitation_response", "elicitation_complete"])),
+                HookOut::Working,
+            ),
+            // The turn is over and the agent waits for the next prompt.
+            hr(n, Some((ty, &["idle_prompt"])), idle(None, None)),
+            hr(
+                "PermissionRequest",
+                None,
+                blocked(Approval, Some("tool_name")),
+            ),
+            hr(
+                "Stop",
+                None,
+                idle(Some("background_tasks"), Some("last_assistant_message")),
+            ),
+            // Opt-in: a tool ran, so any approval for it was answered and the agent works.
+            hr("PostToolUse", None, HookOut::Working),
+            hr(
+                "StopFailure",
+                None,
+                HookOut::Failed {
+                    fields: path(&["error_details", "error"]),
+                },
+            ),
+            hr("PermissionDenied", None, HookOut::Working),
+            // A user interrupt ends the turn without a Stop, and the session ending leaves the
+            // pane at its shell: either way nothing is pending any more.
+            hr("Interrupt", None, idle(None, None)),
+            hr("SessionEnd", None, idle(None, None)),
+        ],
+    }
+}
+
+/// The second agent's hook data: no question or background event, so no such rows.
+fn hooks_codex() -> HookProfile {
+    HookProfile {
+        settings: path(&[".codex", "hooks.json"]),
+        events: vec![
+            he("UserPromptSubmit", "working"),
+            he("PermissionRequest", "hook"),
+            he("Stop", "hook"),
+            he("Interrupt", "hook"),
+            he("SessionEnd", "hook"),
+            he("PostToolUse", "hook"),
+        ],
+        rules: vec![
+            hr("PostToolUse", None, HookOut::Working),
+            hr("Interrupt", None, idle(None, None)),
+            hr("SessionEnd", None, idle(None, None)),
+            hr(
+                "PermissionRequest",
+                None,
+                blocked(HookWait::Approval, Some("tool_name")),
+            ),
+            hr("Stop", None, idle(None, None)),
+        ],
     }
 }
 
@@ -205,6 +429,12 @@ impl Manifest {
                 &["Escape"],
             )],
             command: vec!["claude".into()],
+            resume: vec!["claude".into(), "--resume".into()],
+            mcp_list: ["mcp", "list"].map(String::from).to_vec(),
+            mcp_add: ["mcp", "add", "--scope", "user", "{name}", "--"]
+                .map(String::from)
+                .to_vec(),
+            order: 1,
             model_args: vec!["--model".into(), "{}".into()],
             permissions: vec![
                 perm("default", &[], false),
@@ -213,6 +443,7 @@ impl Manifest {
                 perm("bypass", &["--dangerously-skip-permissions"], true),
             ],
             default_permission: Some("default".into()),
+            hooks: Some(hooks_claude()),
             ..Default::default()
         };
         let codex = KindManifest {
@@ -220,6 +451,10 @@ impl Manifest {
             identify: vec!["codex".into()],
             queue: true,
             command: vec!["codex".into()],
+            resume: vec!["codex".into(), "resume".into()],
+            mcp_list: ["mcp", "list"].map(String::from).to_vec(),
+            mcp_add: ["mcp", "add", "{name}", "--"].map(String::from).to_vec(),
+            order: 2,
             model_args: vec!["--model".into(), "{}".into()],
             effort_args: vec!["-c".into(), "model_reasoning_effort={}".into()],
             efforts: vec!["low".into(), "medium".into(), "high".into()],
@@ -229,9 +464,26 @@ impl Manifest {
                 perm("full-access", &["--sandbox", "danger-full-access"], true),
             ],
             default_permission: Some("workspace-write".into()),
+            hooks: Some(hooks_codex()),
             ..Default::default()
         };
         let mut kinds = HashMap::new();
+        // Launch-only kinds: a command and nothing more is claimed for them. No preset options,
+        // no resume form, until each is exercised.
+        for (i, k) in ["gemini", "opencode", "amp", "pi", "droid", "copilot"]
+            .into_iter()
+            .enumerate()
+        {
+            kinds.insert(
+                k.to_string(),
+                KindManifest {
+                    command: vec![k.into()],
+                    hide_presets: true,
+                    order: 3 + i as u32,
+                    ..Default::default()
+                },
+            );
+        }
         kinds.insert("generic".to_string(), generic);
         kinds.insert("claude".to_string(), claude);
         kinds.insert("codex".to_string(), codex);
@@ -285,8 +537,33 @@ impl Manifest {
             if m.rules.len() > MAX_RULES {
                 return Err(format!("{k}: too many rules"));
             }
-            for x in m.process_names.iter().chain(&m.identify).chain(&m.command) {
+            for x in m
+                .process_names
+                .iter()
+                .chain(&m.identify)
+                .chain(&m.command)
+                .chain(&m.resume)
+                .chain(&m.mcp_list)
+                .chain(&m.mcp_add)
+            {
                 s(x, "string")?;
+            }
+            if m.command.len() > MAX_ARGV
+                || m.resume.len() > MAX_ARGV
+                || m.mcp_list.len() > MAX_ARGV
+                || m.mcp_add.len() > MAX_ARGV
+            {
+                return Err(format!(
+                    "{k}: command, resume and mcp arguments take at most {MAX_ARGV} each"
+                ));
+            }
+            if !m.mcp_add.is_empty() && (m.command.is_empty() || m.mcp_list.is_empty()) {
+                return Err(format!("{k}: mcp_add needs a command and mcp_list"));
+            }
+            if m.resume.iter().any(|a| a.contains("{}")) {
+                return Err(format!(
+                    "{k}: resume is a prefix; the id is appended, no {{}}"
+                ));
             }
             for rule in &m.rules {
                 s(&rule.id, "rule id")?;
@@ -320,9 +597,111 @@ impl Manifest {
                     s(a, "permission arg")?;
                 }
             }
+            if let Some(e) = m.hooks.as_ref().and_then(|h| validate_hooks(k, h)) {
+                return Err(e);
+            }
         }
         Ok(())
     }
+}
+
+/// A name that is safe in a settings file and a shell word: letters, digits and `_`, plus `-`
+/// when `dashes` (event names; payload field names take none).
+fn plain(x: &str, dashes: bool) -> bool {
+    !x.is_empty()
+        && x.len() <= 64
+        && x.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || (dashes && c == '-'))
+}
+
+/// The first problem with a kind's hook profile, if any.
+fn validate_hooks(k: &str, h: &HookProfile) -> Option<String> {
+    let path_ok = |c: &str| {
+        !c.is_empty()
+            && c.len() <= 64
+            && c != "."
+            && c != ".."
+            && !c
+                .chars()
+                .any(|ch| ch.is_control() || matches!(ch, '/' | '\\'))
+    };
+    if h.settings.is_empty() || h.settings.len() > 4 || !h.settings.iter().all(|c| path_ok(c)) {
+        return Some(format!(
+            "{k}: hooks.settings is 1 to 4 plain names under the home directory (no '..' or separators)"
+        ));
+    }
+    if h.events.is_empty() || h.events.len() > MAX_HOOK_EVENTS {
+        return Some(format!(
+            "{k}: hooks.events takes 1 to {MAX_HOOK_EVENTS} entries"
+        ));
+    }
+    if h.rules.len() > MAX_HOOK_RULES {
+        return Some(format!("{k}: hooks.rules takes at most {MAX_HOOK_RULES}"));
+    }
+    for (i, e) in h.events.iter().enumerate() {
+        if !plain(&e.event, true) || h.events[..i].iter().any(|o| o.event == e.event) {
+            return Some(format!(
+                "{k}: hooks event {:?} must be a unique plain name",
+                e.event
+            ));
+        }
+        if !matches!(
+            e.report.as_str(),
+            "working"
+                | "idle"
+                | "blocked"
+                | "done"
+                | "failed"
+                | "hook"
+                | "subagent start"
+                | "subagent stop"
+        ) {
+            return Some(format!(
+                "{k}/{}: hooks report is a state, `hook`, `subagent start` or `subagent stop`",
+                e.event
+            ));
+        }
+    }
+    let field = |f: &str| plain(f, false);
+    for r in &h.rules {
+        if !h
+            .events
+            .iter()
+            .any(|e| e.event == r.event && e.report == "hook")
+        {
+            return Some(format!(
+                "{k}: hooks rule for {:?} needs an event with report `hook`",
+                r.event
+            ));
+        }
+        if let Some(w) = &r.when
+            && (!field(&w.field)
+                || w.values.is_empty()
+                || w.values.len() > MAX_HOOK_VALUES
+                || w.values
+                    .iter()
+                    .any(|v| v.len() > MAX_STR || v.chars().any(|c| c.is_control())))
+        {
+            return Some(format!("{k}/{}: bad hooks `when`", r.event));
+        }
+        let fields_ok = match &r.out {
+            HookOut::Blocked { detail, .. } => detail.as_deref().is_none_or(field),
+            HookOut::Working => true,
+            HookOut::Failed { fields } => {
+                !fields.is_empty() && fields.len() <= 8 && fields.iter().all(|f| field(f))
+            }
+            HookOut::Idle { background, reply } => {
+                background.as_deref().is_none_or(field) && reply.as_deref().is_none_or(field)
+            }
+        };
+        if !fields_ok {
+            return Some(format!(
+                "{k}/{}: bad payload field name in hooks out",
+                r.event
+            ));
+        }
+    }
+    None
 }
 
 #[derive(Clone)]
@@ -354,7 +733,50 @@ impl Default for Store {
     }
 }
 
+/// True when the two entries launch differently.
+fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
+    let perms = |k: &KindManifest| -> Vec<(String, Vec<String>)> {
+        k.permissions
+            .iter()
+            .map(|p| (p.name.clone(), p.args.clone()))
+            .collect()
+    };
+    a.command != b.command
+        || a.resume != b.resume
+        || a.model_args != b.model_args
+        || a.effort_args != b.effort_args
+        || a.mcp_list != b.mcp_list
+        || a.mcp_add != b.mcp_add
+        || perms(a) != perms(b)
+        || a.hooks != b.hooks
+}
+
 impl Store {
+    /// Kinds already in the active manifest whose incoming entry would change what a launch
+    /// executes (command, resume form, model/effort/permission arguments) or which file a hook
+    /// installer edits and what it runs (the `hooks` profile). Screen-rule changes do not count:
+    /// they only affect how a screen is read. A manifest that does not parse yields no names
+    /// here; `load` reports that error itself.
+    pub fn exec_changes(&self, text: &str) -> Vec<String> {
+        let Ok(incoming) = serde_json::from_str::<Manifest>(text) else {
+            return Vec::new();
+        };
+        let mut out: Vec<String> = incoming
+            .kinds
+            .iter()
+            .filter(|(k, new)| {
+                self.active
+                    .manifest
+                    .kinds
+                    .get(*k)
+                    .is_some_and(|old| exec_differs(old, new))
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        out.sort();
+        out
+    }
+
     /// Merges `text` over the active manifest (per kind) and activates it if valid.
     pub fn load(
         &mut self,

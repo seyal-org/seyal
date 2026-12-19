@@ -278,7 +278,7 @@ impl Runtime {
             .manifest
             .kinds
             .iter()
-            .filter(|(_, k)| !k.command.is_empty())
+            .filter(|(_, k)| !k.command.is_empty() && !k.hide_presets)
             .collect();
         kinds.sort_by_key(|(k, _)| (*k).clone());
         json!(kinds.into_iter().map(|(k, km)| {
@@ -324,7 +324,7 @@ impl Runtime {
         let m = self.x_inner(|i| i.manifest.active.clone());
         let km = m
             .kind(kind)
-            .filter(|k| !k.command.is_empty())
+            .filter(|k| !k.command.is_empty() && !k.hide_presets)
             .ok_or_else(|| err("invalid_params", format!("no preset for kind {kind}")))?;
         let mut argv = km.command.clone();
         let mut applied = vec![];

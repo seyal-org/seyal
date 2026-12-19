@@ -336,6 +336,7 @@ The Settings window does not show these. Set them in the config file.
 | --- | --- | --- | --- |
 | `activity.max_items` | `100` | not shown in the window | Most agents and most background items activity.state reports |
 | `agent.report_ttl_secs` | `120` | not shown in the window | How long a reported agent state overrides observation |
+| `agent.settle_ms` | `1500` | not shown in the window | How long an agent's screen must stand still, when it matches no known text, before it reads idle instead of unknown |
 | `agent.wait_max_secs` | `900` | not shown in the window | The longest a reported approval or question keeps an agent blocked when no hook reports it answered |
 | `agents.detect_interval_ms` | `1000` | not shown in the window | How often the supervisor checks for auto-detectable agents; 0 disables detection |
 | `browser.max_instances` | `4` | not shown in the window | Most agent browsers open at once |

@@ -640,6 +640,12 @@ pub const DEFS: &[Def] = &[
         description: "The longest a reported approval or question keeps an agent blocked when no hook reports it answered",
     },
     Def {
+        key: "agent.settle_ms",
+        kind: Kind::Int(200, 30_000),
+        default: || json!(crate::agent::SETTLE_DEFAULT_MS),
+        description: "How long an agent's screen must stand still, when it matches no known text, before it reads idle instead of unknown",
+    },
+    Def {
         key: "agent.hook_post_tool",
         kind: Kind::Bool,
         default: || json!(false),

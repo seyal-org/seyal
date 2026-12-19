@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::server;
+use crate::{agents::manifest::Manifest, server};
 
 const NAME: &str = "seyal";
 
@@ -49,24 +49,45 @@ fn mcp_binary() -> Option<PathBuf> {
 /// Instructions shown when a connection has no authority.
 pub const OPT_IN: &str = "seyal-mcp holds no permissions while the shared mcp profile is off: ask the person to enable it with `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":true}'`, or issue it a token with `token.issue` (profile mcp) and give it as SEYAL_TOKEN. Until then every tool call returns 'the mcp profile is off'.";
 
-/// Registers `seyal-mcp` with `agent` (`claude` or `codex`) at user scope. Idempotent. The adapter
-/// is inert until the user opts in: see [`OPT_IN`].
+/// Registers `seyal-mcp` with the agent kind `agent` using the MCP forms its manifest entry
+/// declares (`mcp_list`, `mcp_add`), at the scope that form names. Idempotent. The adapter is
+/// inert until the user opts in: see [`OPT_IN`]. Kinds come from the built-in manifest.
 pub fn register(agent: &str, dry_run: bool, launch: Option<Vec<String>>) -> (Outcome, Vec<String>) {
-    if !matches!(agent, "claude" | "codex") {
-        return (Outcome::Failed(format!("unknown agent {agent}")), vec![]);
-    }
-    if !on_path(agent) {
+    register_in(&Manifest::builtin(), agent, dry_run, launch)
+}
+
+/// [`register`] against a given manifest.
+pub fn register_in(
+    manifest: &Manifest,
+    agent: &str,
+    dry_run: bool,
+    launch: Option<Vec<String>>,
+) -> (Outcome, Vec<String>) {
+    let Some(km) = manifest
+        .kinds
+        .get(agent)
+        .filter(|k| !k.mcp_add.is_empty() && !k.mcp_list.is_empty() && !k.command.is_empty())
+    else {
+        return (
+            Outcome::Failed(format!(
+                "{agent} declares no MCP registration; add mcp_list and mcp_add to its manifest entry"
+            )),
+            vec![],
+        );
+    };
+    let program = km.command[0].clone();
+    if !on_path(&program) {
         return (Outcome::NotInstalled, vec![]);
     }
-    let mut list = crate::childenv::command(agent);
-    list.args(["mcp", "list"]);
+    let mut list = crate::childenv::command(&program);
+    list.args(&km.mcp_list);
     let listed = match crate::childenv::run_output(list, crate::childenv::LOCAL_TIMEOUT, 1 << 20) {
         Ok(o) if o.success() && o.complete => String::from_utf8_lossy(&o.stdout).to_string(),
         Ok(o) if o.timed_out => {
             return (
                 Outcome::Failed(format!(
                     "{} mcp list did not finish within {} s",
-                    agent,
+                    program,
                     crate::childenv::LOCAL_TIMEOUT.as_secs()
                 )),
                 vec![],
@@ -74,7 +95,9 @@ pub fn register(agent: &str, dry_run: bool, launch: Option<Vec<String>>) -> (Out
         }
         Ok(_) => {
             return (
-                Outcome::Failed(format!("{agent} mcp list did not return a complete result")),
+                Outcome::Failed(format!(
+                    "{program} mcp list did not return a complete result"
+                )),
                 vec![],
             );
         }
@@ -92,14 +115,9 @@ pub fn register(agent: &str, dry_run: bool, launch: Option<Vec<String>>) -> (Out
             vec![],
         );
     };
-    let mut cmd: Vec<String> = if agent == "claude" {
-        vec!["claude", "mcp", "add", "--scope", "user", NAME, "--"]
-    } else {
-        vec!["codex", "mcp", "add", NAME, "--"]
-    }
-    .into_iter()
-    .map(String::from)
-    .collect();
+    let mut cmd: Vec<String> = std::iter::once(program)
+        .chain(km.mcp_add.iter().map(|a| a.replace("{name}", NAME)))
+        .collect();
     cmd.extend(launch);
     if dry_run {
         return (Outcome::Registered, cmd);
@@ -132,14 +150,26 @@ pub fn register(agent: &str, dry_run: bool, launch: Option<Vec<String>>) -> (Out
 }
 
 /// Registers with every installed agent CLI. Safe to call at every app start.
-pub fn ensure_registered(
-    dry_run: bool,
-    launch: Option<Vec<String>>,
-) -> Vec<(&'static str, Outcome)> {
-    ["claude", "codex"]
+pub fn ensure_registered(dry_run: bool, launch: Option<Vec<String>>) -> Vec<(String, Outcome)> {
+    let manifest = Manifest::builtin();
+    registrable(&manifest)
         .into_iter()
-        .map(|a| (a, register(a, dry_run, launch.clone()).0))
+        .map(|a| {
+            let outcome = register_in(&manifest, &a, dry_run, launch.clone()).0;
+            (a, outcome)
+        })
         .collect()
+}
+
+/// The kinds of `manifest` that declare an MCP registration, in listing order.
+pub fn registrable(manifest: &Manifest) -> Vec<String> {
+    let mut kinds: Vec<(&String, &crate::agents::manifest::KindManifest)> = manifest
+        .kinds
+        .iter()
+        .filter(|(_, k)| !k.mcp_add.is_empty())
+        .collect();
+    kinds.sort_by_key(|(n, k)| (if k.order == 0 { u32::MAX } else { k.order }, (*n).clone()));
+    kinds.into_iter().map(|(n, _)| n.clone()).collect()
 }
 
 /// Starts Seyal when nothing is listening: the app (so the user sees the pane) when it is
@@ -197,75 +227,90 @@ pub fn ensure_running(
     Err("could not start Seyal (is seyal-term or seyald installed next to seyal-mcp?)".into())
 }
 
-/// Runs the MCP server on stdio until stdin closes. `app` is what to start when no Seyal is
-/// listening (the terminal app, normally); None means look next to this program.
-pub fn mcp_stdio(app: Option<std::path::PathBuf>) -> anyhow::Result<()> {
-    use crate::{client::Client, mcp, server};
+/// One connection's worth of adapter state: the daemon client and whether it has been restricted.
+/// Connecting is serialized across connections, so two requests arriving together while nothing
+/// is listening start Seyal once.
+fn adapter_call(socket: std::path::PathBuf, app: Option<std::path::PathBuf>) -> crate::mcp::CallFn {
+    use crate::client::Client;
     use serde_json::Value;
-    let socket = std::env::var_os("SEYAL_SOCKET")
-        .map(Into::into)
-        .unwrap_or_else(|| server::discover().socket);
+    static CONNECT: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let mut client: Option<Client> = None;
     let mut restricted = false;
-    let mut call = |action: &str, params: Value| -> Result<Value, String> {
-        if client.is_none() {
-            // Nothing listening: start Seyal (the app if installed) so "open a pane" just works.
-            if std::env::var_os("SEYAL_SOCKET").is_none()
-                && let Err(e) = ensure_running(std::time::Duration::from_secs(15), app.clone())
+    Box::new(
+        move |action: &str, params: Value| -> Result<Value, String> {
+            if client.is_none() {
+                let _one_at_a_time = CONNECT.lock().unwrap_or_else(|e| e.into_inner());
+                // Nothing listening: start Seyal (the app if installed) so "open a pane" just works.
+                if std::env::var_os("SEYAL_SOCKET").is_none()
+                    && let Err(e) = ensure_running(std::time::Duration::from_secs(15), app.clone())
+                {
+                    return Err(e);
+                }
+                client =
+                    Some(Client::connect(&socket).map_err(|e| {
+                        format!("cannot reach seyald at {}: {e}", socket.display())
+                    })?);
+            }
+            // An agent adapter is not a person: by default it holds read, input, task and control, never
+            // admin or approve (it cannot approve its own requests, change roots, issue tokens).
+            // SEYAL_SCOPES can only narrow that; SEYAL_TOKEN presents a scoped token
+            // whose scopes and targets (sessions, panes, hosts) then bind this adapter too.
+            if let Some(c) = client.as_mut()
+                && !restricted
             {
-                return Err(e);
+                // Inside a pane, its own token (the one the CLI uses) binds this adapter too.
+                if let Some(t) = std::env::var("SEYAL_TOKEN")
+                    .ok()
+                    .or_else(|| std::env::var("SEYAL_PANE_TOKEN").ok())
+                {
+                    c.call("core.auth", serde_json::json!({"token": t}))
+                        .map_err(|e| e.to_string())?;
+                }
+                // The adapter holds the `mcp` profile (profiles.rs): its scopes and the actions they
+                // resolve to, never remote hosts, tokens, plugins, secrets or approvals. Without a
+                // token the daemon grants it only once the user opted in (`mcp.grant`).
+                // SEYAL_SCOPES can only narrow it further, never widen it.
+                let mut restrict = serde_json::json!({"profile": "mcp"});
+                if let Ok(sc) = std::env::var("SEYAL_SCOPES") {
+                    let list: Vec<&str> = sc.split(',').map(str::trim).collect();
+                    restrict["scopes"] = serde_json::json!(list);
+                }
+                if let Err(e) = c.call("core.restrict", restrict) {
+                    // Refused (not opted in): this connection now holds nothing. Drop it so the next
+                    // call reconnects and asks again; turning the opt-in on then just works.
+                    client = None;
+                    return Err(e.to_string());
+                }
+                restricted = true;
             }
-            client = Some(
-                Client::connect(&socket)
-                    .map_err(|e| format!("cannot reach seyald at {}: {e}", socket.display()))?,
-            );
-        }
-        // An agent adapter is not a person: by default it holds read, input, task and control, never
-        // admin or approve (it cannot approve its own requests, change roots, issue tokens).
-        // SEYAL_SCOPES can only narrow that; SEYAL_TOKEN presents a scoped token
-        // whose scopes and targets (sessions, panes, hosts) then bind this adapter too.
-        if let Some(c) = client.as_mut()
-            && !restricted
-        {
-            // Inside a pane, its own token (the one the CLI uses) binds this adapter too.
-            if let Some(t) = std::env::var("SEYAL_TOKEN")
-                .ok()
-                .or_else(|| std::env::var("SEYAL_PANE_TOKEN").ok())
-            {
-                c.call("core.auth", serde_json::json!({"token": t}))
-                    .map_err(|e| e.to_string())?;
-            }
-            // The adapter holds the `mcp` profile (profiles.rs): its scopes and the actions they
-            // resolve to, never remote hosts, tokens, plugins, secrets or approvals. Without a
-            // token the daemon grants it only once the user opted in (`mcp.grant`).
-            // SEYAL_SCOPES can only narrow it further, never widen it.
-            let mut restrict = serde_json::json!({"profile": "mcp"});
-            if let Ok(sc) = std::env::var("SEYAL_SCOPES") {
-                let list: Vec<&str> = sc.split(',').map(str::trim).collect();
-                restrict["scopes"] = serde_json::json!(list);
-            }
-            if let Err(e) = c.call("core.restrict", restrict) {
-                // Refused (not opted in): this connection now holds nothing. Drop it so the next
-                // call reconnects and asks again; turning the opt-in on then just works.
+            let r = match client.as_mut() {
+                Some(c) => c.call(action, params).map_err(|e| e.to_string()),
+                None => Err("not connected to seyald".to_string()),
+            };
+            if r.as_ref().is_err_and(|e| e.contains("daemon closed")) {
                 client = None;
-                return Err(e.to_string());
+                restricted = false;
             }
-            restricted = true;
-        }
-        let r = match client.as_mut() {
-            Some(c) => c.call(action, params).map_err(|e| e.to_string()),
-            None => Err("not connected to seyald".to_string()),
-        };
-        if r.as_ref().is_err_and(|e| e.contains("daemon closed")) {
-            client = None;
-            restricted = false;
-        }
-        r
-    };
+            r
+        },
+    )
+}
+
+/// Runs the MCP server on stdio until stdin closes. `app` is what to start when no Seyal is
+/// listening (the terminal app, normally); None means look next to this program.
+///
+/// Requests run concurrently, each on its own daemon connection (see
+/// [`mcp::serve_concurrent`]), so one long wait does not delay the calls behind it.
+pub fn mcp_stdio(app: Option<std::path::PathBuf>) -> anyhow::Result<()> {
+    use crate::{mcp, server};
+    let socket: std::path::PathBuf = std::env::var_os("SEYAL_SOCKET")
+        .map(Into::into)
+        .unwrap_or_else(|| server::discover().socket);
     // Bounded lines: nothing past `mcp::MAX_LINE_BYTES` is buffered, however the peer behaves.
-    Ok(mcp::serve_lines(
+    Ok(mcp::serve_concurrent(
         &mut std::io::stdin().lock(),
-        &mut std::io::stdout().lock(),
-        &mut call,
+        std::io::stdout(),
+        mcp::MAX_IN_FLIGHT,
+        || adapter_call(socket.clone(), app.clone()),
     )?)
 }

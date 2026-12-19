@@ -343,6 +343,10 @@ fn recorded_harness_screens_are_classified_without_guessing() {
     // the idle composer of another harness is not mistaken for a block or for work
     show_file(&r, "cmp", "codex", &fixture("codex-first.txt"), false);
     wait_text(&r, "cmp", "Ask Codex");
+    // A screen no rule recognises reads `unknown` until it has stood still for the settle window.
+    until("the codex composer settles to idle", 30, || {
+        (state(&r, "cmp") == "idle").then_some(())
+    });
     let st = ok(&r, "agent.explain", json!({"agent": "cmp"}));
     assert_eq!(state(&r, "cmp"), "idle", "{st}");
     // the same trust text under an unrelated kind has no kind rule: it is not claimed as that harness

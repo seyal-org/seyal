@@ -531,6 +531,7 @@ impl Runtime {
                 wait,
                 screen_gen,
                 set_aside: false,
+                reply: None,
             });
             drop(agents);
             self.note_reported(name, sid, state);

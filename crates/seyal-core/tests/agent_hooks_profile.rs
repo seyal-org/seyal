@@ -1,0 +1,450 @@
+//! Hook installation and event mapping are data (#388): a fictional kind with a `hooks` profile in
+//! its manifest entry installs hooks and reports normalized events with no Rust change, and the
+//! profile is validated, bounded and part of what needs approval to change.
+mod common;
+
+use std::{
+    io::Write,
+    path::PathBuf,
+    process::{Command, Stdio},
+    sync::Arc,
+    thread,
+};
+
+use serde_json::{Value, json};
+use seyal_core::{runtime::Runtime, server};
+
+const GONE: &str = "seyal-test-no-such-program-zeta";
+
+fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
+    r.call(m, p)
+        .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
+}
+fn code(r: &Arc<Runtime>, m: &str, p: Value) -> String {
+    r.call(m, p).expect_err(m).code
+}
+
+/// A private directory name under the test HOME for one test's `zeta` settings file.
+fn settings_dir(test: &str) -> String {
+    format!(".zeta-{test}-{}", std::process::id())
+}
+
+fn home() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").expect("tests/common sets HOME"))
+}
+
+fn profile(dir: &str) -> Value {
+    json!({
+        "settings": [dir, "hooks.json"],
+        "events": [
+            {"event": "Begin", "report": "working"},
+            {"event": "Ask", "report": "hook"},
+            {"event": "Done", "report": "hook"},
+            {"event": "Sub", "report": "subagent start"},
+        ],
+        "rules": [
+            {"event": "Ask", "when": {"field": "ask_type", "values": ["permission"]},
+             "out": {"state": "blocked", "wait": "approval", "detail": "tool"}},
+            {"event": "Ask", "when": {"field": "ask_type", "values": ["question"]},
+             "out": {"state": "blocked", "wait": "input"}},
+            {"event": "Done", "out": {"state": "idle", "background": "jobs", "reply": "final"}},
+        ],
+    })
+}
+
+fn load_zeta(r: &Arc<Runtime>, hooks: Value) -> Result<Value, String> {
+    let m = json!({"version": 1, "kinds": {"zeta": {"command": [GONE], "hooks": hooks}}});
+    r.call("agent.manifest_load", json!({"json": m.to_string()}))
+        .map_err(|e| format!("{}: {}", e.code, e.message))
+}
+
+fn new_pane(r: &Arc<Runtime>) -> String {
+    let ws = ok(r, "workspace.create", json!({"name": "w"}))["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    ok(
+        r,
+        "tab.create",
+        json!({"workspace": ws, "argv": ["/bin/sh", "-c", "sleep 337"]}),
+    )["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn hook_report(r: &Arc<Runtime>, pane: &str, kind: &str, event: &str, fields: Value) -> Value {
+    r.call(
+        "pane.report",
+        json!({"pane": pane, "hook": {"kind": kind, "event": event, "fields": fields}}),
+    )
+    .unwrap_or_else(|e| panic!("pane.report hook {kind} {event}: {} {}", e.code, e.message))
+}
+
+#[test]
+fn a_kind_with_a_hooks_profile_installs_idempotently_and_uninstalls_only_its_own() {
+    let r = Runtime::new();
+    let dir = settings_dir("install");
+    load_zeta(&r, profile(&dir)).unwrap();
+    let file = home().join(&dir).join("hooks.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let theirs = json!({"theme": "x", "hooks": {"Done": [{"hooks": [{"type": "command", "command": "echo mine"}]}]}});
+    let original = serde_json::to_string(&theirs).unwrap();
+    std::fs::write(&file, &original).unwrap();
+    let backup = file.with_extension("json.before-seyal");
+
+    // A dry run shows the change and writes nothing.
+    let d = ok(&r, "hooks.install", json!({"agent": "zeta"}));
+    assert_eq!(
+        (&d["would_change"], &d["applied"]),
+        (&json!(true), &json!(false))
+    );
+    assert!(d["diff"].as_str().unwrap().contains("+ "), "{d}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
+    assert!(!backup.exists());
+
+    // Confirming writes our entries next to the user's own and backs the file up once.
+    let w = ok(
+        &r,
+        "hooks.install",
+        json!({"agent": "zeta", "confirm": true}),
+    );
+    assert_eq!(w["applied"], true, "{w}");
+    assert_eq!(std::fs::read_to_string(&backup).unwrap(), original);
+    let doc: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(doc["theme"], "x");
+    let cmd = |event: &str, at: usize| {
+        doc["hooks"][event][at]["hooks"][0]["command"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert_eq!(cmd("Done", 0), "echo mine");
+    assert!(cmd("Done", 1).contains("agent hook zeta Done"), "{doc}");
+    assert!(cmd("Ask", 0).contains("agent hook zeta Ask"), "{doc}");
+    assert!(cmd("Begin", 0).contains("agent report working"), "{doc}");
+    assert!(cmd("Sub", 0).contains("agent subagent start"), "{doc}");
+    assert!(cmd("Ask", 0).ends_with("# seyal-hook"));
+
+    // Again: nothing to do, and the backup is still the original.
+    let again = ok(
+        &r,
+        "hooks.install",
+        json!({"agent": "zeta", "confirm": true}),
+    );
+    assert_eq!(
+        (&again["would_change"], &again["applied"]),
+        (&json!(false), &json!(false))
+    );
+    assert_eq!(std::fs::read_to_string(&backup).unwrap(), original);
+
+    // Uninstall removes only what carries our marker.
+    let u = ok(
+        &r,
+        "hooks.uninstall",
+        json!({"agent": "zeta", "confirm": true}),
+    );
+    assert_eq!(u["applied"], true, "{u}");
+    let back: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(back, theirs);
+    let gone = ok(
+        &r,
+        "hooks.uninstall",
+        json!({"agent": "zeta", "confirm": true}),
+    );
+    assert_eq!(gone["would_change"], false);
+}
+
+#[test]
+fn a_second_installer_is_still_refused_for_a_manifest_kind() {
+    let r = Runtime::new();
+    let dir = settings_dir("twice");
+    load_zeta(&r, profile(&dir)).unwrap();
+    let file = home().join(&dir).join("hooks.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    // The other installer's entries carry its marker; ours must not stack on top of them.
+    let theirs =
+        r#"{"hooks":{"Done":[{"hooks":[{"type":"command","command":"true # seyal-report"}]}]}}"#;
+    std::fs::write(&file, theirs).unwrap();
+    let e = r
+        .call("hooks.install", json!({"agent": "zeta", "confirm": true}))
+        .unwrap_err();
+    assert_eq!(e.code, "refused", "{}", e.message);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), theirs);
+}
+
+#[test]
+fn a_kind_without_a_profile_has_no_installer() {
+    let r = Runtime::new();
+    // Launch-only built-in, a kind nobody declared, and a declared one with no `hooks`.
+    ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json": json!({"version": 1, "kinds": {"zeta": {"command": [GONE]}}}).to_string()}),
+    );
+    for k in ["gemini", "nope", "zeta"] {
+        assert_eq!(
+            code(&r, "hooks.install", json!({"agent": k, "confirm": true})),
+            "invalid_params",
+            "{k}"
+        );
+    }
+}
+
+#[test]
+fn a_hook_profile_is_validated_and_a_bad_one_never_replaces_the_active_manifest() {
+    let r = Runtime::new();
+    let before = ok(&r, "agent.manifest", json!({}))["sha256"].clone();
+    let base = || profile(&settings_dir("bad"));
+    let with = |f: &dyn Fn(&mut Value)| {
+        let mut p = base();
+        f(&mut p);
+        p
+    };
+    let many: Vec<Value> = (0..33)
+        .map(|i| json!({"event": format!("E{i}"), "report": "working"}))
+        .collect();
+    let rules: Vec<Value> = (0..65)
+        .map(|_| json!({"event": "Ask", "out": {"state": "working"}}))
+        .collect();
+    let bad = [
+        with(&|p| p["settings"] = json!([])),
+        with(&|p| p["settings"] = json!(["..", "x"])),
+        with(&|p| p["settings"] = json!([".zeta/x", "hooks.json"])),
+        with(&|p| p["settings"] = json!(["a", "b", "c", "d", "e"])),
+        with(&|p| p["events"] = json!(many.clone())),
+        with(&|p| p["events"] = json!([])),
+        with(&|p| p["events"][0]["report"] = json!("shell $(id)")),
+        with(&|p| p["events"][1]["event"] = json!("As k; id")),
+        with(&|p| p["events"][2]["event"] = json!("Ask")),
+        with(&|p| p["rules"] = json!(rules.clone())),
+        // A rule for an event that does not run the mapper, or for none of the declared events.
+        with(&|p| p["rules"][0]["event"] = json!("Begin")),
+        with(&|p| p["rules"][0]["event"] = json!("Elsewhere")),
+        with(&|p| p["rules"][0]["when"]["field"] = json!("a b")),
+        with(&|p| p["rules"][0]["when"]["values"] = json!([])),
+        with(&|p| p["rules"][0]["out"]["detail"] = json!("x;y")),
+        with(&|p| p["rules"][0]["out"]["wait"] = json!("background")),
+        with(&|p| p["rules"][2]["out"] = json!({"state": "failed", "fields": []})),
+    ];
+    for (i, p) in bad.into_iter().enumerate() {
+        let e = load_zeta(&r, p.clone()).expect_err(&format!("case {i}: {p}"));
+        assert!(e.starts_with("invalid_manifest"), "case {i}: {e}");
+    }
+    assert_eq!(ok(&r, "agent.manifest", json!({}))["sha256"], before);
+    // The good one loads.
+    load_zeta(&r, base()).unwrap();
+}
+
+#[test]
+fn only_an_approver_may_change_what_hooks_an_existing_kind_installs() {
+    use seyal_core::access::{Caller, with_caller};
+    let r = Runtime::new();
+    let mut tuner = Caller::full();
+    tuner.scopes.retain(|s| s != "approve");
+    let load = |m: Value| {
+        with_caller(Some(tuner.clone()), || {
+            r.call("agent.manifest_load", json!({"json": m.to_string()}))
+        })
+    };
+    let hooks = |dir: &str| json!({"version": 1, "kinds": {"zeta": {"command": [GONE], "hooks": profile(dir)}}});
+    // Adding a kind nobody launches yet stays a control action (its installer needs approval).
+    assert!(load(hooks(&settings_dir("a"))).is_ok());
+    // Pointing an existing kind's installer at another file, or removing it, does not.
+    assert_eq!(load(hooks(&settings_dir("b"))).unwrap_err().code, "denied");
+    let none = json!({"version": 1, "kinds": {"zeta": {"command": [GONE]}}});
+    assert_eq!(load(none).unwrap_err().code, "denied");
+    // A built-in kind's hook profile is protected the same way.
+    let claude = json!({"version": 1, "kinds": {"claude": {"hooks": profile(&settings_dir("c"))}}});
+    assert_eq!(load(claude.clone()).unwrap_err().code, "denied");
+    ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json": claude.to_string()}),
+    );
+}
+
+#[test]
+fn a_reported_hook_event_maps_by_the_kinds_profile() {
+    let r = Runtime::new();
+    load_zeta(&r, profile(&settings_dir("map"))).unwrap();
+    let pane = new_pane(&r);
+    let state = |name: &str| ok(&r, "agent.get", json!({"agent": name}));
+
+    // A permission ask blocks with an approval wait naming the tool field.
+    let rep = hook_report(
+        &r,
+        &pane,
+        "zeta",
+        "Ask",
+        json!({"ask_type": "permission", "tool": "Bash", "tool_input": {"command": "dangerous-command"}}),
+    );
+    let name = rep["agent"].as_str().unwrap().to_owned();
+    let a = state(&name);
+    assert_eq!(a["state"], "blocked", "{a}");
+    assert_eq!(a["wait"]["kind"], "approval");
+    assert_eq!(a["wait"]["detail"], "Bash");
+    assert_eq!(a["wait"]["confidence"], "high");
+    // The tool input was never a field a rule names, so it is nowhere in the agent's record.
+    assert!(!a.to_string().contains("dangerous-command"), "{a}");
+
+    // A question is an input wait.
+    hook_report(&r, &pane, "zeta", "Ask", json!({"ask_type": "question"}));
+    assert_eq!(state(&name)["wait"]["kind"], "input");
+
+    // A value no rule selects, and an event with no rule, change nothing.
+    for (event, fields) in [
+        ("Ask", json!({"ask_type": "chatter"})),
+        ("Nothing", json!({})),
+    ] {
+        let r2 = hook_report(&r, &pane, "zeta", event, fields);
+        assert_eq!(r2["mapped"], false, "{event}: {r2}");
+        assert_eq!(state(&name)["wait"]["kind"], "input");
+    }
+
+    // Done is idle; the named field is what the agent said, and live background jobs are a wait.
+    hook_report(
+        &r,
+        &pane,
+        "zeta",
+        "Done",
+        json!({"final": "all 3 files changed", "jobs": [{"type": "build", "status": "running", "description": "make"}]}),
+    );
+    let a = state(&name);
+    assert_eq!(a["state"], "idle", "{a}");
+    assert_eq!(a["wait"]["kind"], "background");
+    assert_eq!(a["wait"]["background"]["count"], 1);
+    let got = ok(
+        &r,
+        "thread.get",
+        json!({"agent": name, "role": "reply", "limit": 1}),
+    );
+    assert_eq!(got["entries"][0]["text"], "all 3 files changed", "{got}");
+
+    // Plain idle once nothing runs.
+    hook_report(&r, &pane, "zeta", "Done", json!({"jobs": []}));
+    let a = state(&name);
+    assert_eq!(a["state"], "idle");
+    assert!(a["wait"].is_null(), "{a}");
+
+    // A kind with no profile maps nothing and says so.
+    for k in ["gemini", "nope"] {
+        let e = r
+            .call(
+                "pane.report",
+                json!({"pane": pane, "hook": {"kind": k, "event": "Done", "fields": {}}}),
+            )
+            .unwrap_err();
+        assert_eq!(e.code, "invalid_params", "{k}");
+    }
+}
+
+#[test]
+fn the_forwarded_fields_are_bounded() {
+    let r = Runtime::new();
+    load_zeta(&r, profile(&settings_dir("bound"))).unwrap();
+    let pane = new_pane(&r);
+    // Long text is cut, and a long task list is cut to its first 32 entries.
+    let jobs = vec![json!({"type": "t", "status": "running", "extra": "dropped"}); 500];
+    let rep = hook_report(
+        &r,
+        &pane,
+        "zeta",
+        "Done",
+        json!({"final": "y".repeat(60_000), "jobs": jobs}),
+    );
+    let name = rep["agent"].as_str().unwrap().to_owned();
+    let got = ok(
+        &r,
+        "thread.get",
+        json!({"agent": name, "role": "reply", "limit": 1}),
+    );
+    let text = got["entries"][0]["text"].as_str().unwrap();
+    assert!(
+        text.len() > 1000 && text.len() <= 8192 + 64,
+        "bounded: {}",
+        text.len()
+    );
+    let a = ok(&r, "agent.get", json!({"agent": name}));
+    assert_eq!(a["wait"]["background"]["count"], 32, "{a}");
+    // Past 32 fields the rest are not read (keys are taken in order): a rule's field that sorts
+    // late is not seen, and the report is still accepted.
+    let mut many = serde_json::Map::new();
+    for i in 0..100 {
+        many.insert(format!("a{i:03}"), json!("x"));
+    }
+    many.insert("final".into(), json!("never seen"));
+    hook_report(&r, &pane, "zeta", "Done", Value::Object(many));
+    let a = ok(&r, "agent.get", json!({"agent": name}));
+    assert!(a["wait"].is_null(), "{a}");
+}
+
+fn start() -> (Arc<Runtime>, PathBuf) {
+    let sock = common::unique_socket(&format!("z{:x}", std::process::id()));
+    let rt = Runtime::new();
+    let (r, s) = (rt.clone(), sock.clone());
+    thread::spawn(move || server::serve(r, &s).unwrap());
+    common::wait_ready(&sock);
+    (rt, sock)
+}
+
+/// `seyalctl agent hook <kind> <event>` with `stdin`, as the agent's hook in `pane` runs it.
+fn hook(sock: &PathBuf, pane: &str, kind: &str, event: &str, stdin: &[u8]) -> (i32, String) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+        .env("SEYAL_SOCKET", sock)
+        .env("SEYAL_PANE", pane)
+        .env_remove("SEYAL_PANE_TOKEN")
+        .env_remove("SEYAL_TOKEN")
+        .args(["agent", "hook", kind, event])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let bytes = stdin.to_vec();
+    let writer = thread::spawn(move || {
+        let _ = input.write_all(&bytes);
+    });
+    let out = child.wait_with_output().unwrap();
+    let _ = writer.join();
+    (
+        out.status.code().unwrap_or(-1),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ),
+    )
+}
+
+#[test]
+fn the_hook_command_forwards_a_manifest_kinds_event_to_the_daemon() {
+    let (rt, sock) = start();
+    load_zeta(&rt, profile(&settings_dir("ctl"))).unwrap();
+    let pane = new_pane(&rt);
+    let payload = json!({"ask_type": "permission", "tool": "Edit"}).to_string();
+    let (c, out) = hook(&sock, &pane, "zeta", "Ask", payload.as_bytes());
+    assert_eq!(c, 0, "{out}");
+    let agents = ok(&rt, "agent.list", json!({}));
+    let a = agents["items"]
+        .as_array()
+        .or_else(|| agents.as_array())
+        .unwrap()
+        .iter()
+        .find(|a| a["pane"] == pane)
+        .cloned()
+        .unwrap();
+    let a = ok(&rt, "agent.get", json!({"agent": a["agent"]}));
+    assert_eq!(
+        (a["state"].as_str(), a["wait"]["detail"].as_str()),
+        (Some("blocked"), Some("Edit")),
+        "{a}"
+    );
+    // An event with no rule exits 0 and changes nothing; a kind nobody declared is refused.
+    assert_eq!(hook(&sock, &pane, "zeta", "Nothing", b"{}").0, 0);
+    assert_ne!(hook(&sock, &pane, "nope", "Done", b"{}").0, 0);
+    // A built-in kind still maps in the hook process itself.
+    let (c, out) = hook(&sock, &pane, "claude", "Stop", b"{}");
+    assert_eq!(c, 0, "{out}");
+}

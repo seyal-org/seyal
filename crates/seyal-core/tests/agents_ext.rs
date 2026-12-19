@@ -1238,6 +1238,10 @@ fn mail_is_verified_bounded_granted_and_wake_never_pastes_the_body() {
         "echo '> '; while read l; do echo SAW:$l; done",
     );
     wait_text(&r, "wk", ">");
+    // The prompt reads `unknown` until it has stood still for the settle window; a wake needs idle.
+    until("the prompt settles to idle", 30, || {
+        (ok(&r, "agent.get", json!({"agent": "wk"}))["state"] == "idle").then_some(())
+    });
     ok(
         &r,
         "agent.mail_policy",

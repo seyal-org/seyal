@@ -22,12 +22,30 @@ const ON_DESCENDANT: &[(&str, &str)] = &[
     ("agent.describe", "agent"),
     ("agent.explain", "agent"),
     ("agent.focus", "agent"),
+    ("thread.get", "agent"),
 ];
 
 impl Runtime {
     fn owns_agent(&self, session: &str, name: &str) -> bool {
         let child = self.agents.locked().get(name).map(|a| a.session.clone());
         child.is_some_and(|child| self.pane_tree.locked().owns(session, &child))
+    }
+
+    /// Whether `target` is the agent directly above the caller: the caller's record names it as
+    /// its parent and the spawn tree puts the caller's session directly under the target's. Both
+    /// must agree; a child made without a spawn link, or a detached one, has no parent here. The
+    /// two locks are taken one after the other, never together.
+    fn is_direct_parent(&self, me: &str, session: &str, target: &str) -> bool {
+        let (named_parent, target_session) = {
+            let agents = self.agents.locked();
+            let named = agents.get(me).and_then(|a| a.parent.clone());
+            (named, agents.get(target).map(|a| a.session.clone()))
+        };
+        let Some(target_session) = target_session else {
+            return false;
+        };
+        named_parent.as_deref() == Some(target)
+            && self.pane_tree.locked().parent_of(session) == Some(target_session.as_str())
     }
 
     /// The caller's answer for `method` when it holds `spawn`: `Some` decides, `None` leaves the
@@ -184,8 +202,14 @@ impl Runtime {
                         | "agent.explain"
                         | "agent.close_impact"
                         | "agent.children"
+                        | "thread.get"
                 );
-                if self.owns_agent(session, target) || (read_only && target == me) {
+                // A child may read its direct parent's last reply, and nothing else of it.
+                let parent_reply = method == "thread.get"
+                    && params["role"] == "reply"
+                    && params["limit"] == 1
+                    && self.is_direct_parent(&me, session, target);
+                if self.owns_agent(session, target) || (read_only && target == me) || parent_reply {
                     Some(Ok(()))
                 } else {
                     denied(format!(

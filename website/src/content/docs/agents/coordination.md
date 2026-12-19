@@ -24,6 +24,10 @@ Seyal records the handover and delivers it when the receiver is ready and a pers
 
 The receiving agent reports with `agent.result` from its own pane identity. Use the handover’s task ID to inspect its record. If the handover is queued or undelivered, check the receiver’s state before resending.
 
+## Read a child's or parent's reply
+
+**Not in release 2026.12.16.** An agent that reports the end of its turn with `reply` (Claude Code's `Stop` hook sends its last message this way) leaves that reply in its thread, masked and at most 8 KiB. `agent.prompt` with `wait` returns it as `reply`, labelled `reported`, and a parent reads a child's replies with `thread.get {"agent":"child","role":"reply"}`. The child can read back only its direct parent's last reply, with `thread.get {"agent":"parent","role":"reply","limit":1}`, and nothing else of the parent. A reply is what the agent said, not proof the work is correct: check tests and diffs.
+
 ## Take over a pane
 
 Use `agent.focus` to bring the terminal into view. For a longer intervention, `agent.attach` reserves the agent for a named holder and holds back automated input. Return control with `agent.release` using that same holder.

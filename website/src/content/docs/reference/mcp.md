@@ -15,7 +15,9 @@ With [Seyal Core](/reference/headless/), configure the `seyal-mcp` executable wi
 seyalctl setup --dry-run
 ```
 
-Run `seyalctl setup` to register both supported clients found on the machine, or `seyalctl setup codex` to register only Codex. See [Agent integrations](/agents/integrations/) for the individual agent setup paths.
+Run `seyalctl setup` to register both supported clients found on the machine, or `seyalctl setup codex` to register only Codex. An agent kind is registered through the `mcp_list` and `mcp_add` forms in its manifest entry (built in for Claude and Codex), so a kind you add with `agent.manifest_load` can declare its own; a kind without them is reported as not registrable, never guessed. Each installed agent gets its own result, and a failure for one is shown by name even when another registered. **Not in release 2026.12.16**
+
+See [Agent integrations](/agents/integrations/) for the individual agent setup paths.
 
 ## Grant access
 
@@ -48,6 +50,12 @@ The shared profile permits reading, terminal input, task actions, and session co
 Ask the MCP client to use `tools/list` and try a read action such as listing the recognized agents. An empty agent list is a valid result. The curated names include `seyal_agent_list` and `seyal_layout_get`. `seyal_call` can dispatch other allowed actions by name. Each call is checked against the grant.
 
 Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools available to the caller. This changes discovery only. If calls report that the MCP profile is off, check the selected runtime, token or shared grant, and requested scope.
+
+## Long waits and concurrent calls
+
+**Not in release 2026.12.16.** A long call such as `seyal_agent_wait` no longer holds up the calls behind it on the same stdio connection. The adapter works on up to 8 requests at once, each on its own connection to Seyal, and answers them in the order they finish. Match replies to requests by their JSON-RPC `id`. A request that arrives while another is running first waits up to a quarter of a second for it, so quick calls sent back to back (create a pane, then read the layout) still run in order; only a call that takes longer is overtaken. A client that waits for each reply still uses one connection. The grant applies to every one of these connections.
+
+**Not in release 2026.12.16.** While 8 requests are already running, a ninth is refused at once with JSON-RPC error `-32000` ("8 requests are already running; wait for one to finish") rather than queued. Retry it after one finishes. `initialize` and `ping` are always answered.
 
 ## Revoke access
 

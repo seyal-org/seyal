@@ -194,46 +194,6 @@ impl WaitIn {
     }
 }
 
-/// Kinds with a known launch command. Anything else needs an explicit argv.
-pub fn command_for(kind: &str) -> Option<&'static [&'static str]> {
-    Some(match kind {
-        "claude" => &["claude"],
-        "codex" => &["codex"],
-        "gemini" => &["gemini"],
-        "opencode" => &["opencode"],
-        "amp" => &["amp"],
-        "pi" => &["pi"],
-        "droid" => &["droid"],
-        "copilot" => &["copilot"],
-        _ => return None,
-    })
-}
-
-/// Launch argv that resumes a provider conversation, for kinds with a known resume form.
-/// Anything else cannot be resumed safely, so the caller must start fresh (never guess).
-pub fn resume_command(kind: &str, id: &str) -> Option<Vec<String>> {
-    let id_ok = !id.is_empty()
-        && !id.starts_with('-')
-        && id.len() <= 128
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-    if !id_ok {
-        return None;
-    }
-    let v = |a: &[&str]| {
-        a.iter()
-            .map(|s| s.to_string())
-            .chain([id.to_string()])
-            .collect::<Vec<_>>()
-    };
-    Some(match kind {
-        "claude" => v(&["claude", "--resume"]),
-        "codex" => v(&["codex", "resume"]),
-        _ => return None,
-    })
-}
-
 /// What the screen shows. Conservative: `Unknown` when nothing recognisable is present.
 pub fn observe(screen_text: &str) -> State {
     let tail: String = screen_text
@@ -308,6 +268,23 @@ pub fn observe(screen_text: &str) -> State {
     }
 }
 
+/// Default for `agent.settle_ms`: how long a screen that matches nothing must stand still before
+/// it reads as idle. Longer than one tick of an on-screen timer that redraws once a second.
+pub const SETTLE_DEFAULT_MS: u64 = 1500;
+
+/// An observed `Idle` is only a screen that matched no work or prompt text; that is not evidence
+/// the agent has stopped, since a busy agent can draw a spinner or timer with none of the words
+/// `observe` knows. Such a screen reads `Unknown` until it has stood still for `settle`, so a
+/// screen that is still changing is never called idle. `None` (no change ever seen) carries no
+/// sign of motion. Blocked, working and unknown pass through, and a reported state is not
+/// touched here: an agent that says it is idle is believed over this check.
+pub fn settle_idle(observed: State, quiet: Option<Duration>, settle: Duration) -> State {
+    match (observed, quiet) {
+        (State::Idle, Some(q)) if q < settle => State::Unknown,
+        _ => observed,
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Report {
     pub state: State,
@@ -321,6 +298,8 @@ pub struct Report {
     /// prompt). Set once, under the agents lock, so a later screen that reads idle cannot bring
     /// it back; a newer report replaces the whole record.
     pub set_aside: bool,
+    /// What the agent said ended its turn (a hook or report carried it): masked, at most 8 KiB.
+    pub reply: Option<String>,
 }
 
 /// How long a hook-reported approval or question must stand before the screen may end it, and
@@ -544,6 +523,23 @@ mod tests {
     }
 
     #[test]
+    fn an_unrecognised_screen_is_unknown_until_it_has_stood_still() {
+        let settle = Duration::from_millis(1500);
+        let ms = |n| Some(Duration::from_millis(n));
+        // Still changing, or changed a moment ago: not idle, not known.
+        assert_eq!(settle_idle(State::Idle, ms(0), settle), State::Unknown);
+        assert_eq!(settle_idle(State::Idle, ms(1499), settle), State::Unknown);
+        // Quiet for the whole window: idle.
+        assert_eq!(settle_idle(State::Idle, ms(1500), settle), State::Idle);
+        // No change ever seen: nothing suggests motion.
+        assert_eq!(settle_idle(State::Idle, None, settle), State::Idle);
+        // Recognised states are never softened or promoted.
+        for s in [State::Blocked, State::Working, State::Unknown, State::Done] {
+            assert_eq!(settle_idle(s, ms(0), settle), s);
+        }
+    }
+
+    #[test]
     fn observed_blocked_beats_reported_working_and_exit_wins() {
         let r = Report {
             state: State::Working,
@@ -553,6 +549,7 @@ mod tests {
             wait: None,
             screen_gen: 0,
             set_aside: false,
+            reply: None,
         };
         let ttl = limits(30);
         assert_eq!(
@@ -683,6 +680,7 @@ mod tests {
             wait: wait.map(reported),
             screen_gen: 5,
             set_aside: false,
+            reply: None,
         }
     }
 
@@ -913,27 +911,5 @@ mod tests {
         );
         // Unlike a failure, a plain idle report still ends at the ttl.
         assert!(!report(State::Idle, None, ago(600)).is_fresh(now, lim));
-    }
-}
-
-#[cfg(test)]
-mod resume_tests {
-    use super::*;
-
-    #[test]
-    fn resume_is_only_for_known_kinds_and_safe_ids() {
-        assert_eq!(
-            resume_command("claude", "abc-123").unwrap(),
-            vec!["claude", "--resume", "abc-123"]
-        );
-        assert_eq!(resume_command("codex", "x").unwrap()[1], "resume");
-        assert!(resume_command("pi", "x").is_none());
-        assert!(
-            resume_command("claude", "--evil").is_none(),
-            "an id can never be an option"
-        );
-        assert!(
-            resume_command("claude", "a b").is_none() && resume_command("claude", "").is_none()
-        );
     }
 }
