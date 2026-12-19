@@ -74,6 +74,7 @@ runtime_modules! {
     pub mod policy;
     mod power;
     pub mod statelock;
+    mod policy_retry;
     mod policy_table;
     mod panel_api;
     pub mod lockrank;
