@@ -563,9 +563,12 @@ fn handoff_snapshot_is_versioned_and_verify_is_honest() {
     assert_eq!(snap["snapshot"]["version"], 1);
     let v = rt.call("handoff.verify", json!({})).unwrap();
     assert_eq!(v["verdict"], "continuous");
-    // a closed session is no longer continuous: recovery is cold restart
+    // a closed session is no longer continuous: recovery is cold restart. Its child is ended
+    // after the close returns; until it is gone the verdict honestly says it is still alive.
     rt.call("session.close", json!({"session": s})).unwrap();
-    thread::sleep(Duration::from_millis(300));
+    wait_for("the closed session's child to end", 10, || {
+        rt.call("handoff.verify", json!({})).unwrap()["verdict"] != "children_alive_not_attached"
+    });
     let v = rt.call("handoff.verify", json!({})).unwrap();
     assert_eq!(
         (v["verdict"].as_str(), v["recovery"].as_str()),
