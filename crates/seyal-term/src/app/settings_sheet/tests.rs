@@ -2423,3 +2423,96 @@ fn a_settled_sheet_has_the_identity_transform_and_pixel_aligned_text() {
         }
     }
 }
+
+/// The terminal colours in force for this window, as the panes get them.
+fn pane_background(app: &App) -> [u8; 3] {
+    let bg = app.current_theme.background;
+    [bg.0, bg.1, bg.2]
+}
+
+fn set(app: &App, key: &str, value: Value) {
+    app.rt
+        .call("settings.set", json!({"key": key, "value": value}))
+        .unwrap_or_else(|e| panic!("{key}: {}", e.message));
+}
+
+#[test]
+fn a_fresh_sheet_opens_on_the_first_section_general() {
+    let app = open();
+    let sheet = sheet(&app);
+    assert_eq!(sheet.section, 0);
+    assert_eq!(sheet.model.sections()[0].label, "General");
+    assert!(texts(&app).iter().any(|t| t == "Restore layout on start"));
+}
+
+#[test]
+fn values_an_older_settings_window_wrote_leave_the_panes_on_the_theme() {
+    // What the older window wrote to the config file: term.theme auto (or light, dark) with
+    // theme_mode fixed, and Aurora for dark appearance.
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    set(&app, "ui.appearance", json!("dark"));
+    set(&app, "ui.dark_palette", json!("aurora"));
+    set(&app, "term.theme_mode", json!("fixed"));
+    for older in ["auto", "dark", "light"] {
+        set(&app, "term.theme", json!(older));
+        app.settings();
+        assert_eq!(pane_background(&app), [0x13, 0x1c, 0x27], "{older}");
+    }
+    // Choosing the other dark theme in Settings recolours the panes.
+    app.viewport_size = (1300, 820);
+    app.setup_layout();
+    app.open_settings(None);
+    goto(&mut app, "Themes");
+    app.settings_activate(Target::Option("ui.dark_palette".into(), 0));
+    assert_eq!(value(&app, "ui.dark_palette"), "graphite");
+    assert_eq!(pane_background(&app), [0x1d, 0x1e, 0x22]);
+}
+
+#[test]
+fn a_deliberate_terminal_palette_wins_and_the_themes_page_offers_the_way_back() {
+    let mut app = open();
+    set(&app, "ui.appearance", json!("dark"));
+    set(&app, "ui.dark_palette", json!("aurora"));
+    app.settings();
+    goto(&mut app, "Themes");
+    let note = "The terminal colours do not follow the theme";
+    assert!(
+        !texts(&app).iter().any(|t| t == note),
+        "no override, no note"
+    );
+    // An explicit pin wins over the theme, and the page says so.
+    set(&app, "term.theme", json!("porcelain"));
+    app.settings_changed(None);
+    assert_eq!(pane_background(&app), [255, 255, 255], "the pin wins");
+    let shown = texts(&app);
+    assert!(shown.iter().any(|t| t == note), "{shown:?}");
+    assert!(
+        shown.iter().any(|t| t.contains("term.theme is porcelain")),
+        "{shown:?}"
+    );
+    // Its button puts the panes back on the theme.
+    app.settings_activate(Target::Config(model::ConfigAction::UseThemeColours));
+    assert_eq!(value(&app, "term.theme"), "app");
+    assert_eq!(pane_background(&app), [0x13, 0x1c, 0x27]);
+    assert!(!texts(&app).iter().any(|t| t == note));
+    // Following the terminal's own config is an override too.
+    set(&app, "term.theme", json!("terminal_config"));
+    app.settings_changed(None);
+    assert!(texts(&app).iter().any(|t| t == note));
+}
+
+#[test]
+fn an_interface_font_set_outside_the_window_is_shown_with_a_way_back() {
+    let mut app = open();
+    goto(&mut app, "Terminal");
+    let note = "The window text uses another font";
+    assert!(!texts(&app).iter().any(|t| t == note));
+    set(&app, "ui.font", json!("Menlo"));
+    app.settings_changed(None);
+    let shown = page_texts(&mut app);
+    assert!(shown.iter().any(|t| t == note), "{shown:?}");
+    app.settings_activate(Target::Config(model::ConfigAction::UseSystemFont));
+    assert_eq!(value(&app, "ui.font"), "system");
+    assert!(!page_texts(&mut app).iter().any(|t| t == note));
+}

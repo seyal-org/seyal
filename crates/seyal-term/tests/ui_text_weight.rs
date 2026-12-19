@@ -16,7 +16,7 @@ fn render_dropdown() -> Option<(usize, usize, Vec<u8>)> {
     std::fs::create_dir_all(&dir).unwrap();
     let steps = json!([
         {"action":"settings.set","params":{"key":"ui.appearance","value":"light"}},
-        {"action":"settings.set","params":{"key":"term.theme","value":"light"}},
+        {"action":"settings.set","params":{"key":"term.theme","value":"porcelain"}},
         {"key":"Workspaces"},
         {"wait_ms":700}
     ]);

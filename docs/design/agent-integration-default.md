@@ -8,7 +8,7 @@ With `mcp.grant` on, an MCP adapter that connects without a token holds the `mcp
 
 ## What stays gated
 
-Nothing about the gates changes:
+Nothing about the gates changes. Approval gates for destructive and approval-required actions are unchanged: those actions still ask a person exactly as before, because the `mcp` profile never holds `approve` and the default of `mcp.grant` changes only whether an untokened adapter holds that profile (`profiles.rs`, `server.rs`), not what any action requires.
 
 - Settings, configuration, key bindings, plugins, the clipboard and approvals are observe-only in the profile. The profile never holds `approve`, so an agent cannot turn `mcp.grant` on or off, change another consent setting, or answer an approval request.
 - `mcp.grant` is a consent key: a config file edit or an action without the `approve` scope is held and asks a person ([consent hardening](consent-hardening.md)).

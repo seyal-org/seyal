@@ -261,7 +261,7 @@ pub const DEFS: &[Def] = &[
         key: "ui.pane_header",
         kind: Kind::Choice(&["minimal", "compact", "detailed"]),
         default: || json!("minimal"),
-        description: "Pane-header density",
+        description: "What the one-row pane header shows after the title: minimal the folder, compact the program, detailed both",
     },
     Def {
         key: "ui.show_pane_header",
@@ -541,9 +541,20 @@ pub const DEFS: &[Def] = &[
     },
     Def {
         key: "term.theme",
-        kind: Kind::Choice(&["app", "auto", "dark", "light", "shell"]),
+        kind: Kind::Choice(&[
+            "app",
+            "terminal_config",
+            "porcelain",
+            "sand",
+            "graphite",
+            "aurora",
+            "shell",
+            "auto",
+            "dark",
+            "light",
+        ]),
         default: || json!("app"),
-        description: "Terminal colours: app uses the window theme chosen for the current appearance (ui.light_palette or ui.dark_palette), so the whole app matches; auto follows your terminal config's theme, else the system light or dark appearance; dark and light are built in; shell applies no palette of ours",
+        description: "Terminal colours: app (the default) uses the theme chosen for the current appearance (ui.light_palette or ui.dark_palette), so the whole app matches. To override on purpose: terminal_config follows your terminal config file's theme, else the system light or dark appearance; porcelain, sand, graphite or aurora pins that theme's terminal colours; shell applies no palette of ours. auto, dark and light are values older versions of Seyal wrote and now mean app",
     },
     Def {
         key: "term.theme_file",
@@ -555,7 +566,7 @@ pub const DEFS: &[Def] = &[
         key: "term.theme_mode",
         kind: Kind::Choice(&["fixed", "auto"]),
         default: || json!("fixed"),
-        description: "fixed uses term.theme; auto follows the appearance a client reports",
+        description: "fixed uses term.theme; auto switches between term.theme_light and term.theme_dark as the appearance a client reports changes. Their default names, light and dark, mean the app theme for that appearance",
     },
     Def {
         key: "term.theme_light",

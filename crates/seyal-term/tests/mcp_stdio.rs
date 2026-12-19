@@ -25,7 +25,7 @@ fn bundled_clients_access_panes_and_capture_the_last_offscreen_frame() {
         &script,
         json!([
             {"action":"settings.set","params":{"key":"ui.sidebar","value":"hidden"}},
-            {"action":"settings.set","params":{"key":"term.theme","value":"light"}},
+            {"action":"settings.set","params":{"key":"term.theme","value":"porcelain"}},
             {"type":"text","session":"focused","text":"printf '%s%s\\n' 'palette-' 'ready'\n"},
             {"assert_pane_text":{"pane":0,"contains":"palette-ready"}},
             {"snapshot":mixed},

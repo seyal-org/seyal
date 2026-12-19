@@ -211,6 +211,9 @@ pub(super) struct SettingsSheet {
     pub(super) drag: Option<(String, i64)>,
     /// The last text this window put on the clipboard (a setting as TOML, the config path).
     pub(super) copied: Option<String>,
+    /// Why the terminal colours are not the theme's (Core's `theme.resolve` says they are
+    /// overridden), shown on the Themes page with a way back.
+    pub(super) theme_override: Option<String>,
 }
 
 impl SettingsSheet {
@@ -245,6 +248,7 @@ impl SettingsSheet {
             record_note: None,
             drag: None,
             copied: None,
+            theme_override: None,
         }
     }
 
@@ -517,6 +521,7 @@ impl App {
             .cloned()
             .unwrap_or_default();
         self.settings_page_data();
+        self.settings_theme_override();
         self.settings_search();
         self.set_overlay(Overlay::Settings);
         self.force_dirty = true;
@@ -617,7 +622,37 @@ impl App {
                 }
             }
         }
+        self.settings_theme_override();
         self.settings_search();
+    }
+
+    /// Asks Core whether the terminal colours follow the theme, and if not, why (in words that
+    /// name the setting, so a person can find it in the file).
+    fn settings_theme_override(&mut self) {
+        let appearance = if self.os_dark { "dark" } else { "light" };
+        let resolved = self.call("theme.resolve", json!({"appearance": appearance}));
+        let Some(sheet) = self.settings_sheet.as_mut() else {
+            return;
+        };
+        let value = |key: &str| {
+            sheet
+                .model
+                .get(key)
+                .and_then(|s| s.value.as_str().map(str::to_owned))
+                .unwrap_or_default()
+        };
+        sheet.theme_override = (resolved["override"] == true).then(|| {
+            match resolved["source"].as_str().unwrap_or("") {
+                "terminal-config" | "system" => "term.theme is terminal_config: the panes follow your terminal's config file or the system instead.".to_owned(),
+                "shell" => "term.theme is shell: the panes use the terminal engine's own colours.".to_owned(),
+                "file" => "term.theme_file names a theme file: the panes use its colours.".to_owned(),
+                "saved" => "term.theme_mode is auto: the panes switch between term.theme_light and term.theme_dark.".to_owned(),
+                _ => format!(
+                    "term.theme is {}: the panes always use those colours.",
+                    value("term.theme")
+                ),
+            }
+        });
     }
 
     /// Search is Core's: it ranks keys, labels and help.
@@ -1863,6 +1898,35 @@ impl App {
                 }
                 Err(e) => format!("Could not reload: {}", e.message),
             },
+            ConfigAction::UseThemeColours => {
+                let mut params = json!({"name": "app"});
+                if self.saves_portable_preferences("theme.apply") {
+                    params["config"] = json!(true);
+                }
+                let error = self
+                    .rt
+                    .call("theme.apply", params)
+                    .err()
+                    .map(|e| format!("Could not use the theme colours: {}", e.message));
+                self.settings_changed(error);
+                return;
+            }
+            ConfigAction::UseSystemFont => {
+                // Saving windows remove the file's line; a window that does not save sets the
+                // default over it for this run.
+                let result = if self.saves_portable_preferences("settings.reset") {
+                    self.rt
+                        .call("settings.reset", json!({"key": "ui.font", "config": true}))
+                } else {
+                    self.rt
+                        .call("settings.set", json!({"key": "ui.font", "value": "system"}))
+                };
+                let error = result
+                    .err()
+                    .map(|e| format!("Could not use the system font: {}", e.message));
+                self.settings_changed(error);
+                return;
+            }
             ConfigAction::Check => match self.rt.call("config.check", json!({})) {
                 Ok(v) => {
                     let errors = v["errors"].as_array().map_or(0, Vec::len);

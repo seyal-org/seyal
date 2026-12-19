@@ -266,22 +266,6 @@ impl Appearance {
         }
     }
 
-    pub(super) fn header_lines(self) -> usize {
-        match self.header {
-            HeaderDensity::Minimal => 0,
-            HeaderDensity::Compact => {
-                usize::from(self.show_cwd || self.show_process || self.show_status)
-            }
-            HeaderDensity::Detailed => {
-                usize::from(self.show_cwd) + usize::from(self.show_process || self.show_status)
-            }
-        }
-    }
-
-    pub(super) fn header_detail_height(self) -> f32 {
-        self.metrics.text_size + 3.0
-    }
-
     pub(super) fn colors(self, os_dark: bool, _high_contrast: bool) -> ChromeColors {
         let dark = match self.mode {
             Mode::System => os_dark,

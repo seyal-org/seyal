@@ -447,11 +447,13 @@ impl Runtime {
                 if a.config {
                     return self.apply_portable_theme(&name);
                 }
-                if !matches!(name.as_str(), "auto" | "shell" | "app") {
+                // An explicit request for an older name means what it meant then (`dark` pins
+                // the dark colours); only a stored older value follows the app theme.
+                let name = explicit_name(&name).to_owned();
+                if !matches!(name.as_str(), "terminal_config" | "shell" | "app") {
                     self.theme_named(&name)?;
                 }
-                let (key, other, value) =
-                    if matches!(name.as_str(), "auto" | "app" | "dark" | "light" | "shell") {
+                let (key, other, value) = if TERM_THEMES.contains(&name.as_str()) {
                         ("term.theme", "term.theme_file", name.clone())
                     } else {
                         let d = self.themes_dir().unwrap_or_default();
@@ -466,6 +468,13 @@ impl Runtime {
                 self.call("settings.set", json!({"key": key, "value": value}))?;
                 if key == "term.theme" {
                     self.call("settings.reset", json!({"key": other}))?;
+                    // A choice of term.theme is one theme for every appearance.
+                    if self.setting_str("term.theme_mode") != "fixed" {
+                        self.call(
+                            "settings.set",
+                            json!({"key": "term.theme_mode", "value": "fixed"}),
+                        )?;
+                    }
                 }
                 *self.st.preview.locked() = None;
                 Ok(json!({"applied": name, "theme": self.effective_theme(None)?}))
@@ -479,7 +488,11 @@ impl Runtime {
                 };
                 Ok({
                     let (theme, source) = self.effective_choice(ap)?;
-                    json!({"theme": theme, "source": source, "mode": self.setting_str("term.theme_mode")})
+                    // Anything but the app theme (or a preview) is an override a person or
+                    // agent chose on purpose; clients say so beside the theme choice.
+                    let deliberate = !matches!(source, "app" | "preview");
+                    json!({"theme": theme, "source": source, "override": deliberate,
+                        "mode": self.setting_str("term.theme_mode")})
                 })
             }
             other => Err(err("unknown_method", format!("no action {other}"))),
@@ -487,10 +500,11 @@ impl Runtime {
     }
 
     fn apply_portable_theme(&self, name: &str) -> CallResult {
-        if !matches!(name, "app" | "auto" | "dark" | "light" | "shell") {
+        let name = explicit_name(name);
+        if !TERM_THEMES.contains(&name) {
             return Err(err(
                 "invalid_params",
-                "a TOML terminal theme is app, auto, dark, light or shell",
+                format!("a TOML terminal theme is one of {}", TERM_THEMES.join(", ")),
             ));
         }
         let _gate = crate::userconfig_edit::gate();
@@ -551,7 +565,12 @@ impl Runtime {
             } else {
                 "term.theme_light"
             };
-            return Ok((Some(self.theme_named(&self.setting_str(key))?), "saved"));
+            // The default names (`light`, `dark`) are the older follow mode: the app theme now
+            // follows the appearance by itself, so only another name is an override.
+            let name = self.setting_str(key);
+            if !follows_app(&name) {
+                return Ok((Some(self.theme_named(&name)?), "saved"));
+            }
         }
         let file = self.setting_str("term.theme_file");
         if !file.is_empty() {
@@ -567,7 +586,7 @@ impl Runtime {
         }
         match self.setting_str("term.theme").as_str() {
             "shell" => Ok((None, "shell")),
-            "app" => {
+            name if follows_app(name) => {
                 // The window theme chosen for the appearance in force: `ui.appearance` when it
                 // is light or dark, else the one a client reports, else the system's.
                 let dark = match self.setting_str("ui.appearance").as_str() {
@@ -582,7 +601,7 @@ impl Runtime {
                 });
                 Ok((Some(self.theme_named(&palette)?), "app"))
             }
-            "auto" => {
+            "terminal_config" => {
                 let (t, source, _) = crate::system_theme::detect(dark);
                 Ok((
                     Some(t),
@@ -594,5 +613,34 @@ impl Runtime {
             }
             name => Ok((Some(self.theme_named(name)?), "setting")),
         }
+    }
+}
+
+/// The values `term.theme` accepts on purpose (besides the older ones `follows_app` reads).
+pub(crate) const TERM_THEMES: &[&str] = &[
+    "app",
+    "terminal_config",
+    "shell",
+    "porcelain",
+    "sand",
+    "graphite",
+    "aurora",
+];
+
+/// Whether a stored `term.theme` (or follow-mode theme name) means "use the app theme": `app`,
+/// and `auto`, `dark` and `light`. Older Settings windows wrote those three as a separate
+/// terminal-colours choice; one theme now colours the whole app, so a file or store an older
+/// window wrote follows it. An override on purpose uses a name from `TERM_THEMES`.
+pub(crate) fn follows_app(name: &str) -> bool {
+    matches!(name, "app" | "auto" | "dark" | "light")
+}
+
+/// What an explicit request (`theme.apply`) for an older name asks for today.
+fn explicit_name(name: &str) -> &str {
+    match name {
+        "auto" => "terminal_config",
+        "dark" => "graphite",
+        "light" => "porcelain",
+        other => other,
     }
 }

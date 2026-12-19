@@ -11,6 +11,7 @@ description: "Find the default shortcuts and inspect your effective bindings."
 | Pop the focused pane out to float, or back in | Cmd+Option+O |
 | Search terminal scrollback | Cmd+F |
 | Open the action palette | Cmd+Shift+P |
+| Open Settings (Ctrl+, on Linux; not in release 2026.12.16) | Cmd+, |
 | Switch the sidebar between full and rail | Cmd+Backslash |
 | Show or hide the sidebar | Cmd+Option+Backslash |
 | Rename the pane / tab / workspace | Ctrl+Shift+F2 / Ctrl+Shift+F3 / Ctrl+Shift+F4 |
@@ -39,7 +40,7 @@ Press **Cmd+Shift+P** and type what you want to do, such as "split", "new tab" o
 - Other commands open a form that asks only what is needed: a choice, a switch, a number, text, or a picker for an agent, pane, tab or workspace, with **Choose...** for a folder. **Esc** goes back to the list, **Tab** moves between fields, **Enter** runs.
 - **Start Agent** (an advanced command; Not in release 2026.12.16) lists the agents Seyal finds on your computer, then asks for a name, folder, what the agent may do without asking, and where to open it (new tab, split right, split below or auto layout). A mode that lets the agent skip approval prompts shows a warning and needs you to turn on its own switch before **Start** works.
 
-Search for **Sidebar**, **Appearance**, **Terminal Theme**, or **Pane Headers** to change the corresponding [layout](/terminal/layout/) or [appearance](/configure/configuration/#change-the-theme) setting. Actions that remove something show a confirmation card.
+Search for **Sidebar**, **Appearance**, **Palette**, or **Pane Headers** to change the corresponding [layout](/terminal/layout/) or [appearance](/configure/configuration/#change-the-theme) setting. Actions that remove something show a confirmation card.
 
 The Keymap overlay lists every binding with the same title the palette uses and its keys on the right. Search Panes lists all your panes until you type, then narrows them.
 

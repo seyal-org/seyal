@@ -96,10 +96,14 @@ automation name scripts use). `actions.search` also returns `shortcuts` from the
 **Theme**: one theme colours the whole app. `ui.light_palette` (`light`, shown as Porcelain, or `sand`) is the theme for light
 appearance and `ui.dark_palette` (`graphite` or `aurora`) the theme for dark appearance; the one for the appearance in force
 colours the chrome, the pane cards and the terminal's text, cursor, selection and ANSI colours together. That is
-`term.theme = "app"` (the default). The terminal palette can still be set apart in the file: `auto` follows Ghostty's config
-(`theme = light:X,dark:Y`, theme files, colour lines), else the system appearance (macOS `defaults`, GNOME `gsettings`);
-`dark`, `light`, `sand` and `aurora` are built in (`graphite` and `porcelain` are other names for `dark` and `light`).
-`shell` uses the terminal engine's defaults. Term reports its window appearance and reacts to changes. Set `term.theme_file` to a theme file
+`term.theme = "app"` (the default). The file can override the terminal palette on purpose: `terminal_config` follows
+Ghostty's config (`theme = light:X,dark:Y`, theme files, colour lines), else the system appearance (macOS `defaults`, GNOME
+`gsettings`); `porcelain`, `sand`, `graphite` and `aurora` pin that theme's terminal colours; `shell` uses the terminal
+engine's defaults. `auto`, `dark` and `light` are what older Settings windows wrote as a separate terminal-colours choice:
+they are read as `app`, so a file an older window wrote follows the theme (so do `term.theme_mode = "auto"` with the default
+names `light` and `dark`). `theme.apply` with one of those older names still pins what it asked for. While an override is
+in force, Settings › Themes says so and offers **Use theme colours**; `theme.resolve` reports `override: true`. An interface
+font set in the file (`ui.font`, which Settings no longer shows) is shown under Settings › Terminal with **Use system font**. Term reports its window appearance and reacts to changes. Set `term.theme_file` to a theme file
 in any format accepted by `theme.import`. Default ANSI palettes are tested for 4.5:1 contrast on the default background.
 
 Ghostty-format colour files support RGB foreground, background and cursor, named colours, all 256 palette indices,
@@ -113,7 +117,8 @@ each appearance and marks the one in use). Settings > Themes shows a swatch for 
 Right-click a workspace and choose **Change Color…** to set an individual workspace swatch.
 See [workspace navigation](panels.md) for labels, status colours and rename shortcuts.
 `ui.pane_header` selects `minimal`, `compact` or `detailed`. The command palette calls these
-**Pane Headers: Single Line**, **Pane Headers: Two Lines** and **Pane Headers: Three Lines**.
+**Pane Headers: Folder**, **Pane Headers: Program** and **Pane Headers: Folder and Program**. Every density is one
+header row (the terminal starts at the same place in each); the detail after the title elides first.
 Use **Show Pane Headers** or **Hide Pane Headers** to set `ui.show_pane_header`.
 Use `ui.show_pane_cwd`, `ui.show_process`,
 `ui.show_pane_status` and `ui.show_process_icon` for directory, foreground executable, agent status,
@@ -227,7 +232,7 @@ table or from the website's settings reference, or when a default differs.
 | `ui.text_size` | `12` | config file | Text size of interface text (sidebar, tabs, popovers) in points |
 | `term.font_family` | `"monospace"` | config file | Font family for the terminal |
 | `term.font_size` | `14` | config file | Font size in points |
-| `ui.pane_header` | `"minimal"` | config file | Pane-header density |
+| `ui.pane_header` | `"minimal"` | config file | What the one-row pane header shows after the title: minimal the folder, compact the program, detailed both |
 | `term.animations` | `true` | config file | Enable pane and popover animations |
 | `term.reduced_motion` | `false` | config file | Disable animations (also honors the OS setting) |
 
@@ -235,7 +240,7 @@ table or from the website's settings reference, or when a default differs.
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `term.theme` | `"app"` | config file | Terminal colours: app uses the window theme chosen for the current appearance (ui.light_palette or ui.dark_palette), so the whole app matches; auto follows your terminal config's theme, else the system light or dark appearance; dark and light are built in; shell applies no palette of ours |
+| `term.theme` | `"app"` | config file | Terminal colours: app (the default) uses the theme chosen for the current appearance (ui.light_palette or ui.dark_palette), so the whole app matches. To override on purpose: terminal_config follows your terminal config file's theme, else the system light or dark appearance; porcelain, sand, graphite or aurora pins that theme's terminal colours; shell applies no palette of ours. auto, dark and light are values older versions of Seyal wrote and now mean app |
 | `term.font_style` | `"normal"` | config file | Terminal font style |
 | `term.font_ligatures` | `false` | config file | Enable standard and contextual font ligatures |
 | `term.line_height` | `100` | config file | Line height as a percentage of the font default |
@@ -353,7 +358,7 @@ table or from the website's settings reference, or when a default differs.
 | `term.font_fallback` | `""` | config file | Additional font family preference |
 | `term.font_fallbacks` | `"JetBrains Mono,SF Mono,Menlo"` | config file | Comma-separated font family fallback chain when primary font is unavailable |
 | `term.theme_file` | `""` | config file | Path to a terminal colour theme in any format accepted by theme.import |
-| `term.theme_mode` | `"fixed"` | config file | fixed uses term.theme; auto follows the appearance a client reports |
+| `term.theme_mode` | `"fixed"` | config file | fixed uses term.theme; auto switches between term.theme_light and term.theme_dark as the appearance a client reports changes. Their default names, light and dark, mean the app theme for that appearance |
 | `term.theme_light` | `"light"` | config file | Theme (built-in or saved name) for a light appearance in auto mode |
 | `term.theme_dark` | `"dark"` | config file | Theme (built-in or saved name) for a dark appearance in auto mode |
 | `agents.wrappers` | `""` | app data | Wrapper process names (comma-separated or JSON array) to merge with manifest defaults for automatic agent detection |

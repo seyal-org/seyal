@@ -31,7 +31,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.text_size` | `12` | Size of sidebar, tabs and dialogs. Does not change terminal text. |
 | `term.font_family` | `"monospace"` | The font used inside every pane. Needs a monospaced font. |
 | `term.font_size` | `14` | Size of terminal text. |
-| `ui.pane_header` | `"minimal"` | How much each pane header shows. |
+| `ui.pane_header` | `"minimal"` | What the one-row pane header shows after the title: `minimal` the folder, `compact` the program, `detailed` both. The header is one row in every mode. |
 | `term.animations` | `true` | Animate panes and popovers. |
 | `term.reduced_motion` | `false` | Turn animations off: tab and workspace switches, menus, lenses, toasts and panel resizing then jump straight to their end. Seyal also follows the system setting. |
 
@@ -39,7 +39,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `term.theme` | `"app"` | Which colours the terminal uses: `app` (the window theme for the current appearance, so the whole app matches), `auto` (your terminal config's theme, else the system appearance), `dark`, `light`, or `shell` (the terminal engine's defaults). Settings has no separate choice; set it here to keep a different terminal palette. |
+| `term.theme` | `"app"` | Which colours the terminal uses: `app` (the theme for the current appearance, so the whole app matches). To keep a different terminal palette on purpose: `terminal_config` (your terminal config's theme, else the system appearance), `porcelain`, `sand`, `graphite` or `aurora` (that theme's terminal colours always), or `shell` (the terminal engine's defaults). `auto`, `dark` and `light`, which older versions wrote, mean `app`. Settings has no separate choice; while an override is in force, Settings › Themes offers **Use theme colours**. |
 | `term.font_style` | `"normal"` | Normal or italic terminal text. |
 | `term.font_ligatures` | `false` | Join characters such as -> into one symbol when the font supports it. |
 | `term.line_height` | `100` | Row height as a percentage of the font's own. |
@@ -157,7 +157,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `term.font_fallback` | `""` | One more font to try for characters the terminal font lacks. |
 | `term.font_fallbacks` | `"JetBrains Mono,SF Mono,Menlo"` | Fonts to try, in order, when the terminal font is missing or lacks a character. Separate them with commas. |
 | `term.theme_file` | `""` | Path to a colour theme file in a format Seyal can import. |
-| `term.theme_mode` | `"fixed"` | Use one terminal theme always, or switch between the light and dark themes below as the appearance changes. |
+| `term.theme_mode` | `"fixed"` | `auto` overrides the app theme in the terminal: it switches between `theme_light` and `theme_dark` as the appearance changes. Their defaults, `light` and `dark`, keep the app theme. |
 | `term.theme_light` | `"light"` | The theme used when the appearance is light and the theme follows it. A built-in or saved theme name. |
 | `term.theme_dark` | `"dark"` | The theme used when the appearance is dark and the theme follows it. A built-in or saved theme name. |
 | `agents.wrappers` | `""` | Programs, such as a launcher script, that start an agent for you, so Seyal still recognises it. Added to the built-in list. Separate them with commas. |

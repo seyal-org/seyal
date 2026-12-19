@@ -303,6 +303,8 @@ pub(super) struct PageData<'a> {
     pub filter: &'a str,
     /// The worker has not answered yet.
     pub loading: bool,
+    /// Why the terminal colours do not follow the theme (a deliberate override), if they do not.
+    pub theme_override: Option<&'a str>,
 }
 
 /// A button of the "Configuration file" card.
@@ -312,6 +314,10 @@ pub(in crate::app) enum ConfigAction {
     Reload,
     Check,
     ResetAll,
+    /// Ends a terminal-colours override: the panes follow the theme again.
+    UseThemeColours,
+    /// Ends an interface-font override (the window row for it is gone): the system font again.
+    UseSystemFont,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -536,6 +542,22 @@ impl Model {
                             .collect(),
                         data.loading && data.integrations.is_empty(),
                     )),
+                    // The interface font has no row of its own (the terminal font is the one
+                    // font a person chooses); a value an older window or the file set is shown
+                    // here with a way back, so it never hides.
+                    "term.font_family" => {
+                        if let Some(font) = self.get("ui.font").filter(|s| s.value != s.default) {
+                            items.push(Item::Action {
+                                action: ConfigAction::UseSystemFont,
+                                title: "The window text uses another font".to_owned(),
+                                help: format!(
+                                    "The interface font (ui.font) is {}. Seyal otherwise uses the system font for menus, labels and tabs.",
+                                    font.value.as_str().unwrap_or_default()
+                                ),
+                                button: "Use system font".to_owned(),
+                            });
+                        }
+                    }
                     "term.font_ligatures" => items.push(Item::Preview(Preview::Font)),
                     "term.cursor_blink" => items.push(Item::Preview(Preview::Cursor)),
                     "ui.pane_signals" => items.push(Item::Preview(Preview::Signals)),
@@ -550,6 +572,14 @@ impl Model {
                 }
             }
             if section == "themes" && title == "Theme" {
+                if let Some(why) = data.theme_override {
+                    items.push(Item::Action {
+                        action: ConfigAction::UseThemeColours,
+                        title: "The terminal colours do not follow the theme".to_owned(),
+                        help: why.to_owned(),
+                        button: "Use theme colours".to_owned(),
+                    });
+                }
                 items.push(Item::Note(
                     "The theme for the system's appearance is marked In use now. Seyal switches to the other when the system does. The terminal follows the theme too."
                         .to_owned(),

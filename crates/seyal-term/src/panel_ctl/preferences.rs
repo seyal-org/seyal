@@ -21,30 +21,24 @@ pub(super) fn appearance_palette_entries(
         ("Palette: Sand", "ui.light_palette", json!("sand")),
         ("Palette: Graphite", "ui.dark_palette", json!("graphite")),
         ("Palette: Aurora", "ui.dark_palette", json!("aurora")),
+        // One theme colours the whole app; this undoes a terminal-colours override.
         (
-            "Terminal Theme: Follow System and Config",
+            "Terminal Colours: Match the App Theme",
             "term.theme",
-            json!("auto"),
-        ),
-        ("Terminal Theme: Light", "term.theme", json!("light")),
-        ("Terminal Theme: Dark", "term.theme", json!("dark")),
-        (
-            "Terminal Theme: Shell Defaults",
-            "term.theme",
-            json!("shell"),
+            json!("app"),
         ),
         (
-            "Pane Headers: Single Line",
+            "Pane Headers: Folder",
             "ui.pane_header",
             json!("minimal"),
         ),
         (
-            "Pane Headers: Two Lines",
+            "Pane Headers: Program",
             "ui.pane_header",
             json!("compact"),
         ),
         (
-            "Pane Headers: Three Lines",
+            "Pane Headers: Folder and Program",
             "ui.pane_header",
             json!("detailed"),
         ),

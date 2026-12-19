@@ -40,7 +40,7 @@ Drag the sidebar's right edge to resize it. Narrower than about 210 pt it become
 
 ## Adjust pane headers
 
-Search the action palette for **Pane Headers** and choose **Pane Headers: Single Line**, **Pane Headers: Two Lines**, or **Pane Headers: Three Lines**. Single Line is the default. Use **Show Pane Headers** and **Hide Pane Headers** to toggle their visibility. The `ui.pane_gap` setting sets the distance between split panes. See [configuration](/configure/configuration/#back-up-and-share-preferences) for saving and sharing these preferences.
+Search the action palette for **Pane Headers** and choose **Pane Headers: Folder**, **Pane Headers: Program**, or **Pane Headers: Folder and Program**. Each is one header row: after the title it shows the folder (the default), the running program, or both (for example `~ · zsh`), and the extra detail is the first thing shortened in a narrow pane. Use **Show Pane Headers** and **Hide Pane Headers** to toggle their visibility. The `ui.pane_gap` setting sets the distance between split panes. See [configuration](/configure/configuration/#back-up-and-share-preferences) for saving and sharing these preferences.
 
 ## Move a running terminal
 

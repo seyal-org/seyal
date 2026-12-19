@@ -7,7 +7,7 @@ use super::ui_tests::{
 };
 use super::*;
 
-const BASE_KEYS: &str = "abcdefghijklmnopqrstuvwxyz0123456789[]\\=-";
+const BASE_KEYS: &str = "abcdefghijklmnopqrstuvwxyz0123456789[]\\=-,";
 
 fn state_of(mods: keys::Mods) -> ModifiersState {
     let mut state = ModifiersState::empty();
@@ -171,6 +171,23 @@ fn the_palette_leader_opens_the_overlays_and_escape_dismisses_each() {
 }
 
 #[test]
+fn command_comma_opens_the_settings_sheet_and_keeps_the_tab() {
+    let sock = serve_for_window_tests(Runtime::new());
+    let mut app = window_on(&sock);
+    let tab = app.tab.clone();
+    let workspace = app.workspace.clone();
+    let (mods, key) = chord_for(keys::Command::OpenSettings);
+    assert_eq!(key, ',');
+    press_char(&mut app, mods, ",");
+    assert!(
+        app.overlay == Overlay::Settings,
+        "the settings sheet opened"
+    );
+    assert!(app.settings_sheet.is_some());
+    assert_eq!((app.tab.clone(), app.workspace.clone()), (tab, workspace));
+}
+
+#[test]
 fn the_search_overlay_collects_a_query_and_backspace_edits_it() {
     let sock = serve_for_window_tests(Runtime::new());
     let mut app = window_on(&sock);
@@ -318,7 +335,10 @@ fn the_workspace_chords_do_not_dismiss_a_popup_on_either_platform() {
         ModifiersState::CONTROL | ModifiersState::SHIFT
     };
     press_char(&mut app, leader, ".");
-    press_char(&mut app, leader, ",");
+    // On macOS ⌘, opens Settings; leader+"," is previous workspace only elsewhere.
+    if !cfg!(target_os = "macos") {
+        press_char(&mut app, leader, ",");
+    }
     assert_eq!(app.popup_layout().len(), 1, "a workspace chord left it up");
     // Backspace alone, or with only part of the chord, leaves it too.
     press(

@@ -54,7 +54,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
         }
         index += 1;
     }
-    let output = output.ok_or("usage: seyal-term --snapshot <out.png> [--size 1280x800] [--scale 2] [--script steps.json]")?;
+    let output = output.ok_or("usage: seyal-term --snapshot <out.png> [--size 1280x800] [--scale 2] [--script steps.json] (reads no config file unless SEYAL_CONFIG names one)")?;
     let width = (logical_size.0 as f32 * scale).round() as u32;
     let height = (logical_size.1 as f32 * scale).round() as u32;
     if width == 0 || height == 0 || width > 4096 || height > 4096 {
@@ -93,6 +93,14 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
         )
         .map_err(|e| e.message)?;
     app.refresh_layout();
+    // A capture reads no config file, so it never depends on the machine it runs on. With
+    // SEYAL_CONFIG set it reads that file as a live window reads its own, over the defaults
+    // above, so a capture can show what a person with that file sees.
+    if std::env::var_os("SEYAL_CONFIG").is_some() {
+        app.rt
+            .call("config.reload", json!({}))
+            .map_err(|e| format!("SEYAL_CONFIG: {}", e.message))?;
+    }
     // Same font resolution as the live window (setting, else terminal config, else defaults), so
     // snapshots show what users see. `SEYAL_SNAPSHOT_FONT` pins a family for deterministic tests.
     app.settings();

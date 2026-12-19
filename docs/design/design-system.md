@@ -20,7 +20,7 @@ Seyal stays terminal-first. The chrome is calm, tactile and quick, with soft dep
 
 ## 2. Finishes (semantic tokens)
 
-A finish is a complete token set. Terminal colours stay independent of the finish (`term.theme`). The existing Light, Graphite, Sand and Aurora palettes remain selectable. Porcelain and Graphite are the default light and dark finishes. Glass and Glass Dark are planned and need window translucency (§10).
+A finish is a complete token set. The finish for the appearance in force also colours the terminal (`term.theme = "app"`); a terminal palette differs only when the config file says so on purpose, and Settings then shows it with a way back. The existing Light, Graphite, Sand and Aurora palettes remain selectable. Porcelain and Graphite are the default light and dark finishes. Glass and Glass Dark are planned and need window translucency (§10).
 
 | Token | Role | Porcelain | Graphite |
 |---|---|---|---|

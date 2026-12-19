@@ -1740,16 +1740,23 @@ fn themes_save_preview_revert_apply_and_follow_the_appearance() {
         ),
         "invalid_params"
     );
-    // Auto mode picks per appearance; fixed ignores it (a built-in theme, not `term.theme = auto`).
+    // Auto mode picks per appearance; fixed ignores it (a pinned built-in theme, not the app
+    // theme, which follows the appearance by itself).
     ok(
         &r,
         "settings.set",
-        json!({"key": "term.theme", "value": "dark"}),
+        json!({"key": "term.theme", "value": "graphite"}),
     );
     ok(
         &r,
         "settings.set",
         json!({"key": "term.theme_dark", "value": "ocean"}),
+    );
+    // The default name `light` means the app theme; a deliberate name overrides it.
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "term.theme_light", "value": "porcelain"}),
     );
     let bg = |r: &Arc<Runtime>, a: &str| {
         ok(r, "theme.resolve", json!({"appearance": a}))["theme"]["background"].clone()
@@ -1774,6 +1781,7 @@ fn themes_save_preview_revert_apply_and_follow_the_appearance() {
             .unwrap()
             .ends_with("ocean.json")
     );
+    // The older name `light` asks for the light colours, pinned under their current name.
     ok(&r, "theme.apply", json!({"name": "light"}));
     assert_eq!(
         ok(&r, "settings.get", json!({"key": "term.theme_file"}))["value"],
@@ -1781,7 +1789,11 @@ fn themes_save_preview_revert_apply_and_follow_the_appearance() {
     );
     assert_eq!(
         ok(&r, "settings.get", json!({"key": "term.theme"}))["value"],
-        "light"
+        "porcelain"
+    );
+    assert_eq!(
+        ok(&r, "settings.get", json!({"key": "term.theme_mode"}))["value"],
+        "fixed"
     );
     assert_eq!(
         code(&r, "theme.apply", json!({"name": "ghost"})),

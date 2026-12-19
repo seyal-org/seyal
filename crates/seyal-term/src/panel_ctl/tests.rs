@@ -250,8 +250,12 @@ fn appearance_commands_filter_and_apply_their_typed_settings() {
         ("Tabs: In the Title Bar", "ui.tabs", "titlebar"),
         ("Appearance: Dark", "ui.appearance", "dark"),
         ("Palette: Aurora", "ui.dark_palette", "aurora"),
-        ("Terminal Theme: Light", "term.theme", "light"),
-        ("Pane Headers: Three Lines", "ui.pane_header", "detailed"),
+        ("Terminal Colours: Match the App Theme", "term.theme", "app"),
+        (
+            "Pane Headers: Folder and Program",
+            "ui.pane_header",
+            "detailed",
+        ),
     ] {
         let rows = app.preset_rows();
         let entry = rows.iter().find(|entry| entry["name"] == label).unwrap();

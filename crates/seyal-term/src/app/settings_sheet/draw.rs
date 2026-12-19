@@ -738,6 +738,7 @@ fn page_items(sheet: &SettingsSheet, sections: &[Section]) -> Vec<Item> {
                 bindings: &sheet.bindings,
                 filter: &sheet.binding_filter,
                 loading: sheet.page_loading,
+                theme_override: sheet.theme_override.as_deref(),
             },
         )
     })
@@ -1313,8 +1314,11 @@ pub(super) fn build_with(
         0.0,
         0.0,
     );
+    // Portable settings (Core's `client` scope: themes, fonts, cursor, motion, bell and pointer
+    // behaviour) go to the config file; the rest to the app data. A capture, a test or an older
+    // service writes no config file, and the line says so instead.
     let saves = if env.config_saves {
-        "Changes apply at once. Visual settings save to your config file; the rest stay in Seyal's app data."
+        "Changes apply at once. Look-and-feel settings save to your config file; the rest to Seyal's app data."
     } else {
         "Changes apply at once. This window does not save to a config file."
     };

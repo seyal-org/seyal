@@ -1382,8 +1382,18 @@ pub(super) fn header(
     let status = status
         .filter(|_| appearance.show_status)
         .filter(|status| *status != Status::Idle || process.is_some());
-    let minimal = appearance.header == HeaderDensity::Minimal;
     let cwd = cwd.filter(|_| appearance.show_cwd);
+    // Every density is one header row: what it adds after the title is metadata on that row
+    // (the folder, the program, or both), elided first by `allocate_header`. It never adds rows
+    // or moves the terminal down.
+    let detail: Option<String> = match appearance.header {
+        HeaderDensity::Minimal => cwd.map(str::to_owned),
+        HeaderDensity::Compact => process.map(str::to_owned),
+        HeaderDensity::Detailed => match (cwd, process) {
+            (Some(cwd), Some(process)) => Some(format!("{cwd} \u{b7} {process}")),
+            (one, other) => one.or(other).map(str::to_owned),
+        },
+    };
     // Every width is measured in the face it is drawn in.
     let title_weight = if focused {
         super::kit::Weight::Semibold
@@ -1395,10 +1405,10 @@ pub(super) fn header(
         HeaderWant {
             title: super::kit::text_width_w(title, HEADER_TITLE_SIZE, title_weight),
             location: location.map_or(0.0, super::connections::location_width),
-            path: cwd
-                .filter(|_| minimal)
-                .map_or(0.0, |cwd| super::kit::text_width(cwd, HEADER_PATH_SIZE)),
-            chip: status.filter(|_| minimal).map(status_pill_width),
+            path: detail
+                .as_deref()
+                .map_or(0.0, |text| super::kit::text_width(text, HEADER_PATH_SIZE)),
+            chip: status.map(status_pill_width),
         },
     );
     scene.text(UiText {
@@ -1428,71 +1438,31 @@ pub(super) fn header(
             cursor += used + 8.0;
         }
     }
-    if minimal {
-        // The muted tilde path (its start elided so the folder stays visible), then the chip.
-        if let Some(cwd) = cwd.filter(|_| alloc.path > 0.0) {
-            scene.text(UiText {
-                rect: [cursor, y, alloc.path, first_line],
-                text: cwd.to_owned(),
-                color: super::tokens::text_secondary(colors.dark),
-                size: HEADER_PATH_SIZE,
-                ellipsize_start: true,
-                ..UiText::default()
-            });
-            cursor += alloc.path + 8.0;
-        }
-        if let Some(status) = status {
-            match alloc.chip {
-                ChipForm::Full => {
-                    status_pill(
-                        scene,
-                        [cursor, y, status_pill_width(status), first_line],
-                        status,
-                        colors,
-                    );
-                }
-                ChipForm::Dot => status_dot(scene, [cursor, mid], status, colors),
-                ChipForm::None => {}
+    // The muted folder and program (the start elided so the end stays visible), then the chip.
+    if let Some(text) = detail.filter(|_| alloc.path > 0.0) {
+        scene.text(UiText {
+            rect: [cursor, y, alloc.path, first_line],
+            text,
+            color: super::tokens::text_secondary(colors.dark),
+            size: HEADER_PATH_SIZE,
+            ellipsize_start: true,
+            ..UiText::default()
+        });
+        cursor += alloc.path + 8.0;
+    }
+    if let Some(status) = status {
+        match alloc.chip {
+            ChipForm::Full => {
+                status_pill(
+                    scene,
+                    [cursor, y, status_pill_width(status), first_line],
+                    status,
+                    colors,
+                );
             }
+            ChipForm::Dot => status_dot(scene, [cursor, mid], status, colors),
+            ChipForm::None => {}
         }
-    } else {
-        let title_size = colors.metrics.text_size;
-        let detail_size = title_size - 1.0;
-        let row_height = appearance.header_detail_height();
-        let mut detail_y = y + first_line;
-        let detail_x = tile_x.min(x + 8.0 + w * 0.25);
-        let detail_width = x + w - 8.0 - detail_x;
-        if appearance.header == HeaderDensity::Detailed && appearance.show_cwd {
-            if let Some(cwd) = cwd {
-                scene.text(UiText {
-                    rect: [
-                        detail_x,
-                        detail_y,
-                        detail_width,
-                        row_height.min(y + h - detail_y),
-                    ],
-                    text: cwd.to_owned(),
-                    color: colors.muted,
-                    size: detail_size,
-                    ellipsize_start: true,
-                    ..UiText::default()
-                });
-            }
-            detail_y += row_height;
-        }
-        pane_detail(
-            scene,
-            [
-                detail_x,
-                detail_y,
-                detail_width,
-                row_height.min(y + h - detail_y),
-            ],
-            cwd.filter(|_| appearance.header == HeaderDensity::Compact),
-            process,
-            status,
-            colors,
-        );
     }
 }
 
@@ -1584,159 +1554,6 @@ fn status_dot(scene: &mut UiScene, [x, y]: Point, status: Status, colors: Chrome
     } else {
         shape(scene, rect, STATUS_DOT * 0.5, base, NONE);
     }
-}
-
-pub(super) const STATUS_RING: f32 = 13.0;
-
-/// The glyph a status shows inside its ring, so state is never colour alone. A working agent
-/// shows a ring with a dot and a running command a solid disc (drawn, not characters).
-fn status_glyph(status: Status) -> Option<&'static str> {
-    match status {
-        Status::Working | Status::Running => None,
-        Status::Approval => Some("!"),
-        Status::AwaitingInput => Some("?"),
-        Status::Background(_) => Some("\u{2026}"),
-        Status::Succeeded | Status::Completed => Some("\u{2713}"),
-        Status::Failed => Some("\u{2715}"),
-        Status::Idle => Some("\u{2013}"),
-    }
-}
-
-/// The ring and glyph of a status in `rect` (a square). A running command is a solid disc and
-/// a working agent a ring with a dot, so the two differ by shape even without colour or the
-/// word. Shared by pane headers and the Agents card.
-pub(super) fn status_mark(scene: &mut UiScene, rect: Rect, status: Status, colors: ChromeColors) {
-    let [x, top, ring, _] = rect;
-    let color = colors.status_color(status);
-    let solid = matches!(status, Status::Running);
-    shape(
-        scene,
-        rect,
-        ring * 0.5,
-        if solid { color } else { NONE },
-        color,
-    );
-    match status_glyph(status) {
-        // Background work: a ring with three small dots, drawn as shapes so they stay centred.
-        Some(_) if matches!(status, Status::Background(_)) => {
-            let dot = 2.0;
-            let gap = 1.6;
-            let left = x + (ring - 3.0 * dot - 2.0 * gap) * 0.5;
-            for i in 0..3 {
-                shape(
-                    scene,
-                    [
-                        left + i as f32 * (dot + gap),
-                        top + (ring - dot) * 0.5,
-                        dot,
-                        dot,
-                    ],
-                    dot * 0.5,
-                    color,
-                    NONE,
-                );
-            }
-        }
-        Some(glyph) => scene.text(UiText {
-            rect,
-            text: glyph.to_owned(),
-            size: 8.5,
-            color,
-            weight: true,
-            align_center: true,
-            ..Default::default()
-        }),
-        None if solid => {}
-        None => {
-            let dot = 4.0;
-            shape(
-                scene,
-                [x + (ring - dot) * 0.5, top + (ring - dot) * 0.5, dot, dot],
-                dot * 0.5,
-                color,
-                NONE,
-            );
-        }
-    }
-}
-
-/// A ring with a glyph and the status word, left-aligned in `bounds`. Returns the width used.
-/// The word is dropped when it would not fit; the ring and glyph still carry the state.
-fn status_chip(
-    scene: &mut UiScene,
-    bounds: Rect,
-    status: Status,
-    size: f32,
-    colors: ChromeColors,
-) -> f32 {
-    let [x, y, w, h] = bounds;
-    let ring = STATUS_RING.min(h);
-    let top = y + (h - ring) * 0.5;
-    status_mark(scene, [x, top, ring, ring], status, colors);
-    let word = status.label();
-    let word = word.as_str();
-    let word_width = word.chars().count() as f32 * size * 0.62;
-    // The word needs a full text row; a shorter one keeps the ring and glyph only.
-    if h >= 13.0 && w - ring - 4.0 >= word_width {
-        label(
-            scene,
-            [x + ring + 4.0, y, word_width + 2.0, h],
-            word,
-            size,
-            colors.text,
-            true,
-        );
-        ring + 4.0 + word_width + 8.0
-    } else {
-        ring + 5.0
-    }
-}
-
-fn pane_detail(
-    scene: &mut UiScene,
-    bounds: Rect,
-    cwd: Option<&str>,
-    process: Option<&str>,
-    status: Option<Status>,
-    colors: ChromeColors,
-) {
-    let [mut x, y, w, h] = bounds;
-    if w <= 0.0 || h <= 0.0 {
-        return;
-    }
-    let right = x + w;
-    let detail_size = colors.metrics.text_size - 1.0;
-    if let Some(cwd) = cwd {
-        let width = if process.is_some() || status.is_some() {
-            (cwd.chars().count() as f32 * detail_size * 0.55 + 4.0).min(w * 0.58)
-        } else {
-            w
-        };
-        label(
-            scene,
-            [x, y, width, h],
-            cwd,
-            detail_size,
-            colors.muted,
-            false,
-        );
-        x += width + 5.0;
-    }
-    if let Some(status) = status.filter(|_| right - x >= 14.0 && h >= 9.0) {
-        x += status_chip(scene, [x, y, right - x, h], status, detail_size, colors);
-    }
-    let detail = match process {
-        Some(text) => text,
-        None => return,
-    };
-    label(
-        scene,
-        [x, y, right - x, h],
-        detail,
-        detail_size,
-        colors.muted,
-        false,
-    );
 }
 
 pub(super) fn banner(scene: &mut UiScene, workspace: Rect, colors: ChromeColors, message: &str) {
@@ -1909,7 +1726,7 @@ mod tests {
     }
 
     #[test]
-    fn header_density_changes_content_height_without_moving_the_controls() {
+    fn header_density_never_changes_the_header_height_or_moves_the_controls() {
         // 460 pt leaves an even grid height under the title bar and the 6 pt bottom margin, so a
         // half-height pane lands on a whole point.
         let geometry = Geometry::new((733, 460), 1.0, (8.0, 16.0));
@@ -1935,8 +1752,8 @@ mod tests {
             assert!(pane.content[1] > pane.header[1] + pane.header[3]);
             assert!(pane.content[1] + pane.content[3] <= pane.card[1] + pane.card[3]);
         }
-        // 42 pt first line, 15 pt for each detail line.
-        assert_eq!(header_heights, [42.0, 57.0, 72.0]);
+        // One 42 pt row in every density: detail shares the title's row.
+        assert_eq!(header_heights, [42.0, 42.0, 42.0]);
         appearance.show_header = false;
         let hidden = geometry
             .with_appearance(appearance)

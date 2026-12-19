@@ -17,6 +17,7 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 | Close pane (idle: at once with undo; running: asks in the pane) | ⌘W | Ctrl+Shift+W |
 | Jump to the agent that wants you | ⌘J | Ctrl+Shift+J |
 | Action palette | ⌘⇧P | Ctrl+Shift+P |
+| Settings | ⌘, | Ctrl+, |
 | Sidebar: full or rail | ⌘\ | Ctrl+Shift+\ |
 | Show or hide the sidebar | ⌘⌥\ | Ctrl+Alt+\ |
 | Right panel: changed files and diff / folder | ⌘⇧G / ⌘⇧O | Ctrl+Shift+G / Ctrl+Shift+O |
@@ -82,11 +83,12 @@ not run; use another chord. Whether Start Dictation and Emoji & Symbols work wit
 
 ## Settings window
 
-On macOS, **Seyal > Settings…** in the app menu and the **Settings…** palette entry open the Settings sheet (elsewhere only the palette entry does; there is no icon in the top bar). It lists every Core setting
-on one of ten pages: General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents, Notifications, Privacy and Advanced (sections, cards, labels, help and controls come from the registry). The settings that only suit a text file sit in Advanced under "Configuration file only", each with a Copy TOML button (`file_only` in `docs/config.md`). Changes apply at once, and a line at the foot of each page says where
+On macOS, **Seyal > Settings…** in the app menu, ⌘, and the **Settings…** palette entry open the Settings sheet (elsewhere Ctrl+, and the palette entry do; there is no icon in the top bar). It lists every Core setting
+on one of eleven pages: General, Interface, Themes, Terminal, Workspaces, Shortcuts, Agents, Browser, Notifications, Privacy and Advanced (sections, cards, labels, help and controls come from the registry). The settings that only suit a text file sit in Advanced under "Configuration file only", each with a Copy TOML button (`file_only` in `docs/config.md`). Changes apply at once, and a line at the foot of each page says where
 settings are saved. Tab and Shift+Tab move between controls, Space or Enter presses, arrows move between a section's options, Esc
-closes a popup, then clears the search, then closes the sheet. No default key opens it: ⌘, is already "previous
-workspace" (leader+`,`), so the window is not bound to it.
+closes a popup, then clears the search, then closes the sheet. ⌘, (Ctrl+, elsewhere) opens it, as on the rest of the
+platform; on macOS it used to be leader+`,` "previous workspace", which is now reached from the palette or the
+workspace list.
 
 ## More
 

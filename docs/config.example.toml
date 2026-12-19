@@ -87,7 +87,7 @@ version = 1
 # status_failed = "#d9453b"
 # Colour for verified idle state (an RGB hex colour or empty text)
 # status_idle = "#97a2b6"
-# Pane-header density (one of minimal, compact, detailed)
+# What the one-row pane header shows after the title: minimal the folder, compact the program, detailed both (one of minimal, compact, detailed)
 # pane_header = "minimal"
 # Show the pane header and its controls (true or false)
 # show_pane_header = true
@@ -189,11 +189,11 @@ version = 1
 # font_ligatures = false
 # Line height as a percentage of the font default (whole number 80 to 200)
 # line_height = 100
-# Terminal colours: app uses the window theme chosen for the current appearance (ui.light_palette or ui.dark_palette), so the whole app matches; auto follows your terminal config's theme, else the system light or dark appearance; dark and light are built in; shell applies no palette of ours (one of app, auto, dark, light, shell)
+# Terminal colours: app (the default) uses the theme chosen for the current appearance (ui.light_palette or ui.dark_palette), so the whole app matches. To override on purpose: terminal_config follows your terminal config file's theme, else the system light or dark appearance; porcelain, sand, graphite or aurora pins that theme's terminal colours; shell applies no palette of ours. auto, dark and light are values older versions of Seyal wrote and now mean app (one of app, terminal_config, porcelain, sand, graphite, aurora, shell, auto, dark, light)
 # theme = "app"
 # Path to a terminal colour theme in any format accepted by theme.import (text)
 # theme_file = ""
-# fixed uses term.theme; auto follows the appearance a client reports (one of fixed, auto)
+# fixed uses term.theme; auto switches between term.theme_light and term.theme_dark as the appearance a client reports changes. Their default names, light and dark, mean the app theme for that appearance (one of fixed, auto)
 # theme_mode = "fixed"
 # Theme (built-in or saved name) for a light appearance in auto mode (text)
 # theme_light = "light"

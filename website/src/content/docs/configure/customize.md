@@ -96,7 +96,7 @@ It prints the file path and `ok`, or one line per problem as `path:line: setting
 
 ## Fonts, themes and your terminal config
 
-`term.theme = "auto"` (the default) follows the theme in your existing Ghostty config when you have one, and otherwise the system light or dark appearance. `term.font_family` set to `"monospace"` does the same for fonts. The command `seyal --ctl font.resolve` shows which font and size are in use and where each came from. Set `term.theme_file` to a color file, or run `seyal --ctl theme.import` to turn one into a named theme (saved themes live in Seyal's app data, not the file).
+The terminal uses the app theme (`term.theme = "app"`, the default). `term.theme = "terminal_config"` follows the theme in your existing Ghostty config instead when you have one, and otherwise the system light or dark appearance. Older versions wrote `auto`, `dark` or `light` here; those now follow the app theme too. `term.font_family` set to `"monospace"` does the same for fonts. The command `seyal --ctl font.resolve` shows which font and size are in use and where each came from. Set `term.theme_file` to a color file, or run `seyal --ctl theme.import` to turn one into a named theme (saved themes live in Seyal's app data, not the file).
 
 ## What is never in the file
 

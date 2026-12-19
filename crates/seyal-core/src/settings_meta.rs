@@ -260,11 +260,14 @@ const HISTORY_AGE: &[(&str, &str)] = &[
     ("360", "6 hours"),
     ("1440", "24 hours"),
 ];
+/// The deliberate choices; the older values (auto, dark, light) are still read, as `app`.
 const THEME: &[(&str, &str)] = &[
     ("app", "Match the app theme"),
-    ("auto", "Follow the terminal config or system"),
-    ("dark", "Always dark"),
-    ("light", "Always light"),
+    ("terminal_config", "Follow the terminal config or system"),
+    ("porcelain", "Always Porcelain"),
+    ("sand", "Always Sand"),
+    ("graphite", "Always Graphite"),
+    ("aurora", "Always Aurora"),
     ("shell", "Terminal engine defaults"),
 ];
 const CHANNEL: &[(&str, &str)] = &[
@@ -367,7 +370,7 @@ const META: &[Meta] = &[
     m("term.font_fallbacks", "terminal", "Font", "Backup fonts", "Fonts to try in order when the terminal font lacks a character. Separate them with commas.").c(Control::Chips).hidden(),
     m("term.font_ligatures", "terminal", "Font", "Ligatures", "Join characters such as -> into one symbol when the font supports it."),
     // terminal: Colours
-    m("term.theme", "terminal", "Colours", "Terminal colours", "Which colours the terminal uses, independent of the window appearance.").o(THEME).c(Control::Select).hidden(),
+    m("term.theme", "terminal", "Colours", "Terminal colours", "Which colours the terminal uses: the app theme unless set apart on purpose.").o(THEME).c(Control::Select).hidden(),
     // terminal: Cursor
     m("term.cursor_style", "terminal", "Cursor", "Cursor shape", "Shape of the text cursor."),
     m("term.cursor_blink", "terminal", "Cursor", "Blinking cursor", "Blink the text cursor."),
@@ -459,7 +462,7 @@ const META: &[Meta] = &[
     m("mcp.tools_deny", "advanced", "Configuration file only", "Tools to hide", "Tools to hide from agents, separated by commas.").f(),
     m("browser.extra_args", "advanced", "Configuration file only", "Extra browser options", "Extra options for the agent browser, separated by spaces. For example, a proxy or a window size.").f(),
     m("browser.allowed_schemes", "advanced", "Configuration file only", "Addresses the agent browser may open", "Address kinds the agent browser may load, such as http and https. Add file for local files.").f(),
-    m("term.theme_mode", "advanced", "Configuration file only", "Theme follows", "Use one terminal theme always, or switch between the light and dark themes below as the appearance changes.").o(&[("fixed", "One theme"), ("auto", "Light or dark")]).f(),
+    m("term.theme_mode", "advanced", "Configuration file only", "Terminal theme follows", "Light or dark switches terminal themes with the appearance. The default names keep the app theme.").o(&[("fixed", "One theme"), ("auto", "Light or dark")]).f(),
     m("term.theme_light", "advanced", "Configuration file only", "Light theme", "The theme used when the appearance is light and the theme follows it. A built-in or saved theme name.").f(),
     m("term.theme_dark", "advanced", "Configuration file only", "Dark theme", "The theme used when the appearance is dark and the theme follows it. A built-in or saved theme name.").f(),
 ];
@@ -797,6 +800,7 @@ mod tests {
                         .iter()
                         .copied()
                         .filter(|v| !(e.key == "ui.sidebar_mode" && *v == "workspaces"))
+                        .filter(|v| !older_term_theme(e.key, v))
                         .collect();
                     assert_eq!(given, accepted, "{} option values", e.key);
                 }
@@ -969,13 +973,20 @@ mod tests {
         assert!(list.iter().any(|(v, _)| v == "chime"));
     }
 
+    /// `term.theme` still reads the values older versions wrote (they mean `app`) but does not
+    /// offer them.
+    fn older_term_theme(key: &str, value: &str) -> bool {
+        key == "term.theme" && matches!(value, "auto" | "dark" | "light")
+    }
+
     #[test]
     fn choice_options_cover_every_choice() {
         for d in DEFS {
             if let Kind::Choice(c) = d.kind {
                 let o = options_for(d, meta(d.key));
                 // `ui.sidebar_mode` still accepts its older name `workspaces` but does not offer it.
-                let legacy = usize::from(d.key == "ui.sidebar_mode");
+                let legacy = usize::from(d.key == "ui.sidebar_mode")
+                    + c.iter().filter(|v| older_term_theme(d.key, v)).count();
                 assert_eq!(o.len() + legacy, c.len(), "{}", d.key);
             }
         }

@@ -19,10 +19,11 @@ static DONE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0)
 
 fn rt() -> Arc<Runtime> {
     let r = Runtime::new();
-    // The default follows the machine's terminal theme; fixtures need fixed colours.
+    // The default follows the app theme for the machine's appearance; fixtures need fixed
+    // colours.
     r.call(
         "settings.set",
-        json!({"key": "term.theme", "value": "dark"}),
+        json!({"key": "term.theme", "value": "graphite"}),
     )
     .unwrap();
     r

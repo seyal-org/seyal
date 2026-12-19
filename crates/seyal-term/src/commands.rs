@@ -288,6 +288,10 @@ impl App {
             Command::ToggleChanges => self.toggle_panel("changes"),
             Command::ToggleFiles => self.toggle_panel("files"),
             Command::Activity => self.toggle_panel("activity"),
+            Command::OpenSettings => {
+                self.set_overlay(Overlay::None);
+                self.open_settings(None);
+            }
             Command::ToggleFullscreen => {
                 if let Some(window) = &self.window {
                     let next = window

@@ -814,3 +814,42 @@ fn the_header_handle_fade_and_the_strip_glide_draw_frames_only_while_they_run() 
     assert_eq!(app.tab_strip.offset(Instant::now()), 240.0);
     assert!(!app.scene_motion_frame(Instant::now()));
 }
+
+#[test]
+fn every_pane_header_density_draws_its_detail_on_the_one_header_row() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (2360, 1480);
+    app.cell = (16.0, 32.0);
+    let mut origin = None;
+    for density in ["minimal", "compact", "detailed"] {
+        app.call(
+            "settings.set",
+            json!({"key":"ui.pane_header","value":density}),
+        );
+        app.settings();
+        app.refresh_layout();
+        framed(&mut app);
+        let pane = app.geometry().pane(app.views[0].rect);
+        let place = (pane.header, pane.slot, pane.size);
+        assert_eq!(
+            *origin.get_or_insert(place),
+            place,
+            "{density}: the header height and terminal origin never change"
+        );
+        let below_header = pane.header[1] + pane.header[3];
+        for text in app.chrome.texts() {
+            let [x, y, _, h] = text.rect;
+            let in_card = x >= pane.card[0]
+                && x < pane.card[0] + pane.card[2]
+                && y >= pane.card[1]
+                && y < pane.content[1];
+            assert!(
+                !in_card || y + h <= below_header + 0.5,
+                "{density}: {:?} at {:?} is below the header row {:?}",
+                text.text,
+                text.rect,
+                pane.header
+            );
+        }
+    }
+}

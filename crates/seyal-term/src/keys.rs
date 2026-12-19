@@ -68,6 +68,8 @@ pub(crate) enum Command {
     /// 1-based workspace quick slot.
     WorkspaceSlot(u8),
     Activity,
+    /// The Settings window (Command+, on macOS, Ctrl+, elsewhere).
+    OpenSettings,
 }
 
 /// The base key for a typed character: shifted symbols map back to the key that makes them.
@@ -118,6 +120,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             return None;
         }
         return match (mods.alt, mods.shift, key) {
+            (false, false, Key::Char(',')) => Some(OpenSettings),
             (false, false, Key::Char('t')) => Some(NewTab),
             (false, true, Key::Char('t')) => Some(ReopenClosed),
             (false, true, Key::Char('n')) => Some(NewWorkspace),
@@ -157,6 +160,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             return match key {
                 Key::PageDown => Some(NextTab),
                 Key::PageUp => Some(PreviousTab),
+                Key::Char(',') => Some(OpenSettings),
                 _ => None,
             };
         }
@@ -245,7 +249,7 @@ pub(crate) fn chord_of_command(mac: bool, wanted: Command) -> Option<(Mods, Key)
     let named = [Key::PageUp, Key::PageDown, Key::Up, Key::Down];
     let keys: Vec<Key> = ('a'..='z')
         .chain('0'..='9')
-        .chain(['=', '-', '[', ']', '\\'])
+        .chain(['=', '-', '[', ']', '\\', ','])
         .map(Key::Char)
         .chain(named)
         .collect();
@@ -291,7 +295,7 @@ fn default_table(mac: bool) -> Vec<(&'static str, Option<&'static str>, Mods, Ke
     let named = [Key::PageUp, Key::PageDown, Key::Up, Key::Down, Key::F11];
     let keys: Vec<Key> = ('a'..='z')
         .chain('0'..='9')
-        .chain(['=', '-', '[', ']', '\\'])
+        .chain(['=', '-', '[', ']', '\\', ','])
         .map(Key::Char)
         .chain(named)
         .collect();
@@ -429,6 +433,22 @@ mod tests {
         assert_eq!(mac(CMD_ALT, Key::Down), Some(NextPrompt));
         assert_eq!(mac(CMD_ALT, c('3')), Some(WorkspaceSlot(3)));
         assert_eq!(mac(CMD_ALT, c('0')), Some(Activity));
+    }
+
+    #[test]
+    fn command_comma_opens_settings_and_never_switches_tabs() {
+        // Command+, (Ctrl+, elsewhere) is Settings, as everywhere on the platform; it used to
+        // fall through to the leader keys, where comma moved to the previous workspace.
+        assert_eq!(command(true, CMD, c(',')), Some(OpenSettings));
+        assert_eq!(command(false, CTRL, c(',')), Some(OpenSettings));
+        assert_eq!(chord_of_command(true, OpenSettings), Some((CMD, c(','))));
+        assert_eq!(chord_of_command(false, OpenSettings), Some((CTRL, c(','))));
+        for mac in [true, false] {
+            assert!(!matches!(
+                command(mac, if mac { CMD } else { CTRL }, c(',')),
+                Some(PreviousTab | NextTab | PreviousPane | NextPane)
+            ));
+        }
     }
 
     #[test]

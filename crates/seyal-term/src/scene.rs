@@ -185,9 +185,9 @@ impl Geometry {
         let card_h = (y + bottom * h + inset(bottom, -1.0) - card_y).max(0.0);
         let card = [card_x, card_y, card_w, card_h];
         let first_line = HEADER_HEIGHT.max(self.appearance.metrics.text_size + 5.0);
+        // One row in every header density: detail shares the title's row (`chrome::pane_header`).
         let header_height = if self.appearance.show_header {
             first_line
-                + self.appearance.header_lines() as f32 * self.appearance.header_detail_height()
         } else {
             0.0
         };
@@ -308,7 +308,28 @@ impl Geometry {
 
 #[cfg(test)]
 mod tests {
+    use super::super::appearance::HeaderDensity;
     use super::*;
+
+    #[test]
+    fn every_pane_header_density_is_one_row_and_keeps_the_terminal_in_place() {
+        let base = Geometry::new((2360, 1480), 2.0, (16.0, 32.0)).pane([0.0, 0.0, 0.5, 1.0]);
+        for header in [
+            HeaderDensity::Minimal,
+            HeaderDensity::Compact,
+            HeaderDensity::Detailed,
+        ] {
+            let mut appearance = Appearance::default();
+            appearance.header = header;
+            let pane = Geometry::new((2360, 1480), 2.0, (16.0, 32.0))
+                .with_appearance(appearance)
+                .pane([0.0, 0.0, 0.5, 1.0]);
+            assert_eq!(pane.header, base.header, "{header:?}: same header row");
+            assert_eq!(pane.content, base.content, "{header:?}: same terminal area");
+            assert_eq!(pane.slot, base.slot, "{header:?}: same terminal origin");
+            assert_eq!(pane.size, base.size, "{header:?}: no rows lost");
+        }
+    }
 
     #[test]
     fn a_non_finite_pane_fraction_does_not_panic() {
