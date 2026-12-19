@@ -224,9 +224,10 @@ impl Runtime {
             {
                 // A shell given a command (`sh -c "sleep 30"`) is only a wrapper unless it
                 // replaced itself with that command: name what it is running.
-                let inner = tree.as_ref().zip(child_row.as_ref()).and_then(|(t, r)| {
-                    t.running_under(child, &r.args, is_shell)
-                });
+                let inner = tree
+                    .as_ref()
+                    .zip(child_row.as_ref())
+                    .and_then(|(t, r)| t.running_under(child, &r.args, is_shell));
                 found = Some(match inner {
                     Some(r) => label(r.pid, Some(&r)),
                     None => label(child, child_row.as_ref()),
