@@ -565,7 +565,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(got.entries.len(), 1);
-        assert!(!got.entries[0].contains(secret), "{:?}", got.entries);
+        assert!(!got.entries[0].contains(&secret), "{:?}", got.entries);
         assert!(!got.entries[0].to_lowercase().contains("customliteral"));
         assert!(got.entries[0].contains("[redacted]"));
 
