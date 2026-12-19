@@ -34,6 +34,19 @@ fn texts(app: &App) -> Vec<String> {
     scene.texts().iter().map(|t| t.text.clone()).collect()
 }
 
+/// Every text the page draws as it is scrolled from top to bottom (the sheet is a fixed size, so
+/// a page is taller than what shows at once).
+fn page_texts(app: &mut App) -> Vec<String> {
+    let items = app.settings_built().unwrap().heights.len();
+    let mut all = Vec::new();
+    for scroll in 0..=items {
+        app.settings_sheet.as_mut().unwrap().scroll = scroll;
+        all.extend(texts(app));
+    }
+    app.settings_sheet.as_mut().unwrap().scroll = 0;
+    all
+}
+
 /// Scrolls the page so the control with this target is wholly in view.
 fn reveal(app: &mut App, target: &Target) {
     let sheet = app.settings_sheet.as_ref().unwrap();
@@ -340,10 +353,10 @@ fn the_page_footer_says_where_settings_are_saved_and_names_reveal_the_file_key()
     reveal(&mut app, &Target::Toggle("term.cursor_blink".into()));
     // In a capture or test no config file is written, and the one footer line says so; no row
     // repeats it.
+    // The note wraps to the footer strip: read it as one line.
     let all = texts(&app);
     assert!(
-        all.iter()
-            .any(|t| t.contains("does not save to a config file")),
+        all.join(" ").contains("does not save to a config file"),
         "{all:?}"
     );
     assert!(
@@ -2078,10 +2091,14 @@ fn the_page_data_is_read_off_the_click_path_and_pages_say_loading_until_it_lands
         sheet.page_loading = true;
     }
     goto(&mut app, "Shortcuts");
-    assert!(texts(&app).iter().any(|t| t.contains("Loading shortcuts")));
+    assert!(
+        page_texts(&mut app)
+            .iter()
+            .any(|t| t.contains("Loading shortcuts"))
+    );
     goto(&mut app, "Agents");
     assert!(
-        texts(&app)
+        page_texts(&mut app)
             .iter()
             .any(|t| t.contains("Loading agent programs"))
     );
@@ -2089,7 +2106,7 @@ fn the_page_data_is_read_off_the_click_path_and_pages_say_loading_until_it_lands
     assert!(!sheet(&app).page_loading);
     assert!(!sheet(&app).integrations.is_empty());
     // Programs found are rows; those not found are one line, and no path is printed.
-    let all = texts(&app).join("\n");
+    let all = page_texts(&mut app).join("\n");
     assert!(!all.contains("Found at"), "{all}");
     assert!(
         sheet(&app).integrations.iter().all(|i| i.installed) || all.contains("Not found here:"),
@@ -2104,7 +2121,8 @@ fn a_click_hides_focus_rings_and_a_key_shows_them() {
     assert!(!sheet(&app).keyboard_focus);
     app.settings_key(&WinitKey::Named(NamedKey::Tab), None, false);
     assert!(sheet(&app).keyboard_focus);
-    app.pointer = (1295.0, 815.0);
+    // Blank space inside the sheet (a click outside it closes it).
+    app.pointer = (350.0, 600.0);
     app.settings_click();
     assert!(!sheet(&app).keyboard_focus);
 }
@@ -2148,19 +2166,22 @@ fn booleans_are_switches_and_long_choices_are_popups() {
 fn sidebar_depth_shows_only_while_tabs_are_placed_in_the_sidebar() {
     let mut app = open();
     goto(&mut app, "Interface");
-    let on_page = |app: &App| texts(app).iter().any(|t| t == "Sidebar depth");
+    let on_page = |app: &mut App| page_texts(app).iter().any(|t| t == "Sidebar depth");
     app.call(
         "settings.set",
         json!({"key": "ui.tabs", "value": "sidebar"}),
     );
     app.settings_reload();
-    assert!(on_page(&app), "depth applies with the tabs in the sidebar");
+    assert!(
+        on_page(&mut app),
+        "depth applies with the tabs in the sidebar"
+    );
     app.call(
         "settings.set",
         json!({"key": "ui.tabs", "value": "titlebar"}),
     );
     app.settings_reload();
-    assert!(!on_page(&app), "no tabs in the sidebar, so no depth");
+    assert!(!on_page(&mut app), "no tabs in the sidebar, so no depth");
 }
 
 #[test]
@@ -2267,4 +2288,30 @@ fn the_sidebar_width_is_shown_in_points_like_the_right_panel_width() {
     assert_eq!(s.display(&s.value), format!("{points} points"));
     let r = sheet(&app).model.get("ui.right_panel_width").unwrap();
     assert!(r.display(&r.value).ends_with("points"));
+}
+
+#[test]
+fn the_sheet_is_620_by_600_centred_and_shrinks_to_fit_a_small_window() {
+    use super::draw::sheet_rect;
+    assert_eq!(sheet_rect([1180.0, 740.0]), [280.0, 64.0, 620.0, 600.0]);
+    assert_eq!(sheet_rect([610.0, 600.0]), [16.0, 16.0, 578.0, 568.0]);
+    let app = open();
+    let built = app.settings_built().unwrap();
+    assert_eq!(built.panel, sheet_rect([1300.0, 820.0]));
+    for hit in &built.hits {
+        let p = built.panel;
+        assert!(
+            hit.rect[0] >= p[0] && hit.rect[0] + hit.rect[2] <= p[0] + p[2],
+            "{:?} leaves the sheet",
+            hit.target
+        );
+    }
+}
+
+#[test]
+fn a_click_on_the_scrim_closes_the_sheet() {
+    let mut app = open();
+    app.pointer = (5.0, 5.0);
+    app.settings_click();
+    assert!(!app.settings_open());
 }

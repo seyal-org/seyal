@@ -9,7 +9,7 @@
 
 use serde_json::Value;
 
-use super::{UiColor, UiRect, UiScene, UiText};
+use super::{UiRect, UiScene, UiText};
 use crate::app::App;
 use crate::app::appearance::ChromeColors;
 use crate::app::kit::{self, Leading, RowSpec, RowState};
@@ -242,9 +242,16 @@ pub(super) fn hit(
 }
 
 /// The tile a row leads with: the tab's program, or the action tile.
-fn tile<'a>(row: &'a Value) -> TileKind<'a> {
+fn tile<'a>(row: &'a Value, app: &'a App) -> TileKind<'a> {
     if is_jump(row) {
-        TileKind::Process(row["tab"]["process"].as_str())
+        // The tab's tile as the sidebar resolves it (an agent running an unlisted program shows
+        // the agent glyph), else its program.
+        TileKind::Process(
+            row["tab"]["id"]
+                .as_str()
+                .and_then(|id| app.panels.tab_tile(id))
+                .or_else(|| row["tab"]["process"].as_str()),
+        )
     } else {
         TileKind::Action(row["icon"].as_str().unwrap_or("command"))
     }
@@ -286,7 +293,7 @@ fn draw_row(
     let spec = RowSpec {
         subtitle: (!described.is_empty()).then_some(described.as_str()),
         hint: hint.as_deref(),
-        leading: Leading::Tile(tile(row)),
+        leading: Leading::Tile(tile(row, app)),
         status,
         ..RowSpec::new(row["title"].as_str().unwrap_or(""))
     };
@@ -321,16 +328,6 @@ fn hint(
     cap_w + 6.0 + label_w + 14.0
 }
 
-fn text_line(scene: &mut UiScene, rect: UiRect, text: &str, color: UiColor, size: f32) {
-    scene.text(UiText {
-        rect,
-        text: text.to_owned(),
-        color,
-        size,
-        ..Default::default()
-    });
-}
-
 pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     let chrome = app.chrome_colors();
     let l = layout(app, width, height);
@@ -351,23 +348,23 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         hh,
     ];
     let value = format!("{}{}", app.query, app.preedit);
-    if value.is_empty() {
-        text_line(
-            scene,
-            [field[0] + 2.0, field[1], field[2], field[3]],
-            "Jump to a tab, pane or action\u{2026}",
-            tokens::text_tertiary(chrome.dark),
-            15.0,
-        );
-    }
-    scene.text(UiText {
+    let input = UiText {
         rect: field,
-        text: value,
+        text: value.clone(),
         color: chrome.text,
         size: 15.0,
         caret: true,
         ..Default::default()
-    });
+    };
+    if value.is_empty() {
+        scene.caret_and_hint(
+            input,
+            "Jump to a tab, pane or action\u{2026}",
+            tokens::text_tertiary(chrome.dark),
+        );
+    } else {
+        scene.text(input);
+    }
     kit::keycap(
         scene,
         hx + hw - 18.0 - esc_w,

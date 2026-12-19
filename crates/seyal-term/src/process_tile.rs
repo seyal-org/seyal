@@ -36,6 +36,19 @@ pub(crate) fn shown_program(process: &str, tile: Option<&str>) -> String {
     .map_or(program, str::to_owned)
 }
 
+/// The tile token of a pane that runs an agent: the program's own tile when the icon list knows
+/// the program (or the token already names a glyph), else the agent glyph. A program the list does
+/// not know is still an agent, so it never gets the generic run tile. Every surface that shows an
+/// agent pane's tile resolves it here.
+pub(crate) fn agent_token(token: &str) -> String {
+    use super::process_manifest::{GLYPH_TOKEN, UNKNOWN_GLYPH, icon_for};
+    if token.starts_with(GLYPH_TOKEN) || icon_for(&program_name(token)).glyph != UNKNOWN_GLYPH {
+        token.to_owned()
+    } else {
+        format!("{GLYPH_TOKEN}agent")
+    }
+}
+
 fn mix(a: UiColor, b: UiColor, t: f32) -> UiColor {
     std::array::from_fn(|i| {
         (f32::from(a[i]) + (f32::from(b[i]) - f32::from(a[i])) * t).round() as u8
@@ -264,6 +277,13 @@ fn status_corner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agent_running_an_unlisted_program_gets_the_agent_glyph() {
+        assert_eq!(agent_token("zz-unlisted-tool"), ":agent");
+        assert_eq!(agent_token("claude"), "claude");
+        assert_eq!(agent_token(":folder"), ":folder");
+    }
 
     #[test]
     fn the_program_name_is_bare_and_lower_case() {

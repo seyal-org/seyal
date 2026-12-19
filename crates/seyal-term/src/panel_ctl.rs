@@ -446,6 +446,13 @@ impl App {
                     _ => program,
                 }
             });
+            // An agent running a program the icon list does not know still gets the agent glyph.
+            let tile = match tile {
+                Some(token) if row.agent.is_some() => {
+                    Some(super::process_tile::agent_token(&token))
+                }
+                other => other,
+            };
             if row.tile != tile {
                 row.tile = tile;
                 changed = true;

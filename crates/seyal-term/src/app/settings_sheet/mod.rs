@@ -585,8 +585,11 @@ impl App {
     }
 
     pub(super) fn close_settings(&mut self) {
-        self.settings_sheet = None;
         self.set_overlay(Overlay::None);
+        // The sheet stays until it has faded out; it takes no input meanwhile (`settings_open`).
+        if self.overlay != Overlay::Settings {
+            self.settings_sheet = None;
+        }
         self.force_dirty = true;
         self.sync();
     }
@@ -2134,7 +2137,9 @@ impl App {
 
     /// Whether the sheet is open and holds the keyboard.
     pub(super) fn settings_open(&self) -> bool {
-        self.overlay == Overlay::Settings && self.settings_sheet.is_some()
+        self.overlay == Overlay::Settings
+            && self.settings_sheet.is_some()
+            && !matches!(self.popover_transition, Some((_, false)))
     }
 }
 

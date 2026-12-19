@@ -95,20 +95,29 @@ pub(super) fn draw_signal_preview(out: &mut Out, rect: UiRect, value: &Value) {
             },
             c.status_color(*status),
         );
+        // A narrow card names only the state.
+        let full = format!("{pane}  {word}");
+        let title = if tw(&full, 12.5) <= cw - 36.0 {
+            full.as_str()
+        } else {
+            word
+        };
         out.text(
             [x + 30.0, y + 1.0, cw - 36.0, 26.0],
-            &format!("{pane}  {word}"),
+            title,
             c.text,
             12.5,
             true,
         );
-        out.text(
-            [x + 10.0, y + 32.0, cw - 20.0, 24.0],
-            body,
-            c.muted,
-            12.0,
-            false,
-        );
+        for (k, line) in wrap(body, 12.0, cw - 20.0, 2).iter().enumerate() {
+            out.text(
+                [x + 10.0, y + 31.0 + k as f32 * 14.0, cw - 20.0, 14.0],
+                line,
+                c.muted,
+                12.0,
+                false,
+            );
+        }
     }
     for (i, line) in wrap(blurb, 12.5, rect[2] - 32.0, 2).iter().enumerate() {
         out.text(
