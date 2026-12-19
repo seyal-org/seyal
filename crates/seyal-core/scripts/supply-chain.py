@@ -162,7 +162,8 @@ def main():
             "metadata": {"component": {"type": "application", "name": rootp["name"], "version": rootp["version"],
                                        "licenses": [{"expression": rootp.get("license") or "NOASSERTION"}]},
                          "tools": [{"name": "crates/seyal-core/scripts/supply-chain.py"}],
-                         "properties": [{"name": "cargo-lock-sha256", "value": lock_hash}]},
+                         "properties": [{"name": "cargo-lock-sha256", "value": lock_hash},
+                                        {"name": "target", "value": target() or "all platforms"}]},
             "components": comps}
     (out / "SBOM.cdx.json").write_text(json.dumps(sbom, indent=1, sort_keys=True) + "\n")
     lines = [f"Third-party components of {rootp['name']} {rootp['version']} ({len(comps)} crates). Generated from Cargo.lock {lock_hash}.\n"]
@@ -174,6 +175,7 @@ def main():
                        "cargo_lock_sha256": lock_hash},
             "toolchain": {"rustc": run("rustc", "-V"), "cargo": run("cargo", "-V"), "zig": run("zig", "version")},
             "host": {"os": platform.system(), "arch": platform.machine()},
+            "target": target(),
             "built_at": os.environ.get("SOURCE_DATE_EPOCH"),
             "artifacts": {os.path.basename(b): sha256(b) for b in a.bin},
             "sbom_sha256": sha256(out / "SBOM.cdx.json"),
