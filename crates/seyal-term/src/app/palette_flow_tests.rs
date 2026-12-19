@@ -536,12 +536,22 @@ fn escape_returns_from_a_form_to_the_list_and_a_second_escape_closes() {
 #[test]
 fn typing_in_the_palette_never_waits_for_a_slow_service_and_the_newest_search_wins() {
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Condvar, Mutex};
     let mut app = opened();
     let asked = Arc::new(AtomicUsize::new(0));
     let counter = asked.clone();
+    // The service answers only once the test opens the gate (or after 10 s): typing that waited
+    // for it would hang, however fast or slow the machine is.
+    let gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let held = gate.clone();
     app.palette_hook = Some(Arc::new(move |request: &Value| {
         counter.fetch_add(1, Ordering::SeqCst);
-        std::thread::sleep(Duration::from_millis(300));
+        let (open, opened) = &*held;
+        drop(
+            opened
+                .wait_timeout_while(open.lock().unwrap(), Duration::from_secs(10), |o| !*o)
+                .unwrap(),
+        );
         let query = request["query"].as_str().unwrap_or("").to_owned();
         json!({"search":{"results":[{"id":"x.y","scope":"control","available":true,
             "presentation":{"title":format!("Answer to {query}"),"description":"d",
@@ -552,14 +562,16 @@ fn typing_in_the_palette_never_waits_for_a_slow_service_and_the_newest_search_wi
     for c in ["a", "b", "c"] {
         press(&mut app, ch(c), ModifiersState::empty());
     }
-    // Three searches of 300 ms each: waiting for any of them would take far longer than this.
+    // No search can answer while the gate is shut: waiting for one would take the full 10 s.
     assert!(
-        started.elapsed() < Duration::from_millis(280),
+        started.elapsed() < Duration::from_secs(5),
         "typing waited: {:?}",
         started.elapsed()
     );
     assert!(app.palette_pending);
     assert_eq!(titles(&app), before, "the list stays as it was meanwhile");
+    *gate.0.lock().unwrap() = true;
+    gate.1.notify_all();
     app.settle_palette();
     let shown = titles(&app);
     assert_eq!(shown[0], "Answer to abc");

@@ -222,7 +222,16 @@ impl Runtime {
                     .as_ref()
                     .is_none_or(|r| !interactive_shell(&r.args))
             {
-                found = Some(label(child, child_row.as_ref()));
+                // A shell given a command (`sh -c "sleep 30"`) is only a wrapper unless it
+                // replaced itself with that command: name what it is running.
+                let inner = tree
+                    .as_ref()
+                    .zip(child_row.as_ref())
+                    .and_then(|(t, r)| t.running_under(child, &r.args, shell_wrapper));
+                found = Some(match inner {
+                    Some(r) => label(r.pid, Some(&r)),
+                    None => label(child, child_row.as_ref()),
+                });
             }
             // 2. A program holding the terminal in front of the shell.
             if found.is_none()
@@ -278,13 +287,36 @@ impl Runtime {
 /// script operand, or with `-i`. A shell started with a command (`sh -c "a; b"`) or a script is
 /// the program the pane runs, not an idle prompt.
 fn interactive_shell(args: &str) -> bool {
+    interactive_shell_by(args, is_shell)
+}
+
+/// [`interactive_shell`] with the test for a shell name given.
+fn interactive_shell_by(args: &str, known: impl Fn(&str) -> bool) -> bool {
+    shell_flags(args, known)
+        .is_some_and(|(command, interactive, operand)| !command && (interactive || !operand))
+}
+
+/// Whether a command line is a shell given a command to run (`sh -c "cmd"`) and not asked to be
+/// interactive: a wrapper whose own children are what it runs. A script (`bash build.sh`) is the
+/// program itself and is not followed.
+fn shell_wrapper(args: &str) -> bool {
+    shell_wrapper_by(args, is_shell)
+}
+
+/// [`shell_wrapper`] with the test for a shell name given.
+fn shell_wrapper_by(args: &str, known: impl Fn(&str) -> bool) -> bool {
+    shell_flags(args, known).is_some_and(|(command, interactive, _)| command && !interactive)
+}
+
+/// (has `-c`, has `-i`, has an operand) of a shell's command line; None when it is not a shell.
+fn shell_flags(args: &str, known: impl Fn(&str) -> bool) -> Option<(bool, bool, bool)> {
     let mut words = args.split_whitespace();
     let name = words
         .next()
         .map(|w| w.trim_start_matches('-').rsplit('/').next().unwrap_or(w))
         .unwrap_or("");
-    if !is_shell(name) {
-        return false;
+    if !known(name) {
+        return None;
     }
     let (mut command, mut interactive, mut operand) = (false, false, false);
     for w in words {
@@ -295,7 +327,7 @@ fn interactive_shell(args: &str) -> bool {
             operand = true;
         }
     }
-    !command && (interactive || !operand)
+    Some((command, interactive, operand))
 }
 
 #[cfg(test)]
@@ -304,6 +336,10 @@ mod tests {
 
     #[test]
     fn a_shell_with_a_command_or_a_script_is_not_an_interactive_prompt() {
+        // A fixed list of shell names, so the result does not depend on the shells this
+        // machine happens to have installed.
+        let known = |n: &str| matches!(n, "sh" | "bash" | "zsh");
+        let interactive_shell = |a: &str| interactive_shell_by(a, known);
         for idle in ["/bin/sh", "-zsh", "bash -i", "sh -i", "/bin/bash --norc"] {
             assert!(interactive_shell(idle), "{idle}");
         }
@@ -315,6 +351,24 @@ mod tests {
             "node server.js",
         ] {
             assert!(!interactive_shell(busy), "{busy}");
+        }
+    }
+
+    #[test]
+    fn only_a_shell_given_a_command_is_a_wrapper() {
+        let known = |n: &str| matches!(n, "sh" | "bash" | "zsh");
+        for wrapper in ["/bin/sh -c sleep 30", "bash -lc make", "sh -ec ls"] {
+            assert!(shell_wrapper_by(wrapper, known), "{wrapper}");
+        }
+        for not in [
+            "bash build.sh",
+            "/bin/sh",
+            "-zsh",
+            "bash -ic x",
+            "node -c x",
+            "make",
+        ] {
+            assert!(!shell_wrapper_by(not, known), "{not}");
         }
     }
 

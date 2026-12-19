@@ -5,7 +5,8 @@ graph cargo resolved (Cargo.lock). Offline. Usage:
 Writes DIR/SBOM.cdx.json (CycloneDX 1.5), DIR/THIRD_PARTY_NOTICES.txt, DIR/PROVENANCE.json.
 --check exits 1 when a component has no declared license or only a copyleft one (needs review).
 Code fetched at build time (the native terminal core) and the pinned build toolchain are listed too.
-The SBOM and notices are deterministic: the same lock file gives the same bytes."""
+The graph is the one for the platform being packaged (CARGO_BUILD_TARGET, else the host).
+The SBOM and notices are deterministic: the same lock file and platform give the same bytes."""
 import argparse, hashlib, json, os, pathlib, platform, subprocess, sys
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
@@ -27,13 +28,33 @@ def sha256(p):
     return h.hexdigest()
 
 
+def target():
+    """The platform the packaged binaries are built for: CARGO_BUILD_TARGET, else rustc's host."""
+    t = os.environ.get("CARGO_BUILD_TARGET")
+    if t:
+        return t
+    for line in (run("rustc", "-vV") or "").splitlines():
+        if line.startswith("host: "):
+            return line[len("host: "):].strip()
+    return None
+
+
 def closure():
+    # Only the dependencies of the platform being packaged: what its binaries contain, and what a
+    # build for it has already put in the registry cache (another platform's crates are not there,
+    # so the whole graph would need the network).
     base = ["cargo", "metadata", "--format-version", "1", "--locked"]
+    t = target()
+    if t:
+        base += ["--filter-platform", t]
     try:
         # Offline first: the sources of a built tree are already in the registry cache.
-        out = subprocess.check_output(base + ["--offline"], cwd=HERE, stderr=subprocess.DEVNULL)
+        out = subprocess.check_output(base + ["--offline"], cwd=HERE, stderr=subprocess.PIPE)
     except subprocess.CalledProcessError:
-        out = subprocess.check_output(base, cwd=HERE, stderr=subprocess.DEVNULL)
+        try:
+            out = subprocess.check_output(base, cwd=HERE, stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as e:
+            sys.exit("cargo metadata failed:\n" + e.stderr.decode(errors="replace"))
     m = json.loads(out)
     pk = {p["id"]: p for p in m["packages"]}
     nodes = {n["id"]: n for n in m["resolve"]["nodes"]}
@@ -141,7 +162,8 @@ def main():
             "metadata": {"component": {"type": "application", "name": rootp["name"], "version": rootp["version"],
                                        "licenses": [{"expression": rootp.get("license") or "NOASSERTION"}]},
                          "tools": [{"name": "crates/seyal-core/scripts/supply-chain.py"}],
-                         "properties": [{"name": "cargo-lock-sha256", "value": lock_hash}]},
+                         "properties": [{"name": "cargo-lock-sha256", "value": lock_hash},
+                                        {"name": "target", "value": target() or "all platforms"}]},
             "components": comps}
     (out / "SBOM.cdx.json").write_text(json.dumps(sbom, indent=1, sort_keys=True) + "\n")
     lines = [f"Third-party components of {rootp['name']} {rootp['version']} ({len(comps)} crates). Generated from Cargo.lock {lock_hash}.\n"]
@@ -153,6 +175,7 @@ def main():
                        "cargo_lock_sha256": lock_hash},
             "toolchain": {"rustc": run("rustc", "-V"), "cargo": run("cargo", "-V"), "zig": run("zig", "version")},
             "host": {"os": platform.system(), "arch": platform.machine()},
+            "target": target(),
             "built_at": os.environ.get("SOURCE_DATE_EPOCH"),
             "artifacts": {os.path.basename(b): sha256(b) for b in a.bin},
             "sbom_sha256": sha256(out / "SBOM.cdx.json"),

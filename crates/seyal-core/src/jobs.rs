@@ -674,6 +674,8 @@ impl Runtime {
                     c.current_dir(d);
                 }
                 crate::childenv::clean(&mut c);
+                // Until its pid is stored, a connection from the job waits (`pane_peer::Starting`).
+                let starting = self.starting.begin();
                 let mut child = match c.spawn() {
                     Ok(c) => c,
                     Err(e) => {
@@ -682,6 +684,7 @@ impl Runtime {
                     }
                 };
                 slot.0.locked().pid = child.id() as i32;
+                drop(starting);
                 let readers: Vec<_> = [
                     (
                         "stdout",
