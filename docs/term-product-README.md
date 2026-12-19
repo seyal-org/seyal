@@ -1,6 +1,6 @@
 # Seyal Terminal
 
-Unpack the archive, run `./seyal-term`, done. No sibling binaries or package installation are needed. Seyal starts a background service that owns your shells (closing the window does not end them; reopen it to see them again), exposes its built-in MCP server, and registers with installed Claude and Codex clients by default. Registration grants nothing: the MCP server holds no permissions until you run `./seyal-term --ctl settings.set '{"key":"mcp.grant","value":true}'` or give it a token (`docs/mcp-permissions.md`). They can then open panes in the running window.
+Unpack the archive, run `./seyal-term`, done. No sibling binaries or package installation are needed. Seyal starts a background service that owns your shells (closing the window does not end them; reopen it to see them again), exposes its built-in MCP server, and registers with installed clients by default. Fresh installs enable the scoped shared MCP profile; existing installations retain their saved choice. Turn it off with `./seyal-term --ctl settings.set '{"key":"mcp.grant","value":false}'`. See `docs/mcp-permissions.md`. (Not in release 2026.12.16)
 
 Use `./seyal-term --ctl <action> [json-params]` for the bundled command line, or `./seyal-term --mcp` as an MCP stdio server.
 

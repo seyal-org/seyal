@@ -1190,7 +1190,9 @@ fn every_adapter_applies_the_same_scope_and_target_checks() {
         .unwrap()
         .to_string();
     let sock = serve(rt.clone());
-    // 0. A fresh adapter holds nothing until a person opts in (F09: mcp.grant).
+    // Exercise the explicit opt-out path before checking the same adapter after re-enable.
+    rt.call("settings.set", json!({"key": "mcp.grant", "value": false}))
+        .unwrap();
     let r = mcp(&sock, &[], &[("session_list", json!({}))]);
     let (is_err, text) = tool_text(&r[0]);
     assert!(is_err && text.contains("mcp profile is off"), "{text}");

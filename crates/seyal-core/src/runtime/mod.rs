@@ -321,6 +321,17 @@ impl Runtime {
         let settings_file = state_file
             .as_ref()
             .map(|f| f.with_file_name("settings.json"));
+        // Capture durable installation evidence before persistence/settings startup can write
+        // new files. Existing layouts keep the pre-F09 implicit MCP opt-out.
+        let path_is_existing_or_unreadable = |f: &std::path::Path| match std::fs::metadata(f) {
+            Ok(_) => true,
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        };
+        let existing_install = state_file.as_ref().is_some_and(|f| path_is_existing_or_unreadable(f))
+            || settings_file.as_ref().is_some_and(|f| path_is_existing_or_unreadable(f))
+            || state_dir.as_ref().is_some_and(|d| {
+                [LAYOUT_ID_MARK, SESSION_HWM].iter().any(|mark| path_is_existing_or_unreadable(&d.join(mark)))
+            });
         let loaded = crate::persistence::persist::load(state_file.as_deref());
         let (mut model, revision, status) = (loaded.model, loaded.revision, loaded.status);
         // Ids of panes, tabs and workspaces are never issued twice, even when the layout file was
@@ -367,7 +378,7 @@ impl Runtime {
             // limited to s5 must not reach a later, different s5.
             .max(hwm);
         let work = crate::work::Store::load(work_dir);
-        let settings = crate::settings::Settings::load(settings_file);
+        let settings = crate::settings::Settings::load_for_install(settings_file, existing_install);
         let rt = Arc::new(Runtime {
             life: lifecycle::Lifecycle::new(),
             extension_actions: Mutex::new(Default::default()),
