@@ -79,7 +79,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "pane.report",
         description: "The program in a pane reports what it is doing (a claim, shown as the agent state of that pane); a pane token may call it for its own pane",
         scope: "input",
-        params: "{pane, state:working|idle|blocked|done|failed, message?, seq?, wait?:{kind:approval|input|background|error, confidence?, detail?, background?:{count, types}}}",
+        params: "{pane, state:working|idle|blocked|done|failed, message?, seq?, reply?, wait?:{kind:approval|input|background|error, confidence?, detail?, background?:{count, types}}}",
     },
     ActionSpec {
         name: "pane.reopen",

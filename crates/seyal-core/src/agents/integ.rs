@@ -83,9 +83,9 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "thread.get",
-        description: "Conversation entries of an agent with their source labels; the raw session is untouched",
+        description: "Conversation entries of an agent with their source labels; the raw session is untouched. role keeps only prompts, replies, edits or commands. A child agent may read only its direct parent's last reply (role:reply, limit:1); a parent may read its descendants",
         scope: "read",
-        params: "{agent, limit?}",
+        params: "{agent, limit?, role?:prompt|reply|edit|command}",
     },
     ActionSpec {
         name: "thread.recap",
@@ -628,7 +628,16 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let a = str_arg(&p, "agent")?;
             let lim = p["limit"].as_u64().unwrap_or(100).min(MAX_THREAD as u64) as usize;
             let g = rt.more.live.locked();
-            let t = g.threads.get(a).cloned().unwrap_or_default();
+            let mut t = g.threads.get(a).cloned().unwrap_or_default();
+            if let Some(role) = p["role"].as_str() {
+                if !matches!(role, "prompt" | "reply" | "edit" | "command") {
+                    return Err(err(
+                        "invalid_params",
+                        "role is prompt, reply, edit or command",
+                    ));
+                }
+                t.retain(|e| e["role"] == role);
+            }
             let skip = t.len().saturating_sub(lim);
             Ok(
                 json!({"agent": a, "entries": t.into_iter().skip(skip).collect::<Vec<_>>(), "raw_session": "unchanged; read it with agent.read or attach",

@@ -19,7 +19,7 @@ fn code_for(msg: &str) -> i32 {
 /// A hook's JSON from stdin, at most 64 KiB (exit 2 over that or when it cannot be read).
 fn read_hook_stdin() -> Vec<u8> {
     // One byte past the cap tells an oversize payload from one that fits exactly.
-    const CAP: u64 = 65536;
+    const CAP: u64 = 1 << 20;
     let mut raw = Vec::new();
     if let Err(e) = std::io::Read::read_to_end(
         &mut std::io::Read::take(std::io::stdin(), CAP + 1),
@@ -29,7 +29,7 @@ fn read_hook_stdin() -> Vec<u8> {
         std::process::exit(2);
     }
     if raw.len() as u64 > CAP {
-        eprintln!("stdin is over 64 KiB");
+        eprintln!("stdin is over 1 MiB");
         std::process::exit(2);
     }
     raw
@@ -393,7 +393,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             let _ = c.set_reply_timeout(Some(left));
             return match c.call(
                 "pane.report",
-                serde_json::json!({"pane": pane, "state": m.state, "wait": m.wait}),
+                serde_json::json!({"pane": pane, "state": m.state, "wait": m.wait, "reply": m.reply}),
             ) {
                 Ok(_) => Ok(()),
                 Err(e) => {

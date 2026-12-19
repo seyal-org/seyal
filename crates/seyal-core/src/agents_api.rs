@@ -82,6 +82,11 @@ struct Interrupt {
     #[serde(default)]
     hard: bool,
 }
+/// Longest status message kept from a report, in bytes.
+const REPORT_MESSAGE_MAX: usize = 1000;
+/// Longest turn reply kept from a report, in bytes.
+const REPLY_MAX: usize = 8192;
+
 #[derive(Deserialize)]
 struct Rep {
     agent: String,
@@ -90,6 +95,8 @@ struct Rep {
     #[serde(default)]
     seq: u64,
     provider_session: Option<String>,
+    /// What the agent said ended its turn; only with idle, done or failed.
+    reply: Option<String>,
     /// Why the agent waits: an approval or a question with `blocked`, background work with `idle`.
     wait: Option<WaitIn>,
 }
@@ -458,11 +465,18 @@ impl Runtime {
                 None
             };
             if let Some(outcome) = outcome {
-                return Ok(
-                    json!({"sent": true, "started": started, "state": st, "source": src,
+                let mut done = json!({"sent": true, "started": started, "state": st, "source": src,
                     "timed_out": outcome == "stalled_working", "outcome": outcome, "text": text,
-                    "note": "outcome describes observed activity only; it does not say the task succeeded"}),
-                );
+                    "note": "outcome describes observed activity only; it does not say the task succeeded"});
+                // What the agent itself said ended this turn, when the report that ended it
+                // carried it (a claim: it is labelled as reported).
+                if outcome == "settled_after_activity"
+                    && src == Source::Reported
+                    && let Some(reply) = report.as_ref().and_then(|r| r.reply.clone())
+                {
+                    done["reply"] = json!({"text": reply, "source": "reported"});
+                }
+                return Ok(done);
             }
             let deadline = if started { end } else { start_by };
             s.wait_change(
@@ -587,6 +601,23 @@ impl Runtime {
             }
             "agent.report" => {
                 let a: Rep = params(p)?;
+                if a.reply.is_some()
+                    && !matches!(a.state, State::Idle | State::Done | State::Failed)
+                {
+                    return Err(err(
+                        "invalid_params",
+                        "reply goes with idle, done or failed: it is what ended the turn",
+                    ));
+                }
+                // The status line and the reply are claims: masked, then bounded, before they
+                // are kept or shown.
+                let message = a
+                    .message
+                    .map(|m| crate::platform::clip(&self.scrub_text(&m), REPORT_MESSAGE_MAX));
+                let reply = a
+                    .reply
+                    .map(|r| crate::platform::clip(&self.scrub_text(&r), REPLY_MAX))
+                    .filter(|r| !r.trim().is_empty());
                 // Masked and bounded before it is kept or shown.
                 let wait = a
                     .wait
@@ -609,14 +640,18 @@ impl Runtime {
                 let screen_gen = self.get(&sid).map(|s| s.generation()).unwrap_or(0);
                 x.report = Some(Report {
                     state: a.state,
-                    message: a.message,
+                    message,
                     seq: a.seq,
                     at: Instant::now(),
                     wait,
                     screen_gen,
                     set_aside: false,
+                    reply: reply.clone(),
                 });
                 drop(ag);
+                if let Some(text) = &reply {
+                    crate::agents::integ::thread_push(self, &a.agent, "reported", "reply", text);
+                }
                 // A turn that starts and ends between two samples still counts.
                 self.note_reported(&a.agent, &sid, a.state);
                 Ok(json!({"applied": true}))

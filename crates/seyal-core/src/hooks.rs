@@ -84,7 +84,11 @@ enum Out {
     /// `detail` (masked and cut to the usual bound when the report is validated).
     Failed(&'static [&'static str]),
     /// The turn is over. With `background`, the payload field listing tasks that may still run.
-    Idle { background: Option<&'static str> },
+    /// With `reply`, the payload field holding what the agent said ended the turn.
+    Idle {
+        background: Option<&'static str>,
+        reply: Option<&'static str>,
+    },
 }
 
 /// One row of the event table: the agent kind, its hook event, optionally the payload field and
@@ -128,7 +132,10 @@ const RULES: &[Rule] = &[
         agent: "claude",
         event: "Notification",
         when: Some(("notification_type", &["idle_prompt"])),
-        out: Out::Idle { background: None },
+        out: Out::Idle {
+            background: None,
+            reply: None,
+        },
     },
     Rule {
         agent: "claude",
@@ -142,6 +149,7 @@ const RULES: &[Rule] = &[
         when: None,
         out: Out::Idle {
             background: Some("background_tasks"),
+            reply: Some("last_assistant_message"),
         },
     },
     // Opt-in (`OPT_IN`): a tool ran, so any approval for it was answered and the agent works.
@@ -178,25 +186,37 @@ const RULES: &[Rule] = &[
         agent: "claude",
         event: "Interrupt",
         when: None,
-        out: Out::Idle { background: None },
+        out: Out::Idle {
+            background: None,
+            reply: None,
+        },
     },
     Rule {
         agent: "claude",
         event: "SessionEnd",
         when: None,
-        out: Out::Idle { background: None },
+        out: Out::Idle {
+            background: None,
+            reply: None,
+        },
     },
     Rule {
         agent: "codex",
         event: "Interrupt",
         when: None,
-        out: Out::Idle { background: None },
+        out: Out::Idle {
+            background: None,
+            reply: None,
+        },
     },
     Rule {
         agent: "codex",
         event: "SessionEnd",
         when: None,
-        out: Out::Idle { background: None },
+        out: Out::Idle {
+            background: None,
+            reply: None,
+        },
     },
     Rule {
         agent: "codex",
@@ -208,7 +228,10 @@ const RULES: &[Rule] = &[
         agent: "codex",
         event: "Stop",
         when: None,
-        out: Out::Idle { background: None },
+        out: Out::Idle {
+            background: None,
+            reply: None,
+        },
     },
 ];
 
@@ -217,6 +240,9 @@ const RULES: &[Rule] = &[
 pub struct Mapped {
     pub state: State,
     pub wait: Option<Value>,
+    /// What the agent said ended its turn, when the event carries it: cut to 8 KiB here (the
+    /// daemon masks it).
+    pub reply: Option<String>,
 }
 
 /// Task statuses that mean the task is over, so it is not background work.
@@ -249,6 +275,7 @@ pub fn map_event(agent: &str, event: &str, payload: &Value) -> Option<Mapped> {
         Out::Working => Mapped {
             state: State::Working,
             wait: None,
+            reply: None,
         },
         Out::Blocked(kind, detail) => Mapped {
             state: State::Blocked,
@@ -257,6 +284,7 @@ pub fn map_event(agent: &str, event: &str, payload: &Value) -> Option<Mapped> {
                 detail.and_then(|f| payload[f].as_str()),
                 None,
             )),
+            reply: None,
         },
         Out::Failed(fields) => {
             // A payload can be large and the report is one bounded frame: cut it here (the
@@ -269,9 +297,10 @@ pub fn map_event(agent: &str, event: &str, payload: &Value) -> Option<Mapped> {
             Mapped {
                 state: State::Failed,
                 wait: Some(wait_json(WaitKind::Error, text.as_deref(), None)),
+                reply: None,
             }
         }
-        Out::Idle { background } => {
+        Out::Idle { background, reply } => {
             let tasks: Vec<&Value> = background
                 .and_then(|f| payload[f].as_array())
                 .into_iter()
@@ -298,6 +327,10 @@ pub fn map_event(agent: &str, event: &str, payload: &Value) -> Option<Mapped> {
                         Some(json!({"count": tasks.len(), "types": types})),
                     )
                 }),
+                reply: reply
+                    .and_then(|f| payload[f].as_str())
+                    .filter(|t| !t.trim().is_empty())
+                    .map(|t| crate::platform::clip(t, 8192)),
             }
         }
     })
@@ -733,7 +766,10 @@ mod tests {
                 .all(|r| matches!(
                     r.out,
                     Out::Blocked(WaitKind::Approval, _)
-                        | Out::Idle { background: None }
+                        | Out::Idle {
+                            background: None,
+                            reply: None,
+                        }
                         | Out::Working
                 ))
         );
@@ -774,6 +810,26 @@ mod tests {
         assert_eq!(detail(json!({"error_details": 7})), None);
         let long = detail(json!({"error_details": "x".repeat(60_000)})).unwrap();
         assert_eq!(long.len(), 1024);
+    }
+
+    #[test]
+    fn a_stop_event_carries_what_the_agent_said_bounded() {
+        let said = |agent: &str, payload: Value| map_event(agent, "Stop", &payload).unwrap().reply;
+        assert_eq!(
+            said("claude", json!({"last_assistant_message": "done: 3 files"})).as_deref(),
+            Some("done: 3 files")
+        );
+        let long = "é".repeat(20_000);
+        let cut = said("claude", json!({"last_assistant_message": long})).unwrap();
+        assert!(cut.len() <= 8192 && cut.chars().all(|c| c == 'é'));
+        assert_eq!(said("claude", json!({"last_assistant_message": 7})), None);
+        assert_eq!(
+            said("claude", json!({"last_assistant_message": "  "})),
+            None
+        );
+        assert_eq!(said("claude", json!({})), None);
+        // Codex is not claimed to send it.
+        assert_eq!(said("codex", json!({"last_assistant_message": "x"})), None);
     }
 
     #[test]

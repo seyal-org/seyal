@@ -125,7 +125,7 @@ fields refused. `confidence` defaults to `medium`.
 ## Hooks
 
 `hooks.install claude|codex` (see [config](config.md)) installs hooks that run
-`$SEYAL_CLI agent hook <kind> <event>`. The hook's JSON arrives on stdin (at most 64 KiB) and a
+`$SEYAL_CLI agent hook <kind> <event>`. The hook's JSON arrives on stdin (at most 1 MiB) and a
 table in `crates/seyal-core/src/hooks.rs` maps it. An event with no row changes nothing.
 
 | agent | event | result |
@@ -140,6 +140,9 @@ table in `crates/seyal-core/src/hooks.rs` maps it. An event with no row changes 
 | claude, codex | `PermissionRequest` | blocked, approval (`detail` = `tool_name`) |
 | claude | `Stop` with unfinished `background_tasks` | idle, background (count, types) |
 | claude, codex | `Stop` otherwise | idle |
+
+Claude's `Stop` also carries `last_assistant_message`. It is sent as `reply` on `pane.report`/`agent.report` (only with idle, done or failed), masked and cut to 8 KiB, kept as a `reported` `reply` entry of the agent's thread, returned as `reply` by an `agent.prompt` wait that ends on that report. It is the agent's own claim about its turn. A report's `message` is masked and cut to 1000 bytes.
+
 | claude, codex | `PostToolUse` (only with `agent.hook_post_tool`) | working |
 | claude, codex | `Interrupt` (the user ends a turn; no `Stop` follows) | idle |
 | claude, codex | `SessionEnd` (the agent quits to the shell) | idle |

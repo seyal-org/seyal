@@ -1,0 +1,214 @@
+//! Lineage reads (#388): a parent reads its descendants' threads; a child reads only its direct
+//! parent's last reported reply. Everything else of the parent stays closed to the child, and an
+//! agent with no spawn link has no parent to read.
+mod common;
+
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use seyal_core::{client::Client, runtime::Runtime, server};
+
+const STANDIN: &str = "printf 'TOK=%s\\n' \"$SEYAL_PANE_TOKEN\"; echo standin-ready; while IFS= read -r l; do echo \"got: $l\"; done";
+
+fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
+    r.call(m, p)
+        .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
+}
+fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
+    let end = Instant::now() + Duration::from_secs(40);
+    while Instant::now() < end {
+        if let Some(v) = f() {
+            return v;
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    panic!("timed out waiting for {what}");
+}
+fn tmp_sock(rt: Arc<Runtime>) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "sal{}-{:x}",
+        std::process::id(),
+        common::unique_id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let sock = dir.join("core.sock");
+    let (rt2, s2) = (rt, sock.clone());
+    thread::spawn(move || server::serve_with(rt2, &s2, &[]).unwrap());
+    common::wait_ready(&sock);
+    sock
+}
+fn token_of(r: &Arc<Runtime>, agent: &str) -> String {
+    until("token printed", || {
+        let t = ok(r, "agent.get", json!({"agent": agent}))["text"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        t.split("TOK=")
+            .nth(1)
+            .and_then(|x| x.split_whitespace().next())
+            .filter(|x| x.starts_with("syt_"))
+            .map(String::from)
+    })
+}
+fn connect(sock: &std::path::Path, token: &str) -> Client {
+    let mut c = Client::connect(sock).unwrap();
+    c.call("core.auth", json!({"token": token})).unwrap();
+    c
+}
+fn denied(c: &mut Client, m: &str, p: Value) {
+    let e = c.call(m, p.clone()).expect_err(m).to_string();
+    assert!(e.starts_with("denied"), "{m} {p}: {e}");
+}
+
+#[test]
+fn a_child_reads_only_its_direct_parents_last_reply_and_a_parent_reads_down() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    let standin = json!(["/bin/sh", "-c", STANDIN]);
+    ok(&rt, "agent.start", json!({"name": "root", "argv": standin}));
+    // An unrelated agent started by the embedding app: no spawn link to anything.
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name": "loner", "argv": standin}),
+    );
+    let root_tok = token_of(&rt, "root");
+    let mut root = connect(&sock, &root_tok);
+    root.call("agent.start", json!({"name": "kid", "argv": standin}))
+        .unwrap();
+    root.call("agent.start", json!({"name": "sib", "argv": standin}))
+        .unwrap();
+    let kid_tok = token_of(&rt, "kid");
+    let mut kid = connect(&sock, &kid_tok);
+    kid.call("agent.start", json!({"name": "grand", "argv": standin}))
+        .unwrap();
+    let grand_tok = token_of(&rt, "grand");
+    let mut grand = connect(&sock, &grand_tok);
+    assert_eq!(
+        ok(&rt, "agent.get", json!({"agent": "kid"}))["parent"],
+        "root"
+    );
+
+    // The parent's thread: a long reply holding a configured secret, then a typed prompt.
+    let secret = "api_key=sk-abcdefghijklmnopqrstuvwxyz0123456789";
+    ok(
+        &rt,
+        "agent.report",
+        json!({"agent": "root", "state": "idle", "reply": format!("final: {secret} {}", "y".repeat(20_000))}),
+    );
+    ok(
+        &rt,
+        "thread.append",
+        json!({"agent": "root", "source": "typed", "role": "prompt", "text": "private prompt text"}),
+    );
+
+    // The child may read the parent's last reply: one entry, bounded, masked, no prompt.
+    let got = kid
+        .call(
+            "thread.get",
+            json!({"agent": "root", "role": "reply", "limit": 1}),
+        )
+        .unwrap();
+    let entries = got["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{got}");
+    assert_eq!(entries[0]["role"], "reply");
+    let text = entries[0]["text"].as_str().unwrap();
+    assert!(text.len() <= 8192 + 64, "bounded: {}", text.len());
+    assert!(!text.contains("abcdefghijklmnopqrstuvwxyz0123"), "masked");
+    assert!(!got.to_string().contains("private prompt text"));
+
+    // Nothing else of the parent is open to the child.
+    for (m, p) in [
+        ("thread.get", json!({"agent": "root"})),
+        (
+            "thread.get",
+            json!({"agent": "root", "role": "reply", "limit": 2}),
+        ),
+        (
+            "thread.get",
+            json!({"agent": "root", "role": "prompt", "limit": 1}),
+        ),
+        ("agent.read", json!({"agent": "root"})),
+        ("agent.get", json!({"agent": "root"})),
+        ("agent.prompt", json!({"agent": "root", "text": "x"})),
+        (
+            "thread.get",
+            json!({"agent": "sib", "role": "reply", "limit": 1}),
+        ),
+        (
+            "thread.get",
+            json!({"agent": "loner", "role": "reply", "limit": 1}),
+        ),
+    ] {
+        denied(&mut kid, m, p);
+    }
+    // A grandchild may read its parent, not the root.
+    assert!(
+        grand
+            .call(
+                "thread.get",
+                json!({"agent": "kid", "role": "reply", "limit": 1})
+            )
+            .is_ok()
+    );
+    denied(
+        &mut grand,
+        "thread.get",
+        json!({"agent": "root", "role": "reply", "limit": 1}),
+    );
+    // The parent reads down, to the child and to the grandchild.
+    for who in ["kid", "grand"] {
+        assert!(
+            root.call("thread.get", json!({"agent": who})).is_ok(),
+            "{who}"
+        );
+    }
+    // The child may read its own thread; the parent is not readable from a sibling's token.
+    assert!(kid.call("thread.get", json!({"agent": "kid"})).is_ok());
+}
+
+#[test]
+fn a_closed_parents_name_taken_by_another_agent_gives_no_read() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    let standin = json!(["/bin/sh", "-c", STANDIN]);
+    ok(&rt, "agent.start", json!({"name": "root", "argv": standin}));
+    let mut root = connect(&sock, &token_of(&rt, "root"));
+    root.call("agent.start", json!({"name": "kid", "argv": standin}))
+        .unwrap();
+    let mut kid = connect(&sock, &token_of(&rt, "kid"));
+    ok(
+        &rt,
+        "agent.report",
+        json!({"agent": "root", "state": "idle", "reply": "one"}),
+    );
+    assert!(
+        kid.call(
+            "thread.get",
+            json!({"agent": "root", "role": "reply", "limit": 1})
+        )
+        .is_ok()
+    );
+    ok(
+        &rt,
+        "agent.close",
+        json!({"agent": "root", "confirm": true}),
+    );
+    ok(&rt, "agent.start", json!({"name": "root", "argv": standin}));
+    ok(
+        &rt,
+        "agent.report",
+        json!({"agent": "root", "state": "idle", "reply": "two"}),
+    );
+    denied(
+        &mut kid,
+        "thread.get",
+        json!({"agent": "root", "role": "reply", "limit": 1}),
+    );
+}

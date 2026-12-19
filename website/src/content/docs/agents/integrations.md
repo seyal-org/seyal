@@ -21,6 +21,8 @@ Review the diff and repeat the relevant command with `--yes` to apply it. The he
 | Claude Code | `~/.claude/settings.json` | Prompt submission, notifications, turn stop, and sub-agent start or stop |
 | Codex | `~/.codex/hooks.json` | Prompt submission, permission requests, and turn stop |
 
+**Not in release 2026.12.16:** Claude Code's `Stop` hook also passes the agent's last message to Seyal as the turn's reply (see [coordinate agents](/agents/coordination/)).
+
 The first edit to an existing configuration keeps a `.before-seyal` backup. Installing again preserves existing Seyal entries. Apply hook changes using the agent's normal config-loading behavior. Codex's configured event names have yet to be verified against a live Codex session.
 
 ## Verify or remove a hook

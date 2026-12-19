@@ -298,6 +298,8 @@ pub struct Report {
     /// prompt). Set once, under the agents lock, so a later screen that reads idle cannot bring
     /// it back; a newer report replaces the whole record.
     pub set_aside: bool,
+    /// What the agent said ended its turn (a hook or report carried it): masked, at most 8 KiB.
+    pub reply: Option<String>,
 }
 
 /// How long a hook-reported approval or question must stand before the screen may end it, and
@@ -547,6 +549,7 @@ mod tests {
             wait: None,
             screen_gen: 0,
             set_aside: false,
+            reply: None,
         };
         let ttl = limits(30);
         assert_eq!(
@@ -677,6 +680,7 @@ mod tests {
             wait: wait.map(reported),
             screen_gen: 5,
             set_aside: false,
+            reply: None,
         }
     }
 

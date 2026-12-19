@@ -245,6 +245,7 @@ impl Runtime {
             #[serde(default)]
             seq: u64,
             wait: Option<Value>,
+            reply: Option<String>,
         }
         let a: Rep = params(p)?;
         let session = self
@@ -258,7 +259,7 @@ impl Runtime {
         let name = self.register_pane_agent(&a.pane, &session);
         self.agent_call(
             "agent.report",
-            json!({"agent": name, "state": a.state, "message": a.message, "seq": a.seq, "wait": a.wait}),
+            json!({"agent": name, "state": a.state, "message": a.message, "seq": a.seq, "wait": a.wait, "reply": a.reply}),
         )
         .map(|r| json!({"agent": name, "applied": r["applied"]}))
     }

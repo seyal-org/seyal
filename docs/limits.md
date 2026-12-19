@@ -14,7 +14,7 @@ Every serialized boundary has a named byte budget in [`crates/seyal-protocol/src
 | `MAX_JSON_DEPTH` | 64 | every frame, checked on bytes before parsing | frame reader; `screen_request` before a typed client or the embedded adapter sends |
 | `BULK_CHUNK_BYTES`, paste total | 32 KiB, 1 MiB | `bulk.transfer` chunk (base64 in a control frame); a paste transfer | `crates/seyal-core/src/bulk.rs` |
 | `IMAGE_CHUNK_BYTES`, `MAX_IMAGE_BYTES` | 1 MiB of pixels, 32 MiB | `screen.image` chunk; one whole image | service, `fetch_image` |
-| agent `wait` | `detail` 120 bytes; 8 background types of 32 bytes; count 10000; hook stdin 64 KiB | `agent.report`, `pane.report`, `seyalctl agent hook` | `agent::WaitIn::into_wait`, `read_hook_stdin` |
+| agent `wait` | `detail` 120 bytes; 8 background types of 32 bytes; count 10000; hook stdin 1 MiB; `reply` 8 KiB; `message` 1000 bytes | `agent.report`, `pane.report`, `seyalctl agent hook` | `agent::WaitIn::into_wait`, `read_hook_stdin` |
 | pane timeline | 512 segments and 512 snapshots per pane; one snapshot 2 MiB; `timeline.pane_bytes` 4 MiB, `timeline.total_bytes` 32 MiB (config file only; both count segments and the held last screen, estimated), `timeline.max_age_mins` 60; `pane.timeline` lists at most 512 entries | `timeline.rs` recorder; `pane.timeline` (metadata class), `pane.snapshot_at` (screen class) | `Recorder::observe`, `enforce_total` |
 | MCP stdio | 128 KiB request line, 16 MiB reply line | `mcp::read_line_bounded`, `serve_lines` | the adapter |
 

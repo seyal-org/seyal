@@ -68,3 +68,58 @@ fn a_late_stop_from_the_previous_turn_does_not_complete_the_new_one() {
     assert_eq!(done["outcome"], "settled_after_activity", "{done}");
     assert_eq!(done["source"], "reported", "{done}");
 }
+
+#[test]
+fn a_reported_reply_is_masked_bounded_kept_and_returned_by_the_wait() {
+    let r = Runtime::new();
+    ok(
+        &r,
+        "agent.start",
+        json!({"name": "rep", "kind": "generic", "argv": ["/bin/sh", "-c", WORKING]}),
+    );
+    let waiter = {
+        let r = r.clone();
+        thread::spawn(move || {
+            ok(
+                &r,
+                "agent.prompt",
+                json!({"agent": "rep", "text": "go", "wait": true, "timeout_ms": 40_000}),
+            )
+        })
+    };
+    thread::sleep(Duration::from_millis(600));
+    report(&r, "rep", "working");
+    thread::sleep(Duration::from_millis(300));
+    // A reply belongs to a finished turn: it is refused with working.
+    let e = r
+        .call(
+            "agent.report",
+            json!({"agent": "rep", "state": "working", "reply": "early"}),
+        )
+        .expect_err("a reply with working");
+    assert_eq!(e.code, "invalid_params");
+    let secret = "api_key=sk-abcdefghijklmnopqrstuvwxyz0123456789";
+    let long = format!("done: {secret} {}", "x".repeat(20_000));
+    ok(
+        &r,
+        "agent.report",
+        json!({"agent": "rep", "state": "idle", "reply": long}),
+    );
+    until("the wait to end", || waiter.is_finished());
+    let done = waiter.join().unwrap();
+    assert_eq!(done["outcome"], "settled_after_activity", "{done}");
+    let text = done["reply"]["text"].as_str().expect("a reply");
+    assert_eq!(done["reply"]["source"], "reported");
+    assert!(text.len() <= 8192, "bounded: {}", text.len());
+    assert!(text.starts_with("done: "), "{text}");
+    assert!(!text.contains("abcdefghijklmnopqrstuvwxyz0123"), "masked");
+    // The reply is also a reported entry of the agent's thread.
+    let thread_view = ok(&r, "thread.get", json!({"agent": "rep"}));
+    let last = thread_view["entries"]
+        .as_array()
+        .and_then(|e| e.last())
+        .cloned()
+        .unwrap_or_else(|| panic!("no thread entries: {thread_view}"));
+    assert_eq!(last["role"], "reply", "{last}");
+    assert_eq!(last["source"], "reported", "{last}");
+}
