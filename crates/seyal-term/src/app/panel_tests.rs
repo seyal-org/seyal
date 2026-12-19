@@ -865,3 +865,147 @@ fn a_trackpad_moves_a_panel_list_as_far_as_the_fingers_move() {
     assert_eq!(app.panels.diff_first, 4);
     assert_eq!(app.panels.first, 0, "the list moved with the diff");
 }
+
+#[test]
+fn workspace_groups_switch_workspaces_activate_tabs_and_fold_through_core_actions() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (1280, 760);
+    app.cell = (8.0, 16.0);
+    app.scale = 1.0;
+    let first = app.workspace.clone();
+    let second = app.call("workspace.create", json!({"name":"Second"}))["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tabs: Vec<String> = (0..2)
+        .map(|i| {
+            app.call(
+                "tab.create",
+                json!({"workspace":second,"name":format!("s{i}"),"argv":["/bin/sh","-c","sleep 30"]}),
+            )["tab"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    app.call("workspace.activate", json!({"workspace":first}));
+    app.call(
+        "settings.set",
+        json!({"key":"ui.sidebar_mode","value":"workspaces"}),
+    );
+    app.settings();
+    app.refresh_layout();
+    app.refresh_panels();
+    let settle = |app: &mut App| {
+        app.refresh_layout();
+        app.refresh_panels();
+    };
+    let header = |app: &App, id: &str| {
+        app.panels.navigator.iter().find_map(|row| match row {
+            NavigatorRow::Workspace(w) if w.id == id => Some((w.active, w.expanded)),
+            _ => None,
+        })
+    };
+    let point = |app: &App, x_from_right: Option<f32>, find: &dyn Fn(&NavigatorRow) -> bool| {
+        let rect = app.geometry().left_panel.expect("a sidebar");
+        let layout = app.panels.sidebar_view(rect);
+        let (row, _) = *layout
+            .rows
+            .iter()
+            .find(|(_, i)| app.panels.navigator.get(*i).is_some_and(find))
+            .expect("a visible row");
+        let x = x_from_right.map_or(row[0] + 90.0, |dx| row[0] + row[2] - dx);
+        (f64::from(x), f64::from(row[1] + row[3] / 2.0))
+    };
+    let active_workspace = |app: &App| {
+        let model = &app.last_layout["model"];
+        let at = model["active_workspace"].as_u64().unwrap() as usize;
+        model["workspaces"][at]["id"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(header(&app, &first), Some((true, true)));
+    assert_eq!(header(&app, &second), Some((false, false)));
+
+    // A click on another workspace's header runs `workspace.activate` and opens its group.
+    app.last_row_click = None;
+    app.pointer = point(
+        &app,
+        None,
+        &|r| matches!(r, NavigatorRow::Workspace(w) if w.id == second),
+    );
+    assert!(app.panel_click_at_pointer());
+    settle(&mut app);
+    assert_eq!(active_workspace(&app), second);
+    assert_eq!(header(&app, &second), Some((true, true)));
+    assert!(
+        app.panels
+            .navigator
+            .iter()
+            .any(|r| matches!(r, NavigatorRow::Tab(t) if t.id == tabs[0]))
+    );
+
+    // A click on a nested tab runs `tab.activate`.
+    let inactive = app
+        .panels
+        .navigator
+        .iter()
+        .find_map(|r| match r {
+            NavigatorRow::Tab(t) if t.workspace == second && !t.active => Some(t.id.clone()),
+            _ => None,
+        })
+        .expect("an inactive tab in the group");
+    app.last_row_click = None;
+    app.last_name_click = None;
+    app.pointer = point(
+        &app,
+        None,
+        &|r| matches!(r, NavigatorRow::Tab(t) if t.id == inactive),
+    );
+    assert!(app.panel_click_at_pointer());
+    settle(&mut app);
+    assert!(
+        app.panels
+            .navigator
+            .iter()
+            .any(|r| matches!(r, NavigatorRow::Tab(t) if t.id == inactive && t.active))
+    );
+
+    // The workspace left behind is folded. Its disclosure opens and folds the group
+    // (`workspace.collapse`) without switching to it.
+    assert_eq!(header(&app, &first), Some((false, false)));
+    for open in [true, false] {
+        app.last_row_click = None;
+        app.pointer = point(
+            &app,
+            Some(8.0),
+            &|r| matches!(r, NavigatorRow::Workspace(w) if w.id == first),
+        );
+        assert!(app.panel_click_at_pointer());
+        settle(&mut app);
+        assert_eq!(active_workspace(&app), second);
+        assert_eq!(header(&app, &first), Some((false, open)));
+    }
+    // Clicking the active header folds it, and again opens it.
+    for open in [false, true] {
+        app.last_row_click = None;
+        app.pointer = point(
+            &app,
+            None,
+            &|r| matches!(r, NavigatorRow::Workspace(w) if w.id == second),
+        );
+        assert!(app.panel_click_at_pointer());
+        settle(&mut app);
+        assert_eq!(header(&app, &second), Some((true, open)));
+    }
+    // Left and right fold and open the selected group from the keyboard.
+    let at = app
+        .panels
+        .navigator
+        .iter()
+        .position(|r| matches!(r, NavigatorRow::Workspace(w) if w.id == second))
+        .unwrap();
+    app.panels.focus = Some(panels::PanelFocus::Sidebar);
+    app.panels.sidebar_sel = at;
+    assert!(key(&mut app, NamedKey::ArrowLeft));
+    settle(&mut app);
+    assert_eq!(header(&app, &second), Some((true, false)));
+}

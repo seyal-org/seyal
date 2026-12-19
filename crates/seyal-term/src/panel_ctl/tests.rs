@@ -247,6 +247,11 @@ fn appearance_commands_filter_and_apply_their_typed_settings() {
     for (label, key, value) in [
         ("Sidebar: Tabs Only", "ui.sidebar_mode", "tabs"),
         ("Sidebar: Tabs and Panes", "ui.sidebar_mode", "panes"),
+        (
+            "Sidebar: Workspaces and Tabs",
+            "ui.sidebar_mode",
+            "workspaces",
+        ),
         ("Tabs: In the Title Bar", "ui.tabs", "titlebar"),
         ("Appearance: Dark", "ui.appearance", "dark"),
         ("Palette: Aurora", "ui.dark_palette", "aurora"),

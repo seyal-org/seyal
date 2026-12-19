@@ -269,7 +269,7 @@ impl App {
                 let (_, index) = layout.rows.iter().find(|(row, _)| contains(*row, point))?;
                 match self.panels.navigator.get(*index)? {
                     panels::NavigatorRow::Tab(tab) => Some(tab.id.clone()),
-                    panels::NavigatorRow::Pane(_) => None,
+                    panels::NavigatorRow::Pane(_) | panels::NavigatorRow::Workspace(_) => None,
                 }
             });
         (None, tab)
@@ -392,6 +392,16 @@ impl App {
             let layout = self.panels.sidebar_view(rect);
             let rail = self.panels.rail_shown();
             for &(row, index) in &layout.rows {
+                // A workspace group header carries its quick slot's chord on its orb.
+                if let Some(panels::NavigatorRow::Workspace(workspace)) =
+                    self.panels.navigator.get(index)
+                    && let Some(chord) = workspace
+                        .quick_slot
+                        .and_then(|slot| self.command_chord(Command::WorkspaceSlot(slot)))
+                {
+                    out.push(row_badge(row, chord));
+                    continue;
+                }
                 let Some(panels::NavigatorRow::Tab(tab)) = self.panels.navigator.get(index) else {
                     continue;
                 };

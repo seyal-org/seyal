@@ -7,6 +7,45 @@ use super::*;
 const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 
 impl App {
+    /// Folds or opens a workspace group of the sidebar (`ui.sidebar_mode = workspaces`).
+    pub(super) fn toggle_workspace_disclosure(&mut self, index: usize) {
+        if let Some(NavigatorRow::Workspace(workspace)) = self.panels.navigator.get(index) {
+            let (id, collapse) = (workspace.id.clone(), workspace.expanded);
+            self.panels.sidebar_sel = index;
+            self.panels.focus = Some(PanelFocus::Sidebar);
+            self.action(
+                "workspace.collapse",
+                json!({"workspace": id, "collapsed": collapse}),
+            );
+        }
+    }
+
+    /// A click on the body of a workspace header switches to that workspace and opens its
+    /// group; clicking the header of the workspace already active folds it or opens it again.
+    pub(super) fn click_workspace_row(&mut self, index: usize) {
+        let Some(NavigatorRow::Workspace(workspace)) = self.panels.navigator.get(index) else {
+            return;
+        };
+        let (id, was_active, expanded) =
+            (workspace.id.clone(), workspace.active, workspace.expanded);
+        let repeat = self.repeated_row_click(&id);
+        if !was_active {
+            self.activate_sidebar_row(index);
+        }
+        // A row click hands the keyboard to the terminal pane it selects.
+        self.panels.focus = None;
+        if repeat {
+            return;
+        }
+        let collapse = was_active && expanded;
+        if was_active || !expanded {
+            self.action(
+                "workspace.collapse",
+                json!({"workspace": id, "collapsed": collapse}),
+            );
+        }
+    }
+
     pub(super) fn toggle_tab_disclosure(&mut self, index: usize) {
         if let Some(NavigatorRow::Tab(tab)) = self.panels.navigator.get(index) {
             let expand = !tab.expanded;

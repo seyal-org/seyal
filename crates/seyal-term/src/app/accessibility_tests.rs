@@ -534,6 +534,55 @@ fn a_tab_row_names_its_program_and_status_in_words() {
     );
 }
 
+#[test]
+fn workspace_group_headers_and_their_tabs_are_named_and_target_core_rows() {
+    let mut state = panels::PanelsState::new();
+    state.tree_depth = panels::TreeDepth::Workspaces;
+    let layout = json!({"model":{"active_workspace":1,"panes":[{"id":"p1"},{"id":"p2"}],"workspaces":[
+        {"id":"w1","name":"Build","tabs":[{"id":"t1","name":"Jobs","root":{"pane":"p1"},"focus":"p1"}]},
+        {"id":"w2","name":"Deploy","tabs":[{"id":"t2","name":"Release","root":{"pane":"p2"},"focus":"p2"}]}
+    ]}});
+    let rows = panels::pane_rows(&json!({"rows":[{
+        "pane":"p1","tab":"t1","workspace":"w1","process":"claude",
+        "agent":{"agent":"a","state":"blocked"},
+        "process_status":"awaiting_input","process_status_source":"agent_report"}]}));
+    state.workspace_names = [("w1", "Build"), ("w2", "Deploy")]
+        .into_iter()
+        .map(|(a, b)| (a.to_owned(), b.to_owned()))
+        .collect();
+    state.navigator = panels::navigator_rows(
+        &layout,
+        &rows,
+        panels::TreeDepth::Workspaces,
+        &mut Default::default(),
+    );
+    let mut ids = AccessibilityIds::default();
+    let nav = ids.navigation_panel(&state, Appearance::default());
+    let texts: Vec<(&str, bool)> = nav
+        .rows
+        .iter()
+        .map(|(_, text, selected)| (text.as_str(), *selected))
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            ("New tab", false),
+            ("Workspace Build, collapsed, 1 tab, 1 need you", false),
+            ("Workspace Deploy, expanded, 1 tab", true),
+            ("Tab Release, in Deploy", true),
+        ]
+    );
+    let header = NodeId(nav.rows[1].0);
+    assert_eq!(
+        ids.navigation_target(header),
+        Some(NavigationTarget::Workspace("w1".into()))
+    );
+    assert_eq!(
+        ids.navigation_target(NodeId(nav.rows[3].0)),
+        Some(NavigationTarget::Tab("t2".into()))
+    );
+}
+
 fn overlay_nodes(overlay: AccessibleOverlay<'_>) -> Vec<(NodeId, Node)> {
     let mut ids = AccessibilityIds::default();
     accessibility_tree(

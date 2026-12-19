@@ -12,6 +12,11 @@ pub(super) fn appearance_palette_entries(
             "ui.sidebar_mode",
             json!("panes"),
         ),
+        (
+            "Sidebar: Workspaces and Tabs",
+            "ui.sidebar_mode",
+            json!("workspaces"),
+        ),
         ("Tabs: In the Sidebar", "ui.tabs", json!("sidebar")),
         ("Tabs: In the Title Bar", "ui.tabs", json!("titlebar")),
         ("Appearance: System", "ui.appearance", json!("system")),

@@ -942,6 +942,20 @@ impl AccessibilityIds {
         let mut rows = vec![(A11Y_NEW_TAB.0, "New tab".into(), false)];
         for row in &state.navigator {
             let (target, text, active) = match row {
+                panels::NavigatorRow::Workspace(w) => {
+                    let state = if w.expanded { "expanded" } else { "collapsed" };
+                    let tabs = if w.tab_count == 1 { "tab" } else { "tabs" };
+                    let mut name = format!("Workspace {}, {state}, {} {tabs}", w.name, w.tab_count);
+                    // The pip and dot carry these by colour; say them in words too.
+                    if appearance.show_status {
+                        if w.waiting > 0 {
+                            name.push_str(&format!(", {} need you", w.waiting));
+                        } else if let Some(status) = w.status.filter(|s| s.priority() >= 2) {
+                            name.push_str(&format!(", {}", status.label()));
+                        }
+                    }
+                    (row.target(), name, w.active)
+                }
                 panels::NavigatorRow::Tab(tab) => {
                     let mut name = if tab.pane_count > 1 {
                         let state = if tab.expanded {
@@ -953,6 +967,12 @@ impl AccessibilityIds {
                     } else {
                         format!("Tab {}", tab.title)
                     };
+                    // Nested under a workspace header: name the workspace it belongs to.
+                    if state.tree_depth == panels::TreeDepth::Workspaces
+                        && let Some(workspace) = state.workspace_name(&tab.workspace)
+                    {
+                        name.push_str(&format!(", in {workspace}"));
+                    }
                     if appearance.show_process
                         && let Some(process) = &tab.process
                     {

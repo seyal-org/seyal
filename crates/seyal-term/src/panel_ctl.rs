@@ -818,6 +818,10 @@ impl App {
 
     pub(super) fn activate_sidebar_row(&mut self, index: usize) {
         match self.panels.navigator.get(index) {
+            Some(NavigatorRow::Workspace(workspace)) => {
+                let id = workspace.id.clone();
+                self.action("workspace.activate", json!({"workspace": id}));
+            }
             Some(NavigatorRow::Tab(tab)) => {
                 self.focus_tab(tab.id.clone(), None);
             }
@@ -1335,7 +1339,9 @@ impl App {
                         .panels
                         .navigator
                         .get(i)
-                        .filter(|_| !self.panels.rail_shown())
+                        .filter(|row| {
+                            !self.panels.rail_shown() && !matches!(row, NavigatorRow::Workspace(_))
+                        })
                         .map(NavigatorRow::target);
                     if let Some(target) = rename
                         && self.double_clicked_name(&target)
@@ -1346,7 +1352,18 @@ impl App {
                         return true;
                     }
                     let tree = self.panels.tree_depth;
+                    let row = layout.rows.iter().find(|(_, at)| *at == i).map(|r| r.0);
                     match self.panels.navigator.get(i) {
+                        Some(NavigatorRow::Workspace(_)) => {
+                            let on_chevron = row.is_some_and(|row| {
+                                contains(super::panels::draw::workspace_header_chevron(row), point)
+                            });
+                            if on_chevron {
+                                self.toggle_workspace_disclosure(i);
+                            } else {
+                                self.click_workspace_row(i);
+                            }
+                        }
                         Some(NavigatorRow::Tab(_))
                             if tree == TreeDepth::Panes && !self.panels.rail_shown() =>
                         {
@@ -1580,6 +1597,9 @@ impl App {
                 let index = self.panels.sidebar_sel;
                 let expand = *named == NamedKey::ArrowRight;
                 match self.panels.navigator.get(index) {
+                    Some(NavigatorRow::Workspace(workspace)) if workspace.expanded != expand => {
+                        self.toggle_workspace_disclosure(index);
+                    }
                     Some(NavigatorRow::Tab(tab))
                         if tab.pane_count > 1
                             && tab.expanded != expand
@@ -1588,13 +1608,9 @@ impl App {
                         self.toggle_tab_disclosure(index);
                     }
                     Some(NavigatorRow::Pane(_) | NavigatorRow::Tab(_)) if !expand => {
-                        let pane = matches!(self.panels.navigator[index], NavigatorRow::Pane(_));
-                        // Left from a pane goes to its tab; a tab has nothing above it.
-                        if pane
-                            && let Some(parent) = self.panels.navigator[..index]
-                                .iter()
-                                .rposition(|row| matches!(row, NavigatorRow::Tab(_)))
-                        {
+                        // Left from a pane goes to its tab, from a tab to its workspace header
+                        // when the list has them.
+                        if let Some(parent) = self.panels.owning_row(index) {
                             self.panels.sidebar_sel = parent;
                         }
                     }

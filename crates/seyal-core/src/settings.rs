@@ -145,9 +145,9 @@ pub const DEFS: &[Def] = &[
     },
     Def {
         key: "ui.sidebar_mode",
-        kind: Kind::Choice(&["workspaces", "tabs", "panes"]),
+        kind: Kind::Choice(&["tabs", "panes", "workspaces"]),
         default: || json!("panes"),
-        description: "Whether the sidebar lists the active tab's panes under it (panes), or only the tabs (tabs or workspaces)",
+        description: "What the sidebar lists: the active workspace's tabs (tabs), those tabs with the active tab's panes under them (panes), or every workspace with its tabs nested under it (workspaces)",
     },
     Def {
         key: "ui.sidebar_padding",

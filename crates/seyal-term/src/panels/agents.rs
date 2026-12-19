@@ -169,9 +169,14 @@ impl PanelsState {
                 rail,
                 ..self.sidebar_metrics
             };
-            let needed = sidebar_layout::list_height(self.navigator_len(), metrics, &|index| {
-                self.owning_tab(index)
-            });
+            let needed = sidebar_layout::list_height(
+                self.navigator_len(),
+                metrics,
+                &sidebar_layout::RowShape {
+                    owner: &|index| self.owning_row(index),
+                    group: &|index| self.is_group(index),
+                },
+            );
             let keep = needed.min(if rail { RAIL_TABS_KEEP } else { TABS_KEEP });
             let ceiling = (h - keep).max(0.0);
             let least = if rail {
