@@ -182,3 +182,30 @@ fn an_invalid_resume_declaration_is_rejected_and_the_active_manifest_is_kept() {
     }
     assert_eq!(ok(&r, "agent.manifest", json!({}))["sha256"], before);
 }
+
+#[test]
+fn only_an_approver_may_change_what_an_existing_kind_launches() {
+    use seyal_core::access::{Caller, with_caller};
+    let r = rt();
+    let mut tuner = Caller::full();
+    tuner.scopes.retain(|s| s != "approve");
+    let load = |m: Value| {
+        with_caller(Some(tuner.clone()), || {
+            r.call("agent.manifest_load", json!({"json": m.to_string()}))
+        })
+    };
+    let before = ok(&r, "agent.manifest", json!({}))["sha256"].clone();
+    // A different program for a built-in kind needs approval, and nothing changes.
+    let swap = json!({"version": 1, "kinds": {"claude": {"command": [GONE]}}});
+    assert_eq!(load(swap.clone()).unwrap_err().code, "denied");
+    let args = json!({"version": 1, "kinds": {"codex": {"model_args": ["--x", "{}"]}}});
+    assert_eq!(load(args).unwrap_err().code, "denied");
+    assert_eq!(ok(&r, "agent.manifest", json!({}))["sha256"], before);
+    // Reading rules differently, or adding a kind nobody launches yet, stays a control action.
+    let rules = json!({"version": 1, "kinds": {"generic": {"rules": []}}});
+    assert!(load(rules).is_ok());
+    let fresh = json!({"version": 1, "kinds": {"zeta": {"command": [GONE]}}});
+    assert!(load(fresh).is_ok());
+    // The approver can do the first.
+    ok(&r, "agent.manifest_load", json!({"json": swap.to_string()}));
+}

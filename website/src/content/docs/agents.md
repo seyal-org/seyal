@@ -41,7 +41,7 @@ If you expect a prompt but see no blocked state, inspect the pane directly. A ne
 
 ## Detection manifests and labels
 
-Detection manifests describe process names and terminal patterns for particular agent kinds. Inspect the active manifest with `agent.manifest`. If you maintain custom rules, use `agent.manifest_load` to merge a local manifest, and `agent.manifest_rollback` to restore the previous one. Invalid manifests leave the active rules in place.
+Detection manifests describe process names and terminal patterns for particular agent kinds. Inspect the active manifest with `agent.manifest`. If you maintain custom rules, use `agent.manifest_load` to merge a local manifest, and `agent.manifest_rollback` to restore the previous one. Invalid manifests leave the active rules in place. A load that changes what an existing agent kind launches (its command, resume form, or model, effort and permission arguments) needs the `approve` scope, so a token or MCP grant can tune detection rules but cannot swap the program a kind runs. **Not in release 2026.12.16**
 
 Use a descriptive name when [starting a tracked agent](/agents/automation/). To add a display alias or labels to an existing agent, run `agent.label` with its registered name. For example, after finding an agent named `review` with `agent.list`:
 

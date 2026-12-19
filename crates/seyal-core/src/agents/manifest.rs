@@ -401,7 +401,46 @@ impl Default for Store {
     }
 }
 
+/// True when the two entries launch differently.
+fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
+    let perms = |k: &KindManifest| -> Vec<(String, Vec<String>)> {
+        k.permissions
+            .iter()
+            .map(|p| (p.name.clone(), p.args.clone()))
+            .collect()
+    };
+    a.command != b.command
+        || a.resume != b.resume
+        || a.model_args != b.model_args
+        || a.effort_args != b.effort_args
+        || perms(a) != perms(b)
+}
+
 impl Store {
+    /// Kinds already in the active manifest whose incoming entry would change what a launch
+    /// executes (command, resume form, model/effort/permission arguments). Rule-only changes do
+    /// not count: they only affect how a screen is read. A manifest that does not parse yields no
+    /// names here; `load` reports that error itself.
+    pub fn exec_changes(&self, text: &str) -> Vec<String> {
+        let Ok(incoming) = serde_json::from_str::<Manifest>(text) else {
+            return Vec::new();
+        };
+        let mut out: Vec<String> = incoming
+            .kinds
+            .iter()
+            .filter(|(k, new)| {
+                self.active
+                    .manifest
+                    .kinds
+                    .get(*k)
+                    .is_some_and(|old| exec_differs(old, new))
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        out.sort();
+        out
+    }
+
     /// Merges `text` over the active manifest (per kind) and activates it if valid.
     pub fn load(
         &mut self,

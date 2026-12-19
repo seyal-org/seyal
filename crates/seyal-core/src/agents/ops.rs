@@ -432,6 +432,18 @@ impl Runtime {
             _ => return Err(err("invalid_params", "give exactly one of path or json")),
         };
         let expect = p["sha256"].as_str();
+        // Changing what an existing kind launches is a change of authority: only a person or the
+        // app (`approve` scope) may do it; a token may still tune rules.
+        let changed = self.x_inner(|i| i.manifest.exec_changes(&text));
+        if !changed.is_empty() && !crate::access::current().has("approve") {
+            return Err(err(
+                "denied",
+                format!(
+                    "this manifest changes how {} launch; that needs the approve scope",
+                    changed.join(", ")
+                ),
+            ));
+        }
         // A rejected manifest leaves the active one untouched (fallback).
         self.x_inner(|i| i.manifest.load(&text, &source, expect))
             .map_err(|e| err("invalid_manifest", e))?;
