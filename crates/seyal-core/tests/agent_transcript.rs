@@ -149,11 +149,14 @@ fn only_the_agents_own_hook_can_name_a_transcript() {
     );
     none(&r);
     // Neither does a caller's own parameter on the read.
-    let got = ok(
-        &r,
-        "thread.transcript",
-        json!({"agent": agent, "path": path, "transcript_path": path}),
-    );
+    let refused = r
+        .call(
+            "thread.transcript",
+            json!({"agent": agent, "path": path, "transcript_path": path}),
+        )
+        .expect_err("a path parameter");
+    assert_eq!(refused.code, "invalid_params");
+    let got = ok(&r, "thread.transcript", json!({"agent": agent}));
     assert_eq!(got["available"], false, "{got}");
     // A hook for a kind with no `transcript_field` (a launch-only kind) names nothing; a built-in
     // kind's mapped form needs the field too.
@@ -233,8 +236,8 @@ fn closing_the_agent_forgets_the_path_and_a_manifest_kind_can_name_its_own_field
     let file = dir.join("t.jsonl");
     std::fs::write(
         &file,
-        json!({"who": "bot", "body": [{"kind": "say", "words": "zeta says hi"},
-            {"kind": "call", "words": "TOOLCALL"}]})
+        json!({"who": "bot", "body": [{"type": "say", "words": "zeta says hi"},
+            {"type": "call", "words": "TOOLCALL"}]})
         .to_string(),
     )
     .unwrap();
