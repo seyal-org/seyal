@@ -145,21 +145,18 @@ impl ApplicationHandler<UserEvent> for App {
                                 _ => None,
                             })
                             .collect::<Vec<_>>();
-                        let named = |wanted: seyal_core::integrations::Outcome| {
-                            outcomes
-                                .iter()
-                                .filter(|(_, outcome)| *outcome == wanted)
-                                .map(|(agent, _)| agent.as_str())
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        };
+                        let registered = outcomes
+                            .iter()
+                            .filter(|(_, outcome)| {
+                                *outcome == seyal_core::integrations::Outcome::Registered
+                            })
+                            .map(|(agent, _)| agent.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ");
                         let status = if !failures.is_empty() {
                             failures.join("; ").chars().take(1000).collect()
                         } else if newly_registered {
-                            format!(
-                                "Connected {} to Seyal",
-                                named(seyal_core::integrations::Outcome::Registered)
-                            )
+                            format!("Connected {registered} to Seyal")
                         } else {
                             "No installed agent needed connecting".to_owned()
                         };
