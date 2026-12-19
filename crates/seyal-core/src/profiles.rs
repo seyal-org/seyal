@@ -165,7 +165,7 @@ impl Profile {
 }
 
 impl Runtime {
-    /// Whether an untokened adapter may hold the `mcp` profile: a person turned `mcp.grant` on.
+    /// Whether an untokened adapter may hold the `mcp` profile: `mcp.grant` is on.
     pub(crate) fn mcp_grant_enabled(&self) -> bool {
         self.settings
             .locked()

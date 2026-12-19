@@ -119,15 +119,7 @@ impl ApplicationHandler<UserEvent> for App {
         #[cfg(feature = "embedded")]
         // One human switch, Integrate with installed agents (`mcp.grant`), also decides whether
         // the tool server is registered; `integrations.auto_register` is the finer TOML control.
-        if ["integrations.auto_register", "mcp.grant"]
-            .iter()
-            .all(|key| {
-                self.rt
-                    .call("settings.get", json!({ "key": key }))
-                    .ok()
-                    .is_some_and(|value| value["value"].as_bool().unwrap_or(true))
-            })
-        {
+        if auto_register_allowed(|key| self.rt.call("settings.get", json!({ "key": key })).ok()) {
             let proxy = proxy.clone();
             match std::env::current_exe() {
                 Ok(executable) => {
@@ -940,6 +932,52 @@ fn agent_announcement(event: &serde_json::Value) -> String {
         (Some(who), Some(state)) => format!("Agent {who} is now {state}."),
         (Some(who), None) => format!("Agent {who} changed."),
         _ => "An agent changed state.".to_owned(),
+    }
+}
+
+/// Whether the tool server may register itself with installed agents: only while both the human
+/// switch (`mcp.grant`) and the finer `integrations.auto_register` read on. A setting that cannot be
+/// read, or is not a plain `true`, means no registration, so an upgraded install that is off stays
+/// unregistered.
+#[cfg_attr(not(feature = "embedded"), allow(dead_code))]
+fn auto_register_allowed(get: impl Fn(&str) -> Option<serde_json::Value>) -> bool {
+    ["integrations.auto_register", "mcp.grant"]
+        .iter()
+        .all(|key| get(key).and_then(|value| value["value"].as_bool()) == Some(true))
+}
+
+#[cfg(test)]
+mod auto_register_tests {
+    use super::auto_register_allowed;
+    use serde_json::json;
+
+    fn reads(grant: Option<bool>, auto: Option<bool>) -> bool {
+        auto_register_allowed(|key| {
+            let value = match key {
+                "mcp.grant" => grant,
+                "integrations.auto_register" => auto,
+                _ => None,
+            };
+            value.map(|v| json!({ "value": v }))
+        })
+    }
+
+    #[test]
+    fn registration_follows_the_agent_switch_and_refuses_when_unsure() {
+        assert!(reads(Some(true), Some(true)));
+        assert!(
+            !reads(Some(false), Some(true)),
+            "the switch off never registers"
+        );
+        assert!(
+            !reads(Some(true), Some(false)),
+            "the finer setting off never registers"
+        );
+        assert!(
+            !reads(None, Some(true)),
+            "an unreadable switch never registers"
+        );
+        assert!(!auto_register_allowed(|_| Some(json!({ "value": "yes" }))));
     }
 }
 

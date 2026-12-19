@@ -64,6 +64,15 @@ pub(crate) fn find(
     None
 }
 
+/// The cache slot for a folder searched up to `project`: the same folder under another project
+/// bound is a different question.
+pub(crate) fn key(cwd: &str, project: Option<&str>) -> String {
+    match project {
+        Some(project) => format!("{cwd}\u{0}{project}"),
+        None => cwd.to_owned(),
+    }
+}
+
 /// Answers by folder. Looked at when panes refresh, never while drawing.
 #[derive(Default)]
 pub(crate) struct Cache {
@@ -97,6 +106,20 @@ impl Cache {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_folder_under_another_project_bound_is_cached_apart() {
+        assert_eq!(key("/w/a/docs", None), "/w/a/docs");
+        assert_ne!(key("/w/a/docs", Some("/w/a")), key("/w/a/docs", None));
+        assert_ne!(key("/w/a/docs", Some("/w/a")), key("/w/a/docs", Some("/w")));
+        let mut cache = Cache::default();
+        cache.store(key("/w/a/docs", Some("/w/a")), Some("rust".into()));
+        let (known, lookup) = cache.get(&key("/w/a/docs", None));
+        assert!(
+            known.is_none() && lookup,
+            "a different bound must ask again"
+        );
+    }
 
     fn markers() -> Vec<(String, String)> {
         crate::app::process_manifest::Manifest::shipped()

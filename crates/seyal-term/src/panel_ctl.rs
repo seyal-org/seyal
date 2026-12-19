@@ -472,7 +472,9 @@ impl App {
         manifest: &super::process_manifest::Manifest,
     ) -> Option<String> {
         let token = |glyph: &str| format!("{}{glyph}", super::process_manifest::GLYPH_TOKEN);
-        let (known, lookup) = self.tile_context.get(cwd);
+        // The answer depends on where the search stops, so the project is part of the key.
+        let slot = super::tile_context::key(cwd, project.as_deref());
+        let (known, lookup) = self.tile_context.get(&slot);
         let answer = known.cloned().flatten().map(|glyph| token(&glyph));
         if !lookup {
             return answer;
@@ -492,17 +494,17 @@ impl App {
             // No event loop (a headless run): ask here; the lookup reads a few folders.
             let glyph = search();
             let fresh = glyph.as_deref().map(token);
-            self.tile_context.store(cwd.to_owned(), glyph);
+            self.tile_context.store(slot, glyph);
             return fresh;
         };
-        let key = cwd.to_owned();
+        let key = slot.clone();
         let spawned = std::thread::Builder::new()
             .name("seyal-tile-context".into())
             .spawn(move || {
                 let _ = proxy.send_event(UserEvent::TileContext(key, search()));
             });
         if spawned.is_err() {
-            self.tile_context.abandon(cwd);
+            self.tile_context.abandon(&slot);
         }
         answer
     }
