@@ -98,6 +98,7 @@ fn setup() -> Option<Live> {
         &[
             "run",
             "-d",
+            "--rm",
             "--name",
             &cname,
             "--cidfile",
