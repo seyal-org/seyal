@@ -113,7 +113,11 @@ pub fn scrub_panic_text(text: &str) -> String {
 
 /// Sets the configured redaction patterns the panic hook masks besides the built-in shapes.
 pub fn set_panic_literals(list: Vec<String>) {
-    *PANIC_LITERALS.lock().unwrap_or_else(|e| e.into_inner()) = Some(list);
+    set_panic_configuration(Some(list));
+}
+
+pub(crate) fn set_panic_configuration(list: Option<Vec<String>>) {
+    *PANIC_LITERALS.lock().unwrap_or_else(|e| e.into_inner()) = list;
 }
 
 pub fn panic_literals_loaded() -> bool {

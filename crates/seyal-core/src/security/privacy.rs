@@ -24,14 +24,26 @@ fn pattern_ok(p: &str) -> bool {
 }
 const MAX_CLIPBOARD: usize = 1024 * 1024;
 
-pub(crate) fn load(dir: Option<&std::path::Path>) -> Vec<String> {
-    dir.and_then(|d| std::fs::read(d.join("privacy.json")).ok())
-        .and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|p| !p.is_empty() && p.len() <= 128)
-        .take(MAX_PATTERNS)
-        .collect()
+/// A missing configuration has no literals. A present configuration that cannot be
+/// loaded leaves the process unable to qualify panic payloads for output.
+pub(crate) fn load(dir: Option<&std::path::Path>) -> Option<Vec<String>> {
+    let Some(dir) = dir else {
+        return Some(Vec::new());
+    };
+    let path = dir.join("privacy.json");
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
+        Err(_) => return None,
+    };
+    Some(
+        serde_json::from_slice::<Vec<String>>(&bytes)
+            .ok()?
+            .into_iter()
+            .filter(|p| !p.is_empty() && p.len() <= 128)
+            .take(MAX_PATTERNS)
+            .collect(),
+    )
 }
 
 /// Checks a link for opening: only http, https and file, no control characters, bounded length.
