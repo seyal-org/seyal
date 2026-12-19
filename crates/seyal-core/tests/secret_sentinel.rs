@@ -80,7 +80,7 @@ fn the_sentinel_reaches_no_event_error_health_diagnostic_export_or_file() {
     let sid = rt
         .call(
             "session.create",
-            json!({"argv": ["/bin/sh", "-c", format!("echo shown-{SENTINEL}; sleep 20")]}),
+            json!({"argv": ["/bin/sh", "-c", format!("echo live-{SENTINEL}; printf 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA{SENTINEL}\\n'; sleep 20")]}),
         )
         .unwrap()["session"]
         .as_str()
@@ -88,8 +88,10 @@ fn the_sentinel_reaches_no_event_error_health_diagnostic_export_or_file() {
         .to_string();
     until("screen text", || {
         let t = rt.call("session.read", json!({"session": sid})).ok()?;
-        t["text"].as_str()?.contains("shown-").then_some(())
+        t["text"].as_str()?.contains("live-").then_some(())
     });
+    let live_screen = rt.call("session.read", json!({"session": sid})).unwrap();
+    assert!(live_screen["text"].as_str().unwrap().contains(SENTINEL));
     // A crash: an action that panics with the secret in its message is contained, recorded in
     // health and the diagnostics bundle, and the record is masked.
     rt.register_untargeted_action(
@@ -135,6 +137,11 @@ fn the_sentinel_reaches_no_event_error_health_diagnostic_export_or_file() {
         "history was not saved: {saved}"
     );
     assert!(state.join("more/history").read_dir().unwrap().count() > 0);
+    let saved_history = rt.call("history.get", json!({"session": sid})).unwrap();
+    assert!(
+        !saved_history.to_string().contains(SENTINEL),
+        "{saved_history}"
+    );
     let mut surfaces: Vec<(&str, String)> = vec![
         ("errors", errors.join("\n")),
         (
@@ -176,8 +183,8 @@ fn the_sentinel_reaches_no_event_error_health_diagnostic_export_or_file() {
         (
             "history.get",
             rt.call("history.get", json!({"session": sid}))
-                .map(|v| v.to_string())
-                .unwrap_or_default(),
+                .unwrap()
+                .to_string(),
         ),
         (
             "activity",
@@ -349,8 +356,15 @@ fn retention_expiry_and_deletion_remove_data_from_disk_and_exports() {
     );
     let text = h.to_string();
     assert!(
-        text.contains("line59") && !text.contains("line0\""),
+        text.contains("line59") && text.contains("line50") && !text.contains("line49"),
         "not the newest lines: {text}"
+    );
+    assert!(
+        !rt.call("privacy.export", json!({}))
+            .unwrap()
+            .to_string()
+            .contains("line59"),
+        "saved terminal history entered privacy export"
     );
     // A job past its retention is dropped, and its log file goes with it.
     until("the expired job to be dropped", || {
@@ -371,6 +385,17 @@ fn retention_expiry_and_deletion_remove_data_from_disk_and_exports() {
         json!({"what": ["jobs", "history"], "confirm": "delete"}),
     )
     .unwrap();
+    let deleted_through = fs::read_to_string(state.join("more/history-deleted-through")).unwrap();
+    assert!(
+        deleted_through.trim().parse::<u64>().unwrap() >= sid[1..].parse::<u64>().unwrap(),
+        "suppression watermark did not cover the live session: {deleted_through}"
+    );
+    seyal_core::persistence::restore::save_all(&rt);
+    assert!(rt.call("history.get", json!({"session": sid})).is_err());
+    assert!(
+        !state.join("more/history").exists(),
+        "autosave recreated deleted history"
+    );
     let left = marker_files(&state);
     assert!(left.is_empty(), "deleted data is still on disk: {left:?}");
     let export = rt.call("privacy.export", json!({})).unwrap().to_string();
@@ -382,6 +407,15 @@ fn retention_expiry_and_deletion_remove_data_from_disk_and_exports() {
             .unwrap()
             .len(),
         0
+    );
+    // An explicit authorized resave is allowed, but the export still omits terminal text.
+    rt.call("history.save", json!({"session": sid})).unwrap();
+    let explicit = rt.call("history.get", json!({"session": sid})).unwrap();
+    assert!(explicit["total"].as_u64().unwrap() > 0, "{explicit}");
+    let export = rt.call("privacy.export", json!({})).unwrap().to_string();
+    assert!(
+        !export.contains("line59"),
+        "terminal history entered privacy export"
     );
     let _ = keep;
 }

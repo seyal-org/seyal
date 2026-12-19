@@ -235,11 +235,7 @@ impl Runtime {
                             }
                         }
                         "history" => {
-                            if let Some(d) = &self.st.dir
-                                && let Err(e) =
-                                    std::fs::remove_dir_all(d.join("more").join("history"))
-                                && e.kind() != std::io::ErrorKind::NotFound
-                            {
+                            if let Err(e) = crate::persistence::restore::delete_saved_history(self) {
                                 problems.push(format!("history: {e}"));
                             }
                         }

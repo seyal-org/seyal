@@ -11,6 +11,8 @@ umask 022
 # `mod common;` are removed with it. tests/common adopts the root through SEYAL_TEST_ROOT.
 base=${TMPDIR:-/tmp}
 root=$(mktemp -d "${base%/}/st.XXXXXX")
+trap 'rm -rf "$root"; exit 130' INT TERM
+trap 'rm -rf "$root"' EXIT
 mkdir -p "$root/h" "$root/run" "$root/data" "$root/state" "$root/cfg" "$root/cache"
 chmod 700 "$root" "$root/run"
 : > "$root/.seyal-test-root" # the marker tests/common requires before it adopts or deletes inside a root
@@ -71,15 +73,6 @@ XDG_STATE_HOME="$root/state" XDG_CONFIG_HOME="$root/cfg" XDG_CACHE_HOME="$root/c
 SEYAL_STATE_DIR="$root/state" SEYAL_SOCKET="$root/run/core.sock" \
     "$@" || rc=$?
 stop_ours
-# Remove only containers explicitly labelled by this test process's private root. This covers
-# fixtures held in Rust statics, whose destructors do not run at process exit.
-if command -v docker >/dev/null 2>&1; then
-    containers=$(docker ps -aq --filter "label=seyal.test.root=$root" 2>/dev/null || true)
-    if [ -n "$containers" ]; then
-        # IDs come only from the exact label filter above, never from a name or age sweep.
-        docker rm -f $containers >/dev/null
-    fi
-fi
 # Tests that returned early because a tool or service is missing record a line through
 # common::skipped. cargo hides passing output, so say it here and append to $SEYAL_SKIP_LOG
 # (set by scripts/test.sh) for the run-wide count.
